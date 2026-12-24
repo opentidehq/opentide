@@ -471,7 +471,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,119],"input":{"at":[0,141],"input":{"at":[0,141],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,119],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"},{"at":[23,98],"const":"test2\\.([a-z]*)\\.([a-z]*)"},{"at":[23,98],"const":"${2}.${1}"}],"at":[23,98],"call":"replace","case":"exact","dialect":"re2"},"values":[{"at":[101,119],"const":"test1.com.google"}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,119],"input":{"at":[0,141],"input":{"at":[0,141],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,119],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"},{"at":[57,86],"const":"test2\\.([a-z]*)\\.([a-z]*)"},{"at":[23,98],"const":"${2}.${1}"}],"at":[23,98],"call":"replace","case":"exact","dialect":"re2"},"values":[{"at":[101,119],"const":"test1.com.google"}]}}},"profile":"yaral/1"}
 
 ## replace takes matches from the left
 rule r {
@@ -480,7 +480,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,81],"input":{"at":[0,103],"input":{"at":[0,103],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,81],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"},{"at":[23,70],"const":"ana"},{"at":[23,70],"const":"111"}],"at":[23,70],"call":"replace","case":"exact","dialect":"re2"},"values":[{"at":[73,81],"const":"b111na"}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,81],"input":{"at":[0,103],"input":{"at":[0,103],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,81],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"},{"at":[57,62],"const":"ana"},{"at":[23,70],"const":"111"}],"at":[23,70],"call":"replace","case":"exact","dialect":"re2"},"values":[{"at":[73,81],"const":"b111na"}]}}},"profile":"yaral/1"}
 
 ## replace the empty value
 rule r {
@@ -489,7 +489,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,79],"input":{"at":[0,101],"input":{"at":[0,101],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,79],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"},{"at":[23,70],"const":"^$"},{"at":[23,70],"const":"none"}],"at":[23,70],"call":"replace","case":"exact","dialect":"re2"},"values":[{"at":[73,79],"const":"none"}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,79],"input":{"at":[0,101],"input":{"at":[0,101],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,79],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"},{"at":[57,61],"const":"^$"},{"at":[23,70],"const":"none"}],"at":[23,70],"call":"replace","case":"exact","dialect":"re2"},"values":[{"at":[73,79],"const":"none"}]}}},"profile":"yaral/1"}
 
 ## a regex function matches a part
 rule r {
@@ -1987,3 +1987,45 @@ metadata.event_type = "A"
 export:
   %out.write_row(user: principal.hostname)
 {"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[36,76],"drop":["%out.user"],"input":{"at":[36,76],"input":{"at":[36,76],"input":{"at":[0,25],"input":{"at":[0,76],"input":{"at":[0,76],"name":"events","node":"source"},"node":"map","set":[["metadata.event_type",{"args":[{"at":[0,19],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[0,19],"call":"coalesce"}]]},"node":"filter","where":{"at":[0,25],"case":{"id":"yaral:search_case","open":["exact","simple"],"reason":"Search compares case-insensitively by default on one page and case-sensitively on another, and a setting of the screen changes it."},"missing":false,"op":"eq","test":{"at":[0,19],"field":"metadata.event_type"},"values":[{"at":[22,25],"const":"A"}]}},"node":"map","set":[["%out.user",{"at":[57,75],"field":"principal.hostname"}]]},"node":"write","target":"out"},"node":"map","set":[]}},"profile":"yaral/1"}
+
+## an escape no page has may lose its backslash
+rule r {
+  events:
+    $e.principal.hostname = "a\.b"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,53],"input":{"at":[0,75],"input":{"at":[0,75],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[23,44],"field":"principal.hostname"},{"const":""}],"at":[23,44],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,53],"missing":false,"op":"eq","test":{"at":[23,44],"field":"principal.hostname"},"values":[{"at":[47,53],"id":"yaral:string_escape","open":[{"at":[47,53],"const":"a.b"},{"at":[47,53],"const":"a\\.b"}],"reason":"The pages have five escapes, and use others in their examples: no page says whether the backslash of these is a part of the text."}]}}},"profile":"yaral/1"}
+
+## an escape no page has may keep its backslash
+rule r {
+  events:
+    $e.principal.hostname = "a\.b"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,53],"input":{"at":[0,75],"input":{"at":[0,75],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[23,44],"field":"principal.hostname"},{"const":""}],"at":[23,44],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,53],"missing":false,"op":"eq","test":{"at":[23,44],"field":"principal.hostname"},"values":[{"at":[47,53],"id":"yaral:string_escape","open":[{"at":[47,53],"const":"a.b"},{"at":[47,53],"const":"a\\.b"}],"reason":"The pages have five escapes, and use others in their examples: no page says whether the backslash of these is a part of the text."}]}}},"profile":"yaral/1"}
+
+## a pattern with an escape no page has
+rule r {
+  events:
+    re.regex($e.principal.hostname, "a\.b")
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,62],"input":{"at":[0,84],"input":{"at":[0,84],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[32,53],"field":"principal.hostname"},{"const":""}],"at":[32,53],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,62],"case":"exact","dialect":"re2","missing":false,"op":"regex","span":"part","test":{"at":[32,53],"field":"principal.hostname"},"values":[{"at":[23,62],"id":"yaral:string_escape","open":[{"at":[23,62],"const":"a.b"},{"at":[23,62],"const":"a\\.b"}],"reason":"The pages have five escapes, and use others in their examples: no page says whether the backslash of these is a part of the text."}]}}},"profile":"yaral/1"}
+
+## a capture with an escape no page has
+rule r {
+  events:
+    re.capture($e.principal.hostname, "a\.(b)") = "b"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,72],"input":{"at":[0,94],"input":{"at":[0,94],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,72],"missing":false,"op":"eq","test":{"at":[23,66],"id":"yaral:string_escape","open":[{"args":[{"at":[34,55],"field":"principal.hostname"}],"at":[23,66],"call":"capture","case":"exact","dialect":"re2","group":1,"no_match":"empty","pattern":"a.(b)"},{"args":[{"at":[34,55],"field":"principal.hostname"}],"at":[23,66],"call":"capture","case":"exact","dialect":"re2","group":1,"no_match":"empty","pattern":"a\\.(b)"}],"reason":"The pages have five escapes, and use others in their examples: no page says whether the backslash of these is a part of the text."},"values":[{"at":[69,72],"const":"b"}]}}},"profile":"yaral/1"}
+
+## dedup in a search may ignore letter case
+metadata.event_type != ""
+dedup:
+  principal.hostname
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[26,53],"input":{"at":[0,25],"input":{"at":[0,53],"input":{"at":[0,53],"name":"events","node":"source"},"node":"map","set":[["metadata.event_type",{"args":[{"at":[0,19],"field":"metadata.event_type"},{"const":"EVENTTYPE_UNSPECIFIED"}],"at":[0,19],"call":"coalesce"}]]},"node":"filter","where":{"at":[0,25],"missing":true,"negated":true,"op":"eq","test":{"at":[0,19],"field":"metadata.event_type"},"values":[{"at":[23,25],"const":""}]}},"missing_key":"same","n":1,"node":"keep","order":[],"per":[{"at":[26,53],"id":"yaral:search_case","open":[{"at":[35,53],"field":"principal.hostname"},{"args":[{"at":[35,53],"field":"principal.hostname"}],"at":[26,53],"call":"lower","case":"simple"}],"reason":"Search compares case-insensitively by default on one page and case-sensitively on another, and a setting of the screen changes it."}]}},"profile":"yaral/1"}

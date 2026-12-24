@@ -224,6 +224,10 @@ impl Lowering<'_, '_> {
         let mut filters = Vec::new();
         for statement in &parts.condition {
             let ast::Statement::Expr(whole) = statement else {
+                let at = span(statement.syntax());
+                self.session.stage(at);
+                self.session
+                    .leave_out(at, "a cross join tests nothing of a detection");
                 continue;
             };
             let at = span(whole.syntax());

@@ -10,7 +10,7 @@ use opentide_yaral::ast::{self, Expr};
 use super::aggs::AGGREGATES;
 use super::expr::{regex_literal, unparen};
 use super::kinds::{Typed, put_case};
-use super::{Ctx, Lowering, NEST, decode, span};
+use super::{Ctx, Lowering, NEST, decode, readings, span};
 use crate::form::{Argument, Boxed, Choice, Constant, Duration, Predicate, Term, Value, Why};
 use crate::profile::{Given, Lowers, asks};
 use crate::words::Truth;
@@ -63,9 +63,18 @@ pub(super) fn string_of(expr: &Expr) -> Option<String> {
     decode(t.kind(), t.text())
 }
 
-/// A pattern, written as a string or between slashes.
-fn pattern_of(expr: &Expr) -> Option<String> {
-    regex_literal(expr).or_else(|| string_of(expr))
+/// The texts a pattern may be, written as a string or between slashes.
+fn patterns_of(expr: &Expr) -> Option<Vec<String>> {
+    if let Some(pattern) = regex_literal(expr) {
+        return Some(vec![pattern]);
+    }
+    let Expr::Literal(literal) = unparen(expr.clone()) else {
+        return None;
+    };
+    let t = literal
+        .string_token()
+        .or_else(|| literal.raw_string_token())?;
+    Some(readings(t.kind(), t.text())).filter(|texts| !texts.is_empty())
 }
 
 /// How many capture groups a RE2 pattern has.
@@ -208,10 +217,10 @@ impl Lowering<'_, '_> {
         let args = arguments(call);
         if name == "re.regex"
             && let [(_, of), (_, pattern)] = args.as_slice()
-            && let Some(pattern) = pattern_of(pattern)
+            && let Some(patterns) = patterns_of(pattern)
         {
             let of = self.value(of, ctx, depth + 1);
-            let made = self.pattern(of, &pattern, nocase, at);
+            let made = self.pattern(of, &patterns, nocase, at);
             return Some(made.at(self.session.place(at), self.session.via()));
         }
         let given = self.givens(call, name, &asks(template).tests, ctx, depth);
@@ -334,34 +343,51 @@ impl Lowering<'_, '_> {
                 let [(_, of), (_, pattern)] = args.as_slice() else {
                     return None;
                 };
-                let pattern = pattern_of(pattern)?;
-                let count = groups(&pattern);
-                if count > 1 {
+                let patterns = patterns_of(pattern)?;
+                if patterns.iter().any(|p| groups(p) > 1) {
                     return None;
                 }
                 let of = self.value(of, ctx, depth + 1);
-                let (pattern, case) = self.case_of_pattern(&pattern, call.nocase_token().is_some());
-                let found = call_of("capture", vec![of])
-                    .with("pattern", pattern)
-                    .with("dialect", "re2")
-                    .with("case", case)
-                    .with("group", u32::try_from(count).unwrap_or(0))
-                    .with("no_match", "empty");
-                if name == "re.capture_all" {
-                    found.with("all", true)
-                } else {
-                    found
+                let mut made: Vec<Term> = patterns
+                    .iter()
+                    .map(|pattern| {
+                        let count = groups(pattern);
+                        let (pattern, case) =
+                            self.case_of_pattern(pattern, call.nocase_token().is_some());
+                        let found = call_of("capture", vec![of.again()])
+                            .with("pattern", pattern)
+                            .with("dialect", "re2")
+                            .with("case", case)
+                            .with("group", u32::try_from(count).unwrap_or(0))
+                            .with("no_match", "empty");
+                        if name == "re.capture_all" {
+                            found.with("all", true)
+                        } else {
+                            found
+                        }
+                    })
+                    .collect();
+                let last = made.pop()?;
+                match made.pop() {
+                    Some(first) => Term::open(&self.profile.unknown("string_escape"), first, last),
+                    None => last,
                 }
             }
             "re.replace" => {
                 let [(_, of), (_, pattern), (_, with)] = args.as_slice() else {
                     return None;
                 };
-                let pattern = pattern_of(pattern)?;
+                let patterns = patterns_of(pattern)?;
                 let with = replacement(&string_of(with)?);
                 let of = self.value(of, ctx, depth + 1);
-                let (pattern, case) = self.case_of_pattern(&pattern, call.nocase_token().is_some());
-                call_of("replace", vec![of, text(pattern), text(&with)])
+                let nocase = call.nocase_token().is_some();
+                let (_, case) = self.case_of_pattern(patterns.first()?, nocase);
+                let texts: Vec<String> = patterns
+                    .iter()
+                    .map(|p| self.case_of_pattern(p, nocase).0.to_owned())
+                    .collect();
+                let pattern = self.text_of(&texts, span(args.get(1)?.1.syntax()));
+                call_of("replace", vec![of, pattern, text(&with)])
                     .with("dialect", "re2")
                     .with("case", case)
             }

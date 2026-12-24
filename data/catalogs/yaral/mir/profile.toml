@@ -42,9 +42,9 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax"
 
 [[answer]]
 to = "limits"
-says = "`array` and `array_distinct` keep 25 elements picked at random in a rule or dashboard and 1,000 in Search, after removing repeats. A rule keeps at most 10,000 detections a day for each rule version, which limits alerts and not rows, and is not in the module."
+says = "`array` and `array_distinct` keep 25 elements picked at random in a rule or dashboard and 1,000 in Search, after removing repeats. A rule keeps at most 10,000 detections a day for each rule version, which limits alerts and not rows, and is not in the module. Neither is what the caller of a search asks for: the rows shown (30,000 events, up to 1,000,000, by a setting), and 10,000 or 100,000 statistical results by the method that is called."
 status = "documented"
-source = "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax; https://docs.cloud.google.com/chronicle/docs/detection/detection-limits"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax; https://docs.cloud.google.com/chronicle/docs/detection/detection-limits; https://docs.cloud.google.com/chronicle/docs/investigation/udm-search; https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search"
 
 [[answer]]
 to = "time"
@@ -99,6 +99,10 @@ reason = "No page says whether `#x` counts a value that only some of the events 
 [[open]]
 name = "column_type"
 reason = "`in` tests a column of a data table for equality, or as networks or patterns where the table gives the column that type, which the query does not say."
+
+[[open]]
+name = "string_escape"
+reason = "The pages have five escapes, and use others in their examples: no page says whether the backslash of these is a part of the text."
 
 [[open]]
 name = "empty_search"

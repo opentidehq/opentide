@@ -125,7 +125,7 @@ impl Lowering<'_, '_> {
                 return self.boxed_truth(expr, ctx);
             }
             let other = self.value(other, ctx, depth + 1);
-            let test = self.pattern(other, &pattern, nocase, at);
+            let test = self.pattern(other, &[pattern], nocase, at);
             return if op == Compare::Ne {
                 test.negated()
             } else {
@@ -177,18 +177,37 @@ impl Lowering<'_, '_> {
     pub(super) fn pattern(
         &mut self,
         of: Term,
-        pattern: &str,
+        readings: &[String],
         nocase: bool,
         at: ByteSpan,
     ) -> Predicate {
-        let (pattern, case) = self.case_of_pattern(pattern, nocase);
-        let pattern = Term::text(pattern).at(self.session.place(at), self.session.via());
+        // The readings of a text have the same letters.
+        let first = readings.first().map_or("", String::as_str);
+        let (_, case) = self.case_of_pattern(first, nocase);
+        let texts: Vec<String> = readings
+            .iter()
+            .map(|text| self.case_of_pattern(text, nocase).0.to_owned())
+            .collect();
+        let pattern = self.text_of(&texts, at);
         Predicate::test(
             of,
             Op::Regex(case, Dialect::Re2, "", Span::Part),
             vec![pattern],
             Truth::False,
         )
+    }
+
+    /// A text, which is one of two where the literal has an unknown escape.
+    pub(super) fn text_of(&self, readings: &[String], at: ByteSpan) -> Term {
+        let place = self.session.place(at);
+        let term = |text: &str| Term::text(text).at(place, self.session.via());
+        match readings {
+            [short, long] => {
+                let why = self.profile.unknown("string_escape");
+                Term::open(&why, term(short), term(long)).at(place, self.session.via())
+            }
+            _ => term(readings.first().map_or("", String::as_str)),
+        }
     }
 
     /// A grouped field of Search (`ip = "1.2.3.4"`): any of its fields.

@@ -157,30 +157,54 @@ pub(super) fn span(node: &SyntaxNode) -> ByteSpan {
     ByteSpan::new(usize::from(range.start()), usize::from(range.end()))
 }
 
-/// The text of a string or raw string literal.
+/// The text of a string or raw string literal, where the pages say what each
+/// escape of it is.
 pub(super) fn decode(kind: K, raw: &str) -> Option<String> {
-    let inner = raw.get(1..raw.len().checked_sub(1)?)?;
+    let mut read = readings(kind, raw);
+    if read.len() > 1 {
+        return None;
+    }
+    read.pop()
+}
+
+/// The texts a string literal may be: one, or two where it has an escape that
+/// no page has, without its backslash and with it.
+pub(super) fn readings(kind: K, raw: &str) -> Vec<String> {
+    let inner = raw.len().checked_sub(1).and_then(|end| raw.get(1..end));
+    let Some(inner) = inner else {
+        return Vec::new();
+    };
     match kind {
-        K::RAW_STRING => Some(inner.to_owned()),
+        K::RAW_STRING => vec![inner.to_owned()],
         K::STRING => {
-            let mut out = String::with_capacity(inner.len());
+            let mut short = String::with_capacity(inner.len());
+            let mut long = String::with_capacity(inner.len());
             let mut chars = inner.chars();
             while let Some(c) = chars.next() {
-                if c != '\\' {
-                    out.push(c);
-                    continue;
-                }
-                match chars.next() {
-                    Some('n') => out.push('\n'),
-                    Some('r') => out.push('\r'),
-                    Some('t') => out.push('\t'),
-                    Some(other) => out.push(other),
-                    None => out.push('\\'),
-                }
+                let read = match c {
+                    '\\' => match chars.next() {
+                        Some('n') => '\n',
+                        Some('r') => '\r',
+                        Some('t') => '\t',
+                        Some(known @ ('"' | '\\')) => known,
+                        Some(other) => {
+                            long.push('\\');
+                            other
+                        }
+                        None => '\\',
+                    },
+                    other => other,
+                };
+                short.push(read);
+                long.push(read);
             }
-            Some(out)
+            if short == long {
+                vec![short]
+            } else {
+                vec![short, long]
+            }
         }
-        _ => None,
+        _ => Vec::new(),
     }
 }
 

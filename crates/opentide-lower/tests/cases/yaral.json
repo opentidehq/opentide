@@ -6304,5 +6304,140 @@
     "principal.hostname": "x"
    }
   ]
+ },
+ {
+  "name": "an escape no page has may lose its backslash",
+  "query": "rule r {\n  events:\n    $e.principal.hostname = \"a\\.b\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "a.b"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "a\\.b"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:string_escape": 0
+   }
+  }
+ },
+ {
+  "name": "an escape no page has may keep its backslash",
+  "query": "rule r {\n  events:\n    $e.principal.hostname = \"a\\.b\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "a.b"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "a\\.b"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "yaral:string_escape": 1
+   }
+  }
+ },
+ {
+  "name": "a pattern with an escape no page has",
+  "query": "rule r {\n  events:\n    re.regex($e.principal.hostname, \"a\\.b\")\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "a.b"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "axb"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:string_escape": 1
+   }
+  }
+ },
+ {
+  "name": "a capture with an escape no page has",
+  "query": "rule r {\n  events:\n    re.capture($e.principal.hostname, \"a\\.(b)\") = \"b\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "a.b"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "axb"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:string_escape": 1
+   }
+  }
+ },
+ {
+  "name": "dedup in a search may ignore letter case",
+  "query": "metadata.event_type != \"\"\ndedup:\n  principal.hostname",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/deduplication-yaral",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "A"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "a"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:search_case": 1
+   }
+  }
  }
 ]

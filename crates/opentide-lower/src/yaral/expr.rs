@@ -13,7 +13,7 @@ use super::compare::one_of_reference;
 use super::exists::denied;
 use super::fields::{self, Raw, Source, Zero};
 use super::shape::{HIGH, height};
-use super::{Ctx, Lowering, NEST, decode, span};
+use super::{Ctx, Lowering, NEST, decode, readings, span};
 use crate::form::{Argument, Boxed, Constant, Duration, Op, Predicate, Term, Why};
 use crate::seal::Connective;
 use crate::words::Truth;
@@ -294,12 +294,14 @@ impl Lowering<'_, '_> {
 
     pub(super) fn literal(&mut self, expr: &Expr, literal: &ast::Literal, ctx: Ctx) -> Term {
         let at = span(expr.syntax());
-        let constant = if let Some(t) = literal
+        let written = literal
             .string_token()
             .or_else(|| literal.raw_string_token())
-        {
-            decode(t.kind(), t.text()).map(Constant::Text)
-        } else if let Some(t) = literal.integer_token() {
+            .map(|t| readings(t.kind(), t.text()));
+        if let Some(texts) = written {
+            return self.text_of(&texts, at);
+        }
+        let constant = if let Some(t) = literal.integer_token() {
             t.text().parse().ok().map(Constant::Int)
         } else if let Some(t) = literal.float_token() {
             t.text()
@@ -339,6 +341,7 @@ impl Lowering<'_, '_> {
     pub(super) fn locate(&mut self, expr: &Expr) -> Option<(usize, fields::Path)> {
         match expr {
             Expr::UdmField(field) => {
+                keys_are_known(field.accessors())?;
                 let variable = field.variable()?.variable_token()?.text().to_owned();
                 let name = variable.trim_start_matches('$').to_owned();
                 let input = self.input_named(&name)?;
@@ -349,6 +352,7 @@ impl Lowering<'_, '_> {
                 Some((input, path))
             }
             Expr::BareField(field) => {
+                keys_are_known(field.accessors())?;
                 let first = field.root()?.text().to_owned();
                 let mut raw = vec![Raw::Name(first)];
                 raw.extend(accessors(field.accessors()));
@@ -698,6 +702,17 @@ fn epoch_seconds(time: Term) -> Term {
         .with("unit", "1s")
 }
 
+/// Nothing where a key of a path has an escape no page has.
+fn keys_are_known(mut of: impl Iterator<Item = ast::Accessor>) -> Option<()> {
+    let known = of.all(|one| match one {
+        ast::Accessor::Index(index) => index
+            .key()
+            .is_none_or(|key| key.kind() != K::STRING || decode(K::STRING, key.text()).is_some()),
+        ast::Accessor::Member(_) => true,
+    });
+    known.then_some(())
+}
+
 /// The raw steps of the accessors of a path.
 pub(super) fn accessors(of: impl Iterator<Item = ast::Accessor>) -> Vec<Raw> {
     let mut out = Vec::new();
@@ -712,7 +727,10 @@ pub(super) fn accessors(of: impl Iterator<Item = ast::Accessor>) -> Vec<Raw> {
                 let Some(key) = index.key() else { continue };
                 match key.kind() {
                     K::INTEGER => out.push(Raw::Number(key.text().parse().unwrap_or(i64::MAX))),
-                    kind => out.push(Raw::Text(decode(kind, key.text()).unwrap_or_default())),
+                    kind => {
+                        let text = readings(kind, key.text()).pop();
+                        out.push(Raw::Text(text.unwrap_or_default()));
+                    }
                 }
             }
         }

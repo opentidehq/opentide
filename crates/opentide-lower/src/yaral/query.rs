@@ -345,12 +345,6 @@ impl Lowering<'_, '_> {
         reads
     }
 
-    pub(super) fn placeholder_is_known(&self, expr: &Expr) -> bool {
-        placeholder_names(expr.syntax())
-            .iter()
-            .all(|n| self.placeholders.contains_key(n) || self.outcomes.contains(n))
-    }
-
     pub(super) fn is_event_variable(&self, name: &str) -> bool {
         self.input_named(name).is_some()
     }
@@ -566,74 +560,82 @@ impl Lowering<'_, '_> {
     /// Binds placeholders: `$x = $e.field`. Which conditions did that.
     pub(super) fn definitions(&mut self, conjuncts: &[Expr], out: &mut Events) -> Vec<bool> {
         let mut used = vec![false; conjuncts.len()];
+        // What each may define, by what: read once, as a chain of definitions
+        // written backwards takes a turn for each.
+        let mut sides: Vec<(usize, String, Expr, Vec<String>)> = Vec::new();
+        for (n, conjunct) in conjuncts.iter().enumerate() {
+            let Expr::Comparison(c) = unparen(conjunct.clone()) else {
+                continue;
+            };
+            if c.op().is_none_or(|t| t.text() != "=") || c.nocase_token().is_some() {
+                continue;
+            }
+            let (Some(left), Some(right)) = (c.left(), c.right()) else {
+                continue;
+            };
+            for (side, other) in [(&left, &right), (&right, &left)] {
+                let Some(name) = bare_variable(side) else {
+                    continue;
+                };
+                let by = placeholder_names(other.syntax());
+                if self.is_event_variable(&name)
+                    || self.outcomes.contains(&name)
+                    || matches!(unparen(other.clone()), Expr::Literal(_))
+                    || by.contains(&name)
+                {
+                    continue;
+                }
+                sides.push((n, name, other.clone(), by));
+            }
+        }
         loop {
             let mut progress = false;
-            for (n, conjunct) in conjuncts.iter().enumerate() {
-                if used.get(n).copied().unwrap_or(true) {
+            for (n, name, other, by) in &sides {
+                let known =
+                    |x: &String| self.placeholders.contains_key(x) || self.outcomes.contains(x);
+                if used.get(*n).copied().unwrap_or(true) || !by.iter().all(known) {
                     continue;
                 }
-                let Expr::Comparison(c) = unparen(conjunct.clone()) else {
+                let reads = self.reads_of(other);
+                if reads.len() != 1 {
+                    continue;
+                }
+                let (Some(input), Some(conjunct)) = (reads.first().copied(), conjuncts.get(*n))
+                else {
                     continue;
                 };
-                if c.op().is_none_or(|t| t.text() != "=") || c.nocase_token().is_some() {
+                let held = self.placeholders.get(name).cloned().unwrap_or_default();
+                if held.inputs.contains(&input) {
                     continue;
                 }
-                let (Some(left), Some(right)) = (c.left(), c.right()) else {
-                    continue;
+                let other = unparen(other.clone());
+                let made = !matches!(other, Expr::UdmField(_) | Expr::BareField(_))
+                    && bare_variable(&other).is_none();
+                let zero = match &other {
+                    Expr::UdmField(_) | Expr::BareField(_) => {
+                        self.locate(&other).map(|(_, p)| p.zero)
+                    }
+                    _ => bare_variable(&other)
+                        .and_then(|x| self.placeholders.get(&x))
+                        .and_then(|p| p.zero.clone()),
                 };
-                for (side, other) in [(&left, &right), (&right, &left)] {
-                    let Some(name) = bare_variable(side) else {
-                        continue;
-                    };
-                    if self.is_event_variable(&name)
-                        || self.outcomes.contains(&name)
-                        || matches!(unparen(other.clone()), Expr::Literal(_))
-                        || placeholder_names(other.syntax()).contains(&name)
-                        || !self.placeholder_is_known(other)
-                    {
-                        continue;
-                    }
-                    let reads = self.reads_of(other);
-                    if reads.len() != 1 {
-                        continue;
-                    }
-                    let Some(input) = reads.first().copied() else {
-                        continue;
-                    };
-                    let held = self.placeholders.get(&name).cloned().unwrap_or_default();
-                    if held.inputs.contains(&input) {
-                        continue;
-                    }
-                    let other = unparen(other.clone());
-                    let made = !matches!(other, Expr::UdmField(_) | Expr::BareField(_))
-                        && bare_variable(&other).is_none();
-                    let zero = match &other {
-                        Expr::UdmField(_) | Expr::BareField(_) => {
-                            self.locate(&other).map(|(_, p)| p.zero)
-                        }
-                        _ => bare_variable(&other)
-                            .and_then(|x| self.placeholders.get(&x))
-                            .and_then(|p| p.zero.clone()),
-                    };
-                    let typed = self.typed(&other);
-                    let value = self.value(&other, Ctx::Below(input), 0);
-                    let at = span(conjunct.syntax());
-                    if let Some(bound) = out.bound.get_mut(input) {
-                        bound.push((format!("$ph.{name}"), value, at));
-                    }
-                    let entry = self.placeholders.entry(name).or_default();
-                    entry.inputs.push(input);
-                    entry.made |= made;
-                    entry.typed.get_or_insert(typed);
-                    if entry.zero.is_none() {
-                        entry.zero = zero;
-                    }
-                    if let Some(u) = used.get_mut(n) {
-                        *u = true;
-                    }
-                    progress = true;
-                    break;
+                let typed = self.typed(&other);
+                let value = self.value(&other, Ctx::Below(input), 0);
+                let at = span(conjunct.syntax());
+                if let Some(bound) = out.bound.get_mut(input) {
+                    bound.push((format!("$ph.{name}"), value, at));
                 }
+                let entry = self.placeholders.entry(name.clone()).or_default();
+                entry.inputs.push(input);
+                entry.made |= made;
+                entry.typed.get_or_insert(typed);
+                if entry.zero.is_none() {
+                    entry.zero = zero;
+                }
+                if let Some(u) = used.get_mut(*n) {
+                    *u = true;
+                }
+                progress = true;
             }
             if !progress {
                 return used;
