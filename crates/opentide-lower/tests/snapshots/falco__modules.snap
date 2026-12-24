@@ -1,5 +1,5 @@
 ---
-source: crates/opentide-lower/tests/common/mod.rs
+source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
 ## eq takes the case as written
 proc.name = bash
@@ -23,7 +23,7 @@ not proc.name != bash
 
 ## not not is what it negates
 not not proc.name = bash
-{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"at":[0,24],"name":"syscall","node":"source"},"node":"filter","where":{"at":[8,24],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"bash"}]}}},"profile":"falco/1"}
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"at":[0,24],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,24],"not":{"at":[4,24],"settle":{"at":[4,24],"not":{"at":[8,24],"settle":{"at":[8,24],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"bash"}]}}}}}}},"profile":"falco/1"}
 
 ## a chain of and and or
 evt.type = open and (proc.name = a or proc.name = b) and fd.name = f
@@ -63,11 +63,11 @@ proc.name glob "[a-c]*sh"
 
 ## glob with a negated bracket
 proc.name glob "[!b]sh"
-{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,23],"input":{"at":[0,23],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,23],"case":"exact","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"proc.name"},"values":[{"const":"[^b]sh"}]}}},"profile":"falco/1"}
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,23],"input":{"at":[0,23],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,23],"case":"exact","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"proc.name"},"values":[{"const":"[^b-􏿿]sh"}]}}},"profile":"falco/1"}
 
 ## iglob
 proc.name iglob "BA?H"
-{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,22],"input":{"at":[0,22],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,22],"case":"ascii","missing":false,"op":"glob","test":{"field":"proc.name"},"values":[{"const":"BA?H"}],"wildcards":"*?"}}},"profile":"falco/1"}
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,22],"input":{"at":[0,22],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,22],"case":"ascii","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"proc.name"},"values":[{"const":"BA[\\x00-\\x7f]H"}]}}},"profile":"falco/1"}
 
 ## regex is over the whole text
 proc.name regex "ba.*"
@@ -195,7 +195,11 @@ fd.ip != 1.1.1.1
 
 ## fd.ip in
 fd.ip in (2.2.2.2, 10.0.0.2)
-{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"at":[0,28],"name":"syscall","node":"source"},"node":"filter","where":{"as":"ip","at":[0,28],"elements":"any","missing":false,"op":"eq","test":{"field":"fd.ip"},"values":[{"const":"2.2.2.2","type":"ip"},{"const":"10.0.0.2","type":"ip"}]}}},"profile":"falco/1"}
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"at":[0,28],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,28],"id":"falco:in_of_numbers","open":[{"as":"ip","at":[0,28],"elements":"any","missing":false,"op":"eq","test":{"field":"fd.ip"},"values":[{"const":"2.2.2.2","type":"ip"},{"const":"10.0.0.2","type":"ip"}]},{"at":[0,28],"lit":false}],"reason":"`fd.ip in` and `proc.apid in` hold of no event in Falco 0.45.2 (measured; `fd.ip in` in 0.41.3 and 0.44.1 too), which compares the length of the value too and takes it to be 0; libsinsp f13bc241, which is later, and the docs have them hold when an end, or an ancestor, is in the set."}}},"profile":"falco/1"}
+
+## fd.ip in of the released versions
+fd.ip in (2.2.2.2, 10.0.0.2)
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"at":[0,28],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,28],"id":"falco:in_of_numbers","open":[{"as":"ip","at":[0,28],"elements":"any","missing":false,"op":"eq","test":{"field":"fd.ip"},"values":[{"const":"2.2.2.2","type":"ip"},{"const":"10.0.0.2","type":"ip"}]},{"at":[0,28],"lit":false}],"reason":"`fd.ip in` and `proc.apid in` hold of no event in Falco 0.45.2 (measured; `fd.ip in` in 0.41.3 and 0.44.1 too), which compares the length of the value too and takes it to be 0; libsinsp f13bc241, which is later, and the docs have them hold when an end, or an ancestor, is in the set."}}},"profile":"falco/1"}
 
 ## fd.ip exists is of the descriptor
 fd.ip exists
@@ -245,17 +249,17 @@ not proc.aname = sshd
 proc.aname in (sshd, cron)
 {"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,26],"input":{"at":[0,26],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,26],"elements":"any","missing":false,"op":"eq","test":{"field":"proc.aname"},"values":[{"const":"sshd"},{"const":"cron"}]}}},"profile":"falco/1"}
 
-## some ancestor differs from some value
+## some ancestor differs from the first value
 proc.aname != anyof (bash, sshd)
-{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"at":[0,32],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,32],"elements":"all","match":"all","missing":false,"negated":true,"op":"eq","test":{"field":"proc.aname"},"values":[{"const":"bash"},{"const":"sshd"}]}}},"profile":"falco/1"}
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"at":[0,32],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,32],"elements":"all","missing":false,"negated":true,"op":"eq","test":{"field":"proc.aname"},"values":[{"const":"bash"}]}}},"profile":"falco/1"}
 
 ## some ancestor differs from every value
 proc.aname != allof (bash, cron)
-{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"at":[0,32],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,32],"elements":"all","missing":false,"negated":true,"op":"eq","test":{"field":"proc.aname"},"values":[{"const":"bash"},{"const":"cron"}]}}},"profile":"falco/1"}
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"at":[0,32],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,32],"elements":"all","missing":false,"negated":true,"op":"eq","test":{"field":"proc.aname"},"values":[{"const":"bash"}]}}},"profile":"falco/1"}
 
 ## one ancestor has both
 proc.aname contains allof (ss, hd)
-{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"at":[0,34],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,34],"case":"exact","elements":"any","match":"all","missing":false,"op":"contains","test":{"field":"proc.aname"},"values":[{"const":"ss"},{"const":"hd"}]}}},"profile":"falco/1"}
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"at":[0,34],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,34],"case":"exact","elements":"any","missing":false,"op":"contains","test":{"field":"proc.aname"},"values":[{"const":"ss"}]}}},"profile":"falco/1"}
 
 ## an ancestor exists
 proc.aname exists
@@ -391,7 +395,7 @@ not spawned
 
 ## a list named without parentheses
 proc.name in shells
-{"alert":null,"context":["list::shells","list::more"],"language":"falco","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"at":[0,19],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,19],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"bash"},{"const":"sh"},{"const":"a b"}]}}},"profile":"falco/1"}
+{"alert":null,"context":["list::shells","list::more"],"language":"falco","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"at":[0,19],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,19],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"sh"}]}}},"profile":"falco/1"}
 
 ## a quoted name is no list
 proc.name in ("shells")
@@ -424,3 +428,123 @@ evt.type = open
 ## two exceptions and one without values
 evt.type = open
 {"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,15],"from":"rule","input":{"at":[0,15],"input":{"at":[0,15],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,15],"missing":false,"op":"eq","test":{"field":"evt.type"},"values":[{"const":"open"}]}},"node":"filter","where":{"all":[{"at":[0,15],"not":{"at":[0,15],"settle":{"at":[0,15],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"apt"}],"via":[{"at":[0,15],"definition":"rule","name":"tools"}]},"via":[{"at":[0,15],"definition":"rule","name":"tools"}]},"via":[{"at":[0,15],"definition":"rule","name":"tools"}]},{"at":[0,15],"not":{"at":[0,15],"settle":{"at":[0,15],"case":"exact","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"fd.directory"},"values":[{"const":"/*tmp(/.*)?"}],"via":[{"at":[0,15],"definition":"rule","name":"dirs"}]},"via":[{"at":[0,15],"definition":"rule","name":"dirs"}]},"via":[{"at":[0,15],"definition":"rule","name":"dirs"}]}],"at":[0,15]}}},"profile":"falco/1"}
+
+## not not in a chain
+proc.pid > 1 and not not (proc.name = a and proc.pid = 7)
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,57],"input":{"at":[0,57],"name":"syscall","node":"source"},"node":"filter","where":{"all":[{"as":"number","at":[0,12],"missing":false,"op":"gt","test":{"field":"proc.pid"},"values":[{"const":1}]},{"at":[17,57],"not":{"at":[21,57],"settle":{"at":[21,57],"not":{"at":[26,56],"settle":{"all":[{"at":[26,39],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"a"}]},{"as":"number","at":[44,56],"missing":false,"op":"eq","test":{"field":"proc.pid"},"values":[{"const":7}]}],"at":[26,56]}}}}}],"at":[0,57]}}},"profile":"falco/1"}
+
+## glob ? is a byte
+proc.name glob "?-x"
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"at":[0,20],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,20],"case":"exact","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"proc.name"},"values":[{"const":"[\\x00-\\x7f]-x"}]}}},"profile":"falco/1"}
+
+## glob ?? is two bytes
+proc.name glob "??-x"
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,21],"input":{"at":[0,21],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,21],"case":"exact","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"proc.name"},"values":[{"const":"(?:[\\x00-\\x7f][\\x00-\\x7f]|[-߿])-x"}]}}},"profile":"falco/1"}
+
+## glob ??* is two bytes or more
+proc.name glob "??*"
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"at":[0,20],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,20],"case":"exact","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"proc.name"},"values":[{"const":"(?:[\\x00-\\x7f].+|[-߿].*|[ࠀ-￿].*|[𐀀-􏿿].*)"}]}}},"profile":"falco/1"}
+
+## a negated bracket is a byte
+proc.name glob "[!a]-x"
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,23],"input":{"at":[0,23],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,23],"case":"exact","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"proc.name"},"values":[{"const":"[^a-􏿿]-x"}]}}},"profile":"falco/1"}
+
+## a negated bracket next to a star
+proc.name glob "*[!a]"
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,22],"input":{"at":[0,22],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,22],"case":"exact","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"proc.name"},"values":[{"const":".*[^a]"}]}}},"profile":"falco/1"}
+
+## a named bracket
+proc.name glob "[[:digit:]_]x"
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,30],"input":{"at":[0,30],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,30],"case":"exact","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"proc.name"},"values":[{"const":"[0-9_]x"}]}}},"profile":"falco/1"}
+
+## iglob ? is a byte
+proc.name iglob "B?"
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,20],"input":{"at":[0,20],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,20],"case":"ascii","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"proc.name"},"values":[{"const":"B[\\x00-\\x7f]"}]}}},"profile":"falco/1"}
+
+## pmatch ? is a byte
+fd.name pmatch ("/e/?")
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,23],"input":{"at":[0,23],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,23],"case":"exact","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"fd.name"},"values":[{"const":"/*e/+[\\x00-.0-\\x7f](/.*)?"}]}}},"profile":"falco/1"}
+
+## a quantifier after a quantifier
+proc.name regex "ax+?"
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,22],"input":{"at":[0,22],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,22],"case":"exact","dialect":"re2","flags":"m","missing":false,"op":"regex","span":"whole","test":{"field":"proc.name"},"values":[{"const":"ax*"}]}}},"profile":"falco/1"}
+
+## a quantifier after a count
+proc.name regex "a(xy){2}?"
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"at":[0,27],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,27],"case":"exact","dialect":"re2","flags":"m","missing":false,"op":"regex","span":"whole","test":{"field":"proc.name"},"values":[{"const":"a(?:(xy){2})?"}]}}},"profile":"falco/1"}
+
+## startswith an empty text
+proc.name startswith ""
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,23],"input":{"at":[0,23],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,23],"case":"exact","missing":false,"op":"prefix","test":{"field":"proc.name"},"values":[{"const":""}]}}},"profile":"falco/1"}
+
+## a number that wraps round
+user.uid = -1
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,13],"input":{"at":[0,13],"name":"syscall","node":"source"},"node":"filter","where":{"as":"number","at":[0,13],"missing":false,"op":"eq","test":{"field":"user.uid"},"values":[{"const":4294967295}]}}},"profile":"falco/1"}
+
+## a number past the bits of its field
+user.uid = 4294967296
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,21],"input":{"at":[0,21],"name":"syscall","node":"source"},"node":"filter","where":{"as":"number","at":[0,21],"missing":false,"op":"eq","test":{"field":"user.uid"},"values":[{"const":0}]}}},"profile":"falco/1"}
+
+## a port that wraps round
+fd.port = 73728
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,15],"input":{"at":[0,15],"name":"syscall","node":"source"},"node":"filter","where":{"as":"number","at":[0,15],"elements":"any","missing":false,"op":"eq","test":{"field":"fd.port"},"values":[{"const":8192}]}}},"profile":"falco/1"}
+
+## a quoted number is a number
+proc.pid = ' +7'
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"at":[0,16],"name":"syscall","node":"source"},"node":"filter","where":{"as":"number","at":[0,16],"missing":false,"op":"eq","test":{"field":"proc.pid"},"values":[{"const":7}]}}},"profile":"falco/1"}
+
+## an address of the other family differs
+fd.ip != ::1
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,12],"input":{"at":[0,12],"name":"syscall","node":"source"},"node":"filter","where":{"as":"ip","at":[0,12],"elements":"any","missing":false,"negated":true,"op":"eq","test":{"field":"fd.ip"},"values":[{"const":"::1","type":"ip"}]}}},"profile":"falco/1"}
+
+## a network of the other family differs
+fd.net != "::1/128"
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"at":[0,19],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,19],"elements":"any","missing":false,"negated":true,"op":"cidr","test":{"field":"fd.net"},"values":[{"const":"::1/128"}]}}},"profile":"falco/1"}
+
+## fd.port reads the first value of a modifier
+fd.port = anyof (1, 8192)
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"at":[0,25],"name":"syscall","node":"source"},"node":"filter","where":{"as":"number","at":[0,25],"elements":"any","missing":false,"op":"eq","test":{"field":"fd.port"},"values":[{"const":1}]}}},"profile":"falco/1"}
+
+## ancestors read the first value of a modifier
+proc.aname = allof (sshd, zz)
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"at":[0,29],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,29],"elements":"any","missing":false,"op":"eq","test":{"field":"proc.aname"},"values":[{"const":"sshd"}]}}},"profile":"falco/1"}
+
+## proc.apid in
+proc.apid in (1, 2)
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"at":[0,19],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,19],"id":"falco:in_of_numbers","open":[{"as":"number","at":[0,19],"elements":"any","missing":false,"op":"eq","test":{"field":"proc.apid"},"values":[{"const":1},{"const":2}]},{"at":[0,19],"lit":false}],"reason":"`fd.ip in` and `proc.apid in` hold of no event in Falco 0.45.2 (measured; `fd.ip in` in 0.41.3 and 0.44.1 too), which compares the length of the value too and takes it to be 0; libsinsp f13bc241, which is later, and the docs have them hold when an end, or an ancestor, is in the set."}}},"profile":"falco/1"}
+
+## an empty list is in every set
+fd.types in (file)
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"at":[0,18],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,18],"settle":{"as":"of","at":[0,18],"every":{"field":"fd.types"},"where":{"at":[0,18],"missing":false,"op":"eq","test":{"element":"of"},"values":[{"const":"file"}]}}}}},"profile":"falco/1"}
+
+## an empty list exists
+fd.types exists
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,15],"input":{"at":[0,15],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,15],"empty_list":true,"present":{"field":"fd.types"}}}},"profile":"falco/1"}
+
+## an empty list has no length
+len(fd.types) = 0
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,17],"input":{"at":[0,17],"name":"syscall","node":"source"},"node":"filter","where":{"as":"number","at":[0,17],"missing":false,"op":"eq","test":{"args":[{"field":"fd.types"}],"call":"size"},"values":[{"const":0}]}}},"profile":"falco/1"}
+
+## bcontains
+evt.buffer bcontains 726f6f74
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"at":[0,29],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,29],"case":"exact","missing":false,"op":"contains","test":{"field":"evt.buffer"},"values":[{"const":"root"}]}}},"profile":"falco/1"}
+
+## bstartswith
+evt.buffer bstartswith 726F
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"at":[0,27],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,27],"case":"exact","missing":false,"op":"prefix","test":{"field":"evt.buffer"},"values":[{"const":"ro"}]}}},"profile":"falco/1"}
+
+## an unknown name is a text where all definitions are given
+proc.name in shells
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"at":[0,19],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,19],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"shells"}]}}},"profile":"falco/1"}
+
+## a boolean of an unknown type, as a text
+x.f = true
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,10],"input":{"at":[0,10],"name":"mine","node":"source"},"node":"filter","where":{"at":[0,10],"id":"falco:field_type","open":[{"at":[0,10],"missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":"true"}]},{"as":"bool","at":[0,10],"missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":true}]}],"reason":"The source has no field table here, so the type of the field is not known: its values compare as texts, or as the numbers, booleans, addresses or networks they are written as."}}},"profile":"falco/1"}
+
+## a boolean of an unknown type, as a boolean
+x.f = true
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,10],"input":{"at":[0,10],"name":"mine","node":"source"},"node":"filter","where":{"at":[0,10],"id":"falco:field_type","open":[{"at":[0,10],"missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":"true"}]},{"as":"bool","at":[0,10],"missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":true}]}],"reason":"The source has no field table here, so the type of the field is not known: its values compare as texts, or as the numbers, booleans, addresses or networks they are written as."}}},"profile":"falco/1"}
+
+## in of a field that may be a list
+x.f in (a, b)
+{"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,13],"input":{"at":[0,13],"name":"mine","node":"source"},"node":"filter","where":{"at":[0,13],"elements":"all","missing":false,"op":"eq","test":{"field":"x.f"},"values":[{"const":"a"},{"const":"b"}]}}},"profile":"falco/1"}

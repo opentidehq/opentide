@@ -17,15 +17,15 @@ source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90
 
 [[answer]]
 to = "lists"
-says = "A list field takes `exists`, `in` (every value of the field is in the set) and `intersects` (one is). `proc.aname` and the other ancestor fields without an index ask of any ancestor, and `!=` asks whether some ancestor differs. `fd.ip`, `fd.port`, `fd.proto` and `fd.net` ask of both ends of a connection, and `!=` holds when neither end is equal. A list name in a value list stands for its items."
-status = "documented"
-source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filtercheck.cpp"
+says = "A list field takes `exists`, `in` (every value of the field is in the set) and `intersects` (one is). `fd.types` can be an empty list, which exists and is in every set. `proc.aname` and the other ancestor fields without an index ask of any ancestor, and `!=` asks whether some ancestor differs. `fd.ip`, `fd.port`, `fd.proto` and `fd.net` ask of both ends of a connection, and `!=` holds when neither end is equal. All of these read only the first value after a modifier, and `fd.net in` reads only the first too. A list name in a value list stands for its items."
+status = "measured"
+source = "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)"
 
 [[answer]]
 to = "conversion"
-says = "A value is read by the type of its field when the rule is loaded: whole numbers in decimal, a port also by service name, booleans as `true` or `false`, addresses and networks in their written form (a network needs `/`), times and durations as whole nanoseconds. A value that does not fit refuses the rule."
-status = "documented"
-source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/value_parser.cpp"
+says = "A value is read by the type of its field when the rule is loaded: whole numbers in decimal, quoted or not, a port also by service name, booleans as `true` or `false`, addresses and networks in their written form (a network needs `/`), times and durations as whole nanoseconds. A number that does not fit the bits of its field wraps round: `user.uid = -1` is 4294967295. Any other value that does not fit refuses the rule."
+status = "measured"
+source = "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)"
 
 [[answer]]
 to = "order"
@@ -69,7 +69,11 @@ reason = "A port is written as a service name, which the host that runs Falco lo
 
 [[open]]
 name = "field_type"
-reason = "The source has no field table here, so the type of the field is not known: its values compare as texts or as numbers."
+reason = "The source has no field table here, so the type of the field is not known: its values compare as texts, or as the numbers, booleans, addresses or networks they are written as."
+
+[[open]]
+name = "in_of_numbers"
+reason = "`fd.ip in` and `proc.apid in` hold of no event in Falco 0.45.2 (measured; `fd.ip in` in 0.41.3 and 0.44.1 too), which compares the length of the value too and takes it to be 0; libsinsp f13bc241, which is later, and the docs have them hold when an end, or an ancestor, is in the set."
 
 [[row]]
 of = "connective"
@@ -88,7 +92,7 @@ source = "https://falco.org/docs/concepts/rules/conditions/"
 [[row]]
 of = "connective"
 names = ["not"]
-code = "not of the settled part: a part that is undecided counts as false before it is negated"
+code = "not of the settled part: a part that is undecided counts as false before it is negated; libsinsp cancels a pair of them, and here each is kept, with the same rows"
 status = "documented"
 source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filtercheck.cpp"
 
@@ -102,14 +106,14 @@ source = "https://falco.org/docs/concepts/rules/basic-elements/"
 [[row]]
 of = "name"
 names = ["list"]
-code = "a list name in a value list stands for its items, which may name other lists; after `in` without parentheses an unknown name is a box"
-status = "documented"
-source = "https://github.com/falcosecurity/falco/blob/b3c37fe82155ce58b6c4fb440b2a72559bb7453f/userspace/engine/rule_loader_compiler.cpp"
+code = "a list name in a value list stands for its items, which may name other lists; without parentheses it has to have one item; an unknown name is a text, or a box after `in` without parentheses when the definitions may lack it"
+status = "measured"
+source = "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)"
 
 [[row]]
 of = "name"
 names = ["exception"]
-code = "the condition and not (the exception as Falco writes it), one for each exception"
+code = "the condition and not (the exception as Falco writes it), one for each exception; a box for an exception that Falco refuses"
 status = "documented"
 source = "https://github.com/falcosecurity/falco/blob/b3c37fe82155ce58b6c4fb440b2a72559bb7453f/userspace/engine/rule_loader_compiler.cpp"
 
@@ -200,9 +204,9 @@ source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90
 [[row]]
 of = "operator"
 names = ["glob"]
-code = "fnmatch: * and ? match any character, / too; a pattern with [ is written as a regular expression"
-status = "documented"
-source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/utils.cpp"
+code = "fnmatch in the C locale: * matches any text, / too; ? and a bracket match one byte, so a pattern with a bracket, or a ? that is not next to a *, is written as a regular expression"
+status = "measured"
+source = "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)"
 
 [[row]]
 of = "operator"
@@ -214,7 +218,7 @@ source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90
 [[row]]
 of = "operator"
 names = ["regex"]
-code = "RE2 in POSIX mode, over the whole text; `.` does not match a line break, ^ and $ also match at line breaks"
+code = "RE2 in POSIX mode, over the whole text; `.` does not match a line break, ^ and $ also match at line breaks; a quantifier after a quantifier is one more, never a lazy one"
 status = "documented"
 source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filtercheck.cpp"
 
@@ -235,16 +239,16 @@ source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90
 [[row]]
 of = "operator"
 names = ["pmatch"]
-code = "a path under one of the values, component by component, written as a regular expression; a component may hold a glob"
+code = "a path under one of the values, component by component, written as a regular expression; a component may hold a glob, whose ? is one byte"
 status = "documented"
 source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/prefix_search.h"
 
 [[row]]
 of = "operator"
 names = ["bcontains", "bstartswith"]
-box = { why = "unsupported", reads = "args", same_answer = "always" }
-status = "documented"
-source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/filter_compare.cpp"
+code = "contains, or prefix, with the text that the hexadecimal digits say; a box for bytes that are no text"
+status = "measured"
+source = "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)"
 
 [[row]]
 of = "transformer"
@@ -284,23 +288,23 @@ source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90
 [[row]]
 of = "modifier"
 names = ["anyof"]
-code = "match any of the values; after != the test matches all, negated"
-status = "documented"
-source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/filter_compare.cpp"
+code = "match any of the values; after != the test matches all, negated; proc.aname, fd.ip, fd.port and the fields like them read the first value only"
+status = "measured"
+source = "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)"
 
 [[row]]
 of = "modifier"
 names = ["allof"]
-code = "match all of the values; after != the test matches any, negated; no values is false"
-status = "documented"
-source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filtercheck.cpp"
+code = "match all of the values; after != the test matches any, negated; no values is false; the fields like proc.aname read the first value only"
+status = "measured"
+source = "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)"
 
 [[row]]
 of = "modifier"
 names = ["oneof"]
-code = "the number of values that hold is one: list_filter over the values, size eq 1"
-status = "documented"
-source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filtercheck.cpp"
+code = "the number of values that hold is one: list_filter over the values, size eq 1; the fields like proc.aname read the first value only"
+status = "measured"
+source = "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)"
 
 [[row]]
 of = "transformer"
@@ -326,9 +330,9 @@ source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90
 [[row]]
 of = "transformer"
 names = ["len"]
-code = "length in bytes of a text, size of a list"
-status = "documented"
-source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filter_transformers/sinsp_filter_transformer_len.cpp"
+code = "length in bytes of a text (the general docs say characters), size of a list"
+status = "measured"
+source = "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)"
 
 [[row]]
 of = "transformer"
@@ -354,16 +358,16 @@ source = "https://falco.org/docs/concepts/rules/conditions/"
 [[row]]
 of = "field"
 names = ["fd.ip", "fd.port", "fd.proto"]
-code = "a list of both ends, tested with elements any"
+code = "a list of both ends, tested with elements any; fd.ip in is open"
 status = "documented"
 source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filtercheck_fd.cpp"
 
 [[row]]
 of = "field"
 names = ["fd.net"]
-code = "a list of both ends tested with cidr; `in` reads only the first value"
-status = "documented"
-source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filtercheck_fd.cpp"
+code = "a list of both ends tested with cidr; `in` reads only the first network (the general docs say any)"
+status = "measured"
+source = "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)"
 
 [[row]]
 of = "field"
@@ -378,3 +382,10 @@ names = ["evt.arg"]
 code = "a column of the argument's text"
 status = "documented"
 source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filtercheck.cpp"
+
+[[row]]
+of = "field"
+names = ["fd.types"]
+code = "a list that can be empty: it then exists, and `in` holds"
+status = "measured"
+source = "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)"
