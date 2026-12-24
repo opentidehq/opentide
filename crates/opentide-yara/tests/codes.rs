@@ -449,7 +449,7 @@ const RAW: &[(&str, &[(&str, Severity)])] = &[
     ),
     (
         "rule a { strings: $a = \"abcd\" condition: 0% of them }",
-        &[],
+        &[("yara_x_only_syntax", E)],
     ),
     (
         "rule a { strings: $a = \"abcd\" condition: 101% of them }",

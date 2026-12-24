@@ -1564,8 +1564,13 @@ impl<'a> Checker<'a> {
                 Some(items.len())
             }
         };
-        if let (Quantifier::Percentage(e), Some(_)) = (&of.quantifier, &of.anchor) {
-            self.yara_x_only("A percentage with `at` or `in`", self.written(e));
+        if let Quantifier::Percentage(e) = &of.quantifier {
+            if of.anchor.is_some() {
+                self.yara_x_only("A percentage with `at` or `in`", self.written(e));
+            } else if self.folds.exact(e) == Some(0) {
+                // YARA-X compiles `0%`; libyara reads 1 to 100.
+                self.yara_x_only("A percentage of 0", self.written(e));
+            }
         }
         self.quantifier(&of.quantifier, size);
         if let (OfItems::PatternSet(_), Some(MatchAnchor::At(_))) = (&of.items, &of.anchor) {
@@ -1773,11 +1778,10 @@ impl<'a> Checker<'a> {
     }
 
     fn quantifier(&mut self, q: &Quantifier, size: Option<usize>) {
-        // A percentage written as a literal is checked below.
-        if let Quantifier::Expr(e) | Quantifier::Percentage(e) = q
+        // A percentage has a narrower range, checked below.
+        if let Quantifier::Expr(e) = q
             && let Some(v) = self.folds.exact(e)
             && outside_offsets(v)
-            && !matches!((q, e), (Quantifier::Percentage(_), Expr::LiteralInteger(_)))
         {
             self.error(
                 codes::YARA_NUMBER_OUT_OF_RANGE,
@@ -1795,13 +1799,14 @@ impl<'a> Checker<'a> {
                     "a percentage is an integer",
                     self.written(e),
                 );
-                if let Expr::LiteralInteger(i) = e
-                    && !(0..=100).contains(&i.value)
+                // A literal or computed: YARA-X and libyara fold it alike.
+                if let Some(v) = self.folds.exact(e)
+                    && !(0..=100).contains(&v)
                 {
                     self.error(
                         codes::YARA_NUMBER_OUT_OF_RANGE,
-                        format!("a percentage is between 0 and 100, not {}", i.value),
-                        span(&e.span()),
+                        format!("a percentage is between 0 and 100, not {v}"),
+                        self.written(e),
                     );
                 }
             }
@@ -3481,6 +3486,45 @@ mod tests {
             "A percentage in `for … in`",
         ),
     ];
+
+    /// A percentage out of range, literal or computed, is an error in every
+    /// context; 0, which only YARA-X compiles, where the engine is libyara.
+    #[test]
+    fn a_percentage_is_held_to_its_range_whether_written_or_computed() {
+        let found = |quantifier: &str, ctx: &crate::Context| {
+            let source = format!(
+                "rule r {{ strings: $a = \"abc\" $b = \"abd\" condition: {quantifier}% of them }}"
+            );
+            crate::diagnostics(&source, ctx)
+                .into_iter()
+                .filter(|d| d.severity == opentide_core::Severity::Error)
+                .map(|d| d.code)
+                .collect::<Vec<_>>()
+        };
+        let libyara = [crate::Dialect::Harfanglab, crate::Dialect::Bitdefender]
+            .map(crate::Context::for_profile);
+        for ctx in libyara.iter().chain([&crate::Context::default()]) {
+            for out in [
+                "101",
+                "(50+100)",
+                "(0-1)",
+                "(1<<7)",
+                "(~0)",
+                "0xFFFFFFFFFFFFFFFF",
+            ] {
+                assert_eq!(found(out, ctx), [codes::YARA_NUMBER_OUT_OF_RANGE], "{out}");
+            }
+            for within in ["1", "100", "(50+50)", "(filesize)", "(filesize+200)"] {
+                assert!(found(within, ctx).is_empty(), "{within}");
+            }
+        }
+        for zero in ["0", "(50-50)"] {
+            assert!(found(zero, &crate::Context::default()).is_empty(), "{zero}");
+            for ctx in &libyara {
+                assert_eq!(found(zero, ctx), [codes::YARA_X_ONLY_SYNTAX], "{zero}");
+            }
+        }
+    }
 
     #[test]
     fn yara_x_only_syntax_names_the_engines_that_refuse_it() {

@@ -10,6 +10,9 @@ the engine to YARA-X on each:
 - each expression it calls always true matches an empty scan in YARA-X, and each
   it calls always false does not.
 
+Percentages (`n% of them`, `n` written or computed) are among the conditions, so
+their range is held by the first of the two.
+
 Saying nothing is no disagreement, so the share of plain comparisons it decides is
 held to `DECIDED_SHARE`. Floats are left out: the engine does not fold them.
 
@@ -28,6 +31,7 @@ from collections.abc import Callable
 SEED = 4760
 COMPARISONS = 3000
 COMBINED = 1000
+PERCENTAGES = 500
 #: Of the plain comparisons YARA-X compiles, the least share the engine must call
 #: always true or always false: 87% with the default seed. The rest hold a
 #: division by zero, or compare an unsigned value above `i64::MAX`.
@@ -136,6 +140,24 @@ def combined(rng: random.Random, plain: list[str], depth: int) -> str:
     return f"({combined(rng, plain, depth - 1)}) {op} ({combined(rng, plain, depth - 1)})"
 
 
+def percentage(rng: random.Random) -> str:
+    """`n% of ($a, $b)`, `n` mostly computed, often next to a bound of 0 to 100."""
+    if rng.random() < 0.6:
+        target = rng.choice([-1, 0, 1, 50, 99, 100, 101])
+        text, value = integer(rng, 2)
+        if value is None or abs(value) > 2**32:
+            text, value = "0", 0
+        text = f"(({text}) + ({target - value}))"
+    else:
+        text = f"({integer(rng, 2)[0]})"
+    return f"{text}% of them"
+
+
+def rule(i: int, condition: str) -> str:
+    strings = 'strings: $a = "abc" $b = "abd" ' if condition.endswith("of them") else ""
+    return f"rule r{i} {{ {strings}condition: {condition} }}"
+
+
 def theirs(conditions: list[str]) -> list[bool | None]:
     """Per condition: whether YARA-X matches an empty scan, `None` if it refuses it."""
     import yara_x
@@ -146,7 +168,7 @@ def theirs(conditions: list[str]) -> list[bool | None]:
         compiled = []
         for i, condition in enumerate(conditions[start : start + 500]):
             try:
-                compiler.add_source(f"rule r{i} {{ condition: {condition} }}")
+                compiler.add_source(rule(i, condition))
                 compiled.append(True)
             except yara_x.CompileError:
                 compiled.append(False)
@@ -160,7 +182,8 @@ def check(analyze: Callable[[pathlib.Path], list[dict]], seed: int = SEED) -> tu
     rng = random.Random(seed)
     plain = [comparison(rng) for _ in range(COMPARISONS)]
     conditions = plain + [combined(rng, plain, 2) for _ in range(COMBINED)]
-    lines = [f"rule r{i} {{ condition: {c} }}" for i, c in enumerate(conditions)]
+    conditions += [percentage(rng) for _ in range(PERCENTAGES)]
+    lines = [rule(i, c) for i, c in enumerate(conditions)]
     with tempfile.TemporaryDirectory() as tmp:
         path = pathlib.Path(tmp) / "constants.yar"
         path.write_text("\n".join(lines) + "\n", encoding="ascii")
