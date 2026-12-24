@@ -67,10 +67,10 @@ impl Lowering<'_, '_> {
                         .to_ascii_lowercase();
                     let unit = match unit.trim_end_matches('s') {
                         "second" => 1,
-                        "minute" => 60,
-                        "hour" => 3_600,
-                        "day" => 86_400,
-                        "week" => 604_800,
+                        "minute" | "m" => 60,
+                        "hour" | "h" => 3_600,
+                        "day" | "d" => 86_400,
+                        "week" | "w" => 604_800,
                         _ => return None,
                     };
                     let n: i64 = match window.integer_token() {
@@ -85,14 +85,20 @@ impl Lowering<'_, '_> {
                 .and_then(|v| v.variable_token())
                 .and_then(|t| self.input_named(t.text().trim_start_matches('$')));
             let direction = window.direction().map(|t| t.text().to_ascii_lowercase());
+            // `over every` says what `by` says.
+            let every = window.every_token().is_some();
             let kind = match (kind.as_deref(), direction.as_deref(), pivot) {
                 (Some("by"), None, _) => Some(WindowKind::Tumbling),
+                (Some("over"), None, _) if every => Some(WindowKind::Tumbling),
                 (Some("over"), None, _) => Some(WindowKind::Hop),
                 (Some("over"), Some("after"), Some(p)) => Some(WindowKind::After(p)),
                 (Some("over"), Some("before"), Some(p)) => Some(WindowKind::Before(p)),
                 _ => None,
             };
-            match (number.filter(|n| *n > 0), kind) {
+            // A window over rows that hold for an interval puts them in
+            // several blocks, which is not lowered.
+            let timed = (0..self.inputs.len()).any(|i| self.has_time(i));
+            match (number.filter(|n| *n > 0 && timed), kind) {
                 (Some(seconds), Some(kind)) => {
                     rest.window = Some(Window {
                         seconds,

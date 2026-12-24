@@ -157,7 +157,13 @@ impl Lowering<'_, '_> {
         let time = Term::field("$time", None).at(at, &[]);
         match window.kind {
             WindowKind::Tumbling => {
-                let origin = self.epoch("tumbling_origin", at);
+                // The page's blocks of an hour and of ten minutes start on the
+                // hour, as the epoch's grid does for a size that divides a day.
+                let origin = if 86_400 % window.seconds == 0 {
+                    Term::constant(Constant::Time(0)).at(at, &[])
+                } else {
+                    self.epoch("tumbling_origin", at)
+                };
                 let bin = Term::call("bin", vec![time])
                     .with("width", Limit::stated(duration(window.seconds)))
                     .with("origin", origin)
@@ -616,7 +622,7 @@ impl Lowering<'_, '_> {
                 // Without a window a rule gives a row for each event.
                 if self.search {
                     let on_empty = Choice::open(
-                        &self.profile.unknown("empty_list"),
+                        &self.profile.unknown("empty_search"),
                         OnEmpty::Row,
                         OnEmpty::None,
                     );
@@ -656,7 +662,12 @@ impl Lowering<'_, '_> {
         if grouped && !counted.is_empty() {
             plan = plan.without(counted).at(at, &[]);
         }
-        if !grouped && !self.search && self.inputs.iter().any(fields::Input::unnests) {
+        // Copies of an event, or several rows of a table that match it, are
+        // one detection of the event.
+        if !grouped
+            && !self.search
+            && (self.inputs.len() > 1 || self.inputs.iter().any(fields::Input::unnests))
+        {
             let ids = (0..self.inputs.len())
                 .map(|i| self.named(i, "$id", Ctx::Above).at(at, &[]))
                 .collect();

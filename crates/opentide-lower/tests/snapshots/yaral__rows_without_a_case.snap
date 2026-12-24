@@ -1,15 +1,4 @@
 ---
 source: crates/opentide-lower/tests/common/mod.rs
 ---
-function::array
-section::condition
-section::cross join
-section::dedup
-section::events
-section::export
-section::limit
-section::order
-section::select
-section::setup
-section::stage
-section::unselect
+

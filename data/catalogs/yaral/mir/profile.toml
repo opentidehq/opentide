@@ -93,6 +93,10 @@ name = "empty_list"
 reason = "No page says what `any` and `all` give on a repeated field with no element."
 
 [[open]]
+name = "empty_search"
+reason = "No page says whether a search that aggregates over no events gives a row."
+
+[[open]]
 name = "hop_step"
 reason = "The system defines how far apart hop windows start; no page gives the number."
 
@@ -102,7 +106,7 @@ reason = "No page says where the grid of hop windows starts."
 
 [[open]]
 name = "tumbling_origin"
-reason = "No page says where the grid of tumbling windows starts."
+reason = "The pages show blocks of an hour and of ten minutes that start on the hour; no page says where blocks of a size that does not divide a day start."
 
 [[open]]
 name = "window_edges"
@@ -267,7 +271,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic"
 [[row]]
 of = "window"
 names = ["by"]
-code = "A tumbling window: the start of the block is a group key."
+code = "A tumbling window, which `over every` also writes: the start of the block is a group key, and `window_start` and `window_end` read it."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic"
 
@@ -359,10 +363,19 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started"
 
 [[row]]
 of = "section"
-names = ["setup", "stage", "cross join"]
-code = "Stages are named plans that later variables read; a cross join is a join with no keys; `setup` options that only tune the graph change no rows."
+names = ["stage", "cross join"]
+code = "Stages are named plans that later variables read; a cross join is a join with no keys."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral"
+
+# The graph operations of `setup` change the entities a rule reads, which is
+# not lowered.
+[[row]]
+of = "section"
+names = ["setup"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables"
 
 # Options.
 

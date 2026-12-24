@@ -387,7 +387,11 @@ impl Input {
                 (shown, value_of(element.as_deref(), rest, at))
             }
         };
-        let zero = if whole && path.list {
+        // A data table is not the UDM schema: its rows have their columns, so
+        // nothing is filled in.
+        let zero = if matches!(self.source, Source::Table(_)) {
+            None
+        } else if whole && path.list {
             Some(empty_list())
         } else {
             path.zero.term(profile)

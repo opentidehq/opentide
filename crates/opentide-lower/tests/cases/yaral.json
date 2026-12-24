@@ -2899,6 +2899,7 @@
   "covers": [
    "operator::placeholder",
    "operator::event exists",
+   "section::events",
    "section::match",
    "window::by"
   ],
@@ -3299,7 +3300,8 @@
   "covers": [
    "function::count",
    "function::count_distinct",
-   "function::array_distinct"
+   "function::array_distinct",
+   "function::array"
   ],
   "says": "documented",
   "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax",
@@ -4057,6 +4059,588 @@
    {
     "host": "x",
     "n": 2,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "one row of a stage joined to every row of another",
+  "query": "stage user_login_counts {\n  $user = principal.user.userid\n  metadata.event_type = \"USER_LOGIN\"\n  security_result.action = \"ALLOW\"\n  match:\n    $user\n  outcome:\n    $login_count = count(metadata.id)\n}\nstage total_users {\n  outcome:\n    $count = count($user_login_counts.user)\n  limit:\n    1\n}\ncross join $total_users, $user_login_counts\n$login_count = $user_login_counts.login_count\n$user = $user_login_counts.user\n$tot_users = $total_users.count\nmatch:\n  $login_count\noutcome:\n  $num_users = count($user)\n  $frequency_percent = (count($user) / max($tot_users)) * 100\n",
+  "covers": [
+   "section::stage",
+   "section::cross join",
+   "section::limit"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "USER_LOGIN",
+     "security_result": [
+      {
+       "action": [
+        "ALLOW"
+       ]
+      }
+     ],
+     "principal.user.userid": "alice"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "USER_LOGIN",
+     "security_result": [
+      {
+       "action": [
+        "ALLOW"
+       ]
+      }
+     ],
+     "principal.user.userid": "alice"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "USER_LOGIN",
+     "security_result": [
+      {
+       "action": [
+        "ALLOW"
+       ]
+      }
+     ],
+     "principal.user.userid": "bob"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "USER_LOGIN",
+     "security_result": [
+      {
+       "action": [
+        "ALLOW"
+       ]
+      }
+     ],
+     "principal.user.userid": "carol"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "USER_LOGIN",
+     "security_result": [
+      {
+       "action": [
+        "ALLOW"
+       ]
+      }
+     ],
+     "principal.user.userid": "dan"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "login_count": 2,
+    "num_users": 1,
+    "frequency_percent": 25.0
+   },
+   {
+    "login_count": 1,
+    "num_users": 3,
+    "frequency_percent": 75.0
+   }
+  ]
+ },
+ {
+  "name": "a stage read by the root",
+  "query": "stage s {\n  metadata.event_type = \"A\"\n  $h = principal.hostname\n  match:\n    $h\n  outcome:\n    $n = count(metadata.id)\n}\n$host = $s.h\n$s.n > 1\nmatch:\n  $host\noutcome:\n  $total = max($s.n)\n",
+  "covers": [
+   "section::stage"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "host": "x",
+    "total": 2
+   }
+  ]
+ },
+ {
+  "name": "the first rows of a sort",
+  "query": "metadata.event_type = \"A\"\nmatch:\n  principal.hostname\noutcome:\n  $n = count(metadata.id)\norder:\n  $n desc\nlimit:\n  1\n",
+  "covers": [
+   "section::order",
+   "section::limit"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.hostname": "x",
+    "n": 2
+   }
+  ]
+ },
+ {
+  "name": "a sort that nothing cuts gives every row",
+  "query": "metadata.event_type = \"A\"\nmatch:\n  principal.hostname\noutcome:\n  $n = count(metadata.id)\norder:\n  $n\n",
+  "covers": [
+   "section::order",
+   "section::match"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.hostname": "x",
+    "n": 2
+   },
+   {
+    "principal.hostname": "y",
+    "n": 1
+   }
+  ]
+ },
+ {
+  "name": "one row for each value of a field",
+  "query": "metadata.event_type = \"A\"\ndedup:\n  principal.hostname\n",
+  "covers": [
+   "section::dedup"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "only the columns it selects",
+  "query": "metadata.event_type = \"A\"\nselect:\n  principal.hostname\n",
+  "covers": [
+   "section::select"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "y"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.hostname": "x"
+   }
+  ]
+ },
+ {
+  "name": "all columns but those it leaves out",
+  "query": "metadata.event_type = \"A\"\nunselect:\n  metadata.event_type\n",
+  "covers": [
+   "section::unselect"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "y"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.hostname": "x"
+   }
+  ]
+ },
+ {
+  "name": "export writes and changes no row",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $host = $e.principal.hostname\n  match:\n    $host by 1h\n  condition:\n    $e\n  export:\n    %seen.write_row(host: $host)\n}",
+  "covers": [
+   "section::export"
+  ],
+  "says": "hand",
+  "source": "By hand: a row that is written to a table is still a detection.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "host": "x",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "the bounds of a window",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $host = $e.principal.hostname\n  match:\n    $host by 1h\n  outcome:\n    $n = count($e.metadata.id)\n    $until = window_end\n  condition:\n    $n = 1 and window_start > \"2026-01-01T00:30:00Z\"\n}",
+  "covers": [
+   "window::by",
+   "section::condition"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic",
+  "events": [
+   {
+    "time": "2026-01-01T00:10:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "time": "2026-01-01T01:10:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "host": "y",
+    "n": 1,
+    "until": "2026-01-01T02:00:00Z",
+    "window_start": "2026-01-01T01:00:00Z",
+    "window_end": "2026-01-01T02:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "over every is by",
+  "query": "metadata.event_type = \"A\"\n$host = principal.hostname\nmatch:\n  $host over every hour\n",
+  "covers": [
+   "window::by"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search",
+  "events": [
+   {
+    "time": "2026-01-01T00:59:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "time": "2026-01-01T01:00:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "host": "x",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   },
+   {
+    "host": "x",
+    "window_start": "2026-01-01T01:00:00Z",
+    "window_end": "2026-01-01T02:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "an event that two rows of a data table match is one detection",
+  "query": "rule r {\n  events:\n    %bad.ip = $e.principal.ip\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1.1.1.1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "2.2.2.2"
+     ]
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "references": {
+    "bad": [
+     {
+      "ip": "1.1.1.1"
+     },
+     {
+      "ip": "1.1.1.1"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "an entity joined at the time of the event",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $ip = $e.principal.ip\n    $g.graph.metadata.entity_type = \"ASSET\"\n    $g.graph.entity.hostname = \"ftp01\"\n    $g.graph.entity.ip = $ip\n  match:\n    $ip by 1h\n  condition:\n    $e and $g\n}",
+  "covers": [
+   "operator::event exists"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/detection/context-aware-analytics",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.ip": [
+      "10.0.0.1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.ip": [
+      "10.0.0.2"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.ip": [
+      "10.0.0.3"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.entity_type": "ASSET",
+      "metadata.interval.start_time": "2025-12-31T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-02T00:00:00Z",
+      "entity.hostname": "ftp01",
+      "entity.ip": [
+       "10.0.0.1"
+      ]
+     },
+     {
+      "metadata.entity_type": "ASSET",
+      "metadata.interval.start_time": "2025-12-30T00:00:00Z",
+      "metadata.interval.end_time": "2025-12-31T00:00:00Z",
+      "entity.hostname": "ftp01",
+      "entity.ip": [
+       "10.0.0.2"
+      ]
+     },
+     {
+      "metadata.entity_type": "USER",
+      "metadata.interval.start_time": "2025-12-31T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-02T00:00:00Z",
+      "entity.hostname": "ftp01",
+      "entity.ip": [
+       "10.0.0.3"
+      ]
+     }
+    ]
+   },
+   "open": {
+    "yaral:enum_zero": {
+     "value": "UNKNOWN_ENTITYTYPE"
+    }
+   }
+  },
+  "rows": [
+   {
+    "ip": "10.0.0.1",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "a rule over the detections of another",
+  "query": "rule r {\n  events:\n    $d.detection.detection.rule_name = \"RULE_A\"\n    $user = $d.detection.detection.variables[\"user\"].string_val\n  match:\n    $user by 1h\n  condition:\n    $d\n}",
+  "covers": [
+   "operator::placeholder",
+   "operator::[\"key\"]"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/detection/composite-detections",
+  "events": [
+   {
+    "source": "detection",
+    "fields": {
+     "detection": [
+      {
+       "rule_name": "RULE_A",
+       "variables": [
+        {
+         "key": "user",
+         "value": {
+          "string_val": "bob"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "source": "detection",
+    "fields": {
+     "detection": [
+      {
+       "rule_name": "RULE_B",
+       "variables": [
+        {
+         "key": "user",
+         "value": {
+          "string_val": "eve"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "source": "events",
+    "fields": {
+     "detection": [
+      {
+       "rule_name": "RULE_A",
+       "variables": [
+        {
+         "key": "user",
+         "value": {
+          "string_val": "mallory"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "user": "bob",
     "window_start": "2026-01-01T00:00:00Z",
     "window_end": "2026-01-01T01:00:00Z"
    }

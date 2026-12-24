@@ -11,7 +11,7 @@ use super::expr::{is_literal, regex_literal, unparen};
 use super::fields::{self, Raw};
 use super::{Ctx, Lowering, decode, span};
 use crate::form::{Choice, Constant, Op, Predicate, Term, list, text};
-use crate::words::{Case, Dialect, Span, Truth};
+use crate::words::{As, Case, Dialect, Span, Truth};
 
 /// What a comparison's operator is, with its sense.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,9 +158,11 @@ impl Lowering<'_, '_> {
             op = op.swapped();
         }
         let textual = matches!(unparen(right.clone()), Expr::Literal(l) if l.string_token().is_some() || l.raw_string_token().is_some());
+        let bounds_a_window = matches!(unparen(left.clone()), Expr::WindowBound(_));
         let left = self.value(&left, ctx, depth + 1);
         let right = self.value(&right, ctx, depth + 1);
-        let case = self.case_of(nocase, textual);
+        // A time is compared as a time, whatever the case setting.
+        let case = self.case_of(nocase, textual && !bounds_a_window);
         let negated = op == Compare::Ne;
         let test = match op {
             Compare::Eq | Compare::Ne => Op::Eq(case),
@@ -169,7 +171,11 @@ impl Lowering<'_, '_> {
             Compare::Gt => Op::Gt,
             Compare::Ge => Op::Ge,
         };
-        let made = Predicate::test(left, test, vec![right], Truth::False);
+        let mut made = Predicate::test(left, test, vec![right], Truth::False);
+        // The page compares the bounds of a window with a timestamp's text.
+        if bounds_a_window && textual {
+            made = made.converted(As::Time);
+        }
         if negated { made.negated() } else { made }
     }
 
