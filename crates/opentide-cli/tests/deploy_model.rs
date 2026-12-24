@@ -10,7 +10,7 @@
 //! `deploy_model/laws.rs` must hold, in short:
 //!
 //! 1. a rule a person made is left alone;
-//! 2. a pull request never stops a rule production runs;
+//! 2. no job stops a rule production runs, not for a moment;
 //! 3. a tenant has one copy of a rule for each branch that deploys it;
 //! 4. the deployment state names every copy;
 //! 5. production holds what an empty tenant would, deployed from the default

@@ -38,6 +38,8 @@ pub struct Exchange {
     pub asked: Asked,
     /// The status answered, when an answer arrived.
     pub status: Option<u16>,
+    /// What the tenant held then, when the request may have written.
+    pub left: Option<Vec<Remote>>,
 }
 
 /// A tenant's place on the wire.
@@ -151,11 +153,13 @@ impl Wire {
             },
             _ => host.vendor.answer(&asked),
         };
+        let left = (!asked.reads()).then(|| host.vendor.rules());
         let lost = trouble.is_some_and(|trouble| trouble != Trouble::Refused);
         state.exchanges.push(Exchange {
             host: name,
             asked,
             status: (!lost).then_some(reply.status),
+            left,
         });
         if matches!(trouble, Some(Trouble::Killed | Trouble::MachineLost)) {
             copy_folder(&self.job.join(".opentide"), &self.kept);

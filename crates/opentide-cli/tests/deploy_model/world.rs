@@ -79,6 +79,8 @@ struct Last {
     met_trouble: bool,
     /// It succeeded with no trouble, and nothing has changed since.
     settled: bool,
+    /// The copies it listed for the next cleanup.
+    listed: BTreeSet<(&'static str, String)>,
 }
 
 /// The world.
@@ -111,11 +113,14 @@ pub struct World {
     staged: BTreeMap<Place, Staged>,
     pulls: BTreeMap<u8, Pull>,
     last: Option<Last>,
+    /// The copies the last job listed for the next cleanup, before a person
+    /// ran it again: `displaced` and `duplicates` in the inflight records.
+    pub newly_listed: BTreeSet<(&'static str, String)>,
     /// The newest production job, when it failed: a person runs it again,
     /// once the rules in its way are gone ([`World::in_the_way`]).
     failed_production: Option<(Job, BTreeSet<(&'static str, String)>)>,
-    /// The daily cleanup of a history at rest has run.
-    cleaned: bool,
+    /// How often the daily cleanup of a history at rest has run.
+    cleaned: u8,
 }
 
 impl World {
@@ -137,8 +142,9 @@ impl World {
             staged: BTreeMap::new(),
             pulls: BTreeMap::new(),
             last: None,
+            newly_listed: BTreeSet::new(),
             failed_production: None,
-            cleaned: false,
+            cleaned: 0,
         }
     }
 
@@ -192,7 +198,10 @@ impl World {
 
     /// The next job that brings the history to rest, `None` once it is: a
     /// job that met trouble and a production job that failed run again, the
-    /// pull requests still open close, and the daily cleanup runs.
+    /// pull requests still open close, and the daily cleanup runs, twice when
+    /// the first leaves a record: it lists there a rule that production might
+    /// have taken, for the next to delete (docs/cli/deploy.md, "deploy
+    /// retire-staging").
     pub fn rest(&mut self) -> Option<Ran> {
         self.pipeline.trouble = None;
         if self.last.as_ref().is_some_and(|last| last.met_trouble) {
@@ -210,10 +219,11 @@ impl World {
         if let Some(slot) = self.pulls.keys().next().copied() {
             return self.close(slot).ok();
         }
-        if self.cleaned {
+        let records = self.pipeline.repository.records(RECORDS);
+        if self.cleaned == 2 || (self.cleaned == 1 && records.is_empty()) {
             return None;
         }
-        self.cleaned = true;
+        self.cleaned += 1;
         Some(self.run(Job::DailyCleanup))
     }
 
@@ -317,6 +327,7 @@ impl World {
     fn run_again(&mut self) -> Result<Ran, NotNow> {
         let last = self.last.as_ref().ok_or(NotNow)?;
         let (job, settled) = (last.job.clone(), last.settled);
+        self.newly_listed.clone_from(&last.listed);
         let mut ran = self.run(job);
         ran.again = settled && ran.met.is_none();
         Ok(ran)
@@ -325,6 +336,7 @@ impl World {
     /// Runs *job*, and notes what it settled and what it left open.
     fn run(&mut self, job: Job) -> Ran {
         let recorded = self.recorded_policies();
+        let listed = self.listed_for_the_cleanup();
         let ran = self.pipeline.run(job);
         self.forgotten.extend(recorded);
         let (now, held) = (self.recorded_policies(), self.held_policies());
@@ -357,6 +369,7 @@ impl World {
             job: ran.job.clone(),
             met_trouble: ran.met.is_some(),
             settled,
+            listed: &self.listed_for_the_cleanup() - &listed,
         });
         ran
     }
@@ -414,7 +427,7 @@ impl World {
         };
         let address = self.pipeline.platform.address;
         let place = self.place(tenant, &rule);
-        self.leave_other_names(number, &place);
+        self.leave_other_names(number, &place, settled);
         // A copy production deploys is not listed: it is at the address the
         // file derives, or the shard binds its id.
         let production = self.main.get(&letter).map(|main| self.place(tenant, main));
@@ -492,15 +505,18 @@ impl World {
     /// its rule. Beside production's rule, which a pull request never replaces,
     /// the copy it had is left to the others that use it; without one, they
     /// share a single copy, which a new name replaces (sysdig-1.1, "A run that
-    /// cannot persist state").
-    fn leave_other_names(&mut self, number: u64, place: &Place) {
+    /// cannot persist state"), or may have when the job was not *settled*.
+    fn leave_other_names(&mut self, number: u64, place: &Place, settled: bool) {
         self.staged.retain(|other, staged| {
             if other == place || (other.0, other.1) != (place.0, place.1) {
                 return true;
             }
             staged.by.remove(&number);
             staged.listed.remove(&number);
-            staged.beside && staged.matters()
+            if !staged.beside {
+                staged.rule = None;
+            }
+            (staged.beside || !settled) && staged.matters()
         });
     }
 
@@ -636,6 +652,38 @@ impl World {
     /// (`platforms`, `displaced`, `duplicates`).
     pub fn recorded(&self, tenant: Tenant, lists: &[&str]) -> BTreeSet<String> {
         self.listed(RECORDS, tenant, lists)
+    }
+
+    /// The copies the inflight records list for a cleanup to delete.
+    fn listed_for_the_cleanup(&self) -> BTreeSet<(&'static str, String)> {
+        let mut copies = BTreeSet::new();
+        for tenant in self.pipeline.tenants {
+            let ids = self.recorded(*tenant, &["displaced", "duplicates"]);
+            copies.extend(ids.into_iter().map(|id| (tenant.host, id)));
+        }
+        copies
+    }
+
+    /// The ids a cleanup deletes on *tenant* whatever pull requests close:
+    /// those the inflight records list for it, and the staging copies that only
+    /// merged ones hold, with the rules those replace (docs/cli/deploy.md, "A
+    /// `PREVIEW`-only tenant's own prune").
+    pub fn left_to_the_cleanup(&self, tenant: Tenant) -> BTreeSet<String> {
+        let platform = self.pipeline.platform.id;
+        let mut ids = self.recorded(tenant, &["displaced", "duplicates"]);
+        for record in self.pipeline.repository.records(RECORDS) {
+            for name in tenant.staging_names() {
+                let changes = record["changes"][platform][name].as_array();
+                let numbers = changes.into_iter().flatten();
+                let mut numbers = numbers.filter_map(|change| change["number"].as_u64());
+                let binding = &record["platforms"][platform][name];
+                if !binding.is_null() && !numbers.any(|it| self.pipeline.forge[&it] == "open") {
+                    ids.insert(id_of(binding));
+                    ids.extend(replaced(binding));
+                }
+            }
+        }
+        ids
     }
 
     /// The ids the shards bind on *tenant*.

@@ -54,6 +54,14 @@ const CHANGES: [(&str, Change); 10] = [
     ("rename 3", Change::Rename(3)),
 ];
 
+/// The changes a platform that keeps a rule's name answers with another rule.
+const REPLACING: [Change; 4] = [
+    Change::Rename(1),
+    Change::Rename(2),
+    Change::Rename(3),
+    Change::ToggleField,
+];
+
 const TROUBLES: [(&str, Trouble); 4] = [
     ("refused", Trouble::Refused),
     ("unanswered", Trouble::Unanswered),
@@ -278,6 +286,10 @@ fn dealt(dice: &mut Dice, number: u64, tenants: u8) -> Vec<Op> {
 /// *layout*. Two kinds of step are dealt, one after the other from history to
 /// history, so that a run of a few plays every kind; the rest are drawn. A
 /// step that would not apply is as likely as any: the world skips it.
+///
+/// Where a rule keeps its name ([`Platform::keeps_names`]), most steps are of
+/// the first rule, and half the changes of it make it another: what goes wrong
+/// there takes several of one rule in turn.
 pub fn draw(platform: &Platform, layout: Layout, seed: u64, steps: usize) -> Vec<Op> {
     let dice = &mut Dice::new(&format!("{} {layout:?}", platform.id), seed);
     let tenants = u8::try_from(layout.tenants().len()).expect("a few tenants");
@@ -291,10 +303,17 @@ pub fn draw(platform: &Platform, layout: Layout, seed: u64, steps: usize) -> Vec
         history.extend(dealt(dice, number, tenants));
     }
     while history.len() < steps {
-        let slot = 1 + dice.small(3);
-        let letter = dice.pick(&Letter::ALL);
+        let first = platform.keeps_names && dice.roll(4) > 0;
+        let slot = 1 + dice.small(if first { 2 } else { 3 });
+        let letter = if first {
+            Letter('a')
+        } else {
+            dice.pick(&Letter::ALL)
+        };
         let step = match dice.roll(20) {
+            0..=8 if first && dice.roll(2) == 0 => Op::Push(slot, letter, dice.pick(&REPLACING)),
             0..=8 => Op::Push(slot, letter, dice.pick(&CHANGES).1),
+            9 if first => Op::Close(slot),
             9..=11 => Op::Merge(slot),
             12 => Op::Close(slot),
             13 => Op::DailyCleanup,

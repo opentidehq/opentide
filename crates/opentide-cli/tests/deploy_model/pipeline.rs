@@ -49,6 +49,14 @@ impl Tenant {
         self.entries.iter().map(|(name, _)| *name)
     }
 
+    /// Its names only pull requests' runs deploy to: their state is the
+    /// inflight record.
+    pub fn staging_names(self) -> impl Iterator<Item = &'static str> {
+        let staging = self.entries.iter();
+        let staging = staging.filter(|(_, strategies)| !strategies.contains(&"RELEASE"));
+        staging.map(|(name, _)| *name)
+    }
+
     /// Whether it accepts `RELEASE` runs.
     pub fn takes_releases(self) -> bool {
         self.takes("RELEASE")
@@ -217,6 +225,14 @@ pub struct Ran {
     /// Whether it is the job before it, which succeeded, run again with
     /// nothing changed in between.
     pub again: bool,
+}
+
+impl Ran {
+    /// What the tenant at *host* held after each write of the job.
+    pub fn moments(&self, host: &str) -> impl Iterator<Item = &[Remote]> {
+        let sent = self.exchanges.iter().filter(move |sent| sent.host == host);
+        sent.filter_map(|sent| sent.left.as_deref())
+    }
 }
 
 impl std::fmt::Display for Ran {

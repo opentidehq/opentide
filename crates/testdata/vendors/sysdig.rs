@@ -94,8 +94,8 @@ pub struct Sysdig {
 
 impl Sysdig {
     /// An account that has Sysdig's own rules of *names*, and three policies:
-    /// Sysdig's own and the tenant's, which hold those rules, and one of
-    /// another team, which holds none.
+    /// Sysdig's own, which holds those rules, the tenant's, which holds every
+    /// second one, and one of another team, which holds none.
     pub fn with_default_rules(names: &[String]) -> Self {
         let policy = |id: u64, name: &str, template: u64, held: &[String]| {
             json!({
@@ -104,9 +104,10 @@ impl Sysdig {
                 "rules": held.iter().map(|name| entry(name)).collect::<Vec<_>>(),
             })
         };
+        let shared: Vec<String> = names.iter().step_by(2).cloned().collect();
         let policies = vec![
             policy(3, "Sysdig Runtime Threat Detection", 12, names),
-            policy(CONFIGURED, "opentide managed detections", 0, names),
+            policy(CONFIGURED, "opentide managed detections", 0, &shared),
             policy(8, "Ünïcode policy", 0, &[]),
         ];
         let mut account = Self {
