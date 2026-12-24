@@ -2422,9 +2422,9 @@ fn a_broken_shard_on_disk_is_in_the_first_pull_and_a_document_pull() {
 
 /// Typing in an object checks that object, not every object of the workspace
 /// again: the findings of every object are made once, and an edit that leaves
-/// what other objects' checks read as it was (a UUID, a name) checks the file
-/// it changed alone; one that changes a name checks them all again, as the
-/// other objects may now be told of it.
+/// what other objects' checks read as it was checks the file it changed alone;
+/// one that changes a name checks the files that may be told of it too; one
+/// that changes a UUID checks them all again.
 #[test]
 fn a_keystroke_checks_the_file_it_changed_not_every_object() {
     let scratch = workspace("workspace-pull-incremental", true);
@@ -2471,8 +2471,16 @@ fn a_keystroke_checks_the_file_it_changed_not_every_object() {
     edit(&mut lsp, 4, &renamed);
     assert_eq!(
         validations(&mut lsp),
-        (2, 2),
-        "a new name did not check every object again"
+        (1, 3),
+        "a new name checked every object again"
+    );
+    let other = renamed.replacen("8002-000000000001", "8002-0000000000ff", 1);
+    assert_ne!(other, renamed, "the fixture has a UUID");
+    edit(&mut lsp, 5, &other);
+    assert_eq!(
+        validations(&mut lsp),
+        (2, 3),
+        "a new UUID did not check every object again"
     );
 }
 

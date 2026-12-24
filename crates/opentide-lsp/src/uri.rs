@@ -42,6 +42,9 @@ pub fn uri_to_path(uri: &str) -> String {
 /// `opentide-object:<uuid>` a host supplied), is that URI. A drive letter
 /// (`c:/x`) is not a scheme.
 pub fn path_to_uri(path: &str) -> String {
+    if is_plain_absolute(path) {
+        return format!("file://{path}");
+    }
     if path.starts_with("file://") {
         return path.to_string();
     }
@@ -57,6 +60,22 @@ pub fn path_to_uri(path: &str) -> String {
     let slash = if normalized.starts_with('/') { "" } else { "/" };
     let encoded = percent_encoding::utf8_percent_encode(&normalized, PATH_ESCAPED);
     format!("file://{slash}{encoded}")
+}
+
+/// Whether `path` is an absolute path with nothing to escape or normalise
+/// (an empty, `.` or `..` component): its URI is `file://` and the path. Most
+/// object files are, and `url` parses each one twice.
+fn is_plain_absolute(path: &str) -> bool {
+    cfg!(not(windows))
+        && path.strip_prefix('/').is_some_and(|rest| {
+            rest.split('/').all(|part| {
+                !part.is_empty()
+                    && !part.starts_with('.')
+                    && part
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+            })
+        })
 }
 
 /// What [`path_to_uri`] escapes: every byte but the unreserved characters,
@@ -121,6 +140,17 @@ fn percent_decode(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    proptest::proptest! {
+        /// A plain path's URI is the one `url` makes of it.
+        #[test]
+        fn a_plain_path_is_its_uri(path in "(/?[a-c.% é_-]{0,3}){1,5}/?") {
+            #[cfg(any(unix, target_os = "wasi"))]
+            if is_plain_absolute(&path) {
+                proptest::prop_assert_eq!(Some(path_to_uri(&path)), file_uri_of(&path));
+            }
+        }
+    }
 
     #[test]
     fn file_uris_become_paths_and_back() {

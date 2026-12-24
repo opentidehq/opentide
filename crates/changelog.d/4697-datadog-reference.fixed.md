@@ -1,0 +1,2 @@
+#### `opentide-workspace`
+- **`datadog_rule_reference` follows the rule it names** ([#4697](https://github.com/opentidehq/opentide/issues/4697)): when a rule gets or loses its `datadog` block, `Invalidation::cross_changed` is set, so an editor no longer keeps the old finding on the rules that count its signals. A key inside a Graylog, Exabeam or Google SecOps block no longer sets it: only a change of the name the platform gives the rule does.

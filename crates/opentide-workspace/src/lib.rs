@@ -67,6 +67,8 @@ pub use index::{Index, Object};
 pub use root::RootOptions;
 pub use session::{Session, SessionStats};
 pub use signals::effective_signals;
-pub use workspace::{Change, ChangeKind, Invalidation, OpenError, Options, Stats, Workspace};
+pub use workspace::{
+    Change, ChangeKind, Invalidation, OpenError, Options, Renamed, Stats, Workspace,
+};
 
 use opentide_core::text::cut;

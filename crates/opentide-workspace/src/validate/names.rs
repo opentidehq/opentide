@@ -11,7 +11,9 @@
 //! same objects and sources.
 
 use opentide_schema::objects::platform::google_secops::advisories;
-use opentide_schema::objects::platform::{bitdefender, carbon_black, exabeam, graylog, harfanglab};
+use opentide_schema::objects::platform::{
+    bitdefender, carbon_black, datadog, exabeam, graylog, harfanglab,
+};
 use opentide_schema::tree::{Node, Value};
 
 use crate::index::{Index, Source};
@@ -104,11 +106,14 @@ pub(crate) fn exabeam_key(document: &opentide_schema::node::Document) -> Option<
     source_uuid(document.root_node()?).map(|uuid| uuid.to_string())
 }
 
-/// What [`NameGroups`] reads of one file's document: its Exabeam UUID, its
+/// What the cross-rule checks read of one file's document. A check that reads
+/// more of another rule adds it here: an edit that leaves these as they are
+/// checks no other rule. [`NameGroups`] reads its Exabeam UUID, its
 /// Graylog title, its enabled Exabeam name, its Google SecOps rule name, its
 /// GravityZone name,
 /// where its Carbon Black Cloud report lands, its HarfangLab kind and name,
-/// each as the check resolves it. Which files are rule objects and sources,
+/// each as the check resolves it. `datadog_rule_reference` reads whether the
+/// rule has a Datadog block. Which files are rule objects and sources,
 /// and under which UUID the index holds them, is what
 /// [`crate::Invalidation::identity_changed`] compares.
 #[derive(Debug, PartialEq, Eq)]
@@ -120,6 +125,7 @@ pub(crate) struct Facts {
     bitdefender: Option<bitdefender::names::EnabledName>,
     carbon_black: Option<carbon_black::ReportTarget>,
     harfanglab: Option<(harfanglab::Kind, String)>,
+    datadog: bool,
 }
 
 /// [`Facts`] of a parse; `None` for one that did not load or has no root.
@@ -136,5 +142,6 @@ pub(crate) fn facts(parsed: &Parsed) -> Option<Facts> {
         bitdefender: bitdefender::names::enabled_name(root),
         carbon_black: carbon_black::report_target(root),
         harfanglab: harfanglab::sent_name(root).map(|(kind, name)| (kind, name.to_owned())),
+        datadog: datadog::has_block(root),
     })
 }

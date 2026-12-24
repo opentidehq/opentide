@@ -1157,7 +1157,7 @@ fn exabeam_names(
 /// `from: signals` query names, under `rules`, a UUID that is no rule of the
 /// workspace, a rule with no `datadog` block, or the rule itself.
 fn datadog_rule_references(index: &Index, work: &[Subject<'_>]) -> Vec<Diagnostic> {
-    use opentide_schema::objects::platform::datadog::{RULE_REFERENCE, rule_references};
+    use opentide_schema::objects::platform::datadog::{RULE_REFERENCE, has_block, rule_references};
     let mut out = Vec::new();
     for subject in work.iter().filter(|subject| subject.family == "rule") {
         let Some(root) = subject.document.root_node() else {
@@ -1170,12 +1170,7 @@ fn datadog_rule_references(index: &Index, work: &[Subject<'_>]) -> Vec<Diagnosti
                 match index.get("rule", &uuid) {
                     None => format!("{uuid} names no rule of the workspace"),
                     Some(named) => {
-                        let has_block = named
-                            .root()
-                            .and_then(|root| root.get("configurations"))
-                            .and_then(|configurations| configurations.get("datadog"))
-                            .is_some();
-                        if has_block {
+                        if named.root().is_some_and(has_block) {
                             continue;
                         }
                         format!(
@@ -1286,6 +1281,22 @@ fn folded(uuid: &str) -> std::borrow::Cow<'_, str> {
     } else {
         std::borrow::Cow::Borrowed(uuid)
     }
+}
+
+/// Whether a UUID one of `files` writes, an object's or a signal's, is written
+/// twice, there or in another file.
+pub(crate) fn share_an_id(index: &Index, files: &HashSet<PathBuf>) -> bool {
+    let rows = id_rows(index);
+    let files = crate::paths::needles(files);
+    let mut theirs: HashSet<std::borrow::Cow<'_, str>> = HashSet::new();
+    let (own, others): (Vec<_>, Vec<_>) = rows
+        .iter()
+        .partition(|row| crate::paths::any_is(&files, row.path));
+    own.iter()
+        .any(|row| !theirs.insert(folded(row.uuid.as_ref())))
+        || others
+            .iter()
+            .any(|row| theirs.contains(&folded(row.uuid.as_ref())))
 }
 
 /// Whether any UUID is written twice, in any case: some row of [`id_rows`] has the UUID of
@@ -3368,6 +3379,8 @@ impl Workspace {
             .iter()
             .flat_map(|file| [file.clone(), fs.resolve(file)])
             .collect();
+        let wanted = crate::paths::needles(&wanted);
+        let links = self.links();
         let mut issues: Vec<Diagnostic> = self
             .index()
             .objects
@@ -3378,11 +3391,11 @@ impl Workspace {
             // `wanted`: the rule of a UUID two paths name stands in the
             // index at the later path (#2315).
             .filter(|object| {
-                wanted.contains(&object.path)
-                    || self
-                        .links()
-                        .get(&object.path)
-                        .is_some_and(|target| wanted.contains(target))
+                crate::paths::any_is(&wanted, &object.path)
+                    || (!links.is_empty()
+                        && links
+                            .get(&object.path)
+                            .is_some_and(|target| crate::paths::any_is(&wanted, target)))
             })
             .filter_map(|object| {
                 let subject = Subject {

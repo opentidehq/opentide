@@ -768,11 +768,11 @@ mod loading {
         );
         assert!(done.identity_changed, "{done:?}");
 
-        // A platform block the cross-rule checks compare is read by the
+        // The name a platform's enabled block gives the rule is read by the
         // other rules' findings.
         let block = |name: &str| {
             format!(
-                "name: n\nmetadata:\n  uuid: r-2\nconfigurations:\n  google_secops:\n    name: {name}\n"
+                "name: n\nmetadata:\n  uuid: r-2\nconfigurations:\n  google_secops:\n    enabled: true\n    name: {name}\n"
             )
         };
         let done = on(&fs, &mut workspace, "/ws/objects/rules/r2.yml", &block("a"));

@@ -12,6 +12,7 @@ use rayon::prelude::*;
 use vstd::prelude::*;
 
 use crate::config::{self, ConfigError, Configuration};
+use crate::diagnostic::Diagnostic;
 use crate::discover;
 use crate::fs::{self, FileSystem};
 use crate::index::{self, FamilyScan, Index};
@@ -131,11 +132,41 @@ pub struct Invalidation {
     /// retargeted a symbolic link: a host that keys findings by the file a
     /// path resolves to checks every object again.
     pub identity_changed: bool,
-    /// The platform blocks the cross-rule checks compare (Graylog titles,
-    /// Exabeam and Google SecOps names), or the names they resolve to, are
-    /// not what they were in a rule of `changed`: the findings of other
-    /// rules may change too.
+    /// What the cross-rule checks read of a rule of `changed` (the name each
+    /// platform gives it, whether it has the block another rule refers to) is
+    /// not what it was: the findings of other rules may change too. The rest
+    /// of a platform's block, its query included, is no other rule's.
     pub cross_changed: bool,
+    /// Set when all of [`identity_changed`](Self::identity_changed) is the
+    /// name of objects or signals: which other files that reaches.
+    pub renamed: Option<Renamed>,
+}
+
+/// What a change of nothing but names does to the other objects' findings
+/// ([`Invalidation::renamed`]).
+///
+/// A check reads another object's name only to word a finding it makes for
+/// another reason: the nearest name to a reference that names no object, the
+/// name of the signal a binding reuses. So a name another object has never
+/// makes or clears a finding, but for the file names lint expects
+/// ([`restemmed`](Self::restemmed)) and the names platforms compare across
+/// rules ([`Invalidation::cross_changed`]): a host that keeps findings checks
+/// again the files of [`Invalidation::changed`], the ones below, and each
+/// file with a finding [`Self::may_word`] is true of.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Renamed {
+    /// The files whose expected stem is another than it was
+    /// (`filename_mismatch`), the renamed object's own included.
+    pub restemmed: Vec<PathBuf>,
+}
+
+impl Renamed {
+    /// Whether `finding`'s words may hold another object's name: each such
+    /// finding is an error.
+    #[must_use]
+    pub fn may_word(finding: &Diagnostic) -> bool {
+        finding.is_error()
+    }
 }
 
 /// A loaded workspace. A clone shares the parses and the index, and is
@@ -1069,7 +1100,6 @@ impl Workspace {
         };
         // What the other objects' checks read of these files, before.
         let identity = identity_facts(&self.index, &edited);
-        let blocks = block_facts(&self.index, &edited);
         // An edit that keeps an object's identity can still change the UUID
         // `id_rows` lists: a file with a top-level `uuid` is the object that
         // names, and its `metadata.uuid` is the row.
@@ -1090,8 +1120,14 @@ impl Workspace {
         self.parsed.extend(fresh);
         // Each file is the object it was, in an index with no UUID used
         // twice: what `needs_every_check` asks is false.
-        let identity_changed = identity != identity_facts(&self.index, &edited);
-        if identity_changed {
+        let identity_after = identity_facts(&self.index, &edited);
+        let identity_changed = identity != identity_after;
+        let renamed = if identity_changed && differ_in_names_alone(&identity, &identity_after) {
+            self.rename(&named, stale)
+        } else {
+            None
+        };
+        if identity_changed && renamed.is_none() {
             self.lint_records.forget_stems();
             self.validate_vocabularies = Arc::default();
             self.duplicate_ids = Arc::default();
@@ -1113,8 +1149,38 @@ impl Workspace {
             affected,
             changed,
             identity_changed,
-            cross_changed: blocks != block_facts(&self.index, &edited),
+            // The caller compares what the cross-rule checks read.
+            cross_changed: false,
+            renamed,
         })
+    }
+
+    /// The objects `named` (family and UUID) have other names and are
+    /// otherwise the objects they were: puts the names in what the workspace
+    /// keeps of every object, in place of making it again from each of them.
+    /// `None`, with nothing left to trust in it, when it cannot: another file
+    /// has a UUID of one of `files`, theirs (each is told of the other by
+    /// name), a clone shares what is kept, or no run made it yet.
+    fn rename(&mut self, named: &[(String, String)], files: &HashSet<PathBuf>) -> Option<Renamed> {
+        if Arc::get_mut(&mut self.lint_records).is_none()
+            || self.has_duplicate_ids() && crate::validate::share_an_id(&self.index, files)
+        {
+            return None;
+        }
+        let mut renamed = Renamed::default();
+        for (family, uuid) in named {
+            let object = self.index.get(family, uuid)?;
+            let name = object.root().and_then(|root| root.get("name"));
+            renamed
+                .restemmed
+                .extend(self.restemmed(&object.path, name)?);
+            Arc::get_mut(&mut self.validate_vocabularies)?
+                .get_mut()?
+                .rename(family, uuid, crate::validate::objects::object_name(object));
+        }
+        renamed.restemmed.sort();
+        renamed.restemmed.dedup();
+        Some(renamed)
     }
 
     /// The options it was opened with.
@@ -1230,6 +1296,23 @@ impl Workspace {
         self.stats
     }
 
+    /// Those of `files` the workspace holds, as it names them: the ones that
+    /// loaded and the ones that did not. A few files are compared with each
+    /// held one; no path the workspace holds is hashed for them.
+    pub fn held(&self, files: &HashSet<PathBuf>) -> Vec<PathBuf> {
+        let wanted = Reread::of(files);
+        let sources = self.index.sources.iter().map(|source| &source.path);
+        let errors = self.index.load_errors.iter().map(|error| &error.path);
+        let mut held: Vec<PathBuf> = sources
+            .chain(errors)
+            .filter(|path| wanted.contains(path))
+            .cloned()
+            .collect();
+        held.sort();
+        held.dedup();
+        held
+    }
+
     /// Each object file that is a symbolic link, and what it resolves to.
     pub fn links(&self) -> &HashMap<PathBuf, PathBuf> {
         &self.links
@@ -1290,8 +1373,12 @@ impl Workspace {
             match self.reread_in_place(&stale) {
                 Ok(mut invalidation) => {
                     let names_changed = names != name_facts(&self.parsed, &stale);
-                    self.keep_name_groups(!invalidation.identity_changed && !names_changed);
-                    invalidation.cross_changed |= names_changed;
+                    // Names alone leave which files are rules, and under which
+                    // UUIDs, as they were.
+                    let same_rules =
+                        !invalidation.identity_changed || invalidation.renamed.is_some();
+                    self.keep_name_groups(same_rules && !names_changed);
+                    invalidation.cross_changed = names_changed;
                     return Ok(invalidation);
                 }
                 Err(reread) => {
@@ -1322,26 +1409,49 @@ impl Workspace {
         reread.extend(nested.iter().cloned());
         reread.sort();
         reread.dedup();
-        let (identity_changed, cross_changed) = what_others_read(&before, &self.index, &paths);
+        let edited = Edited::Files(&paths);
+        let identity = identity_facts(&before, &edited);
+        let identity_after = identity_facts(&self.index, &edited);
         // What the facts above cannot say, taken as a change of identity: the
         // checks of the other objects are made again, and the expected file
         // names forgotten. So is a nested file that came, went or changed, and
         // a file a link names differently now (#1777): the file the editor
         // keys its findings by may be another.
-        let identity_changed = identity_changed
-            || links_changed
+        // A file that claims another `metadata.uuid` than it did may come to
+        // share it, or stop: a finding on another file.
+        let unsaid = links_changed
             || !nested.is_empty()
+            || uuid_rows != uuid_row_facts(&self.parsed, &paths)
             || needs_every_check(&before, &self.index, &paths);
-        self.forget_derived(identity_changed, configuration, &uuid_rows, &paths);
-        self.keep_name_groups(names_kept && !identity_changed && !configuration);
+        let identity_changed = unsaid || identity != identity_after;
+        // The edit of an objective is one of these: its index is assembled
+        // again whatever it changed.
+        let renamed = if identity_changed
+            && content_only
+            && !unsaid
+            && differ_in_names_alone(&identity, &identity_after)
+        {
+            let objects: Vec<(String, String)> = edited
+                .objects(&self.index)
+                .into_iter()
+                .map(|object| (object.family.clone(), object.uuid.clone()))
+                .collect();
+            self.rename(&objects, &paths)
+        } else {
+            None
+        };
+        let identity_lost = identity_changed && renamed.is_none();
+        self.forget_derived(identity_lost, configuration, &uuid_rows, &paths);
+        self.keep_name_groups(names_kept && !identity_lost && !configuration);
         Ok(Invalidation {
             full: false,
             configuration,
             reparsed,
-            affected: affected(&before, &self.index, &Edited::Files(&paths)),
+            affected: affected(&before, &self.index, &edited),
             changed: reread,
             identity_changed: identity_changed || configuration,
-            cross_changed: cross_changed || names_changed || configuration,
+            cross_changed: names_changed || configuration,
+            renamed,
         })
     }
 }
@@ -1442,6 +1552,7 @@ impl Workspace {
             changed: reread,
             identity_changed: true,
             cross_changed: true,
+            renamed: None,
         })
     }
 
@@ -1591,52 +1702,16 @@ fn stale_scan_steps(n: usize) {
     STALE_SCAN_STEPS.set(STALE_SCAN_STEPS.get() + n);
 }
 
-/// `node` as text, where it is written ignored: scalars as they are, a
-/// collection with its contents, so two nodes that say the same dump the same.
-fn dump(node: opentide_schema::tree::Node<'_>, out: &mut String) {
-    use opentide_schema::tree::Value;
-    match node.value() {
-        Value::Seq(items) => {
-            out.push('[');
-            for item in items {
-                dump(item, out);
-                out.push(',');
-            }
-            out.push(']');
-        }
-        Value::Map(entries) => {
-            out.push('{');
-            for entry in entries {
-                dump(entry.key, out);
-                out.push(':');
-                dump(entry.value, out);
-                out.push(',');
-            }
-            out.push('}');
-        }
-        // A string is quoted: `1` and `"1"` are not one value.
-        Value::Str(text) | Value::Datetime(text) => {
-            out.push_str(&format!("{text:?}"));
-        }
-        Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_) => {
-            out.push_str(&node.to_string());
-        }
-    }
-}
-
 /// Whether an edit of the files in `paths` is anything but an ordinary edit
-/// inside files that are, before and after it, objects the index holds, in a
-/// workspace with no UUID used twice. A file the index holds as a source but
-/// not as an object (no UUID, a UUID that is not text, a root that is not a
-/// mapping, a duplicate's displaced file) or that failed to load, one that is
-/// in one index and not the other (an added, deleted or renamed file), and
-/// any duplicate UUID make findings and expected file names of other files
-/// depend on it in ways the facts of [`what_others_read`] do not say: the
-/// whole workspace is checked again.
+/// inside files that are, before and after it, objects the index holds or
+/// files whose UUID a later file has too. A file the index holds as a source
+/// but as neither (no UUID, a UUID that is not text, a root that is not a
+/// mapping) or that failed to load, one that is in one index and not the
+/// other (an added, deleted or renamed file), and an objective that shares
+/// its UUID (the signals of both files are looked up by it) make findings and
+/// expected file names of other files depend on it in ways the facts of
+/// [`identity_facts`] do not say: the whole workspace is checked again.
 fn needs_every_check(before: &Index, after: &Index, paths: &HashSet<PathBuf>) -> bool {
-    if !before.duplicates.is_empty() || !after.duplicates.is_empty() {
-        return true;
-    }
     let holds_source = |index: &Index, path: &Path| {
         index.sources.iter().any(|source| source.path == path)
             || index.load_errors.iter().any(|error| error.path == path)
@@ -1646,12 +1721,29 @@ fn needs_every_check(before: &Index, after: &Index, paths: &HashSet<PathBuf>) ->
             .objects
             .values()
             .any(|objects| objects.values().any(|object| object.path == path))
+            || index
+                .duplicates
+                .iter()
+                .any(|displaced| displaced.path == path)
+    };
+    let shares_an_objective = |index: &Index, path: &Path| {
+        index
+            .duplicates
+            .iter()
+            .filter(|displaced| displaced.family == "objective")
+            .any(|displaced| {
+                displaced.path == path
+                    || index
+                        .get(&displaced.family, &displaced.uuid)
+                        .is_some_and(|object| object.path == path)
+            })
     };
     paths.iter().any(|path| {
         holds_source(before, path) != holds_source(after, path)
-            || [before, after]
-                .iter()
-                .any(|index| holds_source(index, path) && !holds_object(index, path))
+            || [before, after].iter().any(|index| {
+                holds_source(index, path) && !holds_object(index, path)
+                    || shares_an_objective(index, path)
+            })
     })
 }
 
@@ -1660,30 +1752,30 @@ fn needs_every_check(before: &Index, after: &Index, paths: &HashSet<PathBuf>) ->
 /// path is cheaper than hashing that path, every component of it, which made
 /// these walks a third of an edit's bookkeeping at 5,000 objects (#2122). A
 /// set of many files is hashed as before; the answer is the set's either way.
-struct Reread<'a>(&'a HashSet<PathBuf>);
+struct Reread<'a> {
+    files: &'a HashSet<PathBuf>,
+    /// The files, when they are few enough to compare one by one.
+    few: Vec<crate::paths::Needle<'a>>,
+}
 
-impl Reread<'_> {
+impl<'a> Reread<'a> {
     /// How many files are compared one by one before the set is hashed.
     const COMPARED: usize = 16;
 
-    fn contains(&self, path: &Path) -> bool {
-        if self.0.len() <= Self::COMPARED {
-            self.0.iter().any(|reread| reread == path)
-        } else {
-            self.0.contains(path)
+    fn of(files: &'a HashSet<PathBuf>) -> Self {
+        Self {
+            files,
+            few: crate::paths::needles(files.iter().take(Self::COMPARED)),
         }
     }
-}
 
-/// What the other objects' checks read of the objects in `paths`, in each
-/// index: whether it is the same before and after, then what the cross-rule
-/// checks read of their platform blocks.
-fn what_others_read(before: &Index, after: &Index, paths: &HashSet<PathBuf>) -> (bool, bool) {
-    (
-        identity_facts(before, &Edited::Files(paths))
-            != identity_facts(after, &Edited::Files(paths)),
-        block_facts(before, &Edited::Files(paths)) != block_facts(after, &Edited::Files(paths)),
-    )
+    fn contains(&self, path: &Path) -> bool {
+        if self.files.len() <= Self::COMPARED {
+            crate::paths::any_is(&self.few, path)
+        } else {
+            self.files.contains(path)
+        }
+    }
 }
 
 /// What [`names::facts`] reads of each of `paths`, by path; a file the
@@ -1698,10 +1790,53 @@ fn name_facts(
         .collect()
 }
 
-/// What [`what_others_read`] compares: `(kind, family, uuid, name)`, an
-/// object, a file's displaced duplicate, a signal of such an object, or a
-/// platform block a cross-rule check compares.
-type Facts = BTreeSet<(u8, String, String, String)>;
+/// One thing the checks of other objects read of an object
+/// ([`identity_facts`]).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Fact {
+    Object {
+        family: String,
+        uuid: String,
+        name: String,
+    },
+    /// The TLP an objective's signals are shared under.
+    ObjectiveTlp { uuid: String, tlp: String },
+    /// A file another one displaced: it has the same UUID, and the finding
+    /// on the other names it.
+    Duplicate {
+        path: PathBuf,
+        family: String,
+        uuid: String,
+        name: String,
+    },
+    Signal {
+        owner: String,
+        uuid: String,
+        name: String,
+    },
+}
+
+impl Fact {
+    /// The fact with no name in it.
+    fn unnamed(&self) -> Self {
+        let mut fact = self.clone();
+        match &mut fact {
+            Self::Object { name, .. }
+            | Self::Duplicate { name, .. }
+            | Self::Signal { name, .. } => name.clear(),
+            Self::ObjectiveTlp { .. } => {}
+        }
+        fact
+    }
+}
+
+type Facts = BTreeSet<Fact>;
+
+/// Whether the same objects and signals are in both, whatever their names.
+fn differ_in_names_alone(before: &Facts, after: &Facts) -> bool {
+    let unnamed = |facts: &Facts| facts.iter().map(Fact::unnamed).collect::<Facts>();
+    unnamed(before) == unnamed(after)
+}
 
 /// The files an invalidation read again, and the objects in them when the
 /// caller knows which they are.
@@ -1730,7 +1865,7 @@ impl<'a> Edited<'a> {
     fn objects<'i>(&self, index: &'i Index) -> Vec<&'i index::Object> {
         match self {
             Self::Files(paths) => {
-                let paths = Reread(paths);
+                let paths = Reread::of(paths);
                 let mut found = Vec::new();
                 for objects in index.objects.values() {
                     object_scan_steps(objects.len());
@@ -1752,31 +1887,38 @@ impl<'a> Edited<'a> {
 
 /// What the other objects' checks read of the objects in the files `edited`.
 fn identity_facts(index: &Index, edited: &Edited<'_>) -> Facts {
-    let paths = Reread(edited.paths());
+    let paths = Reread::of(edited.paths());
     let mut facts = Facts::new();
     let mut owners: HashSet<&str> = HashSet::new();
     for object in edited.objects(index) {
-        let name = object
-            .root()
-            .and_then(|root| root.get("name"))
-            .map_or_else(|| object.uuid.clone(), |name| name.to_string());
         owners.insert(object.uuid.as_str());
-        facts.insert((0, object.family.clone(), object.uuid.clone(), name));
+        facts.insert(Fact::Object {
+            family: object.family.clone(),
+            uuid: object.uuid.clone(),
+            name: crate::validate::objects::object_name(object),
+        });
         // A binding's `signal_tlp` reads its owner's `metadata.tlp`: the findings of the
         // objectives that bind one of its signals change with it.
         if object.family == "objective"
             && let Some((tlp, _)) = object.root().and_then(crate::signals::tlp_of)
         {
-            facts.insert((4, String::new(), object.uuid.clone(), tlp.to_owned()));
+            facts.insert(Fact::ObjectiveTlp {
+                uuid: object.uuid.clone(),
+                tlp: tlp.to_owned(),
+            });
         }
     }
     for duplicate in index.duplicates.iter().filter(|d| paths.contains(&d.path)) {
-        facts.insert((
-            1,
-            duplicate.family.clone(),
-            duplicate.uuid.clone(),
-            String::new(),
-        ));
+        facts.insert(Fact::Duplicate {
+            path: duplicate.path.clone(),
+            family: duplicate.family.clone(),
+            uuid: duplicate.uuid.clone(),
+            name: duplicate
+                .document
+                .root_node()
+                .and_then(|root| root.get("name"))
+                .map_or_else(String::new, |name| name.to_string()),
+        });
     }
     for signal in index.signals.values() {
         if owners.contains(signal.owner.as_str()) {
@@ -1785,30 +1927,11 @@ fn identity_facts(index: &Index, edited: &Edited<'_>) -> Facts {
                 .node()
                 .get("name")
                 .map_or_else(|| signal.uuid.clone(), |name| name.to_string());
-            facts.insert((2, signal.owner.clone(), signal.uuid.clone(), name));
-        }
-    }
-    facts
-}
-
-/// The platform blocks the cross-rule checks compare, of the rules in the
-/// files `edited`.
-fn block_facts(index: &Index, edited: &Edited<'_>) -> Facts {
-    let mut facts = Facts::new();
-    for rule in edited
-        .objects(index)
-        .into_iter()
-        .filter(|object| object.family == "rule")
-    {
-        let Some(configurations) = rule.root().and_then(|root| root.get("configurations")) else {
-            continue;
-        };
-        for platform in ["graylog", "exabeam", "google_secops"] {
-            if let Some(block) = configurations.get(platform) {
-                let mut text = String::new();
-                dump(block, &mut text);
-                facts.insert((3, platform.to_owned(), rule.uuid.clone(), text));
-            }
+            facts.insert(Fact::Signal {
+                owner: signal.owner.clone(),
+                uuid: signal.uuid.clone(),
+                name,
+            });
         }
     }
     facts
@@ -1819,9 +1942,16 @@ fn block_facts(index: &Index, edited: &Edited<'_>) -> Facts {
 /// that were read again: the objects in them (in either index), the objects
 /// that reference or are referenced by those, and the signals they own.
 fn affected(before: &Index, after: &Index, edited: &Edited<'_>) -> BTreeSet<String> {
-    let paths = Reread(edited.paths());
+    let paths = Reread::of(edited.paths());
+    // Each reference of an index is read: an edit made in place has one index.
+    let both = [before, after];
+    let indexes = if std::ptr::eq(before, after) {
+        &both[..1]
+    } else {
+        &both[..]
+    };
     let mut out: BTreeSet<String> = BTreeSet::new();
-    for index in [before, after] {
+    for index in indexes {
         out.extend(
             edited
                 .objects(index)
@@ -1844,7 +1974,7 @@ fn affected(before: &Index, after: &Index, edited: &Edited<'_>) -> BTreeSet<Stri
         .collect();
     let named = |uuid: &str| folded.contains(index::fold_uuid(uuid).as_ref());
     let mut more: Vec<String> = Vec::new();
-    for index in [before, after] {
+    for index in indexes {
         more.extend(
             index
                 .signals
@@ -1882,10 +2012,92 @@ mod tests {
 
     use super::{
         Change, Edited, OBJECT_SCAN_STEPS, Options, STALE_SCAN_STEPS, Workspace, affected,
-        block_facts, identity_facts,
+        identity_facts,
     };
     use crate::fs::{FileSystem, MemoryFs};
     use crate::root::RootOptions;
+
+    /// An edit that changes nothing but a name says so, with the files whose
+    /// expected file name moves, and leaves what the workspace keeps of every
+    /// object as a fresh one makes it; an edit that changes more does not.
+    #[test]
+    fn a_change_of_name_alone_names_the_files_it_reaches() {
+        let object = |n: usize, name: &str| {
+            format!("name: {name}\nmetadata:\n  uuid: 00000000-0000-4000-8003-{n:012}\n")
+        };
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations");
+        let path = |n: usize| PathBuf::from(format!("/ws/objects/rules/{n}.yaml"));
+        for (n, name) in [(1, "One"), (2, "Two"), (3, "Three")] {
+            fs.write(path(n), object(n, name));
+        }
+        let objective = |name: &str, signal: &str| {
+            format!(
+                "name: {name}\nmetadata:\n  uuid: 00000000-0000-4000-8002-000000000009\n\
+                 objective:\n  signals:\n    - name: {signal}\n      \
+                 uuid: 00000000-0000-4000-8004-000000000009\n"
+            )
+        };
+        let library = "/ws/objects/objectives/nine.yaml";
+        fs.write(library, objective("Nine", "Signal"));
+        let open = || {
+            Workspace::open(
+                Arc::clone(&fs) as Arc<dyn FileSystem>,
+                Options {
+                    roots: RootOptions {
+                        repo: Some(PathBuf::from("/ws")),
+                        cwd: PathBuf::from("/ws"),
+                        ..RootOptions::default()
+                    },
+                },
+            )
+            .unwrap()
+        };
+        let mut ws = open();
+        // Before any run there is nothing kept to rename in.
+        fs.write(path(1), object(1, "Uno"));
+        let done = ws.invalidate(&[Change::changed(path(1))]).unwrap();
+        assert!(done.identity_changed && done.renamed.is_none(), "{done:?}");
+
+        let run = |ws: &Workspace| {
+            let _ = ws.editor_lint(None);
+            let _ = ws.has_duplicate_ids();
+            format!("{:?}", ws.validate_vocabularies())
+        };
+        run(&ws);
+        for (file, text, reached) in [
+            // The first file takes the stem the second wants too, then both
+            // it and the third want one, then the third leaves it.
+            (path(1), object(1, "Two"), vec![path(1), path(2)]),
+            (path(1), object(1, "Three"), vec![path(1), path(2), path(3)]),
+            (path(3), object(3, "Four"), vec![path(3)]),
+            (
+                library.into(),
+                objective("Ninth", "Signal"),
+                vec![library.into()],
+            ),
+            (library.into(), objective("Ninth", "Another"), vec![]),
+            (path(2), object(2, "\"\""), vec![path(2)]),
+        ] {
+            fs.write(&file, text.clone());
+            let done = ws.invalidate(&[Change::changed(&file)]).unwrap();
+            assert!(done.identity_changed && !done.cross_changed, "{text}");
+            assert_eq!(done.renamed.map(|to| to.restemmed), Some(reached), "{text}");
+            assert_eq!(run(&ws), run(&open()), "{text}");
+        }
+        // A UUID with the name is another object.
+        fs.write(path(3), object(4, "Five"));
+        let done = ws.invalidate(&[Change::changed(path(3))]).unwrap();
+        assert!(done.identity_changed && done.renamed.is_none(), "{done:?}");
+        run(&ws);
+        // A UUID two files have is worded with the names of both.
+        fs.write(path(3), object(1, "Five"));
+        ws.invalidate(&[Change::changed(path(3))]).unwrap();
+        run(&ws);
+        fs.write(path(3), object(1, "Six"));
+        let done = ws.invalidate(&[Change::changed(path(3))]).unwrap();
+        assert!(done.identity_changed && done.renamed.is_none(), "{done:?}");
+    }
 
     /// #1595: releasing the documents drops what was worked out from the
     /// index with it, so a later read works it out again from the empty
@@ -2624,7 +2836,7 @@ mod tests {
         let rule = |i: usize, title: &str| {
             format!(
                 "name: r{i}\nmetadata:\n  uuid: 00000000-0000-4000-8003-{i:012}\n\
-                 configurations:\n  graylog:\n    title: {title}\n"
+                 configurations:\n  graylog:\n    enabled: true\n    name: {title}\n"
             )
         };
         for i in 0..RULES {
@@ -2664,12 +2876,10 @@ mod tests {
         );
         let index = ws.index();
         assert!(!identity_facts(index, &files).is_empty());
-        assert!(!block_facts(index, &files).is_empty());
         assert_eq!(
             identity_facts(index, &files),
             identity_facts(index, &looked_up)
         );
-        assert_eq!(block_facts(index, &files), block_facts(index, &looked_up));
         assert_eq!(
             affected(index, index, &files),
             affected(index, index, &looked_up)
@@ -2694,5 +2904,9 @@ mod tests {
         let done = ws.invalidate(&[Change::changed(r3)]).unwrap();
         assert_eq!(OBJECT_SCAN_STEPS.get() - before, 0);
         assert!(!done.identity_changed && done.cross_changed, "{done:?}");
+        // What no other rule reads of the block is no other rule's.
+        fs.write(r3, format!("{}    query: x\n", rule(3, "other")));
+        let done = ws.invalidate(&[Change::changed(r3)]).unwrap();
+        assert!(!done.identity_changed && !done.cross_changed, "{done:?}");
     }
 }

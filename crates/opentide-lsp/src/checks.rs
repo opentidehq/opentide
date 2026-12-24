@@ -13,7 +13,8 @@ use opentide_workspace::validate::{
     ObjectMemo, Options as ValidateOptions, QueriesMode, Selection,
 };
 use opentide_workspace::{
-    Change, Diagnostic, FileSystem, MemoryFs, OpenError, Options, OsFs, RootOptions, Workspace,
+    Change, Diagnostic, FileSystem, MemoryFs, OpenError, Options, OsFs, Renamed, RootOptions,
+    Workspace,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::io;
@@ -231,6 +232,20 @@ pub(crate) struct WatchScope {
     pub object_folders: Vec<PathBuf>,
 }
 
+/// What the changes the workspace took mean for the kept findings of the files
+/// they did not touch, the least first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Others {
+    /// They are what a run would make.
+    Stand,
+    /// The ones that may hold an object's name are checked again
+    /// ([`Renamed::may_word`]).
+    MayWordAName,
+    /// Something the checks of other objects read changed: every object is
+    /// checked again.
+    Stale,
+}
+
 /// The findings of every object, and what they were made in.
 struct Kept {
     generation: u64,
@@ -289,9 +304,9 @@ pub(crate) struct RootChecks {
     /// The object files whose parse changed since [`all`](Self::all) was
     /// last made current.
     dirty: std::collections::BTreeSet<PathBuf>,
-    /// What other objects' checks read changed since: every object is
-    /// checked again.
-    stale: bool,
+    /// What the changes since mean for the kept findings of the files that did
+    /// not change.
+    others: Others,
     /// A deployment state shard changed since [`all`](Self::all) was last
     /// made current: the shards are scanned again.
     states_changed: bool,
@@ -346,7 +361,7 @@ impl Default for RootChecks {
             memo: (0, ObjectMemo::default()),
             validate_stops: 0,
             dirty: std::collections::BTreeSet::new(),
-            stale: false,
+            others: Others::Stand,
             states_changed: false,
             validations: (0, 0),
             revision: 0,
@@ -689,11 +704,19 @@ impl RootChecks {
                     // What the kept findings of every object need: the files
                     // that changed, and whether the others' checks read
                     // something that did.
-                    self.stale |= invalidation.full
+                    let stale = invalidation.full
                         || invalidation.configuration
-                        || invalidation.identity_changed
-                        || invalidation.cross_changed;
+                        || invalidation.cross_changed
+                        || (invalidation.identity_changed && invalidation.renamed.is_none());
+                    let now = match &invalidation.renamed {
+                        _ if stale => Others::Stale,
+                        Some(_) => Others::MayWordAName,
+                        None => Others::Stand,
+                    };
+                    self.others = self.others.max(now);
                     self.dirty.extend(invalidation.changed);
+                    self.dirty
+                        .extend(invalidation.renamed.into_iter().flat_map(|to| to.restemmed));
                 }),
                 None => {
                     self.all = None;
@@ -722,7 +745,7 @@ impl RootChecks {
             }
             if self.all.is_none() {
                 self.dirty.clear();
-                self.stale = false;
+                self.others = Others::Stand;
                 self.states_changed = false;
             }
         }
@@ -865,13 +888,14 @@ impl RootChecks {
             && let Ok(Some(kept)) = self.refresh_all(generation, epoch, None)
         {
             let holds = self.workspace.as_ref().is_some_and(|workspace| {
-                files.iter().all(|file| {
-                    workspace
+                let wanted: std::collections::HashSet<PathBuf> = files.iter().cloned().collect();
+                let held = workspace.held(&wanted);
+                held.len() == wanted.len()
+                    && !workspace
                         .index()
-                        .sources
+                        .load_errors
                         .iter()
-                        .any(|source| source.path == *file)
-                })
+                        .any(|error| wanted.contains(&error.path))
             });
             if holds {
                 let mut found: HashMap<PathBuf, Vec<Diagnostic>> = files
@@ -1075,7 +1099,7 @@ impl RootChecks {
         if self.all.as_ref().is_none_or(|kept| kept.epoch != epoch) {
             self.all = None;
             self.dirty.clear();
-            self.stale = true;
+            self.others = Others::Stale;
             self.states_changed = false;
         }
         if self.memo.0 != epoch {
@@ -1128,7 +1152,17 @@ impl RootChecks {
         let Some(workspace) = self.workspace.as_ref() else {
             return Ok(None);
         };
-        let kept = self.all.take().filter(|_| !self.stale);
+        if self.others == Others::MayWordAName
+            && let Some(kept) = &self.all
+        {
+            let worded = files_that_may_word_a_name(workspace, &kept.found);
+            self.dirty.extend(worded);
+            // Past this many, one run over every object is the cheaper one.
+            if self.dirty.len() > NARROWED.max(workspace.index().sources.len() / 4) {
+                self.others = Others::Stale;
+            }
+        }
+        let kept = self.all.take().filter(|_| self.others != Others::Stale);
         let states_changed = std::mem::take(&mut self.states_changed) && kept.is_some();
         let found = match kept {
             Some(Kept { found, .. }) if self.dirty.is_empty() && !states_changed => found,
@@ -1146,25 +1180,7 @@ impl RootChecks {
                 for key in &keys {
                     map.remove(key);
                 }
-                let present: std::collections::HashSet<&Path> = workspace
-                    .index()
-                    .sources
-                    .iter()
-                    .map(|source| source.path.as_path())
-                    .chain(
-                        workspace
-                            .index()
-                            .load_errors
-                            .iter()
-                            .map(|error| error.path.as_path()),
-                    )
-                    .collect();
-                let files: Vec<PathBuf> = self
-                    .dirty
-                    .iter()
-                    .filter(|file| present.contains(file.as_path()))
-                    .cloned()
-                    .collect();
+                let files = workspace.held(&self.dirty.iter().cloned().collect());
                 let _span = crate::timing::Span::new("validate: the files that changed");
                 self.revision += 1;
                 for key in &keys {
@@ -1204,7 +1220,7 @@ impl RootChecks {
             }
         };
         self.dirty.clear();
-        self.stale = false;
+        self.others = Others::Stand;
         self.all = Some(Kept {
             generation,
             epoch,
@@ -1212,6 +1228,30 @@ impl RootChecks {
         });
         Ok(Some(found))
     }
+}
+
+/// How many files a rename may have checked again by themselves in any
+/// workspace; in a larger one, a quarter of its files.
+const NARROWED: usize = 16;
+
+/// The files whose findings in `found` may hold another object's name, as
+/// the index names them: `found` is keyed by the path a file resolves to, a
+/// symbolic link's target.
+fn files_that_may_word_a_name(
+    workspace: &Workspace,
+    found: &HashMap<PathBuf, Vec<Diagnostic>>,
+) -> Vec<PathBuf> {
+    let worded: std::collections::HashSet<&PathBuf> = found
+        .iter()
+        .filter(|(_, findings)| findings.iter().any(Renamed::may_word))
+        .map(|(file, _)| file)
+        .collect();
+    let links = workspace
+        .links()
+        .iter()
+        .filter(|(_, target)| worded.contains(target))
+        .map(|(link, _)| link);
+    worded.iter().copied().chain(links).cloned().collect()
 }
 
 /// A run over every object stopped ([`RootChecks::all_findings_until`]).
@@ -2016,6 +2056,15 @@ mod tests {
         }
     }
 
+    /// `text`, an object's file, with its name `name`.
+    fn renamed(text: &str, name: &str) -> String {
+        let line = text
+            .lines()
+            .find(|line| line.starts_with("name: "))
+            .unwrap();
+        text.replacen(line, &format!("name: {name}"), 1)
+    }
+
     /// The steps editing a rule and its neighbours.
     fn edits_to_the_rule(fx: &KeptFixture) -> Vec<Step> {
         let rule = fx.rule.clone();
@@ -2057,7 +2106,7 @@ mod tests {
             ),
             (
                 "the rule's name",
-                false,
+                true,
                 Box::new(write(
                     &rule,
                     rule_text.replacen("name: Sentinel KQL Rule", "name: Another rule", 1),
@@ -2065,7 +2114,43 @@ mod tests {
             ),
             (
                 "the rule's name as it was",
-                false,
+                true,
+                Box::new(write(&rule, rule_text.clone())),
+            ),
+            (
+                "the rule names an objective that is not there, by its name",
+                true,
+                Box::new(write(
+                    &rule,
+                    rule_text.replace("00000000-0000-4000-8002-000000000001", "Minimal objective"),
+                )),
+            ),
+            (
+                "the objective renamed to what the rule calls it",
+                true,
+                Box::new(write(
+                    &objective,
+                    renamed(objective_text, "Minimal objective"),
+                )),
+            ),
+            (
+                "the objective renamed to something else",
+                true,
+                Box::new(write(&objective, renamed(objective_text, "Quite another"))),
+            ),
+            (
+                "the objective's name gone",
+                true,
+                Box::new(write(&objective, renamed(objective_text, "\"\""))),
+            ),
+            (
+                "the objective as it was",
+                true,
+                Box::new(write(&objective, objective_text.clone())),
+            ),
+            (
+                "the rule naming its objective again",
+                true,
                 Box::new(write(&rule, rule_text.clone())),
             ),
         ]
@@ -2092,7 +2177,7 @@ mod tests {
             ),
             (
                 "the rule's severity while a copy has its UUID",
-                false,
+                true,
                 Box::new(write(
                     &rule,
                     rule_text.replace("severity: High", "severity: Nope"),
@@ -2100,12 +2185,12 @@ mod tests {
             ),
             (
                 "a typed line in the copy",
-                false,
+                true,
                 Box::new(write(&copy, format!("{rule_text}\n# typed\n"))),
             ),
             (
                 "the copy's severity",
-                false,
+                true,
                 Box::new(write(
                     &copy,
                     rule_text.replace("severity: High", "severity: Nope"),
@@ -2113,7 +2198,7 @@ mod tests {
             ),
             (
                 "a typed line in the rule, which the copy duplicates",
-                false,
+                true,
                 Box::new(write(
                     &rule,
                     format!(
@@ -2121,6 +2206,26 @@ mod tests {
                         rule_text.replace("severity: High", "severity: Nope")
                     ),
                 )),
+            ),
+            (
+                "the copy renamed, which the rule's finding names",
+                false,
+                Box::new(write(&copy, renamed(rule_text, "A copy"))),
+            ),
+            (
+                "the rule renamed, which the copy's finding names",
+                false,
+                Box::new(write(&rule, renamed(rule_text, "The first"))),
+            ),
+            (
+                "the objective renamed, which shares no UUID",
+                true,
+                Box::new(write(&objective, renamed(objective_text, "A new name"))),
+            ),
+            (
+                "the objective's name as it was",
+                true,
+                Box::new(write(&objective, objective_text.clone())),
             ),
             (
                 "the rule mended",
@@ -2246,7 +2351,7 @@ mod tests {
             ),
             (
                 "the third rule is named as the first (a file name both want)",
-                false,
+                true,
                 Box::new(write(
                     &third,
                     with_block("3", "other_name")
@@ -2302,8 +2407,71 @@ mod tests {
             ),
             (
                 "the third rule's name as it was",
-                false,
+                true,
                 Box::new(write(&third, with_block("3", "other_name"))),
+            ),
+        ]
+    }
+
+    /// The steps editing what a rule reads of another rule's platform block.
+    fn edits_to_blocks_other_rules_read(fx: &KeptFixture) -> Vec<Step> {
+        let (second, third, copy) = (fx.second.clone(), fx.third.clone(), fx.copy.clone());
+        let other = |block: &str| {
+            fx.with_block("3", "other_name").replacen(
+                "configurations:\n",
+                &format!("configurations:\n{block}"),
+                1,
+            )
+        };
+        let counting = fx.with_block("2", "shared_name").replacen(
+            "configurations:\n",
+            "configurations:\n  datadog:\n    enabled: true\n    queries:\n      - query: \"*\"\n        \
+             from: signals\n        rules: [00000000-0000-4000-8003-000000000003]\n  \
+             exabeam:\n    enabled: true\n    name: One name\n",
+            1,
+        );
+        let datadog = "  datadog:\n    enabled: true\n    queries:\n      - query: \"*\"\n";
+        let exabeam = "  exabeam:\n    enabled: true\n    name: One name\n";
+        vec![
+            (
+                "a rule counts the signals of one with no Datadog block",
+                false,
+                Box::new(write(&second, counting)),
+            ),
+            (
+                "a key in a Google SecOps query",
+                true,
+                Box::new(write(&third, other("").replace("= \"X\"", "= \"XY\""))),
+            ),
+            (
+                "the rule counted gets a Datadog block",
+                false,
+                Box::new(write(&third, other(datadog))),
+            ),
+            (
+                "a key in its Datadog query",
+                true,
+                Box::new(write(&third, other(&datadog.replace('*', "a")))),
+            ),
+            (
+                "it loses the block",
+                false,
+                Box::new(write(&third, other(""))),
+            ),
+            (
+                "a later file takes its UUID",
+                false,
+                Box::new(write(&copy, other(""))),
+            ),
+            (
+                "the displaced file takes another rule's Exabeam name",
+                false,
+                Box::new(write(&third, other(exabeam))),
+            ),
+            (
+                "the displaced file names another",
+                false,
+                Box::new(write(&third, other(&exabeam.replace("One", "Another")))),
             ),
         ]
     }
@@ -2323,6 +2491,7 @@ mod tests {
             edits_renaming_the_rule(&fx),
             edits_to_google_secops_names(&fx),
             edits_renaming_with_a_shared_name(&fx),
+            edits_to_blocks_other_rules_read(&fx),
         ]
         .into_iter()
         .flatten()

@@ -3986,16 +3986,28 @@ pub mod codes {
         };
     }
 
+    /// Whether a code declares `marks deprecated`.
+    macro_rules! marks_deprecated {
+        () => {
+            false
+        };
+        (deprecated) => {
+            true
+        };
+    }
+
     /// Declares every code once: its constant (with its doc comment), its
     /// entry in [`ALL`], its sentence in [`describe`] (#1960) and, for a
     /// code whose findings carry a suggestion, its [`suggestion_kind`]
-    /// (`suggests Replacement` or `suggests Step`, #1950).
+    /// (`suggests Replacement` or `suggests Step`, #1950); a code whose
+    /// findings cover something deprecated also says `marks deprecated`
+    /// ([`marks_deprecated`]).
     ///
     /// The table below has one `// --- <language or area>` section each, and a new code goes at
     /// the end of its own section: two changes that add codes for different languages then touch
     /// different lines, so they never conflict (#2028). [`ALL`] lists the codes in that order.
     macro_rules! codes {
-        ($($(#[$meta:meta])* $name:ident = $code:literal $(suggests $kind:ident)? => $text:literal;)*) => {
+        ($($(#[$meta:meta])* $name:ident = $code:literal $(suggests $kind:ident)? $(marks $tag:ident)? => $text:literal;)*) => {
             $($(#[$meta])* pub const $name: &str = $code;)*
 
             /// Every code above, in declaration order.
@@ -4019,6 +4031,16 @@ pub mod codes {
                 match code {
                     $($code => suggestion_kind!($($kind)?),)*
                     _ => None,
+                }
+            }
+
+            /// Whether a finding with `code` covers something deprecated,
+            /// which an editor strikes through: the code declares it.
+            #[must_use]
+            pub fn marks_deprecated(code: &str) -> bool {
+                match code {
+                    $($code => marks_deprecated!($($tag)?),)*
+                    _ => false,
                 }
             }
         };
@@ -4046,9 +4068,9 @@ pub mod codes {
         INVALID_REF = "invalid_ref" => "A reference names an object the workspace does not have.";
         CHAINING_RELATION_UNKNOWN = "chaining_relation_unknown"
             => "A threat chaining relation is not in the chaining_relations vocabulary.";
-        CHAINING_RELATION_DEPRECATED = "chaining_relation_deprecated"
+        CHAINING_RELATION_DEPRECATED = "chaining_relation_deprecated" marks deprecated
             => "A threat chaining relation is a deprecated spelling that its schema revision still accepts (`preceeds` on threat::1.0).";
-        DEPRECATED_FIELD = "deprecated_field" => "The field is deprecated in its schema revision.";
+        DEPRECATED_FIELD = "deprecated_field" marks deprecated => "The field is deprecated in its schema revision.";
         // The Sysdig Falco definitions, the `[[macros]]` and `[[lists]]` of
         // `platforms/sysdig.toml` (sysdig-1.1 1.13; sysdig-falco-1.0 rev. 3).
         FALCO_DEFINITION_NAME = "falco_definition_name"
@@ -4146,11 +4168,11 @@ pub mod codes {
             => "The KQL tabular operator is not one Kusto knows.";
         KQL_UNKNOWN_FUNCTION = "kql_unknown_function" suggests Replacement
             => "The KQL function is not in the Kusto function catalog.";
-        KQL_DEPRECATED_FUNCTION = "kql_deprecated_function" suggests Replacement
+        KQL_DEPRECATED_FUNCTION = "kql_deprecated_function" suggests Replacement marks deprecated
             => "The KQL function is a deprecated alias; Microsoft Learn names its replacement.";
         KQL_FUNCTION_UNAVAILABLE = "kql_function_unavailable"
             => "The KQL function is another dialect's: a Microsoft Defender advanced hunting function in a Microsoft Sentinel query.";
-        KQL_DEPRECATED_OPERATOR = "kql_deprecated_operator" suggests Step
+        KQL_DEPRECATED_OPERATOR = "kql_deprecated_operator" suggests Step marks deprecated
             => "The KQL scalar operator is a legacy spelling (containscs); use the current name (contains_cs).";
         KQL_UNKNOWN_TABLE = "kql_unknown_table" suggests Replacement
             => "The table is neither one the engine knows for the platform nor one the workspace declares in visibility.toml: a warning under Sentinel, whose workspaces hold tables no catalog lists; an error under Defender's advanced hunting schema. Declaring it in visibility.toml makes it known.";
@@ -4420,7 +4442,7 @@ pub mod codes {
             => "A constant value that is a field name: compare with `val(field)` to read the field.";
         FALCO_TRANSFORMER_AS_VALUE = "falco_transformer_as_value"
             => "A constant value that looks like a transformer call, compared as text.";
-        FALCO_DEPRECATED_FIELD = "falco_deprecated_field"
+        FALCO_DEPRECATED_FIELD = "falco_deprecated_field" marks deprecated
             => "A field Falco deprecates (`evt.dir`, `evt.latency`): it no longer carries the value it used to.";
         FALCO_UNSAFE_NA_CHECK = "falco_unsafe_na_check"
             => "A `ka.` or `jevt.` field compared with `<NA>`, which Falco warns about: the field may hold that text.";
@@ -4540,7 +4562,7 @@ pub mod codes {
             => "No CQL function has this name; function names are matched without regard to case.";
         CQL_REMOVED_FUNCTION = "cql_removed_function" suggests Step
             => "The CQL function was removed from LogScale and Next-Gen SIEM no longer runs it.";
-        CQL_DEPRECATED_FUNCTION = "cql_deprecated_function"
+        CQL_DEPRECATED_FUNCTION = "cql_deprecated_function" marks deprecated
             => "CrowdStrike's reference marks the CQL function deprecated.";
         CQL_UNKNOWN_PARAMETER = "cql_unknown_parameter" suggests Replacement
             => "The CQL function has no parameter with this name.";
@@ -4625,7 +4647,7 @@ pub mod codes {
             => "This YARA uses syntax only YARA-X has, and the platform profile has yara_x_syntax refused: the platform may not accept it.";
         YARA_SLOW_PATTERN = "yara_slow_pattern"
             => "libyara warns that this YARA string or loop may slow scanning down.";
-        YARA_ENTRYPOINT_DEPRECATED = "yara_entrypoint_deprecated"
+        YARA_ENTRYPOINT_DEPRECATED = "yara_entrypoint_deprecated" marks deprecated
             => "entrypoint is deprecated in libyara and refused by YARA-X (yara_undefined_identifier); use pe.entry_point or elf.entry_point.";
         YARA_SUSPICIOUS_EXPRESSION = "yara_suspicious_expression"
             => "A YARA condition is invariant, unsatisfiable or not boolean, or compares an integer with a boolean.";
@@ -4827,12 +4849,12 @@ pub mod codes {
             => "An `export` `write_row` value is not an outcome variable: Google exports outcome variables only.";
         YARAL_WINDOW_BOUND = "yaral_window_bound"
             => "`window_start` or `window_end` is used in `events`, or in a rule or search with no `match` window.";
-        YARAL_DEPRECATED_FIELD = "yaral_deprecated_field" => "The UDM field is deprecated.";
+        YARAL_DEPRECATED_FIELD = "yaral_deprecated_field" marks deprecated => "The UDM field is deprecated.";
         YARAL_UNFILTERED_EVENT = "yaral_unfiltered_event"
             => "An event variable has no equality on `metadata.event_type`, `metadata.log_type` or `metadata.product_name`, so the rule scans every event.";
         YARAL_LEADING_WILDCARD_REGEX = "yaral_leading_wildcard_regex"
             => "The regular expression starts with `.*` without an anchor: RE2 matches anywhere already, and the prefix only costs time.";
-        YARAL_REFERENCE_LIST_DEPRECATED = "yaral_reference_list_deprecated"
+        YARAL_REFERENCE_LIST_DEPRECATED = "yaral_reference_list_deprecated" marks deprecated
             => "Reference lists are deprecated from May 2027 and migrate to data tables by July 2027: use a data table (`%table.column`).";
         // The constraints and advisories of google-secops-1.0.
         GOOGLE_SECOPS_RULE_NAME = "google_secops_rule_name"
