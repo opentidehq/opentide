@@ -316,7 +316,7 @@ fn a_copy_lost_under_an_old_name_makes_no_report_a_lie() {
     assert!(broken.is_none(), "{}", broken.unwrap());
 }
 
-/// Sysdig does not leave a policy no deployment state records: a rule disabled
+/// opentide leaves no policy that no deployment state records: a rule disabled
 /// after the state was lost goes on running there, and the job warns of it
 /// (`sysdig_policy_unrecorded`), so "disabled" is no lie.
 #[test]

@@ -447,7 +447,7 @@ fn is_retired_and_the_cleanups(world: &World, tenant: Tenant, copy: &Remote) -> 
 /// that takes `RELEASE` one copy of each of the default branch's, but for the
 /// copy of a merged rule whose production job failed: it waits for that job.
 /// The one copy of a rule the branch disabled is off, unless a pull request
-/// wrote over it since.
+/// wrote over it since, or it is left in policies no state recorded.
 fn staging_holds_nothing_of_closed_pull_requests(world: &World) -> Verdict {
     for tenant in world.pipeline.tenants {
         let held = world.pipeline.wire.rules(tenant.host);
@@ -461,7 +461,8 @@ fn staging_holds_nothing_of_closed_pull_requests(world: &World) -> Verdict {
             copies.retain(|copy| !is_adrift(world, *tenant, copy));
             let off = rule.is_some_and(|rule| rule.status == Status::Disabled);
             let off = off && !world.owed.contains(&letter);
-            let still_on = off && copies.iter().any(|copy| copy.enabled);
+            let left_on = |copy: &&Remote| world.runs_where_no_state_says(tenant.host, copy);
+            let still_on = off && copies.iter().any(|copy| copy.enabled && !left_on(copy));
             require!(
                 copies.len() <= usize::from(tenant.takes_releases() && runs) && !still_on,
                 "{}: a closed pull request's copy is still there:{}{}",
