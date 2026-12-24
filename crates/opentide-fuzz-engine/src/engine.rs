@@ -556,10 +556,10 @@ fn round(options: &Options, plan: &Plan<'_>) -> Result<Round> {
         }
         let bytes = input.target_bytes();
         let bytes = bytes.to_slice();
-        hooks::clear_log();
         guard::enter(bytes);
         let _ = run(&mut Unstructured::new(bytes));
         guard::leave();
+        hooks::stop_log();
         if !unobserved.is_empty() && take_hits(&unobserved) {
             keep_in_corpus(&corpus_dir, input);
             reached.store(true, Ordering::Relaxed);
@@ -896,21 +896,31 @@ mod tests {
     use super::*;
     use std::sync::atomic::Ordering::Relaxed;
 
-    /// How many executions began with a comparison log that was not empty.
+    /// The executions, the ones whose comparisons were logged, and the ones of those that began
+    /// with a log that was not empty.
+    static COMPARED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static LOGGED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     static DIRTY_STARTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-    /// Notes whether the log held anything when it began, then logs two comparisons.
+    /// Compares twice, and notes whether that was logged and whether the log held anything before.
     fn logs_two(_: &mut Unstructured<'_>) -> arbitrary::Result<()> {
-        if hooks::log_len() != 0 {
-            DIRTY_STARTS.fetch_add(1, Relaxed);
-        }
+        let before = hooks::log_len();
         hooks::log_comparison(1, 2);
         hooks::log_comparison(3, 4);
+        COMPARED.fetch_add(1, Relaxed);
+        if hooks::log_len() != before {
+            LOGGED.fetch_add(1, Relaxed);
+            if before != 0 {
+                DIRTY_STARTS.fetch_add(1, Relaxed);
+            }
+        }
         Ok(())
     }
 
+    /// Only the tracing stage's run of an entry is logged, from an empty log: every other run
+    /// would pay for a log nobody reads, which took large inputs past the time limit (#4664).
     #[test]
-    fn every_execution_starts_with_an_empty_comparison_log() {
+    fn only_a_traced_execution_is_logged_and_from_an_empty_log() {
         let _one = ONE_LOOP_AT_A_TIME
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -918,13 +928,22 @@ mod tests {
         let mut options = Options::new(logs_two, Duration::from_millis(500), out.path().join("a"));
         options.seed = Some(2);
         options.cmp_per_site = 0;
-        DIRTY_STARTS.store(0, Relaxed);
+        for count in [&COMPARED, &LOGGED, &DIRTY_STARTS] {
+            count.store(0, Relaxed);
+        }
+        let traced = hooks::fill().0;
         let report = fuzz(&options).expect("the loop runs");
-        assert!(report.executions > 5, "{report:?}");
+        let traced = usize::try_from(hooks::fill().0 - traced).expect("a small count");
+        let (runs, logged) = (COMPARED.load(Relaxed), LOGGED.load(Relaxed));
+        assert!(report.executions > 5 && logged > 0, "{report:?}");
+        assert!(
+            logged <= traced && traced < runs,
+            "{logged} of {runs} executions were logged, and {traced} traced"
+        );
         assert_eq!(
             DIRTY_STARTS.load(Relaxed),
             0,
-            "an execution began with the entries of an earlier one"
+            "a log began with the entries of an earlier execution"
         );
     }
 
