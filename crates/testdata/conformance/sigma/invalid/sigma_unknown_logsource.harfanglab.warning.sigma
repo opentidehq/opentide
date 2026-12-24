@@ -1,0 +1,7 @@
+title: No product
+logsource:
+    category: file_read
+detection:
+    selection:
+        Path|endswith: '\config.json'
+    condition: selection
