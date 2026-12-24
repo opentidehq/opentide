@@ -514,7 +514,7 @@ fn rewrites() -> Vec<(String, Vec<String>)> {
 /// #1657 (`splunk_as_written`): each `search` the rule's query alone, without
 /// the `| eval MDR_UUID=…, MDR_status=…` line and the mapping macro after it;
 /// `alert.managedBy` empty (the recorded responders); and the `description` ending with the line that
-/// names the rule *uuid*. `None` for a text that is not a list of writes.
+/// names the rule *uuid*, in the create too. `None` for a text that is not a list of writes.
 fn splunk_as_written(recorded: &str, uuid: &str) -> Option<String> {
     let Json::Array(writes) = serde_json::from_str::<Json>(recorded).ok()? else {
         return None;
@@ -540,8 +540,24 @@ fn splunk_as_written(recorded: &str, uuid: &str) -> Option<String> {
             }
             Json::Object(write)
         })
-        .collect();
-    Some(Json::Array(writes).to_compact())
+        .collect::<Vec<_>>();
+    Some(Json::Array(with_the_marker_first(writes)).to_compact())
+}
+
+/// *writes* with the first update's `description` in the create too (#4653):
+/// a saved search is the rule's from its first request.
+fn with_the_marker_first(mut writes: Vec<Json>) -> Vec<Json> {
+    let description = writes
+        .get(1)
+        .and_then(|update| update.get("body")?.get("description"))
+        .cloned();
+    if let Some(description) = description
+        && let Some(Json::Object(create)) = writes.first_mut()
+        && let Some(Json::Object(body)) = create.get_mut("body")
+    {
+        body.insert("description".into(), description);
+    }
+    writes
 }
 
 /// The recorded Sysdig body (compact JSON: the rule, or a preview with its

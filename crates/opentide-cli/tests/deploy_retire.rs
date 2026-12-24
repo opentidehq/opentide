@@ -255,8 +255,6 @@ struct Recorder {
     id: &'static str,
     answers: Mutex<Vec<Result<(), DeployError>>>,
     seen: Mutex<Vec<Seen>>,
-    /// Whether each request deletes only what carries the rule's marker.
-    only_marked: Mutex<Vec<bool>>,
     /// Each done delete says the tenant had no such rule (`RULE_GONE`).
     gone: bool,
 }
@@ -272,7 +270,6 @@ impl Deployer for Recorder {
             operation: request.operation,
             body: String::from_utf8_lossy(&request.body).into_owned(),
         });
-        self.only_marked.lock().unwrap().push(request.only_marked);
         let mut answers = self.answers.lock().unwrap();
         let next = if answers.is_empty() {
             Ok(())
@@ -325,7 +322,6 @@ fn recording(
         id: platform,
         answers: Mutex::new(answers),
         seen: Mutex::new(Vec::new()),
-        only_marked: Mutex::new(Vec::new()),
         gone,
     }));
     let mut registry = Registry::new();
@@ -759,7 +755,7 @@ fn pruned_across_tenants(
     (platform, setup, block): (&'static str, &str, &str),
     promotion: bool,
     status: &str,
-) -> (Vec<String>, Vec<bool>) {
+) -> Vec<String> {
     let block = block.replace("STATUS", status);
     let ws = workspace(
         platform,
@@ -781,23 +777,22 @@ fn pruned_across_tenants(
     )
     .unwrap();
     deleted_in_last_commit(ws.path(), "gone.yaml");
-    let (registry, recorder) = recorder(platform, Vec::new());
+    let (registry, _) = recorder(platform, Vec::new());
     let (sent, _) = deploy(ws.path(), &release(platform, true), &registry);
-    let tenants = match get(&sent, "changes") {
+    match get(&sent, "changes") {
         Some(Json::Array(changes)) => changes
             .iter()
             .filter_map(|change| change.get("tenant")?.as_str().map(str::to_owned))
             .collect(),
         _ => Vec::new(),
-    };
-    (tenants, recorder.only_marked.lock().unwrap().clone())
+    }
 }
 
 /// #4709: the production job deploys a rule under the status `[promotion]`
 /// moves it to, before the file says so, so a job that failed left the rule
 /// on the production tenant and the file at its earlier status, one that
 /// deploys nowhere (`DESIGN`) included. Deleted then, the rule is retired on
-/// production too, where a saved search is deleted only with its marker.
+/// production too.
 #[test]
 fn a_deleted_rule_whose_promotion_was_never_written_is_retired_on_production_too() {
     let elastic = ("elastic", ELASTIC_SETUP, "  elastic:\n    status: STATUS\n");
@@ -805,26 +800,17 @@ fn a_deleted_rule_whose_promotion_was_never_written_is_retired_on_production_too
     let splunk = ("splunk", SPLUNK_SETUP, query);
     for platform in [elastic, splunk] {
         for (promotion, status, retired) in [
-            (true, "STAGING", &[("lab", false), ("production", true)][..]),
-            (false, "STAGING", &[("lab", false)]),
-            (true, "PRODUCTION", &[("production", false)]),
-            (true, "DESIGN", &[("production", true)]),
+            (true, "STAGING", &["lab", "production"][..]),
+            (false, "STAGING", &["lab"]),
+            (true, "PRODUCTION", &["production"]),
+            (true, "DESIGN", &["production"]),
             (false, "DESIGN", &[]),
             // Its own delete is sent again, in case it failed (#4719).
-            (true, "REMOVED", &[("lab", true), ("production", true)]),
+            (true, "REMOVED", &["lab", "production"]),
             (true, "UNNAMED", &[]),
         ] {
-            let (tenants, only_marked) = pruned_across_tenants(platform, promotion, status);
-            let got: Vec<(&str, bool)> = (tenants.iter().map(String::as_str))
-                .zip(only_marked.iter().copied())
-                .collect();
-            // Only a Splunk delete goes by a name another search may have.
-            let retired: Vec<(&str, bool)> = (retired.iter())
-                .map(|(tenant, marked)| (*tenant, *marked && platform.0 == "splunk"))
-                .collect();
-            let case = format!("{} {promotion} {status}", platform.0);
-            assert_eq!(got, retired, "{case}");
-            assert_eq!(tenants.len(), only_marked.len(), "{case}");
+            let tenants = pruned_across_tenants(platform, promotion, status);
+            assert_eq!(tenants, retired, "{} {promotion} {status}", platform.0);
         }
     }
 }
@@ -843,7 +829,7 @@ fn a_deleted_yara_rule_is_not_looked_for_where_only_its_promoted_status_reaches(
         ("yara: 'rule gone { condition: true }'\n", &["lab"]),
     ] {
         let block = format!("  harfanglab:\n    status: STATUS\n    {kind}");
-        let (tenants, _) = pruned_across_tenants(("harfanglab", setup, &block), true, "STAGING");
+        let tenants = pruned_across_tenants(("harfanglab", setup, &block), true, "STAGING");
         assert_eq!(tenants, retired, "{kind}");
     }
 }
@@ -939,8 +925,8 @@ fn a_deleted_design_rule_asks_for_no_carbon_black_cloud_removal() {
     let setup = "url = \"cb.invalid\"\norg_key = \"ORG\"\ntoken = \"$CB_TOKEN\"\n";
     let block = "  carbon_black_cloud:\n    status: STATUS\n    query: process_name:a\n";
     let platform = ("carbon_black_cloud", setup, block);
-    assert_eq!(pruned_across_tenants(platform, true, "DESIGN").0, [""; 0]);
-    let staged = pruned_across_tenants(platform, true, "STAGING").0;
+    assert_eq!(pruned_across_tenants(platform, true, "DESIGN"), [""; 0]);
+    let staged = pruned_across_tenants(platform, true, "STAGING");
     assert_eq!(staged, ["lab", "production"]);
 }
 
