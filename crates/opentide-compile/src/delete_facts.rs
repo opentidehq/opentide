@@ -17,8 +17,9 @@
 //! - The ids other rules bind there, which the caller read for the whole
 //!   tenant.
 //! - The id another change holds too, open or merged, on a backend production
-//!   uses. On one only `PREVIEW` reaches, open changes write over one copy in
-//!   turn, as deployment 1.20 leaves it.
+//!   uses, unless the shard shows production to run another copy than a
+//!   `PREVIEW`-only tenant's. On one only `PREVIEW` reaches, open changes write
+//!   over one copy in turn, as deployment 1.20 leaves it.
 
 use opentide_workspace::FileSystem;
 use opentide_workspace::state::delete::{Clearance, Deploys, Production, Reason};
@@ -76,7 +77,12 @@ impl Settings<'_> {
         } else {
             self.production(fs, &asked)
         };
-        let (shared, read) = if production.is_empty() {
+        // Production's own binding of another id beside a tenant only
+        // `PREVIEW` deploys to shows its copies to be the changes' alone.
+        let beside = asked.release_tenant
+            || matches!(asked.address, Address::Derived(_))
+            || production.iter().any(|held| held.bound.is_none());
+        let (shared, read) = if production.is_empty() || !beside {
             (Vec::new(), true)
         } else {
             self.shared(fs, &asked)
@@ -179,6 +185,7 @@ mod tests {
 
     use super::*;
     use crate::backend::Peer;
+    use crate::state_plan::Planned;
     use crate::strategy::StatusStrategy;
 
     const UUID: &str = "0b4d0e4e-1c33-4f53-8a6b-4c5b6e7f8a9b";
@@ -218,15 +225,36 @@ mod tests {
         others: Some(Vec::new()),
     };
 
-    /// The clearance of a *run* on the staging tenant `lab` of *platform*,
-    /// whose backend the *peers* share, state being under *root*.
     fn clearance(
+        root: &Path,
+        run: Run,
+        at: (&str, &[&str]),
+        tip: Tip<'_>,
+        how: How<'_>,
+    ) -> Clearance {
+        asking(root, run, at, tip, |settings| {
+            let asked = Asked {
+                uuid: UUID,
+                platform: at.0,
+                tenant: "lab",
+                release_tenant: how.release_tenant,
+                reason: how.reason,
+                address: how.address,
+                others: how.others,
+            };
+            settings.clearance(&OsFs, asked)
+        })
+    }
+
+    /// What *then* reads of the settings of a *run* on the staging tenant `lab` of *platform*,
+    /// whose backend the *peers* share, state being under *root*.
+    fn asking<T>(
         root: &Path,
         run: Run,
         (platform, peers): (&str, &[&str]),
         tip: Tip<'_>,
-        how: How<'_>,
-    ) -> Clearance {
+        then: impl FnOnce(&Settings<'_>) -> T,
+    ) -> T {
         let env = |name: &str| match (name, run) {
             ("GITHUB_ACTIONS", _) => Some("true".to_owned()),
             ("GITHUB_EVENT_NAME", Run::PullRequest) => Some("pull_request".to_owned()),
@@ -250,10 +278,12 @@ mod tests {
             adopting: &|_| true,
             deployed_on: &|uuid, asked, tenants| {
                 assert_eq!((uuid, asked), (UUID, platform));
-                let [tenant] = tenants else {
-                    panic!("one tenant at a time: {tenants:?}")
-                };
-                Ok(tip(tenant)?.then(|| tenant.clone()))
+                for tenant in tenants {
+                    if tip(tenant)? {
+                        return Ok(Some(tenant.clone()));
+                    }
+                }
+                Ok(None)
             },
             peers: &|_, _| {
                 peers
@@ -265,22 +295,17 @@ mod tests {
                     .collect()
             },
         };
-        let asked = Asked {
-            uuid: UUID,
-            platform,
-            tenant: "lab",
-            release_tenant: how.release_tenant,
-            reason: how.reason,
-            address: how.address,
-            others: how.others,
-        };
-        settings.clearance(&OsFs, asked)
+        then(&settings)
     }
 
     fn bind(root: &Path, tenant: &str, id: &str) {
+        bind_on(root, PLUGIN, tenant, id);
+    }
+
+    fn bind_on(root: &Path, platform: &str, tenant: &str, id: &str) {
         let mut shard = Shard::load(&OsFs, root, UUID).unwrap();
         shard
-            .set(PLUGIN, tenant, &ExternalId::Text(id.to_owned()))
+            .set(platform, tenant, &ExternalId::Text(id.to_owned()))
             .unwrap();
         shard.save(&OsFs).unwrap();
     }
@@ -546,5 +571,91 @@ mod tests {
         std::fs::write(path, "{").unwrap();
         let unread = facts(Run::PullRequest, at);
         assert_eq!(refusal(&unread, COPY), Some(Refusal::OthersUnread));
+    }
+
+    /// What [`Settings::plan`] answers for a deletion, and the permit for the
+    /// rule it would delete, over every state a rule can be in: the permit
+    /// refuses nothing the plan sends, and lets more go only where the tip
+    /// says that production does not deploy the rule, which the plan does not
+    /// always ask.
+    #[test]
+    fn the_permit_refuses_what_the_plan_keeps_but_where_the_tip_says_no() {
+        const GRAYLOG: &str = "graylog";
+        const ID: &str = "0123456789abcdef01234567";
+        const OTHER: &str = "76543210fedcba9876543210";
+        let (mut sent, mut kept, mut more) = (0, 0, 0);
+        let runs = [Run::PullRequest, Run::Push, Run::Production];
+        for (shard, peer, changes) in states(ID, OTHER) {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            for (tenant, id) in [("lab", shard), ("prod", peer)] {
+                if let Some(id) = id {
+                    bind_on(root, GRAYLOG, tenant, id);
+                }
+            }
+            let id = ExternalId::Text(ID.to_owned());
+            for number in changes {
+                let change = change(*number);
+                inflight_created(&OsFs, root, UUID, GRAYLOG, "lab", &id, &change).unwrap();
+            }
+            for run in runs {
+                // Only a pull request's run reads its record: in another, a rule
+                // the shard does not bind on `lab` has nothing to delete there.
+                if shard.is_none() && !(run == Run::PullRequest && changes.contains(&41)) {
+                    continue;
+                }
+                for (release_tenant, peers) in [
+                    (true, &[][..]),
+                    (true, &["prod"]),
+                    (false, &[]),
+                    (false, &["prod"]),
+                ] {
+                    for tip in [Ok(true), Ok(false), Err("unread".to_owned())] {
+                        let at = (GRAYLOG, peers);
+                        let answer = |_: &str| tip.clone();
+                        let deletion = StatusStrategy::Deletion;
+                        let plan = asking(root, run, at, &answer, |settings| {
+                            settings.plan(&OsFs, UUID, GRAYLOG, "lab", release_tenant, deletion)
+                        });
+                        let how = How {
+                            release_tenant,
+                            ..HOW
+                        };
+                        let facts = clearance(root, run, at, &answer, how);
+                        let permit = facts.permit(ID, Identity::Recorded);
+                        let case = format!(
+                            "shard {shard:?} peer {peer:?} changes {changes:?} {run:?} \
+                             {release_tenant} {peers:?} {tip:?}: {plan:?} {permit:?}"
+                        );
+                        if let Ok(plan) = &plan {
+                            assert_eq!(plan.action, Planned::Delete(ID.to_owned()), "{case}");
+                            assert!(permit.is_ok(), "{case}");
+                            sent += 1;
+                        } else if permit.is_err() {
+                            kept += 1;
+                        } else {
+                            assert_eq!(tip, Ok(false), "{case}");
+                            more += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(sent > 0 && kept > 0 && more > 0, "{sent} {kept} {more}");
+    }
+
+    /// Each binding of the rule by the shard, for `lab` and for `prod`, and
+    /// the changes its record lists for *id* on `lab`, but none of either.
+    fn states<'a>(
+        id: &'a str,
+        other: &'a str,
+    ) -> Vec<(Option<&'a str>, Option<&'a str>, &'static [u64])> {
+        let changes: [&[u64]; 4] = [&[], &[41], &[41, 42], &[42]];
+        [None, Some(id)]
+            .into_iter()
+            .flat_map(|shard| [None, Some(id), Some(other)].map(|peer| (shard, peer)))
+            .flat_map(|(shard, peer)| changes.map(|changes| (shard, peer, changes)))
+            .filter(|(shard, _, changes)| shard.is_some() || !changes.is_empty())
+            .collect()
     }
 }
