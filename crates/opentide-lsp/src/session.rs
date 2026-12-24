@@ -3,7 +3,7 @@
 //! analyses already run, and the messages waiting to be written.
 
 use crate::checks::{
-    Buffers, Findings, RootChecks, Stub, configuration_issues, engine_diagnostic, validate_files,
+    Buffers, Findings, RootChecks, Stub, configuration_issues, engine_diagnostics, validate_files,
 };
 use crate::server::{collect_objects, workspace_root};
 use crate::uri::uri_to_path;
@@ -601,6 +601,19 @@ pub(crate) type ReportEntry = Arc<(lsp_types::Uri, String, Vec<lsp_types::Diagno
 /// A workspace pull's report, and the [`Session::state_key`] it was made in.
 pub(crate) type CachedReport = ((u64, u64), Arc<Vec<ReportEntry>>);
 
+/// A workspace pull and its answer as the client reads it: a client repeats
+/// the pull every two seconds, and an answer of a few thousand unchanged
+/// files is the same bytes until the workspace changes.
+pub(crate) struct AnsweredPull {
+    /// The [`Session::state_key`] it was answered in.
+    pub key: (u64, u64),
+    /// The pull's `previousResultIds`, as sent: the rest of its params
+    /// (a token for each pull) is not read.
+    pub previous: serde_json::Value,
+    /// The result, as JSON.
+    pub result: Vec<u8>,
+}
+
 /// An object file on disk: its path and text, indexed on first use (the
 /// first request that reads the editor's index: a hover, a completion, the
 /// catalog, an Elastic rule's advisories), not when it is read.
@@ -1179,6 +1192,11 @@ pub(crate) struct Session {
     /// two seconds after every answer, and when nothing changed since, the
     /// answer is the same.
     pub workspace_report: RefCell<Option<CachedReport>>,
+    /// The last pull [`workspace_report`](Self::workspace_report) answered, and its answer.
+    pub answered_pull: RefCell<Option<AnsweredPull>>,
+    /// How many workspace pulls were answered from [`answered_pull`](Self::answered_pull),
+    /// for the tests (`opentide/__stats`).
+    pub repeated_pulls: Cell<u64>,
     /// How many workspace pulls were answered from [`workspace_report`](Self::workspace_report),
     /// for the tests (`opentide/__stats`).
     pub workspace_report_hits: Cell<u64>,
@@ -1432,6 +1450,75 @@ impl WorkspaceHost for SessionHost<'_> {
             .and_then(|i| self.session.roots.get(i))
             .and_then(|root| root.splunk_macros(|message| self.session.log_warning(message)))
     }
+}
+
+/// What the analysis of a closed object file reads of the workspace, taken
+/// from a host once: the files of one pull are then analysed on several
+/// threads, which a session is not shared between. The analysis reads no
+/// other object ([`opentide_analysis::analyze`]), so this host holds none.
+struct ClosedHost {
+    elastic_configuration: Option<String>,
+    sysdig_policies: Arc<[SysdigTenantPolicies]>,
+    sysdig_tenants: Option<Arc<opentide_core::sysdig::Tenants>>,
+    falco_definitions: Option<Arc<opentide_core::sysdig::FalcoWorkspace>>,
+    splunk_macros: Option<Arc<opentide_core::splunk_macros::MacroWorkspace>>,
+}
+
+impl ClosedHost {
+    fn of(host: &dyn WorkspaceHost) -> Self {
+        Self {
+            elastic_configuration: host.elastic_configuration(),
+            sysdig_policies: host.sysdig_policies(),
+            sysdig_tenants: host.sysdig_tenants(),
+            falco_definitions: host.falco_definitions(),
+            splunk_macros: host.splunk_macros(),
+        }
+    }
+}
+
+impl WorkspaceHost for ClosedHost {
+    fn document(&self, _: &str) -> Option<String> {
+        None
+    }
+
+    fn documents(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
+    fn elastic_configuration(&self) -> Option<String> {
+        self.elastic_configuration.clone()
+    }
+
+    fn sysdig_policies(&self) -> Arc<[SysdigTenantPolicies]> {
+        Arc::clone(&self.sysdig_policies)
+    }
+
+    fn sysdig_tenants(&self) -> Option<Arc<opentide_core::sysdig::Tenants>> {
+        self.sysdig_tenants.clone()
+    }
+
+    fn falco_definitions(&self) -> Option<Arc<opentide_core::sysdig::FalcoWorkspace>> {
+        self.falco_definitions.clone()
+    }
+
+    fn splunk_macros(&self) -> Option<Arc<opentide_core::splunk_macros::MacroWorkspace>> {
+        self.splunk_macros.clone()
+    }
+}
+
+/// What the engine's analysis finds in the object file at `path`, which `text`
+/// is the text of.
+fn closed_diagnostics(
+    host: &dyn WorkspaceHost,
+    path: &str,
+    text: &str,
+) -> Arc<Vec<opentide_core::Diagnostic>> {
+    let request = AnalyzeRequest {
+        uri: path.to_string(),
+        language: LanguageId::TideYaml,
+        text: text.to_string(),
+    };
+    Arc::new(analyze(host, request).diagnostics)
 }
 
 impl SessionHost<'_> {
@@ -2357,15 +2444,7 @@ impl Session {
             ));
             return Vec::new();
         }
-        found
-            .get(&key)
-            .map(|findings| {
-                findings
-                    .iter()
-                    .map(|finding| engine_diagnostic(&doc.text, finding))
-                    .collect()
-            })
-            .unwrap_or_default()
+        engine_diagnostics(&doc.text, found.get(&key))
     }
 
     /// `validate`'s findings for the Tide documents outside every root that
@@ -2446,15 +2525,7 @@ impl Session {
         if failure.is_some() {
             return Vec::new();
         }
-        found
-            .get(&key)
-            .map(|findings| {
-                findings
-                    .iter()
-                    .map(|finding| engine_diagnostic(text, finding))
-                    .collect()
-            })
-            .unwrap_or_default()
+        engine_diagnostics(text, found.get(&key))
     }
 
     /// What `validate` reports on every object of root `root`, or `None`
@@ -2523,6 +2594,11 @@ impl Session {
         } else {
             Some(disk.index_pending(&parses))
         };
+        if only.is_none()
+            && let Some(files) = files
+        {
+            self.analyse_closed(files, epoch, open, host);
+        }
         for file in files.into_iter().flat_map(BTreeMap::values) {
             self.files_visited.set(self.files_visited.get() + 1);
             // A workspace pull may stop before any file, and go on later
@@ -2553,15 +2629,7 @@ impl Session {
                 entries.push(entry);
                 continue;
             }
-            let mut diagnostics: Vec<opentide_core::Diagnostic> = found
-                .get(key)
-                .map(|findings| {
-                    findings
-                        .iter()
-                        .map(|finding| engine_diagnostic(&file.text, finding))
-                        .collect()
-                })
-                .unwrap_or_default();
+            let mut diagnostics = engine_diagnostics(&file.text, found.get(key));
             diagnostics.extend(
                 self.closed_analysis(root, path, &file.text, host)
                     .iter()
@@ -2604,8 +2672,54 @@ impl Session {
         entries
     }
 
+    /// Makes and keeps the analysis of each closed file of `files` that has
+    /// none for `epoch`, on every core: after a start, or a change of the
+    /// configuration, most of what a workspace pull costs. It stops between
+    /// two batches when the pull is to yield, and what it kept is not made
+    /// again. A client that does not watch files has nothing kept for it:
+    /// its files are analysed as the pull visits them.
+    fn analyse_closed(
+        &self,
+        files: &BTreeMap<String, DiskFile>,
+        epoch: u64,
+        open: &BTreeSet<String>,
+        host: &dyn WorkspaceHost,
+    ) {
+        /// Files between two looks at the input: a few milliseconds' work.
+        const BATCH: usize = 64;
+        if !self.caps.watch_files {
+            return;
+        }
+        let pending: Vec<&DiskFile> = files
+            .values()
+            .filter(|file| {
+                file.entry()
+                    .is_some_and(|object| !open.contains(&path_key(&object.path)))
+                    && file.cached_analysis(epoch).is_none()
+            })
+            .collect();
+        if pending.len() < 2 {
+            return;
+        }
+        let _span = crate::timing::Span::new("workspace/diagnostic: analyses");
+        let shared = ClosedHost::of(host);
+        for batch in pending.chunks(BATCH) {
+            if self.should_yield() {
+                return;
+            }
+            batch.par_iter().for_each(|file| {
+                file.keep_analysis(epoch, closed_diagnostics(&shared, &file.path, &file.text));
+            });
+            let analysed = u64::try_from(batch.len()).unwrap_or(u64::MAX);
+            self.closed_analyses
+                .set(self.closed_analyses.get().saturating_add(analysed));
+        }
+    }
+
     /// Keep `entries`, a complete pull's closed files, with what they were
-    /// made from ([`closed_memo_entries`](Self::closed_memo_entries)).
+    /// made from ([`closed_memo_entries`](Self::closed_memo_entries)). Not
+    /// ones with a duplicate, whose finding points at the other file's lines:
+    /// a key in that file, open, moves them.
     fn remember_closed(
         r: &Root,
         disk: &DiskObjects,
@@ -2613,7 +2727,13 @@ impl Session {
         open: &BTreeSet<String>,
         entries: &[ReportEntry],
     ) {
-        *r.closed_memo.borrow_mut() = Some(ClosedMemo {
+        let duplicate =
+            lsp_types::NumberOrString::String(opentide_analysis::codes::DUPLICATE_ID.to_owned());
+        let points_elsewhere = entries
+            .iter()
+            .flat_map(|entry| &entry.2)
+            .any(|found| found.code.as_ref() == Some(&duplicate));
+        *r.closed_memo.borrow_mut() = (!points_elsewhere).then(|| ClosedMemo {
             epoch,
             disk: disk.generation,
             open: open.clone(),
@@ -2682,10 +2802,7 @@ impl Session {
                     .strip_prefix(&resolved)
                     .map_or_else(|_| key.clone(), |relative| r.path.join(relative));
                 let text = checks.read_text(key).unwrap_or_default();
-                let diagnostics = findings
-                    .iter()
-                    .map(|finding| engine_diagnostic(&text, finding))
-                    .collect();
+                let diagnostics = engine_diagnostics(&text, Some(findings));
                 (path.display().to_string(), diagnostics)
             })
             .collect();
@@ -3072,17 +3189,7 @@ impl Session {
             return found;
         }
         self.closed_analyses.set(self.closed_analyses.get() + 1);
-        let found = Arc::new(
-            opentide_analysis::analyze(
-                host,
-                opentide_analysis::AnalyzeRequest {
-                    uri: path.to_string(),
-                    language: LanguageId::TideYaml,
-                    text: text.to_string(),
-                },
-            )
-            .diagnostics,
-        );
+        let found = closed_diagnostics(host, path, text);
         if keeps
             && let Some(r) = self.roots.get(root)
             && let Some(file) = r.disk.borrow().files.get(&key).filter(|f| f.text == text)
