@@ -39,7 +39,10 @@ pub(crate) const UNTERMINATED_TRIPLE: &str = "the triple-quoted string is never 
 pub(crate) const UNTERMINATED_RAW: &str = "the raw string is never closed: it has no escapes, so it ends at the next quote of the same kind";
 pub(crate) const UNTERMINATED_REGEX: &str =
     "the regex shorthand `$\"…\"` is never closed: it ends at the next `\"`";
+pub(crate) const STRAY_BACKSLASH: &str =
+    "a `\\` escapes the character after it, and this one has none";
 pub(crate) const BAD_CHARACTER: &str = "a character no S1QL token holds";
+pub(crate) const STRAY_DOLLAR: &str = "a `$` stands only before the quote of a regex shorthand, `$\"…\"`, or in a hunt before a field name, with no space";
 pub(crate) const BAD_NUMBER: &str = "a word that starts with a digit must be a number: digits, `_` separators, an optional fraction";
 pub(crate) const BAD_MODIFIER: &str = "this operator does not take that modifier: `contains` takes `:matchcase` and `:anycase`; `matches`, `starts_with` and `ends_with` take `:matchcase`; `in` takes `:anycase`";
 pub(crate) const MISSING_PAREN: &str = "missing `)`";
@@ -135,7 +138,7 @@ impl Ctx {
     const fn initial(search: bool) -> Self {
         Self {
             search,
-            stops: pipeline::Words::NONE,
+            stops: pipeline::Words::Nothing,
             computes: false,
             names: false,
         }
@@ -241,30 +244,30 @@ fn fail(p: &mut Parser<'_>, ctx: Ctx, message: &'static str) {
 /// The message of an error the lexer or a stray token stands for.
 fn describe(p: &Parser<'_>, ctx: Ctx) -> &'static str {
     match kind(p, 0) {
-        K::PIPE if ctx.search => PIPE_IN_GROUP,
-        K::PIPE => PIPE,
         K::ARROW if ctx.search => STRAY_ARROW,
         K::ARROW => LAMBDA,
         K::BAD_NUMBER => BAD_NUMBER,
         K::BAD_MODIFIER => BAD_MODIFIER,
-        K::ERROR_TOKEN if opens_triple(p) => UNTERMINATED_TRIPLE,
+        K::ERROR_TOKEN if opens(p, "\"\"\"") => UNTERMINATED_TRIPLE,
         K::ERROR_TOKEN if p.current_text().starts_with(['\'', '"']) => UNTERMINATED,
         K::ERROR_TOKEN if p.current_text().starts_with(['r', 'R']) => UNTERMINATED_RAW,
-        K::ERROR_TOKEN if p.current_text().starts_with('$') => UNTERMINATED_REGEX,
-        K::ERROR_TOKEN if p.current_text() == "\\" => UNTERMINATED,
+        K::ERROR_TOKEN if opens(p, "$\"") => UNTERMINATED_REGEX,
+        K::ERROR_TOKEN if p.current_text() == "$" => STRAY_DOLLAR,
+        K::ERROR_TOKEN if p.current_text() == "\\" => STRAY_BACKSLASH,
         K::ERROR_TOKEN => BAD_CHARACTER,
+        // A `|` never gets here: a rule body's is `unexpected`'s own, a hunt's stages take theirs.
         _ => UNEXPECTED,
     }
 }
 
-/// Whether the error token the parser is at is the first quote of a `"""` that was never
-/// closed (the lexer cuts the opener into single quotes).
-fn opens_triple(p: &Parser<'_>) -> bool {
+/// Whether the error token the parser is at begins `opener` in the text: the lexer cuts the
+/// opener of a `"""` or a `$"` that is never closed into single characters.
+fn opens(p: &Parser<'_>, opener: &str) -> bool {
     p.current_range().is_some_and(|range| {
         p.source()
             .get(usize::from(range.start())..)
-            .is_some_and(|rest| rest.starts_with("\"\"\""))
-    }) && p.current_text() == "\""
+            .is_some_and(|rest| rest.starts_with(opener))
+    })
 }
 
 /// A token no term, operator or closer takes: one error, the token in an error node (a rule body's
