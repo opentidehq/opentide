@@ -147,7 +147,7 @@ parse_external = 3211529
 parse_external_allocations = 8701
 
 [modifiers]
-deploy-plan = 293937240
+deploy-plan = 286226750
 deploy-plan_allocations = 1667239
 
 [s1ql]
