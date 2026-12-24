@@ -38,6 +38,8 @@ tracked_py="$(git -C "$root" ls-files '*.py')"
 py_in_tree() {
   local name="$1" path
   [[ "$external_py" == *" $name "* ]] && return 0
+  # A guide's link to a file outside its crate (`../../scripts/ci/x.py`).
+  while [[ "$name" == ../* ]]; do name="${name#../}"; done
   while IFS= read -r path; do
     [[ "$path" == "$name" || "$path" == */"$name" ]] && return 0
   done <<<"$tracked_py"
