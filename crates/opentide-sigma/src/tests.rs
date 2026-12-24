@@ -2465,6 +2465,11 @@ fn a_text_modifier_takes_a_string() {
             }
         }
     }
+    // Only a network is written another way than quoted.
+    assert_eq!(
+        errors("Image|contains: 10", Dialect::Standard),
+        ["sigma_modifier_combination `contains` takes a string, not an integer: quote the value"]
+    );
     assert_eq!(
         errors("Image|cidr: 10", Dialect::HarfangLab),
         [
