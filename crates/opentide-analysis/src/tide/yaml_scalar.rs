@@ -22,6 +22,7 @@ use crate::tide::span_map::{QueryMap, ScalarBuf, host_end, query_text};
 use crate::tide::yaml_keys::YamlKey;
 use crate::tide::yaml_path::mapping_key;
 use opentide_core::ByteSpan;
+use std::borrow::Cow;
 
 /// A scalar's value, and for each byte of it the source byte it comes from.
 ///
@@ -410,6 +411,10 @@ pub(crate) fn decode_loaded(
     match tail.chars().next()? {
         '|' | '>' => {
             let text = text.map(|text| text.trim_end_matches('\n'));
+            // Nothing is written: no line to read, under any indentation.
+            if text == Some("") {
+                return Some(Scalar::new(at, tail));
+            }
             // Under the key's column; under the indentation its digit counts from; under none,
             // for an anchor held by a key further left than its alias's.
             [Some(column), explicit_indent(tail, text), Some(0)]
@@ -454,9 +459,15 @@ fn explicit_indent(tail: &str, text: Option<&str>) -> Option<usize> {
     written.checked_sub(kept)?.checked_sub(digit? as usize)
 }
 
-/// The value of `key` as a string, for a scalar key.
-pub(crate) fn scalar_text(source: &str, key: &YamlKey) -> Option<String> {
-    key.read(source).map(Scalar::into_text)
+/// The value of `key` as a string, for a scalar key: [`YamlKey::read`]'s text, without finding
+/// where each byte of it is written when the loader has it.
+pub(crate) fn scalar_text<'k>(source: &str, key: &'k YamlKey) -> Option<Cow<'k, str>> {
+    match key.loaded_text(source) {
+        Some(text) => Some(Cow::Borrowed(text)),
+        None => key
+            .read(source)
+            .map(|scalar| Cow::Owned(scalar.into_text())),
+    }
 }
 
 /// The style and the explicit indentation indicator of a block scalar's
