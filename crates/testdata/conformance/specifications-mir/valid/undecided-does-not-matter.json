@@ -1,0 +1,25 @@
+{
+  "about": "a value that does not read as a number decides nothing when another matches",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {"test": {"field": "n"}, "op": "gt", "values": [{"const": 5}], "as": "number", "missing": false}
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": ["x", "9"]}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": ["x", "1"]}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": "10"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"]}, {"events": ["c"]}]}]
+}

@@ -1,0 +1,17 @@
+{
+  "about": "open values that share an id and not their number of candidates",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "keep", "input": {"node": "source", "name": "events"}, "n": {"open": [1, 2, 3], "id": "m", "reason": "r"}, "order": []},
+        "where": {"open": [{"lit": true}, {"lit": false}], "id": "m", "reason": "r"}
+      }
+    },
+    "alert": null
+  },
+  "says": "lists of different lengths"
+}

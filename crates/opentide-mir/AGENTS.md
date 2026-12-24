@@ -1,0 +1,73 @@
+# opentide-mir — agent guide
+
+The detection MIR (#4515, epic #4526), the one language every detection query lowers to, from
+[`specs/mir.md`](https://github.com/opentidehq/specifications/blob/main/specs/mir.md). How proofs are
+written, run and reviewed: [`.agents/skills/verus/SKILL.md`](../../.agents/skills/verus/SKILL.md).
+
+## Place
+
+foundation, tier 1: depends on `opentide-semantics` (what it is proved against), `opentide-spec` and
+`opentide-real` (what it takes as given), and `vstd`. No other dependency: a crate that is not proved
+would be a hole in this one.
+
+## Where things are
+
+| Module | Holds |
+| --- | --- |
+| `json` | a JSON value with its places, and the value of the formal definition it stands for |
+| `read` | the JSON reader: `read_text`, `DEEPEST` |
+| `module`, `value`, `words` | the types of a module; the words of options are `opentide-semantics`'s own types |
+| `view` | what each type is to the formal definition (`plan_of`, `term_of`, `chosen`, `named`) |
+| `moment`, `address`, `constant` | durations, times, addresses, and the value of a constant |
+| `shape` | what every part is read with: `find`, `Problem`, and the macros `must!`, `may!`, `or!`, `keys_of!`, `list!`, `choice!`, `by_name!` |
+| `form`, `alert`, `whole` | terms, predicates and plans; the alert; the module, from its JSON |
+| `checked` | `Checked`, a well-formed module with the JSON that writes it: `read` (M1), `Checked::of` for a JSON value made in Rust, `Checked::write` (M2) |
+| `write` | the text of a JSON value |
+| `canonical` | the canonical form of a JSON value; `Checked::canonical_text` writes it (M4) |
+| `explained` | whether each open value and each bound says why it is there |
+| `part`, `walk`, `tall` | the parts a part holds, every part under a root with the way to it, and why that ends |
+| `opened`, `open` | the open values of a part, the alert level and the bounds |
+| `rules`, `well` | the rules of each kind of part |
+| `gathered`, `gather` | every part of a module, and what is asked of all of them |
+| `heights`, `order` | no plan refers to itself: the plans in an order, each after those it names |
+| `names`, `free` | whether a name is given where it stands, and the names each plan still needs |
+| `position` | what a part stands under on each way to it from `main`: `position` (M7; that an empty one is strict is `opentide_semantics::strict`) |
+| `provenance` | the `source` and `alerts` nodes whose events may stand behind a plan's rows: `provenance` (M5; that no others do is `opentide_semantics::provenance`) |
+| `missing` | whether a filter's row stays, goes or depends on other tests when a tested value is missing: `missing_in_place` (M8; that it does is `opentide_semantics::missing`) |
+| `reads` | what a module reads of its sources, `reads`, what decides its alerts, `decides`, and where a column of `main` comes from, `lineage` (M6; that nothing else matters is `opentide_semantics::traced`) |
+| `asked`, `demand` | columns as a list the code can hold (some, or every one but some), and what a part asks of a row and a node of each of its inputs |
+| `going`, `steps`, `lineage`, `settled` | the walk that finds it: through each plan once, those that refer to others first, with all that is asked of a plan there when its turn comes |
+| `double`, `stand` | how doubles, whole numbers and any two values stand, exactly: `stand`, `same_key` (that two tied keys are one is `opentide_semantics::stood`) |
+| `keyed` | the keys of a row from the values of its key terms: `keys_of` |
+| `as_text`, `numeral` | a value as text: `as_text`; the number a value is or its text writes |
+| `big`, `nearest`, `ratio` | whole numbers of any size; the double nearest to a fraction of them, computed and proved, not taken from the processor; numbers as exact fractions, and how those round |
+| `arithmetic` | `arithmetic` (add, subtract, multiply) and `divide`, of numbers, times and durations |
+| `leftover` | what a division leaves, of numbers of any size |
+| `cast` | a value as another type |
+| `sized` | whole numbers from others: `absolute`, `floor`, `ceil`, `round`, `power` of whole numbers, `bits` |
+| `matching` | texts that start with, end with or contain another, or match a pattern with wildcards, in time that grows with the text's length times the pattern's |
+| `compared` | one value with one other: `compare`. `None` where the letter case needs Unicode's tables, which have no proved kernel yet |
+| `check` | all of it together: `check`, `Fault` (M3) |
+
+## Invariants
+
+- Every function has a contract and is proved. No `assume`, `admit`, `external_body`, `external` or
+  `assume_specification`, and no file left out, with or without a reason ("In full").
+- A function whose proof is not done does not merge.
+- What a function must give is said in the words of `opentide-semantics`. When the definition is
+  wrong or silent, `specs/mir.md` changes first.
+- A definition that a proof unfolds too often gets an `opaque` name of its own and lemmas about it
+  (`valued`, `itemed`, `numbered` in `read`). The definitions of `opentide_semantics::form` that
+  read one part are `opaque`: only the function of the same name here reveals one, and the others
+  use its contract.
+- A default whose type is part of the recursion (`Reach`, a list of terms) comes from a function
+  with a contract (`whole_run`, `no_terms`): written in place, its view is not unfolded.
+- A proof over the whole module goes by a lemma that `hide`s what it does not need, and a loop by a
+  small function of its own: `check`'s functions run into the solver's limit otherwise.
+
+## Test
+
+```bash
+cargo xtask verify -p opentide-mir
+cargo test -p opentide-mir   # with the specification's fixtures, crates/testdata/conformance/specifications-mir
+```

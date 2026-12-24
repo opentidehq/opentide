@@ -50,6 +50,8 @@ opentide-sigma = 4.0
 # From one CI run of their pull request (#4624), with the theorems on position and provenance
 # in: re-record them from a push run of `development`.
 opentide-semantics = 228.5
+opentide-mir = 83.3
+opentide-real = 0.8
 opentide-spec = 3.8
 opentide-spl = 48.4
 opentide-workspace = 14.8

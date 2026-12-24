@@ -1,0 +1,30 @@
+{
+  "about": "letter case, and escapes in a pattern",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {
+          "any": [
+            {"test": {"field": "p"}, "op": "glob", "values": [{"const": "*\\\\cmd.exe"}], "case": "simple", "missing": false},
+            {"test": {"field": "p"}, "op": "glob", "values": [{"const": "a\\*"}], "case": "exact", "missing": false}
+          ]
+        }
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"p": "C:\\CMD.EXE"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"p": "a*"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"p": "ab"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"]}, {"events": ["b"]}]}]
+}

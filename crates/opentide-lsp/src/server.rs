@@ -442,13 +442,23 @@ pub(crate) fn host_catalogs() -> bool {
 // ---------------------------------------------------------------------------
 // The workspace walk.
 
-/// The workspace's object YAML: the files under `<root>/objects`, read through
-/// `fs` (the root's [`Disk`](crate::checks::Disk), which the workspace then
-/// reads the same listings and files from). A root without `objects/` has
-/// none, and nothing else under it is read (a root of `/tmp` or a home
-/// directory once had every YAML file there indexed).
-pub(crate) fn collect_objects(fs: &dyn opentide_workspace::FileSystem, root: &Path) -> Walk {
-    yaml_files_in(fs, &root.join("objects"))
+/// The workspace's object YAML: the files under `<root>/objects` and under
+/// the folders `paths.toml` put outside it (`moved`), read through `fs` (the
+/// root's [`Disk`](crate::checks::Disk), which the workspace then reads the
+/// same listings and files from). Nothing else under the root is read (a root
+/// of `/tmp` or a home directory once had every YAML file there indexed).
+pub(crate) fn collect_objects(
+    fs: &dyn opentide_workspace::FileSystem,
+    root: &Path,
+    moved: &[PathBuf],
+) -> Walk {
+    let mut walk = yaml_files_in(fs, &root.join("objects"));
+    for folder in moved {
+        let more = yaml_files_in(fs, folder);
+        walk.files.extend(more.files);
+        walk.dangling.extend(more.dangling);
+    }
+    walk
 }
 
 /// What [`yaml_files_in`] found: the object files, and the YAML symbolic links

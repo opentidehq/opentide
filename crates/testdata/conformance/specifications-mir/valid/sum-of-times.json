@@ -1,0 +1,77 @@
+{
+  "about": "the sum of times is no value; that of durations is one",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {
+          "node": "source",
+          "name": "events"
+        },
+        "keys": [],
+        "on_empty": "none",
+        "aggs": [
+          {
+            "name": "times",
+            "agg": "sum",
+            "of": {
+              "field": "$time"
+            }
+          },
+          {
+            "name": "long",
+            "agg": "sum",
+            "of": {
+              "call": "subtract",
+              "args": [
+                {
+                  "field": "$time"
+                },
+                {
+                  "const": "2026-01-01T11:00:00Z",
+                  "type": "time"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:01:00Z",
+        "fields": {}
+      },
+      {
+        "id": "b",
+        "source": "events",
+        "time": "2026-01-01T11:02:00Z",
+        "fields": {}
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "a",
+            "b"
+          ],
+          "columns": {
+            "long": "3m"
+          }
+        }
+      ]
+    }
+  ]
+}

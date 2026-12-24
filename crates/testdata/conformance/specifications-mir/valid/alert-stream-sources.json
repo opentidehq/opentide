@@ -1,0 +1,25 @@
+{
+  "about": "A streaming rule that alerts on no rows runs only at the events of its own source: the filter keeps none, so each run has none, and the event of another source starts no run",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "own"},
+        "where": {"test": {"field": "u"}, "op": "eq", "values": [{"const": 9}], "missing": false}
+      }
+    },
+    "alert": {"schedule": {"stream": true}, "unit": "run", "trigger": {"op": "eq", "count": 0}}
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "own", "time": "2026-01-01T11:00:00Z", "fields": {"u": 1}},
+      {"id": "b", "source": "other", "time": "2026-01-01T11:01:00Z", "fields": {"u": 1}},
+      {"id": "c", "source": "own", "time": "2026-01-01T11:02:00Z", "fields": {"u": 9}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["c"]}], "alerts": [{"events": []}]}]
+}

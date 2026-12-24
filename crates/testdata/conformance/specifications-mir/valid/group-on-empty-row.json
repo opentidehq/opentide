@@ -1,0 +1,20 @@
+{
+  "about": "an aggregate with no keys over no rows",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {"node": "filter", "input": {"node": "source", "name": "events"}, "where": {"lit": false}},
+        "keys": [],
+        "aggs": [{"name": "n", "agg": "count"}, {"name": "s", "agg": "sum", "of": {"field": "n"}}],
+        "on_empty": "row"
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": 1}}]},
+  "expect": [{"rows": [{"events": [], "columns": {"n": 0}}]}]
+}

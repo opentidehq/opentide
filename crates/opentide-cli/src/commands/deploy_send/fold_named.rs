@@ -33,10 +33,10 @@ use opentide_workspace::state::shard::StateError;
 use opentide_workspace::sysdig_falco::{self, Key};
 
 /// The platform whose Falco definitions the Falco records hold.
-const SYSDIG: &str = "sysdig";
+const SYSDIG: &str = opentide_schema::platforms::PlatformId::Sysdig.as_str();
 
 /// The platform whose search macros the macros records hold.
-const SPLUNK: &str = "splunk";
+const SPLUNK: &str = opentide_schema::platforms::PlatformId::Splunk.as_str();
 
 /// Folds every name-keyed record under *root*. *ask* says what the forge
 /// reports of a change; *`release_tenant`* whether a `(platform, tenant)`

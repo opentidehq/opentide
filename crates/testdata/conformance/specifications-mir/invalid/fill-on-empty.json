@@ -1,0 +1,22 @@
+{
+  "about": "points for no keys that do not say what no rows give",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "fill",
+        "input": {"node": "source", "name": "events"},
+        "keys": [],
+        "axis": "t",
+        "from": {"const": 0},
+        "to": {"const": 1},
+        "step": 1,
+        "set": []
+      }
+    },
+    "alert": null
+  },
+  "says": "'on_empty' is a required property"
+}

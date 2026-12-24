@@ -1,0 +1,32 @@
+{
+  "about": "a direction nobody documents",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "keep",
+        "input": {"node": "source", "name": "events"},
+        "n": 1,
+        "order": [
+          {
+            "by": {"field": "$time"},
+            "dir": {"open": ["asc", "desc"], "id": "dir", "reason": "does the minus sign cover this field?"},
+            "missing": "last"
+          }
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"user": "x"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {"user": "y"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:02:00Z", "fields": {}}
+    ]
+  },
+  "expect": [{"open": {"dir": 0}, "rows": [{"events": ["a"]}]}, {"open": {"dir": 1}, "rows": [{"events": ["c"]}]}]
+}

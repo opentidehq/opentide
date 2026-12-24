@@ -17,6 +17,7 @@
 
 pub mod scaffold;
 
+use opentide_schema::platforms::PlatformId;
 use std::collections::{HashMap, HashSet};
 use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
@@ -59,83 +60,64 @@ pub const TEMPLATE_MISSING: &str = "template_missing";
 pub const USAGE_NEEDS_INPUT: &str = super::setup::USAGE_NEEDS_INPUT;
 
 /// Keys a platform block needs beyond its model's required fields, so it
-/// holds detection logic and deploys (`PLATFORM_EXTRA_KEYS`).
-const PLATFORM_EXTRA_KEYS: [(&str, &[&[&str]]); 9] = [
-    ("microsoft_defender", &[&["scope"], &["scope", "selection"]]),
-    ("elastic", &[&["query"]]),
-    (
-        "sentinel",
-        &[
+/// holds detection logic and deploys.
+const fn extra_keys(platform: PlatformId) -> &'static [&'static [&'static str]] {
+    match platform {
+        PlatformId::MicrosoftDefender => &[&["scope"], &["scope", "selection"]],
+        PlatformId::Elastic => &[&["query"]],
+        PlatformId::Sentinel => &[
             &["scheduling", "frequency"],
             &["scheduling", "lookback"],
             &["grouping", "event"],
             &["grouping", "alert", "enabled"],
         ],
-    ),
-    (
-        "sentinel_one",
-        &[
+        PlatformId::SentinelOne => &[
             &["condition", "single_event"],
             &["condition", "single_event", "query"],
         ],
-    ),
-    // A log source takes `category`, `service` or both, so the model requires
-    // neither alone.
-    (
-        "harfanglab",
-        &[&["sigma"], &["sigma", "logsource", "category"]],
-    ),
-    ("sysdig", &[&["condition"]]),
-    (
-        "bitdefender",
-        &[
+        // A log source takes `category`, `service` or both, so the model requires
+        // neither alone.
+        PlatformId::Harfanglab => &[&["sigma"], &["sigma", "logsource", "category"]],
+        PlatformId::Sysdig => &[&["condition"]],
+        PlatformId::Bitdefender => &[
             &["severity"],
             &["detection", "target"],
             &["detection", "criteria", "field"],
             &["detection", "criteria", "is"],
         ],
-    ),
-    (
-        "google_secops",
-        &[&["events"], &["outcome"], &["condition"]],
-    ),
-    // A case's condition is required with `threshold`, the default method.
-    ("datadog", &[&["cases", "condition"]]),
-];
+        PlatformId::GoogleSecops => &[&["events"], &["outcome"], &["condition"]],
+        // A case's condition is required with `threshold`, the default method.
+        PlatformId::Datadog => &[&["cases", "condition"]],
+        PlatformId::Splunk
+        | PlatformId::Crowdstrike
+        | PlatformId::CarbonBlackCloud
+        | PlatformId::Graylog
+        | PlatformId::Exabeam => &[],
+    }
+}
 
 /// A key under a platform block, its value, and whether it is a placeholder.
 type KnownValue = (&'static [&'static str], &'static str, bool);
 
-/// Values for those keys that compile, with whether each is a placeholder
-/// (`PLATFORM_VALUES`): a detection decision nobody has made yet, or the
-/// platform's own default.
-const PLATFORM_VALUES: [(&str, &[KnownValue]); 5] = [
-    (
-        "crowdstrike",
+/// Values for those keys that compile, with whether each is a placeholder: a
+/// detection decision nobody has made yet, or the platform's own default.
+const fn known_values(platform: PlatformId) -> &'static [KnownValue] {
+    match platform {
         // The model holds both to a closed set in any case, which the JSON
         // Schema cannot say (it would flag `Verbose`), so the schema offers
         // no value: the first allowed one, as a placeholder to confirm.
-        &[
+        PlatformId::Crowdstrike => &[
             (&["details", "trigger"], "verbose", true),
             (&["details", "outcome"], "detection", true),
         ],
-    ),
-    (
-        "google_secops",
         // A rule without $risk_score earns google_secops_risk_score_missing.
-        &[(&["outcome"], "$risk_score = 40", true)],
-    ),
-    (
-        "sentinel",
-        &[
+        PlatformId::GoogleSecops => &[(&["outcome"], "$risk_score = 40", true)],
+        PlatformId::Sentinel => &[
             (&["scheduling", "frequency"], "1h", true),
             (&["scheduling", "lookback"], "1h", true),
             (&["grouping", "event"], "SingleAlert", false),
         ],
-    ),
-    (
-        "bitdefender",
-        &[
+        PlatformId::Bitdefender => &[
             // What GravityZone sends for the scaffold's Informational alert
             // severity, written out so the rule does not earn
             // bitdefender_severity_collapsed.
@@ -144,13 +126,19 @@ const PLATFORM_VALUES: [(&str, &[KnownValue]); 5] = [
             (&["detection", "criteria", "field"], "Process.Name", true),
             (&["detection", "criteria", "is"], "...", true),
         ],
-    ),
-    (
-        "datadog",
         // `a` is the first query's default name; the number is a decision.
-        &[(&["cases", "condition"], "a > 0", true)],
-    ),
-];
+        PlatformId::Datadog => &[(&["cases", "condition"], "a > 0", true)],
+        PlatformId::MicrosoftDefender
+        | PlatformId::Splunk
+        | PlatformId::SentinelOne
+        | PlatformId::Harfanglab
+        | PlatformId::CarbonBlackCloud
+        | PlatformId::Elastic
+        | PlatformId::Sysdig
+        | PlatformId::Graylog
+        | PlatformId::Exabeam => &[],
+    }
+}
 
 /// `opentide new <family>`'s arguments.
 #[derive(Debug, Clone, Default)]
@@ -919,20 +907,17 @@ fn platform_block_values(platform: &str, out: &mut ScaffoldValues) {
     }
     out.wanted.push(block.clone());
     out.wanted.push(at(&["enabled"]));
-    for (key, extras) in PLATFORM_EXTRA_KEYS {
-        if key == platform {
-            out.wanted.extend(extras.iter().map(|extra| at(extra)));
-        }
-    }
-    for (key, known) in PLATFORM_VALUES {
-        if key == platform {
-            for (rest, value, invented) in known {
-                out.values
-                    .insert(at(rest), Scalar::Text((*value).to_owned()));
-                if *invented {
-                    out.marked.insert(at(rest));
-                }
-            }
+    // A plugin's platform has a model of its own, and none of these.
+    let Some(platform) = PlatformId::parse(platform) else {
+        return;
+    };
+    let extras = extra_keys(platform).iter();
+    out.wanted.extend(extras.map(|extra| at(extra)));
+    for (rest, value, invented) in known_values(platform) {
+        out.values
+            .insert(at(rest), Scalar::Text((*value).to_owned()));
+        if *invented {
+            out.marked.insert(at(rest));
         }
     }
 }

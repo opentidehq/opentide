@@ -1,0 +1,32 @@
+{
+  "about": "a time constant on a day the calendar does not have",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {
+          "node": "source",
+          "name": "events"
+        },
+        "where": {
+          "test": {
+            "field": "x"
+          },
+          "op": "eq",
+          "values": [
+            {
+              "const": "2026-02-30T00:00:00Z",
+              "type": "time"
+            }
+          ],
+          "missing": false
+        }
+      }
+    },
+    "alert": null
+  },
+  "says": "not of type time"
+}

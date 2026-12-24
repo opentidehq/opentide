@@ -474,8 +474,16 @@ fn a_sigma_rule_name_is_at_most_100_characters() {
     assert_eq!(super::rule_problem("Loader", UUID, Some(&sigma)), None);
 }
 
-/// The advisories of a rule whose HarfangLab block is `block`.
+/// The `harfanglab_block_not_stable` advisories of a rule whose HarfangLab
+/// block is `block`.
 fn block_advisories_of(block: &serde_json::Value) -> Vec<crate::objects::platform::Advisory> {
+    let mut found = every_advisory_of(block);
+    found.retain(|advisory| advisory.code == super::BLOCK_NOT_STABLE);
+    found
+}
+
+/// Every block advisory of a rule whose HarfangLab block is `block`.
+fn every_advisory_of(block: &serde_json::Value) -> Vec<crate::objects::platform::Advisory> {
     let rule = serde_json::json!({"name": "r", "configurations": {"harfanglab": block}});
     let node = crate::objects::platform::json_node(&rule);
     super::advisories(node.node())
@@ -587,7 +595,129 @@ fn the_advisory_is_part_of_every_platform_block_advisory() {
     let found = crate::objects::platform::block_advisories(node.node(), &[]);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].code, "harfanglab_block_not_stable");
-    assert_eq!(super::ADVISORY_CODES, ["harfanglab_block_not_stable"]);
+    assert_eq!(
+        super::ADVISORY_CODES,
+        ["harfanglab_unknown_setting", "harfanglab_block_not_stable"]
+    );
+}
+
+#[test]
+fn a_setting_deploy_does_not_know_warns_and_names_what_deploys() {
+    for (key, written, fallback, words, meant) in [
+        ("action", "Block", "Alert", ACTIONS, Some("Alert & Block")),
+        ("action", "block", "Alert", ACTIONS, Some("Alert & Block")),
+        (
+            "action",
+            "alert & block",
+            "Alert",
+            ACTIONS,
+            Some("Alert & Block"),
+        ),
+        (
+            "action",
+            "Quarantine",
+            "Alert",
+            ACTIONS,
+            Some("Alert, Block & Quarantine"),
+        ),
+        ("action", "alert", "Alert", ACTIONS, Some("Alert")),
+        ("action", "Notify", "Alert", ACTIONS, None),
+        ("action", "", "Alert", ACTIONS, None),
+        ("action", "&", "Alert", ACTIONS, None),
+        (
+            "maturity",
+            "stable",
+            "Experimental",
+            MATURITIES,
+            Some("Stable"),
+        ),
+        ("maturity", "Production", "Experimental", MATURITIES, None),
+        (
+            "confidence",
+            "strong",
+            "Moderate",
+            CONFIDENCES,
+            Some("Strong"),
+        ),
+        (
+            "confidence",
+            "Strong\n",
+            "Moderate",
+            CONFIDENCES,
+            Some("Strong"),
+        ),
+    ] {
+        let found = every_advisory_of(&serde_json::json!({key: written}));
+        assert_eq!(found.len(), 1, "{key}: {written:?}");
+        assert_eq!(found[0].code, "harfanglab_unknown_setting");
+        assert_eq!(found[0].field_path, ["configurations", "harfanglab", key]);
+        let meant = meant.map_or_else(
+            || ".".to_owned(),
+            |word| format!("; did you mean \"{word}\"?"),
+        );
+        assert_eq!(
+            found[0].message,
+            format!(
+                "HarfangLab has no {key} {}, so the rule deploys as \"{fallback}\". \
+                 Write {words}, exactly{meant}",
+                crate::vocab::quote(written)
+            )
+        );
+    }
+}
+
+const ACTIONS: &str = r#""Alert", "Alert & Block" or "Alert, Block & Quarantine""#;
+const MATURITIES: &str = r#""Stable", "Testing" or "Experimental""#;
+const CONFIDENCES: &str = r#""Weak", "Moderate" or "Strong""#;
+
+#[test]
+fn a_setting_deploy_knows_or_no_string_earns_no_unknown_setting() {
+    for setting in super::SETTINGS {
+        assert!(setting.values.contains(&setting.fallback));
+        for value in setting
+            .values
+            .map(serde_json::Value::from)
+            .into_iter()
+            .chain([serde_json::Value::Null, 1.into(), true.into()])
+        {
+            let block = serde_json::json!({setting.key: value});
+            assert!(
+                every_advisory_of(&block)
+                    .iter()
+                    .all(|advisory| advisory.code != super::UNKNOWN_SETTING),
+                "{block}"
+            );
+        }
+    }
+    assert!(every_advisory_of(&serde_json::json!({})).is_empty());
+    // Deploy sends no override for an empty `confidence`, as for none.
+    assert!(every_advisory_of(&serde_json::json!({"confidence": ""})).is_empty());
+}
+
+#[test]
+fn every_unknown_setting_is_reported_beside_the_block_that_is_not_stable() {
+    let codes = |block: serde_json::Value| -> Vec<(&'static str, String)> {
+        every_advisory_of(&block)
+            .into_iter()
+            .map(|advisory| (advisory.code, advisory.field_path[2].clone()))
+            .collect()
+    };
+    let at = |key: &str| key.to_owned();
+    assert_eq!(
+        codes(serde_json::json!({"action": "Block", "maturity": "x", "confidence": "y"})),
+        [
+            (super::UNKNOWN_SETTING, at("action")),
+            (super::UNKNOWN_SETTING, at("maturity")),
+            (super::UNKNOWN_SETTING, at("confidence")),
+        ]
+    );
+    assert_eq!(
+        codes(serde_json::json!({"action": "Alert & Block", "maturity": "stable"})),
+        [
+            (super::UNKNOWN_SETTING, at("maturity")),
+            (super::BLOCK_NOT_STABLE, at("action")),
+        ]
+    );
 }
 
 /// A rule named `name` whose HarfangLab block has the keys `keys` (each `{}`, or null).

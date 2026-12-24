@@ -1,0 +1,11 @@
+{
+  "about": "a group that does not say what a missing key does",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "group", "input": {"node": "source", "name": "events"}, "keys": [["u", {"field": "u"}]], "aggs": []}},
+    "alert": null
+  },
+  "says": "'missing_key' is a required property"
+}

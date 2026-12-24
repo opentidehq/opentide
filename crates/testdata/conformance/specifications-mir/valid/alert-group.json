@@ -1,0 +1,26 @@
+{
+  "about": "one alert for each group of rows, with what it carries",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "source", "name": "events"}},
+    "alert": {"schedule": {"every": "5m", "lookback": "10m1s"}, "unit": "group", "group_by": [{"field": "u"}], "payload": [["user", {"field": "u"}]]}
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:01Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:49:59Z", "fields": {"u": 1}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:50:00Z", "fields": {"u": 1}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:59:59Z", "fields": {"u": 1}},
+      {"id": "d", "source": "events", "time": "2026-01-01T12:00:00Z", "fields": {"u": 2}},
+      {"id": "late", "source": "events", "time": "2026-01-01T11:55:00Z", "arrived": "2026-01-01T12:03:00Z", "fields": {"u": 2}}
+    ]
+  },
+  "expect": [
+    {
+      "rows": [{"events": ["b"]}, {"events": ["c"]}, {"events": ["d"]}],
+      "alerts": [{"events": ["b", "c"], "columns": {"user": 1}}, {"events": ["d"], "columns": {"user": 2}}]
+    }
+  ]
+}

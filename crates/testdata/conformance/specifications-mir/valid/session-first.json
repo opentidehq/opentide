@@ -1,0 +1,44 @@
+{
+  "about": "KQL: row_window_session gives the time of a session's first row",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "session",
+          "input": {"node": "source", "name": "events"},
+          "partition": [],
+          "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+          "time": {"field": "$time"},
+          "max_gap": "5m",
+          "edge": "splits",
+          "as": "s",
+          "first": "from"
+        },
+        "set": [],
+        "keep": ["s", "from"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:04:00Z", "fields": {}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:09:00Z", "fields": {}}
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {"events": ["a"], "columns": {"s": 1, "from": "2026-01-01T11:00:00Z"}},
+        {"events": ["b"], "columns": {"s": 1, "from": "2026-01-01T11:00:00Z"}},
+        {"events": ["c"], "columns": {"s": 2, "from": "2026-01-01T11:09:00Z"}}
+      ]
+    }
+  ]
+}

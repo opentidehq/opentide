@@ -1,0 +1,13 @@
+{
+  "about": "a rule over the alerts of another rule",
+  "module": {"mir": "1.0", "language": "test", "profile": "test/1", "plans": {"main": {"node": "alerts", "rule": "spray"}}, "alert": null},
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "alerts:spray", "time": "2026-01-01T11:00:00Z", "fields": {"host": "h"}},
+      {"id": "b", "source": "alerts:other", "time": "2026-01-01T11:00:00Z", "fields": {"host": "h"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"host": "h"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"]}]}]
+}

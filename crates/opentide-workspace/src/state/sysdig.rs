@@ -19,7 +19,7 @@ use serde_json::{Map, Value};
 use super::shard::{ExternalId, Shard, StateError, normalise_external_id, tenant_key};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = "sysdig";
+pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Sysdig.as_str();
 
 /// The keys a binding object may hold.
 const KEYS: [&str; 7] = [

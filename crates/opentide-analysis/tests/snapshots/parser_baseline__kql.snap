@@ -4,7 +4,6 @@ expression: baseline(language)
 ---
 == conformance/columns/after-rename.kql
 kql_unknown_column error 2:8-2:25 'UserPrincipalName' is not a column after `project-rename`
-kql_where_not_first warning 2:2-2:32 `where` is not the first operator after the table reference; filter before later operators (https://learn.microsoft.com/en-us/kusto/query/best-practices)
 0..10 type
 11..12 operator.pipe
 13..27 keyword
@@ -18,7 +17,6 @@ kql_where_not_first warning 2:2-2:32 `where` is not the first operator after the
 82..85 string
 == conformance/columns/after-summarize.kql
 kql_unknown_column error 2:8-2:21 'TimeGenerated' is not a column after `summarize`
-kql_where_not_first warning 2:2-2:31 `where` is not the first operator after the table reference; filter before later operators (https://learn.microsoft.com/en-us/kusto/query/best-practices)
 0..10 type
 11..12 operator.pipe
 13..22 keyword
@@ -120,7 +118,6 @@ kql_type_mismatch error 0:30-0:33 `has` is not defined for `EventID`, an int col
 kql_unknown_operator error 8:2-8:49 unknown tabular operator 'frobnicate'
 kql_deprecated_function warning 14:22-14:25 'any' is deprecated; use take_any()
 kql_deprecated_function warning 30:22-30:25 'any' is deprecated; use take_any()
-kql_where_not_first warning 9:2-9:21 `where` is not the first operator after the table reference; filter before later operators (https://learn.microsoft.com/en-us/kusto/query/best-practices)
 0..65 comment
 66..86 comment
 87..147 comment
@@ -2388,7 +2385,6 @@ kql_join_summarize_before_project warning 36:2-56:36 `join` runs before `project
 kql_unknown_operator error 10:2-10:49 unknown tabular operator 'frobnicate'
 kql_deprecated_function warning 17:22-17:25 'any' is deprecated; use take_any()
 kql_deprecated_function warning 33:22-33:25 'any' is deprecated; use take_any()
-kql_where_not_first warning 11:2-11:21 `where` is not the first operator after the table reference; filter before later operators (https://learn.microsoft.com/en-us/kusto/query/best-practices)
 0..65 comment
 66..86 comment
 87..131 comment
@@ -3388,7 +3384,6 @@ kql_deprecated_function warning 33:22-33:25 'any' is deprecated; use take_any()
 3006..3007 punctuation.bracket
 == conformance/external/kql/ADFSSignInLogsPasswordSpray.broken.kql
 kql_unknown_operator error 5:2-5:48 unknown tabular operator 'frobnicate'
-kql_where_not_first warning 6:2-6:108 `where` is not the first operator after the table reference; filter before later operators (https://learn.microsoft.com/en-us/kusto/query/best-practices)
 0..3 keyword
 4..18 variable
 19..20 operator
@@ -3688,7 +3683,6 @@ kql_where_not_first warning 6:2-6:108 `where` is not the first operator after th
 1128..1144 property
 == conformance/external/kql/AccountCreatedDeletedByNonApprovedUser.broken.kql
 kql_unknown_operator error 5:2-5:74 unknown tabular operator 'frobnicate'
-kql_where_not_first warning 6:2-6:27 `where` is not the first operator after the table reference; filter before later operators (https://learn.microsoft.com/en-us/kusto/query/best-practices)
 0..121 comment
 122..156 comment
 157..160 keyword
@@ -3978,7 +3972,6 @@ kql_where_not_first warning 6:2-6:27 `where` is not the first operator after the
 1057..1058 punctuation.bracket
 == conformance/external/kql/AccountCreatedandDeletedinShortTimeframe.broken.kql
 kql_unknown_operator error 3:2-3:48 unknown tabular operator 'frobnicate'
-kql_where_not_first warning 4:2-4:38 `where` is not the first operator after the table reference; filter before later operators (https://learn.microsoft.com/en-us/kusto/query/best-practices)
 0..3 keyword
 4..18 variable
 19..20 operator
@@ -4850,7 +4843,6 @@ kql_where_not_first warning 4:2-4:38 `where` is not the first operator after the
 3644..3645 punctuation.bracket
 == conformance/external/kql/AdminPromoAfterRoleMgmtAppPermissionGrant.broken.kql
 kql_unknown_operator error 3:2-3:46 unknown tabular operator 'frobnicate'
-kql_where_not_first warning 4:2-4:83 `where` is not the first operator after the table reference; filter before later operators (https://learn.microsoft.com/en-us/kusto/query/best-practices)
 0..3 keyword
 4..19 variable
 20..21 operator
@@ -6645,7 +6637,6 @@ kql_unknown_operator error 6:2-6:53 unknown tabular operator 'frobnicate'
 1672..1673 punctuation.bracket
 == conformance/external/kql/ExcessiveLogonFailures.broken.kql
 kql_unknown_operator error 5:2-5:42 unknown tabular operator 'frobnicate'
-kql_where_not_first warning 6:2-6:49 `where` is not the first operator after the table reference; filter before later operators (https://learn.microsoft.com/en-us/kusto/query/best-practices)
 0..3 keyword
 4..13 variable
 14..15 operator
@@ -8200,7 +8191,6 @@ kql_deprecated_function warning 7:22-7:25 'any' is deprecated; use take_any()
 1520..1521 punctuation.bracket
 == conformance/external/kql/GainCodeExecutionADFSViaSMB.broken.kql
 kql_unknown_operator error 6:2-6:52 unknown tabular operator 'frobnicate'
-kql_where_not_first warning 7:2-7:53 `where` is not the first operator after the table reference; filter before later operators (https://learn.microsoft.com/en-us/kusto/query/best-practices)
 kql_join_summarize_before_project warning 29:2-34:49 `join` runs before `project` narrows columns; project the needed columns first (https://learn.microsoft.com/en-us/kusto/query/best-practices)
 0..3 keyword
 4..13 variable
@@ -8774,7 +8764,6 @@ kql_join_summarize_before_project warning 29:2-34:49 `join` runs before `project
 kql_unknown_operator error 9:2-9:30 unknown tabular operator 'frobnicate'
 kql_deprecated_function warning 15:22-15:25 'any' is deprecated; use take_any()
 kql_deprecated_function warning 27:26-27:29 'any' is deprecated; use take_any()
-kql_where_not_first warning 10:2-10:68 `where` is not the first operator after the table reference; filter before later operators (https://learn.microsoft.com/en-us/kusto/query/best-practices)
 kql_join_summarize_before_project warning 19:2-32:128 `join` runs before `project` narrows columns; project the needed columns first (https://learn.microsoft.com/en-us/kusto/query/best-practices)
 kql_join_summarize_before_project warning 42:2-48:128 `join` runs before `project` narrows columns; project the needed columns first (https://learn.microsoft.com/en-us/kusto/query/best-practices)
 0..45 comment
@@ -9786,7 +9775,6 @@ kql_join_summarize_before_project warning 42:2-48:128 `join` runs before `projec
 3128..3129 punctuation.bracket
 == conformance/external/kql/MultipleFailedFollowedBySuccess.broken.kql
 kql_unknown_operator error 4:2-4:43 unknown tabular operator 'frobnicate'
-kql_where_not_first warning 5:2-5:31 `where` is not the first operator after the table reference; filter before later operators (https://learn.microsoft.com/en-us/kusto/query/best-practices)
 0..3 keyword
 4..13 variable
 14..15 operator
