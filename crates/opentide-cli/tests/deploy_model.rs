@@ -27,15 +27,18 @@
 //! must then hold.
 //!
 //! **When it fails**, the message holds the shortest history that still
-//! breaks the same law, one step a line, and what every job of it sent and
-//! said. It can be pasted into `deploy_model/pinned.rs` as it is: under
-//! `KNOWN` while the bug is open (the entry must then fail, so it cannot
-//! outlive its bug), under `FIXED` once it is not.
+//! breaks the same law, one step a line, what every job of it sent and said,
+//! and the command that plays it again. The history can be pasted into
+//! `deploy_model/pinned.rs` as it is: under `KNOWN` while the bug is open (the
+//! entry must then fail, so it cannot outlive its bug), under `FIXED` once it
+//! is not.
 //!
 //! **How many.** A pull request plays the same few histories each time
 //! ([`HISTORIES`] for each platform and layout). The nightly plays others:
 //! `OPENTIDE_DEPLOY_MODEL_HISTORIES` is their number, and
-//! `OPENTIDE_DEPLOY_MODEL_SEED` the seed of the first.
+//! `OPENTIDE_DEPLOY_MODEL_SEED` the seed of the first. A seed plays another
+//! history on each platform and layout, and a run plays every kind of step
+//! ([`FLOOR`]).
 //!
 //! **To add a platform**: a vendor in `crates/testdata/vendors/`, written
 //! from what the vendor answers and never from what its connector reads, a
@@ -80,11 +83,12 @@ mod wire;
 #[path = "deploy_model/world.rs"]
 mod world;
 
+use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Mutex, PoisonError};
 
 use laws::Fault;
-use ops::{Dice, Op, draw, text};
+use ops::{Op, draw, text};
 use pinned::{FIXED, KNOWN, Known};
 use pipeline::Layout;
 use platforms::{ELASTIC, GRAYLOG, Platform, SENTINEL_ONE, SPLUNK};
@@ -95,6 +99,9 @@ use world::World;
 const HISTORIES: u64 = 10;
 /// Steps of a random history.
 const STEPS: usize = 8;
+/// How often a run of [`HISTORIES`] or more plays each kind of step at
+/// least, for each platform: a step that never applies checks nothing.
+const FLOOR: usize = 2;
 
 /// A law a history broke.
 struct Broken {
@@ -113,6 +120,9 @@ impl std::fmt::Display for Broken {
     }
 }
 
+/// How often each kind of step applied, by its word.
+type Applied = BTreeMap<&'static str, usize>;
+
 /// Held while a history plays: its wire is every connector's of the process.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
@@ -120,13 +130,33 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 /// the first law broken, if any. A panic of the code under test, or of a
 /// vendor asked something it does not model, breaks them all.
 fn broken(platform: &'static Platform, layout: Layout, history: &[Op]) -> Option<Broken> {
+    broken_counting(platform, layout, history, &mut Applied::new())
+}
+
+/// [`broken`], which adds the steps that applied to *applied*.
+fn broken_counting(
+    platform: &'static Platform,
+    layout: Layout,
+    history: &[Op],
+    applied: &mut Applied,
+) -> Option<Broken> {
     let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     let mut story = String::new();
     let played = catch_unwind(AssertUnwindSafe(|| {
         let mut world = World::new(platform, layout);
         for op in history {
             // A step that does not apply is skipped.
-            if let Ok(Some(ran)) = world.play(*op) {
+            let Ok(ran) = world.play(*op) else {
+                continue;
+            };
+            // Trouble counts when a job meets it.
+            if !matches!(op, Op::Trouble(..)) {
+                *applied.entry(op.word()).or_default() += 1;
+            }
+            if let Some(ran) = ran {
+                if let Some(met) = ran.met {
+                    *applied.entry(ops::trouble(met)).or_default() += 1;
+                }
                 story.push_str(&format!("{op}, {ran}"));
                 laws::after_a_job(&world, &ran)?;
             }
@@ -190,14 +220,16 @@ fn number(variable: &str, otherwise: u64) -> u64 {
 }
 
 /// Plays random histories of *platform*, and fails on the first that breaks
-/// a law for a reason [`KNOWN`] does not hold.
+/// a law for a reason [`KNOWN`] does not hold, or when a kind of step was
+/// hardly played.
 fn random_histories_keep_the_laws(platform: &'static Platform) {
     let first = number("OPENTIDE_DEPLOY_MODEL_SEED", 0);
     let count = number("OPENTIDE_DEPLOY_MODEL_HISTORIES", HISTORIES);
+    let mut applied = Applied::new();
     for layout in Layout::ALL {
         for seed in first..first + count {
-            let history = draw(&mut Dice::new(seed), layout, STEPS);
-            let Some(broken) = broken(platform, layout, &history) else {
+            let history = draw(platform.id, layout, seed, STEPS);
+            let Some(broken) = broken_counting(platform, layout, &history, &mut applied) else {
                 continue;
             };
             if let Some(known) = known(platform, &history, &broken) {
@@ -206,11 +238,27 @@ fn random_histories_keep_the_laws(platform: &'static Platform) {
             }
             let (history, broken) = shrink(platform, layout, history, broken);
             panic!(
-                "{}, {layout:?}, seed {seed}: this history breaks a law\n\n{}\n{broken}",
-                platform.id,
-                text(&history)
+                "{id}, {layout:?}, seed {seed}: this history breaks a law\n\n{}\n{broken}\n\
+                 play it again: OPENTIDE_DEPLOY_MODEL_SEED={seed} \
+                 OPENTIDE_DEPLOY_MODEL_HISTORIES=1 cargo test --locked -p opentide-cli --test \
+                 deploy_model random_histories_of_{id}",
+                text(&history),
+                id = platform.id,
             );
         }
+    }
+    println!("{}: steps played: {applied:?}", platform.id);
+    if count < HISTORIES {
+        return;
+    }
+    for step in ops::words() {
+        let times = applied.get(step).copied().unwrap_or_default();
+        assert!(
+            times >= FLOOR,
+            "{}: `{step}` applied {times} times in {count} histories a layout, of {FLOOR} at \
+             least: `draw` deals steps that do not apply",
+            platform.id
+        );
     }
 }
 
@@ -258,7 +306,14 @@ fn fixed_bugs_stay_fixed() {
         let history = ops::history(fixed.history);
         for platform in fixed.platforms {
             if let Some(broken) = broken(platform, fixed.layout, &history) {
-                panic!("back again: {}\n\n{broken}", fixed.bug);
+                panic!(
+                    "{}, {:?}: back again: {}\n\n{}\n{broken}\nplay it again: cargo test \
+                     --locked -p opentide-cli --test deploy_model fixed_bugs_stay_fixed",
+                    platform.id,
+                    fixed.layout,
+                    fixed.bug,
+                    text(&history)
+                );
             }
         }
     }
@@ -267,7 +322,7 @@ fn fixed_bugs_stay_fixed() {
 #[test]
 fn a_history_reads_back_from_its_text() {
     for seed in 0..500 {
-        let history = draw(&mut Dice::new(seed), Layout::Separate, 40);
+        let history = draw("any", Layout::Separate, seed, 40);
         assert_eq!(ops::history(&text(&history)), history);
     }
 }

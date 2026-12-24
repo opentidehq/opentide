@@ -297,8 +297,9 @@ jobs:
   # Random histories of pull requests and deploys, against vendors in memory
   # that remember (crates/opentide-cli/tests/deploy_model.rs): a pull request
   # plays the same ten a platform and layout, this plays 300 others. A failure
-  # prints its shrunk history, ready to pin. `cargo test`, because nextest's
-  # default profile ends a test after five minutes.
+  # prints its shrunk history, ready to pin, and the command that plays it
+  # again. `cargo test`, because nextest's default profile ends a test after
+  # five minutes.
   deploy-histories:
     name: Random deploy histories (300 a platform)
     runs-on: ubuntu-latest

@@ -70,7 +70,40 @@ fn meant<T: Copy>(words: &[(&str, T)], text: &str) -> Option<T> {
     found.map(|(_, value)| *value)
 }
 
+/// The word of *trouble*.
+pub fn trouble(trouble: Trouble) -> &'static str {
+    word(&TROUBLES, &trouble)
+}
+
+/// The word of every kind of step ([`Op::word`]).
+pub fn words() -> impl Iterator<Item = &'static str> {
+    let changes = CHANGES.iter().map(|(word, _)| *word);
+    let changes = changes.filter(|word| !word.starts_with("rename "));
+    let troubles = TROUBLES.iter().map(|(word, _)| *word);
+    let others = [
+        "rename",
+        "merge",
+        "close",
+        "daily cleanup",
+        "run again",
+        "a person creates",
+        "a person deletes",
+        "lose the state",
+    ];
+    changes.chain(troubles).chain(others)
+}
+
 impl Op {
+    /// The step's own word: a change's, a trouble's, else its [`Op::kind`].
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Push(_, _, Change::Rename(_)) => "rename",
+            Self::Push(_, _, change) => word(&CHANGES, &change),
+            Self::Trouble(_, met) => trouble(met),
+            _ => self.kind(),
+        }
+    }
+
     /// What the step does, without the pull request, the rule or the tenant
     /// it does it to.
     pub fn kind(self) -> &'static str {
@@ -175,12 +208,15 @@ pub fn text(history: &[Op]) -> String {
 
 /// Numbers that look random and are the same for the same seed
 /// (`splitmix64`).
-pub struct Dice(u64);
+struct Dice(u64);
 
 impl Dice {
-    /// The dice of *seed*.
-    pub fn new(seed: u64) -> Self {
-        Self(seed)
+    /// The dice of *seed*, others for each *name* (FNV-1a).
+    fn new(name: &str, seed: u64) -> Self {
+        let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+        Self(hash ^ seed)
     }
 
     /// A number under *sides*.
@@ -202,16 +238,60 @@ impl Dice {
     }
 }
 
-/// A history of *steps* steps drawn from *dice*. A step that would not apply
-/// is as likely as any: the world skips it.
-pub fn draw(dice: &mut Dice, layout: Layout, steps: usize) -> Vec<Op> {
+/// The kind of step of this *number*, each in turn, of the pull request and
+/// the rule every history starts with. Trouble comes with a job to meet it,
+/// and what production alone does to a rule with a production that has it.
+fn dealt(dice: &mut Dice, number: u64, tenants: u8) -> Vec<Op> {
+    let (slot, letter) = (1, Letter('a'));
+    // A history starts with `new`.
+    let words: Vec<&str> = words().filter(|word| *word != "new").collect();
+    let index = number % words.len() as u64;
+    let step = words[usize::try_from(index).expect("under the length")];
+    if let Some(change) = meant(&CHANGES, step) {
+        let push = Op::Push(slot, letter, change);
+        return match change {
+            Change::Disable | Change::Retire | Change::DeleteFile => {
+                vec![Op::Merge(slot), push, Op::Merge(slot)]
+            }
+            _ => vec![push],
+        };
+    }
+    if let Some(trouble) = meant(&TROUBLES, step) {
+        let trouble = Op::Trouble(dice.small(2), trouble);
+        return vec![trouble, Op::Push(slot, letter, Change::Edit)];
+    }
+    vec![match step {
+        "rename" => Op::Push(slot, letter, Change::Rename(2 + dice.small(2))),
+        "merge" => Op::Merge(slot),
+        "close" => Op::Close(slot),
+        "daily cleanup" => Op::DailyCleanup,
+        "run again" => Op::RunAgain,
+        "a person creates" => Op::PersonCreates(dice.small(tenants), letter),
+        "a person deletes" => Op::PersonDeletes(dice.small(tenants), letter),
+        "lose the state" => Op::LoseState,
+        _ => unreachable!("no step of the word {step:?}"),
+    }]
+}
+
+/// The history of *steps* steps that *seed* draws for *platform* and
+/// *layout*. Two kinds of step are dealt, one after the other from history to
+/// history, so that a run of a few plays every kind; the rest are drawn. A
+/// step that would not apply is as likely as any: the world skips it.
+pub fn draw(platform: &str, layout: Layout, seed: u64, steps: usize) -> Vec<Op> {
+    let dice = &mut Dice::new(&format!("{platform} {layout:?}"), seed);
     let tenants = u8::try_from(layout.tenants().len()).expect("a few tenants");
+    let layouts = Layout::ALL.iter();
+    let place = layouts.take_while(|other| **other != layout).count() as u64;
     // Every history starts with a rule to work on.
     let mut history = vec![Op::Push(1, Letter('a'), Change::New)];
+    let number = 2 * (Layout::ALL.len() as u64 * seed + place);
+    for number in number..number + 2 {
+        history.extend(dealt(dice, number, tenants));
+    }
     while history.len() < steps {
         let slot = 1 + dice.small(3);
         let letter = dice.pick(&Letter::ALL);
-        history.push(match dice.roll(20) {
+        let step = match dice.roll(20) {
             0..=8 => Op::Push(slot, letter, dice.pick(&CHANGES).1),
             9..=11 => Op::Merge(slot),
             12 => Op::Close(slot),
@@ -221,7 +301,14 @@ pub fn draw(dice: &mut Dice, layout: Layout, steps: usize) -> Vec<Op> {
             18 => Op::PersonCreates(dice.small(tenants), letter),
             _ if dice.roll(3) == 0 => Op::LoseState,
             _ => Op::PersonDeletes(dice.small(tenants), letter),
-        });
+        };
+        let after_the_first = 1 + dice.roll(history.len() as u64);
+        let mut at = usize::try_from(after_the_first).expect("a few steps");
+        // Not between trouble and the job that meets it.
+        if matches!(history[at - 1], Op::Trouble(..)) {
+            at = history.len().min(at + 1);
+        }
+        history.insert(at, step);
     }
     history
 }
