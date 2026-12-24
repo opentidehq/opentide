@@ -149,6 +149,8 @@ verified = [
   # is the reference glob match (#2635); `tree::arena`, `ids`, `json`,
   # `node::core_schema`, `node::accounts`: the YAML node arena, id reading,
   # JSON number classes, and the loader's plain scalars and accounting;
+  # `tree::handle`, `tree::draft`: a handle reads its own tree, and a graft
+  # copies its subtree (#4807);
   # `duration`: the Elastic and ISO 8601 duration arithmetic (#2607);
   # `falco`: the list expansion (#2608); `suggest`: the bag distance below
   # the edit distance, and the total tie order (#2609);
@@ -242,7 +244,8 @@ verified = [
   # `<details>` closed; `commands::result`/`envelope`: exit codes read back,
   # a non-zero exit carries `error` and `failure`, the envelope's key order;
   # `commands::deploy_send::verdict`: a completed deploy has no failed row;
-  # `commands::deploy_send::phases`: nothing is taken away after a failed phase.
+  # `commands::deploy_send::phases`: nothing is taken away after a failed phase;
+  # `commands::deploy_order`: each entry once, after what it needs.
   "opentide-cli",
 ]
 
@@ -683,7 +686,6 @@ baseline = [
   "crates/opentide-core/src/json/de.rs",
   "crates/opentide-core/src/markdown.rs",
   "crates/opentide-core/src/sysdig.rs",
-  "crates/opentide-core/src/tree.rs",
   "crates/opentide-cql/src/assist.rs",
   "crates/opentide-cql/src/catalog.rs",
   "crates/opentide-cql/src/catalog_model.rs",

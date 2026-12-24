@@ -773,10 +773,10 @@ fn carbon_black_a_report_left_unwatched_is_named_by_its_id() {
             error.text(),
             format!(
                 "Carbon Black created the report \"Carbon Black Lucene Rule\" (id report-1) but \
-                 could not add it to the watchlist opentide, nor delete it (Carbon Black Cloud \
-                 answered HTTP 500 Internal Server Error to DELETE {REPORT_1}: \
-                 {{\"message\": \"try later\"}}): delete the report report-1 in the console \
-                 before retriggering deployment: Carbon Black Cloud answered HTTP 400 Bad \
+                 did not confirm that the watchlist opentide lists it, and it could not be \
+                 deleted (Carbon Black Cloud answered HTTP 500 Internal Server Error to DELETE \
+                 {REPORT_1}: {{\"message\": \"try later\"}}). If the watchlist lists report \
+                 report-1, the next deploy uses it; if not, delete it in the console before retriggering deployment: Carbon Black Cloud answered HTTP 400 Bad \
                  Request to PUT {WATCHLIST_PUT}"
             )
         ),
@@ -807,10 +807,11 @@ fn carbon_black_a_token_refused_after_the_create_names_the_report_left() {
     assert_eq!(
         error.text(),
         format!(
-            "Carbon Black created the report \"Carbon Black Lucene Rule\" (id report-1) but could \
-             not add it to the watchlist opentide, nor delete it (Carbon Black Cloud answered \
-             HTTP 401 Unauthorized to DELETE {REPORT_1} (check the API ID and key)): delete the \
-             report report-1 in the console before retriggering deployment: Carbon Black Cloud \
+            "Carbon Black created the report \"Carbon Black Lucene Rule\" (id report-1) but did \
+             not confirm that the watchlist opentide lists it, and it could not be deleted \
+             (Carbon Black Cloud answered HTTP 401 Unauthorized to DELETE {REPORT_1} (check the \
+             API ID and key)). If the watchlist lists report report-1, the next deploy uses it; \
+             if not, delete it in the console before retriggering deployment: Carbon Black Cloud \
              answered HTTP 401 Unauthorized to PUT {WATCHLIST_PUT} (check the API ID and key)"
         )
     );
