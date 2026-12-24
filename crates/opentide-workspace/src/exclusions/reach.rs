@@ -69,6 +69,27 @@ impl Row {
         }
     }
 
+    /// What to do instead on a rule that offers nothing for the row's option
+    /// to name (no key, no event variable): the advice without that option,
+    /// and why. `None` for a row whose advice names nothing of the rule.
+    const fn without_offers(self) -> Option<&'static str> {
+        match self {
+            Self::Missing => Some(
+                "write the exception in the query, on a step that has to happen, not on the \
+                 missing event or `until` (no field of the rule qualifies as a key to exclude on)",
+            ),
+            Self::MissingEvent => Some(
+                "take the source out of the rule's query, if the rule is not to watch it at all \
+                 (no event variable of the rule's condition qualifies for an exclusion)",
+            ),
+            Self::NewTerms => Some(
+                "write the condition in the query, if the rule is not to learn from those events \
+                 at all (no field of `new_terms.fields` qualifies for an exclusion)",
+            ),
+            _ => None,
+        }
+    }
+
     /// What to do instead.
     const fn instead(self) -> &'static str {
         match self {
@@ -110,24 +131,40 @@ pub struct Unsafe {
     pub has: String,
     /// The advice.
     pub row: Row,
-    /// The keys of the block that hold the text `has` quotes.
-    pub at: &'static [&'static str],
-    /// Where that text starts, as the block writes it, for an editor.
+    /// The path below the block to the value that holds what `has` quotes,
+    /// an index for each step into a list.
+    pub at: Vec<String>,
+    /// The text of that value an editor marks; empty for the key itself.
     pub find: String,
+    /// Which occurrence of `find` in the value is meant, from 0.
+    pub nth: usize,
     /// What the rule itself offers the advice: its keys, or its event
     /// variables.
     pub offers: Vec<String>,
 }
 
 impl Unsafe {
-    fn new(row: Row, at: &'static [&'static str], find: &str, has: String) -> Self {
+    fn new(row: Row, at: &[&str], find: &str, has: String) -> Self {
         Self {
             has,
             row,
-            at,
+            at: at.iter().map(|step| (*step).to_owned()).collect(),
             find: find.to_owned(),
+            nth: 0,
             offers: Vec::new(),
         }
+    }
+
+    /// The same, where `find` is the one that starts at byte `start` of
+    /// `value`, the text `at` holds.
+    fn starting(mut self, value: &str, start: usize) -> Self {
+        if !self.find.is_empty() {
+            self.nth = value
+                .match_indices(&self.find)
+                .take_while(|(at, _)| *at < start)
+                .count();
+        }
+        self
     }
 
     /// The finding's message for the entry `name` on the rule `rule`
@@ -135,18 +172,17 @@ impl Unsafe {
     /// rule's own text, what would go wrong, and what to do instead. `file`
     /// says the entry is one of `exclusions.toml`.
     pub fn message(&self, name: &str, rule: &str, file: bool) -> String {
-        let offers = if self.offers.is_empty() {
-            String::new()
-        } else {
-            format!(" (`{}`)", self.offers.join("`, `"))
+        let instead = match self.row.without_offers() {
+            Some(without) if self.offers.is_empty() => without.to_owned(),
+            _ if self.offers.is_empty() => self.row.instead().to_owned(),
+            _ => format!("{} (`{}`)", self.row.instead(), self.offers.join("`, `")),
         };
         format!(
             "exclusion `{name}`{source} cannot be applied to rule {rule}: {has}. {wrong}. \
-             Instead: {instead}{offers}{leave}.",
+             Instead: {instead}{leave}.",
             source = if file { " of exclusions.toml" } else { "" },
             has = self.has,
             wrong = self.row.wrong(),
-            instead = self.row.instead(),
             leave = if file {
                 "; or leave the rule out of the entry's `rules` or `flags`"
             } else {
@@ -225,11 +261,11 @@ impl Reach {
         }
     }
 
-    fn unjudged(at: &'static [&'static str], find: &str, has: String) -> Self {
+    fn unjudged(at: &[&str], find: &str, has: String) -> Self {
         Self::No(Unsafe::new(Row::Unjudged, at, find, has))
     }
 
-    fn no(row: Row, at: &'static [&'static str], find: &str, has: String) -> Self {
+    fn no(row: Row, at: &[&str], find: &str, has: String) -> Self {
         Self::No(Unsafe::new(row, at, find, has))
     }
 
@@ -312,12 +348,10 @@ fn splunk(block: &Json) -> Reach {
     };
     // Where `key` is written, for an editor.
     let no = |key: &str, find: &str, has: String| {
-        let at: &'static [&'static str] = if key.starts_with("advanced.") {
-            &["advanced"]
-        } else {
-            &["trigger"]
-        };
-        Reach::no(Row::Trigger, at, find, has)
+        let at = key
+            .strip_prefix("advanced.")
+            .map_or(["trigger", key], |key| ["advanced", key]);
+        Reach::no(Row::Trigger, &at, find, has)
     };
 
     let mut kinds: Vec<(String, String)> = Vec::new();
@@ -340,7 +374,7 @@ fn splunk(block: &Json) -> Reach {
     if let Some((key, search)) = search.filter(|(_, search)| !search.trim().is_empty()) {
         return no(
             key,
-            key.rsplit('.').next().unwrap_or(key),
+            "",
             format!(
                 "the rule has `{key}: {}`, a search of its own that decides the alert",
                 quoted(&search)
@@ -389,7 +423,8 @@ fn exabeam(block: &Json) -> Reach {
     let Some(Json::Array(sequences)) = block.get("sequences") else {
         return Reach::unjudged(AT, "", "the rule has no `sequences` to read".to_owned());
     };
-    for sequence in sequences {
+    for (index, sequence) in sequences.iter().enumerate() {
+        let index = index.to_string();
         let threshold = match sequence.get("threshold") {
             None | Some(Json::Null) => continue,
             Some(threshold) => threshold,
@@ -407,7 +442,7 @@ fn exabeam(block: &Json) -> Reach {
             (Some("count" | "unique_count" | "max"), Some(operator)) => {
                 return Reach::no(
                     Row::TooFew,
-                    AT,
+                    &["sequences", &index, "threshold", "operator"],
                     operator,
                     written("operator", Some(operator)),
                 );
@@ -415,13 +450,14 @@ fn exabeam(block: &Json) -> Reach {
             (Some(function @ ("min" | "sum" | "average")), _) => {
                 return Reach::no(
                     Row::Statistic,
-                    AT,
+                    &["sequences", &index, "threshold", "function"],
                     function,
                     written("function", Some(function)),
                 );
             }
             _ => {
-                return Reach::unjudged(AT, "threshold", written("function", function));
+                let at = ["sequences", &index, "threshold"];
+                return Reach::unjudged(&at, "", written("function", function));
             }
         }
     }
@@ -443,13 +479,13 @@ fn datadog_rule(block: &Json) -> Reach {
         _ => return Reach::unjudged(&["detection", "method"], &method, written),
     }
     if let Some(Json::Array(queries)) = block.get("queries") {
-        for query in queries {
+        for (index, query) in queries.iter().enumerate() {
             if let Some(sum) = query.get("sum").filter(|sum| !matches!(sum, Json::Null)) {
                 let sum = scalar(sum);
                 return Reach::no(
                     Row::Statistic,
-                    &["queries"],
-                    "sum",
+                    &["queries", &index.to_string(), "sum"],
+                    "",
                     format!("the rule has `sum: {}` on a query", quoted(&sum)),
                 );
             }
@@ -468,22 +504,22 @@ fn datadog_rule(block: &Json) -> Reach {
     if method != "third_party" && cases.is_empty() {
         return Reach::unjudged(&["cases"], "", "the rule has no `cases` to read".to_owned());
     }
-    let conditions = steps
-        .iter()
-        .map(|step| (&["detection", "steps"] as &[&str], step))
-        .chain(cases.iter().map(|case| (&["cases"] as &[&str], case)));
-    for (at, holder) in conditions {
-        let at: &'static [&'static str] = if at.len() == 1 {
-            &["cases"]
-        } else {
-            &["detection", "steps"]
-        };
+    let listed = |path: &'static [&'static str], items: Vec<Json>| {
+        items
+            .into_iter()
+            .enumerate()
+            .map(move |(index, item)| (path, index.to_string(), item))
+    };
+    let conditions = listed(&["detection", "steps"], steps).chain(listed(&["cases"], cases));
+    for (path, index, holder) in conditions {
+        let mut at = path.to_vec();
+        at.push(&index);
         let text = match holder.get("condition") {
             // A third-party case takes findings, and compares nothing.
             None | Some(Json::Null) if method == "third_party" => continue,
             None | Some(Json::Null) => {
                 return Reach::unjudged(
-                    at,
+                    &at,
                     "",
                     "the rule has a case or a step with no `condition`".to_owned(),
                 );
@@ -491,15 +527,16 @@ fn datadog_rule(block: &Json) -> Reach {
             Some(text) => scalar(text),
         };
         let has = format!("the rule has `condition: {}`", quoted(&text));
+        at.push("condition");
         let Ok(parsed) = datadog::parse(&text) else {
-            return Reach::unjudged(at, &text, has);
+            return Reach::unjudged(&at, &text, has);
         };
         let from_below = parsed.comparisons.iter().all(|comparison| {
             matches!(comparison.op, ">" | ">=")
                 && matches!(comparison.right, Operand::Number { .. })
         });
         if !from_below {
-            return Reach::no(Row::TooFew, at, &text, has);
+            return Reach::no(Row::TooFew, &at, &text, has);
         }
     }
     Reach::Every

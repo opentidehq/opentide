@@ -15,6 +15,7 @@ use lsp_types as lsp;
 use opentide_analysis::{ConfigIssue, place_configuration_issues};
 use opentide_schema::platforms::PlatformId;
 use opentide_workspace::Workspace;
+use opentide_workspace::exclusions::Unsafe;
 use opentide_workspace::validate::exclusions::{CompiledBlock, Instead};
 use serde_json::{Value, json};
 
@@ -70,28 +71,74 @@ fn toml_range(text: &str, field_path: Vec<String>) -> Option<lsp::Range> {
         .map(|placed| lsp_range(placed.range))
 }
 
-/// The first `find` of `text` from line `from` on (from 0), else that line.
-fn found(text: &str, from: usize, find: &str) -> Option<lsp::Range> {
+/// Where `why` points in the rule `text`, its block at `block`: the
+/// occurrence it names of its text within the value it names, else the key
+/// that holds the value.
+fn found(text: &str, block: [&str; 2], why: &Unsafe) -> Option<lsp::Range> {
+    let document = opentide_schema::node::load(text).ok()?;
+    let path: Vec<String> = block
+        .into_iter()
+        .map(str::to_owned)
+        .chain(why.at.iter().cloned())
+        .collect();
+    let value = path.iter().try_fold(document.root_node()?, |node, step| {
+        match step.parse::<usize>() {
+            Ok(index) => node.items()?.into_iter().nth(index),
+            Err(_) => node.get(step),
+        }
+    });
+    let lines: Vec<&str> = text.lines().collect();
+    let marked = value.filter(|_| !why.find.is_empty()).and_then(|value| {
+        let (start, end) = (value.start(), value.end());
+        (start.line()..=end.line())
+            .filter_map(|line| Some((line, *lines.get(line.checked_sub(1)?)?)))
+            .flat_map(|(line, written)| {
+                // Columns count characters, from 1.
+                let byte = |column: usize| {
+                    written
+                        .char_indices()
+                        .nth(column.saturating_sub(1))
+                        .map_or(written.len(), |(at, _)| at)
+                };
+                let from = if line == start.line() {
+                    byte(start.column())
+                } else {
+                    0
+                };
+                let to = if line == end.line() {
+                    byte(end.column())
+                } else {
+                    written.len()
+                };
+                written
+                    .get(from..to)
+                    .into_iter()
+                    .flat_map(|held| held.match_indices(why.find.as_str()))
+                    .map(move |(at, _)| (line, written, from + at))
+            })
+            .nth(why.nth)
+    });
     let units = |text: &str| u32::try_from(text.encode_utf16().count()).ok();
-    let at = text
-        .lines()
-        .enumerate()
-        .skip(from)
-        .filter(|_| !find.is_empty())
-        .find_map(|(line, written)| Some((line, written, written.find(find)?)));
-    let (line, start, end) = match at {
-        Some((line, written, at)) => (
+    let (line, start, end) = if let Some((line, written, at)) = marked {
+        (
             line,
             units(written.get(..at)?)?,
-            units(written.get(..at + find.len())?)?,
-        ),
-        None => {
-            let written = text.lines().nth(from)?;
-            let indent = written.len() - written.trim_start().len();
-            (from, units(written.get(..indent)?)?, units(written)?)
-        }
+            units(written.get(..at + why.find.len())?)?,
+        )
+    } else {
+        let span = document.span(&path, true)?;
+        let written = *lines.get(span.line.checked_sub(1)?)?;
+        let column = |column: usize| {
+            units(
+                &written
+                    .chars()
+                    .take(column.saturating_sub(1))
+                    .collect::<String>(),
+            )
+        };
+        (span.line, column(span.column)?, column(span.end_column)?)
     };
-    let line = u32::try_from(line).ok()?;
+    let line = u32::try_from(line.checked_sub(1)?).ok()?;
     Some(lsp::Range::new(
         lsp::Position::new(line, start),
         lsp::Position::new(line, end),
@@ -183,10 +230,7 @@ impl Session {
             workspace.refusing_form(uuid, platform, name, shared)
         })??;
         let text = text_of(self, root, &rule)?;
-        let mut key = vec!["configurations".to_owned(), platform.as_str().to_owned()];
-        key.extend(why.at.iter().map(|key| (*key).to_owned()));
-        let span = opentide_schema::node::load(&text).ok()?.span(&key, true)?;
-        let range = found(&text, span.line.checked_sub(1)?, &why.find)?;
+        let range = found(&text, ["configurations", platform.as_str()], &why)?;
         Some(lsp::DiagnosticRelatedInformation {
             location: lsp::Location {
                 uri: file_uri(&rule.display().to_string())?,

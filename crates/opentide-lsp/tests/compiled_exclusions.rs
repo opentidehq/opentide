@@ -614,3 +614,70 @@ fn an_entry_that_would_add_alerts_points_at_the_text_of_the_rule() {
         line_of(&text, "operator: LessThan")
     );
 }
+
+/// The text the related information of the rule's `exclusion_adds_alerts`
+/// marks, as `(line, start, end)`, for the `block` of `platform`.
+fn marked(name: &str, platform: &str, block: &str) -> (String, (u64, u64, u64)) {
+    let entry = entry("scanner", "alpha", "match: [{field: user.name, is: a}]");
+    let text = format!(
+        "name: A\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\nconfigurations:\n  \
+         {platform}:\n    status: PRODUCTION\n{block}    exclusions:\n{entry}"
+    );
+    let fixture = Fixture::new(name, &text);
+    std::fs::write(
+        fixture.root.join(format!(
+            ".opentide/configurations/platforms/{platform}.toml"
+        )),
+        TENANTS,
+    )
+    .unwrap();
+    let mut lsp = fixture.start();
+    let published = open(&mut lsp, &fixture.rule(), "opentide-yaml", &text);
+    let found = published
+        .iter()
+        .find(|d| d["code"] == "exclusion_adds_alerts")
+        .unwrap_or_else(|| panic!("{published:?}"));
+    let range = &found["relatedInformation"][0]["location"]["range"];
+    let at = |end: &str, key: &str| range[end][key].as_u64().unwrap();
+    let place = (
+        at("start", "line"),
+        at("start", "character"),
+        at("end", "character"),
+    );
+    (text, place)
+}
+
+/// Where `marked` starts in the line of `text` that holds `line`, as
+/// [`marked`] reports it.
+fn place(text: &str, line: &str, marked: &str) -> (u64, u64, u64) {
+    let number = line_of(text, line);
+    let written = text.lines().nth(usize::try_from(number).unwrap()).unwrap();
+    let from = written.find(line).unwrap();
+    let at = from + written[from..].find(marked).unwrap();
+    (number, at as u64, (at + marked.len()) as u64)
+}
+
+#[test]
+fn the_related_text_is_the_one_the_refusal_is_about() {
+    // `sum` is written inside the query string before it is a key.
+    let datadog = "    detection: {method: threshold}\n    \
+                   queries: [{name: a, query: \"@evt.name:resummarize\", sum: \"@bytes\"}]\n    \
+                   cases: [{status: low, condition: a > 0}]\n";
+    let (text, found) = marked("related-sum", "datadog", datadog);
+    assert_eq!(found, place(&text, "sum: \"@bytes\"", "sum"));
+
+    // The second case is the one that compares from above; the first one's
+    // name is the same text.
+    let datadog = "    queries: [{name: a, query: \"*\"}]\n    cases:\n      \
+                   - {name: \"a < 1\", status: low, condition: a > 1}\n      \
+                   - {status: high, condition: a < 1}\n";
+    let (text, found) = marked("related-case", "datadog", datadog);
+    assert_eq!(found, place(&text, "condition: a < 1", "a < 1"));
+
+    // A string of the query holds what opens a missing event.
+    let eql = "    type: eql\n    query: |\n      sequence by host.id\n        \
+               [any where process.args == \"é ![\"]\n        \
+               ![any where true]\n";
+    let (text, found) = marked("related-eql", "elastic", eql);
+    assert_eq!(found, place(&text, "![any where true]", "!["));
+}

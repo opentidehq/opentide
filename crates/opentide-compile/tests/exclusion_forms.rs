@@ -46,6 +46,25 @@ fn advice(row: &str, platform: PlatformId) -> &'static str {
     }
 }
 
+/// The cases of the file whose rule offers nothing for their row's option (no
+/// key, no event variable an entry would be taken on): the message gives the
+/// advice without that option, since following it would be refused too.
+const NOTHING_TO_OFFER: [(&str, &str); 4] = [
+    ("a key of one step only", NO_KEY),
+    ("a key ECS does not define", NO_KEY),
+    ("new terms and a list", NO_FIELD),
+    ("at most so many", NO_EVENT),
+];
+
+const NO_KEY: &str = "write the exception in the query, on a step that has to happen, not on the \
+    missing event or `until` (no field of the rule qualifies as a key to exclude on)";
+
+const NO_FIELD: &str = "write the condition in the query, if the rule is not to learn from those \
+    events at all (no field of `new_terms.fields` qualifies for an exclusion)";
+
+const NO_EVENT: &str = "take the source out of the rule's query, if the rule is not to watch it at \
+    all (no event variable of the rule's condition qualifies for an exclusion)";
+
 /// Why `case` is not answered as the spec says, or `None`.
 fn mismatch(case: &serde_json::Value) -> Option<String> {
     let name = case["name"].as_str().unwrap();
@@ -81,7 +100,13 @@ fn mismatch(case: &serde_json::Value) -> Option<String> {
         assert!(case["instead"].is_null(), "{name}");
         return (!refusals.is_empty()).then(|| format!("{name}: taken, but {refusals:?}"));
     };
-    let advice = advice(case["instead"].as_str().unwrap(), platform);
+    let advice = NOTHING_TO_OFFER
+        .iter()
+        .find(|(case, _)| *case == name)
+        .map_or_else(
+            || advice(case["instead"].as_str().unwrap(), platform),
+            |(_, without)| without,
+        );
     let answered = matches!(refusals.as_slice(), [(code, message)]
         if code == "exclusion_adds_alerts"
             && message.starts_with("exclusion `e` cannot be applied to rule \"R\": ")
@@ -314,6 +339,74 @@ fn the_edges_of_an_elastic_rule_are_judged() {
                 r#"{"raw":"x"}"#.to_owned(),
             ),
             Some("`type: new_terms`"),
+        ),
+    ]);
+}
+
+/// The advice names only what an entry would be taken on, and drops the option
+/// when the rule has none.
+#[test]
+fn the_advice_names_only_what_an_entry_would_be_taken_on() {
+    use serde_json::json;
+
+    use PlatformId::{Elastic, GoogleSecops};
+    let new_terms = |fields: &[&str], on_field: &str| {
+        (
+            Elastic,
+            json!({"type": "new_terms", "new_terms": {"fields": fields}}),
+            on(on_field),
+        )
+    };
+    let eql = |query: &str, on_field: &str| {
+        (
+            Elastic,
+            json!({"type": "eql", "query": query}),
+            on(on_field),
+        )
+    };
+    let secops = |condition: &str, on_field: &str| {
+        let events = "$a.x = \"1\" $b.x = \"2\" $c.x = \"3\"";
+        (
+            GoogleSecops,
+            json!({"events": events, "match": {"u": "1h"}, "condition": condition}),
+            on(on_field),
+        )
+    };
+    judged(&[
+        // The refused field is the only one.
+        (
+            new_terms(&["host.ip"], "host.ip"),
+            Some("(no field of `new_terms.fields` qualifies for an exclusion)."),
+        ),
+        // Another one qualifies.
+        (
+            new_terms(&["host.ip", "host.name"], "host.ip"),
+            Some("exclude on a field of `new_terms.fields` (`host.name`)."),
+        ),
+        // A sequence with no `by` has no key at all.
+        (
+            eql(
+                "sequence with maxspan=1h [any where true] ![any where true]",
+                "user.name",
+            ),
+            Some("or `until` (no field of the rule qualifies as a key to exclude on)."),
+        ),
+        (
+            eql(
+                "sequence by user.name [any where true] ![any where true]",
+                "host.name",
+            ),
+            Some("; or exclude on a key (`user.name`)."),
+        ),
+        // Only the events an entry would be taken on, a counted one included.
+        (
+            secops("$a and #b > 2 and not $c", "$c.principal.ip"),
+            Some("not on the missing one (`$a`, `$b`)."),
+        ),
+        // A count from above refuses every entry.
+        (
+            secops("$a and #b < 2", "$b.principal.ip"),
+            Some("(no event variable of the rule's condition qualifies for an exclusion)."),
         ),
     ]);
 }

@@ -110,12 +110,16 @@ fn sequence(query: &str) -> Reach {
     }
     let root = SyntaxNode::new_root(parsed.green);
     if let Some(pipe) = root.descendants().find(|node| node.kind() == K::PIPE_STAGE) {
+        let start = usize::from(pipe.text_range().start());
         let pipe = text(query, &pipe);
-        return Reach::no(
-            Row::Pipe,
-            &["query"],
-            pipe.lines().next().unwrap_or(pipe),
-            format!("the rule's query has `{}`", quoted(pipe)),
+        return Reach::No(
+            Unsafe::new(
+                Row::Pipe,
+                &["query"],
+                pipe.lines().next().unwrap_or(pipe),
+                format!("the rule's query has `{}`", quoted(pipe)),
+            )
+            .starting(query, start),
         );
     }
     let missing = root
@@ -127,6 +131,7 @@ fn sequence(query: &str) -> Reach {
         .filter_map(|element| element.into_token())
         .find(|token| token.kind() == K::UNTIL_KW);
     let why = if let Some(missing) = missing {
+        let start = usize::from(missing.text_range().start());
         let missing = text(query, &missing);
         Unsafe::new(
             Row::Missing,
@@ -137,6 +142,7 @@ fn sequence(query: &str) -> Reach {
                 quoted(missing)
             ),
         )
+        .starting(query, start)
     } else if let Some(until) = until {
         let start = usize::from(until.text_range().start());
         let end = until
@@ -152,6 +158,7 @@ fn sequence(query: &str) -> Reach {
                 quoted(clause)
             ),
         )
+        .starting(query, start)
     } else {
         return Reach::Every;
     };

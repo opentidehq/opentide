@@ -150,46 +150,46 @@ impl Rule {
             _ => None,
         };
         let tokens = tokens(&self.condition);
-        let mut reader = Reader {
-            rule: self,
-            entry: variable.as_deref(),
-            tokens: &tokens,
-            at: 0,
-            depth: 0,
-            needed: BTreeSet::new(),
-        };
-        let refused = reader.or().and_then(|()| {
-            if reader.at == tokens.len() {
-                Ok(())
-            } else {
-                Err(reader.unreadable())
-            }
-        });
+        let refused = self.read(variable.as_deref(), &tokens);
         let mut why = refused.err()?;
         if why.row == Row::MissingEvent {
-            why.offers = self.needed(variable.as_deref(), &tokens);
+            why.offers = self.takes(variable.as_deref(), &tokens);
         }
         Some(why)
     }
 
-    /// The event variables the condition reads bare, so needs: what an entry
-    /// could be on instead.
-    fn needed(&self, not: Option<&str>, tokens: &[Token<'_>]) -> Vec<String> {
-        let mut needed = BTreeSet::new();
-        for (at, token) in tokens.iter().enumerate() {
-            let negated = at
-                .checked_sub(1)
-                .and_then(|before| tokens.get(before))
-                .is_some_and(|before| matches!(before.kind, S::NOT_KW | S::BANG));
-            if token.kind == S::VAR_TOKEN
-                && !negated
-                && self.events.contains(token.text)
-                && Some(token.text) != not
-            {
-                needed.insert(token.text.to_owned());
-            }
+    /// The event variables, other than `not`, that the condition reads and an
+    /// entry on would be taken on: what an entry could be on instead.
+    fn takes(&self, not: Option<&str>, tokens: &[Token<'_>]) -> Vec<String> {
+        let read: BTreeSet<&str> = tokens
+            .iter()
+            .filter(|token| matches!(token.kind, S::VAR_TOKEN | S::COUNT_TOKEN))
+            .filter_map(|token| token.text.get(1..))
+            .collect();
+        self.events
+            .iter()
+            .filter(|event| Some(event.as_str()) != not)
+            .filter(|event| event.get(1..).is_some_and(|name| read.contains(name)))
+            .filter(|event| self.read(Some(event), tokens).is_ok())
+            .cloned()
+            .collect()
+    }
+
+    /// The condition as an entry on the event variable `entry` reads it.
+    fn read(&self, entry: Option<&str>, tokens: &[Token<'_>]) -> Result<(), Unsafe> {
+        let mut reader = Reader {
+            rule: self,
+            entry,
+            tokens,
+            at: 0,
+            depth: 0,
+        };
+        reader.or()?;
+        if reader.at == tokens.len() {
+            Ok(())
+        } else {
+            Err(reader.unreadable())
         }
-        needed.into_iter().collect()
     }
 }
 
@@ -206,7 +206,6 @@ struct Reader<'r, 's> {
     tokens: &'r [Token<'s>],
     at: usize,
     depth: usize,
-    needed: BTreeSet<String>,
 }
 
 impl<'s> Reader<'_, 's> {
@@ -240,13 +239,18 @@ impl<'s> Reader<'_, 's> {
         self.rule.condition.get(start..end).unwrap_or_default()
     }
 
-    fn refused(row: Row, find: &str, has: String) -> Unsafe {
-        Unsafe::new(row, &["condition"], find, has)
+    /// A refusal that quotes the condition from the token at `from` to the
+    /// one before the cursor.
+    fn refused(&self, row: Row, from: usize, has: String) -> Unsafe {
+        let start = self.tokens.get(from).map_or(0, |token| token.start);
+        Unsafe::new(row, &["condition"], self.since(from), has)
+            .starting(&self.rule.condition, start)
     }
 
     fn unreadable(&self) -> Unsafe {
-        Self::refused(
+        Unsafe::new(
             Row::Unjudged,
+            &["condition"],
             "",
             format!("the rule has `condition: {}`", quoted(&self.rule.condition)),
         )
@@ -329,7 +333,7 @@ impl<'s> Reader<'_, 's> {
         }
         let text = self.since(from);
         let has = format!("the rule's condition has `{}`", quoted(text));
-        Err(Self::refused(row, text, has))
+        Err(self.refused(row, from, has))
     }
 
     /// `$e`, `#e` or a number.
@@ -367,9 +371,8 @@ impl<'s> Reader<'_, 's> {
                 "the rule's condition reads the outcome `{}` on its own",
                 quoted(text)
             );
-            return Err(Self::refused(Row::Unjudged, text, has));
+            return Err(self.refused(Row::Unjudged, from, has));
         }
-        self.needed.insert(token.text.to_owned());
         Ok(())
     }
 
@@ -402,7 +405,7 @@ impl<'s> Reader<'_, 's> {
                     "the rule's condition compares `{}`, not one value with a number",
                     quoted(text)
                 );
-                return Err(Self::refused(Row::TooFew, text, has));
+                return Err(self.refused(Row::TooFew, from, has));
             }
         };
         let text = self.since(from);
@@ -431,7 +434,7 @@ impl<'s> Reader<'_, 's> {
                     quoted(text)
                 ),
             };
-            return Err(Self::refused(row, text, has));
+            return Err(self.refused(row, from, has));
         }
         if bound == Bound::Below {
             return Ok(());
@@ -440,6 +443,6 @@ impl<'s> Reader<'_, 's> {
             "the rule's condition has `{}`, a count that is not bounded only from below",
             quoted(text)
         );
-        Err(Self::refused(Row::MissingEvent, text, has))
+        Err(self.refused(Row::MissingEvent, from, has))
     }
 }
