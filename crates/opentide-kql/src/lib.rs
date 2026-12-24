@@ -183,9 +183,24 @@ impl Dialect {
     /// dialect (ADR 0015 §3): Tide and analysis call it and keep no copy.
     #[must_use]
     pub fn for_platform(platform: &str) -> Self {
-        match platform {
-            "microsoft_defender" => Dialect::Defender,
-            _ => Dialect::Sentinel,
+        match PlatformId::parse(platform) {
+            Some(PlatformId::MicrosoftDefender) => Dialect::Defender,
+            Some(
+                PlatformId::Sentinel
+                | PlatformId::Splunk
+                | PlatformId::SentinelOne
+                | PlatformId::Crowdstrike
+                | PlatformId::Harfanglab
+                | PlatformId::CarbonBlackCloud
+                | PlatformId::Elastic
+                | PlatformId::Sysdig
+                | PlatformId::Bitdefender
+                | PlatformId::Graylog
+                | PlatformId::Exabeam
+                | PlatformId::GoogleSecops
+                | PlatformId::Datadog,
+            )
+            | None => Dialect::Sentinel,
         }
     }
 
