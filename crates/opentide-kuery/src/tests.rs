@@ -668,6 +668,11 @@ fn trailing_keywords_are_values() {
             "{src}"
         );
     }
+    // Directly before `:` or a range operator, it is a field's name (#4789).
+    for src in ["not:a", "not<5", "a and not >=5", "NOT:(a or b)", "a and:b"] {
+        let refused = codes_of(src).contains(&codes::KUERY_PARSE_ERROR.to_string());
+        assert_eq!(refused, src == "a and not >=5", "{src}");
+    }
     let r = analyze("process.name:cmd.exe or");
     assert!(r.tokens.iter().all(|t| t.capture != "keyword"));
 }

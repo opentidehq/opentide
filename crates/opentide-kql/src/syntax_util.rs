@@ -115,7 +115,6 @@ pub(crate) fn simple_primary(node: &SyntaxNode) -> Option<SyntaxNode> {
     match node.kind() {
         K::OR_EXPR
         | K::AND_EXPR
-        | K::NOT_EXPR
         | K::COMPARISON_EXPR
         | K::IN_EXPR
         | K::BETWEEN_EXPR
