@@ -248,6 +248,12 @@ pub struct DeployRequest {
     /// (deployment-state 1.39) by this list and the name the tenant holds it
     /// under. Empty on any other platform.
     pub tunings_listed: Vec<(String, String)>,
+    /// The Sysdig rules that are no tuning which this rule's own inflight id
+    /// record lists under `displaced` on the tenant, each as its id and the
+    /// name it is listed by: the shard it came from proved it the rule's, so
+    /// the rule takes one back with or without its marker (deployment-state,
+    /// "An id taken back", #4702). Empty on any other platform.
+    pub rules_displaced: Vec<(String, String)>,
     /// Whether a delete whose recorded rule the tenant answers gone is done
     /// there, without the lookup by marker row 3b makes otherwise
     /// ([`crate::deploy::adopt`]): `opentide deploy` sets it on a run that
@@ -323,6 +329,7 @@ impl DeployRequest {
             retiring: Vec::new(),
             tunings_bound: Vec::new(),
             tunings_listed: Vec::new(),
+            rules_displaced: Vec::new(),
             keep_bound: None,
             shard_bound: None,
             shard_replaces: None,
@@ -373,6 +380,14 @@ impl DeployRequest {
     #[must_use]
     pub fn with_tunings_listed(mut self, tunings: Vec<(String, String)>) -> Self {
         self.tunings_listed = tunings;
+        self
+    }
+
+    /// The same request with the displaced rules its rule may take back
+    /// ([`DeployRequest::rules_displaced`]).
+    #[must_use]
+    pub fn with_rules_displaced(mut self, rules: Vec<(String, String)>) -> Self {
+        self.rules_displaced = rules;
         self
     }
 

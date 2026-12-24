@@ -1388,7 +1388,7 @@ pub enum RecordOwner {
     Rule(String),
     /// An id under a record's `displaced` or `duplicates`: `staging_cleanup`
     /// deletes it, so no rule may adopt it, but the one that
-    /// [`RecordBinding::duplicate_of`] names.
+    /// [`RecordBinding::listed_by`] names.
     Retiring,
 }
 
@@ -1407,14 +1407,21 @@ pub struct RecordBinding {
     /// `tuning`, sysdig-1.1, line 591). `false` for a `displaced` or
     /// `duplicates` entry, which is no binding, and on any other platform.
     pub tuning: bool,
-    /// The rule whose record lists a Sysdig id under `duplicates`: a run of
-    /// that rule may take the id back (deployment-state 1.39). `None` for
-    /// any other id, and for one whose name the record's binding there has:
-    /// that one is the rule's own.
-    pub duplicate_of: Option<String>,
-    /// With [`Self::duplicate_of`], the name of an id listed as a tuning,
+    /// The rule whose record lists a Sysdig id under `duplicates` or
+    /// `displaced`: a run of that rule may take the id back (deployment-state
+    /// 1.39; one that persists state only, when it is [`Self::displaced`]).
+    /// `None` for any other id, and for one whose name the record's binding
+    /// there has: that one is the rule's own.
+    pub listed_by: Option<String>,
+    /// With [`Self::listed_by`], the name of an id listed as a tuning,
     /// which carries no marker: it is taken back by this name.
     pub listed_tuning: Option<String>,
+    /// With [`Self::listed_by`], the name of a `displaced` id that is no
+    /// tuning: the shard it came from proved it the rule's, so it is taken
+    /// back by this name with or without the marker (#4702).
+    pub displaced_rule: Option<String>,
+    /// Whether the id is under `displaced`.
+    pub displaced: bool,
 }
 
 /// Every id the inflight id records of *workspace* bind, in file then
@@ -1453,12 +1460,14 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
                     id: id.clone(),
                     owner: RecordOwner::Rule(record.object_uuid.clone()),
                     tuning,
-                    duplicate_of: None,
+                    listed_by: None,
                     listed_tuning: None,
+                    displaced_rule: None,
+                    displaced: false,
                 });
             }
         }
-        for (held, duplicates) in [(&record.displaced, false), (&record.duplicates, true)] {
+        for (held, displaced) in [(&record.displaced, true), (&record.duplicates, false)] {
             for (platform, tenants) in held {
                 for (tenant, list) in tenants {
                     for binding in list {
@@ -1469,20 +1478,24 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
                         if !id.is_empty() {
                             let own = record.sysdig.get(tenant);
                             let name = |of: &Value| of.get("name").cloned();
-                            let listed = sysdig::read(binding).ok().map(|(_, listed)| listed);
-                            let back = duplicates
-                                && platform == sysdig::PLATFORM
+                            let back = platform == sysdig::PLATFORM
                                 && own.is_none_or(|own| name(own) != name(binding));
+                            let listed = sysdig::read(binding).ok().filter(|_| back);
+                            let of_kind = |tuning: bool| {
+                                (listed.as_ref())
+                                    .filter(|(_, listed)| listed.tuning == tuning)
+                                    .map(|(_, listed)| listed.name.clone())
+                            };
                             ids.push(RecordBinding {
                                 platform: platform.clone(),
                                 tenant: tenant.clone(),
                                 id: id.to_owned(),
                                 owner: RecordOwner::Retiring,
                                 tuning: false,
-                                duplicate_of: back.then(|| record.object_uuid.clone()),
-                                listed_tuning: listed
-                                    .filter(|listed| back && listed.tuning)
-                                    .map(|listed| listed.name),
+                                listed_by: back.then(|| record.object_uuid.clone()),
+                                listed_tuning: of_kind(true),
+                                displaced_rule: of_kind(false).filter(|_| displaced),
+                                displaced,
                             });
                         }
                     }

@@ -587,6 +587,9 @@ pub struct Client<'a> {
     /// The tunings the rule may take back, by id and name
     /// ([`DeployRequest::tunings_listed`]).
     listed: Vec<(String, String)>,
+    /// The displaced rules the rule may take back, by id and name
+    /// ([`DeployRequest::rules_displaced`]).
+    displaced: Vec<(String, String)>,
     /// The rule's marker tag, for a request that names it: a replacement
     /// looks the new name up by it before it creates.
     marker: Option<String>,
@@ -638,6 +641,7 @@ impl<'a> Client<'a> {
             retiring: BTreeSet::new(),
             tunings: BTreeSet::new(),
             listed: Vec::new(),
+            displaced: Vec::new(),
             marker: None,
             owner: String::new(),
             unknown: None,
@@ -2151,8 +2155,9 @@ fn unidentified(name: &str) -> Failure {
     .into()
 }
 
-/// The ids of the rules named *name* that carry *marker* and are not bound
-/// elsewhere ([`preflight::candidates`]).
+/// The ids of the rules named *name* that carry *marker*, or that the rule's
+/// own record lists as displaced by that name, and are not bound elsewhere
+/// ([`preflight::candidates`]).
 ///
 /// # Errors
 ///
@@ -2163,7 +2168,13 @@ async fn marked_ids(client: &Client<'_>, name: &str, marker: &str) -> Result<Vec
     let answer = named_answer(client, name).await?;
     let rules = preflight::identified_rules(&answer).ok_or_else(|| unidentified(name))?;
     let elsewhere = client.elsewhere.clone().unwrap_or_default();
-    Ok(preflight::candidates(&rules, name, marker, &elsewhere))
+    let displaced = (client.displaced.iter())
+        .filter(|(_, held)| held == name)
+        .map(|(id, _)| id.as_str())
+        .collect();
+    Ok(preflight::candidates(
+        &rules, name, marker, &displaced, &elsewhere,
+    ))
 }
 
 /// The tuning of the rule *name* that the rule being deployed takes back: one
@@ -3951,6 +3962,7 @@ impl Deployer for Sysdig {
                 );
             }
             client.listed = tunings_listed(request);
+            client.displaced.clone_from(&request.rules_displaced);
             if request.keep_bound.is_some() {
                 client = client.keeping(request);
             }

@@ -1576,10 +1576,7 @@ fn record_bindings_flag_a_sysdig_tuning_binding_only() {
     );
     // Only the Sysdig duplicates may be taken back, by their own rule, and
     // only the tuning by its name.
-    let back: Vec<Option<&str>> = ids
-        .iter()
-        .map(|bound| bound.duplicate_of.as_deref())
-        .collect();
+    let back: Vec<Option<&str>> = ids.iter().map(|bound| bound.listed_by.as_deref()).collect();
     assert_eq!(back, [None, None, None, Some(UUID), Some(UUID)]);
     let named: Vec<_> = ids.iter().map(|b| b.listed_tuning.as_deref()).collect();
     assert_eq!(named, [None, None, None, Some("Old"), None]);
@@ -1631,7 +1628,46 @@ fn record_bindings_lists_each_bound_and_retiring_id() {
         ]
     );
     assert!(ids.iter().all(|bound| bound.tenant == "lab"));
-    // A `displaced` id, or another platform's duplicate, is never taken back.
-    assert!(ids.iter().all(|bound| bound.duplicate_of.is_none()));
+    // Another platform's duplicate is never taken back; a displaced Sysdig
+    // rule is, by its own rule and by its name, unless the record binds a rule
+    // of that name.
+    let back = |ids: &[RecordBinding]| -> Vec<_> {
+        ids.iter()
+            .map(|bound| {
+                (
+                    bound.listed_by.clone(),
+                    bound.listed_tuning.clone(),
+                    bound.displaced_rule.clone(),
+                    bound.displaced,
+                )
+            })
+            .collect()
+    };
+    let none = |displaced| (None, None, None, displaced);
+    let own = |tuning: Option<&str>, rule: Option<&str>| {
+        let text = |name: Option<&str>| name.map(str::to_owned);
+        (Some(UUID.to_owned()), text(tuning), text(rule), true)
+    };
+    let rules = [
+        none(false),
+        none(false),
+        own(None, Some("Old")),
+        none(false),
+    ];
+    assert_eq!(back(&ids), rules);
+    for (entry, expected) in [
+        (
+            json!({"id": "12", "name": "Old", "policies": [], "tuning": true}),
+            own(Some("Old"), None),
+        ),
+        (
+            json!({"id": "12", "name": "Rule", "policies": []}),
+            none(true),
+        ),
+    ] {
+        record.set_displaced("sysdig", "lab", vec![entry]).unwrap();
+        record.save(&fs).unwrap();
+        assert_eq!(back(&record_bindings(&fs, ws).0)[2], expected);
+    }
     assert_eq!(unusable, [format!("{OTHER}.json")]);
 }
