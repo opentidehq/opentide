@@ -336,10 +336,13 @@ impl Root {
     fn moved_folders(&self) -> Option<Vec<PathBuf>> {
         let folders = self.object_folders().filter(|all| !all.is_empty())?;
         let own = self.path.join("objects");
+        // `objects/` can be a symbolic link: its folders are then named by
+        // where it leads, and are read through it all the same.
+        let resolved_own = self.checks.try_borrow().ok()?.resolve(&own);
         let mut moved: Vec<PathBuf> = folders
             .into_iter()
             .map(|(_, folder)| folder)
-            .filter(|folder| !folder.starts_with(&own))
+            .filter(|folder| !folder.starts_with(&own) && !folder.starts_with(&resolved_own))
             // Not a whole filesystem or drive: `/shared` being typed.
             .filter(|folder| folder.parent().is_some())
             .collect();
@@ -388,17 +391,24 @@ impl Root {
         }
     }
 
+    /// Whether the index holds the file or folder at `path` by that name, in
+    /// the root's `objects/`: not in a folder there that is a symbolic link
+    /// out of it, whose files have another name ([`moved_name`](Self::moved_name)).
+    fn holds(&self, path: &str) -> bool {
+        Path::new(path).starts_with(self.path.join("objects"))
+            && self.moved_name(path).is_none_or(|name| name == path)
+    }
+
     /// Whether `path` is an object file under the root's `objects/`.
     pub(crate) fn holds_object(&self, path: &str) -> bool {
-        let path = Path::new(path);
-        path.starts_with(self.path.join("objects")) && is_yaml(path)
+        is_yaml(Path::new(path)) && self.holds(path)
     }
 
     /// Whether `path` is the root's `objects/` or under it without being an
     /// object file: a folder whose files a watcher does not report one by
     /// one.
     pub(crate) fn holds_folder(&self, path: &str) -> bool {
-        Path::new(path).starts_with(self.path.join("objects")) && !self.holds_object(path)
+        !is_yaml(Path::new(path)) && self.holds(path)
     }
 
     /// A watcher reported `path`, in an object folder but no object file: a
@@ -555,14 +565,18 @@ fn object_digest(object: &IndexedObject) -> u64 {
 pub(crate) use opentide_core::text::{names_sigma, names_tide_schema};
 
 /// Where in the object folder `folder` the file or folder at `path` is; `None`
-/// when it is not in it, or is in a `.opentide/` the folder holds
-/// (`objective = "."`): that is configuration and state, never an object.
+/// when it is not in it, or is configuration or state in a `.opentide/` the
+/// folder holds (`objective = "."`). A YAML file there is read as an object,
+/// as `validate` reads it.
 fn object_path_in<'a>(folder: &Path, path: &'a Path) -> Option<&'a Path> {
     let under = path.strip_prefix(folder).ok()?;
-    let in_opentide = under
-        .components()
-        .any(|component| component.as_os_str() == ".opentide");
-    (!in_opentide).then_some(under)
+    (is_yaml(path) || !in_opentide(under)).then_some(under)
+}
+
+/// Whether `path` is a `.opentide/` or in one.
+fn in_opentide(path: &Path) -> bool {
+    path.components()
+        .any(|component| component.as_os_str() == ".opentide")
 }
 
 /// Whether `path` is named as a YAML file.
@@ -2238,7 +2252,11 @@ impl Session {
                         .try_borrow()
                         .is_ok_and(|checks| holds(&checks.resolve(folder), &resolved))
             };
-            let object = |folder: &Path, path: &Path| object_path_in(folder, path).is_some();
+            // What is in a `.opentide/` there is told apart by its own name.
+            let object = |folder: &Path, path: &Path| {
+                path.strip_prefix(folder)
+                    .is_ok_and(|under| !in_opentide(under))
+            };
             let any = |folder: &Path, path: &Path| path.starts_with(folder);
             if folders.objects.iter().any(|folder| inside(folder, object)) {
                 found.push((index, ScopeKind::Objects));

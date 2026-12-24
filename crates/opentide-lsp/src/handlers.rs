@@ -1166,9 +1166,8 @@ fn watched_files_changed(session: &mut Session, params: lsp::DidChangeWatchedFil
                 everything = true;
             }
         } else if let Some(scoped) = session.scoped_roots(&path) {
-            // A folder `paths.toml` moved the objects to, also before the
-            // object index has read it, or one layered in from outside the
-            // root.
+            // A folder `paths.toml` moved the objects to, or one layered in
+            // from outside the root.
             let mut notified = Vec::new();
             for (root, kind) in scoped {
                 session.roots[root]

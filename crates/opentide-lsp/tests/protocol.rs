@@ -1897,6 +1897,62 @@ fn an_object_of_a_linked_moved_folder_is_one_object() {
     );
 }
 
+/// A symbolic link at `objects/`, or at a family's folder in it, holds each
+/// object once: at start, and after it was opened, edited, closed and saved.
+#[cfg(unix)]
+#[test]
+fn an_object_behind_a_link_in_objects_is_one_object() {
+    let scratch = Scratch::new("linked-objects");
+    for (case, link, folder) in [
+        ("whole", "objects", "real/objectives"),
+        ("family", "objects/objectives", "real"),
+    ] {
+        let root = scratch.0.join(case).join("ws");
+        let real = scratch.0.join(case).join("real");
+        let folder = scratch.0.join(case).join(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(root.join(link).parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&real, root.join(link)).unwrap();
+        let text = fixture(OBJECTIVE);
+        std::fs::write(folder.join("objective-1.0.yaml"), &text).unwrap();
+        let (mut lsp, _) =
+            start(json!({ "capabilities": pulling_and_watching(), "rootUri": file_uri(&root) }));
+        let symbol_names = |lsp: &mut Lsp| {
+            let found = lsp.request("workspace/symbol", json!({ "query": "objective" }));
+            let found = found["result"].as_array().unwrap().iter();
+            found
+                .map(|symbol| symbol["name"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(symbol_names(&mut lsp).len(), 1, "{case}: at start");
+        assert_eq!(reported_codes(&mut lsp).len(), 1, "{case}: at start");
+
+        let linked = root.join("objects/objectives/objective-1.0.yaml");
+        let renamed = text.replacen("name: ", "name: Renamed ", 1);
+        open(&mut lsp, &file_uri(&linked), "opentide-yaml", &renamed);
+        assert_eq!(
+            symbol_names(&mut lsp),
+            ["Renamed Credential Access Objective"],
+            "{case}: the buffer"
+        );
+        std::fs::write(&linked, &renamed).unwrap();
+        lsp.notify(
+            "textDocument/didClose",
+            json!({ "textDocument": { "uri": file_uri(&linked) } }),
+        );
+        lsp.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": [{ "uri": file_uri(&linked), "type": 2 }] }),
+        );
+        assert_eq!(
+            symbol_names(&mut lsp),
+            ["Renamed Credential Access Objective"],
+            "{case}: closed and saved"
+        );
+        assert_eq!(reported_codes(&mut lsp).len(), 1, "{case}: closed");
+    }
+}
+
 /// A client that watches no files is answered from the folders `paths.toml`
 /// names now, by the first request after it changed.
 #[test]
