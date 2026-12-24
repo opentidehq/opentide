@@ -428,7 +428,7 @@ fn plan(m: &Module, of: &Plan) -> Verdict {
             None => formed::arity(function_of(*of)).1 is None,
         },
 )]
-fn arity(of: &Function) -> (usize, Option<usize>) {
+pub(crate) fn arity(of: &Function) -> (usize, Option<usize>) {
     match of {
         Function::Concat { .. } | Function::List => (0, None),
         Function::Least | Function::Greatest | Function::Coalesce { .. } | Function::ListConcat => {

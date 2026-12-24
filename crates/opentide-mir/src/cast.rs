@@ -37,7 +37,7 @@ use crate::value::{value_of, values_of};
     ensures
         r.is() == digits_value(s@),
 )]
-fn written(s: &Vec<char>) -> Big {
+pub(crate) fn written(s: &Vec<char>) -> Big {
     let mut out = Big::of(0);
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(

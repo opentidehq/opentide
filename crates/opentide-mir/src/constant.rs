@@ -12,18 +12,21 @@ use opentide_semantics::form::{self, depth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::{Json as Form, entries, value_of as meant};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::digits_value;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Order, Record, over, texts, with};
 
 use crate::big::Big;
+use crate::cast::written;
 use crate::json::{Json, Kind};
 #[cfg(verus_keep_ghost)]
-use crate::json::{json, members};
+use crate::json::{json, members, signed as of_digits, sized};
 use crate::nearest::nearest;
 use crate::ratio::signed;
 use crate::read::characters;
 use crate::shape::{Problem, find, wrong};
 #[cfg(verus_keep_ghost)]
-use crate::shape::{all_inside, inside, lemma_inside, sound};
+use crate::shape::{lemma_inside, lemma_sound, lemma_within, sound, within};
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of, values_of};
@@ -149,22 +152,40 @@ spec fn pairs_of(of: Seq<(String, Json)>) -> Record {
 
 } // verus!
 
+/// A whole number that 64 bits do not hold, as a double; `missing` for one that
+/// none is near.
+#[verus_spec(r =>
+    requires
+        forall|k: int| 0 <= k < digits@.len() ==> '0' <= #[trigger] digits@[k] <= '9',
+    ensures
+        value_of(r) == match opentide_semantics::number::nearest(
+            of_digits(minus, digits_value(digits@)),
+            1,
+        ) {
+            Some(bits) => value_of(Value::Real(bits)),
+            None => value_of(Value::Missing),
+        },
+)]
+fn huge(minus: bool, digits: &str) -> Value {
+    let size = written(&characters(digits));
+    match nearest(minus, &size, &Big::of(1)) {
+        Some(bits) => Value::Real(bits),
+        None => Value::Missing,
+    }
+}
+
 /// The value a JSON value writes.
 #[verus_spec(r =>
     requires
-        sound(*j),
+        sized(*j),
     ensures
         value_of(r) == meant(json(*j)),
     decreases depth(json(*j)),
 )]
 pub(crate) fn plain(j: &Json) -> Value {
-    proof! { lemma_inside(*j); }
+    proof! { lemma_within(*j); }
     match &j.kind {
-        // A sound value has none: every whole number fits 64 bits.
-        Kind::Huge(..) => {
-            proof! { assert(false); }
-            Value::Missing
-        }
+        Kind::Huge(minus, digits) => huge(*minus, digits.as_str()),
         Kind::Null => Value::Missing,
         Kind::Bool(b) => Value::Bool(*b),
         Kind::Int(n) => Value::Int(*n),
@@ -176,7 +197,7 @@ pub(crate) fn plain(j: &Json) -> Value {
             #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     i <= of@.len(),
-                    all_inside(of@, *j),
+                    forall|k: int| 0 <= k < of@.len() ==> within(#[trigger] of@[k], *j),
                     all@.len() == i,
                     forall|k: int| 0 <= k < i ==> value_of(#[trigger] all@[k]) == meant(json(of@[k])),
                 decreases of@.len() - i,
@@ -199,7 +220,7 @@ pub(crate) fn plain(j: &Json) -> Value {
             #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     i <= of@.len(),
-                    forall|k: int| 0 <= k < of@.len() ==> inside((#[trigger] of@[k]).1, *j),
+                    forall|k: int| 0 <= k < of@.len() ==> within((#[trigger] of@[k]).1, *j),
                     record_of(all) == over(Seq::empty(), pairs_of(of@.take(i as int))),
                 decreases of@.len() - i,
             ))]
@@ -269,6 +290,7 @@ pub(crate) fn constant(j: &Json) -> Result<Value, Problem> {
         return Err(wrong(j, "`const` is missing"));
     };
     let Some(kind) = find(j, "type") else {
+        proof! { lemma_sound(*v); }
         return Ok(plain(v));
     };
     proof! { lemma_inside(*v); }

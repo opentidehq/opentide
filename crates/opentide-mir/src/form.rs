@@ -605,6 +605,7 @@ fn on_nothing(j: &Json, agg: &Agg) -> Option<Value> {
     if lists && says(v, "list") {
         return None;
     }
+    proof! { lemma_sound(*v); }
     Some(plain(v))
 }
 

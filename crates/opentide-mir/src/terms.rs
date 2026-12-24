@@ -1,0 +1,1153 @@
+//! The value of a term and of a predicate (specs/mir.md, "Terms" and
+//! "Predicates").
+
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Ask, Fate, Reply, Scope as Sees, Stop, each};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::equation::saying;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function as formal_function;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::keys::Says;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::lineage::each_same;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{self as formal, World};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::*;
+use opentide_semantics::truth::Truth;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value as Means, listed};
+
+use crate::called::{Ready, call, ready, takes};
+#[cfg(verus_keep_ghost)]
+use crate::called::{is_ready, left_of};
+use crate::columns::{column_of_row, columns, leaves};
+#[cfg(verus_keep_ghost)]
+use crate::family::{
+    Family, agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops,
+};
+use crate::given::{Ended, Kernel, Lacks};
+#[cfg(verus_keep_ghost)]
+use crate::given::{ends, given_of, is_fate, lacking};
+use crate::keyed::{again, one};
+use crate::lists::present;
+use crate::members::elements;
+use crate::module::{Argument, Function, Opaque, Open, Predicate, Term, Test};
+use crate::option::word;
+use crate::read::characters;
+use crate::scope::{Bound, Here, Scope, named};
+#[cfg(verus_keep_ghost)]
+use crate::scope::{bound_of, scope_is, sides_of, suits};
+use crate::taken::{every, some, testing};
+#[cfg(verus_keep_ghost)]
+use crate::taken::{lemma_list_filter, lemma_list_map, of_item};
+use crate::tested::test;
+use crate::value::Value;
+#[cfg(verus_keep_ghost)]
+use crate::value::{record_of, value_of, values_of};
+#[cfg(verus_keep_ghost)]
+use crate::view::{
+    argument_of, arguments_of, cases_of, function_of, opaque_of, open_predicate_of, open_term_of,
+    predicate_of, predicates_of, term_of, terms_of, test_of,
+};
+
+verus! {
+
+/// What was found, to the definition.
+pub open(crate) spec fn to_value(r: Result<Value, Ended>) -> Result<Means, Ended> {
+    match r {
+        Ok(v) => Ok(value_of(v)),
+        Err(why) => Err(why),
+    }
+}
+
+/// The same for some values.
+pub open(crate) spec fn to_values(r: Result<Vec<Value>, Ended>) -> Result<Seq<Means>, Ended> {
+    match r {
+        Ok(v) => Ok(values_of(v)),
+        Err(why) => Err(why),
+    }
+}
+
+/// And for some truth values.
+pub open(crate) spec fn to_truths(r: Result<Vec<Truth>, Ended>) -> Result<Seq<Truth>, Ended> {
+    match r {
+        Ok(v) => Ok(v@),
+        Err(why) => Err(why),
+    }
+}
+
+/// Some terms.
+pub open(crate) spec fn of_terms(xs: Seq<means::Term>) -> Family<Means> {
+    |f: World, s: Sees| nth_term(f, xs, s)
+}
+
+/// Some predicates.
+pub open(crate) spec fn of_preds(ps: Seq<means::Predicate>) -> Family<Truth> {
+    |f: World, s: Sees| nth_pred(f, ps, s)
+}
+
+/// Some arguments.
+pub open(crate) spec fn of_arguments(args: Seq<means::Argument>) -> Family<Means> {
+    |f: World, s: Sees| nth_argument(f, args, s)
+}
+
+/// What a function's own part, the one after `n` arguments, gives for some
+/// items.
+pub open(crate) spec fn of_items(own: means::Function, n: nat, items: Seq<Means>) -> Family<Means> {
+    |f: World, s: Sees| of_item(inner_of(f, own, s.part(n)), items)
+}
+
+/// What a predicate says of some items.
+pub open(crate) spec fn of_said(p: means::Predicate, name: Text, items: Seq<Means>) -> Family<
+    Truth,
+> {
+    |f: World, s: Sees| of_element(saying(f, p), name, items, s)
+}
+
+/// What is said of the element with this number.
+pub open(crate) spec fn of_element(p: Says, name: Text, items: Seq<Means>, s: Sees) -> spec_fn(
+    int,
+) -> Fate<Truth> {
+    |i: int| p(s.part(1).element(i as nat, name, items[i]))
+}
+
+/// What a predicate says of a list's elements.
+proof fn lemma_over(v: Fate<Means>, name: Text, p: Says, s: Sees)
+    ensures
+        formal::over_elements(v, name, p, s) == match v {
+            Err(stop) => Err(stop),
+            Ok(Means::Missing) => Ok(None),
+            Ok(v) => match each(listed(v).len(), of_element(p, name, listed(v), s)) {
+                Err(stop) => Err(stop),
+                Ok(said) => Ok(Some(said)),
+            },
+        },
+{
+    reveal(formal::over_elements);
+    broadcast use each_same;
+
+}
+
+} // verus!
+
+/// The value of a term.
+#[verus_verify(spinoff_prover, rlimit(30))]
+#[verus_spec(r =>
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> is_fate(
+            *w.env,
+            r,
+            #[trigger] formal::term(f, term_of(*x), s),
+        ),
+    decreases w.left, *x, 1nat,
+)]
+pub(crate) fn term(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
+    proof! {
+        broadcast use {lemma_field, lemma_const, lemma_choose, lemma_bool, lemma_param, lemma_element, lemma_run};
+    }
+    match x {
+        Term::Field(name, of) => Ok(field(at, name.as_str(), of.as_ref())),
+        Term::Const(v) => Ok(again(v)),
+        Term::Call(..) => call_of(w, x, at),
+        Term::Choose(cases, otherwise) => match first_case(w, cases, at)? {
+            Some(v) => Ok(v),
+            None => match otherwise {
+                Some(x) => term(w, x, at),
+                None => Ok(Value::Missing),
+            },
+        },
+        Term::Bool(p) => Ok(match pred(w, p, at)? {
+            Truth::True => Value::Bool(true),
+            Truth::False => Value::Bool(false),
+            Truth::Unknown => Value::Missing,
+        }),
+        Term::Scalar(..) => Err(Ended::Lacks(Lacks::Module)),
+        Term::Now => Ok(Value::Time(w.times.now)),
+        Term::Start => Ok(time(w.times.start)),
+        Term::End => Ok(time(w.times.end)),
+        Term::Param(name) => Ok(named(at.params, name.as_str())),
+        Term::Element(name) => Ok(named(at.elements, name.as_str())),
+        Term::Row => Ok(Value::List(leaves(&Value::Map(columns(at.row, false))))),
+        Term::Opaque(ask) => answer(w, ask, at),
+        Term::Open(open) => open_term(w, open, at),
+    }
+}
+
+/// A time that may not be there.
+#[verus_spec(r =>
+    ensures
+        value_of(r) == formal::time_or_missing(crate::scope::time_of(at)),
+)]
+fn time(at: Option<i64>) -> Value {
+    match at {
+        Some(at) => Value::Time(at),
+        None => Value::Missing,
+    }
+}
+
+/// "The row's value", of another side where `of` names one.
+#[verus_spec(r =>
+    ensures
+        value_of(r) == opentide_semantics::value::one(
+            opentide_semantics::value::column(
+                Means::Map(
+                    match of {
+                        None => record_of(*at.row),
+                        Some(side) => if sides_of(*at.of).contains_key(side@) {
+                            sides_of(*at.of)[side@]
+                        } else {
+                            Seq::empty()
+                        },
+                    },
+                ),
+                name@,
+            ),
+        ),
+)]
+fn field(at: Scope<'_>, name: &str, of: Option<&String>) -> Value {
+    let nothing: Vec<(String, Value)> = Vec::new();
+    proof! { assert(record_of(nothing) =~= Seq::empty()); }
+    let row = match of {
+        None => at.row,
+        Some(side) => match at.of.get(characters(side.as_str()).as_slice()) {
+            Some(row) => row,
+            None => &nothing,
+        },
+    };
+    again(one(&column_of_row(row, characters(name).as_slice())))
+}
+
+/// The value of an open one.
+#[verus_spec(r =>
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> is_fate(
+            *w.env,
+            r,
+            #[trigger] formal::term(f, means::Term::Open(open_term_of(*open)), s),
+        ),
+    decreases w.left, *open,
+)]
+fn open_term(w: &Here<'_>, open: &Open<Term>, at: Scope<'_>) -> Result<Value, Ended> {
+    proof! { broadcast use lemma_open_term; }
+    match &open.candidates {
+        None => w.env.valued(&open.id),
+        Some(of) => {
+            let nth = w.env.nth(&open.id, of.len())?;
+            term(w, &of[nth], at)
+        }
+    }
+}
+
+/// What a box answers, or does when it fails.
+#[verus_spec(r =>
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> is_fate(
+            *w.env,
+            r,
+            #[trigger] formal::term(f, means::Term::Opaque(opaque_of(*ask)), s),
+        ),
+    decreases w.left, *ask,
+)]
+fn answer(w: &Here<'_>, ask: &Opaque, at: Scope<'_>) -> Result<Value, Ended> {
+    proof! {
+        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies match each(
+            ask.args@.len(),
+            of_arguments(arguments_of(ask.args))(f, s),
+        ) {
+            Err(stop) => #[trigger] formal::term(f, means::Term::Opaque(opaque_of(*ask)), s) == Err::<
+                Means,
+                Stop,
+            >(stop),
+            Ok(args) => (f.env.boxes)(
+                Ask { call: opaque_of(*ask), args, inputs: Seq::empty(), site: s.site },
+            ) matches Reply::Gives(v) ==> formal::term(f, means::Term::Opaque(opaque_of(*ask)), s)
+                == Ok::<Means, Stop>(v),
+        } by {
+            lemma_box(f, opaque_of(*ask), s);
+        }
+    }
+    let args = arguments(w, &ask.args, at)?;
+    let r = w.env.says(&ask.name, &args);
+    proof! {
+        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies is_fate(
+            *w.env,
+            r,
+            #[trigger] formal::term(f, means::Term::Opaque(opaque_of(*ask)), s),
+        ) by {
+            let given = each(ask.args@.len(), of_arguments(arguments_of(ask.args))(f, s));
+            let asked = Ask {
+                call: opaque_of(*ask),
+                args: values_of(args),
+                inputs: Seq::empty(),
+                site: s.site,
+            };
+            assert(given == Ok::<Seq<Means>, Stop>(values_of(args)));
+            if r is Ok {
+                assert((given_of(*w.env).boxes)(asked.call.name, asked.args) == Some(value_of(r->Ok_0)));
+                assert((f.env.boxes)(asked) == Reply::Gives(value_of(r->Ok_0)));
+            }
+        }
+    }
+    r
+}
+
+/// The values of some terms.
+#[verus_spec(r =>
+    ensures
+        all_give(*w, at, of_terms(terms_of(*xs)), xs@.len(), to_values(r)),
+        r matches Ok(r) ==> r@.len() == xs@.len(),
+    decreases w.left, *xs,
+)]
+fn terms(w: &Here<'_>, xs: &Vec<Term>, at: Scope<'_>) -> Result<Vec<Value>, Ended> {
+    let mut out: Vec<Value> = Vec::with_capacity(xs.len());
+    let mut i: usize = 0;
+    proof_decl! { let ghost each_one = of_terms(terms_of(*xs)); }
+    proof! {
+        lemma_none(*w, at, each_one);
+        assert(values_of(out) =~= Seq::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= xs@.len(),
+            out@.len() == i,
+            each_one == of_terms(terms_of(*xs)),
+            all_give(*w, at, each_one, i as nat, Ok(values_of(out))),
+        decreases xs@.len() - i,
+    ))]
+    while i < xs.len() {
+        let made = term(w, &xs[i], at);
+        proof! {
+            assert(terms_of(*xs)[i as int] == term_of(xs@[i as int]));
+            assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+                *w,
+                to_value(made),
+                #[trigger] each_one(f, s)(i as int),
+            ) by {
+                assert(scope_is(at, s.part(i as nat)));
+            }
+            assert(gives(*w, at, each_one, i as int, to_value(made)));
+        }
+        match made {
+            Ok(v) => {
+                proof! {
+                    lemma_next(*w, at, each_one, i as nat, values_of(out), value_of(v));
+                }
+                proof_decl! { let ghost before = values_of(out); }
+                out.push(v);
+                proof! { assert(values_of(out) =~= before.push(value_of(v))); }
+            }
+            Err(why) => {
+                proof! {
+                    lemma_stops(*w, at, each_one, i as nat, xs@.len(), values_of(out), why);
+                }
+                return Err(why);
+            }
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// What some predicates say.
+#[verus_spec(r =>
+    ensures
+        all_give(*w, at, of_preds(predicates_of(*xs)), xs@.len(), to_truths(r)),
+        r matches Ok(r) ==> r@.len() == xs@.len(),
+    decreases w.left, *xs,
+)]
+fn preds(w: &Here<'_>, xs: &Vec<Predicate>, at: Scope<'_>) -> Result<Vec<Truth>, Ended> {
+    let mut out: Vec<Truth> = Vec::with_capacity(xs.len());
+    let mut i: usize = 0;
+    proof_decl! { let ghost each_one = of_preds(predicates_of(*xs)); }
+    proof! {
+        lemma_none(*w, at, each_one);
+        assert(out@ =~= Seq::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= xs@.len(),
+            out@.len() == i,
+            each_one == of_preds(predicates_of(*xs)),
+            all_give(*w, at, each_one, i as nat, Ok(out@)),
+        decreases xs@.len() - i,
+    ))]
+    while i < xs.len() {
+        let made = pred(w, &xs[i], at);
+        proof! {
+            assert(predicates_of(*xs)[i as int] == predicate_of(xs@[i as int]));
+            assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+                *w,
+                made,
+                #[trigger] each_one(f, s)(i as int),
+            ) by {
+                assert(scope_is(at, s.part(i as nat)));
+            }
+            assert(gives(*w, at, each_one, i as int, made));
+        }
+        match made {
+            Ok(v) => {
+                proof! {
+                    lemma_next(*w, at, each_one, i as nat, out@, v);
+                }
+                proof_decl! { let ghost before = out@; }
+                out.push(v);
+                proof! { assert(out@ =~= before.push(v)); }
+            }
+            Err(why) => {
+                proof! {
+                    lemma_stops(*w, at, each_one, i as nat, xs@.len(), out@, why);
+                }
+                return Err(why);
+            }
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// The values of a box's arguments.
+#[verus_spec(r =>
+    ensures
+        all_give(*w, at, of_arguments(arguments_of(*xs)), xs@.len(), to_values(r)),
+        r matches Ok(r) ==> r@.len() == xs@.len(),
+    decreases w.left, *xs,
+)]
+fn arguments(w: &Here<'_>, xs: &Vec<Argument>, at: Scope<'_>) -> Result<Vec<Value>, Ended> {
+    let mut out: Vec<Value> = Vec::with_capacity(xs.len());
+    let mut i: usize = 0;
+    proof_decl! { let ghost each_one = of_arguments(arguments_of(*xs)); }
+    proof! {
+        lemma_none(*w, at, each_one);
+        assert(values_of(out) =~= Seq::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= xs@.len(),
+            out@.len() == i,
+            each_one == of_arguments(arguments_of(*xs)),
+            all_give(*w, at, each_one, i as nat, Ok(values_of(out))),
+        decreases xs@.len() - i,
+    ))]
+    while i < xs.len() {
+        let made = match &xs[i] {
+            Argument::Row => Ok(Value::Map(columns(at.row, true))),
+            Argument::Term(_, x) => term(w, x, at),
+        };
+        proof! {
+            assert(arguments_of(*xs)[i as int] == argument_of(xs@[i as int]));
+            assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+                *w,
+                to_value(made),
+                #[trigger] each_one(f, s)(i as int),
+            ) by {
+                assert(scope_is(at, s.part(i as nat)));
+            }
+            assert(gives(*w, at, each_one, i as int, to_value(made)));
+        }
+        match made {
+            Ok(v) => {
+                proof! {
+                    lemma_next(*w, at, each_one, i as nat, values_of(out), value_of(v));
+                }
+                proof_decl! { let ghost before = values_of(out); }
+                out.push(v);
+                proof! { assert(values_of(out) =~= before.push(value_of(v))); }
+            }
+            Err(why) => {
+                proof! {
+                    lemma_stops(*w, at, each_one, i as nat, xs@.len(), values_of(out), why);
+                }
+                return Err(why);
+            }
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// The value of a call.
+#[verus_verify(spinoff_prover, rlimit(20))]
+#[verus_spec(r =>
+    ensures
+        x is Call ==> forall|f: World, s: Sees| is_here(*w, at, f, s) ==> is_fate(
+            *w.env,
+            r,
+            #[trigger] formal::term(f, term_of(*x), s),
+        ),
+    decreases w.left, *x, 0nat,
+)]
+fn call_of(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
+    let Term::Call(of, args, each_element) = x else {
+        return Err(Ended::Lacks(Lacks::Module));
+    };
+    let each_element = *each_element;
+    proof! {
+        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies #[trigger] formal::term(
+            f,
+            term_of(*x),
+            s,
+        ) == match each(args@.len(), of_terms(terms_of(*args))(f, s)) {
+            Ok(values) => formal_function::call(
+                f.env,
+                function_of(*of),
+                values,
+                each_element,
+                inner_of(f, function_of(*of), s.part(args@.len())),
+            ),
+            Err(stop) => Err(stop),
+        } by {
+            lemma_call(f, function_of(*of), terms_of(*args), each_element, s);
+        }
+    }
+    let values = terms(w, args, at)?;
+    match of {
+        Function::ListMap { .. } | Function::ListFilter { .. } => {
+            on_items(w, of, &values, each_element, at)
+        }
+        Function::Bin {
+            origin: Some(origin),
+            ..
+        } => {
+            let start = term(w, origin, at);
+            call(w.env, of, &values, each_element, Some(&start))
+        }
+        _ => call(w.env, of, &values, each_element, None),
+    }
+}
+
+/// `list_map` and `list_filter`, whose own part is computed for each element.
+#[verus_verify(spinoff_prover, rlimit(20))]
+#[verus_spec(r =>
+    requires
+        of is ListMap || of is ListFilter,
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> is_fate(
+            *w.env,
+            r,
+            #[trigger] formal_function::call(
+                f.env,
+                function_of(*of),
+                values_of(*values),
+                each_element,
+                inner_of(f, function_of(*of), s.part(values@.len())),
+            ),
+        ),
+    decreases w.left, *of, 2nat,
+)]
+fn on_items(
+    w: &Here<'_>,
+    of: &Function,
+    values: &Vec<Value>,
+    each_element: bool,
+    at: Scope<'_>,
+) -> Result<Value, Ended> {
+    if !takes(of, values.len()) {
+        return Err(Ended::Lacks(Lacks::Module));
+    }
+    let left = ready(w.env, of, values, each_element)?;
+    proof! {
+        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies #[trigger] formal_function::call(
+            f.env,
+            function_of(*of),
+            values_of(*values),
+            each_element,
+            inner_of(f, function_of(*of), s.part(values@.len())),
+        ) == left_of(left, f.env, function_of(*of), inner_of(f, function_of(*of), s.part(values@.len()))) by {
+            assert(is_ready(
+                f.env,
+                function_of(*of),
+                values_of(*values),
+                each_element,
+                inner_of(f, function_of(*of), s.part(values@.len())),
+                left,
+            ));
+        }
+    }
+    let args = match left {
+        Ready::Done(v) => return Ok(v),
+        Ready::Whole(args) => args,
+        // Neither takes its list element by element: it reads the list.
+        Ready::Each(_) => return Err(Ended::Lacks(Lacks::Module)),
+    };
+    let items = elements(&args[0]);
+    proof! {
+        assert(values_of(args)[0] == value_of(args@[0]));
+        assert(values_of(items).len() == items@.len());
+        let n = values@.len();
+        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies #[trigger] formal_function::function(
+            f.env,
+            function_of(*of),
+            values_of(args),
+            inner_of(f, function_of(*of), s.part(n)),
+        ) == match each(items@.len(), of_items(function_of(*of), n, values_of(items))(f, s)) {
+            Ok(made) => Ok::<Means, Stop>(
+                Means::List(
+                    if of is ListMap {
+                        formal_function::present(made)
+                    } else {
+                        formal_function::chosen(values_of(items), made)
+                    },
+                ),
+            ),
+            Err(stop) => Err(stop),
+        } by {
+            let inner = inner_of(f, function_of(*of), s.part(n));
+            if of is ListMap {
+                lemma_list_map(f.env, function_of(*of), values_of(args), inner);
+            } else {
+                lemma_list_filter(f.env, function_of(*of), values_of(args), inner);
+            }
+        }
+    }
+    let made = of_each(w, of, &items, values.len(), at)?;
+    Ok(Value::List(match of {
+        Function::ListMap { .. } => present(&made),
+        _ => kept(&items, &made),
+    }))
+}
+
+/// What a function's own part gives for each element.
+#[verus_spec(r =>
+    requires
+        of is ListMap || of is ListFilter,
+    ensures
+        all_give(*w, at, of_items(function_of(*of), _n as nat, values_of(*items)), items@.len(), to_values(r)),
+        r matches Ok(r) ==> r@.len() == items@.len(),
+    decreases w.left, *of, 1nat,
+)]
+fn of_each(
+    w: &Here<'_>,
+    of: &Function,
+    items: &Vec<Value>,
+    _n: usize,
+    at: Scope<'_>,
+) -> Result<Vec<Value>, Ended> {
+    let mut out: Vec<Value> = Vec::with_capacity(items.len());
+    let mut i: usize = 0;
+    proof_decl! { let ghost each_one = of_items(function_of(*of), _n as nat, values_of(*items)); }
+    proof! {
+        lemma_none(*w, at, each_one);
+        assert(values_of(out) =~= Seq::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            of is ListMap || of is ListFilter,
+            i <= items@.len(),
+            out@.len() == i,
+            each_one == of_items(function_of(*of), _n as nat, values_of(*items)),
+            all_give(*w, at, each_one, i as nat, Ok(values_of(out))),
+        decreases items@.len() - i,
+    ))]
+    while i < items.len() {
+        let made = own_part(w, of, &items[i], at);
+        proof! {
+            assert(values_of(*items)[i as int] == value_of(items@[i as int]));
+            assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+                *w,
+                to_value(made),
+                #[trigger] each_one(f, s)(i as int),
+            ) by {
+                match of {
+                    Function::ListMap { name, .. } | Function::ListFilter { name, .. } => {
+                        let own = s.part(_n as nat).element(i as nat, name@, value_of(items@[i as int]));
+                        assert(own.elements =~= s.elements.insert(name@, value_of(items@[i as int])));
+                    }
+                    _ => {}
+                }
+            }
+            assert(gives(*w, at, each_one, i as int, to_value(made)));
+        }
+        match made {
+            Ok(v) => {
+                proof! {
+                    lemma_next(*w, at, each_one, i as nat, values_of(out), value_of(v));
+                }
+                proof_decl! { let ghost before = values_of(out); }
+                out.push(v);
+                proof! { assert(values_of(out) =~= before.push(value_of(v))); }
+            }
+            Err(why) => {
+                proof! {
+                    lemma_stops(*w, at, each_one, i as nat, items@.len(), values_of(out), why);
+                }
+                return Err(why);
+            }
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// A function's own part for one element.
+#[verus_spec(r =>
+    requires
+        of is ListMap || of is ListFilter,
+    ensures
+        forall|f: World, s: Sees, i: int|
+            is_here(*w, at, f, s) ==> is_fate(
+                *w.env,
+                r,
+                #[trigger] inner_of(f, function_of(*of), s)(i, value_of(*v)),
+            ),
+    decreases w.left, *of, 0nat,
+)]
+fn own_part(w: &Here<'_>, of: &Function, v: &Value, at: Scope<'_>) -> Result<Value, Ended> {
+    match of {
+        Function::ListMap { name, make } => {
+            let elements = Bound::One(at.elements, name.as_str(), v);
+            term(
+                w,
+                make,
+                Scope {
+                    elements: &elements,
+                    ..at
+                },
+            )
+        }
+        Function::ListFilter { name, condition } => {
+            let elements = Bound::One(at.elements, name.as_str(), v);
+            let said = pred(
+                w,
+                condition,
+                Scope {
+                    elements: &elements,
+                    ..at
+                },
+            )?;
+            Ok(Value::Bool(matches!(said, Truth::True)))
+        }
+        _ => Ok(Value::Missing),
+    }
+}
+
+/// The items of which a predicate is true.
+#[verus_spec(r =>
+    requires
+        items@.len() == said@.len(),
+    ensures
+        values_of(r) == formal_function::chosen(values_of(*items), values_of(*said)),
+)]
+fn kept(items: &Vec<Value>, said: &Vec<Value>) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    let mut i: usize = 0;
+    proof_decl! {
+        let ghost all = values_of(*items);
+        let ghost of = values_of(*said);
+    }
+    proof! { assert(values_of(out) =~= formal_function::chosen(all.take(0), of.take(0))); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= items@.len(),
+            items@.len() == said@.len(),
+            all == values_of(*items),
+            of == values_of(*said),
+            all.len() == items@.len(),
+            of.len() == items@.len(),
+            values_of(out) == formal_function::chosen(all.take(i as int), of.take(i as int)),
+        decreases items@.len() - i,
+    ))]
+    while i < items.len() {
+        proof! {
+            assert(all.take(i + 1).drop_last() =~= all.take(i as int));
+            assert(of.take(i + 1).drop_last() =~= of.take(i as int));
+            assert(all[i as int] == value_of(items@[i as int]));
+            assert(of[i as int] == value_of(said@[i as int]));
+        }
+        if let Value::Bool(true) = &said[i] {
+            proof_decl! { let ghost before = values_of(out); }
+            out.push(again(&items[i]));
+            proof! { assert(values_of(out) =~= before.push(all[i as int])); }
+        }
+        i += 1;
+    }
+    proof! {
+        assert(all.take(i as int) =~= all);
+        assert(of.take(i as int) =~= of);
+    }
+    out
+}
+
+/// "The first t whose p is true."
+#[verus_spec(r =>
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+            *w,
+            to_value_if(r),
+            #[trigger] formal::first_case(f, cases_of(*cases), s, 0),
+        ),
+    decreases w.left, *cases,
+)]
+fn first_case(
+    w: &Here<'_>,
+    cases: &Vec<(Predicate, Term)>,
+    at: Scope<'_>,
+) -> Result<Option<Value>, Ended> {
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= cases@.len(),
+            forall|f: World, s: Sees| is_here(*w, at, f, s) ==> #[trigger] formal::first_case(
+                f,
+                cases_of(*cases),
+                s,
+                0,
+            ) == formal::first_case(f, cases_of(*cases), s, i as nat),
+        decreases cases@.len() - i,
+    ))]
+    while i < cases.len() {
+        proof! {
+            assert(cases_of(*cases)[i as int] == (
+                predicate_of(cases@[i as int].0),
+                term_of(cases@[i as int].1),
+            ));
+            assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies #[trigger] formal::first_case(
+                f,
+                cases_of(*cases),
+                s,
+                0,
+            ) == match formal::pred(f, predicate_of(cases@[i as int].0), s.part(i as nat)) {
+                Err(stop) => Err(stop),
+                Ok(Truth::True) => match formal::term(
+                    f,
+                    term_of(cases@[i as int].1),
+                    s.part(i as nat),
+                ) {
+                    Err(stop) => Err(stop),
+                    Ok(v) => Ok(Some(v)),
+                },
+                Ok(_) => formal::first_case(f, cases_of(*cases), s, (i + 1) as nat),
+            } && is_here(*w, at, f, s.part(i as nat)) by {
+                lemma_case(f, cases_of(*cases), s, i as nat);
+            }
+        }
+        if let Truth::True = pred(w, &cases[i].0, at)? {
+            return Ok(Some(term(w, &cases[i].1, at)?));
+        }
+        i += 1;
+    }
+    proof! {
+        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies #[trigger] formal::first_case(
+            f,
+            cases_of(*cases),
+            s,
+            0,
+        ) == Ok::<Option<Means>, Stop>(None) by {
+            lemma_case(f, cases_of(*cases), s, i as nat);
+        }
+    }
+    Ok(None)
+}
+
+/// What a predicate says.
+#[verus_verify(spinoff_prover, rlimit(30))]
+#[verus_spec(r =>
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+            *w,
+            r,
+            #[trigger] formal::pred(f, predicate_of(*p), s),
+        ),
+    decreases w.left, *p, 2nat,
+)]
+pub(crate) fn pred(w: &Here<'_>, p: &Predicate, at: Scope<'_>) -> Result<Truth, Ended> {
+    proof! {
+        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies #[trigger] formal::pred(
+            f,
+            predicate_of(*p),
+            s,
+        ) == spelled_pred(f, predicate_of(*p), s) && is_here(*w, at, f, s.part(0)) && match *p {
+            Predicate::All(of) | Predicate::Any(of) => of_preds(predicates_of(of))(f, s)
+                == nth_pred(f, predicates_of(of), s),
+            _ => true,
+        } by {
+            lemma_pred(f, predicate_of(*p), s);
+        }
+    }
+    match p {
+        Predicate::All(of) => Ok(every(&preds(w, of, at)?)),
+        Predicate::Any(of) => Ok(some(&preds(w, of, at)?)),
+        Predicate::Not(p) => Ok(match pred(w, p, at)? {
+            Truth::True => Truth::False,
+            Truth::False => Truth::True,
+            Truth::Unknown => Truth::Unknown,
+        }),
+        Predicate::Settle(p) => Ok(match pred(w, p, at)? {
+            Truth::Unknown => Truth::False,
+            said => said,
+        }),
+        Predicate::Lit(t) => Ok(*t),
+        Predicate::Present(x, empty_list) => {
+            let gone = match term(w, x, at)? {
+                Value::Missing => true,
+                Value::List(all) => {
+                    let none = all.is_empty();
+                    proof! {
+                        assert(none ==> values_of(all) =~= Seq::empty());
+                        assert(values_of(all).len() == all@.len());
+                    }
+                    none && !word(w.env, empty_list)?
+                }
+                _ => false,
+            };
+            Ok(if gone { Truth::False } else { Truth::True })
+        }
+        Predicate::Truth(x) => Ok(match one(&term(w, x, at)?) {
+            Value::Bool(true) => Truth::True,
+            Value::Bool(false) => Truth::False,
+            _ => Truth::Unknown,
+        }),
+        Predicate::Some(x, name, p) => Ok(match said_of_each(w, &term(w, x, at)?, name, p, at)? {
+            Some(said) => some(&said),
+            None => Truth::Unknown,
+        }),
+        Predicate::Every(x, name, p) => Ok(match said_of_each(w, &term(w, x, at)?, name, p, at)? {
+            Some(said) => every(&said),
+            None => Truth::Unknown,
+        }),
+        Predicate::Test(p) => tested(w, p, at),
+        Predicate::Open(open) => open_pred(w, open, at),
+    }
+}
+
+/// What a test says.
+#[verus_spec(r =>
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+            *w,
+            r,
+            #[trigger] formal::pred(f, means::Predicate::Test(test_of(*p)), s),
+        ),
+    decreases w.left, *p,
+)]
+fn tested(w: &Here<'_>, p: &Test, at: Scope<'_>) -> Result<Truth, Ended> {
+    proof! {
+        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies #[trigger] formal::pred(
+            f,
+            means::Predicate::Test(test_of(*p)),
+            s,
+        ) == spelled_pred(f, means::Predicate::Test(test_of(*p)), s) && is_here(*w, at, f, s.part(1))
+            && is_here(*w, at, f, s.part(0)) && of_terms(terms_of(p.values))(f, s.part(1)) == nth_term(
+            f,
+            terms_of(p.values),
+            s.part(1),
+        ) by {
+            lemma_pred(f, means::Predicate::Test(test_of(*p)), s);
+        }
+    }
+    let v = term(w, &p.test, at)?;
+    let values = terms(w, &p.values, at)?;
+    match test(testing(w.env, p)?, &v, &values) {
+        Some(t) => Ok(t),
+        None => Err(Ended::Lacks(Lacks::Function(Kernel::LetterCase))),
+    }
+}
+
+/// What an open one says.
+#[verus_spec(r =>
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+            *w,
+            r,
+            #[trigger] formal::pred(f, means::Predicate::Open(open_predicate_of(*open)), s),
+        ),
+    decreases w.left, *open,
+)]
+fn open_pred(w: &Here<'_>, open: &Open<Predicate>, at: Scope<'_>) -> Result<Truth, Ended> {
+    proof! { broadcast use lemma_open_pred; }
+    match &open.candidates {
+        None => Ok(match w.env.valued(&open.id)? {
+            Value::Bool(true) => Truth::True,
+            Value::Bool(false) => Truth::False,
+            _ => Truth::Unknown,
+        }),
+        Some(of) => {
+            let nth = w.env.nth(&open.id, of.len())?;
+            pred(w, &of[nth], at)
+        }
+    }
+}
+
+verus! {
+
+/// What a predicate says of each element of a term's list.
+pub open(crate) spec fn said_of(
+    f: World,
+    x: means::Term,
+    name: Text,
+    p: means::Predicate,
+    s: Sees,
+) -> Fate<Option<Seq<Truth>>> {
+    formal::over_elements(formal::term(f, x, s.part(0)), name, saying(f, p), s)
+}
+
+/// A value that may not be there, to the definition.
+pub open(crate) spec fn to_value_if(r: Result<Option<Value>, Ended>) -> Result<
+    Option<Means>,
+    Ended,
+> {
+    match r {
+        Ok(Some(v)) => Ok(Some(value_of(v))),
+        Ok(None) => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
+/// Truth values that may not be there, likewise.
+pub open(crate) spec fn to_truths_if(r: Result<Option<Vec<Truth>>, Ended>) -> Result<
+    Option<Seq<Truth>>,
+    Ended,
+> {
+    match r {
+        Ok(Some(v)) => Ok(Some(v@)),
+        Ok(None) => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
+} // verus!
+
+/// What a predicate says of each element of a list; `None` when there is none.
+#[verus_spec(r =>
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+            *w,
+            to_truths_if(r),
+            #[trigger] formal::over_elements(
+                Ok(value_of(*v)),
+                name@,
+                saying(f, predicate_of(*p)),
+                s,
+            ),
+        ),
+    decreases w.left, *p, 5nat,
+)]
+fn said_of_each(
+    w: &Here<'_>,
+    v: &Value,
+    name: &str,
+    p: &Predicate,
+    at: Scope<'_>,
+) -> Result<Option<Vec<Truth>>, Ended> {
+    proof! {
+        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies #[trigger] formal::over_elements(
+            Ok(value_of(*v)),
+            name@,
+            saying(f, predicate_of(*p)),
+            s,
+        ) == match value_of(*v) {
+            Means::Missing => Ok(None),
+            v => match each(
+                listed(v).len(),
+                of_said(predicate_of(*p), name@, listed(v))(f, s),
+            ) {
+                Err(stop) => Err(stop),
+                Ok(said) => Ok(Some(said)),
+            },
+        } by {
+            lemma_over(Ok(value_of(*v)), name@, saying(f, predicate_of(*p)), s);
+        }
+    }
+    if let Value::Missing = v {
+        return Ok(None);
+    }
+    let items = elements(v);
+    proof! { assert(values_of(items).len() == items@.len()); }
+    Ok(Some(said_of_items(w, name, p, &items, at)?))
+}
+
+/// What a predicate says of each of some items.
+#[verus_spec(r =>
+    ensures
+        all_give(*w, at, of_said(predicate_of(*p), name@, values_of(*items)), items@.len(), to_truths(r)),
+    decreases w.left, *p, 4nat,
+)]
+fn said_of_items(
+    w: &Here<'_>,
+    name: &str,
+    p: &Predicate,
+    items: &Vec<Value>,
+    at: Scope<'_>,
+) -> Result<Vec<Truth>, Ended> {
+    let mut out: Vec<Truth> = Vec::with_capacity(items.len());
+    let mut i: usize = 0;
+    proof_decl! { let ghost each_one = of_said(predicate_of(*p), name@, values_of(*items)); }
+    proof! {
+        lemma_none(*w, at, each_one);
+        assert(out@ =~= Seq::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= items@.len(),
+            out@.len() == i,
+            each_one == of_said(predicate_of(*p), name@, values_of(*items)),
+            all_give(*w, at, each_one, i as nat, Ok(out@)),
+        decreases items@.len() - i,
+    ))]
+    while i < items.len() {
+        let made = of_one(w, name, p, &items[i], at);
+        proof! {
+            assert(values_of(*items)[i as int] == value_of(items@[i as int]));
+            assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+                *w,
+                made,
+                #[trigger] each_one(f, s)(i as int),
+            ) by {
+            }
+            assert(gives(*w, at, each_one, i as int, made));
+        }
+        match made {
+            Ok(v) => {
+                proof! {
+                    lemma_next(*w, at, each_one, i as nat, out@, v);
+                }
+                proof_decl! { let ghost before = out@; }
+                out.push(v);
+                proof! { assert(out@ =~= before.push(v)); }
+            }
+            Err(why) => {
+                proof! {
+                    lemma_stops(*w, at, each_one, i as nat, items@.len(), out@, why);
+                }
+                return Err(why);
+            }
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// What a predicate says of an element.
+#[verus_spec(r =>
+    ensures
+        forall|f: World, s: Sees, i: nat|
+            #![trigger formal::pred(f, predicate_of(*p), s.part(1).element(i, name@, value_of(*v)))]
+            is_here(*w, at, f, s) ==> agrees(
+                *w,
+                r,
+                formal::pred(f, predicate_of(*p), s.part(1).element(i, name@, value_of(*v))),
+            ),
+    decreases w.left, *p, 3nat,
+)]
+fn of_one(
+    w: &Here<'_>,
+    name: &str,
+    p: &Predicate,
+    v: &Value,
+    at: Scope<'_>,
+) -> Result<Truth, Ended> {
+    let elements = Bound::One(at.elements, name, v);
+    pred(
+        w,
+        p,
+        Scope {
+            elements: &elements,
+            ..at
+        },
+    )
+}

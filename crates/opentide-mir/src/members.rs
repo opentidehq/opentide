@@ -40,7 +40,7 @@ pub open(crate) spec fn elements_of(of: Seq<Means>) -> Seq<Means> {
 }
 
 /// One list more adds its elements.
-proof fn lemma_one_more<A>(of: Seq<Seq<A>>, last: Seq<A>)
+pub(crate) proof fn lemma_one_more<A>(of: Seq<Seq<A>>, last: Seq<A>)
     ensures
         of.push(last).flatten() == of.flatten() + last,
     decreases of.len(),

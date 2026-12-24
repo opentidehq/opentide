@@ -99,7 +99,8 @@ pub open spec fn sized(j: Json) -> bool
     decreases j,
 {
     match j.kind {
-        Kind::Huge(minus, digits) => !fits(signed(minus, digits_value(digits@))),
+        Kind::Huge(minus, digits) => !fits(signed(minus, digits_value(digits@))) && forall|k: int|
+            0 <= k < digits@.len() ==> '0' <= #[trigger] digits@[k] <= '9',
         Kind::List(of) => forall|i: int| 0 <= i < of@.len() ==> sized(#[trigger] of@[i]),
         Kind::Object(of) => forall|i: int| 0 <= i < of@.len() ==> sized((#[trigger] of@[i]).1),
         _ => true,

@@ -79,6 +79,7 @@ pub mod same_term;
 pub mod sequence;
 pub mod smaller;
 pub mod sources;
+pub mod spelled;
 pub mod spent;
 pub mod still;
 pub mod stood;

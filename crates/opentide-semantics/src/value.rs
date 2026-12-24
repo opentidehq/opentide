@@ -364,19 +364,24 @@ pub open spec fn column(v: Value, name: Text) -> Value
         } else {
             below(v, name, name.len())
         },
-        Value::List(items) => gathered(
-            Seq::new(
-                items.len(),
-                |i: int|
-                    if 0 <= i < items.len() {
-                        column(items[i], name)
-                    } else {
-                        Value::Missing
-                    },
-            ),
-        ),
+        Value::List(items) => gathered(columns(items, name)),
         _ => Value::Missing,
     }
+}
+
+/// What each of several values has under a name.
+pub open spec fn columns(items: Seq<Value>, name: Text) -> Seq<Value>
+    decreases items, 3nat, 0nat,
+{
+    Seq::new(
+        items.len(),
+        |i: int|
+            if 0 <= i < items.len() {
+                column(items[i], name)
+            } else {
+                Value::Missing
+            },
+    )
 }
 
 /// The part of a dotted name behind the longest prefix, shorter than `most`,
@@ -416,26 +421,40 @@ pub open spec fn leaves(v: Value) -> Seq<Value>
 {
     match v {
         Value::Missing => Seq::empty(),
-        Value::List(items) => Seq::new(
-            items.len(),
-            |i: int|
-                if 0 <= i < items.len() {
-                    leaves(items[i])
-                } else {
-                    Seq::empty()
-                },
-        ).flatten(),
-        Value::Map(items) => Seq::new(
-            items.len(),
-            |i: int|
-                if 0 <= i < items.len() {
-                    leaves(items[i].1)
-                } else {
-                    Seq::empty()
-                },
-        ).flatten(),
+        Value::List(items) => leaves_of(items).flatten(),
+        Value::Map(items) => leaves_under(items).flatten(),
         _ => seq![v],
     }
+}
+
+/// The same of each item of a list.
+pub open spec fn leaves_of(items: Seq<Value>) -> Seq<Seq<Value>>
+    decreases items,
+{
+    Seq::new(
+        items.len(),
+        |i: int|
+            if 0 <= i < items.len() {
+                leaves(items[i])
+            } else {
+                Seq::empty()
+            },
+    )
+}
+
+/// And of each value of a map.
+pub open spec fn leaves_under(items: Record) -> Seq<Seq<Value>>
+    decreases items,
+{
+    Seq::new(
+        items.len(),
+        |i: int|
+            if 0 <= i < items.len() {
+                leaves(items[i].1)
+            } else {
+                Seq::empty()
+            },
+    )
 }
 
 /// What a list of one is, is no list of one: [`one`] twice is [`one`].

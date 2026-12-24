@@ -106,6 +106,11 @@ pub open spec fn inside(part: Json, of: Json) -> bool {
     sound(part) && depth(json(part)) < depth(json(of))
 }
 
+/// A part that a text writes, and that nests less deep.
+pub open spec fn within(part: Json, of: Json) -> bool {
+    sized(part) && depth(json(part)) < depth(json(of))
+}
+
 /// Whether a value is one that a module can hold: every whole number fits 64
 /// bits, and no object names a member twice.
 pub closed spec fn sound(j: Json) -> bool {
@@ -117,6 +122,40 @@ pub(crate) proof fn lemma_sound(j: Json)
     ensures
         sound(j) <==> is_plain(json(j)) && sized(j),
 {
+}
+
+/// What a value holds nests less deep, and is one that a text writes when the
+/// value is.
+pub(crate) proof fn lemma_within(j: Json)
+    requires
+        sized(j),
+    ensures
+        j.kind matches Kind::List(of) ==> json(j) == formal::Json::List(jsons(of@)) && forall|
+            i: int,
+        |
+            0 <= i < of@.len() ==> within(#[trigger] of@[i], j),
+        j.kind matches Kind::Object(of) ==> json(j) == formal::Json::Object(members(of@)) && forall|
+            i: int,
+        |
+            0 <= i < of@.len() ==> within((#[trigger] of@[i]).1, j),
+{
+    lemma_depth(json(j));
+    lemma_json(j);
+    match j.kind {
+        Kind::List(of) => {
+            assert forall|i: int| 0 <= i < of@.len() implies within(#[trigger] of@[i], j) by {
+                lemma_part(json(j), of@.len(), i);
+                assert(jsons(of@)[i] == json(of@[i]));
+            }
+        },
+        Kind::Object(of) => {
+            assert forall|i: int| 0 <= i < of@.len() implies within((#[trigger] of@[i]).1, j) by {
+                lemma_part(json(j), of@.len(), i);
+                assert(members(of@)[i] == (of@[i].0@, json(of@[i].1)));
+            }
+        },
+        _ => {},
+    }
 }
 
 /// A value nests one level at least.

@@ -717,6 +717,16 @@ pub open spec fn reads_lists(f: Function) -> bool {
     }
 }
 
+/// Whether one of some values is `missing`.
+pub open spec fn some_missing(args: Seq<Value>) -> bool {
+    exists|i: int| 0 <= i < args.len() && (#[trigger] args[i]) is Missing
+}
+
+/// Whether one of them, from this one on, is a list of several.
+pub open spec fn some_list(args: Seq<Value>, from: int) -> bool {
+    exists|i: int| from <= i < args.len() && (#[trigger] args[i]) is List
+}
+
 /// A call. "A function gives `missing` when an argument is `missing`, and a
 /// function of one value gives `missing` for a list of several, or with
 /// `\"lists\": \"each\"` one flat list of its values for each element, unless
@@ -754,7 +764,7 @@ pub open spec fn call(
         Function::Least | Function::Greatest => {
             let left = present(args.map_values(|v: Value| one(v)));
             Ok(
-                if exists|i: int| 0 <= i < left.len() && (#[trigger] left[i]) is List {
+                if some_list(left, 0) {
                     Value::Missing
                 } else {
                     extreme(left, f is Greatest)
@@ -779,13 +789,11 @@ pub open spec fn call(
                 ),
                 _ => args,
             };
-            if exists|i: int| 0 <= i < args.len() && (#[trigger] args[i]) is Missing {
+            if some_missing(args) {
                 Ok(Value::Missing)
-            } else if reads_lists(f) || forall|i: int|
-                0 <= i < args.len() ==> !((#[trigger] args[i]) is List) {
+            } else if reads_lists(f) || !some_list(args, 0) {
                 function(e, f, args, inner)
-            } else if each_element && args[0] is List && forall|i: int|
-                1 <= i < args.len() ==> !((#[trigger] args[i]) is List) {
+            } else if each_element && args[0] is List && !some_list(args, 1) {
                 let items = args[0]->List_0;
                 match each(
                     items.len(),
@@ -810,6 +818,7 @@ pub open spec fn call(
 
 /// A function's own value, for arguments none of which is `missing`, nor a
 /// list where it reads none.
+#[verifier::opaque_outside_module]
 pub open spec fn function(
     e: Env,
     f: Function,
