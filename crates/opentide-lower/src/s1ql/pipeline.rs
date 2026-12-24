@@ -16,18 +16,18 @@ use crate::words::{BoxRows, Dir, DropKeep, Maps};
 
 use super::SOURCE;
 use super::call::{Receiver, Windows, called};
-use super::expr::{Ctx, Kind, Lower, field_name, spanned, strip};
+use super::expr::{Ctx, Kind, Lower, Scope, field_name, spanned, strip};
 use super::literal::{unescape, unquote};
 
 /// The pipelines inside one another that are lowered: a join's queries, a
 /// union's and a subquery's.
 const MOST_PIPELINES: u32 = 4;
 
-/// The nodes inside one another before a plan is given a name.
-const MOST_NODES: usize = 16;
-
 /// The rows a query with no `limit` and no `group` gives.
 const MOST_ROWS: u32 = 1_000;
+
+/// The most rows a query gives, whatever its `limit`.
+const MOST_RESULTS: u32 = 100_000;
 
 /// The rows `limit` with no number keeps.
 const LIMIT_ROWS: u32 = 10;
@@ -40,21 +40,24 @@ pub(super) struct Table {
 }
 
 impl Lower<'_> {
-    /// One query: an initial filter, where it has one, and its stages. The
-    /// names of the query around it are not its own.
+    /// One query: an initial filter, where it has one, and its stages, with what
+    /// they say of its names. The names of the query around it are not its own.
+    /// `whole` is a query whose rows SentinelOne gives all of.
     pub(super) fn pipeline(
         &mut self,
         initial: Option<ast::Expr>,
         stages: &[ast::Stage],
+        whole: bool,
         at: ByteSpan,
-    ) -> Table {
+    ) -> (Table, Scope) {
         if self.nesting >= MOST_PIPELINES {
             let boxed = Boxed::new("nesting", Why::Unsupported, vec![self.argument(at)]);
             let plan = Plan::boxed(boxed, Vec::new(), BoxRows::Any);
-            return Table {
+            let table = Table {
                 plan: plan.at(self.session.place(at), self.session.via()),
                 columns: None,
             };
+            return (table, Scope::default());
         }
         self.nesting += 1;
         let scope = take(&mut self.scope);
@@ -63,18 +66,24 @@ impl Lower<'_> {
         let grouping = self.grouping.take();
         let windows = self.windows.take();
         let strict = take(&mut self.strict);
-        let table = self.stages(initial, stages, at);
-        self.scope = scope;
+        let table = self.stages(initial, stages, whole, at);
+        let passed = std::mem::replace(&mut self.scope, scope);
         self.params = params;
         self.assigned = assigned;
         self.grouping = grouping;
         self.windows = windows;
         self.strict = strict;
         self.nesting -= 1;
-        table
+        (table, passed)
     }
 
-    fn stages(&mut self, initial: Option<ast::Expr>, stages: &[ast::Stage], at: ByteSpan) -> Table {
+    fn stages(
+        &mut self,
+        initial: Option<ast::Expr>,
+        stages: &[ast::Stage],
+        whole: bool,
+        at: ByteSpan,
+    ) -> Table {
         let starts = initial.is_none()
             && matches!(
                 stages.first(),
@@ -104,7 +113,7 @@ impl Lower<'_> {
             table = self.stage(table, stage, first, &stages[index..], below);
             self.scope.piped = true;
             self.assigned.clear();
-            table.plan = self.eased(table.plan);
+            table.plan = self.session.eased(table.plan);
         }
         let limited = stages.iter().any(|stage| {
             matches!(
@@ -112,7 +121,7 @@ impl Lower<'_> {
                 ast::Stage::LimitStage(_) | ast::Stage::GroupStage(_) | ast::Stage::TopStage(_)
             )
         });
-        if !limited && !self.nolimit {
+        if !limited && !whole && !self.nolimit {
             let order = self.order();
             table.plan = table
                 .plan
@@ -120,22 +129,6 @@ impl Lower<'_> {
                 .at(self.session.place(at), self.session.via());
         }
         table
-    }
-
-    /// The same plan, or, when its nodes are too deep for more, a reference to
-    /// it under a name. A debug build reads a module with some 22 kB of stack
-    /// for each node inside another, and a thread may have 1 MB.
-    fn eased(&mut self, plan: Plan) -> Plan {
-        if nodes(plan.draft()) < MOST_NODES {
-            return plan;
-        }
-        let mut index = 1;
-        let mut name = format!("stages::{index}");
-        while self.session.has_plan(&name) {
-            index += 1;
-            name = format!("stages::{index}");
-        }
-        self.session.plan(&name, plan, false)
     }
 
     fn stage(
@@ -307,7 +300,7 @@ impl Lower<'_> {
             let name = self.assigned_name(&one);
             let Some(value) = one.value() else { continue };
             kinds.push((name.clone(), self.kind_of(&value)));
-            let made = self.value(&value);
+            let made = self.kept(&value);
             names.push(name.clone());
             set.push((name, made));
         }
@@ -348,6 +341,7 @@ impl Lower<'_> {
         let mut set = Vec::new();
         let mut kinds: Vec<(String, Option<Kind>)> = Vec::new();
         let mut expanded = Vec::new();
+        let mut copied = Vec::new();
         for one in of.assignments() {
             let name = self.assigned_name(&one);
             let Some(value) = one.value().map(strip) else {
@@ -364,9 +358,18 @@ impl Lower<'_> {
                     self.term_at(Term::field(&column, None), at)
                 }
                 Some(Expanded::Expr(array)) => self.value(&array),
-                None => self.value(&value),
+                None => self.kept(&value),
             };
-            self.assigned.insert(name.clone(), made.again());
+            // Another assignment of this `let` reads a time as a number.
+            let read = if kind == Some(Kind::Time) {
+                self.nanoseconds(made.again(), spanned(value.syntax()))
+            } else {
+                made.again()
+            };
+            self.assigned.insert(name.clone(), read);
+            if self.copies(&value) {
+                copied.push(name.clone());
+            }
             kinds.push((name.clone(), kind));
             set.push((name, made));
         }
@@ -394,9 +397,22 @@ impl Lower<'_> {
                     self.scope.kinds.remove(&name);
                 }
             }
+            self.scope.copied.remove(&name);
             self.scope.defined.insert(name);
         }
+        self.scope.copied.extend(copied);
         Table { plan, columns }
+    }
+
+    /// Whether a value is a field of the event as it is, or a copy of one.
+    fn copies(&self, of: &ast::Expr) -> bool {
+        let ast::Expr::Field(field) = of else {
+            return false;
+        };
+        field_name(field).is_some_and(|name| {
+            !self.assigned.contains_key(&name)
+                && (self.scope.raw(&name) || self.scope.copied.contains(&name))
+        })
     }
 
     /// What a key of an order is: a text ignores letter case.
@@ -431,6 +447,10 @@ impl Lower<'_> {
         let mut set = Vec::new();
         let mut order = Vec::new();
         for (index, key) in of.sort_keys().enumerate() {
+            // `sort x desc`: SentinelOne refuses the query.
+            if key.direction_token().is_some() {
+                return self.boxed_stage(table, "sort", Why::Closed, at);
+            }
             let Some(expr) = key.expr().map(strip) else {
                 continue;
             };
@@ -439,7 +459,7 @@ impl Lower<'_> {
                 _ => Dir::Asc,
             };
             let kind = self.kind_of(&expr);
-            let value = self.value(&expr);
+            let value = self.kept(&expr);
             if super::expr::size(value.draft()) > super::expr::MOST_COPIED {
                 return self.boxed_stage(table, "sort", Why::Unsupported, at);
             }
@@ -462,18 +482,27 @@ impl Lower<'_> {
 
     /// `limit n`, 10 with no number: the first rows in the order of the table.
     fn limit(&mut self, table: Table, of: &ast::LimitStage, at: ByteSpan) -> Table {
-        let limit = match of.number_token() {
-            Some(token) => match literal_number(token.text()) {
-                Some(n) => Limit::stated(n),
-                None => return self.boxed_stage(table, "limit", Why::Unsupported, at),
-            },
+        let number = of
+            .number_token()
+            .and_then(|token| literal_number(token.text()));
+        let limit = match number {
+            Some(n) => Limit::stated(n),
+            None if of.number_token().is_some() => {
+                return self.boxed_stage(table, "limit", Why::Unsupported, at);
+            }
             None => Limit::by(From::Default, LIMIT_ROWS),
         };
         let order = self.order();
-        let plan = table
+        let mut plan = table
             .plan
             .keep(limit, Keys::None, order)
             .at(self.session.place(at), self.session.via());
+        if number.is_some_and(|n| n > MOST_RESULTS) && !self.nolimit {
+            let order = self.order();
+            plan = plan
+                .keep(Limit::by(From::Engine, MOST_RESULTS), Keys::None, order)
+                .at(self.session.place(at), self.session.via());
+        }
         self.scope.capped = true;
         self.scope.nulls = true;
         Table {
@@ -498,24 +527,6 @@ impl Lower<'_> {
             columns: None,
         }
     }
-}
-
-/// How many nodes are inside one another at the deepest.
-fn nodes(of: &crate::form::Json) -> usize {
-    let mut most = 0;
-    let mut open = vec![(of, 0)];
-    while let Some((next, above)) = open.pop() {
-        match &next.kind {
-            opentide_mir::Kind::List(items) => open.extend(items.iter().map(|v| (v, above))),
-            opentide_mir::Kind::Object(members) => {
-                let here = above + usize::from(members.iter().any(|(key, _)| key == "node"));
-                most = most.max(here);
-                open.extend(members.iter().map(|(_, v)| (v, here)));
-            }
-            _ => {}
-        }
-    }
-    most
 }
 
 /// The column of the module's own that a term reads, where it is one.

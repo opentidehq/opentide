@@ -9,6 +9,7 @@
 //! Verus: out of scope (rule 4): the lowering is driven from `rowan` trees, and
 //! what it gives is what `crate::seal`, which is proved, lets through
 
+mod arithmetic;
 mod arrays;
 mod call;
 mod combine;
@@ -111,7 +112,7 @@ pub fn lower_search(query: &str) -> Result<Lowered, Refused> {
         }
     }
     let whole = ByteSpan::new(0, query.len());
-    let table = lower.pipeline(initial, &stages, whole);
+    let (table, _) = lower.pipeline(initial, &stages, false, whole);
     lower.session.finish(table.plan)
 }
 

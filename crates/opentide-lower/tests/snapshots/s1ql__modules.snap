@@ -1,5 +1,5 @@
 ---
-source: crates/opentide-lower/tests/common/mod.rs
+source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
 ## equals-exact-case
 src.process.name = 'cmd.exe'
@@ -51,11 +51,11 @@ dst.port.number = '443'
 
 ## number-against-unknown-field-number
 custom.count = 5
-{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,16],"id":"s1ql:number-against-text","open":[{"at":[0,16],"missing":false,"op":"eq","test":{"at":[0,12],"field":"custom.count"},"values":[{"at":[15,16],"const":5}]},{"at":[0,16],"missing":false,"op":"eq","test":{"at":[0,12],"field":"custom.count"},"values":[{"at":[15,16],"const":5},{"at":[15,16],"const":"5"}]}],"reason":"A number is compared with a field that is not known to be numeric. No page says whether a field that holds the number as a text matches."}}},"profile":"s1ql/1"}
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,16],"id":"s1ql:number-against-text","open":[{"at":[0,16],"missing":false,"op":"eq","test":{"at":[0,12],"field":"custom.count"},"values":[{"at":[15,16],"const":5}]},{"at":[0,16],"missing":false,"op":"eq","test":{"at":[0,12],"field":"custom.count"},"values":[{"at":[15,16],"const":5},{"at":[15,16],"const":"5"}]}],"reason":"A number is compared with a field that is not known to be numeric. No page says whether a field that holds the number as a text equals it."}}},"profile":"s1ql/1"}
 
 ## number-against-unknown-field-text
 custom.count = 5
-{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,16],"id":"s1ql:number-against-text","open":[{"at":[0,16],"missing":false,"op":"eq","test":{"at":[0,12],"field":"custom.count"},"values":[{"at":[15,16],"const":5}]},{"at":[0,16],"missing":false,"op":"eq","test":{"at":[0,12],"field":"custom.count"},"values":[{"at":[15,16],"const":5},{"at":[15,16],"const":"5"}]}],"reason":"A number is compared with a field that is not known to be numeric. No page says whether a field that holds the number as a text matches."}}},"profile":"s1ql/1"}
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,16],"id":"s1ql:number-against-text","open":[{"at":[0,16],"missing":false,"op":"eq","test":{"at":[0,12],"field":"custom.count"},"values":[{"at":[15,16],"const":5}]},{"at":[0,16],"missing":false,"op":"eq","test":{"at":[0,12],"field":"custom.count"},"values":[{"at":[15,16],"const":5},{"at":[15,16],"const":"5"}]}],"reason":"A number is compared with a field that is not known to be numeric. No page says whether a field that holds the number as a text equals it."}}},"profile":"s1ql/1"}
 
 ## in-exact-case
 src.process.name in ('cmd.exe', 'sh')
@@ -195,19 +195,19 @@ src.process.name != null
 
 ## plus
 dst.port.number + 1 = 444
-{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,25],"missing":false,"op":"eq","test":{"args":[{"at":[0,15],"field":"dst.port.number"},{"at":[18,19],"const":1}],"at":[0,19],"call":"add"},"values":[{"at":[22,25],"const":444}]}}},"profile":"s1ql/1"}
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,25],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[0,15],"field":"dst.port.number"},{"at":[18,19],"const":1}],"at":[0,19],"call":"add"},{"at":[0,19],"const":"NaN"}],"at":[0,19],"call":"coalesce"},"values":[{"at":[22,25],"const":444}]}}},"profile":"s1ql/1"}
 
 ## minus
 dst.port.number - 3 = 440
-{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,25],"missing":false,"op":"eq","test":{"args":[{"at":[0,15],"field":"dst.port.number"},{"at":[18,19],"const":3}],"at":[0,19],"call":"subtract"},"values":[{"at":[22,25],"const":440}]}}},"profile":"s1ql/1"}
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,25],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[0,15],"field":"dst.port.number"},{"at":[18,19],"const":3}],"at":[0,19],"call":"subtract"},{"at":[0,19],"const":"NaN"}],"at":[0,19],"call":"coalesce"},"values":[{"at":[22,25],"const":440}]}}},"profile":"s1ql/1"}
 
 ## times
 dst.port.number * 2 = 886
-{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,25],"missing":false,"op":"eq","test":{"args":[{"at":[0,15],"field":"dst.port.number"},{"at":[18,19],"const":2}],"at":[0,19],"call":"multiply"},"values":[{"at":[22,25],"const":886}]}}},"profile":"s1ql/1"}
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,25],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[0,15],"field":"dst.port.number"},{"at":[18,19],"const":2}],"at":[0,19],"call":"multiply"},{"at":[0,19],"const":"NaN"}],"at":[0,19],"call":"coalesce"},"values":[{"at":[22,25],"const":886}]}}},"profile":"s1ql/1"}
 
 ## divided
 src.process.pid / 2 > 10
-{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,24],"missing":false,"op":"gt","test":{"args":[{"at":[0,15],"field":"src.process.pid"},{"at":[18,19],"const":2}],"at":[0,19],"call":"divide","result":"real"},"values":[{"at":[22,24],"const":10}]}}},"profile":"s1ql/1"}
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,24],"missing":false,"op":"gt","test":{"args":[{"args":[{"at":[0,15],"field":"src.process.pid"},{"at":[18,19],"const":2}],"at":[0,19],"call":"divide","result":"real"},{"at":[0,19],"const":"NaN"}],"at":[0,19],"call":"coalesce"},"values":[{"at":[22,24],"const":10}]}}},"profile":"s1ql/1"}
 
 ## divided-by-zero
 src.process.pid / 0 = 'Infinity'
@@ -215,11 +215,11 @@ src.process.pid / 0 = 'Infinity'
 
 ## divided-by-a-zero-field
 (src.process.pid / dst.port.number) = 'Infinity'
-{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,48],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,48],"missing":false,"op":"eq","test":{"at":[1,34],"choose":[[{"at":[1,34],"missing":false,"op":"eq","test":{"at":[19,34],"field":"dst.port.number"},"values":[{"at":[1,34],"const":0}]},{"at":[1,34],"const":"Infinity"}]],"else":{"args":[{"at":[1,16],"field":"src.process.pid"},{"at":[19,34],"field":"dst.port.number"}],"at":[1,34],"call":"divide","result":"real"}},"values":[{"at":[38,48],"const":"Infinity"}]}}},"profile":"s1ql/1"}
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,48],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,48],"missing":false,"op":"eq","test":{"args":[{"at":[1,34],"choose":[[{"at":[1,34],"missing":false,"op":"eq","test":{"at":[19,34],"field":"dst.port.number"},"values":[{"at":[1,34],"const":0}]},{"at":[1,34],"const":"Infinity"}]],"else":{"args":[{"at":[1,16],"field":"src.process.pid"},{"at":[19,34],"field":"dst.port.number"}],"at":[1,34],"call":"divide","result":"real"}},{"at":[1,34],"const":"NaN"}],"at":[1,34],"call":"coalesce"},"values":[{"at":[38,48],"const":"Infinity"}]}}},"profile":"s1ql/1"}
 
 ## remainder
 dst.port.number % 10 = 3
-{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,24],"missing":false,"op":"eq","test":{"args":[{"at":[0,15],"field":"dst.port.number"},{"at":[18,20],"const":10}],"at":[0,20],"call":"modulo","result":{"id":"s1ql:remainder-sign","open":["truncate","floor"],"reason":"No page says whether the remainder of a negative number has its sign or that of the divisor."}},"values":[{"at":[23,24],"const":3}]}}},"profile":"s1ql/1"}
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,24],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[0,15],"field":"dst.port.number"},{"at":[18,20],"const":10}],"at":[0,20],"call":"modulo","result":{"id":"s1ql:remainder-sign","open":["truncate","floor"],"reason":"No page says whether the remainder of a negative number has its sign or that of the divisor."}},{"at":[0,20],"const":"NaN"}],"at":[0,20],"call":"coalesce"},"values":[{"at":[23,24],"const":3}]}}},"profile":"s1ql/1"}
 
 ## plus-joins-a-text
 src.process.name + '!' = 'a!'
@@ -235,15 +235,15 @@ src.process.name + '!' = 'a!'
 
 ## abs
 abs(src.process.pid - 10) = 5
-{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,29],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[4,19],"field":"src.process.pid"},{"at":[22,24],"const":10}],"at":[4,24],"call":"subtract"}],"at":[0,25],"call":"abs"},"values":[{"at":[28,29],"const":5}]}}},"profile":"s1ql/1"}
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,29],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[4,19],"field":"src.process.pid"},{"at":[22,24],"const":10}],"at":[4,24],"call":"subtract"},{"at":[4,24],"const":"NaN"}],"at":[4,24],"call":"coalesce"}],"at":[0,25],"call":"abs"},"values":[{"at":[28,29],"const":5}]}}},"profile":"s1ql/1"}
 
 ## ceiling
 ceiling(src.process.pid / 2) = 3
-{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,32],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[8,23],"field":"src.process.pid"},{"at":[26,27],"const":2}],"at":[8,27],"call":"divide","result":"real"}],"at":[0,28],"call":"ceil"},"values":[{"at":[31,32],"const":3}]}}},"profile":"s1ql/1"}
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,32],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[8,23],"field":"src.process.pid"},{"at":[26,27],"const":2}],"at":[8,27],"call":"divide","result":"real"},{"at":[8,27],"const":"NaN"}],"at":[8,27],"call":"coalesce"}],"at":[0,28],"call":"ceil"},"values":[{"at":[31,32],"const":3}]}}},"profile":"s1ql/1"}
 
 ## floor
 floor(src.process.pid / 2) = 2
-{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,30],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,30],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[6,21],"field":"src.process.pid"},{"at":[24,25],"const":2}],"at":[6,25],"call":"divide","result":"real"}],"at":[0,26],"call":"floor"},"values":[{"at":[29,30],"const":2}]}}},"profile":"s1ql/1"}
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,30],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,30],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[6,21],"field":"src.process.pid"},{"at":[24,25],"const":2}],"at":[6,25],"call":"divide","result":"real"},{"at":[6,25],"const":"NaN"}],"at":[6,25],"call":"coalesce"}],"at":[0,26],"call":"floor"},"values":[{"at":[29,30],"const":2}]}}},"profile":"s1ql/1"}
 
 ## sqrt
 sqrt(src.process.pid) = 3
@@ -299,11 +299,11 @@ string(dst.port.number) = '443'
 
 ## number
 number(src.process.name) = 5
-{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,28],"missing":false,"op":"eq","test":{"at":[0,24],"choose":[[{"present":{"at":[7,23],"field":"src.process.name"}},{"args":[{"at":[7,23],"field":"src.process.name"}],"call":"cast","to":"real"}]],"else":{"const":0}},"values":[{"at":[27,28],"const":5}]}}},"profile":"s1ql/1"}
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,28],"missing":false,"op":"eq","test":{"at":[0,24],"choose":[[{"present":{"at":[7,23],"field":"src.process.name"}},{"args":[{"args":[{"at":[7,23],"field":"src.process.name"}],"call":"cast","to":"real"},{"const":"NaN"}],"call":"coalesce"}]],"else":{"const":0}},"values":[{"at":[27,28],"const":5}]}}},"profile":"s1ql/1"}
 
 ## number-of-absent-is-zero
 number(src.process.name) = 0
-{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,28],"missing":false,"op":"eq","test":{"at":[0,24],"choose":[[{"present":{"at":[7,23],"field":"src.process.name"}},{"args":[{"at":[7,23],"field":"src.process.name"}],"call":"cast","to":"real"}]],"else":{"const":0}},"values":[{"at":[27,28],"const":0}]}}},"profile":"s1ql/1"}
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,28],"missing":false,"op":"eq","test":{"at":[0,24],"choose":[[{"present":{"at":[7,23],"field":"src.process.name"}},{"args":[{"args":[{"at":[7,23],"field":"src.process.name"}],"call":"cast","to":"real"},{"const":"NaN"}],"call":"coalesce"}]],"else":{"const":0}},"values":[{"at":[27,28],"const":0}]}}},"profile":"s1ql/1"}
 
 ## isempty
 isempty(src.process.name)
@@ -347,7 +347,7 @@ substr(src.process.name, 1, 2) = 'bc'
 
 ## replace-any-case
 replace(src.process.name, 'A+', 'x') = 'xb'
-{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,43],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,43],"missing":false,"op":"eq","test":{"args":[{"at":[8,24],"field":"src.process.name"},{"at":[0,36],"const":"A+"},{"at":[0,36],"const":"x"}],"at":[0,36],"call":"replace","case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"dialect":"java","first":false},"values":[{"at":[39,43],"const":"xb"}]}}},"profile":"s1ql/1"}
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,43],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,43],"missing":false,"op":"eq","test":{"args":[{"at":[8,24],"field":"src.process.name"},{"at":[0,36],"const":"A+"},{"at":[0,36],"const":"x"}],"at":[0,36],"call":"replace","case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"dialect":"re2","first":false},"values":[{"at":[39,43],"const":"xb"}]}}},"profile":"s1ql/1"}
 
 ## timebucket
 timebucket('1m') = 1767225600000000000
@@ -380,3 +380,31 @@ net_rfc1918(dst.ip.address)
 ## net-rfc4193
 net_rfc4193(dst.ip.address)
 {"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,27],"missing":false,"op":"cidr","test":{"at":[12,26],"field":"dst.ip.address"},"values":[{"const":"fc00::/7"}]}}},"profile":"s1ql/1"}
+
+## time-as-a-text-is-its-nanoseconds
+string(timestamp) = '1767225600000000000'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,41],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,41],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[7,16],"field":"$time"}],"at":[7,16],"call":"cast","to":"int","unit":"1ns"}],"at":[0,17],"call":"cast","to":"string"},"values":[{"at":[20,41],"const":"1767225600000000000"}]}}},"profile":"s1ql/1"}
+
+## time-in-arithmetic
+timestamp + 1 = 1767225600000000001
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,35],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[0,9],"field":"$time"}],"at":[0,9],"call":"cast","to":"int","unit":"1ns"},{"at":[12,13],"const":1}],"at":[0,13],"call":"add"},{"at":[0,13],"const":"NaN"}],"at":[0,13],"call":"coalesce"},"values":[{"at":[16,35],"const":1767225600000000001}]}}},"profile":"s1ql/1"}
+
+## arithmetic-of-texts-is-no-number
+custom.a - 1 = 4
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,16],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[0,12],"choose":[[{"at":[0,12],"missing":false,"op":"eq","test":{"args":[{"at":[0,8],"field":"custom.a"}],"at":[0,12],"call":"type_of"},"values":[{"at":[0,12],"const":"int"},{"at":[0,12],"const":"real"}]},{"at":[0,8],"field":"custom.a"}]]},{"at":[11,12],"const":1}],"at":[0,12],"call":"subtract"},{"at":[0,12],"const":"NaN"}],"at":[0,12],"call":"coalesce"},"values":[{"at":[15,16],"const":4}]}}},"profile":"s1ql/1"}
+
+## plus-of-unknown-types
+custom.a + custom.b + 1 = 'x21' or custom.a + custom.b + 1 = 4 or 1 + 1 + custom.a = '2x'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,89],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"at":[0,31],"missing":false,"op":"eq","test":{"args":[{"at":[0,23],"choose":[[{"any":[{"at":[0,23],"missing":false,"op":"eq","test":{"args":[{"at":[0,8],"field":"custom.a"}],"at":[0,23],"call":"type_of"},"values":[{"at":[0,23],"const":"string"}]},{"at":[0,23],"missing":false,"op":"eq","test":{"args":[{"at":[11,19],"field":"custom.b"}],"at":[0,23],"call":"type_of"},"values":[{"at":[0,23],"const":"string"}]}],"at":[0,23]},{"args":[{"args":[{"at":[0,8],"field":"custom.a"},{"at":[11,19],"field":"custom.b"}],"at":[0,23],"call":"concat"},{"at":[22,23],"const":1}],"at":[0,23],"call":"concat"}]],"else":{"args":[{"args":[{"at":[0,8],"field":"custom.a"},{"at":[11,19],"field":"custom.b"}],"at":[0,23],"call":"add"},{"at":[22,23],"const":1}],"at":[0,23],"call":"add"}},{"at":[0,23],"const":"NaN"}],"at":[0,23],"call":"coalesce"},"values":[{"at":[26,31],"const":"x21"}]},{"at":[35,62],"missing":false,"op":"eq","test":{"args":[{"at":[35,58],"choose":[[{"any":[{"at":[35,58],"missing":false,"op":"eq","test":{"args":[{"at":[35,43],"field":"custom.a"}],"at":[35,58],"call":"type_of"},"values":[{"at":[35,58],"const":"string"}]},{"at":[35,58],"missing":false,"op":"eq","test":{"args":[{"at":[46,54],"field":"custom.b"}],"at":[35,58],"call":"type_of"},"values":[{"at":[35,58],"const":"string"}]}],"at":[35,58]},{"args":[{"args":[{"at":[35,43],"field":"custom.a"},{"at":[46,54],"field":"custom.b"}],"at":[35,58],"call":"concat"},{"at":[57,58],"const":1}],"at":[35,58],"call":"concat"}]],"else":{"args":[{"args":[{"at":[35,43],"field":"custom.a"},{"at":[46,54],"field":"custom.b"}],"at":[35,58],"call":"add"},{"at":[57,58],"const":1}],"at":[35,58],"call":"add"}},{"at":[35,58],"const":"NaN"}],"at":[35,58],"call":"coalesce"},"values":[{"at":[61,62],"const":4}]},{"at":[66,89],"missing":false,"op":"eq","test":{"args":[{"at":[66,82],"choose":[[{"at":[66,82],"missing":false,"op":"eq","test":{"args":[{"at":[74,82],"field":"custom.a"}],"at":[66,82],"call":"type_of"},"values":[{"at":[66,82],"const":"string"}]},{"args":[{"args":[{"at":[66,67],"const":1},{"at":[70,71],"const":1}],"at":[66,82],"call":"add"},{"at":[74,82],"field":"custom.a"}],"at":[66,82],"call":"concat"}]],"else":{"args":[{"args":[{"at":[66,67],"const":1},{"at":[70,71],"const":1}],"at":[66,82],"call":"add"},{"at":[74,82],"field":"custom.a"}],"at":[66,82],"call":"add"}},{"at":[66,82],"const":"NaN"}],"at":[66,82],"call":"coalesce"},"values":[{"at":[85,89],"const":"2x"}]}],"at":[0,89]}}},"profile":"s1ql/1"}
+
+## number-orders-no-text
+custom.count > 4
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,16],"missing":false,"op":"gt","test":{"at":[0,12],"field":"custom.count"},"values":[{"at":[15,16],"const":4}]}}},"profile":"s1ql/1"}
+
+## replace-with-a-group
+replace(src.process.name, 'a(.*)X.*', '[$1]') = '[Xb]' or replace(src.process.name, 'q', '\\$') = '$'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,101],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"at":[0,54],"missing":false,"op":"eq","test":{"args":[{"at":[8,24],"field":"src.process.name"},{"at":[0,45],"const":"a(.*)X.*"},{"at":[0,45],"const":"[$1]"}],"at":[0,45],"call":"replace","case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"dialect":"re2","first":false},"values":[{"at":[48,54],"const":"[Xb]"}]},{"at":[58,101],"missing":false,"op":"eq","test":{"args":[{"at":[66,82],"field":"src.process.name"},{"at":[58,95],"const":"q"},{"at":[58,95],"const":"$$"}],"at":[58,95],"call":"replace","case":{"id":"s1ql:fold","open":["ascii","simple"],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."},"dialect":"re2","first":false},"values":[{"at":[98,101],"const":"$"}]}],"at":[0,101]}}},"profile":"s1ql/1"}
+
+## key-in-quotes-is-no-search
+obj."key" = 1
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,13],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[0,4],"truth":{"args":[{"const":"obj."}],"at":[0,4],"box":"obj.","why":"closed"}},{"at":[4,13],"missing":false,"op":"eq","test":{"at":[4,9],"const":"key"},"values":[{"at":[12,13],"const":1}]}],"at":[0,13]}}},"profile":"s1ql/1"}

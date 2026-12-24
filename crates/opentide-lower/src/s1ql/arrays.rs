@@ -9,8 +9,8 @@ use opentide_s1ql::ast;
 use crate::form::{Choice, Constant, Op, Predicate, Term, Why, int};
 use crate::words::Truth;
 
-use super::call::{Called, Receiver, kind_of_call};
-use super::expr::{Ctx, Kind, Lower, MOST_COPIED, size, spanned, strip};
+use super::call::{Called, Receiver};
+use super::expr::{Ctx, DEEPEST_EXPR, Kind, Lower, MOST_COPIED, size, spanned, strip};
 use super::literal::{Lit, literal};
 
 impl Lower<'_> {
@@ -38,7 +38,7 @@ impl Lower<'_> {
 
     fn receiver_kind(&self, call: &Called) -> Option<Kind> {
         match &call.on {
-            Some(Receiver::Call(of)) => kind_of_call(of),
+            Some(Receiver::Call(of)) => self.kind_of_called(of, DEEPEST_EXPR),
             Some(Receiver::Field(name)) => self.scope.kinds.get(name).copied(),
             Some(Receiver::Expr(of)) => self.kind_of(of),
             None => self.kind_of(call.args.first()?),
@@ -220,25 +220,35 @@ impl Lower<'_> {
         Some(Term::call("list", values))
     }
 
-    /// `sum`, `mean`, `min` and `max` of an array. The last three are `NaN`,
-    /// read as missing, where an element is no number.
+    /// `sum`, `mean`, `min` and `max` of an array, `NaN` where an element is no
+    /// number.
     fn numbers(&mut self, name: &str, list: Term, at: ByteSpan) -> Option<Term> {
         if size(list.draft()) > MOST_COPIED {
             return None;
         }
-        let zero = self.term_at(Term::constant(Constant::Int(0)), at);
-        if name == "sum" {
+        let there = Predicate::present(list.again());
+        let there = self.pred_at(there, at);
+        let mut cases = Vec::new();
+        let made = if name == "sum" {
+            let zero = self.term_at(Term::constant(Constant::Int(0)), at);
             let count = self.term_at(Term::call("size", vec![list.again()]), at);
             let empty = Predicate::test(count, Op::Eq(None), vec![zero.again()], Truth::False);
-            let empty = self.pred_at(empty, at);
-            let sum = self.term_at(Term::call("list_sum", vec![list]), at);
-            return Some(Term::choose(vec![(empty, zero)], Some(sum)));
-        }
-        if name == "mean" {
+            cases.push((self.pred_at(empty, at), zero));
+            Term::call("list_sum", vec![list])
+        } else if name == "mean" {
             let sum = self.term_at(Term::call("list_sum", vec![list.again()]), at);
             let count = self.term_at(Term::call("size", vec![list]), at);
-            return Some(Term::call("divide", vec![sum, count]).with("result", "real"));
-        }
+            Term::call("divide", vec![sum, count]).with("result", "real")
+        } else {
+            self.end_of(name, list, at)
+        };
+        let made = self.term_at(made, at);
+        cases.push((there, self.or_nan(made, at)));
+        Some(Term::choose(cases, None))
+    }
+
+    /// The least or the greatest element of an array of numbers.
+    fn end_of(&mut self, name: &str, list: Term, at: ByteSpan) -> Term {
         let element = self.term_at(Term::element("$element"), at);
         let kind = self.term_at(Term::call("type_of", vec![element]), at);
         let kinds = ["int", "real"].map(|of| self.term_at(Term::text(of), at));
@@ -251,7 +261,7 @@ impl Lower<'_> {
         let value = self.term_at(Term::call("get", vec![sorted, end]), at);
         let number = self.pred_at(Predicate::settle(other), at);
         let number = self.pred_at(Predicate::not(number), at);
-        Some(Term::choose(vec![(number, value)], None))
+        Term::choose(vec![(number, value)], None)
     }
 
     /// `slice(from)` and `slice(from, to)`, `to` not included.

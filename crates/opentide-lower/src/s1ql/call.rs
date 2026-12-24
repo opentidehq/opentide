@@ -13,7 +13,7 @@ use crate::form::{
 use crate::profile::{Given, Lowers};
 use crate::words::Truth;
 
-use super::expr::{Kind, Lower, MOST_COPIED, field_name, size, strip};
+use super::expr::{DEEPEST_EXPR, Kind, Lower, MOST_COPIED, field_name, size, strip};
 use super::literal::{Lit, literal, unescape};
 
 /// A call as written: the function and what it is called on.
@@ -126,6 +126,29 @@ impl Windows {
     }
 }
 
+/// A replacement as the module writes it: `$1` is a group in both, and `\$` is
+/// a dollar sign. `None` for another `$` or backslash, which no page explains.
+fn replacement(of: &str) -> Option<String> {
+    let mut out = String::with_capacity(of.len());
+    let mut chars = of.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.next_if_eq(&'$').is_some() => out.push_str("$$"),
+            '\\' => return None,
+            '$' => {
+                out.push('$');
+                out.push(chars.next_if(char::is_ascii_digit)?);
+                // Whether `$10` is the tenth group or the first and a 0.
+                if chars.peek().is_some_and(char::is_ascii_digit) {
+                    return None;
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    Some(out)
+}
+
 /// An aggregate, a sum of no values being 0.
 pub(super) fn summed(name: &str, of: Agg) -> Aggregate {
     let sum = matches!(of, Agg::Sum(_));
@@ -165,16 +188,16 @@ fn kind_named(name: &str) -> Option<Kind> {
         | "sort_desc"
         | "set"
         | "zip" => Some(Kind::List),
-        "len" | "number" | "count" | "sum" | "estimate_distinct" | "running_count"
-        | "overall_count" => Some(Kind::Number),
+        "len" | "number" | "count" | "sum" | "avg" | "mean" | "average" | "median" | "pct"
+        | "p10" | "p50" | "p90" | "p95" | "p99" | "p999" | "stddev" | "estimate_distinct"
+        | "running_count" | "overall_count" | "querystart" | "queryend" | "queryspan" => {
+            Some(Kind::Number)
+        }
+        "any_true" | "all_true" => Some(Kind::Bool),
         "lower" | "upper" | "trim" | "ltrim" | "rtrim" | "substr" | "replace" | "string"
         | "to_string" | "array_to_json" | "format" => Some(Kind::Text),
         _ => None,
     }
-}
-
-pub(super) fn kind_of_call(of: &ast::Call) -> Option<Kind> {
-    kind_named(&called(of).name)
 }
 
 pub(super) fn kind_of_method(of: &ast::MethodCall) -> Option<Kind> {
@@ -183,29 +206,51 @@ pub(super) fn kind_of_method(of: &ast::MethodCall) -> Option<Kind> {
     kind_named(&name.text().trim_start_matches('.').to_ascii_lowercase())
 }
 
-/// Whether a call is a `timebucket` of the event's time, which gives a time.
-pub(super) fn buckets_time(of: &ast::Call) -> bool {
-    let call = called(of);
-    let (Some(unit), None) = (call.args.last(), &call.on) else {
-        return false;
-    };
-    let unit = match strip(unit.clone()) {
-        ast::Expr::Literal(lit) => literal(&lit),
-        _ => None,
-    };
-    let time = match call.args.as_slice() {
-        [_] => true,
-        [time, _] => matches!(
-            strip(time.clone()),
-            ast::Expr::Field(field) if field_name(&field).as_deref() == Some("timestamp")
-        ),
-        _ => false,
-    };
-    time && call.name == "timebucket"
-        && matches!(unit, Some(Lit::Text(unit)) if width(&unit).is_some())
+/// The first argument of a call that gives one of the values it reads.
+pub(super) fn picked(call: &Called) -> Option<&ast::Expr> {
+    let picks = matches!(
+        call.name.as_str(),
+        "min" | "max" | "any" | "first" | "last" | "newest" | "oldest" | "min_by" | "max_by"
+    );
+    // `min(a, b)` is of one row.
+    let two = usize::from(call.name.ends_with("_by"));
+    (picks && call.on.is_none() && call.args.len() == 1 + two)
+        .then(|| call.args.first())
+        .flatten()
 }
 
 impl Lower<'_> {
+    /// What a call is known to give.
+    pub fn kind_of_called(&self, of: &ast::Call, levels: u32) -> Option<Kind> {
+        let call = called(of);
+        if self.bucketed(&call, levels).is_some() {
+            return Some(Kind::Time);
+        }
+        if self.grouping.is_some()
+            && let Some(of) = picked(&call)
+        {
+            return self.kind_within(of, levels);
+        }
+        kind_named(&call.name)
+    }
+
+    /// The width of a `timebucket` of a time.
+    fn bucketed(&self, call: &Called, levels: u32) -> Option<Duration> {
+        if call.name != "timebucket" || call.on.is_some() {
+            return None;
+        }
+        let time = match call.args.as_slice() {
+            [_] => self.held("timestamp"),
+            [time, _] => self.kind_within(time, levels),
+            _ => return None,
+        };
+        // Only a time is known to be one.
+        if time != Some(Kind::Time) {
+            return None;
+        }
+        width(&Self::written_text(call, call.args.len() - 1)?)
+    }
+
     /// A call as a condition: a test row's test, else the truth of its value.
     pub fn call_pred(&mut self, of: &ast::Call, at: ByteSpan) -> Predicate {
         let call = called(of);
@@ -293,8 +338,12 @@ impl Lower<'_> {
                 all.push(self.value(&ast::Expr::Call(receiver.clone())));
             }
             Some(Receiver::Field(name)) => {
-                let name = self.column_name(name);
-                all.push(self.term_at(Term::field(&name, None), at));
+                let column = self.column_name(name);
+                let mut read = self.term_at(Term::field(&column, None), at);
+                if self.held(name) == Some(Kind::Time) {
+                    read = self.nanoseconds(read, at);
+                }
+                all.push(read);
             }
             Some(Receiver::Expr(expr)) => all.push(self.value(expr)),
             None => {}
@@ -480,7 +529,7 @@ impl Lower<'_> {
                 test.map(Term::bool)
             }
             ("replace", 3) => self.replaced(call, at),
-            ("timebucket", 1 | 2) => self.bucket(call, count, at),
+            ("timebucket", 1 | 2) => self.bucket(call, at),
             _ => None,
         };
         match made {
@@ -567,40 +616,31 @@ impl Lower<'_> {
     fn replaced(&mut self, call: &Called, at: ByteSpan) -> Option<Term> {
         let pattern = Self::written_text(call, 1)?;
         let new = Self::written_text(call, 2)?;
-        // The two references differ on groups in the replacement.
-        if pattern.is_empty() || new.contains(['$', '\\']) {
+        if pattern.is_empty() {
             return None;
         }
+        let new = replacement(&new)?;
         let x = self.one(call, at)?;
         let pattern = self.term_at(Term::text(&pattern), at);
         let new = self.term_at(Term::text(&new), at);
         let case = self.folding(false);
         Some(
             Term::call("replace", vec![x, pattern, new])
-                .with("dialect", "java")
+                .with("dialect", "re2")
                 .with("case", case)
                 .with("first", false),
         )
     }
 
-    /// `timebucket(unit)` and `timebucket(timestamp, unit)`, of the event's
-    /// time.
-    fn bucket(&mut self, call: &Called, count: usize, at: ByteSpan) -> Option<Term> {
-        let unit = Self::written_text(call, count - 1)?;
-        let width = width(&unit)?;
-        let time = if count == 2 {
-            self.one(call, at)?
+    /// `timebucket(unit)` and `timebucket(timestamp, unit)`, of a time.
+    fn bucket(&mut self, call: &Called, at: ByteSpan) -> Option<Term> {
+        let width = self.bucketed(call, DEEPEST_EXPR)?;
+        let time = if let [time, _] = call.args.as_slice() {
+            self.kept(time)
         } else {
             let name = self.column_name("timestamp");
             self.term_at(Term::field(&name, None), at)
         };
-        // Only the event's own time is known to be a time.
-        if !matches!(
-            crate::form::under(time.draft(), "field").map(|f| &f.kind),
-            Some(opentide_mir::Kind::Str(name)) if name == "$time"
-        ) {
-            return None;
-        }
         Some(Term::call("bin", vec![time]).with("width", width))
     }
 }

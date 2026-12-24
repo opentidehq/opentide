@@ -10,13 +10,13 @@ use opentide_parse::ast::AstNode;
 use opentide_s1ql::{SyntaxKind, SyntaxNode, ast, catalog::Catalog};
 use rowan::NodeOrToken;
 
-use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why};
+use crate::form::{Argument, Boxed, Constant, Op, Predicate, Term, Why};
 use crate::session::Session;
 use crate::words::{Dir, Truth};
 
 use super::call::Windows;
 use super::group::Grouping;
-use super::literal::{Lit, literal, unescape, unquote};
+use super::literal::{Lit, literal, unescape};
 
 /// The levels of expression that are lowered; what is deeper is a box. It bounds
 /// the recursion here.
@@ -29,6 +29,11 @@ const MOST_NESTED: usize = 22;
 
 /// The largest value that is written a second time.
 pub(super) const MOST_COPIED: usize = 48;
+
+/// What arithmetic and an aggregate give where there is no number. The module
+/// has no such number, and a null is something else: `NaN` is there, and is
+/// counted.
+pub(super) const NAN: &str = "NaN";
 
 /// What an expression is read as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +65,9 @@ pub(super) struct Scope {
     pub fresh: bool,
     /// The names a stage defined.
     pub defined: HashSet<String>,
+    /// Those of them that a `let` only copied from a field of the event, which
+    /// a quoted number is converted for as it is for the field.
+    pub copied: HashSet<String>,
     /// A stage has passed: this is not the initial filter.
     pub piped: bool,
     /// `== null` is accepted here.
@@ -118,6 +126,17 @@ pub(super) fn strip(mut of: ast::Expr) -> ast::Expr {
         of = inner;
     }
     of
+}
+
+/// What the sum of two values is known to be: a text where one is, a number
+/// where both are, a time being one.
+fn plus(one: Option<Kind>, other: Option<Kind>) -> Option<Kind> {
+    let number = |kind| matches!(kind, Some(Kind::Number | Kind::Time));
+    if one == Some(Kind::Text) || other == Some(Kind::Text) {
+        Some(Kind::Text)
+    } else {
+        (number(one) && number(other)).then_some(Kind::Number)
+    }
 }
 
 /// Whether a prefix is `!` or `not`.
@@ -213,16 +232,58 @@ impl<'q> Lower<'q> {
         self.pred_at(Predicate::literal(Truth::False), at)
     }
 
-    /// A value read as a condition: null, false, 0 and an empty text are not
-    /// true.
+    /// Whether a value can be `NaN`: it says so, or it is a column that a stage
+    /// made and that is not known to be something else.
+    pub fn maybe_nan(&self, of: &Term) -> bool {
+        let mut open = vec![of.draft()];
+        while let Some(next) = open.pop() {
+            match &next.kind {
+                opentide_mir::Kind::List(items) => open.extend(items),
+                opentide_mir::Kind::Object(members) => {
+                    for (key, value) in members {
+                        match (key.as_str(), &value.kind) {
+                            ("const", opentide_mir::Kind::Str(text)) if text == NAN => return true,
+                            ("field", opentide_mir::Kind::Str(name)) => {
+                                let kind = self.scope.kinds.get(name);
+                                let number = matches!(kind, None | Some(Kind::Number));
+                                if !self.scope.raw(name) && number {
+                                    return true;
+                                }
+                            }
+                            _ => open.push(value),
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// A value, or `NaN` where there is none.
+    pub fn or_nan(&mut self, of: Term, at: ByteSpan) -> Term {
+        if of.as_constant().is_some() {
+            return of;
+        }
+        let nan = self.term_at(Term::text(NAN), at);
+        self.term_at(Term::call("coalesce", vec![of, nan]), at)
+    }
+
+    /// A value read as a condition: null, false, 0, NaN and an empty text are
+    /// not true.
     pub fn truthy(&mut self, of: Term, at: ByteSpan) -> Predicate {
-        let falsy = [
+        let mut falsy = vec![
             Constant::Text(String::new()),
             Constant::Int(0),
             Constant::Bool(false),
-        ]
-        .map(|of| self.term_at(Term::constant(of), at))
-        .into();
+        ];
+        if self.maybe_nan(&of) {
+            falsy.push(Constant::Text(NAN.to_owned()));
+        }
+        let falsy = falsy
+            .into_iter()
+            .map(|of| self.term_at(Term::constant(of), at))
+            .collect();
         let test = Predicate::test(of, Op::Eq(None), falsy, Truth::False).negated();
         self.pred_at(test, at)
     }
@@ -308,8 +369,29 @@ impl<'q> Lower<'q> {
         }
     }
 
-    /// An expression as a value.
+    /// An expression as a value. A time is a number of nanoseconds, as it is in
+    /// SentinelOne.
     pub fn value(&mut self, of: &ast::Expr) -> Term {
+        let time = self.kind_of(of) == Some(Kind::Time);
+        let made = self.kept(of);
+        if time {
+            self.nanoseconds(made, spanned(of.syntax()))
+        } else {
+            made
+        }
+    }
+
+    /// A time as the number SentinelOne has for it.
+    pub fn nanoseconds(&mut self, of: Term, at: ByteSpan) -> Term {
+        let number = Term::call("cast", vec![of])
+            .with("to", "int")
+            .with("unit", "1ns");
+        self.term_at(number, at)
+    }
+
+    /// An expression as a value that keeps a time a time: what only copies it,
+    /// orders by it, or compares it with another time.
+    pub fn kept(&mut self, of: &ast::Expr) -> Term {
         let of = strip(of.clone());
         let at = spanned(of.syntax());
         if self.depth >= DEEPEST_EXPR {
@@ -410,8 +492,13 @@ impl<'q> Lower<'q> {
             }
         }
         let zero = self.term_at(Term::constant(Constant::Int(0)), at);
-        let value = self.value(&operand);
-        self.term_at(Term::call("subtract", vec![zero, value]), at)
+        let kind = self.number_kind(&operand);
+        let value = self.number(&operand);
+        let Some(value) = self.only_number(value, kind, at) else {
+            return self.box_term("-", Why::Unsupported, at);
+        };
+        let made = self.term_at(Term::call("subtract", vec![zero, value]), at);
+        self.or_nan(made, at)
     }
 
     /// The column a field reads, or the parameter of a function it names.
@@ -424,8 +511,12 @@ impl<'q> Lower<'q> {
             return self.term_at(Term::element(&name), at);
         }
         let column = self.column_name(&name);
-        let read = self.term_at(Term::field(&column, None), at);
-        match self.assigned.get(&name).map(Term::again) {
+        let mut read = self.term_at(Term::field(&column, None), at);
+        let assigned = self.assigned.get(&name).map(Term::again);
+        if assigned.is_some() && self.held(&name) == Some(Kind::Time) {
+            read = self.nanoseconds(read, at);
+        }
+        match assigned {
             // No page says whether a `let` reads what it has just assigned.
             Some(assigned) if size(assigned.draft()) <= MOST_COPIED => {
                 let why = self.session.profile.unknown("same-command-name");
@@ -464,8 +555,28 @@ impl<'q> Lower<'q> {
         self.term_at(Term::choose(vec![(condition, then)], Some(otherwise)), at)
     }
 
+    /// What a column or an event's field is known to hold.
+    pub fn held(&self, name: &str) -> Option<Kind> {
+        if !self.scope.raw(name) {
+            return self.scope.kinds.get(name).copied();
+        }
+        match Catalog::cached().field(name)?.ty.as_str() {
+            "number" => Some(Kind::Number),
+            "string" => Some(Kind::Text),
+            "boolean" => Some(Kind::Bool),
+            "timestamp" if name == "timestamp" => Some(Kind::Time),
+            _ => None,
+        }
+    }
+
     /// What an expression is known to give.
     pub fn kind_of(&self, of: &ast::Expr) -> Option<Kind> {
+        self.kind_within(of, DEEPEST_EXPR)
+    }
+
+    /// The same, of an expression that so many more levels are read of.
+    pub fn kind_within(&self, of: &ast::Expr, levels: u32) -> Option<Kind> {
+        let levels = levels.checked_sub(1)?;
         let of = strip(of.clone());
         if is_predicate(&of) {
             return Some(Kind::Bool);
@@ -482,107 +593,28 @@ impl<'q> Lower<'q> {
                 if self.params.contains(&name) {
                     return None;
                 }
-                if !self.scope.raw(&name) {
-                    return self.scope.kinds.get(&name).copied();
+                if self.assigned.contains_key(&name) {
+                    return None;
                 }
-                match Catalog::cached().field(&name)?.ty.as_str() {
-                    "number" => Some(Kind::Number),
-                    "string" => Some(Kind::Text),
-                    "boolean" => Some(Kind::Bool),
-                    "timestamp" if name == "timestamp" => Some(Kind::Time),
-                    _ => None,
-                }
+                self.held(&name)
             }
             ast::Expr::MulExpr(_) => Some(Kind::Number),
-            ast::Expr::Call(call) if super::call::buckets_time(call) => Some(Kind::Time),
-            ast::Expr::Call(call) => super::call::kind_of_call(call),
+            ast::Expr::AddExpr(add) => {
+                let minus = |of: &SyntaxNode| {
+                    let mut tokens = of.children_with_tokens();
+                    tokens.any(|token| token.kind() == SyntaxKind::MINUS)
+                };
+                let mut kinds = add.exprs().map(|of| self.kind_within(&of, levels));
+                if minus(add.syntax()) {
+                    // What a text and a number give after a `-` is not looked at.
+                    let number = |kind| matches!(kind, Some(Kind::Number | Kind::Time));
+                    return kinds.all(number).then_some(Kind::Number);
+                }
+                kinds.reduce(plus)?
+            }
+            ast::Expr::Call(call) => self.kind_of_called(call, levels),
             ast::Expr::MethodCall(call) => super::call::kind_of_method(call),
             _ => None,
-        }
-    }
-
-    /// `+ - * / %`, from the left.
-    fn arithmetic(&mut self, of: &ast::Expr, at: ByteSpan) -> Term {
-        let parts: Vec<ast::Expr> = match of {
-            ast::Expr::AddExpr(add) => add.exprs().collect(),
-            ast::Expr::MulExpr(mul) => mul.exprs().collect(),
-            _ => Vec::new(),
-        };
-        let operators: Vec<SyntaxKind> = of
-            .syntax()
-            .children_with_tokens()
-            .filter_map(|child| child.into_token())
-            .map(|token| token.kind())
-            .filter(|kind| {
-                matches!(
-                    kind,
-                    SyntaxKind::PLUS
-                        | SyntaxKind::MINUS
-                        | SyntaxKind::STAR
-                        | SyntaxKind::SLASH
-                        | SyntaxKind::PERCENT
-                )
-            })
-            .collect();
-        // Each operator is a level of the module.
-        let levels = u32::try_from(parts.len()).unwrap_or(u32::MAX);
-        let Some((first, rest)) = parts.split_first() else {
-            return self.box_term("arithmetic", Why::Unsupported, at);
-        };
-        if levels.saturating_add(self.depth) > DEEPEST_EXPR || rest.len() != operators.len() {
-            return self.box_term("arithmetic", Why::Unsupported, at);
-        }
-        let mut kind = self.kind_of(first);
-        let mut made = self.value(first);
-        for (part, operator) in rest.iter().zip(operators) {
-            let next = self.kind_of(part);
-            let value = self.value(part);
-            let text = kind == Some(Kind::Text) || next == Some(Kind::Text);
-            made = match operator {
-                SyntaxKind::PLUS if text => {
-                    kind = Some(Kind::Text);
-                    Term::call("concat", vec![made, value])
-                }
-                SyntaxKind::PLUS => Term::call("add", vec![made, value]),
-                SyntaxKind::MINUS => Term::call("subtract", vec![made, value]),
-                SyntaxKind::STAR => Term::call("multiply", vec![made, value]),
-                SyntaxKind::PERCENT => {
-                    // No page says which way a negative number divides.
-                    let why = self.session.profile.unknown("remainder-sign");
-                    let result = Choice::open(&why, "truncate", "floor");
-                    Term::call("modulo", vec![made, value]).with("result", result)
-                }
-                _ => self.divide(made, value, at),
-            };
-            made = self.term_at(made, at);
-            if operator != SyntaxKind::PLUS {
-                kind = Some(Kind::Number);
-            }
-        }
-        made
-    }
-
-    /// Dividing by zero gives the text `Infinity`.
-    fn divide(&mut self, left: Term, right: Term, at: ByteSpan) -> Term {
-        let infinity = self.term_at(Term::text("Infinity"), at);
-        let constant = right.as_constant().map(|(value, _)| match value.kind {
-            opentide_mir::Kind::Int(0) => true,
-            opentide_mir::Kind::Real(bits) => f64::from_bits(bits) == 0.0,
-            _ => false,
-        });
-        match constant {
-            Some(true) => infinity,
-            Some(false) => Term::call("divide", vec![left, right]).with("result", "real"),
-            None if size(right.draft()) <= MOST_COPIED => {
-                let zero = self.term_at(Term::constant(Constant::Int(0)), at);
-                let is_zero =
-                    Predicate::test(right.again(), Op::Eq(None), vec![zero], Truth::False);
-                let is_zero = self.pred_at(is_zero, at);
-                let quotient = Term::call("divide", vec![left, right]).with("result", "real");
-                let quotient = self.term_at(quotient, at);
-                Term::choose(vec![(is_zero, infinity)], Some(quotient))
-            }
-            None => self.box_term("/", Why::Unsupported, at),
         }
     }
 }
@@ -620,7 +652,8 @@ pub(super) fn size(of: &crate::form::Json) -> usize {
 }
 
 /// The column a field names: `resources[*].name` is `resources.name`. `None` for
-/// what SentinelOne refuses, a backtick or an index or a key in brackets.
+/// what SentinelOne refuses: a backtick, an index or a key in brackets, and a
+/// key in quotes.
 pub(super) fn field_name(of: &ast::Field) -> Option<String> {
     if of.name()?.kind() == SyntaxKind::BACKTICK_NAME {
         return None;
@@ -636,17 +669,13 @@ pub(super) fn field_name(of: &ast::Field) -> Option<String> {
                     if accessor.key()?.kind() != SyntaxKind::STAR {
                         return None;
                     }
-                } else if let Some(key) = ast::QuotedKey::cast(node) {
-                    let token = key
-                        .string_token()
-                        .or_else(|| key.raw_string_token())
-                        .or_else(|| key.triple_string_token())?;
-                    name.push('.');
-                    name.push_str(&unquote(&token)?);
+                } else if ast::QuotedKey::cast(node).is_some() {
+                    return None;
                 }
             }
             NodeOrToken::Token(_) => {}
         }
     }
-    Some(name)
+    // A rule body reads `obj."key"` as a name that ends in a dot and a text.
+    (!name.ends_with('.')).then_some(name)
 }

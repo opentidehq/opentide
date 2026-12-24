@@ -239,16 +239,14 @@ impl Lower<'_> {
         });
         for name in names {
             self.scope.kinds.insert(name.clone(), Kind::Text);
+            self.scope.copied.remove(&name);
             self.scope.defined.insert(name);
         }
         Table { plan, columns }
     }
 
     fn capture(&mut self, text: Term, pattern: &str, group: usize, at: ByteSpan) -> Term {
-        // No page says whether a format's text ignores letter case.
-        let why = self.session.profile.unknown("parse-case");
-        let case =
-            crate::form::Choice::open(&why, crate::words::Case::Exact, crate::words::Case::Ascii);
+        let case = self.folding(false);
         let group = i64::try_from(group).unwrap_or(i64::MAX);
         let made = Term::call("capture", vec![text])
             .with("pattern", pattern)

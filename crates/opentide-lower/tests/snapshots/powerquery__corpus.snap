@@ -1,15 +1,13 @@
 ---
-source: crates/opentide-lower/tests/common/mod.rs
+source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-33 queries: 11 with neither, 10 with a box, 13 with an open value
-     4  open powerquery:case-mapping
-     3  open powerquery:fold
-     3  open powerquery:length-unit
-     3  open powerquery:number-against-text
+33 queries: 11 with neither, 12 with a box, 11 with an open value
+     5  open powerquery:fold
+     3  open powerquery:case-mapping
      2  box datasource (closed)
      2  box lookup (unsupported)
-     2  open powerquery:null-order
-     2  open powerquery:parse-case
+     2  open powerquery:length-unit
+     2  open powerquery:number-against-text
      2  open powerquery:placeholder
      2  open powerquery:same-command-name
      1  box array_map (unsupported)
@@ -18,6 +16,11 @@ source: crates/opentide-lower/tests/common/mod.rs
      1  box join (closed)
      1  box reduce (unsupported)
      1  box savelookup (closed)
+     1  box sort (closed)
      1  box top (unsupported)
      1  box transpose (unsupported)
+     1  box unmapped."event id" (closed)
+     1  box unmapped.'a b'.c (closed)
+     1  box unmapped.x."""y""" (closed)
      1  open powerquery:null-as-end
+     1  open powerquery:null-order
