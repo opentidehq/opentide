@@ -1,12 +1,13 @@
-//! How deploy writes a YAML scalar, for the text a Tide block is assembled into.
+//! How deploy writes a YAML scalar in the Sigma document ([`super::sigma`]).
 //!
-//! HarfangLab's Sigma rule is written by the YAML serialiser `opentide-compile` uses
-//! (`serde-saphyr`, pinned by `Cargo.lock`, with its YAML 1.1 reading of scalars). This module
-//! makes the same decisions, so the language server checks the text deploy sends
-//! ([`crate::tide::harfanglab_sigma`]), byte for byte; `harfanglab_sigma_assembly.rs` in
-//! `opentide-cli` holds the two equal over a table of strings and every short string of the
-//! characters that decide a style. [`style_of`] is the decision for a mapping value or a list
-//! item (`serialize_str`), [`key_style_of`] the one for a mapping key (`scalar_key_to_string`):
+//! HarfangLab's Sigma rule is written as the YAML serialiser `serde-saphyr` writes it (pinned
+//! by `Cargo.lock`, with its YAML 1.1 reading of scalars): four-space indents, lists indented
+//! under their key, a multi-line string as a `|` block, no folding. These functions make its
+//! decisions, so that the document can be written part by part, each part with its source;
+//! `harfanglab_sigma_assembly.rs` in `opentide-cli` holds them to the serialiser over a table of
+//! strings, every short string of the characters that decide a style, and whole documents.
+//! [`style_of`] is the decision for a mapping value or a list item, [`key_style_of`] the one for
+//! a mapping key:
 //!
 //! | The string | A value | A key |
 //! |------------|---------|-------|
@@ -14,13 +15,17 @@
 //! | is `-`, `.` or `#` | single-quoted | as below |
 //! | no reader could take it for another type or structure | plain | plain, and has none of `:,[]{}` |
 //! | else | double-quoted | double-quoted |
+//!
+//! Verus: out of scope (rule 5): mirrors `serde-saphyr`'s choice of scalar style, which moves with it
+
+use crate::tree::Value;
 
 /// The line breaks a string ends with decide its block scalar's chomping.
 const BLOCK_INDENT_INDICATOR: char = '4';
 
 /// How deploy writes a string.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Style {
+pub enum Style {
     /// As it is.
     Plain,
     /// Between single quotes, which `-`, `.` and `#` alone are written in.
@@ -40,7 +45,7 @@ pub(crate) enum Style {
 
 /// A block scalar's chomping.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Chomp {
+pub enum Chomp {
     /// `-`
     Strip,
     /// Nothing.
@@ -51,7 +56,7 @@ pub(crate) enum Chomp {
 
 impl Style {
     /// The header of a block scalar: `|`, its indentation indicator and its chomping indicator.
-    pub(crate) fn header(self) -> Option<String> {
+    pub fn header(self) -> Option<String> {
         let Self::Block { indicator, chomp } = self else {
             return None;
         };
@@ -69,7 +74,7 @@ impl Style {
 }
 
 /// How deploy writes `s` as a mapping value or a list item.
-pub(crate) fn style_of(s: &str) -> Style {
+pub fn style_of(s: &str) -> Style {
     if s.contains('\n') && block_safe(s) {
         let content = s.trim_end_matches('\n');
         let breaks = s.len() - content.len();
@@ -95,7 +100,7 @@ pub(crate) fn style_of(s: &str) -> Style {
 
 /// How deploy writes `s` as a mapping key: plain or double-quoted. A `:` anywhere quotes a key,
 /// and so does what a flow collection takes for structure.
-pub(crate) fn key_style_of(s: &str) -> Style {
+pub fn key_style_of(s: &str) -> Style {
     if !s.contains(':') && is_plain_value_safe(s, true) {
         Style::Plain
     } else {
@@ -281,7 +286,7 @@ fn is_ambiguous(s: &str) -> bool {
 }
 
 /// Whether `c` is a character that cannot stand raw in a plain or single-quoted scalar.
-pub(crate) fn needs_escape(c: char) -> bool {
+pub fn needs_escape(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
@@ -343,7 +348,7 @@ fn is_plain_value_safe(s: &str, in_flow: bool) -> bool {
 }
 
 /// Whether the characters of `s` can stand in a literal block scalar.
-pub(crate) fn block_safe(s: &str) -> bool {
+pub fn block_safe(s: &str) -> bool {
     s.chars().all(|c| match c {
         '\n' | '\t' => true,
         '\r' | '\u{0085}' | '\u{2028}' | '\u{2029}' | '\u{FEFF}' => false,
@@ -355,7 +360,7 @@ pub(crate) fn block_safe(s: &str) -> bool {
 }
 
 /// How `c` is written inside a double-quoted scalar: itself (`None`), or its escape.
-pub(crate) fn escape_of(c: char) -> Option<String> {
+pub fn escape_of(c: char) -> Option<String> {
     Some(match c {
         '\\' => "\\\\".to_owned(),
         '"' => "\\\"".to_owned(),
@@ -374,6 +379,47 @@ pub(crate) fn escape_of(c: char) -> Option<String> {
         c if needs_escape(c) && (c as u32) <= 0xFF => format!("\\x{:02X}", c as u32),
         c if needs_escape(c) => format!("\\u{:04X}", c as u32),
         _ => return None,
+    })
+}
+
+/// A number as YAML writes it: an integer in decimal; a float as the
+/// shortest text that reads back the same (`ryu`, as `serde_yaml` printed
+/// one), `.inf`, `-.inf` or `.nan`.
+#[must_use]
+pub fn number_text(value: Value<'_>) -> Option<String> {
+    match value {
+        Value::Int(integer) => Some(integer.to_string()),
+        Value::Float(float) if float.is_nan() => Some(".nan".to_owned()),
+        Value::Float(float) if float.is_infinite() => Some(
+            if float.is_sign_negative() {
+                "-.inf"
+            } else {
+                ".inf"
+            }
+            .to_owned(),
+        ),
+        Value::Float(float) => Some(ryu::Buffer::new().format_finite(float).to_owned()),
+        _ => None,
+    }
+}
+
+/// A number as deploy's YAML writer (`serde_saphyr`) writes it in a HarfangLab Sigma document:
+/// [`number_text`], except that a float with an exponent has a point in its mantissa and a sign on
+/// its exponent (`1.0e-7`, `1.0e+16`, not `1e-7`, `1e16`), so the analysed document is the deployed
+/// one byte for byte (#4365).
+#[must_use]
+pub fn sigma_number(value: Value<'_>) -> Option<String> {
+    let text = number_text(value)?;
+    let Value::Float(_) = value else {
+        return Some(text);
+    };
+    Some(match text.split_once('e') {
+        Some((mantissa, exponent)) => {
+            let point = if mantissa.contains('.') { "" } else { ".0" };
+            let sign = if exponent.starts_with('-') { "" } else { "+" };
+            format!("{mantissa}{point}e{sign}{exponent}")
+        }
+        None => text,
     })
 }
 
@@ -691,28 +737,40 @@ mod tests {
         }
     }
 
-    /// The Sigma engine reads each escape the assembled document holds as the character it is
-    /// written for (#4354): the key that spells it by number is the same key.
+    /// #4365: the spellings `serde_saphyr` 3 gives these numbers, as deploy writes a Sigma
+    /// document (recorded from `serde_saphyr::to_string`).
     #[test]
-    fn the_sigma_engine_reads_every_escape_written() {
-        for c in ('\0'..='\u{2fff}')
-            .chain('\u{fe00}'..='\u{ffff}')
-            .chain('\u{1f600}'..='\u{1f610}')
-        {
-            let Some(escape) = escape_of(c) else {
-                continue;
-            };
-            let source = format!(
-                "detection:\n  s:\n    \"a{escape}\": 1\n    \"a\\U{:08X}\": 2\n  condition: s\n",
-                c as u32
-            );
-            assert!(opentide_sigma::parses(&source), "{c:?}");
-            assert!(
-                opentide_sigma::findings(&source, opentide_sigma::Dialect::HarfangLab)
-                    .iter()
-                    .any(|f| f.code == opentide_core::codes::SIGMA_DUPLICATE_KEY),
-                "{c:?}"
+    fn a_sigma_number_is_spelled_as_deploys_yaml_writer_spells_it() {
+        for (number, deployed) in [
+            (1e-7, "1.0e-7"),
+            (1e16, "1.0e+16"),
+            (1e17, "1.0e+17"),
+            (1e21, "1.0e+21"),
+            (5e-324, "5.0e-324"),
+            (f64::MAX, "1.7976931348623157e+308"),
+            (1e22, "1.0e+22"),
+            (-2.5e3, "-2500.0"),
+            (1e15, "1000000000000000.0"),
+            (1e-4, "0.0001"),
+            (1.5, "1.5"),
+            (-0.0, "-0.0"),
+            (3.0, "3.0"),
+        ] {
+            assert_eq!(
+                sigma_number(Value::Float(number)).as_deref(),
+                Some(deployed),
+                "{number:e}"
             );
         }
+        assert_eq!(
+            sigma_number(Value::Int(10_000_000_000_000_000)).as_deref(),
+            Some("10000000000000000")
+        );
+        assert_eq!(sigma_number(Value::Int(-7)).as_deref(), Some("-7"));
+        assert_eq!(
+            sigma_number(Value::Float(f64::INFINITY)).as_deref(),
+            Some(".inf")
+        );
+        assert_eq!(sigma_number(Value::Str("1e5")), None);
     }
 }

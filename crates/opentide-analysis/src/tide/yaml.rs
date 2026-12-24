@@ -13,6 +13,7 @@
 
 use opentide_core::node::{self, Mark};
 use opentide_core::tree::{Items, Node, NodeRef, Value};
+pub(crate) use opentide_schema::objects::platform::harfanglab::document::yaml_write::number_text;
 
 /// The root of `source`, read as an object file is (a leading byte order
 /// mark is dropped); a stream with no document (empty, or only comments) is
@@ -82,45 +83,6 @@ impl<'a> YamlNode<'a> for Node<'a> {
     }
 }
 
-/// A number as YAML writes it: an integer in decimal; a float as the
-/// shortest text that reads back the same (`ryu`, as `serde_yaml` printed
-/// one), `.inf`, `-.inf` or `.nan`.
-pub(crate) fn number_text(value: Value<'_>) -> Option<String> {
-    match value {
-        Value::Int(integer) => Some(integer.to_string()),
-        Value::Float(float) if float.is_nan() => Some(".nan".to_owned()),
-        Value::Float(float) if float.is_infinite() => Some(
-            if float.is_sign_negative() {
-                "-.inf"
-            } else {
-                ".inf"
-            }
-            .to_owned(),
-        ),
-        Value::Float(float) => Some(ryu::Buffer::new().format_finite(float).to_owned()),
-        _ => None,
-    }
-}
-
-/// A number as deploy's YAML writer (`serde_saphyr`) writes it in a HarfangLab Sigma document:
-/// [`number_text`], except that a float with an exponent has a point in its mantissa and a sign on
-/// its exponent (`1.0e-7`, `1.0e+16`, not `1e-7`, `1e16`), so the analysed document is the deployed
-/// one byte for byte (#4365).
-pub(crate) fn sigma_number(value: Value<'_>) -> Option<String> {
-    let text = number_text(value)?;
-    let Value::Float(_) = value else {
-        return Some(text);
-    };
-    Some(match text.split_once('e') {
-        Some((mantissa, exponent)) => {
-            let point = if mantissa.contains('.') { "" } else { ".0" };
-            let sign = if exponent.starts_with('-') { "" } else { "+" };
-            format!("{mantissa}{point}e{sign}{exponent}")
-        }
-        None => text,
-    })
-}
-
 /// A scalar's text as written in `source` (the text `node` was read from):
 /// a string's value; for a number, boolean or `null`, the plain scalar after
 /// any anchor and tag (`0x1F`, `1.50`, `True`), which a field read as text
@@ -155,43 +117,6 @@ pub(crate) fn written_text(source: &str, node: Node<'_>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// #4365: the spellings `serde_saphyr` 3 gives these numbers, as deploy writes a Sigma
-    /// document (recorded from `serde_saphyr::to_string`).
-    #[test]
-    fn a_sigma_number_is_spelled_as_deploys_yaml_writer_spells_it() {
-        for (number, deployed) in [
-            (1e-7, "1.0e-7"),
-            (1e16, "1.0e+16"),
-            (1e17, "1.0e+17"),
-            (1e21, "1.0e+21"),
-            (5e-324, "5.0e-324"),
-            (f64::MAX, "1.7976931348623157e+308"),
-            (1e22, "1.0e+22"),
-            (-2.5e3, "-2500.0"),
-            (1e15, "1000000000000000.0"),
-            (1e-4, "0.0001"),
-            (1.5, "1.5"),
-            (-0.0, "-0.0"),
-            (3.0, "3.0"),
-        ] {
-            assert_eq!(
-                sigma_number(Value::Float(number)).as_deref(),
-                Some(deployed),
-                "{number:e}"
-            );
-        }
-        assert_eq!(
-            sigma_number(Value::Int(10_000_000_000_000_000)).as_deref(),
-            Some("10000000000000000")
-        );
-        assert_eq!(sigma_number(Value::Int(-7)).as_deref(), Some("-7"));
-        assert_eq!(
-            sigma_number(Value::Float(f64::INFINITY)).as_deref(),
-            Some(".inf")
-        );
-        assert_eq!(sigma_number(Value::Str("1e5")), None);
-    }
 
     fn root(text: &str) -> NodeRef {
         parse(text).expect("loads")
