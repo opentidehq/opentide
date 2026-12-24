@@ -119,7 +119,7 @@ jobs:
             body="$body.cut"
           fi
           gh label create "$label" --color 5319E7 --description "Exclusions to renew or remove (opentide)" 2>/dev/null || true
-          issue="$(gh issue list --label "$label" --state open --limit 1 --json number --jq '.[0].number // empty')"
+          issue="$([[ ex.github_issue ]])"
           if [ "$OPEN_ISSUE" = true ]; then
             if [ -n "$issue" ]; then
               gh issue edit "$issue" --body-file "$body"

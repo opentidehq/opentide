@@ -291,7 +291,7 @@ jobs:
             body="$body.cut"
           fi
           gh label create "$label" --color 5319E7 --description "Exclusions to renew or remove (opentide)" 2>/dev/null || true
-          issue="$(gh issue list --label "$label" --state open --limit 1 --json number --jq '.[0].number // empty')"
+          issue="$(gh issue list --label "$label" --state open --limit 1000 --json number,body --jq '[.[] | select(.body | startswith("<!-- opentide-exclusions -->"))][0].number // empty')"
           if [ "$OPEN_ISSUE" = true ]; then
             if [ -n "$issue" ]; then
               gh issue edit "$issue" --body-file "$body"
@@ -342,7 +342,7 @@ jobs:
             if [ -n "$pr" ]; then
               gh pr comment "$pr" --body "$note Run: $RUN_URL"
             elif [ "$expired" != 0 ]; then
-              issue="$(gh issue list --label opentide-exclusions --state open --limit 1 --json number --jq '.[0].number // empty')"
+              issue="$(gh issue list --label opentide-exclusions --state open --limit 1000 --json number,body --jq '[.[] | select(.body | startswith("<!-- opentide-exclusions -->"))][0].number // empty')"
               if [ -n "$issue" ]; then gh issue comment "$issue" --body "$note Run: $RUN_URL"; fi
             fi
           elif [ "$removed" = true ]; then

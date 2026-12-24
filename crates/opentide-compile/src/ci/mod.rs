@@ -14,8 +14,8 @@
 
 mod exclusions;
 pub use exclusions::{
-    EXCLUSIONS_BRANCH, EXCLUSIONS_CRON, EXCLUSIONS_LABEL, EXCLUSIONS_MARKDOWN, EXCLUSIONS_PR_TITLE,
-    EXCLUSIONS_TITLE, ExclusionsOptions, exclusions, exclusions_flags, exclusions_options,
+    EXCLUSIONS_BRANCH, EXCLUSIONS_CRON, EXCLUSIONS_LABEL, EXCLUSIONS_MARKDOWN, EXCLUSIONS_MARKER,
+    EXCLUSIONS_PR_TITLE, EXCLUSIONS_TITLE, ExclusionsOptions, exclusions, exclusions_flags, exclusions_options,
 };
 
 use std::sync::LazyLock;

@@ -2116,10 +2116,17 @@ opentide-exclusions:
       def first(path, **query):
           found = call("GET", path + "?" + urllib.parse.urlencode({"state": "opened", "per_page": 1, **query}))
           return found[0]["iid"] if found else None
+      def own_issue():
+          page = 1
+          while found := call("GET", "/issues?" + urllib.parse.urlencode({"state": "opened", "labels": label, "per_page": 100, "page": page})):
+              for issue in found:
+                  if (issue.get("description") or "").startswith("<!-- opentide-exclusions -->"):
+                      return issue["iid"]
+              page += 1
       if sys.argv[1] == "issue":
           with open("opentide-reports/exclusions.json", encoding="utf-8") as document:
               wanted = json.load(document)["open_issue"]
-          issue = first("/issues", labels=label)
+          issue = own_issue()
           if wanted:
               with open("opentide-reports/exclusions.md", encoding="utf-8") as report:
                   text = report.read()
@@ -2136,7 +2143,7 @@ opentide-exclusions:
               text = {"body": f"{sys.argv[2]} Run: {run}"}
               if request:
                   call("POST", f"/merge_requests/{request}/notes", text)
-              elif sys.argv[3] != "0" and (issue := first("/issues", labels=label)):
+              elif sys.argv[3] != "0" and (issue := own_issue()):
                   call("POST", f"/issues/{issue}/notes", text)
           elif sys.argv[1] == "close" and request:
               call("PUT", f"/merge_requests/{request}", {"state_event": "close"})

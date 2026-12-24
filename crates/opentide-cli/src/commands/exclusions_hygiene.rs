@@ -57,7 +57,7 @@ pub const EXCLUSIONS_STALE: &str = "exclusions_stale";
 pub const EXCLUSIONS_REARM_FAILED: &str = "exclusions_rearm_failed";
 /// The first line of the Markdown report: the issue the pipeline keeps is found
 /// by it.
-pub const MARKER: &str = "<!-- opentide-exclusions -->";
+pub const MARKER: &str = opentide_compile::ci::EXCLUSIONS_MARKER;
 
 /// The command's arguments.
 #[derive(Clone, Debug, Default)]

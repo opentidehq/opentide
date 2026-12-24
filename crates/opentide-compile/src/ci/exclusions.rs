@@ -17,6 +17,10 @@ pub const EXCLUSIONS_CRON: &str = "30 0 * * *";
 pub const EXCLUSIONS_LABEL: &str = "opentide-exclusions";
 /// The issue's title.
 pub const EXCLUSIONS_TITLE: &str = "opentide exclusions: expiring, too long-lived or not re-armed";
+/// The first line of the report the job's issue is written from. The issue the
+/// job edits and closes is the one whose text starts with it: the label alone
+/// is one a person may put on an issue of their own.
+pub const EXCLUSIONS_MARKER: &str = "<!-- opentide-exclusions -->";
 /// The branch of the clean-up pull request.
 pub const EXCLUSIONS_BRANCH: &str = "opentide/exclusions-expired";
 /// The pull request's title and commit message.
@@ -207,6 +211,14 @@ fi"#
     )
 }
 
+/// The `gh` command that prints the number of the job's own open issue under
+/// `label`, or nothing: the first whose body starts with [`EXCLUSIONS_MARKER`].
+fn github_issue(label: &str) -> String {
+    format!(
+        r#"gh issue list --label {label} --state open --limit 1000 --json number,body --jq '[.[] | select(.body | startswith("{EXCLUSIONS_MARKER}"))][0].number // empty'"#
+    )
+}
+
 /// GitHub: the clean-up, then the one pull request of its branch, opened,
 /// updated or, once nothing is expired, closed. `$RUN_URL` names the run.
 fn github_pr(options: &Options) -> String {
@@ -216,8 +228,9 @@ fn github_pr(options: &Options) -> String {
         format!(
             r#"
   elif [ "$expired" != 0 ]; then
-    issue="$(gh issue list --label {EXCLUSIONS_LABEL} --state open --limit 1 --json number --jq '.[0].number // empty')"
-    if [ -n "$issue" ]; then gh issue comment "$issue" --body "$note Run: $RUN_URL"; fi"#
+    issue="$({find})"
+    if [ -n "$issue" ]; then gh issue comment "$issue" --body "$note Run: $RUN_URL"; fi"#,
+            find = github_issue(EXCLUSIONS_LABEL),
         )
     } else {
         String::new()
@@ -262,10 +275,17 @@ def call(method, path, data=None):
 def first(path, **query):
     found = call("GET", path + "?" + urllib.parse.urlencode({{"state": "opened", "per_page": 1, **query}}))
     return found[0]["iid"] if found else None
+def own_issue():
+    page = 1
+    while found := call("GET", "/issues?" + urllib.parse.urlencode({{"state": "opened", "labels": label, "per_page": 100, "page": page}})):
+        for issue in found:
+            if (issue.get("description") or "").startswith("{EXCLUSIONS_MARKER}"):
+                return issue["iid"]
+        page += 1
 if sys.argv[1] == "issue":
     with open("opentide-reports/exclusions.json", encoding="utf-8") as document:
         wanted = json.load(document)["open_issue"]
-    issue = first("/issues", labels=label)
+    issue = own_issue()
     if wanted:
         with open("{EXCLUSIONS_MARKDOWN}", encoding="utf-8") as report:
             text = report.read()
@@ -282,7 +302,7 @@ else:
         text = {{"body": f"{{sys.argv[2]}} Run: {{run}}"}}
         if request:
             call("POST", f"/merge_requests/{{request}}/notes", text)
-        elif sys.argv[3] != "0" and (issue := first("/issues", labels=label)):
+        elif sys.argv[3] != "0" and (issue := own_issue()):
             call("POST", f"/issues/{{issue}}/notes", text)
     elif sys.argv[1] == "close" and request:
         call("PUT", f"/merge_requests/{{request}}", {{"state_event": "close"}})
@@ -390,6 +410,7 @@ pub(super) fn values(options: &Options) -> Value {
         markdown => EXCLUSIONS_MARKDOWN,
         run => run(job),
         github_pr => github_pr(options),
+        github_issue => github_issue("\"$label\""),
         azure_pr => azure_pr(options),
         gitlab_run => gitlab_run(job),
         gitlab_end => gitlab_end(options),

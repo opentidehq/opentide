@@ -264,7 +264,13 @@ esac
 const GH: &str = r#"#!/bin/sh
 echo "gh $*" >> "$LOG"
 case "$*" in
-  'pr list'*|'issue list'*) printf '%s' "$OPEN_NUMBER" ;;
+  'pr list'*) printf '%s' "$OPEN_NUMBER" ;;
+  'issue list'*)
+    # As gh does: the `--jq` filter, the last argument, over the open issues.
+    for filter; do :; done
+    own="[]"
+    if [ -n "$OPEN_NUMBER" ]; then own="[{\"number\":$OPEN_NUMBER,\"body\":\"<!-- opentide-exclusions -->\\nreport\"}]"; fi
+    printf '%s' "${ISSUES:-$own}" | jq -r "$filter" ;;
 esac
 "#;
 
@@ -315,7 +321,8 @@ impl Workspace {
             .env("GITHUB_STEP_SUMMARY", at("summary"))
             .env("RUN_URL", "https://example.invalid/run")
             .env_remove("NOTHING_EXPIRED")
-            .env_remove("OPEN_NUMBER");
+            .env_remove("OPEN_NUMBER")
+            .env_remove("ISSUES");
         for (name, value) in env {
             command.env(name, value);
         }
@@ -431,6 +438,110 @@ fn the_issue_is_opened_edited_or_closed_from_the_report() {
         "{calls}"
     );
     assert!(!calls.contains("issue close"), "{calls}");
+}
+
+/// An issue a person filed under the job's label is not the job's to write.
+#[test]
+fn a_persons_issue_with_the_label_is_left_alone() {
+    let workspace = Workspace::new();
+    let script = step(&file(&options(Provider::GitHub, true)), ISSUE).unwrap();
+    std::fs::create_dir_all(workspace.work().join("opentide-reports")).unwrap();
+    std::fs::write(
+        workspace.work().join("opentide-reports/exclusions.md"),
+        "report\n",
+    )
+    .unwrap();
+    let theirs = r#"{"number":5,"body":"See <!-- opentide-exclusions -->"}"#;
+    let own = r#"{"number":3,"body":"<!-- opentide-exclusions -->\nreport"}"#;
+    let run = |open: &str, issues: &str| {
+        let (status, calls, _) =
+            workspace.run(&script, &[("OPEN_ISSUE", open), ("ISSUES", issues)]);
+        assert_eq!(status, 0, "{calls}");
+        calls
+    };
+    let calls = run("true", &format!("[{theirs}]"));
+    assert!(calls.contains("gh issue create"), "{calls}");
+    assert!(!calls.contains("gh issue edit"), "{calls}");
+    let calls = run("false", &format!("[{theirs}]"));
+    assert!(!calls.contains("gh issue close"), "{calls}");
+    let calls = run("true", &format!("[{theirs},{own}]"));
+    assert!(calls.contains("gh issue edit 3"), "{calls}");
+    let calls = run("false", &format!("[{theirs},{own}]"));
+    assert!(calls.contains("gh issue close 3"), "{calls}");
+}
+
+/// The same of GitLab's helper, against an API that answers a person's issue
+/// on its first page and the job's on its second.
+#[test]
+fn the_gitlab_helper_writes_only_its_own_issue() {
+    let text = render(&options(Provider::GitLab, true)).unwrap();
+    let document = data(&text);
+    let script: String = document
+        .get("opentide-exclusions")
+        .and_then(|job| job.get("script"))
+        .and_then(Json::as_array)
+        .unwrap()
+        .iter()
+        .filter_map(Json::as_str)
+        .collect();
+    let helper = script
+        .split_once("<<'PY'\n")
+        .and_then(|(_, rest)| rest.split_once("\nPY\n"))
+        .unwrap()
+        .0;
+    // Stands in for the API: each call is logged, the pages of issues come
+    // from `PAGES`.
+    let fake = r#"
+import io, json, os, sys, urllib.parse, urllib.request
+def urlopen(request, timeout):
+    url = urllib.parse.urlparse(request.full_url)
+    print(request.get_method(), url.path)
+    pages = json.loads(os.environ["PAGES"])
+    page = int(urllib.parse.parse_qs(url.query).get("page", ["1"])[0])
+    found = pages[page - 1] if request.get_method() == "GET" and page <= len(pages) else []
+    return io.BytesIO(json.dumps(found).encode())
+urllib.request.urlopen = urlopen
+exec(os.environ["HELPER"])
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("opentide-reports")).unwrap();
+    std::fs::write(
+        dir.path().join("opentide-reports/exclusions.md"),
+        "<!-- opentide-exclusions -->\nreport\n",
+    )
+    .unwrap();
+    let run = |wanted: bool, pages: &str| {
+        std::fs::write(
+            dir.path().join("opentide-reports/exclusions.json"),
+            format!("{{\"open_issue\":{wanted}}}"),
+        )
+        .unwrap();
+        let output = Command::new("python3")
+            .args(["-I", "-c", fake, "issue"])
+            .current_dir(dir.path())
+            .env("HELPER", helper)
+            .env("PAGES", pages)
+            .env("CI_API_V4_URL", "https://gitlab.invalid/api/v4")
+            .env("CI_PROJECT_ID", "1")
+            .env("OPENTIDE_EXCLUSIONS_TOKEN", "t")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let theirs = r#"{"iid":5,"description":null}"#;
+    let own = r#"{"iid":3,"description":"<!-- opentide-exclusions -->\nreport"}"#;
+    let calls = run(true, &format!("[[{theirs}]]"));
+    assert!(calls.contains("POST /api/v4/projects/1/issues\n"), "{calls}");
+    assert!(!calls.contains("PUT"), "{calls}");
+    let calls = run(false, &format!("[[{theirs}]]"));
+    assert!(!calls.contains("PUT") && !calls.contains("POST"), "{calls}");
+    let calls = run(true, &format!("[[{theirs}],[{own}]]"));
+    assert!(calls.contains("PUT /api/v4/projects/1/issues/3\n"), "{calls}");
 }
 
 #[test]
