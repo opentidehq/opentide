@@ -227,9 +227,13 @@ impl Removal<'_> {
     /// `ColumnN`, or a function's or an object's name, `_` and more
     /// (`count_`, `set_x` of `make_set(x)`, `d_a` of `d.a`).
     fn mentioned(&self, written: &str) -> bool {
-        written
-            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-            .any(|word| word == self.column)
+        // A name that is not a plain identifier (`['x y']`) can't be split out of
+        // the text: any occurrence counts, so a `Some` stays certain.
+        let plain = self.column.chars().all(|c| c.is_alphanumeric() || c == '_');
+        (!plain && written.contains(self.column))
+            || written
+                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .any(|word| word == self.column)
             || self.column.starts_with("Column")
             || self.column.split_once('_').is_some_and(|(prefix, _)| {
                 written.contains(prefix.strip_suffix('s').unwrap_or(prefix))
@@ -243,6 +247,13 @@ mod tests {
 
     fn by(query: &str, column: &str) -> Option<String> {
         removing_operator(query, column)
+    }
+
+    #[test]
+    fn a_bracketed_name_the_query_writes_again_is_not_removed() {
+        assert_eq!(by("T | project b | extend ['x y'] = 1", "x y"), None);
+        assert_eq!(by("T | summarize arg_max(t, ['x-y']) by b", "x-y"), None);
+        assert_eq!(by("T | project b", "x y"), Some("project".to_owned()));
     }
 
     #[test]
