@@ -252,3 +252,105 @@ fn may_be_mistyped(value: &Value<'_>) -> bool {
 fn mistyped(text: &str) -> bool {
     text.contains(|c: char| c.is_ascii_digit())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::sync::Arc;
+
+    use opentide_workspace::fs::DirEntry;
+    use opentide_workspace::{MemoryFs, Options, RootOptions};
+
+    use super::*;
+
+    const UUID: &str = "00000000-0000-4000-8003-000000000001";
+
+    /// A tree where the folder `denied` cannot be listed.
+    struct Denied {
+        inner: MemoryFs,
+        denied: PathBuf,
+    }
+
+    impl FileSystem for Denied {
+        fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+            self.inner.read(path)
+        }
+        fn kind(&self, path: &Path) -> io::Result<EntryKind> {
+            self.inner.kind(path)
+        }
+        fn read_dir(&self, path: &Path) -> io::Result<Vec<DirEntry>> {
+            if path == self.denied {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            self.inner.read_dir(path)
+        }
+        fn resolve(&self, path: &Path) -> PathBuf {
+            self.inner.resolve(path)
+        }
+    }
+
+    fn strays_of(inner: MemoryFs, denied: &str) -> Strays {
+        let fs = Arc::new(Denied {
+            inner,
+            denied: PathBuf::from(denied),
+        });
+        let root = PathBuf::from("/ws");
+        let options = Options {
+            roots: RootOptions {
+                repo: Some(root.clone()),
+                cwd: root,
+                ..RootOptions::default()
+            },
+        };
+        let workspace = Workspace::open(fs, options).unwrap();
+        strays(&workspace, &Env::from_pairs(Vec::<(String, String)>::new()))
+    }
+
+    /// What a folder deploy cannot list holds is not known, so it is named;
+    /// the rules beside it are still found.
+    #[test]
+    fn a_subfolder_that_cannot_be_listed_is_unread() {
+        let tree = || {
+            let tree = MemoryFs::new();
+            tree.write(
+                "/ws/objects/rules/open/a.yaml",
+                format!("uuid: {UUID}\nconfigurations: {{}}\n"),
+            );
+            tree.write("/ws/objects/rules/shut/b.yaml", "name: b\n");
+            tree
+        };
+        let found = strays_of(tree(), "/ws/objects/rules/shut");
+        assert_eq!(found.unread, [PathBuf::from("/ws/objects/rules/shut")]);
+        assert!(found.rules.contains_key(UUID), "{found:?}");
+        let found = strays_of(tree(), "/ws/none");
+        assert_eq!(found.unread, Vec::<PathBuf>::new());
+    }
+
+    /// The walk stops at its depth bound, and says what it did not enter.
+    #[test]
+    fn a_folder_past_the_depth_bound_is_unread() {
+        for (depth, past) in [(MAX_DEPTH, false), (MAX_DEPTH + 1, true)] {
+            let folder = format!("/ws/objects/rules{}", "/d".repeat(depth));
+            let tree = MemoryFs::new();
+            tree.write(format!("{folder}/a.yaml"), "name: a\n");
+            let found = strays_of(tree, "/ws/none");
+            let expected: Vec<PathBuf> = past.then(|| PathBuf::from(folder)).into_iter().collect();
+            assert_eq!(found.unread, expected, "{depth} folders deep");
+        }
+    }
+
+    /// An empty file and a `uuid` left as no value hold no rule, so neither
+    /// keeps a deleted rule from being retired.
+    #[test]
+    fn a_file_that_clearly_names_no_rule_holds_none() {
+        for text in [
+            "",
+            "# nothing yet\n",
+            "uuid: null\nconfigurations: {}\n",
+            "uuid: true\nconfigurations: {}\n",
+        ] {
+            assert_eq!(uuids_of(text.as_bytes()), Some(Vec::new()), "{text:?}");
+        }
+        assert_eq!(uuids_of(b"uuid: 12\nconfigurations: {}\n"), None);
+    }
+}

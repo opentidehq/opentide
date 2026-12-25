@@ -1,12 +1,25 @@
 //! What the index of Elasticsearch answers, for the languages that ask it: a
 //! field's values beside a literal, which it reads as one of the field's own.
 //!
-//! Verus: out of scope (rule 3): formats, held to the measured cases of `eql` and
-//! `kuery`
+//! What is proved: a box, a test and a choice of several are read as what their
+//! names say. How a literal is read beside a field is held to the measured cases
+//! of `eql` and `kuery`.
+
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+use vstd::prelude::*;
 
 use crate::eql::value::{Literal, Reading};
 use crate::esql::value::{Ty, address, has_every_ipv4};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Constant, Op, Predicate, Term, Unknown, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::{
+    Reads as _, argument_says, box_says, each, lemma_usual, plainly, says, says_term,
+};
+#[cfg(verus_keep_ghost)]
+use crate::told::{asks, one_of, tests, usual};
 use crate::words::{Depends, OnFailure, Repeats, Truth};
 
 /// A value, and its type.
@@ -60,38 +73,92 @@ impl Order {
 }
 
 /// A box of a call that nothing but its arguments decides.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> asks(x, name@, args@),
+)]
 pub fn pure(name: &str, args: Vec<Term>) -> Term {
-    let mut of = Boxed::new(
-        name,
-        Why::Unsupported,
-        args.into_iter().map(Argument::Of).collect(),
-    );
+    let mut all: Vec<Argument> = Vec::new();
+    proof_decl! { let ghost given = args@; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == given,
+            all@ == given.take(iter.index() as int).map_values(|one: Term| Argument::Of(one)),
+    ))]
+    for one in args {
+        proof_decl! { let ghost n = iter.index() as int; }
+        all.push(Argument::Of(one));
+        proof! {
+            assert(all@ =~= given.take(n + 1).map_values(|one: Term| Argument::Of(one)));
+        }
+    }
+    proof! { assert(given.take(given.len() as int) =~= given); }
+    let mut of = Boxed::new(name, Why::Unsupported, all);
     of.reads = Some(Depends::Args);
     of.same_answer = Some(Repeats::Always);
     of.on_failure = Some(OnFailure::Missing);
-    Term::boxed(of)
+    proof_decl! { let ghost asked = of; }
+    let r = Term::boxed(of);
+    proof! {
+        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies asks(x, name@, given) by {
+            let call = x->Opaque_0;
+            assert(box_says(asked, call));
+            assert forall|i: int| 0 <= i < given.len() && plainly((#[trigger] given[i]).formal()) implies (
+                call.args[i] matches means::Argument::Term(None, t) && says_term(given[i].formal(), t)) by {
+                assert(asked.args@[i] == Argument::Of(given[i]));
+                assert(argument_says(asked.args@[i], call.args[i]));
+            }
+        }
+    }
+    r
 }
 
 /// A test, which a missing value does not meet.
+#[verus_spec(r =>
+    ensures
+        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> tests(p, of, op, values@),
+)]
 pub fn test(of: Term, op: Op, values: Vec<Term>) -> Predicate {
-    Predicate::test(of, op, values, Truth::False)
+    let r = Predicate::test(of, op, values, Truth::False);
+    proof! {
+        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tests(p, of, op, values@) by {
+            lemma_usual(r.formal(), of.formal(), op, each(values@), Truth::False.formal(), p);
+            Truth::False.lemma_reads();
+            let all = each(values@)->List_0;
+            let ps = p->Test_0.values;
+            assert forall|i: int| 0 <= i < values@.len() implies says_term((#[trigger] values@[i]).formal(), ps[i]) by {
+                assert(all[i] == values@[i].formal());
+            }
+        }
+    }
+    r
 }
 
 /// One of some, which none is where there are none.
+#[verus_spec(r =>
+    ensures
+        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> one_of(p, of@),
+)]
 pub fn any_of(mut of: Vec<Predicate>) -> Predicate {
-    if of.is_empty() {
+    proof_decl! { let ghost given = of@; }
+    let Some(last) = of.pop() else {
         return Predicate::literal(Truth::False);
+    };
+    if of.is_empty() {
+        return last;
     }
-    match (of.pop(), of.is_empty()) {
-        (Some(only), true) => only,
-        (last, _) => {
-            of.extend(last);
-            Predicate::some_of(of)
-        }
-    }
+    of.push(last);
+    proof! { assert(of@ =~= given); }
+    Predicate::some_of(of)
 }
 
 /// Not it, for a language whose conditions are true or false.
+#[verus_spec(r =>
+    ensures
+        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> (p matches means::Predicate::Not(s)
+            && *s matches means::Predicate::Settle(q) && says(of.formal(), *q)),
+)]
 pub fn negated(of: Predicate) -> Predicate {
     Predicate::not(Predicate::settle(of))
 }

@@ -1,12 +1,14 @@
 //! What the lowering knows of a value beside its term, and how ES|QL reads the
 //! texts and spans a query writes.
 //!
-//! Verus: out of scope (rule 3): tables of the vendor's words; the texts it takes
-//! are the narrow ones `opentide_mir` reads too
+//! What is proved is the name a column is stored under (`stored`). The rest is
+//! tables of the vendor's words, and the texts it takes are the narrow ones
+//! `opentide_mir` reads too.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use opentide_mir::{Kind as Is, Value as Known, as_text};
+use vstd::prelude::*;
 
 use crate::form::{Constant, Term, under};
 
@@ -159,13 +161,31 @@ impl Val {
     }
 }
 
-/// The name a module has for a column of the query's: `$` is doubled.
-pub fn stored(name: &str) -> String {
-    if name.starts_with('$') {
-        format!("${name}")
+verus! {
+
+/// A name whose `$` is doubled, where it begins with one.
+pub open spec fn doubled(name: Seq<char>) -> Seq<char> {
+    if name.len() > 0 && name[0] == '$' {
+        seq!['$'] + name
     } else {
-        name.to_owned()
+        name
     }
+}
+
+} // verus!
+/// The name a module has for a column of the query's: `$` is doubled.
+#[verus_spec(r =>
+    ensures
+        r@ == doubled(name@),
+)]
+pub fn stored(name: &str) -> String {
+    let mut out = String::new();
+    if let Some('$') = name.chars().next() {
+        out.push('$');
+    }
+    out.push_str(name);
+    proof! { assert(out@ =~= doubled(name@)); }
+    out
 }
 
 /// The number a query writes.

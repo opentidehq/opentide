@@ -37,7 +37,7 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 use opentide_schema::configuration::conditions::Object;
-use opentide_schema::configuration::level::Level;
+use opentide_schema::configuration::level::{Level, fails};
 use opentide_schema::configuration::lint::{FilenameConfig, LintConfig};
 use opentide_schema::configuration::lints::CATALOGUE;
 use opentide_schema::configuration::resolver::Resolver;
@@ -2732,7 +2732,7 @@ fn shown(root: &Path, cwd: &Path) -> String {
 }
 
 /// `3 files clean` or `3 findings in 2 files · 1 warning, 2 notes · 1 fixed`.
-// unproved(no-promise): the wording of a line for a person
+// unproved(pending #5360)
 fn outcome_line(
     left: &[&LintFinding],
     files: usize,
@@ -2817,9 +2817,12 @@ fn report(
     options: &LintOptions<'_>,
 ) -> LintReport {
     let left: Vec<&LintFinding> = findings.iter().filter(|f| !f.is_fixed()).collect();
-    // An advisory and a note never fail a run, `--strict` or not.
-    let strict = |f: &&LintFinding| matches!(f.severity(), "error" | "warning");
-    let status = if options.strict && left.iter().any(strict) {
+    // An advisory and a note never fail a run, `--strict` or not ([`fails`]).
+    let levels: Vec<Level> = left
+        .iter()
+        .filter_map(|f| Level::parse(f.severity()))
+        .collect();
+    let status = if fails(&levels, options.strict) {
         LintStatus::Failed
     } else if !left.is_empty() {
         LintStatus::Issues

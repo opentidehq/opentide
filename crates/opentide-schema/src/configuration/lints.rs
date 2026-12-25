@@ -186,16 +186,21 @@ impl Catalogue {
     ///
     /// # Errors
     ///
-    /// The text is not one.
-    // unproved(library): the toml crate reads the text of the catalogue
+    /// The text is not one, or lists a lint twice.
+    // unproved(pending #5360)
     pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
         let file: File = toml::from_str(text)?;
+        let mut lints = IndexMap::with_capacity(file.lints.len());
+        for lint in file.lints {
+            if let Some(first) = lints.insert(lint.code.clone(), lint) {
+                return Err(serde::de::Error::custom(format!(
+                    "{} is listed twice",
+                    first.code
+                )));
+            }
+        }
         Ok(Self {
-            lints: file
-                .lints
-                .into_iter()
-                .map(|lint| (lint.code.clone(), lint))
-                .collect(),
+            lints,
             validate_only: file.validate_only,
         })
     }

@@ -367,15 +367,14 @@ fn the_silent_return_check_finds_both_shapes() {
     assert!(silent_returns("if !skip::run(have, &[], \"x\") {\n    return;\n}\n").is_empty());
 }
 
-/// Every `.rs` under a `tests/` folder of a crate or binding, and the one
-/// source file whose own tests use the gate.
+/// Every `.rs` under a `tests/` folder of a crate or binding.
 fn rust_tests(root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
     let mut pending = vec![
         root.join("crates"),
         root.join("bindings"),
         root.join("xtask/tests"),
     ];
-    let mut found = vec![root.join("crates/opentide-cli/src/commands/deploy_promote.rs")];
+    let mut found = Vec::new();
     while let Some(dir) = pending.pop() {
         for entry in std::fs::read_dir(&dir)? {
             let path = entry?.path();

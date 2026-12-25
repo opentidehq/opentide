@@ -637,3 +637,40 @@ async fn a_rule_the_run_created_that_is_listed_after_an_answer_stays() {
     );
     assert_eq!(anew(&listings, &["a"]).await, ["a", "new"]);
 }
+
+/// A not-found answer that arrives while a tenant is listed for the first time
+/// finds no listing that could hold the rule, so the one that then arrives
+/// serves the run.
+#[tokio::test]
+async fn an_answer_during_the_first_load_leaves_its_listing_to_serve() {
+    let listings = Arc::new(Rules::default());
+    let (answer, task) = running(&listings).await;
+    listings.doubt("t", "a");
+    answer.send(Ok(listed(&["a"]))).unwrap();
+    task.await.unwrap().unwrap();
+    assert_eq!(kept(&listings, "t").await, ["a"]);
+}
+
+#[test]
+fn with_no_listing_no_doubted_rule_is_held() {
+    let kept: Kept<Vec<Rule>, ()> = Kept::new();
+    assert!(!kept.holds_doubted(&|_, _| true));
+}
+
+/// A listing that holds a rule answered not found contradicts such answers
+/// only while it is the one kept: a newer one in its place has not.
+#[test]
+fn a_listing_no_longer_kept_contradicts_nothing() {
+    let mut loads = Loads::new();
+    let mut kept: Kept<Vec<Rule>, ()> = Kept::new();
+    let answered = loads.now();
+    let (first, second) = (loads.begin(), loads.begin());
+    kept.keep(second, listed(&["a"]));
+    let holds = |rule: &Rule| rule.is("a");
+    let verdict = kept.judge((first, &listed(&["a"])), holds, answered);
+    assert_eq!(verdict, Verdict::Listed);
+    assert!(!kept.contradicts());
+    let verdict = kept.judge((second, &listed(&["a"])), holds, answered);
+    assert_eq!(verdict, Verdict::Listed);
+    assert!(kept.contradicts());
+}

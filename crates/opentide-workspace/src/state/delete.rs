@@ -510,3 +510,38 @@ pub proof fn theorem_copies_go(c: Clearance, id: Seq<char>)
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A cleanup's delete stays a cleanup's whatever the request is for, so a
+    /// recorded id is still not enough. Another delete takes the reason given.
+    #[test]
+    fn a_cleanups_clearance_stays_a_cleanups() {
+        let cleanup = Clearance::decided_by_cleanup();
+        for reason in [Reason::Asked, Reason::Replaced] {
+            let later = cleanup.clone().on_account_of(reason);
+            assert_eq!(later.reason, Reason::Cleanup);
+            assert_eq!(
+                later.permit("7", Identity::Recorded),
+                Err(Refusal::Unidentified)
+            );
+        }
+        let replaced = Clearance::by_caller().on_account_of(Reason::Replaced);
+        assert_eq!(replaced.reason, Reason::Replaced);
+    }
+
+    /// The vendor's rule, another rule's, and one that cannot be read are
+    /// deleted by no caller.
+    #[test]
+    fn a_rule_that_is_not_identified_is_kept() {
+        for identity in [Identity::Managed, Identity::Foreign, Identity::Unknown] {
+            assert_eq!(
+                Clearance::by_caller().permit("7", identity),
+                Err(Refusal::Unidentified),
+                "{identity:?}"
+            );
+        }
+    }
+}
