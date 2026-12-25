@@ -61,6 +61,7 @@ impl PartialOrd for Severity {
 
 impl Severity {
     /// Its place among the severities, the heaviest first.
+    // unproved(pending #5360)
     const fn rank(self) -> u8 {
         match self {
             Self::Error => 0,
@@ -71,6 +72,7 @@ impl Severity {
     }
 
     /// `error`, `warning`, `advisory` or `info`: the JSON value.
+    // unproved(no-decision): the name of each severity, one row each
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Error => "error",
@@ -90,6 +92,7 @@ impl Severity {
     }
 
     /// A lint severity as `lint.toml` and lint's JSON write it.
+    // unproved(pending #5360)
     pub fn parse(text: &str) -> Option<Self> {
         match text {
             "error" => Some(Self::Error),

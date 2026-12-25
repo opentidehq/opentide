@@ -113,6 +113,7 @@ impl ResolveError {
     /// The diagnostic code; a retired proxy setting and a merge that failed
     /// have none (the configuration is invalid), and the message says what
     /// is wrong.
+    // unproved(pending #5282)
     pub fn code(&self) -> Option<&'static str> {
         match self {
             Self::Parse { path, .. } if path.ends_with("/lint.toml") => {
@@ -184,6 +185,7 @@ impl Resolved {
     }
 
     /// The names of this configuration that `lint.toml` may use.
+    // unproved(pending #5282)
     pub fn lint_names(&self) -> lint::Names {
         let tenants = self.platforms().map(|platforms| {
             let Value::Map(entries) = platforms.value() else {
@@ -426,6 +428,7 @@ fn layer_tables(layer: Node<'_>, into: &mut Vec<NodeRef>) {
 ///
 /// A [`ResolveError`]: a file that is not TOML, a retired file or folder, a
 /// retired proxy setting.
+// unproved(pending #5282)
 pub fn resolve(instance: &Instance<'_>) -> Result<Resolved, ResolveError> {
     let mut parsed = 0;
     let bundled = fetch(&Folder::bundled(), &mut parsed)?;

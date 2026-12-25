@@ -407,6 +407,7 @@ impl App {
 
     /// `  ✗ 2  ! 1` after an object with errors or warnings; notes are not
     /// counted.
+    // unproved(pending #5285)
     fn counts(&self, entry: &Entry) -> Vec<Span<'static>> {
         let (live, validated) = self.findings_of(entry);
         let found: Vec<&&Finding> = live

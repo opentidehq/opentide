@@ -355,6 +355,7 @@ pub fn host_info() -> Value {
 /// mark): the object checks the server reports for an open document, then
 /// the engine's `analysis` of the text, a fault both find once. A
 /// configuration that does not resolve stops the checks: the analysis alone.
+// unproved(pending #5284)
 pub fn validate_file(
     root: &Path,
     file: &Path,
@@ -381,6 +382,7 @@ pub fn validate_file(
 /// checks a document outside every root, so a reference to an object it
 /// does not hold is `invalid_ref`. The engine's `analysis` of the text
 /// follows, as in [`validate_file`].
+// unproved(pending #5284)
 pub fn validate_standalone(
     file: &Path,
     text: &str,
@@ -408,6 +410,7 @@ pub fn validate_standalone(
 /// The engine's `analysis` of a query that is in no object, each lint at the
 /// level the `lint.toml` of the workspace at `root` gives its code, or the
 /// catalogue's outside a workspace.
+// unproved(pending #5284)
 pub fn query_findings(
     root: Option<&Path>,
     analysis: &[opentide_core::Diagnostic],
@@ -433,6 +436,7 @@ pub struct ObjectFindings {
 impl ObjectFindings {
     /// Load the workspace at `root` and validate it. A configuration that
     /// does not resolve gives no finding (`validate` stops there).
+    // unproved(pending #5284)
     pub fn validate(root: &Path) -> Self {
         let mut checks = crate::checks::RootChecks::default();
         let found = checks.all_findings(root, crate::checks::Buffers::default(), 0, 0);
@@ -450,6 +454,7 @@ impl ObjectFindings {
     /// The findings on `file`, placed in `text` (its text, without a
     /// byte-order mark), then the engine's `analysis` of it, a fault both
     /// find once.
+    // unproved(pending #5284)
     pub fn for_file(
         &self,
         file: &Path,

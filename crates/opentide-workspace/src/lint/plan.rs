@@ -1,8 +1,5 @@
 //! `opentide lint --plan <file>`: the level each lint has on one object, and
 //! the setting it came from (`specs/linting.md`, "Which level applies").
-//!
-//! Verus: out of scope (rule 2): the answers of the proved resolver laid out
-//! for a person.
 
 use std::path::Path;
 
@@ -81,6 +78,7 @@ const ELASTIC_CODES: [&str; 4] = [
 
 /// Whether `code` can be found in a block of `platform`: a code that starts
 /// with the name of a language or a platform is that one's.
+// unproved(pending #5360)
 fn concerns(code: &str, platform: &str) -> bool {
     if ELASTIC_CODES.contains(&code) {
         return platform == "elastic";
@@ -105,6 +103,7 @@ fn concerns(code: &str, platform: &str) -> bool {
     !owned
 }
 
+// unproved(pending #5360)
 fn written(values: &[Text]) -> Option<String> {
     values.first().map(|value| value.iter().collect())
 }
@@ -120,6 +119,7 @@ struct Asked<'a> {
 
 impl Asked<'_> {
     /// Every lint that can report something here, with its level.
+    // unproved(pending #5360)
     fn lints(&self) -> Vec<Planned> {
         CATALOGUE
             .lints
@@ -134,6 +134,7 @@ impl Asked<'_> {
     }
 
     /// The level of `lint`, then of each of its cases whose level is another.
+    // unproved(pending #5360)
     fn lint(&self, lint: &Entry) -> Vec<Planned> {
         // A check this version does not have reports nothing to turn off.
         let runs = LintCheck::parse(&lint.check).is_none_or(|check| self.enabled.contains(&check));
@@ -181,6 +182,7 @@ impl crate::Workspace {
     /// The levels `config` gives the lints on the object in `file`, which is
     /// absolute. `None` for a file that is no object of the workspace.
     #[must_use]
+    // unproved(pending #5360)
     pub fn lint_plan(
         &self,
         config: &LintConfig,

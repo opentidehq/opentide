@@ -91,6 +91,7 @@ struct Tree<'a> {
 impl<'a> Tree<'a> {
     /// The tree at `root` with the folders under `objects/`, for a run that
     /// has no configuration to read others from.
+    // unproved(pending #5360)
     fn unconfigured(fs: &dyn FileSystem, root: &'a Path) -> Self {
         let objects = fs.resolve(root).join("objects");
         Self {
@@ -108,6 +109,7 @@ impl<'a> Tree<'a> {
 
     /// `workspace`'s root and the folders its `paths.toml` sets. A folder two
     /// kinds share is read once, as the first kind's.
+    // unproved(pending #5360)
     fn of(workspace: &'a crate::Workspace) -> Self {
         let configuration = workspace.configuration();
         let mut folders: Vec<ObjectFolder> = Vec::with_capacity(OBJECT_KINDS.len());
@@ -131,6 +133,7 @@ impl<'a> Tree<'a> {
 
 /// The kind of the objects of the folder called `folder` (`rule` for `rules`),
 /// as `lint.toml`'s conditions name it.
+// unproved(pending #5360)
 fn kind_of(folder: &str) -> &'static str {
     OBJECT_KINDS
         .iter()
@@ -480,6 +483,7 @@ pub struct LintEntry {
 const DEFAULT_LEVEL: &str = "default";
 
 /// The check of one of this module's codes.
+// unproved(pending #5360)
 fn check_of(code: &str) -> LintCheck {
     CATALOGUE
         .lint(code)
@@ -487,6 +491,7 @@ fn check_of(code: &str) -> LintCheck {
         .unwrap_or(LintCheck::Filenames)
 }
 
+// unproved(pending #5360)
 fn group_of(code: &str) -> String {
     CATALOGUE
         .lint(code)
@@ -498,6 +503,7 @@ impl LintFinding {
     /// A finding of the queries check, from the engine's diagnostic: the host
     /// builds it (UC-2.5); its severity says whether the engine made it a
     /// warning or a note (`info`), and the run gives it its level.
+    // unproved(pending #5360)
     pub fn from_engine(relative: &str, uuid: Option<&str>, mut diagnostic: Diagnostic) -> Self {
         if diagnostic.object_uuid.is_empty()
             && let Some(uuid) = uuid
@@ -560,6 +566,7 @@ impl LintFinding {
 }
 
 impl Serialize for LintFinding {
+    // unproved(library): serde writes the fields
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         /// The entry, then what the run adds to it.
         #[derive(Serialize)]
@@ -684,6 +691,7 @@ impl LintReport {
     /// `findings`, `count`, `fixed`, `skipped`, then `unmatched` and `scope`
     /// when set.
     /// The envelope (`ok`, `status`, `message`, `summary`, ...) is the CLI's.
+    // unproved(pending #5360)
     pub fn payload(&self) -> IndexMap<&'static str, Json> {
         let mut out = IndexMap::new();
         out.insert("path", json!(self.path.to_string_lossy()));
@@ -707,6 +715,7 @@ impl LintReport {
         out
     }
 
+    // unproved(pending #5360)
     fn refused(path: &Path, checks: Vec<LintCheck>, message: String, exit_code: i32) -> Self {
         Self {
             path: path.to_path_buf(),
@@ -919,6 +928,7 @@ impl RecordCache {
 const LOAD_CHUNK: usize = 64;
 
 /// [`lint`], reading the files `parses` holds from there.
+// unproved(pending #5360)
 fn lint_with(
     fs: &dyn FileSystem,
     writer: Option<&dyn WriteFs>,
@@ -1043,6 +1053,7 @@ struct Naming<'a> {
 }
 
 /// The stems of `records`, which `cache` then keeps.
+// unproved(pending #5360)
 fn made_stems(
     records: &[Record],
     config: &LintConfig,
@@ -1212,6 +1223,7 @@ type Loaded = (
 impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
     /// The records of `candidates`, the queries check's results in the order
     /// of the files it checked, and the recommended-field findings.
+    // unproved(pending #5360)
     fn load(&self, candidates: &[&PathBuf]) -> Loaded {
         let (fs, target, parses, cache, query_check, recommended, in_scope) = (
             self.fs,
@@ -1317,6 +1329,7 @@ fn engine_findings(
 type Objects<'r> = std::collections::HashMap<&'r str, &'r Object>;
 
 /// The facts of the records at `shown`.
+// unproved(pending #5360)
 fn facts_of<'r>(records: &'r [Record], shown: &[usize]) -> Objects<'r> {
     shown
         .iter()
@@ -1332,6 +1345,7 @@ struct Judge<'a> {
 
 impl<'a> Judge<'a> {
     /// The levels of `config` on the objects of `tree`.
+    // unproved(pending #5360)
     fn new(tree: &Tree<'a>, config: &LintConfig, options: &LintOptions<'a>) -> Self {
         Self {
             resolver: Resolver::new(config),
@@ -1344,6 +1358,7 @@ impl<'a> Judge<'a> {
 
     /// What the settings read of `record`; nothing where no setting reads an
     /// object. A file that does not parse has its path and its kind alone.
+    // unproved(pending #5360)
     fn facts(&self, record: &Record) -> Object {
         if !self.resolver.reads_objects() {
             return Object::default();
@@ -1355,6 +1370,7 @@ impl<'a> Judge<'a> {
 
     /// The level of each draft from `lint.toml`, the ones that are off
     /// dropped.
+    // unproved(pending #5360)
     fn drafts(&self, findings: &mut Vec<Draft>, objects: &Objects<'_>) {
         let nowhere = Object::default();
         findings.retain_mut(|draft| {
@@ -1366,6 +1382,7 @@ impl<'a> Judge<'a> {
     }
 
     /// Sets the level of `draft`; whether it is on.
+    // unproved(pending #5360)
     fn draft(&self, draft: &mut Draft, object: &Object) -> bool {
         let found = levels::level_of(
             &self.resolver,
@@ -1393,6 +1410,7 @@ impl<'a> Judge<'a> {
 
     /// The level of each finding of the queries check, the ones that are off
     /// dropped. The severity it comes with says whether it is a note.
+    // unproved(pending #5360)
     fn engine(&self, findings: &mut Vec<LintFinding>, objects: &Objects<'_>) {
         let nowhere = Object::default();
         findings.retain_mut(|finding| {
@@ -1423,6 +1441,7 @@ impl<'a> Judge<'a> {
 
 /// The `[[overrides]]` entries whose `uses` this version cannot judge: they
 /// apply to nothing, and the report says so.
+// unproved(pending #5360)
 fn unjudged(config: &LintConfig) -> Vec<Skipped> {
     config
         .overrides
@@ -1507,6 +1526,7 @@ struct Asked<'a> {
 
 /// [`lint_file`] on the files `asked` for, in one run, reading the files
 /// `parses` holds from there.
+// unproved(pending #5360)
 fn editor_findings(
     fs: &dyn FileSystem,
     tree: &Tree<'_>,
@@ -2039,6 +2059,7 @@ struct Draft {
 }
 
 impl Draft {
+    // unproved(pending #5360)
     fn new(
         record: &Record,
         message: String,
@@ -2083,6 +2104,7 @@ impl Draft {
 
     /// The JSON entry and the diagnostic. The entry keeps lint's message and
     /// the check's own position, where the diagnostic takes the parser's.
+    // unproved(pending #5360)
     fn finish(self, root: &Path, sources: &mut Sources<'_>) -> LintFinding {
         let diagnostic = self.diagnostic(root, sources);
         let check = check_of(self.code);
@@ -2116,6 +2138,7 @@ impl Draft {
         }
     }
 
+    // unproved(pending #5360)
     fn diagnostic(&self, root: &Path, sources: &mut Sources<'_>) -> Diagnostic {
         let file_path = root.join(&self.path);
         let mut line = self.line;
@@ -2226,6 +2249,7 @@ fn schema_metadata_keys(schema: &str) -> Option<Vec<String>> {
     Some(properties.keys().cloned().collect())
 }
 
+// unproved(pending #5360)
 fn metadata_findings<'r>(
     records: impl Iterator<Item = &'r Record>,
     required: &[String],
@@ -2271,6 +2295,7 @@ fn metadata_day(metadata: Node<'_>, key: &str) -> Option<String> {
 /// One warning for each rule whose `metadata.reviewed` day is before its
 /// `metadata.modified` day: the rule changed after its last review. Skipped
 /// when either value is missing or is not a date.
+// unproved(pending #5360)
 fn reviewed_findings<'r>(records: impl Iterator<Item = &'r Record>) -> Vec<Draft> {
     let mut findings = Vec::new();
     for record in records {
@@ -2330,6 +2355,7 @@ struct RecommendedFields {
 
 impl RecommendedFields {
     /// The notes on `record`, whose parsed mapping is `root`.
+    // unproved(pending #5360)
     fn findings(&mut self, record: &Record, root: Node<'_>) -> Vec<Draft> {
         let mut findings = Vec::new();
         let (None, Some(schema)) = (&record.parse_error, &record.schema) else {
@@ -2371,6 +2397,7 @@ impl RecommendedFields {
     }
 }
 
+// unproved(pending #5360)
 fn placeholder_findings<'r>(records: impl Iterator<Item = &'r Record>) -> Vec<Draft> {
     let mut findings = Vec::new();
     for record in records {
@@ -2423,6 +2450,7 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+// unproved(pending #5360)
 fn filename_findings(
     fs: &dyn FileSystem,
     writer: Option<&dyn WriteFs>,
@@ -2475,6 +2503,7 @@ fn filename_findings(
 }
 
 /// The finding for an object file that did not parse.
+// unproved(pending #5360)
 fn parse_error_draft(record: &Record, error: &str) -> Draft {
     let mut draft = Draft::new(
         record,
@@ -2492,6 +2521,7 @@ fn parse_error_draft(record: &Record, error: &str) -> Draft {
 
 /// The finding for a file whose name is not the one expected (`expected`),
 /// and the path `--fix` renamed it to, when it did.
+// unproved(pending #5360)
 fn mismatch_draft(
     fs: &dyn FileSystem,
     writer: Option<&dyn WriteFs>,
@@ -2541,6 +2571,7 @@ fn mismatch_draft(
 
 /// The finding for a file name (`current`) that the configured pattern does
 /// not match.
+// unproved(pending #5360)
 fn pattern_draft(record: &Record, config: &FilenameConfig, current: &Path) -> Option<Draft> {
     use opentide_schema::vocab::quote;
     let pattern = config.regex.as_ref()?;
@@ -2579,6 +2610,7 @@ fn rewrite_renamed_paths(findings: &mut [Draft]) {
 }
 
 /// One YAML file in a subfolder of an object folder.
+// unproved(pending #5360)
 fn nested_finding(root: &Path, folders: &[ObjectFolder], path: &Path) -> Draft {
     // The innermost, where one object folder lies in another.
     let folder = folders
@@ -2618,6 +2650,7 @@ fn shown(root: &Path, cwd: &Path) -> String {
 }
 
 /// `3 files clean` or `3 findings in 2 files · 1 warning, 2 notes · 1 fixed`.
+// unproved(no-promise): the wording of a line for a person
 fn outcome_line(
     left: &[&LintFinding],
     files: usize,
@@ -2673,6 +2706,7 @@ fn outcome_line(
     line + &done
 }
 
+// unproved(pending #5360)
 fn report(
     fs: &dyn FileSystem,
     target: &Path,
@@ -2788,6 +2822,7 @@ impl crate::Workspace {
     }
 
     /// Whether `lint.toml` has the editor check file names.
+    // unproved(pending #5360)
     fn checks_filenames(&self) -> bool {
         let config = self.configuration().resolved.lint_config();
         config.is_ok_and(|config| enabled_checks(&config).contains(&LintCheck::Filenames))
@@ -2801,6 +2836,7 @@ impl crate::Workspace {
     /// cannot use gives none (`lint` refuses to run).
     ///
     /// `reach` says where a rule deploys, as [`LintOptions::reach`] does.
+    // unproved(pending #5360)
     pub fn editor_lint(
         &self,
         files: Option<&[PathBuf]>,
@@ -2915,6 +2951,7 @@ impl crate::Workspace {
         self.lint_reading(writer, options, Parses(Some(self)))
     }
 
+    // unproved(pending #5360)
     fn lint_reading(
         &self,
         writer: Option<&dyn WriteFs>,

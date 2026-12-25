@@ -112,10 +112,12 @@ pub const RETIRED_CODES: [(&str, &str); 7] = [
 ];
 
 /// The check that reports `code`, `None` for a code lint does not report.
+// unproved(pending #5360)
 pub fn check_of_code(code: &str) -> Option<&'static str> {
     CATALOGUE.lint(code).map(|lint| lint.check.as_str())
 }
 
+// unproved(pending #5360)
 fn check_keys(name: &str) -> Vec<&'static str> {
     let mut keys: Vec<&'static str> = COMMON_KEYS.to_vec();
     match name {
@@ -301,6 +303,7 @@ struct Reading {
 }
 
 impl Reading {
+    // unproved(no-decision): one issue is put at the end of the list
     fn error(&mut self, code: &'static str, path: &[&str], message: String) {
         self.issues.push(Issue {
             code,
@@ -310,6 +313,7 @@ impl Reading {
         });
     }
 
+    // unproved(pending #5360)
     fn warning(&mut self, code: &'static str, path: &[&str], message: String) {
         self.error(code, path, message);
         if let Some(issue) = self.issues.last_mut() {
@@ -318,6 +322,7 @@ impl Reading {
     }
 
     /// `result`'s value, its error kept as an invalid value at `path`.
+    // unproved(pending #5360)
     fn keep<T>(&mut self, path: &[&str], result: Result<T, String>) -> Option<T> {
         result
             .map_err(|message| self.error(codes::LINT_INVALID_VALUE, path, message))
@@ -350,6 +355,7 @@ impl Layers {
     /// Reads the layers, each checked alone, and merges them. `merged` is the
     /// tree the layers' tables merge to key by key.
     #[must_use]
+    // unproved(pending #5360)
     pub fn read(&self, merged: Option<Node<'_>>, names: &Names) -> Read {
         let mut issues = Vec::with_capacity(self.0.len());
         let mut codes: Levels = Vec::new();
@@ -382,6 +388,7 @@ impl Layers {
     /// # Errors
     ///
     /// The first error of the layers, with how many more there are.
+    // unproved(pending #5360)
     pub fn config(
         &self,
         merged: Option<Node<'_>>,
@@ -394,6 +401,7 @@ impl Layers {
 }
 
 /// The first error of `issues`, saying how many more there are.
+// unproved(pending #5360)
 fn first_error(issues: impl Iterator<Item = Issue>) -> LintConfigError {
     let mut errors = issues.filter(|issue| issue.severity == Severity::Error);
     let Some(first) = errors.next() else {
@@ -419,6 +427,7 @@ fn first_error(issues: impl Iterator<Item = Issue>) -> LintConfigError {
 /// # Errors
 ///
 /// The first problem, in the order of the file, with a message naming the key.
+// unproved(pending #5360)
 pub fn parse_lint_config(raw: Option<Node<'_>>) -> Result<LintConfig, LintConfigError> {
     let Some(raw) = raw else {
         return Ok(LintConfig::default());
@@ -445,6 +454,7 @@ pub fn parse_lint_config(raw: Option<Node<'_>>) -> Result<LintConfig, LintConfig
 }
 
 /// Sets `name` to `level`: a code has one setting.
+// unproved(pending #5360)
 fn set_level(levels: &mut Levels, name: String, level: Level) {
     match levels.iter_mut().find(|(known, _)| *known == name) {
         Some((_, own)) => *own = level,
@@ -453,6 +463,7 @@ fn set_level(levels: &mut Levels, name: String, level: Level) {
 }
 
 /// The checks' tables of a tree whose layers hold no error.
+// unproved(pending #5360)
 fn tables(raw: Option<Node<'_>>) -> LintConfig {
     let mut config = LintConfig::default();
     for name in CHECK_NAMES {
@@ -499,6 +510,7 @@ fn tables(raw: Option<Node<'_>>) -> LintConfig {
 
 /// Checks one layer, and reads what merges in a way of its own. `whole` says
 /// that the layer is one file, where a code has one place.
+// unproved(pending #5360)
 fn read_layer(raw: Node<'_>, names: &Names, whole: bool, out: &mut Reading) -> Layer {
     let mut layer = Layer::default();
     if !matches!(raw.value(), Value::Map(_)) {
@@ -560,6 +572,7 @@ fn read_layer(raw: Node<'_>, names: &Names, whole: bool, out: &mut Reading) -> L
 
 /// Says which entry to write where a table sets several codes that one lint
 /// took over in one language or platform: the most severe of them counts.
+// unproved(pending #5360)
 fn several_old_codes(levels: &Levels, place: &str, path: &[&str], out: &mut Reading) {
     let set = |code: &str| {
         levels
@@ -599,6 +612,7 @@ fn several_old_codes(levels: &Levels, place: &str, path: &[&str], out: &mut Read
 }
 
 /// Checks a `[<check>]` table, and returns its `codes`.
+// unproved(pending #5360)
 fn check_table(table: Node<'_>, name: &str, out: &mut Reading) -> Levels {
     let place = format!("{SOURCE} [{name}]");
     if !matches!(table.value(), Value::Map(_)) {
@@ -684,6 +698,7 @@ fn check_table(table: Node<'_>, name: &str, out: &mut Reading) -> Levels {
 }
 
 /// `max_runtime`: a duration above zero.
+// unproved(pending #5360)
 fn max_runtime(node: Node<'_>, place: &str) -> Result<Duration, String> {
     node.as_str()
         .and_then(|text| opentide_core::duration::duration_seconds(text, false).ok())
@@ -697,6 +712,7 @@ fn max_runtime(node: Node<'_>, place: &str) -> Result<Duration, String> {
         })
 }
 
+// unproved(no-promise): the wording of a list in a message
 fn level_names(levels: &[Level]) -> String {
     levels
         .iter()
@@ -707,6 +723,7 @@ fn level_names(levels: &[Level]) -> String {
 
 /// The end of a sentence on an unknown name: `. Did you mean "x"?` with the name
 /// of `known` nearest to it, or a full stop.
+// unproved(no-promise): the wording of the end of a message
 fn ending<'a>(name: &str, known: impl IntoIterator<Item = &'a str>) -> String {
     let near = nearest(name, known);
     if near.is_empty() {
@@ -717,6 +734,7 @@ fn ending<'a>(name: &str, known: impl IntoIterator<Item = &'a str>) -> String {
 }
 
 /// `. Did you mean "x"?` for the name of `known` nearest to `name`.
+// unproved(no-promise): the wording around a suggested name
 fn nearest<'a>(name: &str, known: impl IntoIterator<Item = &'a str>) -> String {
     opentide_core::suggest::closest(name, known).map_or_else(String::new, |near| {
         format!(". Did you mean {}?", repr::quote(near))
@@ -734,6 +752,7 @@ enum Table<'a> {
 
 /// A table of levels: each key a code or a group, each value a level. A code
 /// that sets nothing here is left out, with a warning.
+// unproved(pending #5360)
 fn levels(
     node: Node<'_>,
     place: &str,
@@ -786,6 +805,7 @@ fn levels(
 
 /// Whether a setting on `name` in `table` sets the level of a lint; a name the
 /// table does not take is reported.
+// unproved(pending #5360)
 fn known_name(name: &str, place: &str, at: &[&str], table: Table<'_>, out: &mut Reading) -> bool {
     let any = matches!(table, Table::Any);
     if any && GROUPS.contains(&name) {
@@ -834,6 +854,7 @@ fn known_name(name: &str, place: &str, at: &[&str], table: Table<'_>, out: &mut 
 }
 
 /// `[[overrides]]`: the entries that hold no error.
+// unproved(pending #5360)
 fn overrides(list: Node<'_>, names: &Names, out: &mut Reading) -> Vec<Override> {
     let Value::Seq(items) = list.value() else {
         out.error(
@@ -866,6 +887,7 @@ fn overrides(list: Node<'_>, names: &Names, out: &mut Reading) -> Vec<Override> 
     read
 }
 
+// unproved(pending #5360)
 fn override_entry(
     item: Node<'_>,
     at: &str,
@@ -957,6 +979,7 @@ fn override_entry(
 }
 
 /// An entry's `conditions`.
+// unproved(pending #5360)
 fn conditions(
     node: Node<'_>,
     place: &str,
@@ -1035,6 +1058,7 @@ fn conditions(
 }
 
 /// A list of texts, none empty.
+// unproved(pending #5360)
 fn texts(node: Node<'_>) -> Option<Vec<String>> {
     let Value::Seq(items) = node.value() else {
         return None;
@@ -1050,6 +1074,7 @@ fn texts(node: Node<'_>) -> Option<Vec<String>> {
 
 /// Reports a value of a condition that names nothing, and a path that can
 /// match nothing. An objective's priority is free text, and so is a flag.
+// unproved(pending #5360)
 fn condition_value(
     key: &str,
     value: &str,
@@ -1104,6 +1129,7 @@ fn condition_value(
     }
 }
 
+// unproved(pending #5360)
 fn compile(raw: &str, place: &str) -> Result<Regex, String> {
     // The pattern is checked as written, then anchored on its parsed form
     // (`fullmatch`): wrapping the text would accept an unbalanced `a)(b`,
@@ -1132,6 +1158,7 @@ fn compile(raw: &str, place: &str) -> Result<Regex, String> {
 /// What is wrong with a `[filenames]` table: where, the code, and why.
 type FilenamesFault = (Vec<String>, &'static str, String);
 
+// unproved(pending #5360)
 fn filename_config(
     table: Node<'_>,
     key: &str,
@@ -1223,6 +1250,7 @@ fn filename_config(
     Ok(config)
 }
 
+// unproved(pending #5360)
 fn required_metadata(value: Node<'_>, place: &str) -> Result<Vec<String>, String> {
     let Value::Seq(items) = value.value() else {
         return Err(format!("{place}.required must be a list of metadata keys"));

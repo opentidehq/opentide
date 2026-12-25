@@ -143,6 +143,7 @@ fn stem(name: &str) -> &str {
 /// one. `path` may be absolute or relative to
 /// `.opentide/configurations/`; only the file name, and the `platforms`
 /// folder for a platform file, are read.
+// unproved(pending #5282)
 pub fn file_key(path: &str) -> Option<String> {
     let parts = parts(path);
     let name = parts.last()?;
@@ -265,6 +266,7 @@ fn moved_falco_file(path: &str) -> Option<Vec<Finding>> {
 }
 
 /// The findings of a configuration text.
+// unproved(pending #5282)
 pub fn text_issues(path: &str, text: &str, layers: &Layers<'_>) -> Vec<Finding> {
     if let Some(moved) = moved_falco_file(path) {
         return moved;
@@ -296,6 +298,7 @@ pub fn text_issues(path: &str, text: &str, layers: &Layers<'_>) -> Vec<Finding> 
 }
 
 /// The findings of a parsed configuration file.
+// unproved(pending #5282)
 pub fn file_issues(path: &str, document: Node<'_>, layers: &Layers<'_>) -> Vec<Finding> {
     let parts = parts(path);
     let count = parts.len();
@@ -828,6 +831,7 @@ pub fn backtest_issues(
 
 /// The findings of one `lint.toml`, which is checked on its own whatever layer
 /// it is.
+// unproved(pending #5282)
 pub fn lint_issues(path: &str, document: Node<'_>, names: &lint::Names) -> Vec<Finding> {
     let layers = lint::Layers(vec![document.to_ref()]);
     layers

@@ -14,6 +14,7 @@ use crate::render::report::{ReportFormat, report_text};
 use crate::render::{ci, summary};
 
 /// A workspace finding as the renderers read it.
+// unproved(pending #5285)
 pub fn diagnostic(item: &ws::Diagnostic) -> Diagnostic {
     Diagnostic {
         code: item.code.clone(),

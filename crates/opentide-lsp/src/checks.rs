@@ -439,6 +439,7 @@ impl RootChecks {
     /// The levels `lint.toml` gives the findings of the object files `files`
     /// (resolved), or of every one: the catalogue's while no workspace is
     /// loaded.
+    // unproved(pending #5284)
     pub(crate) fn levels(&self, files: Option<&[PathBuf]>) -> Levels {
         self.workspace
             .as_ref()
@@ -1368,6 +1369,7 @@ fn is_shard_finding_on_an_object(finding: &Diagnostic, file: &Path) -> bool {
 /// `read`, given where the rules of `workspace` deploy, for the `tenants` of an
 /// `[[overrides]]` entry.
 #[cfg(not(target_family = "wasm"))]
+// unproved(pending #5284)
 fn with_routes<T>(workspace: &Workspace, read: impl FnOnce(Option<&dyn TenantReach>) -> T) -> T {
     let routes = opentide_compile::lint::Routes::new(&workspace.configuration().resolved);
     read(Some(&routes))
@@ -1382,6 +1384,7 @@ fn with_routes<T>(_: &Workspace, read: impl FnOnce(Option<&dyn TenantReach>) -> 
 
 /// A run's findings by file, resolved, and lint's file name and metadata
 /// findings on the same files (`files`, or every object file for `None`).
+// unproved(pending #5284)
 fn by_file(
     workspace: &Workspace,
     run: opentide_workspace::validate::Validation,
@@ -1539,6 +1542,7 @@ pub(crate) fn engine_diagnostics(
 /// What the server shows on a Tide object: `validate`'s findings, placed in
 /// `text`, then the engine's `analysis` of it at its `levels`
 /// ([`at_levels`]), a fault both find once, by `validate`'s own rule (#4772).
+// unproved(pending #5284)
 pub(crate) fn object_diagnostics(
     text: &str,
     findings: Option<&Vec<Diagnostic>>,
@@ -1566,6 +1570,7 @@ pub(crate) fn object_diagnostics(
 /// The engine's `analysis` of the object in `file` (resolved), or of a query
 /// of no object, each lint at the level `opentide lint` gives it, without the
 /// ones that are off. An error is `validate`'s, and stays one.
+// unproved(pending #5284)
 pub(crate) fn at_levels(
     analysis: &[EngineDiagnostic],
     levels: &Levels,
@@ -1598,6 +1603,7 @@ pub(crate) fn at_levels(
 
 /// A finding's severity in the editor: an advisory is an Information, and a
 /// note a Hint.
+// unproved(pending #5284)
 const fn shown_severity(severity: opentide_workspace::Severity) -> Severity {
     match severity {
         opentide_workspace::Severity::Error => Severity::Error,
@@ -1612,6 +1618,7 @@ const fn shown_severity(severity: opentide_workspace::Severity) -> Severity {
 /// the finding underlines) is the suggestion a quick fix applies; lint's
 /// `filename_mismatch` suggests the file name, which the quick fix renames
 /// the file to.
+// unproved(pending #5284)
 fn engine_diagnostic(text: &str, finding: &Diagnostic) -> EngineDiagnostic {
     let severity = shown_severity(finding.severity);
     let suggestion = finding

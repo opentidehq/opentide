@@ -1161,6 +1161,7 @@ struct Start {
 }
 
 /// Settles what `new` writes; a refusal carries the steps taken so far.
+// unproved(pending #5285)
 fn start(
     args: &NewArgs,
     cx: &Context<'_>,
