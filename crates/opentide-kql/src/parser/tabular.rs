@@ -1879,6 +1879,8 @@ fn search_options(p: &mut P<'_>) {
 
 /// What follows a search's options: its tables, then its predicate, after a
 /// `where` only in a `find`.
+// unproved(pending #5185): an operator's body, which the grammar does not state
+// yet
 fn search_body(p: &mut P<'_>, find: Find) {
     // `in` after `search` starts the table list, as in the old grammar.
     let mut find = find;

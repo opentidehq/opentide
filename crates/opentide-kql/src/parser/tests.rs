@@ -825,9 +825,8 @@ fn a_function_is_no_value_of_a_body() {
         ("let f = () { let g = () { () { 1 } }; g }; f()", "() { 1"),
     ] {
         // The gap before the function: it starts where the last token ends.
-        let at = source[..source.find(function).expect("in the source")]
-            .trim_end()
-            .len();
+        let (before, _) = source.split_once(function).expect("in the source");
+        let at = before.trim_end().len();
         assert_eq!(
             errors_at(source),
             [(FUNCTION_AS_VALUE.to_owned(), at)],
