@@ -39,7 +39,7 @@ pub fn mended(draft: &Json, language: &str, query: &str) -> Option<(Json, Vec<St
             pulled += 1;
             continue;
         }
-        let way = way_to(&draft, inner)?;
+        let way = way_to(&draft, inner, language)?;
         box_it(at_way(&mut draft, &way)?, language, query)?;
         broke.push(match &problem.name {
             Some(name) => format!("{}: {name}", problem.says),
@@ -86,7 +86,7 @@ fn pull_out(draft: &mut Json, node: &[usize], pulled: usize) -> Option<bool> {
 ///
 /// The nodes that one stage is made of nest in each other and have one place:
 /// this is the outermost of them.
-fn way_to(draft: &Json, mut way: Vec<usize>) -> Option<Vec<usize>> {
+fn way_to(draft: &Json, mut way: Vec<usize>, language: &str) -> Option<Vec<usize>> {
     let mut stage: Option<(usize, (usize, usize))> = None;
     let mut all = vec![draft];
     for &step in &way {
@@ -97,7 +97,7 @@ fn way_to(draft: &Json, mut way: Vec<usize>) -> Option<Vec<usize>> {
             continue;
         }
         match (under(at, "at").and_then(span), stage) {
-            (Some(place), None) if is_open(at) => stage = Some((depth, place)),
+            (Some(place), None) if is_open(at, language) => stage = Some((depth, place)),
             (Some(place), Some((_, of))) if of == place => stage = Some((depth, place)),
             (Some(_), Some(_)) => break,
             _ => {}
@@ -155,9 +155,12 @@ fn at_way<'j>(draft: &'j mut Json, way: &[usize]) -> Option<&'j mut Json> {
     })
 }
 
-/// Whether this is a node that can become a box: not one already.
-fn is_open(of: &Json) -> bool {
-    under(of, "node").is_some_and(|node| !matches!(&node.kind, Is::Str(name) if name == "box"))
+/// Whether this is a node that can become a box of `box_it`: not one already. A
+/// box that a lowering wrote can, for what it is given may break a rule: a
+/// column without a name.
+fn is_open(of: &Json, language: &str) -> bool {
+    under(of, "node").is_some()
+        && !matches!(under(of, "box").map(|of| &of.kind), Some(Is::Str(name)) if name == language)
 }
 
 fn below(of: &Json) -> Box<dyn Iterator<Item = &Json> + '_> {
