@@ -24,6 +24,7 @@ pub mod explain;
 pub mod falco;
 pub mod fill;
 pub mod form;
+pub mod glob;
 mod index;
 #[cfg(verus_keep_ghost)]
 pub mod indexed;
