@@ -97,6 +97,10 @@ pub struct Case {
     /// Whether the findings the engine reports as a note are this case.
     #[serde(default)]
     pub engine_note: bool,
+    /// Whether every finding is this case in a workspace that has no
+    /// `visibility.toml`.
+    #[serde(default)]
+    pub no_visibility: bool,
 }
 
 /// One lint.
@@ -164,6 +168,13 @@ impl Entry {
     // unproved(pending #5360)
     pub fn note_case(&self) -> Option<&Case> {
         self.cases.iter().find(|case| case.engine_note)
+    }
+
+    /// The case of the findings in a workspace that has no `visibility.toml`.
+    #[must_use]
+    // unproved(pending #5360)
+    pub fn undeclared_case(&self) -> Option<&Case> {
+        self.cases.iter().find(|case| case.no_visibility)
     }
 }
 

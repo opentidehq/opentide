@@ -320,6 +320,15 @@ pub struct Diagnostic {
     /// JSON.
     #[serde(skip)]
     pub kind: Option<opentide_schema::ErrorKind>,
+    /// What a finding on the workspace is about (a table): a report's
+    /// fingerprint is made of it and not of the file it is shown in, which
+    /// changes with the rules. Not in the JSON.
+    #[serde(skip)]
+    pub subject: Option<String>,
+    /// The other places of a finding on the workspace, each as the finding it
+    /// would be alone. Not in the JSON, where the finding lists its places.
+    #[serde(skip)]
+    pub also: Vec<Diagnostic>,
 }
 
 impl Diagnostic {
@@ -348,6 +357,8 @@ impl Diagnostic {
             headline: None,
             codes: Vec::new(),
             kind: None,
+            subject: None,
+            also: Vec::new(),
         }
     }
 

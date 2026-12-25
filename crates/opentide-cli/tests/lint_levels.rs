@@ -175,6 +175,213 @@ fn a_lint_that_is_off_is_shown_nowhere() {
     assert_eq!(mcp_severity(&in_mcp(ws, QUERY)), None);
 }
 
+const VISIBILITY: &str = ".opentide/configurations/visibility.toml";
+const UNKNOWN: &str = "kql_unknown_table";
+const COPY: &str = "objects/rules/encoded-powershell-copy.yaml";
+
+fn log_source(system: &str, name: &str) -> String {
+    format!("[[logsources]]\nname = \"{name}\"\ndescription = \"x\"\nsystem = \"{system}\"\n\n")
+}
+
+/// Two Sentinel rules that read the table `name`, the second in development.
+fn readers(lint: &str, name: &str) -> tempfile::TempDir {
+    let scratch = workspace(lint);
+    let ws = scratch.path();
+    let rule = rule().replace("search \"powershell\"", name);
+    write(ws, RULE, &rule);
+    let copy = rule
+        .replace("8003-000000000001", "8003-000000000002")
+        .replace("Encoded PowerShell", "Encoded PowerShell copy")
+        .replace("PRODUCTION", "DEVELOPMENT");
+    write(ws, COPY, &copy);
+    scratch
+}
+
+/// The findings of `code` in `lint --json`.
+fn all_of(ws: &Path, code: &str, args: &[&str]) -> Vec<Value> {
+    let (_, report) = lint(ws, args);
+    let mut findings = report["findings"].as_array().unwrap().clone();
+    findings.retain(|finding| finding["code"] == code);
+    findings
+}
+
+fn paths(finding: &Value) -> Vec<&str> {
+    let places = finding["places"].as_array().unwrap();
+    places
+        .iter()
+        .map(|at| at["path"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn an_unknown_table_is_one_finding_and_a_warning_once_the_workspace_declares_its_tables() {
+    use opentide_core::Severity::{Hint, Warning};
+    let scratch = readers("", "Mystery_CL");
+    let ws = scratch.path();
+    let query = "Mystery_CL\n| where TimeGenerated > ago(1h)\n";
+    let in_mcp = || in_mcp(ws, query)["diagnostics"][0]["severity"].clone();
+    let one = |level: &str, from: &str| {
+        let found = all_of(ws, UNKNOWN, &[]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0]["severity"], level);
+        assert_eq!(found[0]["level_from"], from);
+        assert_eq!(paths(&found[0]), [COPY, RULE]);
+        assert_eq!(found[0]["path"], COPY);
+        assert_eq!(
+            found[0]["help"],
+            "declare it once: a [[logsources]] entry with name = \"Mystery_CL\" and system = \"sentinel\" in visibility.toml"
+        );
+        let plan = Cli::at(ws).run(&["lint", "--plan", RULE]).stdout;
+        let rows: Vec<&str> = plan.lines().filter(|row| row.contains(UNKNOWN)).collect();
+        assert_eq!(rows.len(), 1, "{plan}");
+        let row: Vec<&str> = rows[0].split_whitespace().skip(1).collect();
+        assert_eq!(row.join(" "), format!("{level} {from}"));
+    };
+    one("info", "default: the workspace has no visibility.toml");
+    assert_eq!(in_editor(ws, UNKNOWN), Some(Hint));
+    assert_eq!(in_mcp(), "note");
+    assert_eq!(Cli::at(ws).run(&["lint", "--strict"]).code, 0);
+
+    // A file for another platform is a visibility.toml.
+    write(ws, VISIBILITY, &log_source("splunk", "other"));
+    one("warning", "default");
+    assert_eq!(in_editor(ws, UNKNOWN), Some(Warning));
+    assert_eq!(in_mcp(), "warning");
+    assert_eq!(Cli::at(ws).run(&["lint", "--strict"]).code, 1);
+
+    // The one fix resolves it for both rules.
+    write(ws, VISIBILITY, &log_source("sentinel", "Mystery_CL"));
+    assert!(all_of(ws, UNKNOWN, &[]).is_empty());
+}
+
+#[test]
+fn a_table_that_is_not_declared_is_one_finding_each_rule_judged_by_its_own_settings() {
+    const CODE: &str = "kql_table_not_declared";
+    let off = "[[overrides]]\nname = \"drafts\"\nconditions = { status = [\"DEVELOPMENT\"] }\n\
+               codes = { kql_table_not_declared = \"LEVEL\" }\n";
+    let declared = log_source("sentinel", "Mine_CL");
+    let scratch = readers("", "SecurityEvent");
+    let ws = scratch.path();
+    assert!(all_of(ws, CODE, &[]).is_empty());
+    write(ws, VISIBILITY, &declared);
+    let found = all_of(ws, CODE, &[]);
+    assert_eq!(found.len(), 1);
+    assert_eq!(paths(&found[0]), [COPY, RULE]);
+    write(ws, LINT, &off.replace("LEVEL", "error"));
+    let narrowed = all_of(ws, CODE, &["--file", RULE]);
+    assert_eq!(narrowed.len(), 1);
+    assert_eq!(narrowed[0]["path"], RULE);
+    assert_eq!(narrowed[0]["severity"], "error");
+    assert_eq!(narrowed[0]["level_from"], "override drafts");
+    write(ws, LINT, &off.replace("LEVEL", "off"));
+    assert_eq!(paths(&all_of(ws, CODE, &[])[0]), [RULE]);
+    assert!(all_of(ws, CODE, &["--file", COPY]).is_empty());
+}
+
+/// #5135: a comment allows the finding where it is written, and the other
+/// places are reported with their own level.
+#[test]
+fn a_comment_leaves_out_its_own_place_of_a_finding_on_the_workspace() {
+    let scratch = readers("[metadata]\nenabled = false\n", "Mystery_CL");
+    let ws = scratch.path();
+    let allow = |path: &str| {
+        let text = std::fs::read_to_string(ws.join(path)).unwrap();
+        let comment = format!("query: | # opentide:allow {UNKNOWN} -- arrives in May\n");
+        let allowed = text.replace("query: |\n", &comment);
+        assert_ne!(allowed, text);
+        write(ws, path, &allowed);
+    };
+    let read = |args: &[&str]| {
+        let (_, report) = lint(ws, args);
+        let allowed: Vec<Value> = report["allowed"].as_array().unwrap().clone();
+        let allowed = allowed
+            .iter()
+            .map(|at| at["path"].as_str().unwrap().to_owned());
+        assert!(!report.to_string().contains("allow_unused"), "{report}");
+        (all_of(ws, UNKNOWN, args), allowed.collect::<Vec<_>>())
+    };
+    allow(COPY);
+    let (found, allowed) = read(&[]);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["path"], RULE);
+    assert_eq!(paths(&found[0]), [RULE]);
+    assert_eq!(allowed, [COPY]);
+    // Nor is it a place when only the other rule is linted, whose report has
+    // no word of a comment in a file it is not about.
+    let (found, allowed) = read(&["--file", RULE]);
+    assert_eq!(paths(&found[0]), [RULE]);
+    assert!(allowed.is_empty());
+    assert!(read(&["--file", COPY]).0.is_empty());
+    allow(RULE);
+    assert_eq!(
+        read(&[]),
+        (Vec::new(), vec![COPY.to_owned(), RULE.to_owned()])
+    );
+}
+
+/// A place in a file that `--fix` renames is at the file's new name, and so is
+/// the comment that allows a finding in it.
+#[test]
+fn a_place_follows_the_file_that_fix_renames() {
+    let scratch = readers("[metadata]\nenabled = false\n", "Mystery_CL");
+    let ws = scratch.path();
+    let old = "objects/rules/wrong.yaml";
+    let misname = || std::fs::rename(ws.join(COPY), ws.join(old)).unwrap();
+    misname();
+    let found = all_of(ws, UNKNOWN, &["--fix"]);
+    assert_eq!(paths(&found[0]), [COPY, RULE]);
+    assert_eq!(found[0]["path"], COPY);
+    misname();
+    let annotated = Cli::at(ws).run(&["lint", "--fix", "--format", "sarif"]);
+    let sarif: Value = serde_json::from_str(&annotated.stdout).unwrap();
+    let results = sarif["runs"][0]["results"].as_array().unwrap();
+    let shared = results.iter().find(|found| found["ruleId"] == UNKNOWN);
+    let at = &shared.unwrap()["locations"][0]["physicalLocation"];
+    assert_eq!(at["artifactLocation"]["uri"], COPY);
+    let text = std::fs::read_to_string(ws.join(COPY)).unwrap();
+    let comment = format!("query: | # opentide:allow {UNKNOWN} -- arrives in May\n");
+    write(ws, old, &text.replace("query: |\n", &comment));
+    std::fs::remove_file(ws.join(COPY)).unwrap();
+    assert_eq!(paths(&all_of(ws, UNKNOWN, &["--fix"])[0]), [RULE]);
+}
+
+#[test]
+fn a_report_names_the_other_places_and_knows_the_finding_again() {
+    let scratch = readers("", "Mystery_CL");
+    let ws = scratch.path();
+    let report = |format: &str| -> Value {
+        let ran = Cli::at(ws).run(&["lint", "--check", "queries", "--format", format]);
+        serde_json::from_str(&ran.stdout).unwrap()
+    };
+    let read = || {
+        let sarif = report("sarif")["runs"][0]["results"][0].clone();
+        let quality = report("codequality")[0].clone();
+        let prints = [
+            sarif["partialFingerprints"]["opentide/v1"].clone(),
+            quality["fingerprint"].clone(),
+        ];
+        (sarif, prints)
+    };
+    let uri = |location: &Value| location["physicalLocation"]["artifactLocation"]["uri"].clone();
+    let (before, prints) = read();
+    assert_eq!(uri(&before["locations"][0]), COPY);
+    let others = before["relatedLocations"].as_array().unwrap();
+    assert_eq!(others.len(), 1);
+    assert_eq!(uri(&others[0]), RULE);
+    let rule = std::fs::read_to_string(ws.join(RULE)).unwrap();
+    let read_at = rule.lines().position(|line| line.contains("Mystery_CL"));
+    assert_eq!(
+        others[0]["physicalLocation"]["region"]["startLine"],
+        read_at.unwrap() + 1
+    );
+    // The finding is the same in whichever rule it is shown.
+    std::fs::remove_file(ws.join(COPY)).unwrap();
+    let (after, again) = read();
+    assert_eq!(uri(&after["locations"][0]), RULE);
+    assert!(after.get("relatedLocations").is_none());
+    assert_eq!(again, prints);
+}
+
 #[test]
 fn an_error_of_the_engine_is_no_lint_to_lower() {
     let broken = "SecurityEvent\n| wher EventID == 4688\n";

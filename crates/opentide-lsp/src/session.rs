@@ -2641,11 +2641,10 @@ impl Session {
             .and_then(|r| {
                 let buffers = self.buffers(root);
                 let mut checks = r.checks.borrow_mut();
-                checks
-                    .workspace(&r.path, buffers)
-                    .map(Levels::of_configuration)
+                checks.workspace(&r.path, buffers)?;
+                Some(checks.query_levels())
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|| Levels::default().supplied(self.supplied.visibility.is_some()));
         at_levels(analysis, &levels, None)
     }
 
@@ -3221,6 +3220,7 @@ impl Session {
     /// The files the editor and the host hold for a root's workspace: the
     /// open documents of the root, and every file a host with no filesystem
     /// supplied.
+    // unproved(pending #5284)
     pub(crate) fn buffers(&self, root: Option<usize>) -> Buffers {
         let mut files: BTreeMap<PathBuf, String> = self
             .supplied
@@ -3258,7 +3258,11 @@ impl Session {
             })
             .collect();
         stubs.sort_by(|a, b| a.uuid.cmp(&b.uuid));
-        Buffers { files, stubs }
+        Buffers {
+            files,
+            stubs,
+            visibility: self.supplied.visibility.is_some(),
+        }
     }
 
     /// What opentide-schema's configuration checks report on an open
@@ -4739,6 +4743,43 @@ mod tests {
         // As if they arrived only now, once the declarations were installed.
         session.installed_catalog.borrow_mut().take();
         assert_eq!(codes(&session), ["kql_table_not_declared"]);
+    }
+
+    /// An unknown table is a Hint while the workspace has no `visibility.toml`,
+    /// and a Warning with one: a file of the root, or the text a host with no
+    /// filesystem supplied.
+    #[test]
+    fn an_unknown_table_is_a_warning_once_the_workspace_says_what_it_holds() {
+        use opentide_core::Severity;
+        let _turn = super::installation::turn();
+        const DECLARED: &str =
+            "[[logsources]]\nname = \"Mine_CL\"\ndescription = \"x\"\nsystem = \"sentinel\"\n";
+        let root =
+            std::env::temp_dir().join(format!("opentide-lsp-unknown-table-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".opentide/configurations")).unwrap();
+        let unknown = opentide_core::Diagnostic::warning(
+            opentide_core::codes::KQL_UNKNOWN_TABLE,
+            "unknown",
+            opentide_core::Range::point(0, 0),
+        );
+        let levels = |session: &Session| {
+            [Some(0), None]
+                .map(|at| session.query_findings(at, std::slice::from_ref(&unknown))[0].severity)
+        };
+        let session = || {
+            let mut session = Session::default();
+            session.roots.push(Root::new(root.clone()));
+            session
+        };
+        assert_eq!(levels(&session()), [Severity::Hint; 2]);
+        let mut supplied = session();
+        supplied.supplied.visibility = Some(DECLARED.to_owned());
+        assert_eq!(levels(&supplied), [Severity::Warning; 2]);
+        let file = root.join(".opentide/configurations/visibility.toml");
+        std::fs::write(file, DECLARED).unwrap();
+        assert_eq!(levels(&session()), [Severity::Warning, Severity::Hint]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// #4795: a session keeps built the fields of each root's own catalog, so

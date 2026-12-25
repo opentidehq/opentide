@@ -1798,6 +1798,7 @@ mod tests {
             field_path: vec!["configurations".into()],
             suggestion: None,
             shown_suggestion: None,
+            undeclared: None,
         };
         let error = engine_diagnostic(
             &finding,

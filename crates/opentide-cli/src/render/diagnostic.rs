@@ -126,6 +126,13 @@ pub struct Diagnostic {
     /// `suppressions`, which no other report has.
     #[serde(skip)]
     pub allowed: Option<String>,
+    /// What a finding on the workspace is about (a table), which the report
+    /// fingerprints hash in place of its file and field. Not in the JSON.
+    #[serde(skip)]
+    pub subject: Option<String>,
+    /// The other places of a finding on the workspace. Not in the JSON.
+    #[serde(skip)]
+    pub also: Vec<Diagnostic>,
 }
 
 impl Diagnostic {
@@ -149,6 +156,8 @@ impl Diagnostic {
             object_uuid: None,
             kind: None,
             allowed: None,
+            subject: None,
+            also: Vec::new(),
         }
     }
 

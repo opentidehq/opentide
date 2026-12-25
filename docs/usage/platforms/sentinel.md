@@ -141,7 +141,7 @@ Durations are ISO 8601 (`PT1H`) or short (`30m`, `1h`, `1h10m`, `1d`). The [Sent
 
 - An NRT rule's `frequency` and `lookback` are not checked.
 - A hunt query may use `search *` and `union *`. It gets the warnings `kql_unscoped_search` or `kql_unscoped_union`.
-- A table name opentide does not know is `kql_unknown_table` (a warning). A likely typo is `kql_table_misspelt`: a warning until you declare your log sources, then an error. To declare your own tables, see [log sources](../configuration.md#the-datasets-a-log-source-fills).
+- A table name opentide does not know is `kql_unknown_table`: a note until the workspace has a `visibility.toml`, then a warning. `lint` reports it [once for all rules](../../cli/lint.md#undeclared-tables). A likely typo is `kql_table_misspelt`: a warning until you declare your log sources, then an error. To declare your own tables, see [log sources](../configuration.md#the-datasets-a-log-source-fills).
 
 ### On the tenant
 

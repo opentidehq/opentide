@@ -55,6 +55,8 @@ pub fn diagnostic(item: &ws::Diagnostic) -> Diagnostic {
             .and_then(opentide_schema::ErrorKind::name)
             .map(str::to_owned),
         allowed: None,
+        subject: item.subject.clone(),
+        also: item.also.iter().map(diagnostic).collect(),
     }
 }
 

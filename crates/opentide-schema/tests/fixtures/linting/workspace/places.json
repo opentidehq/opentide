@@ -1,0 +1,80 @@
+{
+  "about": "Findings on the workspace, each place with the level it has there. The ones that are off or allowed are already left out.",
+  "cases": [
+    {
+      "name": "one finding for a table, at the first of its places by path, at the highest level",
+      "needs": 1,
+      "found": [
+        {"path": "objects/rules/b.yaml", "platform": "sentinel", "line": 9, "key": "sentinel::Mystery_CL", "level": "error", "selected": true},
+        {"path": "objects/rules/c.yaml", "platform": "sentinel", "line": 9, "key": "sentinel::Mystery_CL", "level": "warning", "selected": true},
+        {"path": "objects/rules/a.yaml", "platform": "sentinel", "line": 9, "key": "sentinel::Mystery_CL", "level": "info", "selected": true}
+      ],
+      "expect": [
+        {"key": "sentinel::Mystery_CL", "path": "objects/rules/a.yaml", "level": "error", "places": [["objects/rules/a.yaml", 9], ["objects/rules/b.yaml", 9], ["objects/rules/c.yaml", 9]]}
+      ]
+    },
+    {
+      "name": "one name in two systems is two tables",
+      "needs": 1,
+      "found": [
+        {"path": "objects/rules/a.yaml", "platform": "sentinel", "line": 9, "key": "sentinel::Mystery_CL", "level": "warning", "selected": true},
+        {"path": "objects/rules/a.yaml", "platform": "splunk", "line": 14, "key": "splunk::Mystery_CL", "level": "warning", "selected": true}
+      ],
+      "expect": [
+        {"key": "sentinel::Mystery_CL", "path": "objects/rules/a.yaml", "level": "warning", "places": [["objects/rules/a.yaml", 9]]},
+        {"key": "splunk::Mystery_CL", "path": "objects/rules/a.yaml", "level": "warning", "places": [["objects/rules/a.yaml", 14]]}
+      ]
+    },
+    {
+      "name": "a block that reads a table twice is one place, and a second block is another",
+      "needs": 1,
+      "found": [
+        {"path": "objects/rules/a.yaml", "platform": "sentinel", "line": 9, "key": "sentinel::Mystery_CL", "level": "warning", "selected": true},
+        {"path": "objects/rules/a.yaml", "platform": "sentinel", "line": 11, "key": "sentinel::Mystery_CL", "level": "warning", "selected": true},
+        {"path": "objects/rules/a.yaml", "platform": "microsoft_defender", "line": 20, "key": "sentinel::Mystery_CL", "level": "warning", "selected": true}
+      ],
+      "expect": [
+        {"key": "sentinel::Mystery_CL", "path": "objects/rules/a.yaml", "level": "warning", "places": [["objects/rules/a.yaml", 9], ["objects/rules/a.yaml", 20]]}
+      ]
+    },
+    {
+      "name": "a narrowed run shows the finding in a selected file, with every place",
+      "needs": 1,
+      "found": [
+        {"path": "objects/rules/a.yaml", "platform": "sentinel", "line": 9, "key": "sentinel::Mystery_CL", "level": "error", "selected": false},
+        {"path": "objects/rules/b.yaml", "platform": "sentinel", "line": 9, "key": "sentinel::Mystery_CL", "level": "warning", "selected": true}
+      ],
+      "expect": [
+        {"key": "sentinel::Mystery_CL", "path": "objects/rules/b.yaml", "level": "error", "places": [["objects/rules/a.yaml", 9], ["objects/rules/b.yaml", 9]]}
+      ]
+    },
+    {
+      "name": "a narrowed run does not report what no selected file holds",
+      "needs": 1,
+      "found": [
+        {"path": "objects/rules/a.yaml", "platform": "sentinel", "line": 9, "key": "sentinel::Mystery_CL", "level": "warning", "selected": false}
+      ],
+      "expect": []
+    },
+    {
+      "name": "a copy in a file that is not selected is still a copy",
+      "needs": 2,
+      "found": [
+        {"path": "objects/rules/a.yaml", "platform": "sentinel", "line": 9, "key": "q", "level": "warning", "selected": false},
+        {"path": "objects/rules/b.yaml", "platform": "sentinel", "line": 9, "key": "q", "level": "warning", "selected": true}
+      ],
+      "expect": [
+        {"key": "q", "path": "objects/rules/b.yaml", "level": "warning", "places": [["objects/rules/a.yaml", 9], ["objects/rules/b.yaml", 9]]}
+      ]
+    },
+    {
+      "name": "fewer places than the lint needs",
+      "needs": 2,
+      "found": [
+        {"path": "objects/rules/a.yaml", "platform": "sentinel", "line": 9, "key": "q", "level": "warning", "selected": true},
+        {"path": "objects/rules/a.yaml", "platform": "sentinel", "line": 11, "key": "q", "level": "warning", "selected": true}
+      ],
+      "expect": []
+    }
+  ]
+}

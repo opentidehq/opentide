@@ -761,6 +761,32 @@ fn a_block_the_object_does_not_have_is_judged_as_the_whole_object() {
     );
 }
 
+#[test]
+fn an_unknown_table_is_a_note_in_a_workspace_without_a_visibility_file() {
+    let level = |resolver: &Resolver, code: &str| {
+        let finding = Finding {
+            code,
+            ..Finding::default()
+        };
+        let found = resolver.resolve(&finding, &Object::default()).unwrap();
+        (found.level, found.from)
+    };
+    let own = |level: Level| (level, "default".to_owned());
+    let has = Resolver::new(&config(&[""])).with_visibility(true);
+    assert_eq!(level(&has, "kql_unknown_table"), own(Level::Warning));
+    let none = has.with_visibility(false);
+    let when = "default: the workspace has no visibility.toml".to_owned();
+    assert_eq!(level(&none, "kql_unknown_table"), (Level::Info, when));
+    assert_eq!(level(&none, "kql_table_not_declared"), own(Level::Warning));
+    // A setting replaces the level of the case, as any other.
+    let set = config(&["[codes]\nreliability = \"error\"\n"]);
+    let set = Resolver::new(&set).with_visibility(false);
+    assert_eq!(
+        level(&set, "kql_unknown_table"),
+        (Level::Error, "[codes] reliability".to_owned())
+    );
+}
+
 // --- the catalogue -----------------------------------------------------------------------------
 
 #[test]

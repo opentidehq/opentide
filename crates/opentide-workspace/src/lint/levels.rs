@@ -19,6 +19,7 @@ use opentide_schema::tree::{Node, Value};
 
 use super::LintCheck;
 use crate::fields;
+use crate::fs::FileSystem;
 use crate::index::Index;
 use crate::{Diagnostic, Severity};
 
@@ -164,10 +165,20 @@ pub fn level_of(
     )
 }
 
+/// The file that says which datasets a workspace has.
+const VISIBILITY: &str = ".opentide/configurations/visibility.toml";
+
+/// Whether the workspace at `root` has a `visibility.toml`: the file the query
+/// engines read its datasets from. One that cannot be read is there.
+// unproved(pending #5360)
+pub(super) fn has_visibility(fs: &dyn FileSystem, root: &Path) -> bool {
+    !matches!(fs.kind_if_present(&root.join(VISIBILITY)), Ok(None))
+}
+
 /// The settings of a workspace and what they read of its objects: what a host
 /// asks for the level of a finding it did not get from a lint run. The default
 /// one, for a text of no workspace, has the catalogue's levels.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Levels {
     resolver: Resolver,
     /// By the resolved path of its file.
@@ -190,6 +201,17 @@ pub struct Shown<'a> {
     pub error: bool,
 }
 
+impl Default for Levels {
+    fn default() -> Self {
+        Self {
+            resolver: Resolver::default().with_visibility(false),
+            objects: HashMap::new(),
+            follows_objectives: false,
+            disabled: Vec::new(),
+        }
+    }
+}
+
 impl Levels {
     /// The levels of `lint.toml` alone, or the catalogue's for one that cannot
     /// be used: `lint` refuses to run on it, and `validate` reports it.
@@ -204,7 +226,8 @@ impl Levels {
                 .into_iter()
                 .filter(|check| !enabled.contains(check))
                 .collect(),
-            resolver: Resolver::new(&config),
+            resolver: Resolver::new(&config)
+                .with_visibility(has_visibility(workspace.fs().as_ref(), workspace.root())),
             objects: HashMap::new(),
             follows_objectives: config
                 .overrides
@@ -251,6 +274,17 @@ impl Levels {
             levels.objects.insert(resolved, object);
         }
         levels
+    }
+
+    /// The levels where a host may have given the text of a `visibility.toml` that
+    /// is in no file: `visibility` says that it did.
+    #[must_use]
+    // unproved(pending #5360)
+    pub fn supplied(mut self, visibility: bool) -> Self {
+        if visibility {
+            self.resolver = self.resolver.with_visibility(true);
+        }
+        self
     }
 
     /// Whether the level of a finding on a rule can change with its objective,
