@@ -137,6 +137,14 @@ skip = [
   # uses getrandom 0.2 and, on Windows, windows-sys 0.52.
   { crate = "getrandom@0.2.17", reason = "ring 0.17 (rustls's provider for the connectors, UC-4.1) uses getrandom 0.2; gix uses 0.4" },
   { crate = "windows-sys@0.52.0", reason = "ring 0.17 (rustls's provider for the connectors, UC-4.1) uses windows-sys 0.52 on Windows" },
+  # tokio 1.55, notify 9.0.1 and rustix 1.1.7 moved to windows-sys and
+  # windows-link 0.101. Their other users have no release that takes them yet:
+  # errno, mio, socket2, ctrlc, tempfile, terminal_size and winapi-util are on
+  # windows-sys 0.61, and the windows crate's family is on windows-link 0.2.
+  # Both are declarations of the Windows API, with no code of their own. Drop
+  # these when those move.
+  { crate = "windows-sys@0.61.2", reason = "mio 1.2, socket2 0.6, errno 0.3, ctrlc 3.5 and tempfile 3.27 (their latest releases) use windows-sys 0.61 on Windows; notify 9.0.1 and rustix 1.1.7 use 0.101" },
+  { crate = "windows-link@0.2.1", reason = "windows-sys 0.61 and the windows 0.62 crates use windows-link 0.2; tokio 1.55 and windows-sys 0.101 use 0.101" },
   # libafl 0.16.1 (the latest; crates/opentide-fuzz-engine, ADR 0020) pins
   # nix 0.31. ctrlc 3.5 (opentide-cli's Ctrl-C handler) accepts nix 0.30 to
   # 0.32, and the lock also has nix 0.32 for termwiz's mac_address (never
