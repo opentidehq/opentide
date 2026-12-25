@@ -522,16 +522,13 @@ impl Lower<'_> {
             )
         {
             let sign = if operator == K::PLUS { "+" } else { "-" };
-            let mut args = vec![left.term, Term::text(&self.of(right))];
-            // The text does not keep what a connective joins.
-            if right.descendants().any(|n| {
-                matches!(
-                    n.kind(),
-                    K::AND_EXPRESSION | K::OR_EXPRESSION | K::NOT_EXPRESSION | K::IN_EXPRESSION
-                )
-            }) {
-                args.push(self.value(right).term);
-            }
+            // A text that names a column would say that every row has one answer.
+            let right = if months {
+                Term::text(&self.of(right))
+            } else {
+                self.value(right).term
+            };
+            let args = vec![left.term, right];
             let of = pure(sign, args);
             return Val::one(Term::boxed(of), if months { Ty::Time } else { Ty::Unknown });
         }
@@ -987,14 +984,26 @@ impl Lower<'_> {
                 let field = self.value(field);
                 let column = field.column().filter(|_| !field.one)?;
                 // The index holds each value of a `flattened` field as a text,
-                // whatever the event had.
-                let text = Term::call("cast", vec![Term::element("v")]).with("to", "string");
-                let all = Term::call(
-                    "list_map",
-                    vec![Term::field(&format!("{column}.{key}"), None)],
-                )
-                .with("as", "v")
-                .with("do", text);
+                // whatever the event had, and an object is no value. A fraction
+                // keeps the text of the event (`1.0`, `1.50`, `1e-05`), which
+                // its value does not say.
+                let v = || Term::element("v");
+                let is = |ty: &str| {
+                    let of = Term::call("type_of", vec![v()]);
+                    Predicate::test(of, Op::Eq(None), vec![Term::text(ty)], Truth::False)
+                };
+                let column = Term::field(&format!("{column}.{key}"), None);
+                let values = Term::call("list_filter", vec![column])
+                    .with("as", "v")
+                    .with("where", Predicate::not(is("map")));
+                let text = || Term::call("cast", vec![v()]).with("to", "string");
+                let written = vec![Argument::Of(v())];
+                let written = Boxed::new("FIELD_EXTRACT", Why::Unsupported, written);
+                let odd = vec![(is("real"), Term::boxed(written))];
+                let text = Term::choose(odd, Some(text()));
+                let all = Term::call("list_map", vec![values])
+                    .with("as", "v")
+                    .with("do", text);
                 some_of_it(all, Ty::Text)
             }
             "mv_union" => {

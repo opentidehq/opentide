@@ -445,9 +445,9 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["field_extract"]
 gives = "keyword*"
-code = "The key of a `flattened` field, as a column `field.key` whose values are read as texts, where the query writes the key; else a box."
+code = "The key of a `flattened` field, as a column `field.key` whose values are read as texts, but for an object, where the query writes the key; else a box, as is the text of a fraction."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/field_extract and Elasticsearch 9.5.6: the value of a key, a number or a boolean as its text; null for an object"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/string-functions/field_extract and Elasticsearch 9.5.6: the value of a key, a number or a boolean as the event writes it (`1.0`); null for an object"
 
 # Dates ----------------------------------------------------------------------
 
@@ -929,9 +929,9 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 [[row]]
 of = "function"
 names = ["first", "last"]
-code = "The value of the first or last row by the second argument, a list whole and null too; rows without that argument are passed over, unless none has it."
+code = "The value of the first or last row by the second argument, a list whole and null too; rows without that argument are passed over, unless none has it. By an expression, or of a constant, it is a box."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/first and Elasticsearch 9.5.6: FIRST over rows that all lack the second argument gives the value of one of them"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/aggregation-functions/first and Elasticsearch 9.5.6: FIRST over rows that all lack the second argument gives the value of one of them, `FIRST(x, -n)` gives what `FIRST(x, n)` does, and `FIRST(5, n)` is null"
 
 [[row]]
 of = "function"

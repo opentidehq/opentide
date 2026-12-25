@@ -279,9 +279,12 @@ impl Lower<'_> {
         // The shortcut reads the first argument only.
         let rest_written =
             (args.iter().skip(1)).all(|n| matches!(n.kind(), K::NUMBER | K::STRING | K::BOOLEAN));
-        if of.literal() && ty != Ty::Null && rest_written {
-            return self
-                .of_constant(function, &of, here)
+        if of.literal() && ty != Ty::Null {
+            // What an aggregate gives of a constant is not what it gives of a
+            // column with that value: `FIRST(5, x)` is null.
+            let made = rest_written.then(|| self.of_constant(function, &of, here));
+            return made
+                .flatten()
                 .unwrap_or_else(|| self.collected(function, args));
         }
         // `COUNT` of a vector counts rows, and `SUM` adds them place by place.
@@ -404,6 +407,11 @@ impl Lower<'_> {
             }
             "first" | "last" | "earliest" | "latest" => {
                 let by = match (function, args.get(1)) {
+                    // Measured: `FIRST(x, -n)` gives what `FIRST(x, n)` does, so
+                    // what an expression sorts by is not known.
+                    ("first" | "last", Some(n)) if !is_name_or_constant(n) => {
+                        return self.collected(function, args);
+                    }
                     ("first" | "last", Some(n)) => self.with_rows(|l| l.value(n)),
                     ("earliest" | "latest", None) => self.with_rows(|l| {
                         let column = l.env.column("@timestamp");
@@ -740,6 +748,13 @@ fn keyed(keys: Vec<(String, Term)>, lists: bool) -> Keys<(String, Term)> {
         let lists = lists.then(|| ListKey::Each.into());
         Keys::By(keys, MissingKey::Same.into(), lists)
     }
+}
+
+fn is_name_or_constant(of: &SyntaxNode) -> bool {
+    matches!(
+        super::expr::bare(of).kind(),
+        K::QUALIFIED_NAME | K::NUMBER | K::STRING | K::BOOLEAN | K::NULL
+    )
 }
 
 /// The fields of a command: before `BY`, or after it.

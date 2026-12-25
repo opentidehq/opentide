@@ -1,7 +1,7 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-668 cases: 555 ran on both evaluators, 113 on the reference only
+669 cases: 556 ran on both evaluators, 113 on the reference only
      2  a whole number past 64 bits
      4  function DateFormat
      5  function Hash
