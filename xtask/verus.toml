@@ -74,8 +74,10 @@ verified = [
   # `template`: a message's tokens are sorted, disjoint, non-empty and on
   # char boundaries; an escaped `\{{` opens no tag (#2645).
   "opentide-datadog",
-  # `lexer`: `lex` ensures `tiled`, so `lexer::input` builds the parser's
-  # `Input` at a verified `Input::new`, as the other lexers' do (#4118);
+  # `lexer`: `lex` ensures `tiled`, so the parser's `Input` is built at a
+  # verified `Input::new`, as the other lexers' are (#4118);
+  # `parser`, `grammar`: the parser accepts exactly the rule bodies the
+  # grammar does (#4821);
   # `distance`: `within` is the optimal string alignment distance at most
   # the limit, by a banded table that neither panics nor overflows (#4747).
   "opentide-s1ql",

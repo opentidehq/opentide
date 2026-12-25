@@ -1,0 +1,1 @@
+- **`opentide validate` refuses an S1QL comparison with a second operator wherever it stands.** `x and a = 1 = 2` and `a in ('b') + 1` passed the check, in a rule and in a hunt, where `a = 1 = 2` was reported as `s1ql_parse_error` ([#5073](https://github.com/opentidehq/opentide/issues/5073)).
