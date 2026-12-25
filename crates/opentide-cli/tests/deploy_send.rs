@@ -16090,7 +16090,7 @@ fn sysdig_a_rename_again_leaves_a_rule_another_open_change_holds() {
                 .collect();
             assert_eq!(warned.len(), 1, "{case}: {log}");
             for told in [
-                "the rename to 'Third name' was not deployed",
+                "the name 'Third name' was not deployed",
                 "rule 43 ('New name')",
                 "wait until https://github.com/o/r/pull/52 is merged or closed, or close it",
             ] {

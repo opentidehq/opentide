@@ -129,23 +129,8 @@ fn answer(name: &str, arguments: &Map<String, Value>, context: &Context<'_>) -> 
             };
             queries::validate_query(&request, context).map(Payload::One)
         })(),
-        "run_query" => (|| {
-            let request = queries::QueryRun {
-                query: args.required("query")?,
-                platform: args.required("platform")?,
-                tenant: args.string("tenant", "")?,
-                live: args.boolean("live", false)?,
-                rule: args.string("rule", "")?,
-                since: args.string("since", "24h")?,
-                limit: args.integer("limit", queries::MAX_QUERY_ROWS)?,
-                language: args.string("language", "")?,
-                index: args.string("index", "")?,
-            };
-            if let Some(problem) = &context.workspace_problem {
-                return Err(problem.clone());
-            }
-            queries::run_query(&request, context).map(Payload::One)
-        })(),
+        "explain_query" => explain_query(&args, context).map(Payload::One),
+        "run_query" => run_query(&args, context).map(Payload::One),
         "deploy_rule" => deploy_rule(&args, context).map(Payload::One),
         backtest::TOOL => backtest::tool(&args, context).map(Payload::One),
         other => return error_result(&format!("Unknown tool: {other}")),
@@ -157,6 +142,37 @@ fn answer(name: &str, arguments: &Map<String, Value>, context: &Context<'_>) -> 
         // A tool that raised is reported as an error result naming it.
         Err(message) => error_result(&format!("Error executing tool {name}: {message}")),
     }
+}
+
+/// `run_query`'s arguments, for a workspace that can be read.
+fn run_query(args: &Args<'_>, context: &Context<'_>) -> Result<Json, String> {
+    let request = queries::QueryRun {
+        query: args.required("query")?,
+        platform: args.required("platform")?,
+        tenant: args.string("tenant", "")?,
+        live: args.boolean("live", false)?,
+        rule: args.string("rule", "")?,
+        since: args.string("since", "24h")?,
+        limit: args.integer("limit", queries::MAX_QUERY_ROWS)?,
+        language: args.string("language", "")?,
+        index: args.string("index", "")?,
+    };
+    if let Some(problem) = &context.workspace_problem {
+        return Err(problem.clone());
+    }
+    queries::run_query(&request, context)
+}
+
+/// `explain_query`'s arguments: a query, or a rule.
+fn explain_query(args: &Args<'_>, context: &Context<'_>) -> Result<Json, String> {
+    let request = queries::QueryExplained {
+        query: args.string("query", "")?,
+        platform: args.string("platform", "")?,
+        language: args.string("language", "")?,
+        rule: args.string("rule", "")?,
+        tenant: args.string("tenant", "")?,
+    };
+    queries::explain_query(&request, context)
 }
 
 /// `deploy_rule`'s arguments; `platform` may be left out.
@@ -233,6 +249,8 @@ pub fn failed_result(payload: &Json) -> Value {
 ///   A verdict is the answer, `valid: false` included: the offline check of an
 ///   invalid query, and a live check every tenant answered (the MCP payload
 ///   adds `valid` to it).
+/// - `explain_query`: nothing was explained (an argument is refused, the rule is not
+///   found, or no query of it has a module).
 /// - `run_query`: the call failed (`status: "failed"`, `supported: false`): it
 ///   did not run, or no tenant answered it. A call that failed on some tenants
 ///   and answered on others is a failure too: its rows are in the payload.
@@ -257,6 +275,7 @@ fn is_failure(name: &str, payload: &Json) -> bool {
             flag("supported") == Some(false)
                 || (text("status") == Some("failed") && flag("valid") != Some(false))
         }
+        "explain_query" => text("status") == Some("failed"),
         "run_query" => flag("supported") == Some(false) || text("status") == Some("failed"),
         backtest::TOOL => backtest::is_failure(payload),
         "deploy_rule" => text("action") == Some("error"),

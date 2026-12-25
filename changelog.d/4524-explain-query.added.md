@@ -1,0 +1,4 @@
+- **`opentide explain query` says what a query or a rule really does** ([#4524](https://github.com/opentidehq/opentide/issues/4524)). It writes out what the query does not show: the limits and defaults the platform adds, the calls whose answer nobody can compute from the query, and what the vendor does not document. For a rule it adds when it runs and what counts as one alert, as deploy sends it.
+  - `--json` has the whole meaning of the query as a module of the [detection MIR](https://github.com/opentidehq/specifications/blob/main/specs/mir.md).
+  - KQL, SPL, CQL, S1QL, PowerQuery, Exabeam, Datadog, YARA-L, Falco and Sigma queries are explained. No tenant is contacted.
+  - The MCP server has it as the `explain_query` tool.

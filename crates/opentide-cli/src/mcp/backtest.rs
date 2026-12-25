@@ -75,6 +75,10 @@ pub fn definition() -> Value {
 }
 
 /// The arguments of one call.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the tool's flags, each an argument of its own"
+)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BacktestRule {
     /// `uuid`: a rule's UUID.
@@ -89,6 +93,8 @@ pub struct BacktestRule {
     pub window: String,
     /// `as_deployed`.
     pub as_deployed: bool,
+    /// `exclusions`.
+    pub exclusions: bool,
     /// `samples`: grouping keys to add, at most [`MAX_SAMPLES`].
     pub samples: i64,
     /// `plan`.
@@ -137,6 +143,7 @@ pub fn read(args: &Args<'_>) -> Result<BacktestRule, String> {
         tenant: args.string("tenant", "")?,
         window: args.string("window", "")?,
         as_deployed: args.boolean("as_deployed", false)?,
+        exclusions: args.boolean("exclusions", false)?,
         samples: args.integer("samples", 0)?,
         plan: args.boolean("plan", false)?,
         live: args.boolean("live", false)?,
@@ -257,6 +264,9 @@ fn command(request: &BacktestRule) -> (Vec<String>, bool) {
     }
     if request.as_deployed {
         argv.push("--as-deployed".to_owned());
+    }
+    if request.exclusions {
+        argv.push("--exclusions".to_owned());
     }
     let capped = request.samples > MAX_SAMPLES;
     let samples = request.samples.min(MAX_SAMPLES);
@@ -411,6 +421,9 @@ fn live_step(request: &BacktestRule) -> Json {
     }
     if request.as_deployed {
         put("as_deployed", Json::Bool(true));
+    }
+    if request.exclusions {
+        put("exclusions", Json::Bool(true));
     }
     if request.samples > 0 {
         put("samples", Json::Int(request.samples.min(MAX_SAMPLES)));
@@ -869,6 +882,7 @@ mod tests {
                     tenant: " prod , ,eu ".to_owned(),
                     window: "7d".to_owned(),
                     as_deployed: true,
+                    exclusions: true,
                     samples: 5,
                     plan: false,
                     live: true,
@@ -891,6 +905,7 @@ mod tests {
                 "--window",
                 "7d",
                 "--as-deployed",
+                "--exclusions",
                 "--samples",
                 "5",
             ])

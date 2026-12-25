@@ -11,6 +11,10 @@ Explain a diagnostic code and how to fix it
 Prints what the code means, an example, and how to fix it.
 
 Usage: opentide explain [code]
+       opentide explain <COMMAND>
+
+Commands:
+  query  Explain what the engine does with a query or a rule
 
 Arguments:
   [code]
@@ -23,5 +27,6 @@ Options:
 Examples:
   $ opentide explain vocab_unknown
   $ opentide explain
+  $ opentide explain query --platform sentinel 'SecurityEvent | take 10'
 
 ━━━ stderr · empty

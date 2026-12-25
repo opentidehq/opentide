@@ -1,0 +1,2 @@
+- **KQL's `[ 'name' ]` is read as a name** with spaces, line breaks or comments inside the brackets, and with any kind of string (`[@'name']`), as Kusto reads it; it was a syntax error ([#4938](https://github.com/opentidehq/opentide/issues/4938)).
+- **A KQL query with five or more one-item lists in `dynamic(...)` is no longer refused**: `dynamic({"a": ["x"], "b": ["y"], …})` was a syntax error ([#5000](https://github.com/opentidehq/opentide/issues/5000)).

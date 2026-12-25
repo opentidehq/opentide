@@ -1,0 +1,128 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: explain.query/json/tide-corpus/rule
+---
+args: opentide --json explain query --rule 00000000-0000-4000-8003-000000000001
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "command": "explain query",
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "1 of 1 query explained",
+  "next_actions": [],
+  "ok": true,
+  "queries": [
+    {
+      "label": null,
+      "language": "kql",
+      "left_out": [],
+      "limits": [
+        {
+          "column": null,
+          "end_column": null,
+          "end_line": null,
+          "from": "engine",
+          "line": null,
+          "of": "schedule delay",
+          "value": "\"5m\""
+        }
+      ],
+      "missing": [],
+      "module": {
+        "alert": {
+          "schedule": {
+            "delay": {
+              "from": "engine",
+              "value": "5m"
+            },
+            "every": {
+              "from": "rule",
+              "value": "1h"
+            },
+            "lookback": {
+              "from": "rule",
+              "value": "2h"
+            }
+          },
+          "unit": "run"
+        },
+        "language": "kql",
+        "mir": "1.0",
+        "plans": {
+          "main": {
+            "at": [
+              40,
+              46
+            ],
+            "input": {
+              "at": [
+                16,
+                37
+              ],
+              "input": {
+                "at": [
+                  0,
+                  13
+                ],
+                "name": "SecurityEvent",
+                "node": "source"
+              },
+              "node": "filter",
+              "where": {
+                "at": [
+                  22,
+                  37
+                ],
+                "both_missing": "unknown",
+                "missing": false,
+                "op": "eq",
+                "test": {
+                  "at": [
+                    22,
+                    29
+                  ],
+                  "field": "EventID"
+                },
+                "values": [
+                  {
+                    "at": [
+                      33,
+                      37
+                    ],
+                    "const": 4688
+                  }
+                ],
+                "written": "=="
+              }
+            },
+            "n": 1,
+            "node": "keep",
+            "order": [],
+            "per": []
+          }
+        },
+        "profile": "kql/1"
+      },
+      "not_computed": [],
+      "open": [],
+      "platform": "sentinel",
+      "query": "SecurityEvent\n| where EventID == 4688\n| take 1",
+      "reason": null
+    }
+  ],
+  "rule": {
+    "name": "Sentinel KQL Rule",
+    "uuid": "00000000-0000-4000-8003-000000000001"
+  },
+  "schema_version": 1,
+  "status": "completed",
+  "summary": {
+    "explained": 1,
+    "queries": 1
+  }
+}
+
+━━━ stderr · empty

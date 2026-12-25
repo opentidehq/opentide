@@ -1,11 +1,13 @@
 ---
 title: opentide explain
-description: What a diagnostic code means, an example, and how to fix it.
+description: What a diagnostic code means, and what a query or a rule does.
 ---
 
 # opentide explain
 
 `opentide explain` prints the page for one diagnostic code: what it means, an example, and how to fix it. Every finding `opentide validate`, `opentide lint`, `opentide doctor` and the language server report carries a `code`, and so does every failed command (`failure.code`, see [JSON output](./json-output.md#failure-codes)). With no code it lists them all.
+
+`opentide explain query` says what a query or a rule does ([below](#a-query-or-a-rule)).
 
 ```bash
 opentide explain vocab_unknown
@@ -90,13 +92,70 @@ error: No diagnostic code "vocab_unknwn". Run 'opentide explain' to list them.
   help: did you mean "vocab_unknown"?
 ```
 
+## A query or a rule
+
+A query means more than it says: an operator ignores case, a missing field passes or fails a test, the engine cuts the result at a limit, and the platform waits a few minutes before each run. `opentide explain query` writes all of that out, from the query's module in the [detection MIR](https://github.com/opentidehq/specifications/blob/main/specs/mir.md), a small language that every query language is translated into. It contacts no tenant.
+
+```bash
+opentide explain query --platform sentinel "SigninLogs | where ResultType != 0"
+opentide explain query --query-file hunt.cql
+opentide explain query --file objects/rules/sentinel-kql-rule.yaml
+opentide --json explain query --rule 00000000-0000-4000-8003-000000000001
+```
+
+| Option | Meaning |
+|--------|---------|
+| `QUERY` | A query; `-` reads it from stdin |
+| `--query-file` | A file with a query, in the language of its extension |
+| `--rule`, `--file` | A rule, by its UUID or its path. It is explained as deploy sends it, on each platform it configures |
+| `--platform` | The platform of the query, which also says its language; for a rule, only this platform's block |
+| `--language` | The language of a query, on a platform with several |
+| `--tenant` | The tenant whose modifiers, exclusions and Splunk macros the rule gets |
+
+```bash
+opentide explain query --file objects/rules/sentinel-kql-rule.yaml
+```
+
+```text output-of="opentide explain query --file objects/rules/sentinel-kql-rule.yaml"
+Sentinel KQL Rule
+
+sentinel · kql
+
+Limits that the query does not write
+  schedule delay: "5m", the engine's, which cannot be changed
+
+What it does
+  rows of SecurityEvent
+  where
+    EventID = 4688
+  keep the first 1, which the engine picks
+  alert
+    schedule: {every: 1h, lookback: 2h, delay: 5m by engine}
+    unit: run
+```
+
+What the query does not show comes first, each part only when it has something to say:
+
+| Part | `--json` | What it lists |
+|------|----------|---------------|
+| Not known | `open` | What the vendor does not document, and the result depends on |
+| Not computed | `not_computed` | Calls whose answer the query alone does not give: a random number, a saved search that is not in the workspace, a function opentide does not translate |
+| Limits that the query does not write | `limits` | Defaults and fixed limits of the platform |
+| Left out of the module | `left_out` | Parts of the query that change no result |
+| Not said of the rule | `missing` | What of the rule the module does not say |
+
+With `--json`, each entry of `queries` also has the `query`, its `platform` and `language`, and the whole `module`. A query without a module has `module: null` and the `reason`. Positions are 1-based, in characters of `query`.
+
+KQL, SPL, CQL, S1QL, PowerQuery, Exabeam, Datadog, YARA-L, Falco and Sigma queries are explained. Elastic's languages and Lucene are not yet, and YARA rules read a file and not events, so they never are.
+
 ## Exit codes
 
 | Code | When |
 |------|------|
-| `0` | The page, or the list, was printed |
-| `2` | The code is not a diagnostic code |
+| `0` | The page, the list or the explanation was printed |
+| `1` | No query has a module: it does not parse, or opentide does not explain its language |
+| `2` | The code is not a diagnostic code, or an option of `explain query` is refused |
 
 ## Source
 
-`crates/opentide-cli/src/commands/explain.rs`, `crates/opentide-cli/src/explain.rs`, and the pages in `src/opentide/data/diagnostics/`, from which `cargo xtask codegen` renders [Diagnostic codes](./diagnostics.md).
+`crates/opentide-cli/src/commands/explain.rs`, `crates/opentide-cli/src/commands/explain_query.rs`, `crates/opentide-cli/src/explain.rs`, and the pages in `src/opentide/data/diagnostics/`, from which `cargo xtask codegen` renders [Diagnostic codes](./diagnostics.md).

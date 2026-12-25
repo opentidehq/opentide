@@ -72,7 +72,7 @@ fn lex_kql_reading(source: &str, index_at: &[TextSize]) -> Vec<Lexeme> {
 ///   subtraction of names (`a - b`), so it is split; after a `(` or a `,`
 ///   it may start one, unless the parser said it starts an expression;
 /// - `['k']` after a value (`d['k']`, `d.['k']`) is an index, not a quoted
-///   name: split into `[`, the string and `]`.
+///   name, and one in a `dynamic(...)` is a list: `[`, the string and `]`.
 ///
 /// It reads at most `fix_k() = 4` bytes of the source for each byte of
 /// it, added to `reads` (`fix_spans`).

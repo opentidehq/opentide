@@ -3646,6 +3646,7 @@ dependencies = [
  "opentide-connectors",
  "opentide-core",
  "opentide-dataset",
+ "opentide-lower",
  "opentide-lsp",
  "opentide-schema",
  "opentide-workspace",

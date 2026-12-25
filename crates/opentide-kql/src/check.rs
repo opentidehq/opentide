@@ -2997,6 +2997,8 @@ mod tests {
             "union database(\"db\").T1, cluster(\"c\").database(\"db\").T2",
             "union workspace(\"w\").Sec*, SigninLogs",
             "cluster(\"c\").database(\"d\").['My Table'] | take 1",
+            "database(\"d\").[ 'T' ]",
+            "database(\"d\").[@'T']",
             "SecurityEvent | join (database(\"d\").T) on Key",
             "['SecurityEvent'] | take 1",
             "search in (['SecurityEvent'], Sec*) \"x\"",
@@ -3013,8 +3015,7 @@ mod tests {
             ["Nope2"]
         );
         // Not tables Kusto takes: a scope with no table, scopes out of order
-        // or in another case, a pattern outside a union, a quoted name that
-        // is not a plain string in touching brackets.
+        // or in another case, a pattern outside a union.
         for broken in [
             "cluster(\"c\").database(\"d\")",
             "cluster(\"c\").database(\"d\") | take 1",
@@ -3023,8 +3024,6 @@ mod tests {
             "workspace(\"w\").database(\"d\").T",
             "DATABASE(\"d\").T",
             "database(\"d\").Sec* | take 1",
-            "database(\"d\").[ 'T' ]",
-            "database(\"d\").[@'T']",
         ] {
             assert_eq!(codes_of(broken), [codes::KQL_PARSE_ERROR], "{broken}");
         }
