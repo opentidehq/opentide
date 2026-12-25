@@ -1,5 +1,5 @@
 //! The pipeline of a hunt (profile `search`): `| command body` stages, subqueries, the branches of
-//! `join` and `union`, lambdas, and the postfixes a rule body does not have.
+//! `join` and `union`, and lambdas.
 //!
 //! No word of a pipeline is a keyword of the lexer: `filter`, `by`, `from`, `where`, `limit`, `left`
 //! are fields everywhere else, so a stage re-kinds the word it reads, where it reads it. A word that
@@ -15,9 +15,9 @@
 //! calls that wait on the stack and the profile as they were (docs/internal/proofs.md).
 
 use super::{
-    ADD, Chain, Ctx, EXPECTED_ARGUMENT, EXPECTED_EXPRESSION, K, LITERALS, MISSING_PAREN, NO_PIPE,
-    OR, PIPE_IN_GROUP, STRINGS, Stack, TERM_START, binary, call, close_paren, expr, fail, field,
-    field_set, kind, on_any, paren_expr, query, starts_operand, word_name,
+    ADD, Ctx, EXPECTED_ARGUMENT, EXPECTED_EXPRESSION, K, LITERALS, MISSING_PAREN, NO_PIPE, OR,
+    PIPE_IN_GROUP, STRINGS, Stack, TERM_START, binary, call, close_paren, expr, fail, field,
+    field_set, kind, links, on_any, paren_expr, postfix, query, starts_operand, word_name,
 };
 #[cfg(verus_keep_ghost)]
 use super::{kept, ready, settled};
@@ -769,7 +769,7 @@ pub(super) fn primary(p: &mut Parser<'_>, stack: &mut Stack) -> Option<Completed
         Shape::Call => call(p, stack),
         Shape::Simple => simple(p, stack.ctx),
     };
-    let done = if kind(p, 0) == K::IDENT {
+    let done = if links(p) {
         postfix(p, stack, done)
     } else {
         done
@@ -824,21 +824,6 @@ fn simple(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
         return Some(m.complete(p, K::FIELD.raw()));
     }
     Some(super::simple(p, ctx))
-}
-
-/// The methods and paths after an operand that is no plain name: `(a + b).len()`,
-/// `resources[*].name.len()`, `array_get(resources, 0).name`. Each touches what it follows.
-#[inline(never)]
-fn postfix(
-    p: &mut Parser<'_>,
-    stack: &mut Stack,
-    done: Option<CompletedMarker>,
-) -> Option<CompletedMarker> {
-    Chain::postfix(stack, done?);
-    while Chain::step(p, stack) {
-        expr(p, stack);
-    }
-    Chain::finish(stack)
 }
 
 /// Whether the parser is at `func(a, b) ->`.

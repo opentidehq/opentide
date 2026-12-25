@@ -1,0 +1,90 @@
+---
+source: crates/opentide-s1ql/tests/trees.rs
+expression: "debug_tree(&body.join(\"\\n\"))"
+input_file: crates/testdata/corpus/s1ql/method_call__valid.s1ql
+---
+QUERY@0..138
+  OR_EXPR@0..138
+    AND_EXPR@0..102
+      COMPARISON@0..28
+        METHOD_CALL@0..23
+          FIELD@0..12
+            IDENT@0..9 "resources"
+            ACCESSOR@9..12
+              L_BRACK@9..10 "["
+              STAR@10..11 "*"
+              R_BRACK@11..12 "]"
+          IDENT@12..21 ".name.len"
+          ARG_LIST@21..23
+            L_PAREN@21..22 "("
+            R_PAREN@22..23 ")"
+        WHITESPACE@23..24 " "
+        GT@24..25 ">"
+        WHITESPACE@25..26 " "
+        LITERAL@26..28
+          NUMBER@26..28 "40"
+      WHITESPACE@28..29 " "
+      AND_KW@29..32 "and"
+      WHITESPACE@32..33 " "
+      COMPARISON@33..70
+        METHOD_CALL@33..66
+          PAREN_EXPR@33..60
+            L_PAREN@33..34 "("
+            ADD_EXPR@34..59
+              FIELD@34..53
+                IDENT@34..53 "src.process.cmdline"
+              WHITESPACE@53..54 " "
+              PLUS@54..55 "+"
+              WHITESPACE@55..56 " "
+              LITERAL@56..59
+                STRING@56..59 "' '"
+            R_PAREN@59..60 ")"
+          IDENT@60..64 ".len"
+          ARG_LIST@64..66
+            L_PAREN@64..65 "("
+            R_PAREN@65..66 ")"
+        WHITESPACE@66..67 " "
+        GT@67..68 ">"
+        WHITESPACE@68..69 " "
+        LITERAL@69..70
+          NUMBER@69..70 "3"
+      WHITESPACE@70..71 "\n"
+      METHOD_CALL@71..102
+        FIELD@71..78
+          IDENT@71..75 "tags"
+          ACCESSOR@75..78
+            L_BRACK@75..76 "["
+            STAR@76..77 "*"
+            R_BRACK@77..78 "]"
+        IDENT@78..92 ".name.contains"
+        ARG_LIST@92..102
+          L_PAREN@92..93 "("
+          LITERAL@93..96
+            STRING@93..96 "'a'"
+          COMMA@96..97 ","
+          WHITESPACE@97..98 " "
+          LITERAL@98..101
+            STRING@98..101 "'b'"
+          R_PAREN@101..102 ")"
+    WHITESPACE@102..103 " "
+    OR_KW@103..105 "or"
+    WHITESPACE@105..106 " "
+    COMPARISON@106..138
+      METHOD_CALL@106..129
+        CALL@106..124
+          IDENT@106..115 "array_get"
+          ARG_LIST@115..124
+            L_PAREN@115..116 "("
+            FIELD@116..120
+              IDENT@116..120 "tags"
+            COMMA@120..121 ","
+            WHITESPACE@121..122 " "
+            LITERAL@122..123
+              NUMBER@122..123 "0"
+            R_PAREN@123..124 ")"
+        IDENT@124..129 ".name"
+      WHITESPACE@129..130 " "
+      EQ@130..131 "="
+      WHITESPACE@131..132 " "
+      LITERAL@132..138
+        STRING@132..138 "'prod'"
