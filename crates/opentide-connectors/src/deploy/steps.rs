@@ -205,7 +205,8 @@ impl<'r> Rule<'r> {
                 self.ask.rule_id@,
                 Identity::Recorded,
             ) && !self.ask.adopt && (*end matches Ok(done) ==> left(done)),
-            r matches Step::LookUp(looking) ==> looking.stale() is None && self.ask.adopt,
+            r matches Step::LookUp(looking) ==> looking.stale() is None && looking.said() is None
+                && self.ask.adopt,
             r matches Step::Send(_, sending) ==> sending.grounds() is Asked || sending.grounds()
                 is Recorded,
     )]

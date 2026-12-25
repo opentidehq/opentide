@@ -35,7 +35,7 @@ use super::listed::{Held, Place};
 use super::listed::{Seen, lists, marks_one};
 use super::steps::Rule;
 #[cfg(verus_keep_ghost)]
-use super::steps::{Ask, Grounds, grounded};
+use super::steps::{Ask, Grounds, grounded, only_ours};
 #[cfg(verus_keep_ghost)]
 use crate::connector::Operation;
 
