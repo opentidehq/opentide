@@ -6,8 +6,8 @@
 //! workspace folder, so the server indexes all of it), `initialized` and
 //! `textDocument/didOpen`, answers any request the server makes with `null`,
 //! and stops the clock at the first diagnostics for the opened document. It
-//! then shuts the server down (`shutdown`, `exit`) and reaps it with
-//! `wait4(2)` for its peak RSS. A server that does not exit within
+//! then shuts the server down: its peak RSS is read between the answer to
+//! `shutdown` and `exit` ([`measure::running_peak_rss`]). A server that does not exit within
 //! [`EXIT_TIMEOUT`] of `exit`, or does not answer within the
 //! timeout is killed and the run fails.
 
@@ -95,26 +95,8 @@ pub fn first_diagnostics(
     document: &Path,
     inject: Option<Duration>,
 ) -> Result<FirstDiagnostics> {
-    first_diagnostics_with(program, args, run, document, inject, || {})
-}
-
-/// [`first_diagnostics`], calling `before_spawn` between the reset of
-/// xtask's high-water mark and the spawn (the tests fault memory there).
-fn first_diagnostics_with(
-    program: &Path,
-    args: &[OsString],
-    run: &RunDir,
-    document: &Path,
-    inject: Option<Duration>,
-    before_spawn: impl FnOnce(),
-) -> Result<FirstDiagnostics> {
-    let (outcome, peak_rss_bytes) = run_server(
-        program,
-        args,
-        run,
-        document,
-        before_spawn,
-        |stdin, messages, session| {
+    let (outcome, peak_rss_bytes) =
+        run_server(program, args, run, document, |stdin, messages, session| {
             drive(
                 stdin,
                 messages,
@@ -124,8 +106,7 @@ fn first_diagnostics_with(
                 session.start,
                 inject,
             )
-        },
-    )?;
+        })?;
     let (elapsed, diagnostics) = outcome;
     Ok(FirstDiagnostics {
         sample: Sample {
@@ -146,17 +127,15 @@ struct SessionInfo {
 }
 
 /// Spawns `program args` in `run.workspace`, runs `drive` against its stdio
-/// (it must end the session with `shutdown` and `exit`), reaps the server
-/// and returns what `drive` returned with the server's peak RSS. A server
-/// that does not exit within [`EXIT_TIMEOUT`], exits with a status other
-/// than 0, or whose peak RSS does not exceed xtask's own by more than
-/// [`measure::OWN_RSS_MARGIN`] fails the run.
+/// (it must end the session with an answered `shutdown`), reads the server's
+/// peak RSS, sends `exit`, reaps the server and returns what `drive` returned
+/// with that peak. A server that does not exit within [`EXIT_TIMEOUT`], or
+/// exits with a status other than 0, fails the run.
 fn run_server<T>(
     program: &Path,
     args: &[OsString],
     run: &RunDir,
     document: &Path,
-    before_spawn: impl FnOnce(),
     drive: impl FnOnce(
         &mut ChildStdin,
         &mpsc::Receiver<Result<Option<Value>>>,
@@ -175,14 +154,9 @@ fn run_server<T>(
     let root_uri = file_uri(&root);
     let uri = file_uri(&path);
 
-    // The floor is read as soon as the exec is done, not after the reap:
-    // the reader thread and the messages below are xtask's, never the
-    // server's (`measure::spawn`).
     let measure::Spawned {
-        mut child,
-        start,
-        own_peak_rss: floor,
-    } = measure::spawn(&mut command, before_spawn)?;
+        mut child, start, ..
+    } = measure::spawn(&mut command, || {})?;
     let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         let _ = child.kill();
         let _ = measure::reap(child);
@@ -206,7 +180,11 @@ fn run_server<T>(
         text,
         start,
     };
-    let session = drive(&mut stdin, &messages, &info);
+    let session = drive(&mut stdin, &messages, &info).and_then(|found| {
+        let peak = measure::running_peak_rss(&child)?;
+        write_message(&mut stdin, &json!({ "jsonrpc": "2.0", "method": "exit" }))?;
+        Ok((found, peak))
+    });
     drop(stdin);
     let outcome = match session {
         Ok(found) => Ok(found),
@@ -221,13 +199,13 @@ fn run_server<T>(
     let deadline = Instant::now() + EXIT_TIMEOUT;
     let reaped = measure::reap_by(child, deadline);
     drop(reader);
-    let (peak_rss_bytes, exit_code) = reaped.with_context(|| {
+    let (reaped_peak, exit_code) = reaped.with_context(|| {
         format!(
             "{} did not exit within {EXIT_TIMEOUT:?} of `exit`",
             program.display()
         )
     })?;
-    let found = outcome.with_context(|| {
+    let (found, peak) = outcome.with_context(|| {
         format!(
             "{} (stderr: {})",
             program.display(),
@@ -240,9 +218,7 @@ fn run_server<T>(
             run.stderr_tail().trim()
         );
     }
-    // Last: a server that failed says why above, not that its RSS was small.
-    measure::distinct_from_own(peak_rss_bytes, floor)?;
-    Ok((found, peak_rss_bytes))
+    Ok((found, peak.unwrap_or(reaped_peak)))
 }
 
 /// The session: returns the time to the first diagnostics for `uri` and
@@ -319,7 +295,6 @@ fn drive(
     wait_for(stdin, messages, start, |m| {
         m.get("id") == Some(&json!(2)) && m.get("method").is_none()
     })?;
-    write_message(stdin, &json!({ "jsonrpc": "2.0", "method": "exit" }))?;
     Ok((elapsed, count))
 }
 
@@ -412,14 +387,10 @@ pub fn editor_latency(
     document: &Path,
     keystroke: Keystroke,
 ) -> Result<EditorLatency> {
-    let ((worst, first_pull, repeat_pull), peak_rss_bytes) = run_server(
-        program,
-        args,
-        run,
-        document,
-        || {},
-        |stdin, messages, session| drive_editor(stdin, messages, session, keystroke),
-    )?;
+    let ((worst, first_pull, repeat_pull), peak_rss_bytes) =
+        run_server(program, args, run, document, |stdin, messages, session| {
+            drive_editor(stdin, messages, session, keystroke)
+        })?;
     Ok(EditorLatency {
         sample: Sample {
             wall_s: worst.as_secs_f64(),
@@ -457,13 +428,8 @@ pub fn tokens_during_pull(
     run: &RunDir,
     document: &Path,
 ) -> Result<TokensDuringPull> {
-    let ((tokens, pull), peak_rss_bytes) = run_server(
-        program,
-        args,
-        run,
-        document,
-        || {},
-        |stdin, messages, session| {
+    let ((tokens, pull), peak_rss_bytes) =
+        run_server(program, args, run, document, |stdin, messages, session| {
             start_editor(stdin, messages, session)?;
             let request = |stdin: &mut ChildStdin, id: i64, method: &str, params: Value| {
                 write_message(
@@ -495,10 +461,8 @@ pub fn tokens_during_pull(
             let measured = (at(4)?.duration_since(asked), at(3)?.duration_since(began));
             request(stdin, 5, "shutdown", Value::Null)?;
             wait_for_all(stdin, messages, session.start, &[5])?;
-            write_message(stdin, &json!({ "jsonrpc": "2.0", "method": "exit" }))?;
             Ok(measured)
-        },
-    )?;
+        })?;
     Ok(TokensDuringPull {
         sample: Sample {
             wall_s: tokens.as_secs_f64(),
@@ -714,7 +678,6 @@ fn drive_editor(
     wait_for(stdin, messages, session.start, |m| {
         m.get("id") == Some(&json!(2_000_000)) && m.get("method").is_none()
     })?;
-    write_message(stdin, &json!({ "jsonrpc": "2.0", "method": "exit" }))?;
     Ok((worst, first_pull, repeat_pull))
 }
 
@@ -781,12 +744,9 @@ mod tests {
 
     /// A language server in `sh` that answers just enough: `initialize`, the
     /// first diagnostics for the opened document, `shutdown` and `exit`.
-    /// `{prelude}` runs first (a `dd` that peaks at a known size, or
-    /// nothing); the shell and its `dd`, `tr` and `sed` children otherwise
-    /// peak far below this test process.
+    /// It peaks far below this test process.
     #[cfg(target_os = "linux")]
     const STUB_SERVER: &str = r#"#!/bin/sh
-{prelude}
 send() { printf 'Content-Length: %d\r\n\r\n%s' "${#1}" "$1"; }
 while :; do
   len=
@@ -808,13 +768,9 @@ while :; do
 done
 "#;
 
-    /// Runs the stub server (with `prelude`) on a one-rule workspace.
+    /// Runs the stub server on a one-rule workspace.
     #[cfg(target_os = "linux")]
-    fn stub_session(
-        name: &str,
-        prelude: &str,
-        before_spawn: impl FnOnce(),
-    ) -> Result<FirstDiagnostics> {
+    fn stub_session(name: &str) -> Result<FirstDiagnostics> {
         let temp = tempfile::Builder::new()
             .prefix(&format!("xtask-bench-lsp-{name}-"))
             .tempdir()
@@ -824,69 +780,25 @@ done
         std::fs::create_dir_all(source.join("objects/rules")).unwrap();
         std::fs::write(source.join("objects/rules/a.yaml"), "name: a\n").unwrap();
         let server = dir.join("server");
-        crate::script::write_executable(&server, &STUB_SERVER.replace("{prelude}", prelude))
-            .unwrap();
+        crate::script::write_executable(&server, STUB_SERVER).unwrap();
         let run = RunDir::prepare(&dir.join("run"), Some(&source)).unwrap();
-        first_diagnostics_with(
-            &server,
-            &[],
-            &run,
-            Path::new("objects/rules/a.yaml"),
-            None,
-            before_spawn,
-        )
+        first_diagnostics(&server, &[], &run, Path::new("objects/rules/a.yaml"), None)
     }
 
-    // The floor reads /proc (VmHWM, clear_refs): Linux only.
+    // #5081: a server that peaks below xtask is measured, not refused.
+    // Reads /proc (VmHWM): Linux only.
     #[cfg(target_os = "linux")]
     #[test]
-    fn memory_xtask_touches_after_the_reset_is_part_of_the_lsp_floor() {
-        if !crate::bench::measured_alone(
-            module_path!(),
-            "memory_xtask_touches_after_the_reset_is_part_of_the_lsp_floor",
-        ) {
-            return;
-        }
-        // No ballast: 16 MiB touched between the reset and the spawn is in
-        // the floor the server inherits, so the stub, which completes the
-        // session, is refused. A floor read before that window would let it
-        // pass for a server that peaks above xtask.
-        let mut late = Vec::new();
-        let error = stub_session("late", "", || {
-            late = vec![1u8; 16 << 20];
-            std::hint::black_box(&late);
-        })
-        .unwrap_err();
-        drop(late);
-        assert!(
-            format!("{error:#}").contains("does not exceed xtask's own"),
-            "{error:#}"
-        );
-    }
-
-    // The floor reads /proc (VmHWM, clear_refs): Linux only.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn memory_xtask_freed_before_the_spawn_does_not_raise_the_lsp_floor() {
-        if !crate::bench::measured_alone(
-            module_path!(),
-            "memory_xtask_freed_before_the_spawn_does_not_raise_the_lsp_floor",
-        ) {
-            return;
-        }
-        // 256 MiB touched and freed (its own mapping, unmapped on free):
-        // without the reset of VmHWM before the spawn, a server peaking at
-        // 64 MiB would inherit this process's 256 MiB peak as its floor, and
-        // the guard would refuse it.
-        let freed = vec![1u8; 256 << 20];
-        std::hint::black_box(&freed);
-        drop(freed);
-        let prelude = "dd if=/dev/zero of=/dev/null bs=64M count=1 2>/dev/null";
-        let first = stub_session("freed", prelude, || {}).unwrap();
+    fn the_servers_peak_is_its_own_whatever_xtask_holds() {
+        // Held across the spawn: a child's `ru_maxrss` is at least this.
+        let held = vec![1u8; 64 << 20];
+        std::hint::black_box(&held);
+        let first = stub_session("held").unwrap();
+        drop(held);
         let peak = first.sample.peak_rss_bytes;
         assert!(
-            (64 << 20..200 << 20).contains(&peak),
-            "the server reported {peak} bytes"
+            (100 << 10..32 << 20).contains(&peak),
+            "a shell reported {peak} bytes"
         );
         assert_eq!(first.diagnostics, 0);
     }
