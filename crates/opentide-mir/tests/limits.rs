@@ -519,3 +519,146 @@ fn a_given_value_that_nests_too_deep_lacks_depth() {
         Err(Lacks::Depth)
     ));
 }
+
+/// Rows in no order, each of a group of its own.
+fn scattered(i: usize) -> Row {
+    let n = i64::try_from(i * 7_919 % 20_000).unwrap();
+    vec![("n".to_owned(), Value::Int(n))]
+}
+
+/// A group is found by halving the keys that stand in order, so the steps of
+/// many groups grow with the rows, not with their square.
+#[test]
+fn many_groups_are_evaluated() {
+    let group = json!({"node": "group", "input": source(), "keys": [["k", field("n")]],
+        "aggs": [{"name": "c", "agg": "count"}], "missing_key": "drop"});
+    let trace = events(20_000, scattered);
+    let got = given(&json!({"main": group}), &trace, None).ok().unwrap();
+    let int = |of: &Value| {
+        let Value::Int(n) = of else {
+            panic!("no integer")
+        };
+        *n
+    };
+    let mut keys: Vec<i64> = Vec::new();
+    for row in &got[0].rows {
+        assert_eq!(int(&row.row[0].1), 1);
+        keys.push(int(&row.row[1].1));
+    }
+    keys.sort_unstable();
+    assert_eq!(keys, (0..20_000).collect::<Vec<i64>>());
+}
+
+/// A long search takes steps: each of these compares far more than it reads.
+#[test]
+fn long_searches_lack_budget() {
+    let stars = "*a".repeat(300);
+    let dots = vec!["a"; 400].join(".");
+    let object: serde_json::Map<String, Json> =
+        (0..3_000).map(|i| (format!("{i:x}"), json!(0))).collect();
+    let object = Json::Object(object).to_string();
+    let columns: Vec<Json> = (0..600)
+        .map(|i| json!([format!("{i:050}"), {"const": 1}]))
+        .collect();
+    let map = |of: Json| {
+        let mut map = json!({"node": "map", "input": source(), "set": []});
+        map.as_object_mut()
+            .unwrap()
+            .extend(of.as_object().unwrap().clone());
+        map
+    };
+    let apply = json!({"node": "apply", "input": source(), "params": [], "kind": "left",
+        "plan": {"node": "source", "name": stars}});
+    let present = |name: &str| json!({"present": field(name)});
+    let inside = json!({"any": vec![present("l.x"); 200]});
+    let glob = json!({"test": field("t"), "op": "glob", "values": [{"const": stars}],
+        "case": "exact", "missing": false});
+    let filter = |of: Json| json!({"node": "filter", "input": source(), "where": of});
+    let cases = [
+        ("a wildcard name of a source", apply),
+        (
+            "a wildcard name of a column",
+            map(json!({"drop_like": [stars]})),
+        ),
+        ("a name with many dots", filter(present(&dots))),
+        ("a name read in each element", filter(inside)),
+        ("a pattern", filter(glob)),
+        (
+            "the names of an object",
+            map(json!({"set": [["a", call("size",
+            &json!([call("parse_json", &json!([{"const": object}]))]))]]})),
+        ),
+        ("the names of a row", map(json!({"set": columns}))),
+    ];
+    let trace = events(100, |_| {
+        vec![
+            ("t".to_owned(), Value::Str("a".repeat(2_000))),
+            (
+                "l".to_owned(),
+                Value::List((0..1_000).map(Value::Int).collect()),
+            ),
+            ("a".repeat(300), Value::Int(1)),
+        ]
+    });
+    for (what, plan) in cases {
+        let plans = json!({"main": plan});
+        let got = given(&plans, &trace, Some(50_000));
+        assert!(matches!(got, Err(Lacks::Budget)), "{what}");
+        assert!(given(&plans, &trace, None).is_ok(), "{what}");
+    }
+}
+
+/// What a run compares with earlier ones takes steps too: its alerts, its
+/// guardrails and its schedule.
+#[test]
+fn long_histories_lack_budget() {
+    let schedule = json!({"every": "1m", "lookback": "100h"});
+    let seconds: Vec<String> = (1..2_000).map(|s| format!("{s}s")).collect();
+    let cases = [
+        (
+            "alerts by their events",
+            json!({"schedule": schedule, "unit": "row",
+            "dedup": {"by": "events", "for": null}}),
+        ),
+        (
+            "guardrails",
+            json!({"schedule": schedule, "unit": "row",
+            "guardrails": vec![json!({"n": 100_000_000, "per": "100h"}); 200]}),
+        ),
+        (
+            "reruns",
+            json!({"schedule": {"every": "1m", "lookback": "5m", "reruns": seconds},
+            "unit": "row"}),
+        ),
+    ];
+    let mut trace = events(100, user);
+    let end = trace.times[0];
+    trace.times = (0..40).map(|run| end + run * MINUTE).collect();
+    let plans = json!({"main": source()});
+    for (what, alert) in cases {
+        let got = raised(&plans, &alert, &trace, Some(25_000));
+        assert!(matches!(got, Err(Lacks::Budget)), "{what}");
+    }
+}
+
+/// Alerts are compared with each other only where the rule asks, and a text
+/// that holds back later ones is a short comparison.
+#[test]
+fn many_alerts_of_an_ordinary_rule_are_evaluated() {
+    let schedule = json!({"every": "5m", "lookback": "1000h"});
+    let suppressed = json!({"schedule": schedule, "unit": "row", "suppression": {
+        "by": [field("u")], "missing_key": "same", "what": "alert", "for": "1h"}});
+    let cases = [
+        (json!({"schedule": schedule, "unit": "row"}), 10_000),
+        (suppressed, 3_000),
+    ];
+    for (alert, many) in cases {
+        let got = raised(
+            &json!({"main": source()}),
+            &alert,
+            &events(many, user),
+            None,
+        );
+        assert!(got.is_ok_and(|all| !all.is_empty()), "{alert}");
+    }
+}

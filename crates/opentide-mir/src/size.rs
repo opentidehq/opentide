@@ -11,7 +11,7 @@ use opentide_semantics::words::{ListKey, Maps};
 use crate::alike::Keys;
 use crate::budget::{Budget, MOST_NESTED};
 use crate::columns::column_of_row;
-use crate::compared::Operator;
+use crate::compared::{Comparison, Operator};
 use crate::given::{Answer, Answers, Ended, Environment, Lacks, Row};
 use crate::hunt::Met;
 use crate::module::Function;
@@ -20,6 +20,7 @@ use crate::read::characters;
 use crate::schedule::Trace;
 use crate::table::Line;
 use crate::value::Value;
+use crate::work::read_json;
 
 /// The bytes a value takes, its texts and what is inside it included. `None`
 /// when it nests deeper than `room`.
@@ -49,7 +50,7 @@ fn bytes(of: &Value, room: usize) -> Option<u64> {
 
 /// The bytes of some values.
 #[verus_spec(decreases room, 2nat)]
-fn bytes_of_all(of: &Vec<Value>, room: usize) -> Option<u64> {
+pub(crate) fn bytes_of_all(of: &Vec<Value>, room: usize) -> Option<u64> {
     let mut sum: u64 = 0;
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -168,6 +169,37 @@ pub(crate) fn hold_ways(budget: &Budget, of: &Vec<Value>, list: ListKey) -> Resu
     budget.spend(ways.saturating_mul(ways) / 16)?;
     budget.hold(ways.saturating_mul((of.len() as u64).saturating_mul(32).saturating_add(24)))?;
     hold_values(budget, of)
+}
+
+/// Takes the steps of finding the groups of a row's keys among this many, where
+/// a key is compared with some of them, and new ones move numbers along.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+pub(crate) fn find_groups(
+    budget: &Budget,
+    keys: &Vec<Option<Vec<Value>>>,
+    groups: usize,
+) -> Result<(), Ended> {
+    let mut sum: u64 = 0;
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= keys@.len(),
+        decreases keys@.len() - i,
+    ))]
+    while i < keys.len() {
+        if let Some(values) = &keys[i] {
+            match bytes_of_all(values, MOST_NESTED) {
+                Some(bytes) => sum = sum.saturating_add(bytes),
+                None => return Err(Ended::Lacks(Lacks::Depth)),
+            }
+        }
+        i += 1;
+    }
+    let moved = (groups as u64 / 512).saturating_mul(keys.len() as u64);
+    budget.spend((sum / 64).saturating_add(moved))
 }
 
 /// Whether nothing nests too deep in what the caller gives.
@@ -498,48 +530,20 @@ pub(crate) fn hold_tables(budget: &Budget, of: &Vec<Vec<Line>>) -> Result<(), En
     Ok(())
 }
 
-/// Takes the steps of comparing a row's keys with those of this many others.
-#[verus_spec(r =>
-    ensures
-        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
-)]
-pub(crate) fn hold_keys(
-    budget: &Budget,
-    of: &Vec<Option<Vec<Value>>>,
-    others: usize,
-) -> Result<(), Ended> {
-    let mut sum: u64 = 0;
-    let mut i: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= of@.len(),
-        decreases of@.len() - i,
-    ))]
-    while i < of.len() {
-        if let Some(key) = &of[i] {
-            match bytes_of_all(key, MOST_NESTED) {
-                Some(more) => sum = sum.saturating_add(more),
-                None => return Err(Ended::Lacks(Lacks::Depth)),
-            }
-        }
-        i += 1;
-    }
-    budget.spend(sum.saturating_mul(others as u64) / 4096)
-}
-
 /// Takes the steps of comparing a value with each of these. A search may start
-/// at every character; the others read both sides once.
+/// at every character; the others read both sides once. What converts them reads
+/// each as a number first.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
 )]
 pub(crate) fn hold_test(
     budget: &Budget,
-    by: Operator,
+    by: Comparison,
     tested: &Value,
     values: &Vec<Value>,
 ) -> Result<(), Ended> {
-    let searches = matches!(by, Operator::Contains | Operator::Glob(_));
+    let searches = matches!(by.op, Operator::Contains | Operator::Glob(_));
     let whole = long(tested);
     let mut sum: u64 = 0;
     let mut i: usize = 0;
@@ -550,15 +554,17 @@ pub(crate) fn hold_test(
     ))]
     while i < values.len() {
         let one = long(&values[i]);
+        // Both are copied, and a search may compare each character with each.
         let read = if searches {
-            whole.saturating_mul(one) / 4096
+            (whole.saturating_mul(one) / 512).saturating_add(whole.saturating_add(one) / 64)
         } else {
-            whole.min(one) / 1024
+            whole.min(one) / 256
         };
         sum = sum.saturating_add(many(&values[i])).saturating_add(read);
         i += 1;
     }
-    budget.spend(sum.saturating_mul(many(tested)) / 4)
+    let all = sum.saturating_mul(many(tested));
+    budget.spend(if by.convert.is_some() { all } else { all / 4 })
 }
 
 /// Holds some rows more.
@@ -580,9 +586,44 @@ pub(crate) fn hold_lines(budget: &Budget, of: &Vec<Line>) -> Result<(), Ended> {
     Ok(())
 }
 
+/// Whether a function computes with numbers.
+#[verus_spec]
+fn is_arithmetic(of: &Function) -> bool {
+    matches!(
+        of,
+        Function::Add
+            | Function::Subtract
+            | Function::Multiply
+            | Function::Divide { .. }
+            | Function::Modulo { .. }
+            | Function::Round { .. }
+            | Function::Bin { .. }
+            | Function::Pow
+            | Function::ListSum
+    )
+}
+
+/// Whether a double is among some values, or a list that may hold one.
+#[verus_spec]
+fn has_real(of: &Vec<Value>) -> bool {
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        if matches!(of[i], Value::Real(_) | Value::List(_)) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// How many elements a value has to a function that reads lists.
 #[verus_spec]
-fn many(of: &Value) -> u64 {
+pub(crate) fn many(of: &Value) -> u64 {
     match of {
         Value::List(all) => all.len() as u64,
         Value::Map(all) => all.len() as u64,
@@ -827,6 +868,14 @@ pub(crate) fn hold_call(
         ),
         _ => (0, 0),
     };
+    if matches!(of, Function::ParseJson { .. }) {
+        read_json(budget, &args[0])?;
+    }
+    if is_arithmetic(of) && has_real(args) {
+        // A double is rounded with whole numbers of any size.
+        let times = if each_element { first } else { 1 };
+        budget.spend(times.saturating_mul(24))?;
+    }
     budget.spend(steps.saturating_add(read))?;
     budget.hold(
         whole
