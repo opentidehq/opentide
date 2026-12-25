@@ -11,7 +11,9 @@ use opentide_parse::{CompletedMarker, Parser, TokenSet};
 /// A word that can name a field in a search comparison.
 const FIELD_WORDS: TokenSet = K::set(&[
     K::IDENT,
+    K::NUMBER_TOKEN,
     K::STRING_TOKEN,
+    K::GLOB_TOKEN,
     K::FIELD_WORD,
     K::SEARCH_WORD_TOKEN,
     K::CALL_WORD,
@@ -130,10 +132,9 @@ pub(super) fn bare_search(p: &mut Parser<'_>) {
 /// `NOT`s and terms, `AND` and `OR` between them, as the children of one
 /// node of `kind`.
 ///
-/// With `commas` (the terms of a parenthesised group), a comma after a term
-/// is a separator that Splunk skips: ESCU's `(a="x" b="y", c="z")` (#4030).
-/// Outside a group Splunk's tokenizer makes `a=x,b=y` one word and refuses it,
-/// so a bare comma stays an error there.
+/// A comma after a term is a separator that Splunk skips: ESCU's
+/// `(a="x" b="y", c="z")` (#4030), `index=a, b=c` (#5106). Outside a group
+/// (`commas` is false), one that glues a word to a comparison's value is an error ([`in_a_word`]).
 fn search_expression(p: &mut Parser<'_>, kind: K, stop_by: bool, commas: bool) {
     let m = p.start();
     let mut first = true;
@@ -171,22 +172,48 @@ fn search_expression(p: &mut Parser<'_>, kind: K, stop_by: bool, commas: bool) {
             }
             None => {}
         }
-        if !term(p, stop_by) {
+        let Some(term) = term(p, stop_by) else {
             if !first || boolean(p).is_some() {
                 p.error("expected a search term");
             }
             break;
-        }
+        };
         first = false;
         after_operator = false;
-        while commas && p.current() == K::COMMA.raw() {
+        while p.current() == K::COMMA.raw() {
+            let glued = !commas && term == Term::Comparison && in_a_word(p);
             p.bump();
+            if glued {
+                p.error_with_advice(
+                    "a comma makes no list (write `field IN (a, b)`): expected a space",
+                );
+            }
         }
         if !(starts_term(p) || boolean(p).is_some()) || (stop_by && at_by(p)) {
             break;
         }
     }
     m.complete(p, kind.raw());
+}
+
+/// Whether the comma at the current token glues a word to the token before it. After a comparison
+/// that is an error: Splunk refuses `a=x,b=y`, and reads `a=x,b` as `a=x` and the word `b`, or, when
+/// it is the whole search, as `a="x,b"`. Its author meant a list. Between two words (`error,fatal`)
+/// the comma is a separator like any other (#5116).
+fn in_a_word(p: &Parser<'_>) -> bool {
+    p.touches_previous()
+        && glued(p, 0, 1)
+        && [
+            K::IDENT,
+            K::NUMBER_TOKEN,
+            K::GLOB_TOKEN,
+            K::FIELD_WORD,
+            K::SEARCH_WORD_TOKEN,
+            K::CALL_WORD,
+        ]
+        .iter()
+        .any(|k| k.raw() == p.nth(1))
+        && !matches!(p.nth_text(1), "AND" | "OR" | "NOT")
 }
 
 /// `by`, which ends the `where` of a `tstats` (any case).
@@ -213,14 +240,27 @@ fn boolean_node(p: &mut Parser<'_>, kind: K) {
     leaf(p, K::SEARCH_BOOLEAN, kind);
 }
 
+/// What [`term`] read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Term {
+    /// `field=value`, or another operator and one value.
+    Comparison,
+    Other,
+}
+
 /// One search term; `false` when the current token starts none.
-fn term(p: &mut Parser<'_>, stop_by: bool) -> bool {
+fn term(p: &mut Parser<'_>, stop_by: bool) -> Option<Term> {
     if let Some((node, keyword)) = directive(p) {
         let m = p.start();
         p.bump_as(keyword.raw());
         raw_arguments(p);
         m.complete(p, node.raw());
-        return true;
+        return Some(Term::Other);
+    }
+    if at_name(p, "IN") {
+        p.error_with_advice("expected a field");
+        value_atom(p);
+        return Some(Term::Other);
     }
     match p.current() {
         k if k == K::L_PAREN.raw() => group(p),
@@ -237,13 +277,13 @@ fn term(p: &mut Parser<'_>, stop_by: bool) -> bool {
         }
         k if TERM_START.contains(k) => {
             let atom = atom(p);
-            if FIELD_WORDS.contains(atom.kind_token) {
-                after_field(p, atom.node, stop_by);
+            if FIELD_WORDS.contains(atom.kind_token) && after_field(p, atom.node, stop_by) {
+                return Some(Term::Comparison);
             }
         }
-        _ => return false,
+        _ => return None,
     }
-    true
+    Some(Term::Other)
 }
 
 /// What a search term's first token became.
@@ -319,14 +359,14 @@ fn value_atom(p: &mut Parser<'_>) -> CompletedMarker {
 }
 
 /// After a word that can be a field: a comparison, `IN (...)`, or nothing
-/// (the word is a term).
-fn after_field(p: &mut Parser<'_>, field: CompletedMarker, stop_by: bool) {
+/// (the word is a term). Returns whether it was a comparison.
+fn after_field(p: &mut Parser<'_>, field: CompletedMarker, stop_by: bool) -> bool {
     let next = p.current();
     if COMPARISONS.contains(next) {
         let field = wrap_field(p, field);
         let m = field.precede(p);
         p.bump();
-        if VALUE.contains(p.current()) && boolean(p).is_none() {
+        if VALUE.contains(p.current()) && boolean(p).is_none() && !at_name(p, "IN") {
             let rhs = p.start();
             value_atom(p);
             rhs.complete(p, K::FIELD_VALUE_RHS.raw());
@@ -338,12 +378,14 @@ fn after_field(p: &mut Parser<'_>, field: CompletedMarker, stop_by: bool) {
             p.error("missing the value of the comparison");
         }
         m.complete(p, K::FIELD_VALUE.raw());
+        return true;
     } else if LOOSE.contains(next) {
         let field = wrap_field(p, field);
         let m = field.precede(p);
         p.bump();
         optional_value(p, stop_by);
         m.complete(p, K::FIELD_VALUE.raw());
+        return true;
     } else if at_name(p, "IN") {
         // After a word that can be a field, `IN` is a keyword: it wants its list.
         let field = wrap_field(p, field);
@@ -360,6 +402,7 @@ fn after_field(p: &mut Parser<'_>, field: CompletedMarker, stop_by: bool) {
         }
         m.complete(p, K::IN_CLAUSE.raw());
     }
+    false
 }
 
 /// The word that is compared, as a `FIELD_REF`.

@@ -86,8 +86,10 @@ def duration(text: str) -> Duration:
     return Duration(-total if text.startswith("-") else total)
 
 
-def instant(text: str) -> Time | _Missing:
-    """Read an RFC 3339 time, or ``MISSING``."""
+def instant(text: str | Time) -> Time | _Missing:
+    """Read an RFC 3339 time, or ``MISSING``. One already read stays as it is."""
+    if isinstance(text, Time):
+        return text
     m = re.fullmatch(r"(\d{4}-\d\d-\d\d)[Tt ](\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?([Zz]|[+-]\d\d:\d\d)", text, re.ASCII)
     if not m:
         return MISSING
@@ -564,7 +566,7 @@ class Run:
         self.edges = self.option(schedule.get("edges"), "[]" if self.stream else "[)")
         if schedule:
             snap = self.limit(schedule.get("snap"), 1)
-            end = self.now - (0 if self.stream else self.limit(schedule.get("delay"), 0))
+            end = instant(trace.get("from", trace["now"])) - self.limit(schedule.get("delay"), 0)
             back = self.limit(schedule.get("lookback"))
             self.end = Time(end // snap * snap)
             self.start = MISSING if back is None else Time((end - back) // snap * snap)
@@ -1977,13 +1979,13 @@ def capped(run: Run, cap: dict, history: History, now: list[Known]) -> tuple[lis
     return now[:most], {"rest": now[most:], "all": now}.get(past), now[most:] if past == "fold" else []
 
 
-def guarded(module: dict, run: Run, history: History) -> None:
-    """Turns the rule off when a guardrail is crossed."""
+def guarded(module: dict, run: Run, history: History, event: str | None) -> None:
+    """Turns the rule off when a guardrail is crossed. A run that *event* starts counts the rows it stands behind."""
     guardrails = module["alert"].get("guardrails", [])
 
     def count(plan: str) -> int:
         try:
-            return len(run.plan(module["plans"][plan]))
+            return sum(event is None or event in p for _, p in run.plan(module["plans"][plan]))
         except (RunFails, RuleOff):
             return 0
 
@@ -1994,13 +1996,18 @@ def guarded(module: dict, run: Run, history: History) -> None:
         history.off = history.off or many > run.limit(g["n"])
 
 
-def runs(module: dict, trace: dict):
-    """What each run sees: a run at each time of the trace, or one per event that a streaming rule's sources read, with the event that starts it."""
+def runs(module: dict, trace: dict, environment: dict | None = None):
+    """What each run sees: a run at each time of the trace and its reruns, or one per event that a streaming rule's sources read, with the event that starts it."""
     arrival = lambda e: instant(e.get("arrived", e["time"]))  # noqa: E731
     if not module["alert"] or "stream" not in module["alert"]["schedule"]:
-        for now in trace.get("runs", [trace["now"]]) if module["alert"] else [trace["now"]]:
-            if instant(now) <= instant(trace["now"]):
-                yield {"now": now, "events": trace["events"]}, None
+        if not module["alert"]:
+            yield {"now": trace["now"], "events": trace["events"]}, None
+            return
+        limits = Run(module, {"now": trace["now"], "events": []}, environment)
+        later = [0, *(limits.limit(l) for l in module["alert"]["schedule"].get("reruns", []))]
+        starts = [instant(t) for t in trace.get("runs", [trace["now"]]) if instant(t) <= instant(trace["now"])]
+        for now, start in sorted(((Time(t + l), t) for t in starts for l in later), key=lambda run: run[0]):
+            yield {"now": now, "from": start, "events": trace["events"]}, None
         return
     names = sources(module)
     for event in sorted(trace["events"], key=arrival):
@@ -2038,7 +2045,7 @@ def evaluate(module: dict, trace: dict, environment: dict | None = None) -> dict
     raised: list[Tuple[Time, Tuple]] = []
     history, alert = History(), module["alert"]
     estimated, stopped = False, None
-    for part, event in runs(module, trace):
+    for part, event in runs(module, trace, environment):
         if history.off:
             break
         run = Run(module, part, environment)
@@ -2051,7 +2058,7 @@ def evaluate(module: dict, trace: dict, environment: dict | None = None) -> dict
             if alert:
                 if is_active(alert, run.now):
                     raised += [(run.now, one) for one in alerts(module, run, rows, history)]
-                guarded(module, run, history)
+                guarded(module, run, history, event)
             table += rows
         except (RunFails, RuleOff) as stop:
             history = before  # a run that fails leaves nothing

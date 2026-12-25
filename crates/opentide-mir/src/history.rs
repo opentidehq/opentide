@@ -17,6 +17,7 @@ use opentide_semantics::module as means;
 
 #[cfg(verus_keep_ghost)]
 use crate::alike::lacks_here;
+use crate::budget;
 use crate::cap::Capped;
 #[cfg(verus_keep_ghost)]
 use crate::cap::{capped_below, capped_of};
@@ -971,6 +972,7 @@ pub(crate) fn history(
     t: &Trace,
     turns: &Vec<Turn>,
 ) -> Result<Past, Ended> {
+    let budget = budget::of(env);
     let mut past = Past {
         raised: Vec::new(),
         known: Vec::new(),
@@ -1023,6 +1025,7 @@ pub(crate) fn history(
             events: &events,
             edges: turn.edges,
             left: m.plans.len(),
+            budget: &budget,
         };
         let by = match turn.by {
             Some(k) => Some(&t.events[k].id),

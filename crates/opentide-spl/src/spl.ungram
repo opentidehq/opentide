@@ -109,7 +109,7 @@ FieldValue =
 // of its own so the field and the value tell apart where both are words.
 FieldRef = FieldTarget
 
-FieldTarget = Identifier | Str | SearchWord
+FieldTarget = Identifier | Str | SearchWord | Glob | Number
 
 FieldValueRhs = FieldValueRhsItem
 

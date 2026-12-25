@@ -50,9 +50,34 @@ pub fn parse(source: &str) -> (SyntaxNode, Parse) {
     let mut p = Parser::new(&input);
     let root = p.start();
     pipeline(&mut p, Context::Query);
+    if ends_in_an_escape(&input) {
+        p.error_with_advice(
+            "the query ends in a backslash, which has nothing to escape: write it twice",
+        );
+    }
     root.complete(&mut p, K::SOURCE_FILE.raw());
     let parse = build(&input, p.finish());
     (SyntaxNode::new_root(parse.green.clone()), parse)
+}
+
+/// Whether the last word ends in a backslash that no pair took. Splunk refuses such a query
+/// (`path=C:\dir\`, #5106); a blank after the backslash would save it, but what is deployed is the
+/// query trimmed.
+fn ends_in_an_escape(input: &Input<'_>) -> bool {
+    let source = input.source().trim_end();
+    source.ends_with('\\')
+        && crate::lexer::escaped_at(source.as_bytes(), source.len())
+        && input
+            .lexemes()
+            .iter()
+            .rev()
+            .find(|l| usize::from(l.range.start()) < source.len())
+            .is_some_and(|l| {
+                !matches!(
+                    K::from_raw(l.kind),
+                    K::COMMENT | K::STRING_TOKEN | K::ERROR_TOKEN
+                )
+            })
 }
 
 pub(super) fn at(p: &mut Parser<'_>, kind: K) -> bool {

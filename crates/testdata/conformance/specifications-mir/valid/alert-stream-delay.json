@@ -1,0 +1,21 @@
+{
+  "about": "a streaming rule with a delay reads up to that long before the arrival that starts the run, so of its new events it raises only those that came later than the delay",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "source", "name": "events"}},
+    "alert": {
+      "schedule": {"stream": true, "lookback": "1h", "delay": "5m"},
+      "unit": "row"
+    }
+  },
+  "trace": {
+    "now": "2026-01-01T01:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T00:10:00Z", "fields": {}},
+      {"id": "late", "source": "events", "time": "2026-01-01T00:12:00Z", "arrived": "2026-01-01T00:20:00Z", "fields": {}}
+    ]
+  },
+  "expect": [{"alerts": [{"at": "2026-01-01T00:20:00Z", "events": ["late"]}]}]
+}

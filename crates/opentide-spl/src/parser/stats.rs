@@ -441,11 +441,8 @@ fn chart_where(p: &mut Parser<'_>) {
 fn aggregates(p: &mut Parser<'_>, chart: bool) -> bool {
     let mut any = false;
     loop {
-        // A comma separates aggregates; one may not lead the list, and what
-        // follows one is an aggregate even if it is spelt `by` (as it is first).
-        if any {
-            commas(p);
-        }
+        // Commas separate aggregates and may lead the list.
+        list_commas(p, any);
         // Once an aggregate precedes (a comma or not), `by`, `over` and a
         // chart's `where` are the clauses, not more aggregates.
         if at_stage_end(p)
