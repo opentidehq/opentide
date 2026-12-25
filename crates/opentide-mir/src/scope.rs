@@ -13,6 +13,7 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::value::{Record, Text, Value as Means, holds, place, value_at};
 use opentide_semantics::words::Edges;
 
+use crate::budget::Budget;
 use crate::columns::find;
 use crate::compared::same_text;
 #[cfg(verus_keep_ghost)]
@@ -61,6 +62,8 @@ pub(crate) struct Scope<'a> {
     pub(crate) params: &'a Bound<'a>,
     /// The elements.
     pub(crate) elements: &'a Bound<'a>,
+    /// How many plans, terms and tests it is inside of.
+    pub(crate) deep: usize,
 }
 
 /// The times of a run, in nanoseconds.
@@ -91,6 +94,8 @@ pub(crate) struct Here<'a> {
     pub(crate) edges: Edges,
     /// How many `ref`s may still be followed.
     pub(crate) left: usize,
+    /// The steps it may still take.
+    pub(crate) budget: &'a Budget,
 }
 
 verus! {

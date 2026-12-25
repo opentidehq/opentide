@@ -781,6 +781,7 @@ fn one_row(
     (part, i): (&Vec<Stood>, usize),
     at: Scope<'_>,
 ) -> Result<Vec<Line>, Ended> {
+    w.budget.spend(part.len() as u64)?;
     proof! {
         reveal(runs_by);
         assert(names_of(*names).len() == names@.len());

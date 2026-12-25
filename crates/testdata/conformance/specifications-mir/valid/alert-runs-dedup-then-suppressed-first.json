@@ -1,0 +1,26 @@
+{
+  "about": "in one run dedup acts before suppression: of b and c, which are the same for it, it keeps the one the engine picks, and b is then suppressed, so neither is raised",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "source", "name": "events"}},
+    "alert": {
+      "schedule": {"every": "10m", "lookback": "10m"},
+      "unit": "event",
+      "dedup": {"by": [{"field": "d"}], "for": "1h"},
+      "suppression": {"for": "1h", "by": [{"field": "s"}], "missing_key": "same", "what": "alert"}
+    }
+  },
+  "trace": {
+    "now": "2026-01-01T00:20:00Z",
+    "runs": ["2026-01-01T00:10:00Z", "2026-01-01T00:20:00Z"],
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T00:05:00Z", "fields": {"d": 1, "s": 1}},
+      {"id": "b", "source": "events", "time": "2026-01-01T00:15:00Z", "fields": {"d": 2, "s": 1}},
+      {"id": "c", "source": "events", "time": "2026-01-01T00:16:00Z", "fields": {"d": 2, "s": 2}}
+    ]
+  },
+  "environment": {"pick": "first"},
+  "expect": [{"alerts": [{"at": "2026-01-01T00:10:00Z", "events": ["a"]}]}]
+}

@@ -1,0 +1,2 @@
+// prod:method_call invalid
+resources[*].name.len(

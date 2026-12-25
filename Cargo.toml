@@ -131,7 +131,7 @@ rustix = { version = "1.1.6", default-features = false }
 # Look-around and back-references, which `regex` has not: the oracle's
 # Markdown-to-text patterns, the reference opentide-schema's tests hold its
 # `regex` matches to (a dev-dependency only).
-fancy-regex = "0.21"
+fancy-regex = "0.22"
 # Dates and times (opentide-schema `metadata.reviewed`): the calendar, the
 # clock and UTC offsets, without the time zone database.
 jiff = { version = "1.1", default-features = false, features = ["std"] }
@@ -282,7 +282,7 @@ caseless = "0.2"
 # `application/x-www-form-urlencoded` bodies and query strings.
 form_urlencoded = "1.2"
 # JSON Schema validation (the CLI's schema tests, xtask's codegen check).
-jsonschema = { version = "0.66.1", default-features = false }
+jsonschema = { version = "0.67.0", default-features = false }
 # xtask only: `cargo xtask bench` reads each benchmarked process's peak RSS
 # from wait4(2), whose safe wrapper this is (the workspace forbids `unsafe`).
 wait4 = "0.2"

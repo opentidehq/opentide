@@ -74,6 +74,7 @@ mod as_text;
 mod asked;
 mod big;
 mod boxed;
+mod budget;
 mod by_key;
 mod by_order;
 mod called;
@@ -209,6 +210,7 @@ pub use checked::{Checked, read};
 pub use compared::{Comparison, Operator, compare};
 pub use dates::{date_diff, date_part, fixed_zone};
 
+pub use budget::{DEFAULT_BUDGET, MOST_NESTED};
 pub use called::call;
 pub use evaluate::{AlertRow, RaisedAlert, evaluate};
 pub use given::{Answer, Answers, Ended, Environment, Kernel, Lacks, Picks, Row};

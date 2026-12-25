@@ -78,6 +78,16 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "walkdir"
         update-types: ["version-update:semver-major"]
+      # Only crates/opentide-ci-anchor names these two, to give the version the
+      # rest of the graph builds its features: num-bigint 0.4 (jsonschema,
+      # simple_asn1) and parking_lot 0.12 (jsonschema, crossterm, prodash). A bump
+      # there leaves that version without them, every CI shard compiles it again
+      # and the nightly's `shard-anchor` fails (#4902, #4904). Lift each when
+      # those crates move.
+      - dependency-name: "num-bigint"
+        versions: [">= 0.5"]
+      - dependency-name: "parking_lot"
+        versions: [">= 0.13"]
     groups:
       # saphyr, saphyr-parser and serde-saphyr share one parser: a bump of one
       # alone leaves two saphyr-parser versions in the graph and does not

@@ -591,6 +591,26 @@ fn a_grammar_reads_token_ranges_ahead_and_the_source() {
     let _ = build(&input, p.finish());
 }
 
+/// The kind of the token before, trivia skipped: the end's own at the first token, and at the end of
+/// input still the last token's.
+#[test]
+fn previous_reads_the_token_before() {
+    let source = " a (b";
+    let input = Input::new(source, toy_lex(source), grammar(8));
+    let mut p = Parser::new(&input);
+    let root = p.start();
+    let mut seen = vec![name(p.previous())];
+    while !p.at_eof() {
+        let current = p.current();
+        p.bump();
+        assert_eq!(p.previous(), current);
+        seen.push(name(p.previous()));
+    }
+    assert_eq!(seen, ["EOF", "WORD", "L", "WORD"]);
+    root.complete(&mut p, ROOT);
+    let _ = build(&input, p.finish());
+}
+
 /// The text of the token ahead, for a language's contextual keywords: trivia is
 /// skipped, `""` past the last token and once the parser has stalled.
 #[test]
