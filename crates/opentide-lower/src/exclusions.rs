@@ -18,10 +18,14 @@
 
 use opentide_core::ByteSpan;
 use opentide_core::stitched::{Piece, Place, Whose, place};
-use opentide_mir::{Checked, Kind as Is};
+use opentide_mir::{Checked, Kind as Is, Problem};
 
 use crate::form::{Json, copy, int, list, object, text};
 use crate::session::{LeftOut, Lowered};
+
+mod filters;
+
+pub use filters::filtered;
 
 /// An exclusion, as `via` names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,12 +85,7 @@ pub fn named(lowered: Lowered, added: &Added<'_>) -> Result<Named, String> {
     let mut draft = copy(lowered.module.json());
     added.split(&mut draft);
     added.rename(&mut draft, false);
-    let module = Checked::of(draft).map_err(|problems| {
-        problems.first().map_or_else(
-            || "it is not well formed".to_owned(),
-            |one| format!("{} {}", one.says, one.name.as_deref().unwrap_or_default()),
-        )
-    })?;
+    let module = Checked::of(draft).map_err(|problems| unchecked(&problems))?;
     let mut of_query = Vec::new();
     let mut of_entries = Vec::new();
     for LeftOut { at, because } in lowered.left_out {
@@ -333,6 +332,14 @@ impl Added<'_> {
     }
 }
 
+/// What a module that does not check says.
+fn unchecked(problems: &[Problem]) -> String {
+    problems.first().map_or_else(
+        || "it is not well formed".to_owned(),
+        |one| format!("{} {}", one.says, one.name.as_deref().unwrap_or_default()),
+    )
+}
+
 /// Whether what is under this key is data, in which `at` is no place.
 fn is_data(name: &str) -> bool {
     matches!(name, "const" | "example" | "empty")
@@ -390,15 +397,15 @@ fn hull(parts: &[&Json]) -> Option<Json> {
     Some(spanned(start, end))
 }
 
-/// Whether a test may fail the run or drop the row by itself: it has a box, whose
-/// answers nothing bounds, or an option that says so (`on_fail: error`, `past: fail`),
-/// alone or as one that an open value may have.
+/// Whether a test may fail the run or drop the row by itself: it has a box
+/// that may fail in a way other than to give nothing, or an option that says so
+/// (`on_fail: error`, `past: fail`), alone or as one that an open value may have.
 fn may_stop(part: &Json) -> bool {
     match &part.kind {
         Is::Str(option) => matches!(option.as_str(), "error" | "fail" | "drop"),
         Is::List(all) => all.iter().any(may_stop),
         Is::Object(members) => members.iter().any(|(name, of)| match name.as_str() {
-            "box" => true,
+            "box" => find(part, "on_failure").is_none(),
             // Names and texts of the query, not options.
             "field" | "param" | "name" | "written" | "reason" | "id" | "via" => false,
             name => !is_data(name) && may_stop(of),
