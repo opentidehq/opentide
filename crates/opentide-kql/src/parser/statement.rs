@@ -292,7 +292,7 @@ fn is_tabular(p: &P<'_>) -> bool {
         | K::MATERIALIZE_KW
         | K::SEARCH_KW
         | K::FIND_KW => true,
-        K::RANGE_KW if p.any_name_at(1) && matches!(p.nth(2), K::FROM_KW) => true,
+        K::RANGE_KW if p.any_name_at(1) && matches!(p.nth(1 + p.name_width(1)), K::FROM_KW) => true,
         K::BOOLEAN | K::NULL_KW => false,
         _ => {
             if matches!(p.current(), K::DYNAMIC_KW | K::TOSCALAR_KW)
@@ -301,13 +301,14 @@ fn is_tabular(p: &P<'_>) -> bool {
             {
                 return false;
             }
-            if !matches!(p.nth(1), K::L_PAREN) {
-                return value_ends(p, 1);
+            let named = p.name_width(0);
+            if !matches!(p.nth(named), K::L_PAREN) {
+                return value_ends(p, named);
             }
             // `database("d").T` is a table, `f(1).b` a member of a value.
             match tabular::after_qualified_table(p) {
                 Some(end) => value_ends(p, end),
-                None => value_ends(p, p.after_group(1)),
+                None => value_ends(p, p.after_group(named)),
             }
         }
     }

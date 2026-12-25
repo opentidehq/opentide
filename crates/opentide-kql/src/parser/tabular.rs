@@ -320,14 +320,15 @@ fn at_scalar_source(p: &P<'_>) -> bool {
         | K::SEARCH_KW
         | K::FIND_KW => false,
         _ if p.any_name_at(0) => {
-            let after = if p.nth(1) == K::L_PAREN {
-                p.after_group(1)
+            let named = p.name_width(0);
+            let after = if p.nth(named) == K::L_PAREN {
+                p.after_group(named)
             } else {
-                1
+                named
             };
             // `T.a`; after a call, a `.` is a scope's table
             // (`database("d").T`), or an error (`DATABASE("d").T`).
-            p.value_goes_on(after) && (after == 1 || p.nth(after) != K::DOT)
+            p.value_goes_on(after) && (after == named || p.nth(after) != K::DOT)
         }
         // `(a) + 1`, though `(a)` alone is a table.
         K::L_PAREN => p.value_goes_on(p.after_group(0)),
@@ -358,26 +359,22 @@ pub(super) fn after_qualified_table(p: &P<'_>) -> Option<usize> {
     if !at_scope(p, 0) {
         return None;
     }
-    let mut n = p.after_group(1);
+    let mut n = p.after_group(p.name_width(0));
     if !matches!(p.nth(n), K::DOT) {
         return None;
     }
     // `cluster(...)` names the cluster a `database(...)` is in.
-    if is_cluster(p.nth_text(0)) {
+    if is_cluster(p.name_text(0)) {
         if !at_scope(p, n + 1) {
             return None;
         }
-        n = p.after_group(n + 2);
+        n = p.after_group(n + 1 + p.name_width(n + 1));
         if !matches!(p.nth(n), K::DOT) {
             return None;
         }
     }
-    // `.['T']`: the name is three tokens after a dot.
-    let mut left: usize = if matches!(p.nth(n + 1), K::L_BRACKET) {
-        4
-    } else {
-        2
-    };
+    // The dot and the name of the table, three tokens for `.['T']`.
+    let mut left: usize = 1 + p.name_width(n + 1);
     proof_decl! { let ghost end = g::within_text(p@.toks, p@.pos + n + left); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -413,7 +410,7 @@ pub(super) fn after_qualified_table(p: &P<'_>) -> Option<usize> {
 )]
 fn at_scope(p: &P<'_>, n: usize) -> bool {
     proof! { p.0.lemma_length(); }
-    p.any_name_at(n) && matches!(p.nth(n + 1), K::L_PAREN) && is_scope(p.nth_text(n))
+    p.call_at(n) && is_scope(p.name_text(n))
 }
 
 /// Whether `name`, bracketed or not, is one of [`SCOPES`]. Trusted: the grammar
@@ -437,7 +434,9 @@ fn table_name(p: &mut P<'_>, starts: bool) {
     let m = p.start();
     // `.['My Table']` after a scope: the lexer reads a `[` after a dot as an
     // index, so the quoted name comes as its three tokens.
-    if !(p.eat(K::QUOTED_IDENT) || p.at(K::L_BRACKET) && p.eat_open_name()) {
+    if p.at(K::QUOTED_IDENT) || p.at(K::L_BRACKET) && p.open_name_at(0) {
+        p.bump_any_name();
+    } else {
         // Kusto starts a query at these two operators: no table is meant.
         if !starts || !matches!(p.nth_text(0), "project" | "__executeAndCache") {
             p.refuse_reserved(Place::Read);
@@ -459,7 +458,7 @@ fn call_or_qualified_table(p: &mut P<'_>, patterns: bool) {
         if !p.call_at(0) {
             return None;
         }
-        let name = crate::schema::unquote_name(p.nth_text(0));
+        let name = crate::schema::unquote_name(p.name_text(0));
         SCOPES.into_iter().find(|scope| name == *scope)
     };
     let Some(first) = scope(p) else {
@@ -475,7 +474,6 @@ fn call_or_qualified_table(p: &mut P<'_>, patterns: bool) {
     p.bump();
     // `cluster(...)` names the cluster a `database(...)` is in.
     if first == "cluster" {
-        reread_called(p);
         if scope(p) == Some("database") {
             expr::function_call(p);
         } else {
@@ -487,7 +485,6 @@ fn call_or_qualified_table(p: &mut P<'_>, patterns: bool) {
             return;
         }
     }
-    reread_called(p);
     if p.call_at(0) {
         // `database("d").f(1)`: a function stored there.
         p.refuse_reserved(Place::Called);
@@ -701,14 +698,6 @@ fn table_call(p: &mut P<'_>, typeof_: bool) {
     expr::call(p, typeof_);
 }
 
-/// Asks for `['f'](` after a dot to be read again as a name: before a `(` it
-/// is no index.
-fn reread_called(p: &mut P<'_>) {
-    if p.nth(3) == K::L_PAREN && p.at_open_name() {
-        p.reread_name();
-    }
-}
-
 /// `render` and its legacy properties.
 fn render_operator(p: &mut P<'_>) -> K {
     p.bump();
@@ -785,7 +774,7 @@ fn sample_distinct_operator(p: &mut P<'_>) -> K {
 fn fork_operator(p: &mut P<'_>) -> K {
     p.bump();
     fork_branch(p);
-    while p.at(K::L_PAREN) || (p.nth(1) == K::EQ && p.any_name_at(0)) {
+    while p.at(K::L_PAREN) || (p.nth(p.name_width(0)) == K::EQ && p.any_name_at(0)) {
         fork_branch(p);
     }
     K::FORK_OPERATOR
@@ -934,17 +923,13 @@ fn at_calls(p: &P<'_>) -> bool {
     if !p.call_at(0) {
         return false;
     }
-    let mut n = p.after_group(1);
+    let mut n = p.after_group(p.name_width(0));
     while p.nth(n) == K::DOT {
-        // `.['f'](1)`: the name is three tokens after a dot.
-        let bracketed = p.nth(n + 1) == K::L_BRACKET
-            && p.nth(n + 2) == K::STRING
-            && p.nth(n + 3) == K::R_BRACKET;
-        let open = if bracketed { n + 4 } else { n + 2 };
-        if p.nth(open) != K::L_PAREN || !(bracketed || p.any_name_at(n + 1)) {
+        // `.f(1)`, or `.['f'](1)`, three tokens after a dot.
+        if !p.call_at(n + 1) {
             return false;
         }
-        n = p.after_group(open);
+        n = p.after_group(n + 1 + p.name_width(n + 1));
     }
     !p.value_goes_on(n)
 }
@@ -969,7 +954,8 @@ fn predicate(p: &mut P<'_>, kind: K) -> K {
 
 /// `name = value` or an expression.
 fn assignment_or_expr(p: &mut P<'_>) {
-    let named = (p.name_at(0) || p.at(K::QUOTED_IDENT)) && p.nth(1) == K::EQ;
+    let named = (p.name_at(0) || p.at(K::QUOTED_IDENT) || p.open_name_at(0))
+        && p.nth(p.name_width(0)) == K::EQ;
     // `current`, not `at`: a `(` is no token to offer where the item is
     // missing (`project long` says only that `long` is a keyword).
     let tuple = p.current() == K::L_PAREN && p.nth(p.after_group(0)) == K::EQ;
@@ -1001,7 +987,7 @@ fn assignment(p: &mut P<'_>) {
 
 /// A plain or quoted name.
 fn name_ref(p: &mut P<'_>) {
-    if p.at(K::QUOTED_IDENT) || p.name_at(0) {
+    if p.at(K::QUOTED_IDENT) || p.any_name_at(0) {
         expr::name_ref(p);
     } else {
         let m = p.start();
@@ -1034,7 +1020,7 @@ fn gluable(p: &P<'_>) -> bool {
 /// A name, or a pattern (`User*`, `3p*`, `*Id`, `*`): a run of touching
 /// words, numbers and stars with a star in it. A single token is a name.
 fn column_ref(p: &mut P<'_>) {
-    if p.at(K::QUOTED_IDENT) {
+    if p.at(K::QUOTED_IDENT) || p.open_name_at(0) {
         expr::name_ref(p);
         return;
     }
@@ -1169,9 +1155,9 @@ fn option_after_name(p: &mut P<'_>, kind: K) {
 /// An option's value, which may be bracketed when it names a column
 /// (`naming`): `kind=['inner']` means no kind to Kusto.
 fn named_option_value(p: &mut P<'_>, naming: bool) {
-    if naming && p.current() == K::QUOTED_IDENT {
+    if naming && (p.current() == K::QUOTED_IDENT || p.open_name_at(0)) {
         let v = p.start();
-        p.bump();
+        p.bump_any_name();
         p.done(v, K::OPTION_VALUE);
     } else {
         option_value(p);
@@ -1360,16 +1346,25 @@ fn table_run(p: &mut P<'_>, plain: Option<K>) -> bool {
     true
 }
 
+/// A bracketed name, or a word as one, or "expected a name".
+fn quoted_or_expect_name(p: &mut P<'_>) {
+    if p.at(K::QUOTED_IDENT) || p.open_name_at(0) {
+        p.bump_any_name();
+    } else {
+        p.expect_name();
+    }
+}
+
 /// One table of a search's `in` list: a name, a pattern, or a table in
 /// another scope (`database("d").T`, `cluster("c").database("d").T*`).
 fn search_table(p: &mut P<'_>) {
     if p.call_at(0)
-        && SCOPES.contains(&crate::schema::unquote_name(p.nth_text(0)))
-        && p.nth(p.after_group(1)) == K::DOT
+        && SCOPES.contains(&crate::schema::unquote_name(p.name_text(0)))
+        && p.nth(p.after_group(p.name_width(0))) == K::DOT
     {
         call_or_qualified_table(p, true);
-    } else if !table_run(p, None) && !p.eat(K::QUOTED_IDENT) {
-        p.expect_name();
+    } else if !table_run(p, None) {
+        quoted_or_expect_name(p);
     }
 }
 
@@ -1384,7 +1379,7 @@ fn parse_operator(p: &mut P<'_>) -> K {
     expr::expr(p);
     p.expect(K::WITH_KW);
     let mut pieces = 0;
-    while matches!(p.current(), K::STRING | K::STAR) || p.any_name_at(0) || p.at_open_name() {
+    while matches!(p.current(), K::STRING | K::STAR) || p.any_name_at(0) {
         parse_piece(p);
         pieces += 1;
     }
@@ -1401,14 +1396,8 @@ fn parse_piece(p: &mut P<'_>) {
         p.bump();
         p.done(m, K::PARSE_PIECE);
     } else {
-        // After a string or a type the lexer reads an index: again, as a name.
-        if p.at_open_name() {
-            p.reread_name();
-            p.eat_open_name();
-        } else {
-            p.refuse_reserved(Place::Declared);
-            p.bump_any_name();
-        }
+        p.refuse_reserved(Place::Declared);
+        p.bump_any_name();
         if p.eat(K::COLON) {
             statement::type_(p);
         }
@@ -1568,7 +1557,7 @@ fn top_nested_clause(p: &mut P<'_>) {
 /// `name = (subquery)` or `(subquery)`.
 fn fork_branch(p: &mut P<'_>) {
     let m = p.start();
-    if p.nth(1) == K::EQ && p.any_name_at(0) {
+    if p.nth(p.name_width(0)) == K::EQ && p.any_name_at(0) {
         p.refuse_reserved(Place::Listed);
         p.bump_any_name();
         p.bump();
@@ -1949,9 +1938,7 @@ fn find_column(p: &mut P<'_>) {
     if p.name_at(0) && (p.current() == K::BOOLEAN || reserved::in_find_project(p.nth_text(0))) {
         p.keyword_error();
     }
-    if !p.eat(K::QUOTED_IDENT) {
-        p.expect_name();
-    }
+    quoted_or_expect_name(p);
     if p.eat(K::COLON) {
         let t = p.start();
         if p.current() == K::DYNAMIC_KW {
@@ -2058,7 +2045,7 @@ fn reduce(p: &mut P<'_>) -> K {
 
 /// A name for a graph's node, edge or column: a word or a quoted name.
 fn graph_name(p: &mut P<'_>) -> bool {
-    if p.at(K::QUOTED_IDENT) || p.name_at(0) {
+    if p.at(K::QUOTED_IDENT) || p.any_name_at(0) {
         p.refuse_reserved(Place::Listed);
         expr::name_ref(p);
         true
@@ -2201,7 +2188,7 @@ fn graph_path(p: &mut P<'_>) {
         if p.at(K::L_PAREN) {
             let n = p.start();
             p.bump();
-            if p.at(K::QUOTED_IDENT) || p.name_at(0) {
+            if p.at(K::QUOTED_IDENT) || p.any_name_at(0) {
                 p.refuse_reserved(Place::Listed);
                 expr::name_ref_token(p);
             }
@@ -2242,7 +2229,7 @@ fn graph_edge(p: &mut P<'_>) {
     if p.at(K::L_BRACKET) {
         bracketed = true;
         p.bump();
-        if p.at(K::QUOTED_IDENT) || p.name_at(0) {
+        if p.at(K::QUOTED_IDENT) || p.any_name_at(0) {
             p.refuse_reserved(Place::Listed);
             expr::name_ref_token(p);
         }

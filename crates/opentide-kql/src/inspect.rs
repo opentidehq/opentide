@@ -133,6 +133,23 @@ pub fn parse_count() -> u64 {
     crate::parser::parse_count()
 }
 
+/// How many passes this thread's parses have run over their texts.
+#[must_use]
+pub fn pass_count() -> u64 {
+    crate::parser::pass_count()
+}
+
+/// Whether each of the two passes over `source` found no error: the first, and
+/// the second where the first noted places. A test holds them equal.
+#[must_use]
+pub fn pass_verdicts(source: &str) -> (bool, Option<bool>) {
+    let (first, second) = crate::parser::passes(source);
+    (
+        first.errors.is_empty(),
+        second.map(|second| second.errors.is_empty()),
+    )
+}
+
 /// The places the tree of `source` does not conform to `kql.ungram`, one line
 /// each (`opentide_parse::conformance`); empty when it conforms.
 #[must_use]
