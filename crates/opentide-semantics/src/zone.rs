@@ -2,7 +2,7 @@
 //! "Time zones").
 //!
 //! The IANA database publishes a file for each zone. Which bytes it holds is
-//! data and no definition, so [`zone_file`] is only a name for them. What the
+//! data and no definition, so `zone_file` is only a name for them. What the
 //! bytes say is defined here, from RFC 9636 ("TZif").
 use vstd::prelude::*;
 
