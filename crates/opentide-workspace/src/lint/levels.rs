@@ -334,7 +334,7 @@ impl Levels {
     /// What the allow comments of `text`, the object in `file` (resolved), do
     /// to the findings the editor shows on it: for each of `shown`, whether a
     /// comment allows it, and the findings about the comments themselves, as
-    /// `opentide lint` reports them.
+    /// `opentide lint` reports them. `rejected`: the engine found an error in it.
     // unproved(library): which findings are allowed is
     // `opentide_schema::configuration::allow::split`'s, which is proved
     #[must_use]
@@ -343,6 +343,7 @@ impl Levels {
         file: Option<&Path>,
         text: &str,
         shown: &[Shown<'_>],
+        rejected: bool,
     ) -> (Vec<bool>, Vec<Diagnostic>) {
         let comments = comments(text);
         if comments.is_empty() {
@@ -370,7 +371,14 @@ impl Levels {
             let in_editor = super::EDITOR_CODES.contains(&code)
                 || !super::LINT_CODES.contains(&code)
                 || check_of_code(code) == Some(LintCheck::Rules.name());
-            in_editor && super::allow::looks_for(&checks, code, comment.platform.as_deref(), level)
+            in_editor
+                && super::allow::looks_for(
+                    &checks,
+                    code,
+                    comment.platform.as_deref(),
+                    level,
+                    || rejected,
+                )
         });
         let faults = judged
             .faults

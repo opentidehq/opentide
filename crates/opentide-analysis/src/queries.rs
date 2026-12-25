@@ -741,6 +741,13 @@ impl opentide_workspace::lint::LintQueryCheck for EngineLintQueries {
         Ok(self.findings(file, relative, uuid, text, Some(document)))
     }
 
+    fn rejects(&self, file: &Path, text: &str) -> bool {
+        let checked = self.profiles.check_file(file, &universal_newlines(text));
+        checked
+            .iter()
+            .any(|item| item.severity == EngineSeverity::Error)
+    }
+
     /// A query file's warnings and notes (#3416): checked as `validate
     /// --file` checks it without `--platform`, in the language its extension
     /// names, as a search. Its errors are `validate`'s, as an object's are.

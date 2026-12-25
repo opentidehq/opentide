@@ -1609,7 +1609,10 @@ fn settled(
                 && is_validates(&found.code, found.range, analysis),
         })
         .collect();
-    let (allowed, faults) = levels.settle(file, text, &places);
+    let rejected = analysis
+        .iter()
+        .any(|found| found.severity == Severity::Error);
+    let (allowed, faults) = levels.settle(file, text, &places, rejected);
     let mut allowed = allowed.into_iter();
     shown.retain(|_| !allowed.next().unwrap_or_default());
     shown.extend(faults.iter().map(|fault| engine_diagnostic(text, fault)));
