@@ -62,6 +62,7 @@ use crate::made::{
 pub mod exact;
 #[cfg(verus_keep_ghost)]
 pub mod fields;
+pub mod lookup;
 #[cfg(verus_keep_ghost)]
 pub mod many;
 
