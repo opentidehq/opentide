@@ -616,7 +616,17 @@ fn word(pieces: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{cut, never};
+    use super::{cut, doubtful, never};
+
+    #[test]
+    fn a_text_without_a_letter_or_a_digit_may_have_no_word() {
+        for may in ["-", "", " _ ", "\u{1f600}"] {
+            assert!(doubtful(may), "{may}");
+        }
+        for not in ["a", "- 1", "é", "日"] {
+            assert!(!doubtful(not), "{not}");
+        }
+    }
 
     /// As `_analyze` of Elasticsearch 9.5.6 cuts them.
     #[test]

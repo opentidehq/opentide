@@ -4,7 +4,7 @@
 [[row]]
 of = "operator"
 names = ['AND', 'OR', 'NOT', '+', '-']
-code = "`all`, `any`, and `not` of a settled clause. Neither `AND` nor `OR` binds more tightly: `AND` requires the clauses beside it, and beside a required clause one that is not changes only the score, so it is left out: `a OR b AND c` is `b AND c`. A list of nothing but `NOT` finds the rest. Carbon Black requires each clause where nothing says otherwise; a list that has both `AND` and `OR`, and one of nothing but `NOT` within another, are boxes there, for nobody states them."
+code = "`all`, `any`, and `not` of a settled clause. Neither `AND` nor `OR` binds more tightly: `AND` requires the clauses beside it, and beside a required clause one that is not changes only the score, so it is left out: `a OR b AND c` is `b AND c`. Where each required clause may be none, for its text may have no word, nobody states what the others do, and the list is a box. A list of nothing but `NOT` finds the rest. Carbon Black requires each clause where nothing says otherwise; a list that has both `AND` and `OR`, and one of nothing but `NOT` within another, are boxes there, for nobody states them."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query, Elasticsearch 9.5.6 and Graylog 7.0"
 

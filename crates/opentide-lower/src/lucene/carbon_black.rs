@@ -232,3 +232,36 @@ impl Lower<'_, '_> {
         r
     }
 }
+
+// The proof takes what these read as it is.
+#[cfg(test)]
+mod tests {
+    use super::{Typed, one_address, typed, whole_number};
+
+    #[test]
+    fn the_vendor_types_a_field() {
+        assert!(matches!(typed("netconn_count"), Typed::Whole));
+        assert!(matches!(typed("process_terminated"), Typed::Bool));
+        assert!(matches!(typed("netconn_ipv4"), Typed::Address));
+        assert!(matches!(typed("process_hash"), Typed::Text));
+        for other in ["process_name", "process_start_time", "no_such_field"] {
+            assert!(matches!(typed(other), Typed::Other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_whole_number_is_digits_that_fit() {
+        for of in ["0", "-12", "007", "9223372036854775807"] {
+            assert!(whole_number(of), "{of}");
+        }
+        for not in ["", "-", "+1", "1.0", "9223372036854775808"] {
+            assert!(!whole_number(not), "{not}");
+        }
+    }
+
+    #[test]
+    fn an_address_is_one_alone() {
+        assert!(one_address("10.0.0.1") && one_address("::1"));
+        assert!(!one_address("10.0.0.0/8") && !one_address("10.0.0") && !one_address(""));
+    }
+}

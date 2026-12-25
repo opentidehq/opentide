@@ -3184,3 +3184,114 @@ fn iso(text: &str) -> Option<String> {
     let iso = text.replace(' ', "T");
     (shape == "0000-00-00 00:00:00.000" && instant(&iso).is_some()).then_some(iso)
 }
+
+// The proof takes what these read as it is.
+#[cfg(test)]
+mod tests {
+    use super::{
+        Loose, Schemed, Taken, has_maths, is_wildcard, iso, loose, lowered, near_enough, network,
+        schemed, taken, trimmed, unsuffixed,
+    };
+
+    #[test]
+    fn the_schema_says_how_graylog_keeps_a_field() {
+        assert!(matches!(schemed("source_ip"), Schemed::Plain));
+        assert!(matches!(schemed("no_such_field"), Schemed::Plain));
+        assert!(matches!(schemed("http_user_agent_analyzed"), Schemed::Cut));
+        assert!(matches!(schemed("associated_user_name"), Schemed::Lowered));
+    }
+
+    #[test]
+    fn ecs_has_some_fields_of_wildcards() {
+        assert!(is_wildcard("process.command_line"));
+        assert!(!is_wildcard("process.name"));
+        assert!(!is_wildcard("no.such.field"));
+    }
+
+    #[test]
+    fn a_whole_number_field_takes_what_is_near_its_numbers() {
+        for near in ["2147483647", "-2147483648.9", "1.5", "1e3"] {
+            assert!(near_enough(near, true), "{near}");
+        }
+        for far in ["2147483649", "-2147483649", "abc", ""] {
+            assert!(!near_enough(far, true), "{far}");
+        }
+        assert!(near_enough("2147483649", false));
+        assert!(!near_enough("abc", false));
+    }
+
+    #[test]
+    fn java_reads_a_suffix_after_a_number() {
+        assert_eq!(trimmed(" 1.5\t"), "1.5");
+        for (text, number) in [
+            ("1.5d", "1.5"),
+            ("1F", "1"),
+            ("1.5", "1.5"),
+            ("0x1f", "0x1f"),
+            ("1dd", "1d"),
+        ] {
+            assert_eq!(unsuffixed(text), number, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_network_is_an_address_and_anything() {
+        for of in ["10.0.0.0/8", "10.0.0.0/99", "::1/", "::1/a/b"] {
+            assert!(network(of), "{of}");
+        }
+        for not in ["10.0.0.0", "10.0.0/8", "a/8", ""] {
+            assert!(!network(not), "{not}");
+        }
+    }
+
+    #[test]
+    fn date_math_is_from_now_or_after_two_bars() {
+        for of in ["now", "now-1d", "2024-01-01||/d"] {
+            assert!(has_maths(of), "{of}");
+        }
+        for not in ["2024-01-01", "a now", "a|b", ""] {
+            assert!(!has_maths(not), "{not}");
+        }
+    }
+
+    #[test]
+    fn a_text_that_is_no_date_may_still_be_a_time() {
+        for (text, millis) in [("12345", 12345), ("-12345", -12345), ("1", 1)] {
+            assert!(
+                matches!(loose(text), Loose::Millis(n) if n == millis),
+                "{text}"
+            );
+        }
+        for index in ["-2024", "99999999999999999999", "2024-1-1", "1.5", "now-1d"] {
+            assert!(matches!(loose(index), Loose::Index), "{index}");
+        }
+        for never in ["abc", "20-01"] {
+            assert!(matches!(loose(never), Loose::Never), "{never}");
+        }
+    }
+
+    #[test]
+    fn lucene_takes_an_expression_or_not() {
+        for old in [true, false] {
+            assert!(matches!(taken("fo+", old), Taken::Yes));
+            assert!(matches!(taken("(a", old), Taken::No));
+        }
+        assert_eq!(lowered(r"FO\D"), r"fo\d");
+    }
+
+    #[test]
+    fn graylog_has_one_format_of_times() {
+        assert_eq!(
+            iso("2024-03-06 10:17:36.123").as_deref(),
+            Some("2024-03-06T10:17:36.123")
+        );
+        for not in [
+            "2024-03-06T10:17:36.123",
+            "2024-03-06 10:17:36",
+            "2024-13-06 10:17:36.123",
+            "",
+        ] {
+            assert_eq!(iso(not), None, "{not}");
+        }
+    }
+}

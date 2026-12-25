@@ -20,6 +20,7 @@ schemas and definitions are given to it, never fetched.
 | `told::exact` | ghost only: which outcomes a predicate may have, for a bare `not` and for a box that can stop its row |
 | `clock` | ghost only: a time or a duration that a module writes is read back as the same |
 | `indexed` | ghost only: what Elasticsearch finds for a literal beside a field, for Kibana KQL, Lucene and EQL |
+| `lucene` | Lucene, for Elasticsearch, Graylog and Carbon Black: `meaning` (ghost) is what a query means, `tree` reads its lists of clauses, `mod` and `carbon_black` lower each clause |
 | `pattern` | a pattern with `*` as a test of a whole value, proved |
 | `glob` | the same with `*` and `?`, in any letter case, proved |
 | `words` | the text of every option's word; the words are `opentide-semantics`'s own types |
