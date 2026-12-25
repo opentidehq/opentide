@@ -132,10 +132,39 @@ pub open spec fn reads(w: World, of: Term, at: Scope, v: Value) -> bool {
 } // verus!
 
 /// Declares the three ways to cut a text into words.
-// unproved(pending #5250): the session says nothing of its tokenizers yet
-#[verus_verify(external_body)]
+#[verus_spec(
+    ensures
+        final(s).named() == old(s).named(),
+        final(s).set_aside() == old(s).set_aside(),
+        old(s).cuts() == Map::<Seq<char>, Seq<char>>::empty() || declared(old(s).cuts())
+            ==> declared(final(s).cuts()),
+)]
 pub fn cuts(s: &mut Session<'_>) {
-    unimplemented!()
+    s.tokenizer(
+        "exabeam_joined",
+        r"[^\x00-\x2c\x2e\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7f]+",
+    );
+    s.tokenizer("exabeam_split", r"[^\x00-\x2f\x3a-\x40\x5b-\x60\x7b-\x7f]+");
+    s.tokenizer(
+        "exabeam_underscore",
+        r"[^\x00-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\x7f]+",
+    );
+    proof! {
+        reveal_strlit("exabeam_joined");
+        reveal_strlit("exabeam_split");
+        reveal_strlit("exabeam_underscore");
+        let (first, last) = (old(s).cuts(), s.cuts());
+        if first == Map::<Seq<char>, Seq<char>>::empty() || declared(first) {
+            assert forall|of: Cut| #[trigger] last.contains_pair(cut_name(of), word_of(of)) by {
+                if declared(first) {
+                    assert(first.contains_pair(cut_name(Cut::Joined), word_of(Cut::Joined)));
+                    assert(first.contains_pair(cut_name(Cut::Split), word_of(Cut::Split)));
+                    assert(first.contains_pair(cut_name(Cut::Underscore), word_of(Cut::Underscore)));
+                    assert(first.contains_pair(cut_name(of), word_of(of)));
+                }
+            }
+        }
+    }
 }
 
 /// Why a value is open.

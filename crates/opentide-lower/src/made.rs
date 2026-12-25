@@ -1370,3 +1370,131 @@ proof fn lemma_missed(of: Seq<(Seq<char>, formal::Json)>, k: Seq<char>, i: int)
 }
 
 } // verus!
+
+verus! {
+
+/// The words that some names stand for, the last of a name counting: what a
+/// module calls its tokenizers.
+pub open spec fn cuts_of(of: Seq<(String, String)>) -> Map<Seq<char>, Seq<char>>
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        Map::empty()
+    } else {
+        cuts_of(of.drop_last()).insert(of.last().0@, of.last().1@)
+    }
+}
+
+/// The members of the object that a module writes them as.
+pub open spec fn cut_members(of: Seq<(String, String)>) -> Seq<(Seq<char>, formal::Json)> {
+    of.map_values(|m: (String, String)| (m.0@, formal::Json::Str(m.1@)))
+}
+
+/// A name is one of them exactly when one of the pairs has it.
+pub proof fn lemma_cuts_names(of: Seq<(String, String)>, name: Seq<char>)
+    ensures
+        cuts_of(of).contains_key(name) <==> exists|i: int|
+            0 <= i < of.len() && (#[trigger] of[i]).0@ == name,
+    decreases of.len(),
+{
+    if of.len() > 0 {
+        let rest = of.drop_last();
+        lemma_cuts_names(rest, name);
+        if cuts_of(rest).contains_key(name) {
+            let i = choose|i: int| 0 <= i < rest.len() && (#[trigger] rest[i]).0@ == name;
+            assert(of[i] == rest[i]);
+        }
+        if of.last().0@ == name {
+            assert(of[of.len() - 1].0@ == name);
+        }
+        if exists|i: int| 0 <= i < of.len() && (#[trigger] of[i]).0@ == name {
+            let i = choose|i: int| 0 <= i < of.len() && (#[trigger] of[i]).0@ == name;
+            if i < rest.len() {
+                assert(rest[i] == of[i]);
+            }
+        }
+    }
+}
+
+/// What is under a name of the object is the pattern that the name stands for.
+proof fn lemma_cut_member(of: Seq<(String, String)>, name: Seq<char>)
+    ensures
+        cuts_of(of).contains_key(name) <==> member(cut_members(of), name) is Some,
+        cuts_of(of).contains_key(name) ==> member(cut_members(of), name) == Some(
+            formal::Json::Str(cuts_of(of)[name]),
+        ),
+    decreases of.len(),
+{
+    if of.len() > 0 {
+        assert(cut_members(of).drop_last() =~= cut_members(of.drop_last()));
+        lemma_cut_member(of.drop_last(), name);
+    }
+}
+
+/// A module has the tokenizers that its form writes.
+pub proof fn lemma_module_cuts(j: formal::Json, of: Seq<(String, String)>, m: means::Module)
+    requires
+        is_form(j, m),
+        get(j, "tokenizers"@) == if of.len() == 0 {
+            None::<formal::Json>
+        } else {
+            Some(formal::Json::Object(cut_members(of)))
+        },
+    ensures
+        m.tokenizers == cuts_of(of),
+{
+    reveal(is_form);
+    reveal(form::module_of);
+    if of.len() > 0 {
+        let all = cut_members(of);
+        let keys = all.map_values(|m: (Seq<char>, formal::Json)| m.0);
+        assert forall|name: Seq<char>| #[trigger]
+            m.tokenizers.dom().contains(name) <==> cuts_of(of).contains_key(name) by {
+            lemma_cut_member(of, name);
+            if keys.contains(name) {
+                let i = choose|i: int| 0 <= i < keys.len() && keys[i] == name;
+                if member(all, name) is None {
+                    lemma_missed(all, name, i);
+                }
+            }
+            if member(all, name) is Some {
+                lemma_known_as(all, name);
+                let i = choose|i: int|
+                    0 <= i < all.len() && #[trigger] all[i] == (name, member(all, name)->0);
+                assert(keys[i] == name);
+            }
+        }
+        assert forall|name: Seq<char>| #[trigger] m.tokenizers.dom().contains(name) implies m.tokenizers[name]
+            == cuts_of(of)[name] by {
+            lemma_cut_member(of, name);
+            lemma_known_as(all, name);
+            let i = choose|i: int|
+                0 <= i < all.len() && #[trigger] all[i] == (name, member(all, name)->0);
+            assert(form::a_name(all[i].1) is Some);
+        }
+        assert(m.tokenizers =~= cuts_of(of));
+    }
+}
+
+/// A name that none of the first members has is found among those after them.
+pub proof fn lemma_after(
+    first: Seq<(Seq<char>, formal::Json)>,
+    more: Seq<(Seq<char>, formal::Json)>,
+    k: Seq<char>,
+)
+    requires
+        forall|i: int| 0 <= i < first.len() ==> (#[trigger] first[i]).0 != k,
+    ensures
+        member(first + more, k) == member(more, k),
+    decreases more.len(),
+{
+    if more.len() == 0 {
+        assert(first + more =~= first);
+        lemma_absent(first);
+    } else {
+        assert((first + more).drop_last() =~= first + more.drop_last());
+        lemma_after(first, more.drop_last(), k);
+    }
+}
+
+} // verus!
