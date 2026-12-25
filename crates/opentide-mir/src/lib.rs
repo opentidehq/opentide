@@ -17,8 +17,8 @@
 //! what a part stands under; and [`missing_in_place`], what becomes of a row
 //! that lacks a tested value.
 //!
-//! Of what runs a module it has the first parts: [`stand()`], which of two values
-//! comes first, [`same_key`], and [`keys_of`], the keys a row is grouped by.
+//! And it runs a module: [`evaluate`] gives the alerts it raises over a trace, in
+//! an [`Environment`], or what that environment [`Lacks`].
 //!
 //! Verus: out of scope (rule 1): the list of the modules; every function is in them, and proved
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
@@ -31,6 +31,7 @@
     clippy::bool_to_int_with_if,
     clippy::manual_is_multiple_of,
     clippy::manual_map,
+    clippy::manual_range_contains,
     reason = "the function that would do it has no specification, or needs one for its closure"
 )]
 #![expect(
@@ -50,6 +51,10 @@
     reason = "the formal view of a list is that of a `Vec`"
 )]
 #![expect(
+    clippy::let_and_return,
+    reason = "what a proof is given stands before a call that is a statement of its own"
+)]
+#![expect(
     clippy::large_enum_variant,
     reason = "a module has few parts, and a box would be one more thing to prove through"
 )]
@@ -58,58 +63,139 @@
 use opentide_spec as _;
 
 mod address;
+mod aggregated;
+mod aggregates;
 mod alert;
+mod alike;
+mod apart;
+mod apply;
 mod arithmetic;
 mod as_text;
 mod asked;
 mod big;
+mod boxed;
+mod by_key;
+mod by_order;
+mod called;
 mod canonical;
+mod cap;
 mod cast;
+mod chained;
 mod check;
 mod checked;
+mod chosen;
+mod columns;
 mod compared;
 mod constant;
+mod consumed;
+mod dates;
 mod demand;
+mod deviation;
 mod double;
+mod entered;
+mod evaluate;
+mod every;
 mod explained;
+mod family;
+mod fill;
+mod fits;
 mod form;
+mod framed;
 mod free;
+mod fresh;
 mod gather;
 mod gathered;
+mod given;
 mod going;
+mod grid;
+mod group;
+mod grouping;
+mod guard;
 mod heights;
+mod history;
+mod hours;
+mod hunt;
+mod items;
+mod join;
 mod json;
+mod keep;
 mod keyed;
 mod leftover;
 mod lineage;
+mod lists;
 mod matching;
+mod members;
+mod merging;
 mod missing;
 mod module;
 mod moment;
 mod names;
 mod nearest;
 mod numeral;
+mod occurred;
 mod open;
 mod opened;
+mod opening;
+mod option;
 mod order;
+mod ordered;
 mod part;
+mod parted;
+mod past;
+mod path;
+mod picks;
+mod plans;
 mod position;
+mod printed;
 mod provenance;
+mod raising;
+mod ranked;
 mod ratio;
 mod read;
+mod readers;
 mod reads;
+mod remains;
+mod rows;
 mod rules;
+mod scan;
+mod schedule;
+mod scope;
+mod sequence;
+mod session;
+mod sessions;
 mod settled;
 mod shape;
+mod shown;
+mod sides;
+mod simple;
 mod sized;
+mod some_groups;
+mod source;
+mod spread;
 mod stand;
+mod standing;
 mod steps;
+mod stirred;
+mod sums;
+mod suppressed;
+mod table;
+mod taken;
 mod tall;
+mod terms;
+mod tested;
+mod texts;
+mod told;
+mod turns;
+mod units;
 mod value;
 mod view;
+mod waiting;
 mod walk;
 mod well;
 mod whole;
+mod window;
+mod windowed;
+mod wording;
 mod words;
 mod write;
 
@@ -121,23 +207,40 @@ pub use cast::cast;
 pub use check::{Fault, Where, check};
 pub use checked::{Checked, read};
 pub use compared::{Comparison, Operator, compare};
+pub use dates::{date_diff, date_part, fixed_zone};
+
+pub use called::call;
+pub use evaluate::{AlertRow, RaisedAlert, evaluate};
+pub use given::{Answer, Answers, Ended, Environment, Kernel, Lacks, Picks, Row};
 pub use going::Read;
-pub use json::{Json, Kind};
 // For the crates that prove what they make of a value (opentide-lower's `seal`).
 #[cfg(verus_keep_ghost)]
 pub use json::json;
+pub use json::{Json, Kind};
 pub use keyed::keys_of;
+pub use lists::{extreme, list_distinct, list_sort, present, slice};
+pub use members::{coalesce, entries, get, list_concat, list_zip, most, to_json, type_name};
 pub use missing::{InPlace, missing_in_place};
 pub use module::*;
 pub use moment::{duration, time};
 pub use part::{Own, Part, parts, parts_of_alert};
 pub use position::{MOST_POSITIONS, TooMany, position};
+pub use printed::{Layout, format_number};
 pub use provenance::{Origin, provenance};
 pub use read::{DEEPEST, read_text};
 pub use reads::{decides, lineage, reads};
+pub use remains::{bin, modulo};
+pub use schedule::Trace;
 pub use shape::Problem;
 pub use sized::{Bits, absolute, bits, ceil, floor, power, round};
+pub use source::Event;
 pub use stand::{same_key, stand};
+pub use sums::list_sum;
+pub use tested::{Testing, test};
 pub use value::Value;
 pub use walk::{Found, all_parts};
+pub use wording::{
+    change_case, join_texts, position_in_text, replace_text, reverse, split_text, substring,
+    text_length, trim, truncate,
+};
 pub use words::Worded;

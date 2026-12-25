@@ -27,7 +27,7 @@ mod carbon_black;
 mod crowdstrike;
 mod datadog;
 mod elastic;
-pub use elastic::DATA_VIEW_SCOPE_PREFIX;
+pub use elastic::{DATA_VIEW_SCOPE_PREFIX, DEFAULT_MAX_ALERTS as ELASTIC_MAX_ALERTS};
 mod exabeam;
 mod google_secops;
 mod graylog;

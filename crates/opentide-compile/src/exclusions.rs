@@ -8,6 +8,7 @@
 use std::path::Path;
 
 use opentide_core::codes;
+use opentide_core::stitched::{Piece, Whose};
 use opentide_schema::configuration::exclusions::WorkspaceExclusions;
 use opentide_schema::objects::platform::Exclusion;
 use opentide_schema::objects::platform::exclusion;
@@ -424,6 +425,24 @@ pub fn target(rule: &crate::rule::Rule, platform: PlatformId) -> Target {
     )
 }
 
+/// The exclusions of `written`, as a module names them.
+fn entries_of(written: &Written) -> Vec<opentide_lower::exclusions::Entry> {
+    let home = |home: &str| {
+        if home == RULE_SOURCE {
+            "rule"
+        } else {
+            "workspace"
+        }
+    };
+    let entries = written.entries.iter();
+    entries
+        .map(|(source, name)| opentide_lower::exclusions::Entry {
+            name: name.clone(),
+            home: home(source).to_owned(),
+        })
+        .collect()
+}
+
 /// The module `lowered` of a query deploy writes, with each exclusion of `written` by
 /// its name and every place in the author's query (`specs/mir.md`, "Lowering").
 ///
@@ -434,26 +453,40 @@ pub fn named(
     lowered: opentide_lower::session::Lowered,
     written: &Written,
 ) -> Result<opentide_lower::exclusions::Named, String> {
-    let entries: Vec<opentide_lower::exclusions::Entry> = written
-        .entries
-        .iter()
-        .map(|(home, name)| opentide_lower::exclusions::Entry {
-            name: name.clone(),
-            home: if *home == RULE_SOURCE {
-                "rule"
-            } else {
-                "workspace"
-            }
-            .to_owned(),
-        })
-        .collect();
     opentide_lower::exclusions::named(
         lowered,
         &opentide_lower::exclusions::Added {
             pieces: &written.pieces,
-            entries: &entries,
+            entries: &entries_of(written),
         },
     )
+}
+
+/// The module `lowered` of the query of an Elastic rule that takes `filters`
+/// ([`Target::is_filters`]), with the exclusions of `written`, the filter that deploy
+/// adds to them. `indices` are the rule's.
+///
+/// # Errors
+///
+/// [`opentide_lower::exclusions::filtered`]'s: a bug, never the query's.
+pub fn filtered(
+    lowered: opentide_lower::session::Lowered,
+    written: &Written,
+    indices: &[&str],
+) -> Result<opentide_lower::session::Lowered, String> {
+    let mut clauses = Vec::new();
+    for (number, entry) in entries_of(written).into_iter().enumerate() {
+        let is = |piece: &&Piece| piece.of == Whose::Entry(number);
+        let clause = written
+            .pieces
+            .iter()
+            .find(is)
+            .and_then(|piece| written.query.get(piece.start..piece.end))
+            .ok_or_else(|| format!("the filter has nothing of the exclusion {}", entry.name))?;
+        let clause = Json::parse(clause).map_err(|error| error.to_string())?;
+        clauses.push((entry, clause));
+    }
+    opentide_lower::exclusions::filtered(lowered, &clauses, indices)
 }
 
 /// [`written_block`]'s query.

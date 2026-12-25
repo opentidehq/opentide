@@ -982,6 +982,12 @@ fn node(name: &str, of: Vec<(&str, Json)>) -> Plan {
 }
 
 impl Plan {
+    /// A plan that is a module's already.
+    #[must_use]
+    pub const fn from_json(of: Json) -> Self {
+        Self(of)
+    }
+
     /// The events of a source, or of several.
     #[must_use]
     pub fn source(names: &[String]) -> Self {

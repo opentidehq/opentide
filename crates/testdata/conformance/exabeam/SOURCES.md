@@ -2,7 +2,7 @@
 
 Everything in this directory comes from
 [opentidehq/specifications](https://github.com/opentidehq/specifications) at
-commit `f400f15751b9698f2d7f89ee5b1b67dc545e345d` (2026-11-13, language-exabeam 1.1),
+commit `29eb21039d166318813c377cd67a4cdf323b708d` (2026-12-25, language-exabeam 1.2),
 licensed under the Creative Commons Attribution 4.0 International License
 (<https://creativecommons.org/licenses/by/4.0/>). Copyright the opentide authors.
 

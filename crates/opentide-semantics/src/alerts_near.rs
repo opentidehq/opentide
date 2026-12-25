@@ -266,20 +266,35 @@ proof fn with_events_near(a: Seq<Table>, b: Seq<Table>, s: Tuple, t: Tuple, colu
 {
     hide(near);
     if a.len() > 0 {
-        assert(tables_near(a[a.len() - 1], b[a.len() - 1], columns));
-        assert(a[a.len() - 1].len() > 0);
-        assert(a.last()[0].behind == b.last()[0].behind);
-        assert(tables_near(a.last().push(s), b.last().push(t), columns));
-        assert(lists_near(a.drop_last(), b.drop_last(), columns)) by {
-            assert forall|i: int| 0 <= i < a.len() - 1 implies tables_near(
-                #[trigger] a.drop_last()[i],
-                b.drop_last()[i],
+        assert(tables_near(a[0], b[0], columns));
+        assert(a[0].len() > 0);
+        assert(a[0][0].behind == b[0][0].behind);
+        assert(tables_near(a[0].push(s), b[0].push(t), columns));
+        let (x, y) = (a.drop_first(), b.drop_first());
+        assert(lists_near(x, y, columns)) by {
+            assert forall|i: int| 0 <= i < x.len() implies tables_near(
+                #[trigger] x[i],
+                y[i],
                 columns,
             ) by {
-                assert(tables_near(a[i], b[i], columns));
+                assert(tables_near(a[i + 1], b[i + 1], columns));
             }
         }
-        with_events_near(a.drop_last(), b.drop_last(), s, t, columns);
+        assert forall|i: int| 0 <= i < x.len() implies (#[trigger] x[i]).len() > 0 by {
+            assert(a[i + 1].len() > 0);
+        }
+        with_events_near(x, y, s, t, columns);
+        let (p, q) = (with_events(a, s), with_events(b, t));
+        assert forall|i: int| 0 <= i < p.len() implies tables_near(#[trigger] p[i], q[i], columns)
+            && p[i].len() > 0 by {
+            if i > 0 {
+                if a[0][0].behind == s.behind {
+                    assert(p[i] == x[i - 1] && q[i] == y[i - 1]);
+                } else {
+                    assert(p[i] == with_events(x, s)[i - 1] && q[i] == with_events(y, t)[i - 1]);
+                }
+            }
+        }
     } else {
         assert(tables_near(seq![s], seq![t], columns));
     }
@@ -312,6 +327,34 @@ proof fn by_events_near(a: Table, b: Table, columns: Columns)
             b.last(),
             columns,
         );
+    }
+}
+
+/// Alerts in the order the engine picks.
+pub proof fn in_turn_near(
+    w: World,
+    v: World,
+    rule: Rule,
+    a: Seq<Table>,
+    b: Seq<Table>,
+    columns: Columns,
+)
+    requires
+        w.env == v.env,
+        w.run.id == v.run.id,
+        lists_near(a, b, columns),
+    ensures
+        lists_near(in_turn(w, rule, a), in_turn(v, rule, b), columns),
+{
+    hide(tables_near);
+    let site = alert_scope(w.run.id, 5, Seq::empty()).site;
+    let of = picked(w.env, site, a.len());
+    assert(is_order(Seq::new(a.len(), |i: int| i), a.len()));
+    assert(is_order(of, a.len()));
+    let (x, y) = (shuffled(w.env, site, a), shuffled(w.env, site, b));
+    assert forall|i: int| 0 <= i < x.len() implies tables_near(#[trigger] x[i], y[i], columns) by {
+        assert(0 <= of[i] < a.len());
+        assert(tables_near(a[of[i]], b[of[i]], columns));
     }
 }
 
@@ -479,6 +522,8 @@ proof fn fresh_near(
     dedup: Dedup,
     r: Seq<Raised>,
     q: Seq<Raised>,
+    m: Seq<Table>,
+    n: Seq<Table>,
     a: Seq<Table>,
     b: Seq<Table>,
     columns: Columns,
@@ -487,9 +532,10 @@ proof fn fresh_near(
         settled(w, v, dedup_terms(dedup), columns),
         raised_near(r, q, columns),
         then_settled(w, v, r, q, dedup_terms(dedup), columns),
+        lists_near(m, n, columns),
         lists_near(a, b, columns),
     ensures
-        lists_near(fresh(w, dedup, r, a), fresh(v, dedup, q, b), columns),
+        lists_near(fresh(w, dedup, r, m, a), fresh(v, dedup, q, n, b), columns),
     decreases a.len(),
 {
     hide(tables_near);
@@ -501,8 +547,8 @@ proof fn fresh_near(
     }
     if a.len() > 0 {
         fewer_near(a, b, columns);
-        fresh_near(w, v, dedup, r, q, a.drop_last(), b.drop_last(), columns);
-        let (x, y) = (fresh(w, dedup, r, a.drop_last()), fresh(v, dedup, q, b.drop_last()));
+        fresh_near(w, v, dedup, r, q, m, n, a.drop_last(), b.drop_last(), columns);
+        let (x, y) = (fresh(w, dedup, r, m, a.drop_last()), fresh(v, dedup, q, n, b.drop_last()));
         assert forall|i: int| 0 <= i < x.len() implies same_alert(
             w,
             w,
@@ -511,6 +557,24 @@ proof fn fresh_near(
             a.last(),
         ) == same_alert(v, v, dedup, y[i], b.last()) by {
             same_alert_near(w, v, w, v, dedup, x[i], y[i], a.last(), b.last(), columns);
+        }
+        assert forall|i: int| 0 <= i < m.len() implies same_alert(
+            w,
+            w,
+            dedup,
+            #[trigger] m[i],
+            a.last(),
+        ) == same_alert(v, v, dedup, n[i], b.last()) by {
+            same_alert_near(w, v, w, v, dedup, m[i], n[i], a.last(), b.last(), columns);
+        }
+        assert forall|i: int| 0 <= i < n.len() implies same_alert(
+            v,
+            v,
+            dedup,
+            #[trigger] n[i],
+            b.last(),
+        ) == same_alert(w, w, dedup, m[i], a.last()) by {
+            assert(tables_near(m[i], n[i], columns));
         }
         assert forall|i: int| 0 <= i < r.len() implies same_alert(
             found_in(w, #[trigger] r[i]),
@@ -603,6 +667,7 @@ pub proof fn deduplicated_near(
             && then_settled(w, v, h.raised, g.raised, dedup_terms(dedup), columns),
         raised_near(h.raised, g.raised, columns),
         h.open == g.open,
+        lists_near(waiting(h), waiting(g), columns),
         lists_near(a, b, columns),
     ensures
         left_near(deduplicated(w, rule, h, a), deduplicated(v, rule, g, b), columns),
@@ -617,7 +682,7 @@ pub proof fn deduplicated_near(
         if dedup is Joins {
             opening_near(w, v, dedup, h.open, a, b, columns);
         } else {
-            fresh_near(w, v, dedup, h.raised, g.raised, a, b, columns);
+            fresh_near(w, v, dedup, h.raised, g.raised, waiting(h), waiting(g), a, b, columns);
         }
     }
 }

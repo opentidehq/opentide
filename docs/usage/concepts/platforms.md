@@ -9,22 +9,22 @@ opentide integrates with **fourteen detection platforms** through connectors bui
 
 ## Capability matrix
 
-| Platform | CLI `--platform` | Deploy | Query validate (live) | Offline query check | [Query](../../cli/query.md) | Query language | [Backtest](../../cli/backtest.md) |
-|----------|------------------|:------:|:--------------:|:------------:|:-----:|----------------|:--------:|
-| Microsoft Sentinel | `sentinel` | yes | yes | yes | yes | KQL | available (replayed) |
-| Microsoft Defender | `microsoft_defender` | yes | yes | yes | yes | KQL | available (replayed) |
-| Elastic Security | `elastic` | yes | yes | yes | yes | Kuery / Lucene / EQL / ES\|QL | available (native) |
-| Splunk Enterprise Security | `splunk` | yes | yes | yes | yes | SPL | available (replayed) |
-| SentinelOne | `sentinel_one` | yes | yes | yes (S1QL) | yes | PowerQuery | available (estimated) |
-| Carbon Black Cloud | `carbon_black_cloud` | yes | yes | yes | yes | Lucene | available (estimated) |
-| CrowdStrike Falcon | `crowdstrike` | yes | no | yes | yes | correlation rule (CQL) | available (replayed) |
-| HarfangLab | `harfanglab` | yes | yes (Sigma rules) | YARA, Sigma | telemetry filters | Sigma or YARA | no |
-| Sysdig Secure (Falco) | `sysdig` | yes | no | yes | no | Falco condition | no |
-| Bitdefender GravityZone | `bitdefender` | yes | no | YARA | no | Basic criteria or YARA | no |
-| Graylog | `graylog` | yes | yes | yes | yes | Lucene (Graylog dialect) | available (replayed) |
-| Exabeam New-Scale SIEM | `exabeam` | yes | yes (the filter) | yes | yes | Exabeam Query Language | available (replayed) |
-| Google Security Operations | `google_secops` | yes | yes (`verifyRuleText`) | yes (YARA-L) | yes (`udmSearch`) | YARA-L 2.0 | available (native) |
-| Datadog Cloud SIEM | `datadog` | yes | yes (`rules/validation`) | yes | yes (Logs Search) | Datadog search syntax | available (estimated) |
+| Platform | CLI `--platform` | Deploy | Query validate (live) | Offline query check | [Query](../../cli/query.md) | Query language | [Backtest](../../cli/backtest.md) | [Exclusions](exclusions.md) |
+|----------|------------------|:------:|:--------------:|:------------:|:-----:|----------------|:--------:|------------|
+| Microsoft Sentinel | `sentinel` | yes | yes | yes | yes | KQL | available (replayed) | available (inline) |
+| Microsoft Defender | `microsoft_defender` | yes | yes | yes | yes | KQL | available (replayed) | available (inline) |
+| Elastic Security | `elastic` | yes | yes | yes | yes | Kuery / Lucene / EQL / ES\|QL | available (native) | available (inline) |
+| Splunk Enterprise Security | `splunk` | yes | yes | yes | yes | SPL | available (replayed) | available (inline) |
+| SentinelOne | `sentinel_one` | yes | yes | yes (S1QL) | yes | PowerQuery | available (estimated) | no (target: inline) |
+| Carbon Black Cloud | `carbon_black_cloud` | yes | yes | yes | yes | Lucene | available (estimated) | available (inline) |
+| CrowdStrike Falcon | `crowdstrike` | yes | no | yes | yes | correlation rule (CQL) | available (replayed) | no (target: inline) |
+| HarfangLab | `harfanglab` | yes | yes (Sigma rules) | YARA, Sigma | telemetry filters | Sigma or YARA | no | no (target: inline) |
+| Sysdig Secure (Falco) | `sysdig` | yes | no | yes | no | Falco condition | no | available (native) |
+| Bitdefender GravityZone | `bitdefender` | yes | no | YARA | no | Basic criteria or YARA | no | no |
+| Graylog | `graylog` | yes | yes | yes | yes | Lucene (Graylog dialect) | available (replayed) | available (inline) |
+| Exabeam New-Scale SIEM | `exabeam` | yes | yes (the filter) | yes | yes | Exabeam Query Language | available (replayed) | available (inline) |
+| Google Security Operations | `google_secops` | yes | yes (`verifyRuleText`) | yes (YARA-L) | yes (`udmSearch`) | YARA-L 2.0 | available (native) | available (inline) |
+| Datadog Cloud SIEM | `datadog` | yes | yes (`rules/validation`) | yes | yes (Logs Search) | Datadog search syntax | available (estimated) | available (inline) |
 
 The offline check is the analysis engine that ships with `pip install opentide` (`opentide validate`, `opentide validate query`, `opentide lint`, [`opentide lsp`](../../cli/lsp.md)): it parses each query in its language, with the platform's tables or dialect, and needs no tenant.
 
@@ -133,7 +133,7 @@ name = "opentide cloudtrail"
 
 The block's `source` is the event source as Sysdig names it: `syscall` (the default), `awscloudtrail`, `azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `k8s_audit`, `okta`, `github`, `guardduty` or `windows`. Each joins the runtime policy type of its name, but `syscall`, which joins `falco` policies. Any other name is an error (`sysdig_source_unknown`): the upstream cloudtrail plugin's `aws_cloudtrail` in particular, which Sysdig stores but never validates nor runs, and which `validate --fix` rewrites to `awscloudtrail` (it applies a suggestion that differs only in case or separators; a near miss, or one with a digit such as `K8s-Audit`, is offered for review). `observation` is refused too (`sysdig_source_managed_only`): only Sysdig's own policies hold those rules. The engine checks the fields of every source a custom rule may name, against the fields Sysdig's field reference serves for it (`data/catalogs/sysdig/fields.toml`): a field of another source, or a typo, is `falco_unknown_field`. `syscall` is libsinsp's fields plus the agent's own; `windows` reads libsinsp's process, file and user fields and names its events' arguments itself (`evt.arg[filename]`); `azure_platformlogs` and `gcp_auditlog` add the fields of Sysdig's reference pages for them; `k8s_audit`, `okta` and `github` are exactly what Sysdig serves, which can be fewer than the upstream plugins have (a `.falco` file keeps the plugins' fields). Sysdig runs no field validator for `azure_platformlogs`, so an unknown field there is a warning, not an error; it validates `awscloudtrail`'s conditions but not its outputs, so an unknown output field there is a warning too. A cloud source's field that takes an argument in Sysdig's rules (`entra.targetResourceOfType.userPrincipalName[User]`) takes one here. A Sysdig block's `syscall` condition is checked as a Sysdig agent runs it: libsinsp's fields plus the agent's own (`proc.hash.sha256`, `dns.*`, `fim.*`, ...), an unknown event type (`evt.type = dns`) as a warning, and a bare name in a value list as a tenant list rather than a value. A raw `.falco` file is plain Falco.
 
-[`opentide sync sysdig`](../../cli/sync.md) reads each Sysdig tenant's runtime policies, macros, lists and rule names, read-only, into a sorted snapshot under `.opentide/catalogs/sysdig/<tenant>/`, so that a sync after the tenant changed shows the change as a git diff. The snapshot also gives the event source of each managed rule, which the `exclusions` of a tuning compile by. `--check` fails CI when the snapshot is out of date.
+[`opentide sync sysdig`](../../cli/sync.md) reads each Sysdig tenant's runtime policies, macros, lists and rule names, read-only, into a sorted snapshot under `.opentide/catalogs/sysdig/<tenant>/`, so that a sync after the tenant changed shows the change as a git diff. The snapshot also gives the event source of each managed rule, which the [`exclusions`](exclusions.md) of a tuning compile by. `--check` fails CI when the snapshot is out of date.
 
 Exabeam New-Scale SIEM takes correlation rules. An `exabeam` block is one rule: one or more `sequences`, each a filter in the Exabeam Query Language (profile `rule`) that triggers on any matching event or on a `threshold` (`count`, `unique_count`, `value`, `max`, `min`, `sum` or `average` with `more_than`, `less_than`, `in` or `not_in`, within a window). Two or more sequences correlate within `correlation.within`, optionally on common fields, in the order they are written. `outcome` is `alert` (the default), `case` or `none`, with an optional `email`, `suppression`, `delay` (7 to 180 minutes) and `schedule`. Durations are a whole number and one unit (`30m`, `4h`, `1d`, and `2w` for `suppression.for`).
 
@@ -239,96 +239,7 @@ Deploy keeps Graylog's event definition id in [deployment state](deployment-stat
 
 ## Exclusions
 
-A Microsoft Sentinel, Defender, Splunk, Graylog, Carbon Black Cloud, Elastic, Google SecOps, Exabeam, Datadog or Sysdig block takes `exclusions`: matches the rule leaves out, for a stated reason, on some tenants or all, until a date.
-
-```yaml
-configurations:
-  sentinel:
-    query: |
-      SigninLogs
-      | where ResultType != 0
-    exclusions:
-      - name: vulnerability-scanner
-        reason: The scanner signs in with a stale password on purpose.
-        owner: soc-platform
-        ticket: SEC-1234
-        expires: 2027-03-31
-        tenants: [prod]
-        match:
-          - field: IPAddress
-            cidr: 10.20.0.0/24
-          - field: UserPrincipalName
-            starts_with: svc-scan
-      - name: break-glass
-        reason: Break-glass accounts are watched by another rule.
-        owner: soc-platform
-        raw: "| where UserPrincipalName !in (breakGlass)"
-        let:
-          breakGlass: bg-admin@example.com
-```
-
-| Key | Meaning |
-|-----|---------|
-| `name` | Required, unique in the block: `^[a-z0-9][a-z0-9-]{0,62}$` |
-| `reason`, `owner` | Required. Why the matches are expected, and who answers for it. Never sent to the platform |
-| `expires` | The last day it applies (`YYYY-MM-DD`, UTC). Required with `tenants`, and at most a year ahead |
-| `ticket` | A reference to the decision |
-| `enabled` | `false` keeps the entry without applying it |
-| `tenants` | The tenants it applies to; every tenant when left out |
-| `match` | Conditions that must all hold: a `field` of the platform's language and one of `is` (a value or a list), `contains`, `starts_with`, `ends_with`, `cidr` (networks, one or a list) |
-| `raw` | Instead of `match`: a filter in the platform's language ([per platform](#what-each-platform-compiles)) |
-| `let` | KQL only, with `raw`: the names its filter binds |
-
-Deploy, the dry run and `opentide query --rule` compile the entries that apply to each tenant on the day of the run: in name order. Text compares without case, and a row that lacks a field is never excluded by a condition on it. What a platform cannot compile exactly is refused (`exclusion_operator_unsupported`), never compiled into a narrower or wider filter. An entry stops applying the day after `expires`; the next deploy of the rule sends the query without it. See [`validate`'s exclusion codes](../../cli/validate.md#exclusions).
-
-### Which rules take an exclusion
-
-An exclusion only removes events or rows. On a rule that alerts because something is missing, too few or never seen before, that can raise an alert, so an entry is taken only where the form of the rule shows that it cannot. Everything else, a form opentide cannot read included, is [`exclusion_adds_alerts`](../../cli/diagnostics.md#exclusion_adds_alerts): `validate` and the editor report it on the entry, and a deploy fails the rule on that tenant before it sends anything.
-
-| Platform | Takes an entry |
-|----------|----------------|
-| `microsoft_defender`, `carbon_black_cloud`, `sysdig` | every rule |
-| `sentinel` | no `trigger`, an NRT rule, or `trigger.operator: GreaterThan` |
-| `splunk` | a trigger on every result, or on a number that is `greater than`; no custom condition |
-| `elastic` | `query`, `threshold`, `threat_match` and `esql`; `eql` with no missing event, no `until` and no pipe. A `new_terms` rule, and an `eql` sequence with a missing event or `until`, take an entry only on their keys |
-| `google_secops` | a `condition` that does not negate the entry's event variable or a group, bounds counts only from below, and compares only a `count`, `count_distinct` or `max` outcome so |
-| `exabeam` | every threshold is a `count`, `unique_count` or `max` that is `more_than`, or a `value` |
-| `datadog` | `threshold`, `sequence` and `third_party`, every condition `>` or `>=` a number, and no `sum` |
-| `graylog` | no `aggregation`, or a condition of `count`, `card` and `max` by `>` or `>=` |
-
-The message names the entry and the rule, quotes what in the rule makes it unsafe, says what would go wrong, and what to do instead. [`opentide explain exclusion_adds_alerts`](../../cli/explain.md) shows each refused form with a rule before and after. A modifier that changes a rule's form on a tenant is checked for that tenant.
-
-### What each platform compiles
-
-| Platform | Compiled filter | `raw` | Refused |
-|----------|-----------------|-------|---------|
-| `sentinel`, `microsoft_defender` | The `let` statements, the query, `\| where not((E1) or (E2))`, then each `raw` text. Number, boolean and `cidr` comparisons are wrapped in `coalesce(..., false)` | KQL stages: `where`, `filter`, `search`, `join kind=leftanti` | nothing |
-| `splunk` | The query, `\| search NOT ((E1) OR (E2))`, then each `raw` text, in the saved search's `search`. No other setting changes | SPL stages: `search`, `where`, `regex` | IPv6 `cidr`; a value with `*` or a backtick, which `search` cannot escape |
-| `graylog` | `(<query>) AND NOT ((E1) OR (E2))`, a `raw` expression one more bracketed term. A string is a regular expression with both cases of each letter | a Lucene expression | `cidr`; `message` and `full_message`; a value whose expression is longer than 1,000 characters |
-| `carbon_black_cloud` | `(<query>) AND NOT ((E1) OR (E2))` in the report's query | a Lucene expression, which is how a string is excluded | every string comparison; `cidr` on a field that is no netconn address field, or of the other IP version. Numbers and booleans compile, and `cidr` on `netconn_ipv4`, `netconn_local_ipv4`, `netconn_remote_ipv4`, `netconn_proxy_ipv4` and the four `_ipv6` fields (`netconn_ipv4:10.20.0.0/24`, `netconn_ipv6:"2001:db8::/127"`) |
-| `elastic` | On an `esql` rule, the query, then `\| WHERE NOT COALESCE((E1) OR (E2), false)`. On every other rule, one negated filter after the block's `filters`, named `opentide exclusions`, a `bool` with one clause per entry; strings are `term` or `wildcard` with `case_insensitive`. No exception item is written | on `esql` rules, `\| WHERE` stages; on the others, none | on the others, a field ECS types as `text` or `match_only_text`. A `machine_learning` rule takes no exclusion |
-| `google_secops` | One line `not (E1)` per entry after the last line of `events`; strings compare without case (`nocase`, `strings.to_lower`), `cidr` is `net.ip_in_range_cidr` | a boolean expression | `is: 0` and `is: false`, which a missing field equals. A `field` starts with an event variable of `events` (`$e.principal.hostname`), `any` before a repeated one, and one entry reads one variable (`exclusion_field`). An enum field takes no string (`exclusion_query`) |
-| `exabeam` | `(<query>) AND NOT ((E1) OR (E2))` in every sequence of the rule. A string is a case-insensitive regular expression (`RGXi`), `cidr` is `field:[10.20.0.0/24]` | a filter expression (`src_ip IN "Scanners"`). One that reads a context table is a negated group of its own, and counts toward Exabeam's two for a query | IPv6 `cidr`, and `cidr` on a field that holds no address; a number or a boolean without quotes on a text field, which Exabeam matches as one word of the value (write `is: "4625"`); a string on a number, boolean or time field. A field Exabeam's Common Information Model does not list is compared as you write it |
-| `datadog` | `(<query>) -((E1) OR (E2))` in every query of the rule | a search expression, with the case you write | a string that has a letter; `cidr` on a tag (it needs an `@` attribute) |
-| `sysdig` | One Falco exception per entry after the block's `exceptions`, named `opentide_<name>`. Text is a `glob` with both cases of each letter (`[nN][cC]`); numbers, booleans, IP addresses and networks compare with `=` | none | `cidr` on a field that is no network field (write `fd.snet`, not `fd.sip`); a number the field cannot hold; an unquoted `1.10` on a text; a letter such as `é`; a comparison on a list; on `evt.type`, all but `is` with the name of an event. On a `windows` rule, and on a tuning whose rule has no known event source, text takes only `contains`. The source is known for a Falco default rule, and for a rule in the snapshot [`opentide sync sysdig`](../../cli/sync.md) wrote of the tenant, unless its source is `observation` |
-
-After `stats` or `table`, only the columns the search returns can be excluded on.
-
-An exclusion that is not one rule's goes in [`exclusions.toml`](../configuration.md#exclusions), which targets rules by uuid or flag.
-
-Each platform has one mode, which [`opentide info --json`](../../cli/info.md) prints as `platforms[].exclusions`:
-
-| Platform | Mode | Compiled by this opentide |
-|----------|------|---------------------------|
-| `sentinel`, `microsoft_defender`, `splunk`, `graylog`, `carbon_black_cloud`, `elastic`, `google_secops`, `exabeam`, `datadog` | `inline` | yes (`state: available`); Elastic's `machine_learning` rules take none |
-| `sentinel_one`, `crowdstrike` | `inline` | not yet (`pending`) |
-| `harfanglab` | `inline` for Sigma rules; YARA rules take none | not yet (`pending`) |
-| `sysdig` | `native` (Falco `exceptions`) | yes (`state: available`) |
-| `bitdefender` | `unsupported` | never |
-
-An entry that applies where nothing compiles it is `exclusion_unsupported`: `validate` fails it and that tenant's deploy fails before any request. The message says whether the platform, or the kind of rule, cannot take exclusions, or this opentide does not compile them yet.
-
-An entry written with `query` or `tenant`, the earlier form, is not read: `validate` fails it (`exclusion_invalid`) and it does not deploy. [`opentide migrate`](../../cli/migrate.md#old-sentinel-and-defender-exclusions) rewrites it, or by hand: write `query` as `raw` and `tenant: a` as `tenants: [a]`, and add `name`, `owner` and, with `tenants`, `expires`.
+A rule block's `exclusions`, and the entries of `exclusions.toml` that target it, leave expected matches out of the deployed rule, for a stated reason, until a date. The matrix above says which platforms compile them. [Exclusions](exclusions.md) is the guide, with [which rules take one](exclusions.md#which-rules-take-an-exclusion) and [what each platform compiles](exclusions.md#what-each-platform-compiles).
 
 ## Platform block schemas
 

@@ -20,6 +20,7 @@ Detection content in opentide is a small graph of typed objects. Understanding t
   <Card title="How opentide works" href="./how-it-works.md" description="The full lifecycle: author → generate → validate → deploy → document." />
   <Card title="Object model" href="./concepts/object-model.md" description="Threats, objectives, and rules — and how they chain together." />
   <Card title="Platforms" href="./concepts/platforms.md" description="Which SIEM/EDR platforms deploy and which support query validation." />
+  <Card title="Exclusions" href="./concepts/exclusions.md" description="Leave expected matches out of a rule, with a reason, an owner and an end date." />
   <Card title="1.5.1 release" href="./releases.md" description="Current PyPI release — pin opentide==1.5.1. Sigma support, offline SentinelOne checks and pull-request staging on every platform." />
 </Cards>
 
