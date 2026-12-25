@@ -218,7 +218,7 @@ The `schema` check verifies each rule's [exclusions](../usage/concepts/exclusion
 - Beside an entry, a Sysdig block's own exception name may not start with `opentide_` (`exclusion_duplicate`).
 - `max_lifetime` counts from the date of the head commit. With no base branch to compare with, every entry is compared with today, as a warning.
 - `exclusion_invalid` also covers a `cidr` with host bits or `/0`, both or neither of `match` and `raw`, and `false_positive`.
-- `exclusion_not_a_filter`, `exclusion_operator_unsupported`, `exclusion_query` and `let` clashes need the compiled query. The editor does not report them.
+- `exclusion_not_a_filter`, `exclusion_operator_unsupported`, `exclusion_query` and `let` clashes need the compiled query, so they come once the rule has no other error.
 
 See [which rules take an exclusion](../usage/concepts/exclusions.md#which-rules-take-an-exclusion) and [what each platform compiles](../usage/concepts/exclusions.md#what-each-platform-compiles).
 

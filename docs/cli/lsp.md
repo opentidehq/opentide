@@ -127,6 +127,9 @@ Highlighting comes from your editor's TOML grammar. `resources.toml` gets no fin
 
 On platforms that take [exclusions](../usage/concepts/exclusions.md), each query is checked as `deploy` would send it. A problem an exclusion causes is shown on that exclusion, and an expired one is greyed out.
 
+- **Hover** over a block's `exclusions` key to see which entries the rule takes (every entry, only entries on its keys, or none) and where the filter lands, as [`opentide exclusions explain`](./exclusions.md#explain) says.
+- **Completion** of an entry's `field` offers only the keys on a rule that takes nothing else.
+
 ### Splunk search macros
 
 In a Splunk query, macros come from `[[macros]]` in `platforms/splunk.toml` and from the tenant snapshots under `.opentide/catalogs/splunk/` ([search macros](../usage/platforms/splunk.md#splunks-search-macros)).

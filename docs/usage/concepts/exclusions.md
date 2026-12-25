@@ -339,6 +339,8 @@ One entry does not reach the same thing everywhere. Where the filter lands after
 
 The [language server](../../cli/lsp.md#exclusions) checks what deploy will send. It compiles each query once per distinct set of exclusions that apply to the block's tenants, reports the same findings as `opentide validate` on the entry that causes them, greys out expired entries, and shows the number of exclusions in a code lens over the query. An open `exclusions.toml` is checked against the rules it reaches.
 
+Before you write an entry, hover over a rule's `exclusions` key: it says which entries the rule takes and where the filter lands. On a rule that takes an entry only on its keys, completion of `field` offers those keys.
+
 ## Migrating the old Sentinel and Defender form
 
 Before opentide 1.6, Sentinel and Defender entries were written `{query, reason, tenant, let}`. That form is not read: `validate` fails it with `exclusion_invalid`, and the rule does not deploy. `opentide migrate` rewrites it: `query` becomes `raw`, `tenant: a` becomes `tenants: [a]`, and each entry gets a `name` (`legacy-<n>`). It never invents an owner or an end, so give both:
