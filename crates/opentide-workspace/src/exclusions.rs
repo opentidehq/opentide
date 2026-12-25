@@ -29,6 +29,7 @@ pub mod reach;
 mod datadog;
 mod elastic;
 mod esql;
+mod exabeam;
 mod kql;
 mod lucene;
 mod spl;
@@ -584,6 +585,7 @@ enum Language {
     Esql,
     ElasticFilters,
     Yaral,
+    Exabeam,
 }
 
 impl Language {
@@ -599,6 +601,7 @@ impl Language {
             PlatformId::Graylog | PlatformId::CarbonBlackCloud => Some(Self::Lucene(platform)),
             PlatformId::Datadog => Some(Self::Datadog),
             PlatformId::GoogleSecops => Some(Self::Yaral),
+            PlatformId::Exabeam => Some(Self::Exabeam),
             _ => None,
         }
     }
@@ -612,6 +615,7 @@ impl Language {
             Self::Esql => "ES|QL",
             Self::ElasticFilters => "Elastic filter",
             Self::Yaral => "YARA-L",
+            Self::Exabeam => "Exabeam Query Language",
         }
     }
 
@@ -634,9 +638,12 @@ impl Language {
                 .collect::<Result<Vec<_>, _>>()?;
             let and = match self {
                 Self::Kql(_) | Self::Yaral => " and ",
-                Self::Spl | Self::Lucene(_) | Self::Datadog | Self::Esql | Self::ElasticFilters => {
-                    " AND "
-                }
+                Self::Spl
+                | Self::Lucene(_)
+                | Self::Datadog
+                | Self::Esql
+                | Self::ElasticFilters
+                | Self::Exabeam => " AND ",
             };
             return Ok(Some(Term::Matched(format!("({})", written.join(and)))));
         }
@@ -650,6 +657,7 @@ impl Language {
             Self::Lucene(platform) => lucene::predicate(platform, condition),
             Self::Datadog => datadog::predicate(condition),
             Self::Yaral => yaral::predicate(condition),
+            Self::Exabeam => exabeam::predicate(condition),
             Self::Esql => esql::predicate(condition),
             // `term` builds its clauses itself.
             Self::ElasticFilters => Ok(String::new()),
@@ -682,6 +690,7 @@ impl Language {
             Self::Lucene(_) => lucene::assemble(base, terms),
             Self::Datadog => datadog::assemble(base, terms),
             Self::Yaral => yaral::assemble(base, terms),
+            Self::Exabeam => exabeam::assemble(base, terms),
             Self::Esql => esql::assemble(base, terms),
             Self::ElasticFilters => elastic::assemble(terms),
         }
@@ -697,6 +706,7 @@ impl Language {
             Self::Lucene(platform) => lucene::raw_fault(platform, raw),
             Self::Datadog => datadog::raw_fault(raw),
             Self::Yaral => yaral::raw_fault(raw),
+            Self::Exabeam => exabeam::raw_fault(raw),
             Self::Esql => esql::raw_fault(raw),
             Self::ElasticFilters => Some((
                 codes::EXCLUSION_OPERATOR_UNSUPPORTED,
@@ -714,6 +724,7 @@ impl Language {
             Self::Lucene(platform) => lucene::errors(query, platform),
             Self::Datadog => datadog::errors(query),
             Self::Yaral => yaral::errors(query),
+            Self::Exabeam => exabeam::errors(query),
             Self::Esql => esql::errors(query),
             // Built as a structure, which has no query text to check.
             Self::ElasticFilters => Vec::new(),
@@ -792,6 +803,32 @@ fn scalar(value: &Literal) -> String {
         Literal::Int(integer) => integer.to_string(),
         Literal::Float(float) => format!("{float:?}"),
         Literal::Str(text) => text.clone(),
+    }
+}
+
+/// `value` as a regular expression that matches it alone: `escaped` says how
+/// the language writes the characters its own quoting reads.
+fn regex_literal(value: &str, escaped: &[(char, &str)]) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        if let Some((_, written)) = escaped.iter().find(|(own, _)| *own == c) {
+            out.push_str(written);
+            continue;
+        }
+        if "\\.+*?()|[]{}^$".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// `range` with its prefix length: an address alone is the network of itself.
+fn network(range: &str) -> String {
+    match (range.contains('/'), range.contains(':')) {
+        (true, _) => range.to_owned(),
+        (false, true) => format!("{range}/128"),
+        (false, false) => format!("{range}/32"),
     }
 }
 
@@ -1050,5 +1087,32 @@ fn attributed(
         },
         culprit,
         condition: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    proptest! {
+        /// [`regex_literal`](super::regex_literal) matches the value and
+        /// nothing else, whatever regular expression characters it holds.
+        #[test]
+        fn a_regex_literal_matches_its_value_alone(
+            value in r#"[ab.\\+*?()|\[\]{}^$/"' 1-]{1,8}"#,
+            other in r#"[ab.\\+*?()|\[\]{}^$/"' 1-]{1,8}"#,
+        ) {
+            for escaped in [
+                &[('\\', "\\x5c"), ('"', "\\x22")][..],
+                &[('/', "\\/")][..],
+            ] {
+                let pattern = format!("^{}$", super::regex_literal(&value, escaped));
+                let regex = regex::Regex::new(&pattern).map_err(|error| {
+                    TestCaseError::fail(format!("{pattern}: {error}"))
+                })?;
+                prop_assert!(regex.is_match(&value), "{pattern}");
+                prop_assert_eq!(regex.is_match(&other), value == other, "{}", pattern);
+            }
+        }
     }
 }

@@ -1,0 +1,122 @@
+platform: exabeam
+base: activity_type:"process-create" AND process_command_line:WLDi("*-EncodedCommand*")
+cases:
+- name: is
+  exclusions:
+  - name: build-agent
+    match:
+    - field: dest_host
+      is: BUILD-01
+  compiled: (activity_type:"process-create" AND process_command_line:WLDi("*-EncodedCommand*")) AND NOT ((dest_host:RGXi("^BUILD-01$")))
+- name: is-list
+  exclusions:
+  - name: build-agents
+    match:
+    - field: dest_host
+      is:
+      - BUILD-01
+      - build-02
+  compiled: (activity_type:"process-create" AND process_command_line:WLDi("*-EncodedCommand*")) AND NOT (((dest_host:RGXi("^BUILD-01$") OR dest_host:RGXi("^build-02$"))))
+- name: is-number
+  exclusions:
+  - name: tls-port
+    match:
+    - field: dest_port
+      is: 443
+  compiled: (activity_type:"process-create" AND process_command_line:WLDi("*-EncodedCommand*")) AND NOT ((dest_port:443))
+- name: contains
+  exclusions:
+  - name: qualys-agent
+    match:
+    - field: process_command_line
+      contains: Qualys
+  compiled: (activity_type:"process-create" AND process_command_line:WLDi("*-EncodedCommand*")) AND NOT ((process_command_line:RGXi("Qualys")))
+- name: starts-with
+  exclusions:
+  - name: service-accounts
+    match:
+    - field: dest_host
+      starts_with: svc_
+  compiled: (activity_type:"process-create" AND process_command_line:WLDi("*-EncodedCommand*")) AND NOT ((dest_host:RGXi("^svc_")))
+- name: ends-with
+  exclusions:
+  - name: lab-hosts
+    match:
+    - field: dest_host
+      ends_with: .lab.example
+  compiled: (activity_type:"process-create" AND process_command_line:WLDi("*-EncodedCommand*")) AND NOT ((dest_host:RGXi("\.lab\.example$")))
+- name: cidr
+  exclusions:
+  - name: scanner-range
+    match:
+    - field: src_ip
+      cidr: 10.20.0.0/24
+  compiled: (activity_type:"process-create" AND process_command_line:WLDi("*-EncodedCommand*")) AND NOT ((src_ip:[10.20.0.0/24]))
+- name: cidr-list
+  exclusions:
+  - name: scanner-ranges
+    match:
+    - field: src_ip
+      cidr:
+      - 10.20.0.0/24
+      - 192.0.2.16/28
+  compiled: (activity_type:"process-create" AND process_command_line:WLDi("*-EncodedCommand*")) AND NOT (((src_ip:[10.20.0.0/24] OR src_ip:[192.0.2.16/28])))
+- name: cidr-ipv6
+  exclusions:
+  - name: scanner-v6
+    match:
+    - field: src_ip
+      cidr: 2001:db8::/32
+  refused: exclusion_operator_unsupported
+- name: three-conditions
+  exclusions:
+  - name: build-agents-encoded-ps
+    match:
+    - field: dest_host
+      is:
+      - BUILD-01
+      - build-02
+    - field: process_command_line
+      contains: -EncodedCommand
+    - field: dest_port
+      is: 443
+  compiled: (activity_type:"process-create" AND process_command_line:WLDi("*-EncodedCommand*")) AND NOT (((dest_host:RGXi("^BUILD-01$") OR dest_host:RGXi("^build-02$")) AND process_command_line:RGXi("-EncodedCommand") AND dest_port:443))
+- name: two-exclusions
+  exclusions:
+  - name: build-agent
+    match:
+    - field: dest_host
+      is: BUILD-01
+  - name: qualys-agent
+    match:
+    - field: process_command_line
+      contains: Qualys
+    - field: dest_host
+      starts_with: scan-
+  compiled: (activity_type:"process-create" AND process_command_line:WLDi("*-EncodedCommand*")) AND NOT ((dest_host:RGXi("^BUILD-01$")) OR (process_command_line:RGXi("Qualys") AND dest_host:RGXi("^scan-")))
+- name: escaping
+  exclusions:
+  - name: odd-path
+    match:
+    - field: process_command_line
+      is: C:\Tools\"scan" (x64)/a+b.exe
+  compiled: (activity_type:"process-create" AND process_command_line:WLDi("*-EncodedCommand*")) AND NOT ((process_command_line:RGXi("^C:\x5cTools\x5c\x22scan\x22 \(x64\)/a\+b\.exe$")))
+- name: literal-wildcards
+  exclusions:
+  - name: stars
+    match:
+    - field: process_command_line
+      contains: 50%*?
+  compiled: (activity_type:"process-create" AND process_command_line:WLDi("*-EncodedCommand*")) AND NOT ((process_command_line:RGXi("50%\*\?")))
+- name: field-not-a-name
+  exclusions:
+  - name: injected
+    match:
+    - field: dest_host) or (1==1
+      is: x
+  refused: exclusion_field
+- name: raw
+  exclusions:
+  - name: scanner-group
+    raw: src_ip IN "Scanners"
+  compiled: (activity_type:"process-create" AND process_command_line:WLDi("*-EncodedCommand*")) AND NOT ((src_ip IN "Scanners"))

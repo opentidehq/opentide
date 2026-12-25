@@ -513,6 +513,7 @@ const EXABEAM: &[Field] = &[
             Forbid::Trim,
             "Exabeam trims a sequence's query on the way out",
         )),
+        parts: &[&["exclusions"]],
         ..text_field(
             "query",
             "exabeam::sequence",
