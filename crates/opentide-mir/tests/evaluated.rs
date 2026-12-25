@@ -9,7 +9,7 @@
     reason = "a fixture that does not load fails the test"
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -267,7 +267,8 @@ fn picks(environment: &Json) -> Vec<Picks> {
 fn every_fixture_gives_what_the_specification_says() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../testdata/conformance/specifications-mir/valid");
-    let mut said: BTreeMap<String, String> = BTreeMap::new();
+    // Every message of a fixture: one environment must not hide another's.
+    let mut said: BTreeSet<String> = BTreeSet::new();
     let mut many = 0;
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
@@ -284,16 +285,13 @@ fn every_fixture_gives_what_the_specification_says() {
                     };
                     many += 1;
                     if let Some(what) = wrong(&module, &fixture, want, part == "rows", &env) {
-                        said.insert(format!("{name} {part}"), what);
+                        said.insert(format!("{name} {part}: {what}"));
                     }
                 }
             }
         }
     }
     assert!(many >= 500, "{many} comparisons");
-    let said: Vec<String> = said
-        .iter()
-        .map(|(name, what)| format!("{name}: {what}"))
-        .collect();
+    let said: Vec<String> = said.into_iter().collect();
     insta::assert_snapshot!(said.join("\n"));
 }

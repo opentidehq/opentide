@@ -69,6 +69,10 @@ pub struct Case {
     ids: Option<Vec<String>>,
     /// Else the columns of the rows it gives.
     rows: Option<Vec<Value>>,
+    /// The columns of `rows` whose lists stand in an order that the vendor's
+    /// engine picks and promises nothing about: they are compared without it.
+    #[serde(default)]
+    any_order: Vec<String>,
     /// Whether its module is left out of the snapshot: where cases are many, a few
     /// show what the modules are like, and the rows hold the others.
     #[serde(default)]
@@ -169,6 +173,7 @@ fn run_part(cases: &[(&Case, Value)]) -> Vec<String> {
                 "environment": case.environment,
                 "ids": case.ids,
                 "rows": case.rows,
+                "any_order": case.any_order,
                 "stops": case.stops,
             })
         })

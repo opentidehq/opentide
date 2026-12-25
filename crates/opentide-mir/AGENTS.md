@@ -87,7 +87,7 @@ would be a hole in this one.
   small function of its own: `check`'s functions run into the solver's limit otherwise.
 
 - A function that needs Unicode's tables, a time zone, a hash or a regular expression, and has no
-  proved kernel, ends the evaluation with `Lacks::Kernel` and its name. It never guesses.
+  proved kernel, ends the evaluation with `Lacks::Function` and its name. It never guesses.
 
 ## Test
 

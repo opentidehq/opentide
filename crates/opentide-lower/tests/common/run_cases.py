@@ -2,7 +2,7 @@
 
     python3 -I run_cases.py mir_reference.py < cases.json
 
-Reads a list of `{"name", "module", "trace", "environment", "ids" or "rows"}` and prints one line for
+Reads a list of `{"name", "module", "trace", "environment", "ids" or "rows", "any_order"}` and prints one line for
 each case whose module does not give what the case says, with every choice of the open values that
 the case does not answer. Prints `ran <n>` last, so that a run that stopped early is not taken for one that
 found nothing. It goes when `opentide-mir` can evaluate a module.
@@ -26,6 +26,11 @@ def load(path):
 
 def key(value):
     return json.dumps(value, sort_keys=True)
+
+
+def without_order(rows, names):
+    """The rows with the lists of these columns sorted: their vendor promises no order."""
+    return [{name: sorted(v, key=key) if name in names and isinstance(v, list) else v for name, v in row.items()} for row in rows]
 
 
 def wrong(mir, case):
@@ -57,6 +62,11 @@ def wrong(mir, case):
             gives, says = [sorted(row["events"]) for row in result["rows"]], [[one] for one in case["ids"]]
         else:
             gives, says = [row["columns"] for row in result["rows"]], case["rows"]
+            names = case["any_order"]
+            idle = [name for name in names if not any(isinstance(row.get(name), list) for row in says)]
+            if idle:
+                yield f"it lets the order of {', '.join(idle)} go, where no row has a list"
+            gives, says = without_order(gives, names), without_order(says, names)
         gives, says = sorted(gives, key=key), sorted(says, key=key)
         if key(gives) != key(says):
             yield f"{said}gives {key(gives)}, and the case says {key(says)}"
