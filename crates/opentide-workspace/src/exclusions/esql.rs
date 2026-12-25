@@ -6,7 +6,11 @@
 //!
 //! The filter reads the rows the query returns, so a field the query's own
 //! `STATS`, `KEEP`, `DROP` or `RENAME` removed is an unknown column, which
-//! fails the whole query: such an entry is refused.
+//! fails the whole query: such an entry is refused, a `raw` one too. So is a
+//! condition that ES|QL cannot run, or that no value satisfies, on a field
+//! ECS types and the query does not write itself: `CIDR_MATCH` takes an `ip`,
+//! `==` a number or a boolean only on a field of that type, and a string that
+//! is no value of the type excludes nothing.
 //!
 //! Verus: out of scope (rule 5): writes each value as ES|QL reads it, held by the spec's goldens
 
@@ -14,10 +18,11 @@ use opentide_core::Severity;
 use opentide_core::codes;
 use opentide_core::escape::{self, Escapes};
 use opentide_core::stitched::Stitched;
+use opentide_ecs::ValueType;
 use opentide_esql::SyntaxKind;
 use opentide_schema::objects::platform::exclusion::{Condition, Literal, Operator};
 
-use super::{Refusal, Term};
+use super::{Refusal, Term, elastic};
 
 /// What `"…"` escapes.
 const QUOTED: Escapes = Escapes {
@@ -70,25 +75,82 @@ pub(super) fn predicate(condition: &Condition) -> Result<String, Refusal> {
 /// The first condition on a field `base` no longer has where the filter lands,
 /// by index, and why.
 pub(super) fn removed_column(base: &str, conditions: &[Condition]) -> Option<(usize, String)> {
+    conditions
+        .iter()
+        .enumerate()
+        .find_map(|(at, condition)| Some((at, removed(base, &condition.field)?)))
+}
+
+/// Why `field` is no column where the filter lands.
+fn removed(base: &str, field: &str) -> Option<String> {
+    if !opentide_esql::removes_column(base, field) {
+        return None;
+    }
+    let stage = removing_stage(base, field)?;
+    let kept = opentide_esql::output_columns(base).map_or_else(String::new, |columns| {
+        let named: Vec<String> = columns.iter().map(|name| format!("`{name}`")).collect();
+        format!(", one of {}", named.join(", "))
+    });
+    Some(format!(
+        "`{field}` is no column after the query's `{stage}`, so ES|QL would fail with an \
+         unknown column: exclude on a column the query still has{kept}, or filter `{field}` \
+         in the query before `{stage}`"
+    ))
+}
+
+/// The first column the `WHERE` stages of `raw` read that `base` no longer
+/// has, and why.
+pub(super) fn removed_in_raw(base: &str, raw: &str) -> Option<String> {
+    opentide_esql::filtered_columns(&format!("FROM logs\n{}", raw.trim()))
+        .iter()
+        .find_map(|field| removed(base, field))
+}
+
+/// The first condition on an ECS field whose type cannot run it, by index, and
+/// why. A field the query writes itself has the query's type, not ECS's.
+pub(super) fn mistyped(base: &str, conditions: &[Condition]) -> Option<(usize, String)> {
     conditions.iter().enumerate().find_map(|(at, condition)| {
         let field = condition.field.as_str();
-        if !opentide_esql::removes_column(base, field) {
-            return None;
-        }
-        let stage = removing_stage(base, field)?;
-        let kept = opentide_esql::output_columns(base).map_or_else(String::new, |columns| {
-            let named: Vec<String> = columns.iter().map(|name| format!("`{name}`")).collect();
-            format!(", one of {}", named.join(", "))
-        });
-        Some((
-            at,
-            format!(
-                "`{field}` is no column after the query's `{stage}`, so ES|QL would fail with \
-                 an unknown column: exclude on a column the query still has{kept}, or filter \
-                 `{field}` in the query before `{stage}`"
-            ),
-        ))
+        let name = opentide_ecs::field(field)?.type_name.as_str();
+        let why = type_fault(field, name, &condition.operator)?;
+        (!opentide_esql::redefines_column(base, field)).then_some((at, why))
     })
+}
+
+/// Why `operator` cannot run on `field`, which ECS types `name`.
+fn type_fault(field: &str, name: &str, operator: &Operator) -> Option<String> {
+    let value_type = ValueType::of(name);
+    match operator {
+        Operator::Cidr(_) if name != "ip" => Some(format!(
+            "`cidr` on `{field}`, a `{name}` field: `CIDR_MATCH` takes an `ip` field only, so \
+             name one, such as `source.ip`, or compare with `is`"
+        )),
+        Operator::Is(values) => {
+            let value_type = value_type?;
+            values.iter().find_map(|value| {
+                let text = super::scalar(value);
+                let comparable = match value {
+                    Literal::Str(_) => true,
+                    Literal::Bool(_) => value_type == ValueType::Boolean,
+                    Literal::Int(_) | Literal::Float(_) => value_type == ValueType::Numeric,
+                };
+                if !comparable {
+                    Some(format!(
+                        "`is: {text}` on `{field}`, a `{name}` field: ES|QL fails on `==` \
+                         between the two, so write a value of the field's type, a string in quotes"
+                    ))
+                } else if !elastic::fits(value_type, value) {
+                    Some(format!(
+                        "`is: {text}` on `{field}`, a `{name}` field, which cannot hold that \
+                         value, so it would exclude nothing: write a value of the field's type"
+                    ))
+                } else {
+                    None
+                }
+            })
+        }
+        _ => None,
+    }
 }
 
 /// The command of `base` after which `name` is gone for good, such as `STATS`.

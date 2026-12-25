@@ -218,7 +218,7 @@ jobs:
             body="$body.cut"
           fi
           gh label create "$label" --color D93F0B --description "Tenants out of step with the repository (opentide drift)" 2>/dev/null || true
-          issue="$(gh issue list --label "$label" --state open --limit 1 --json number --jq '.[0].number // empty')"
+          issue="$(gh issue list --label "$label" --state open --limit 1000 --json number,body --jq '[.[] | select(.body | startswith("<!-- opentide-drift -->"))][0].number // empty')"
           if [ "$DRIFT_EXIT" = 1 ]; then
             if [ -n "$issue" ]; then
               gh issue edit "$issue" --body-file "$body"

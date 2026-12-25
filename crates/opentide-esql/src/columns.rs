@@ -150,6 +150,63 @@ pub fn removes_column(source: &str, name: &str) -> bool {
     gone
 }
 
+/// The columns the `WHERE` commands of `source` read, in order; none for a
+/// query that does not parse.
+#[must_use]
+pub fn filtered_columns(source: &str) -> Vec<String> {
+    let Some(tree) = crate::tree::parse_tree(source).filter(|tree| !tree.has_error()) else {
+        return Vec::new();
+    };
+    tree.syntax
+        .descendants()
+        .filter(|node| node.kind() == K::WHERE_COMMAND)
+        .flat_map(|command| command.descendants())
+        .filter(|node| node.kind() == K::QUALIFIED_NAME)
+        .filter_map(|node| qualified_of(&node, source))
+        .collect()
+}
+
+/// Whether a command of `source` may give the column `name` a value of its
+/// own, so that the type the index maps for it says nothing: an `EVAL`,
+/// `STATS`, `ROW` or `RENAME` that writes it, or a command whose columns the
+/// query does not all name. `true` for a query that does not parse.
+#[must_use]
+pub fn redefines_column(source: &str, name: &str) -> bool {
+    let Some(tree) = crate::tree::parse_tree(source).filter(|tree| !tree.has_error()) else {
+        return true;
+    };
+    let Some(query) = tree.syntax.children().find(|c| c.kind() == K::QUERY) else {
+        return true;
+    };
+    let writes = |command: &SyntaxNode| match command.kind() {
+        K::FROM_COMMAND
+        | K::TS_COMMAND
+        | K::WHERE_COMMAND
+        | K::SORT_COMMAND
+        | K::LIMIT_COMMAND
+        | K::SAMPLE_COMMAND
+        | K::MV_EXPAND_COMMAND
+        | K::DEDUP_COMMAND
+        | K::KEEP_COMMAND
+        | K::DROP_COMMAND => false,
+        K::EVAL_COMMAND | K::STATS_COMMAND | K::INLINE_STATS_COMMAND | K::ROW_COMMAND => command
+            .descendants()
+            .filter_map(|node| assignment(&node).name)
+            .any(|written| qualified_of(&written, source).is_none_or(|w| w == name)),
+        K::RENAME_COMMAND => command
+            .descendants()
+            .filter(|node| node.kind() == K::RENAME_CLAUSE)
+            .any(|clause| {
+                renamed(&clause)
+                    .1
+                    .and_then(|new| qualified_of(&new, source))
+                    .is_none_or(|new| new == name)
+            }),
+        _ => true,
+    };
+    query.children().any(|command| writes(&command))
+}
+
 /// `Some(None)`: the pipeline goes on with unknown columns. `None`: give up.
 type Columns = Option<Vec<String>>;
 
@@ -1303,5 +1360,41 @@ mod tests {
         assert!(!gone("FROM a | DROP"));
         assert!(!gone("FROM a | frobnicate | KEEP host.name"));
         assert!(!gone(""));
+    }
+}
+
+#[cfg(test)]
+mod filtered_tests {
+    use super::{filtered_columns, redefines_column};
+
+    #[test]
+    fn the_columns_a_where_reads() {
+        assert_eq!(
+            filtered_columns("FROM l | WHERE a.b > 1 AND TO_LOWER(c) == \"d\" | EVAL e = f"),
+            ["a.b", "c"]
+        );
+        assert_eq!(filtered_columns("FROM l | WHERE ("), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_column_the_query_writes_is_redefined() {
+        for query in [
+            "FROM l | EVAL a = 1",
+            "FROM l | STATS c = COUNT(*) BY a = b",
+            "FROM l | STATS a = COUNT(*)",
+            "ROW a = 1",
+            "FROM l | RENAME b AS a",
+            "FROM l | GROK m \"%{IP:a}\"",
+            "FROM l | WHERE (",
+        ] {
+            assert!(redefines_column(query, "a"), "{query}");
+        }
+        for query in [
+            "FROM l | WHERE a > 1 | SORT a | LIMIT 1",
+            "FROM l | EVAL b = a | STATS c = COUNT(*) BY a",
+            "FROM l | RENAME a AS b | KEEP b | DROP d",
+        ] {
+            assert!(!redefines_column(query, "a"), "{query}");
+        }
     }
 }

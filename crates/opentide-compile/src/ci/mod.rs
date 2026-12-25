@@ -327,6 +327,11 @@ pub const DRIFT_TITLE: &str = "opentide drift: tenants out of step with the repo
 /// workflow to finish before it fails, in seconds: half an hour.
 pub const DRIFT_WAIT_SECONDS: u32 = 1800;
 
+/// The first line of the drift report. The pipeline keeps one issue, the open
+/// one under [`DRIFT_LABEL`] whose body starts with it, and leaves every other
+/// issue with that label alone.
+pub const DRIFT_MARKER: &str = "<!-- opentide-drift -->";
+
 /// Where the drift run writes its Markdown report.
 pub const DRIFT_MARKDOWN: &str = "opentide-reports/drift.md";
 
@@ -621,8 +626,14 @@ if exit_code == "1" and not os.path.exists("opentide-reports/drift.md"):
     raise SystemExit(0)
 if exit_code == "0" and status != "passed":
     raise SystemExit(0)
-found = call("GET", "/issues?" + urllib.parse.urlencode({"labels": label, "state": "opened", "per_page": 1}))
-issue = found[0]["iid"] if found else None
+def own_issue():
+    page = 1
+    while found := call("GET", "/issues?" + urllib.parse.urlencode({"state": "opened", "labels": label, "per_page": 100, "page": page})):
+        for issue in found:
+            if (issue.get("description") or "").startswith("<!-- opentide-drift -->"):
+                return issue["iid"]
+        page += 1
+issue = own_issue()
 if exit_code == "1":
     with open("opentide-reports/drift.md", encoding="utf-8") as report:
         text = report.read()
@@ -2240,6 +2251,7 @@ fn values(options: &Options) -> Value {
         drift_wait_seconds => DRIFT_WAIT_SECONDS,
         drift_markdown => DRIFT_MARKDOWN,
         drift_label => DRIFT_LABEL,
+        drift_marker => DRIFT_MARKER,
         drift_title => DRIFT_TITLE,
         drift_cron => options.drift_options.schedule.clone(),
         gitlab_issue => GITLAB_DRIFT_ISSUE,

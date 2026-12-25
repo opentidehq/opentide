@@ -193,19 +193,7 @@ fn term_of(
 ) -> Result<Json, Refusal> {
     let text = super::scalar(value);
     let (name, fits) = match typed {
-        Some((name, value_type)) => (
-            name,
-            match value_type {
-                // One address: a network is `cidr`, which refuses `/0`.
-                ValueType::Ip => text.parse::<std::net::IpAddr>().is_ok(),
-                ValueType::Numeric => text.parse::<f64>().is_ok_and(f64::is_finite),
-                ValueType::Boolean => {
-                    text.eq_ignore_ascii_case("true") || text.eq_ignore_ascii_case("false")
-                }
-                ValueType::Date => is_date(value, &text),
-                ValueType::String => true,
-            },
-        ),
+        Some((name, value_type)) => (name, fits(value_type, value)),
         None => ("keyword", true),
     };
     if !fits {
@@ -221,6 +209,21 @@ fn term_of(
         Literal::Int(integer) => Json::Int(*integer),
         Literal::Float(float) => Json::from(*float),
     })
+}
+
+/// Whether Elasticsearch reads `value` as a value of `value_type`.
+pub(super) fn fits(value_type: ValueType, value: &Literal) -> bool {
+    let text = super::scalar(value);
+    match value_type {
+        // One address: a network is `cidr`, which refuses `/0`.
+        ValueType::Ip => text.parse::<std::net::IpAddr>().is_ok(),
+        ValueType::Numeric => text.parse::<f64>().is_ok_and(f64::is_finite),
+        ValueType::Boolean => {
+            text.eq_ignore_ascii_case("true") || text.eq_ignore_ascii_case("false")
+        }
+        ValueType::Date => is_date(value, &text),
+        ValueType::String => true,
+    }
 }
 
 /// Milliseconds since 1970, or an ISO 8601 date or instant.

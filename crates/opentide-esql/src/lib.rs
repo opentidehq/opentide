@@ -70,7 +70,7 @@ pub mod ast;
 pub mod version;
 
 pub use catalog::{Catalog, CommandRow, FunctionRow, Lifecycle, StackVersion, TypeRow};
-pub use columns::{output_columns, removes_column};
+pub use columns::{filtered_columns, output_columns, redefines_column, removes_column};
 pub use ecs::{ecs_diagnostics, source_indices};
 pub use embedded::{InnerQuery, query_at};
 pub use version::{Availability, RELEASES, StackTarget};

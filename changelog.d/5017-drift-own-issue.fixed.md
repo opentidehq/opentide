@@ -1,0 +1,1 @@
+- **The drift pipeline no longer writes over an issue a person filed** ([#5017](https://github.com/opentidehq/opentide/issues/5017)). The GitHub and GitLab drift jobs that `setup ci --drift` writes edited, or closed, the first open issue labelled `opentide-drift`. They now take only an issue whose body starts with the report's own marker line. Run `setup ci` again to get the fix.

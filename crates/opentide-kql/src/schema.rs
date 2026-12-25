@@ -33,6 +33,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 pub(crate) mod new_tree;
+pub use new_tree::removing_operator;
 
 /// The operator that made a column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
