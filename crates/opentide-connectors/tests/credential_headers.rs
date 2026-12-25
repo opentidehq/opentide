@@ -111,8 +111,11 @@ fn a_header_is_benign_or_goes_through_secret_header() {
             continue;
         }
         let text = production(&file);
+        // The headers of a proved connector's calls, which its wire sends
+        // through the one or the other (`src/wire_tests.rs`).
+        let on_a_wire = text.split("Header::plain(").skip(1);
         // Each piece after `.header(` starts with that call's arguments.
-        for piece in text.split(".header(").skip(1) {
+        for piece in text.split(".header(").skip(1).chain(on_a_wire) {
             let args = piece.split(')').next().unwrap();
             checked += 1;
             match header_name(args) {
@@ -123,9 +126,10 @@ fn a_header_is_benign_or_goes_through_secret_header() {
                     args.trim()
                 ),
                 // A name held in a variable: Google SecOps' loop, which
-                // sends the bearer token through `secret_header`.
+                // sends the bearer token through `secret_header`; and the wire,
+                // which sends a `Header` as it was made.
                 None => assert!(
-                    relative == "google_secops/client.rs",
+                    ["google_secops/client.rs", "wire.rs"].contains(&relative.as_str()),
                     "{relative}: `.header({})` names its header in a variable",
                     args.trim()
                 ),
@@ -144,6 +148,7 @@ fn every_platform_marks_the_header_that_carries_its_credential() {
         let sent: Vec<Option<String>> = text
             .split(".secret_header(")
             .skip(1)
+            .chain(text.split("Header::credential(").skip(1))
             .map(|piece| header_name(piece.split(')').next().unwrap()))
             .collect();
         assert!(

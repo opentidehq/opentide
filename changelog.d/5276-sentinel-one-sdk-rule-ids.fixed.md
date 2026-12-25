@@ -1,0 +1,1 @@
+- **Rust SDK: SentinelOne takes no rule id below 1** ([#5276](https://github.com/opentidehq/opentide/issues/5276)). `create_update_rule` and `disable_rule` sent a request for an id of 0 or less. They now refuse it and send nothing. A console's answer to a create that names no positive id is unreadable, never a rule's id.

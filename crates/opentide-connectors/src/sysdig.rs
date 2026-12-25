@@ -4972,6 +4972,7 @@ fn held_as_requested(request: &DeployRequest, outcome: &RuleOutcome) -> bool {
 
 /// The target of a *request* that names no marker: its id as it is, or a
 /// create. The outcome that keeps the rule when its delete has no permit.
+// unproved(pending #5277)
 fn addressed(
     request: &DeployRequest,
     tenant: &str,
@@ -4979,7 +4980,7 @@ fn addressed(
     if request.operation == Operation::Create {
         return Ok(adopt::Target::Create);
     }
-    let id = request.rule_id.clone();
+    let id = request.rule_id.as_str();
     adopt::Target::addressed(&ADOPTION, (tenant, request), id, Identity::Recorded)
 }
 

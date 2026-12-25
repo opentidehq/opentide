@@ -81,6 +81,47 @@ impl ListedRule for opentide_compile::marker::Marked {
     }
 }
 
+/// What a run keeps of a tenant's rules: a plain `Vec` of them, or a type of
+/// the connector's own that carries what it was read from, so that the
+/// connector's proof can use it (`sentinel_one::listed::Held`).
+pub trait Listed: Clone + Send + Sync + 'static {
+    /// A rule of it.
+    type Rule: ListedRule;
+    /// A rule the run created, with what shows that it did.
+    type Made: ListedRule;
+    /// A rule the run deleted, with what shows that it is gone.
+    type Gone: AsRef<str> + Send + 'static;
+
+    /// The rules, in the order the tenant listed them.
+    fn rules(&self) -> &[Self::Rule];
+    /// *made* is on the tenant under *id*: it takes the place of the rule held
+    /// under that id, if any.
+    fn add(&mut self, id: &str, made: Self::Made);
+    /// *gone* is not on the tenant any more.
+    fn remove(&mut self, gone: &Self::Gone);
+}
+
+impl<R: ListedRule> Listed for Vec<R> {
+    type Rule = R;
+    type Made = R;
+    type Gone = String;
+
+    fn rules(&self) -> &[R] {
+        self
+    }
+
+    // unproved(pending #5318)
+    fn add(&mut self, id: &str, made: R) {
+        self.retain(|rule| !rule.is(id));
+        self.push(made);
+    }
+
+    // unproved(pending #5318)
+    fn remove(&mut self, gone: &String) {
+        self.retain(|rule| !rule.is(gone));
+    }
+}
+
 /// A point of the run, in loads begun before it ([`Listings::now`]).
 #[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1333,7 +1374,7 @@ impl<T> Listings<T> {
     }
 }
 
-impl<R: ListedRule> Listings<Vec<R>> {
+impl<T: Listed> Listings<T> {
     /// *tenant*'s listing of the run, for the lookup of a rule whose recorded
     /// id *gone* the tenant answered not found: `None` when a listing begun
     /// after such an answer holds that id, so the rule is not known to be
@@ -1349,14 +1390,15 @@ impl<R: ListedRule> Listings<Vec<R>> {
     /// # Errors
     ///
     /// *load*'s, which is not kept.
+    // unproved(pending #5318)
     pub async fn proving<E, Loaded>(
         &self,
         tenant: &str,
         gone: Option<&str>,
         load: impl Fn() -> Loaded,
-    ) -> Result<Option<Arc<Vec<R>>>, E>
+    ) -> Result<Option<Arc<T>>, E>
     where
-        Loaded: Future<Output = Result<Vec<R>, E>>,
+        Loaded: Future<Output = Result<T, E>>,
     {
         let Some(gone) = gone else {
             return self.get(tenant, &load).await.map(Some);
@@ -1378,6 +1420,7 @@ impl<R: ListedRule> Listings<Vec<R>> {
     /// # Errors
     ///
     /// *load*'s, which is not kept: nothing is known of the rule.
+    // unproved(pending #5318)
     pub async fn gone<E, Loaded>(
         &self,
         tenant: &str,
@@ -1385,7 +1428,7 @@ impl<R: ListedRule> Listings<Vec<R>> {
         load: impl FnOnce() -> Loaded,
     ) -> Result<bool, E>
     where
-        Loaded: Future<Output = Result<Vec<R>, E>>,
+        Loaded: Future<Output = Result<T, E>>,
     {
         let answered = self.answered(tenant, id);
         let read = self.read(tenant, answered, load).await?;
@@ -1401,18 +1444,21 @@ impl<R: ListedRule> Listings<Vec<R>> {
 
     /// [`Kept::judge`] on *tenant*'s listing: what *read* says of the rule
     /// *id*, answered not found at the moment *answered*.
+    // unproved(pending #5318)
     fn judge(
         &self,
         tenant: &str,
-        (begun, rules): &(Begun, Arc<Vec<R>>),
+        (begun, listing): &(Begun, Arc<T>),
         id: &str,
         answered: Moment,
     ) -> Verdict {
         let slot = self.slot(tenant);
         let mut state = locked(&slot.state);
-        state
-            .kept
-            .judge((*begun, rules), |rule: &R| rule.is(id), answered)
+        state.kept.judge(
+            (*begun, listing.rules()),
+            |rule: &T::Rule| rule.is(id),
+            answered,
+        )
     }
 
     /// *rule*, created on *tenant* by this run under *id*: a later lookup of
@@ -1422,43 +1468,44 @@ impl<R: ListedRule> Listings<Vec<R>> {
     /// answer lacks it, until the run deletes it ([`Listings::forget`]), or
     /// the tenant answers not found for it and a listing begun after that
     /// lacks it too.
-    pub fn record(&self, tenant: &str, id: &str, rule: R) {
+    // unproved(pending #5318)
+    pub fn record(&self, tenant: &str, id: &str, made: T::Made) {
         let own = Own {
             is: Box::new({
-                let rule = rule.clone();
-                move |id| rule.is(id)
+                let made = made.clone();
+                move |id| made.is(id)
             }),
             held: Box::new({
                 let id = id.to_owned();
-                move |rules: &Vec<R>| lists(rules, |listed| listed.is(&id))
+                move |listing: &T| lists(listing.rules(), |rule: &T::Rule| rule.is(&id))
             }),
             add: Box::new({
-                let rule = rule.clone();
-                move |rules: &mut Vec<R>| rules.push(rule.clone())
+                let (id, made) = (id.to_owned(), made.clone());
+                move |listing: &mut T| listing.add(&id, made.clone())
             }),
         };
         locked(&self.slot(tenant).state).kept.create(
             own,
             |own| (own.is)(id),
-            |(doubted, _)| rule.is(doubted),
+            |(doubted, _)| made.is(doubted),
         );
         let id = id.to_owned();
-        self.note(tenant, move |rules| {
-            rules.retain(|listed| !listed.is(&id));
-            rules.push(rule.clone());
-        });
+        self.note(tenant, move |listing| listing.add(&id, made.clone()));
     }
 
     /// The rule *id*, deleted on *tenant* by this run, or made again under a
     /// new id ([`Listings::record`] notes that one): a later lookup does not
     /// find it. One the tenant only answered not
     /// found is [`Listings::doubt`]'s.
-    pub fn forget(&self, tenant: &str, id: &str) {
+    // unproved(pending #5318)
+    pub fn forget(&self, tenant: &str, gone: impl Into<T::Gone>) {
+        let gone = gone.into();
         if let Some(slot) = self.known(tenant) {
-            locked(&slot.state).kept.delete(|own| (own.is)(id));
+            locked(&slot.state)
+                .kept
+                .delete(|own| (own.is)(gone.as_ref()));
         }
-        let id = id.to_owned();
-        self.note(tenant, move |rules| rules.retain(|listed| !listed.is(&id)));
+        self.note(tenant, move |listing| listing.remove(&gone));
     }
 
     /// The rule *id*, which *tenant* answered not found and no listing has
@@ -1469,12 +1516,15 @@ impl<R: ListedRule> Listings<Vec<R>> {
     /// A listing begun after such an answer that still holds the rule serves
     /// the rest of the run, as [`Listings::proving`]'s does: credentials that
     /// reach none of a tenant's rules must not list it again for each.
+    // unproved(pending #5318)
     pub fn doubt(&self, tenant: &str, id: &str) {
         if let Some(slot) = self.known(tenant) {
             locked(&slot.state).kept.doubt(
                 id,
                 &mut locked(&self.begun),
-                |rules: &Arc<Vec<R>>, id: &String| lists(rules, |rule| rule.is(id)),
+                |listing: &Arc<T>, id: &String| {
+                    lists(listing.rules(), |rule: &T::Rule| rule.is(id))
+                },
             );
         }
     }

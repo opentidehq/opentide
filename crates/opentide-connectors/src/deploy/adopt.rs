@@ -58,18 +58,22 @@
 //! is; in every other case the rule fails, and several candidates are all
 //! named. `first` and `after_gone`: the two creates no lookup precedes are a
 //! create the caller asked for by itself, and an update that names no marker
-//! whose rule is gone. That [`deploy`] acts on what they answer, and that a
-//! platform's [`Listing::Complete`] is the whole tenant, is held by tests. A
-//! normal build erases the specs and proofs.
+//! whose rule is gone. That each request sent follows from what they answer is
+//! proved in `steps`, which [`deploy`] only drives. That a
+//! platform's [`Listing::Complete`] is the whole tenant, and that it sends what
+//! its target says, is proved of the connectors that have a
+//! `Wire` (SentinelOne, #5276), and held by tests of the
+//! others (#5277). A normal build erases the specs and proofs.
 
 use std::future::Future;
 
 #[cfg(verus_keep_ghost)]
 use opentide_spec::std_specs::trimmed;
-use opentide_workspace::state::delete::{DeletePermit, Identity};
+use opentide_workspace::state::delete::{DeletePermit, Identity, Refusal};
 use vstd::prelude::*;
 
 use super::outcome::IdChange;
+use super::steps::{Ask, Rule, Step, address};
 use crate::connector::Operation;
 use crate::connector::{
     DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
@@ -85,6 +89,7 @@ pub const MISSING: &str = "external_id_missing";
 /// `<platform>_rule_duplicated` and `<platform>_rule_lookup_failed`: each
 /// connector declares its own as constants (`DeployFailure` codes are
 /// static).
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Codes {
     /// The product, as a message names it (`SentinelOne`).
@@ -127,6 +132,7 @@ pub enum Listing {
 }
 
 /// Where [`deploy`] sends a request.
+#[verus_verify]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     /// No rule carries the marker (or the recorded one is gone): create it.
@@ -156,27 +162,21 @@ impl Target {
     ///
     /// The answer to a delete that has no permit ([`kept_delete`]): nothing
     /// is sent.
+    // unproved(pending #5277)
     pub(crate) fn addressed(
         codes: &Codes,
         (tenant, request): (&str, &DeployRequest),
-        id: String,
+        id: &str,
         identity: Identity,
     ) -> Result<Self, Box<Result<DeployOutcome, DeployError>>> {
-        if request.operation != Operation::Delete {
-            return Ok(Self::Existing(id));
-        }
-        match request.cleared().permit(&id, identity) {
-            Ok(permit) => Ok(Self::Delete(permit)),
-            Err(why) => {
-                let rule = format!("{} rule", codes.product);
-                let unread = request.bound_unknown.as_deref();
-                Err(Box::new(kept_delete(&rule, &id, (tenant, unread), why)))
-            }
-        }
+        address(request.operation, &request.cleared(), id, identity)
+            .map_err(|why| Box::new(kept(codes, (tenant, request), id, why)))
     }
 }
 
 /// What `apply` answered for a [`Target`].
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Sent {
     /// The tenant took the request.
@@ -193,7 +193,7 @@ pub enum Sent {
 /// What [`deploy`] does with a request before anything was sent for it.
 #[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum First {
+pub(super) enum First {
     /// The caller asked for a create, with no lookup: create it.
     Create,
     /// The rule has no recorded id: look it up by its marker.
@@ -210,7 +210,7 @@ enum First {
         r is LookUp <==> adopt,
         r is Create <==> !adopt && operation is Create,
 )]
-fn first(operation: Operation, adopt: bool) -> First {
+pub(super) fn first(operation: Operation, adopt: bool) -> First {
     if adopt {
         First::LookUp
     } else if let Operation::Create = operation {
@@ -224,7 +224,7 @@ fn first(operation: Operation, adopt: bool) -> First {
 /// id.
 #[verus_verify]
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum AfterGone {
+pub(super) enum AfterGone {
     /// Look the rule up by its marker; the listing says whether it, the rule
     /// under this id, is gone.
     LookUp(String),
@@ -254,7 +254,7 @@ enum AfterGone {
         r is Refused <==> refused && !(operation is Delete),
         r is Create <==> !marked && !refused && operation is Update,
 )]
-fn after_gone(
+pub(super) fn after_gone(
     operation: Operation,
     recorded: &str,
     marked: bool,
@@ -368,7 +368,7 @@ pub(crate) enum Settled<E> {
             found,
         ),
 )]
-fn settle<E>(
+pub(super) fn settle<E>(
     operation: Operation,
     stale: Option<&str>,
     bound_known: bool,
@@ -508,12 +508,12 @@ fn candidates(listed: &[String], bound: &[String]) -> Vec<String> {
 verus! {
 
 /// The texts of `ids`.
-spec fn texts(ids: Seq<String>) -> Seq<Seq<char>> {
+pub(crate) open(crate) spec fn texts(ids: Seq<String>) -> Seq<Seq<char>> {
     ids.map_values(|id: String| id@)
 }
 
 /// The ids a whole listing holds under the marker, none otherwise.
-spec fn marked<E>(found: Result<Listing, E>) -> Seq<String> {
+pub(crate) open(crate) spec fn marked<E>(found: Result<Listing, E>) -> Seq<String> {
     match found {
         Ok(Listing::Complete(listed)) => listed@,
         _ => Seq::empty(),
@@ -521,19 +521,26 @@ spec fn marked<E>(found: Result<Listing, E>) -> Seq<String> {
 }
 
 /// Whether `listed` holds `id`, a listed id read trimmed.
-spec fn listed_as(listed: Seq<String>, id: Seq<char>) -> bool {
+pub(crate) open(crate) spec fn listed_as(listed: Seq<String>, id: Seq<char>) -> bool {
     exists|k: int| 0 <= k < listed.len() && trimmed(#[trigger] listed[k]@) == id
 }
 
 /// Whether this rule may be the one under `id`: a listed rule with its marker
 /// has that id, it is not blank, and no other rule is bound to it.
-spec fn candidate(listed: Seq<String>, bound: Seq<String>, id: Seq<char>) -> bool {
+pub(crate) open(crate) spec fn candidate(
+    listed: Seq<String>,
+    bound: Seq<String>,
+    id: Seq<char>,
+) -> bool {
     id.len() > 0 && listed_as(listed, id) && !texts(bound).contains(id)
 }
 
 /// Whether the tenant still lists the recorded id it answered not found: the
 /// lookup says so, or a whole listing holds it.
-spec fn still_there<E>(stale: Option<&str>, found: Result<Listing, E>) -> bool {
+pub(crate) open(crate) spec fn still_there<E>(
+    stale: Option<&str>,
+    found: Result<Listing, E>,
+) -> bool {
     match found {
         Ok(Listing::StillListed) => true,
         Ok(Listing::Complete(listed)) => stale is Some && listed_as(listed@, stale->Some_0@),
@@ -544,12 +551,16 @@ spec fn still_there<E>(stale: Option<&str>, found: Result<Listing, E>) -> bool {
 /// Whether the lookup tells which rules are ours: no error, every rule of the
 /// tenant read, every id bound elsewhere known, and the recorded id, if one
 /// was answered not found, not among them.
-spec fn read_whole<E>(bound_known: bool, stale: Option<&str>, found: Result<Listing, E>) -> bool {
+pub(crate) open(crate) spec fn read_whole<E>(
+    bound_known: bool,
+    stale: Option<&str>,
+    found: Result<Listing, E>,
+) -> bool {
     bound_known && found is Ok && found->Ok_0 is Complete && !still_there(stale, found)
 }
 
 /// Whether the lookup shows that no rule of ours is on the tenant.
-spec fn none_there<E>(
+pub(crate) open(crate) spec fn none_there<E>(
     bound_known: bool,
     bound: Seq<String>,
     stale: Option<&str>,
@@ -560,7 +571,7 @@ spec fn none_there<E>(
 }
 
 /// Whether the lookup shows that the rule under `id`, and no other, is ours.
-spec fn one_there<E>(
+pub(crate) open(crate) spec fn one_there<E>(
     bound_known: bool,
     bound: Seq<String>,
     stale: Option<&str>,
@@ -652,6 +663,19 @@ proof fn lemma_counts(listed: Seq<String>, bound: Seq<String>, ids: Seq<Seq<char
     ids.len() == 1 ==> id == ids[0]) by {
         assert(ids.contains(id));
     }
+}
+
+/// The id `done` gives the rule.
+pub open(crate) spec fn id_of(done: DeployOutcome) -> Option<Seq<char>> {
+    match done.remote_id {
+        Some(id) => Some(id@),
+        None => None,
+    }
+}
+
+/// `done` says that the rule was left as it is, and deployment state too.
+pub(crate) open(crate) spec fn left(done: DeployOutcome) -> bool {
+    done.id_change == Some(IdChange::Keep)
 }
 
 } // verus!
@@ -883,35 +907,62 @@ fn missing(codes: &Codes, request: &DeployRequest, stale: Option<&str>) -> Deplo
 /// A create applied to a rule found is an update, whatever the connector
 /// answers: the row never says a rule was created that was there (#4838).
 #[must_use]
+#[verus_spec(r =>
+    ensures
+        id_of(r) == id_of(done) || id_of(r) == Some(id@),
+        !(crate::connector::operation_of(r) is Create),
+)]
 pub fn adopted(codes: &Codes, id: &str, mut done: DeployOutcome) -> DeployOutcome {
-    if done.operation == Operation::Create {
+    if let Operation::Create = done.operation {
         done.operation = Operation::Update;
     }
-    if done.operation != Operation::Delete && matches!(done.id_change, None | Some(IdChange::Keep))
-    {
+    let silent = matches!(done.id_change, None | Some(IdChange::Keep));
+    if !matches!(done.operation, Operation::Delete) && silent {
         // A connector's `Keep` (the id it was given still names the rule), or
         // no word at all, is the id to record: whatever state holds for the
         // rule (nothing, or a stale id) is replaced by it.
         done.id_change = Some(IdChange::Record(id.to_owned()));
         done.remote_id = Some(id.to_owned());
     }
-    done.events
-        .insert(0, DeployEvent::new(codes.adopted).with_field("rule_id", id));
+    let mut events = Vec::new();
+    events.push(adopted_event(codes, id));
+    events.append(&mut done.events);
+    done.events = events;
     done
+}
+
+/// The event that says the rule *id* was adopted.
+#[verus_verify(external_body)]
+fn adopted_event(codes: &Codes, id: &str) -> DeployEvent {
+    DeployEvent::new(codes.adopted).with_field("rule_id", id)
 }
 
 /// *done* after *gone*, the answer for the rule the request named: *gone*'s
 /// warnings and events first, but for its [`RULE_GONE`], which says nothing
 /// was deleted: *done* acted on another rule in its place.
-fn after(gone: DeployOutcome, mut done: DeployOutcome) -> DeployOutcome {
+#[verus_spec(r =>
+    ensures
+        r.warnings@ == gone.warnings@ + done.warnings@,
+        r.remote_id == done.remote_id,
+        r.id_change == done.id_change,
+        r.operation == done.operation,
+)]
+pub(super) fn after(gone: DeployOutcome, mut done: DeployOutcome) -> DeployOutcome {
     let mut warnings = gone.warnings;
     warnings.append(&mut done.warnings);
     done.warnings = warnings;
-    let mut events = gone.events;
-    events.retain(|event| event.name != RULE_GONE);
+    let mut events = but_gone(gone.events);
     events.append(&mut done.events);
     done.events = events;
     done
+}
+
+/// *events* but its [`RULE_GONE`].
+// unproved(pending #5318)
+#[verus_verify(external_body)]
+fn but_gone(mut events: Vec<DeployEvent>) -> Vec<DeployEvent> {
+    events.retain(|event| event.name != RULE_GONE);
+    events
 }
 
 /// *request* applied as an adoption says (see the module): `find` is the
@@ -929,6 +980,7 @@ fn after(gone: DeployOutcome, mut done: DeployOutcome) -> DeployOutcome {
 /// on an adopted rule keeps the adoption event on its partial outcome, so
 /// the log says which rule it was. A rule listed as carrying the marker that
 /// the tenant then answers not found fails `codes.lookup_failed`.
+// unproved(pending #5277)
 pub async fn deploy<Find, Found, Apply, Applied>(
     codes: &Codes,
     (tenant, request): (&str, &DeployRequest),
@@ -941,72 +993,28 @@ where
     Apply: FnMut(Target) -> Applied,
     Applied: Future<Output = Result<Sent, DeployError>>,
 {
-    match first(request.operation, request.adopt) {
-        First::LookUp => {
-            return match resolve(codes, request, find(None).await)? {
-                None => created(apply(Target::Create).await?),
-                Some(id) => adopt(codes, (tenant, request), id, &mut apply).await,
-            };
-        }
-        First::Create => return created(apply(Target::Create).await?),
-        First::Send => {}
-    }
-    let recorded = request.rule_id.clone();
-    let recorded = Target::addressed(codes, (tenant, request), recorded, Identity::Recorded);
-    let recorded = match recorded {
-        Ok(recorded) => recorded,
-        Err(kept) => return *kept,
+    let ask = Ask::of(request);
+    let rule = Rule {
+        codes,
+        tenant,
+        request,
+        ask: &ask,
     };
-    let gone = match apply(recorded).await? {
-        Sent::Done(done) => return Ok(done),
-        Sent::Gone(gone) => gone,
-    };
-    // Row 3b (deployment-state 1.22): the recorded rule is gone, so the rule
-    // has no binding.
-    let step = match gone_step(request) {
-        AfterGone::LookUp(stale) => {
-            let found = find(Some(stale.clone())).await;
-            settled(request, Some(&stale), found)
-        }
-        // A request that names no marker (an SDK caller's, or a retirement of
-        // a rule the workspace no longer has) is not looked up: no rule can be
-        // found carrying it, so it is decided as one that none carries. A gone
-        // rule is never an answer on its own: an update creates the rule
-        // again, a disable is [`MISSING`], and only a delete is done.
-        AfterGone::Create => Settled::Create,
-        AfterGone::Missing => Settled::Missing,
-        // So is a delete that may not look an unbound rule up (deployment
-        // 1.20), or whose rule state could not record again.
-        AfterGone::Done => Settled::Done,
-        AfterGone::Refused => {
-            // `after_gone` answers it only for a request with a refusal.
-            return Err(match request.recreate_refusal.clone() {
-                Some(refusal) => DeployError::rule(refusal),
-                None => missing(codes, request, Some(&request.rule_id)),
+    let mut find = Some(find);
+    let mut step = rule.start();
+    loop {
+        step = match step {
+            Step::LookUp(looking) => {
+                // At most one step of a deploy is a lookup (`steps`).
+                let Some(find) = find.take() else {
+                    return Err(nothing_there(rule, None));
+                };
+                let found = find(looking.gone().map(str::to_owned)).await;
+                looking.found(found)
             }
-            .with_partial(gone));
-        }
-    };
-    match step {
-        Settled::Adopt(id) => {
-            let done = adopt(codes, (tenant, request), id, &mut apply).await?;
-            Ok(after(gone, done))
-        }
-        Settled::Create => Ok(after(gone, created(apply(Target::Create).await?)?)),
-        // A deletion whose rule is gone and found nowhere else is done: the
-        // binding is forgotten.
-        Settled::Done => Ok(gone),
-        // A disablement has nothing to disable: [`MISSING`], the stale
-        // binding forgotten through the partial.
-        Settled::Missing => {
-            let error = missing(codes, request, Some(&request.rule_id));
-            let mut gone = gone;
-            gone.remote_id = None;
-            gone.warnings
-                .push(DeployWarning::new(MISSING, error.failure.message.clone()));
-            Err(error.with_partial(gone))
-        }
-        Settled::Unknown(why) => Err(unknown(codes, request, Some(&request.rule_id), why)),
+            Step::Send(target, sending) => sending.answered(apply(target).await),
+            Step::End(end) => return *end,
+        };
     }
 }
 
@@ -1014,76 +1022,119 @@ where
 /// is no answer to a create, so the connector broke its contract.
 pub const CREATE_GONE: &str = "deploy_create_answered_gone";
 
-/// What a create answered. [`Sent::Gone`] is no answer to one: the rule
-/// fails with [`CREATE_GONE`], the outcome kept as its partial, never read as
-/// a success.
-fn created(sent: Sent) -> Result<DeployOutcome, DeployError> {
-    match sent {
-        Sent::Done(done) => Ok(done),
-        Sent::Gone(gone) => Err(DeployError::rule(DeployFailure::new(
-            CREATE_GONE,
-            "the connector answered a create with \"rule gone\", which only a request by \
-             id can be: nothing is known to have been created. This is a bug in the \
-             connector; deploy again, and report it if it persists.",
-        ))
-        .with_partial(gone)),
-    }
+/// The failure of a create answered *gone*, which is no answer to one: the
+/// outcome is kept as its partial, never read as a success.
+#[verus_verify(external_body)]
+pub(super) fn create_gone(gone: DeployOutcome) -> DeployError {
+    DeployError::rule(DeployFailure::new(
+        CREATE_GONE,
+        "the connector answered a create with \"rule gone\", which only a request by \
+         id can be: nothing is known to have been created. This is a bug in the \
+         connector; deploy again, and report it if it persists.",
+    ))
+    .with_partial(gone)
 }
 
-/// *request*'s operation applied to the rule adopted under *id*, which
-/// carries its marker.
-async fn adopt<Apply, Applied>(
+/// The answer to a delete of the rule *id* that has no permit
+/// ([`kept_delete`]): nothing is sent.
+// unproved(pending #5318)
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r matches Ok(done) ==> left(done))]
+pub(super) fn kept(
     codes: &Codes,
     (tenant, request): (&str, &DeployRequest),
-    id: String,
-    apply: &mut Apply,
-) -> Result<DeployOutcome, DeployError>
-where
-    Apply: FnMut(Target) -> Applied,
-    Applied: Future<Output = Result<Sent, DeployError>>,
-{
-    let found = Target::addressed(codes, (tenant, request), id.clone(), Identity::Proven);
-    let found = match found {
-        Ok(found) => found,
-        Err(kept) => return *kept,
+    id: &str,
+    why: Refusal,
+) -> Result<DeployOutcome, DeployError> {
+    let what = format!("{} rule", codes.product);
+    kept_delete(&what, id, (tenant, request.bound_unknown.as_deref()), why)
+}
+
+/// [`MISSING`]: nothing on the tenant is the rule's. After *gone*, the answer
+/// for the recorded rule, the stale binding is forgotten through the partial.
+// unproved(pending #5318)
+#[verus_verify(external_body)]
+pub(super) fn nothing_there(rule: Rule<'_>, gone: Option<DeployOutcome>) -> DeployError {
+    let Rule { codes, request, .. } = rule;
+    let Some(mut gone) = gone else {
+        return missing(codes, request, None);
     };
-    match apply(found).await {
-        Ok(Sent::Done(done)) => Ok(adopted(codes, &id, done)),
-        Ok(Sent::Gone(_)) => Err(DeployError::rule(
-            lookup_failed(
-                codes,
-                format!(
-                    "the {} rule {id} carries the opentide marker of rule {}, but the tenant \
-                     answered not found when it was sent there. Nothing was written; deploy \
-                     again.",
-                    codes.product,
-                    uuid(request)
-                ),
-            )
-            .with_field("rule_id", id),
-        )),
-        Err(mut error) => {
-            let partial = error
-                .partial
-                .take()
-                .map_or_else(|| DeployOutcome::new(None, request.operation), |p| *p);
-            let mut partial = partial;
-            if partial.operation == Operation::Create {
-                partial.operation = Operation::Update;
-            }
-            partial.events.insert(
-                0,
-                DeployEvent::new(codes.adopted).with_field("rule_id", &id),
-            );
-            // The rule found is the rule's, whatever failed after the
-            // lookup: its id is recorded, and the next run updates it by id
-            // rather than looking it up again.
-            if partial.remote_id.is_none() && request.operation != Operation::Delete {
-                partial.remote_id = Some(id);
-            }
-            Err(error.with_partial(partial))
-        }
+    let error = missing(codes, request, Some(&request.rule_id));
+    gone.remote_id = None;
+    gone.warnings
+        .push(DeployWarning::new(MISSING, error.failure.message.clone()));
+    error.with_partial(gone)
+}
+
+/// [`unknown`] for *rule*, *stale* the recorded id answered not found.
+#[verus_verify(external_body)]
+pub(super) fn not_known(
+    rule: Rule<'_>,
+    stale: Option<&str>,
+    why: Unknown<DeployError>,
+) -> DeployError {
+    unknown(rule.codes, rule.request, stale, why)
+}
+
+/// The failure of an update whose rule is *gone* and whose new id state cannot
+/// record ([`DeployRequest::recreate_refusal`]).
+// unproved(pending #5318)
+#[verus_verify(external_body)]
+pub(super) fn not_recreated(rule: Rule<'_>, gone: DeployOutcome) -> DeployError {
+    let Rule { codes, request, .. } = rule;
+    match request.recreate_refusal.clone() {
+        Some(refusal) => DeployError::rule(refusal),
+        // The step comes only from a request with a refusal.
+        None => missing(codes, request, Some(&request.rule_id)),
     }
+    .with_partial(gone)
+}
+
+/// The failure of a rule listed under *id* that the tenant answered not found
+/// when it was sent there.
+// unproved(pending #5318)
+#[verus_verify(external_body)]
+pub(super) fn adopted_gone(rule: Rule<'_>, id: String) -> DeployError {
+    let Rule { codes, request, .. } = rule;
+    DeployError::rule(
+        lookup_failed(
+            codes,
+            format!(
+                "the {} rule {id} carries the opentide marker of rule {}, but the tenant \
+                 answered not found when it was sent there. Nothing was written; deploy \
+                 again.",
+                codes.product,
+                uuid(request)
+            ),
+        )
+        .with_field("rule_id", id),
+    )
+}
+
+/// *error*, of a request sent to the rule adopted under *id*: its partial says
+/// which rule it was.
+// unproved(pending #5318)
+#[verus_verify(external_body)]
+pub(super) fn adopted_failed(rule: Rule<'_>, id: String, mut error: DeployError) -> DeployError {
+    let Rule { codes, request, .. } = rule;
+    let mut partial = error
+        .partial
+        .take()
+        .map_or_else(|| DeployOutcome::new(None, request.operation), |p| *p);
+    if partial.operation == Operation::Create {
+        partial.operation = Operation::Update;
+    }
+    partial.events.insert(
+        0,
+        DeployEvent::new(codes.adopted).with_field("rule_id", &id),
+    );
+    // The rule found is the rule's, whatever failed after the lookup: its id
+    // is recorded, and the next run updates it by id rather than looking it up
+    // again.
+    if partial.remote_id.is_none() && request.operation != Operation::Delete {
+        partial.remote_id = Some(id);
+    }
+    error.with_partial(partial)
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use opentide_compile::Json;
 use tokio_util::sync::CancellationToken;
+use vstd::prelude::*;
 
 use crate::connector::TenantContext;
 use crate::error::ConnectorError;
@@ -21,6 +22,7 @@ pub const SLOW_ANSWER: Duration = Duration::from_secs(30);
 /// to read the API's data; every quote of it ([`text`](Self::text),
 /// [`text_head`](Self::text_head), [`not_json_detail`](Self::not_json_detail))
 /// has the request's [`Credentials`] masked.
+#[verus_verify(external_derive)]
 #[derive(Clone)]
 pub struct Answer {
     /// The HTTP status.
@@ -54,6 +56,8 @@ impl std::fmt::Debug for Answer {
 
 /// What the request itself carries as a credential, to keep out of what the
 /// API says back: an answer may echo the headers, the form or the JSON it got.
+#[verus_verify(external_body)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, Default)]
 pub struct Credentials(Vec<String>);
 
@@ -346,15 +350,6 @@ impl Answer {
         Ok(answer)
     }
 
-    /// The body as JSON, keys in order; `None` when it is not JSON
-    /// (`response.json()` raising). The data a client reads (a token
-    /// endpoint's `access_token`, which may hold the request's credential):
-    /// it is read as it came. Whatever an error quotes comes from
-    /// [`Answer::quotable_json`] instead.
-    pub fn json(&self) -> Option<Json> {
-        serde_json::from_slice(&self.body).ok()
-    }
-
     /// The body read as the object type `T` the client's answer is
     /// (#1951): `T::default()` for JSON of another shape, and `None` when it
     /// is not JSON, as [`json`](Self::json) is.
@@ -444,6 +439,20 @@ impl Answer {
             self.content_type.as_deref(),
             Some(self.elapsed),
         ))
+    }
+}
+
+#[verus_verify]
+impl Answer {
+    /// The body as JSON, keys in order; `None` when it is not JSON
+    /// (`response.json()` raising). The data a client reads (a token
+    /// endpoint's `access_token`, which may hold the request's credential):
+    /// it is read as it came. Whatever an error quotes comes from
+    /// [`Answer::quotable_json`] instead.
+    #[verus_verify(external_body)]
+    #[verus_spec(r => ensures r == crate::wire::json_of(self.body@))]
+    pub fn json(&self) -> Option<Json> {
+        serde_json::from_slice(&self.body).ok()
     }
 }
 

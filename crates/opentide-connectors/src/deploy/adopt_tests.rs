@@ -1073,3 +1073,35 @@ fn production_s_rule_is_still_updated_and_disabled() {
         result.unwrap();
     }
 }
+
+/// What the steps decide on is the request, field by field: the proofs take it
+/// as given.
+#[test]
+fn an_ask_is_its_request() {
+    let plain = DeployRequest::new("7", Operation::Update, b"{\"a\":1}".to_vec());
+    let ask = Ask::of(&plain);
+    assert_eq!(ask.operation, Operation::Update);
+    assert_eq!((ask.rule_id, ask.body), ("7", &b"{\"a\":1}"[..]));
+    assert_eq!((ask.adopt, ask.uuid, ask.bound), (false, None, &[][..]));
+    assert_eq!(
+        (ask.bound_known, ask.refused, ask.no_gone_lookup),
+        (true, false, false)
+    );
+    assert_eq!(ask.clearance, plain.cleared());
+
+    let mut full = DeployRequest::new(UUID, Operation::Delete, Vec::new()).adopting();
+    full.uuid = Some("u".to_owned());
+    full.bound_elsewhere = vec!["8".to_owned()];
+    full.bound_unknown = Some("x".to_owned());
+    full.recreate_refusal = Some(DeployFailure::new("x", "y"));
+    full.no_gone_lookup = true;
+    let ask = Ask::of(&full);
+    assert_eq!(ask.operation, Operation::Delete);
+    assert_eq!((ask.adopt, ask.rule_id), (true, UUID));
+    assert_eq!(ask.uuid, Some("u"));
+    assert_eq!(ask.bound, ["8".to_owned()]);
+    assert_eq!(
+        (ask.bound_known, ask.refused, ask.no_gone_lookup),
+        (false, true, true)
+    );
+}

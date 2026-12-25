@@ -288,6 +288,7 @@ enforce = false
 # has none. A number rises only by hand, in the pull request that adds the
 # reason; `cargo xtask verify-scope --update-baseline` lowers one.
 [functions.no]
+opentide-connectors = 1
 opentide-esql = 3
 opentide-kql = 4
 
@@ -624,7 +625,6 @@ baseline = [
   "crates/opentide-compile/src/write_back/toml.rs",
   "crates/opentide-compile/src/write_back/version.rs",
   "crates/opentide-compile/src/write_back/yaml.rs",
-  "crates/opentide-connectors/src/answer.rs",
   "crates/opentide-connectors/src/backtest/cache.rs",
   "crates/opentide-connectors/src/backtest/carbon_black.rs",
   "crates/opentide-connectors/src/backtest/crowdstrike.rs",
@@ -683,7 +683,6 @@ baseline = [
   "crates/opentide-connectors/src/runtime.rs",
   "crates/opentide-connectors/src/segment.rs",
   "crates/opentide-connectors/src/sentinel.rs",
-  "crates/opentide-connectors/src/sentinel_one.rs",
   "crates/opentide-connectors/src/share/config.rs",
   "crates/opentide-connectors/src/share/document.rs",
   "crates/opentide-connectors/src/share/engine.rs",

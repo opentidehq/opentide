@@ -77,6 +77,7 @@ pub mod tls;
 pub mod token;
 pub mod transport;
 pub mod vulnerability;
+mod wire;
 
 pub use connector::{Platform, Registry};
 pub use credentials::{Credential, Secret};
