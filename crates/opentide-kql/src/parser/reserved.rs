@@ -3,6 +3,10 @@
 //! is bracketed (`['long']`). Kusto spells them as here: `Long` is a name and
 //! no type. Each list is sorted, for a binary search.
 
+#[cfg(verus_keep_ghost)]
+use crate::grammar as g;
+use vstd::prelude::*;
+
 /// The words Kusto refuses as a bare name in an expression: `T | project
 /// long`, `T | where where`, `T | extend y = to`. A call (`long(1)`,
 /// `time(1)`), an assignment's name (`extend first = 1`) and the operators'
@@ -91,7 +95,21 @@ const FIND_TYPES: &[&str] = &[
     "float", "int16", "int32", "uint", "uint16", "uint32", "uint64", "uint8", "ulong",
 ];
 
-/// Whether Kusto refuses `word` as a bare name in an expression.
+/// Whether `text` is `word`. Trusted: Verus has no contract for the comparison
+/// of two `str`s.
+// unproved(library): vstd states no equality of two `str`s; stated in full, and
+// held by `the_trusted_reads_of_a_text_are_as_stated`
+#[inline]
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == (text@ == word@))]
+pub(super) fn same(text: &str, word: &str) -> bool {
+    text == word
+}
+
+/// Whether Kusto refuses `word` as a bare name in an expression. Trusted, as
+/// each list here: the grammar takes the lists as they are.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == g::kept(word@))]
 pub(super) fn in_expressions(word: &str) -> bool {
     // Most names a query reads share no slot with a word of the list: they skip
     // the search (#2507).
@@ -101,10 +119,25 @@ pub(super) fn in_expressions(word: &str) -> bool {
     }
 }
 
+/// Whether a kept `word` opens a call.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == g::kept_but_called(word@))]
+fn called(word: &str) -> bool {
+    CALLED.binary_search(&word).is_ok()
+}
+
+/// Whether a declaration may name a kept `word`.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == g::kept_but_declared(word@))]
+fn declared(word: &str) -> bool {
+    DECLARED.binary_search(&word).is_ok()
+}
+
 /// Where a bare name stands outside an expression. Which words Kusto refuses
 /// there depends on it (#4812); `true` and `false` it refuses in each.
+#[verus_verify]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Place {
+pub enum Place {
     /// A table or a member read: `union T`, `a.b`, `search in (T)`.
     Read,
     /// A name an operator or a statement takes as it is: `project-away a`,
@@ -120,27 +153,30 @@ pub(crate) enum Place {
 /// Whether `word` is an operator's own option name, which Kusto reads as a
 /// column in an expression (`where kind == 1`) and as no other name
 /// (`extend kind = 1`).
+#[verus_spec(r => ensures r == g::option_word(word@))]
 fn is_option(word: &str) -> bool {
-    matches!(word, "kind" | "with_source" | "withsource")
+    same(word, "kind") || same(word, "with_source") || same(word, "withsource")
 }
 
 /// Whether Kusto refuses `word` as a bare name at `place`.
+#[verus_spec(r => ensures r == g::refused(place, word@))]
 pub(super) fn at(place: Place, word: &str) -> bool {
     match place {
         Place::Read => in_expressions(word),
         Place::Listed => in_expressions(word) || is_option(word),
-        Place::Declared => {
-            is_option(word) || (in_expressions(word) && DECLARED.binary_search(&word).is_err())
+        Place::Declared => is_option(word) || (in_expressions(word) && !declared(word)),
+        Place::Called => {
+            in_expressions(word) || is_option(word) || same(word, "bool") || same(word, "guid")
         }
-        Place::Called => at(Place::Listed, word) || matches!(word, "bool" | "guid"),
     }
 }
 
 /// Whether Kusto refuses `word` as the name of a function that is called:
 /// `where(a)`, `T | sort by asc (a)` (#4788). An option's name is a column's,
 /// and no function's.
+#[verus_spec(r => ensures r == g::uncallable(word@))]
 pub(super) fn in_calls(word: &str) -> bool {
-    is_option(word) || (in_expressions(word) && CALLED.binary_search(&word).is_err())
+    is_option(word) || (in_expressions(word) && !called(word))
 }
 
 /// Whether Kusto refuses `word` as the name of a function that returns a
@@ -156,16 +192,20 @@ pub(super) fn in_find_project(word: &str) -> bool {
 
 /// Whether `word` names a scalar type where a column or parameter declares
 /// one; with `find`, in a `find … project` column.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == g::scalar_type(word@, find))]
 pub(crate) fn is_type(word: &str, find: bool) -> bool {
     TYPES.binary_search(&word).is_ok() || (find && FIND_TYPES.binary_search(&word).is_ok())
 }
 
 /// "bracket it" advice for a reserved `word`, as the messages give it.
+#[verus_verify(external_body)]
 pub(super) fn keyword_message(word: &str) -> String {
     format!("`{word}` is a keyword; to use it as a name, bracket it as ['{word}']")
 }
 
 /// What is wrong with calling a reserved `word`.
+#[verus_verify(external_body)]
 pub(super) fn called_message(word: &str) -> String {
     format!("`{word}` is a keyword of KQL and no function")
 }
