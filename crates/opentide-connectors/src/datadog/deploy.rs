@@ -58,7 +58,7 @@ use super::listed::{
 };
 use super::read::{holds, is_true, rule_id, rule_tags};
 #[cfg(verus_keep_ghost)]
-use super::read::{id_in, not_custom, tags_in};
+use super::read::{id_in, not_custom, says, tags_in};
 use super::{
     Action, ApiError, CONCURRENT_MODIFICATION, CREATE_CONFIRMED, CREATE_UNCONFIRMED, Event,
     Failure, Listings, PLATFORM, RULE_CREATED, RULE_DEFAULT, RULE_DELETED, RULE_DISABLED,
@@ -272,6 +272,9 @@ fn update(org: &Org<'_>, url: &str, body: &Json) -> Result<Call, Failure> {
         final(wire).license() == old(wire).license(),
         extends(old(wire).log(), final(wire).log()),
         no_create(org.at@, old(wire).log()) ==> no_create(org.at@, final(wire).log()),
+        quiet(org.at@, old(wire).log()) ==> quiet(org.at@, final(wire).log()),
+        // Nothing but the validation is sent.
+        adds_only(old(wire).log(), final(wire).log(), validation_of(org.at@, rule.body)),
         r matches Ok(None) ==> validated(org.at@, rule.body, final(wire).log()),
 )]
 async fn validate(
@@ -344,6 +347,15 @@ enum Posted {
         ) && final(wire).log().last().sent == create_of(org.at@, rule.body) && unconfirmed(
             final(wire).log().last(),
         ),
+        r matches Ok(Posted::Created(id)) ==> remembered(*org, rule.body, id@),
+        (r is Err || r matches Ok(Posted::Failed(_))) ==> {
+            ||| final(wire).log() == old(wire).log()
+            ||| {
+                &&& final(wire).log() == old(wire).log().push(final(wire).log().last())
+                &&& final(wire).log().last().sent == create_of(org.at@, rule.body)
+                &&& turned_down(final(wire).log().last())
+            }
+        },
 )]
 async fn post(
     wire: &mut Wire<'_, Failure>,
@@ -360,10 +372,15 @@ async fn post(
         Ok(answer) => answer,
         // Whether Datadog took it is not known, unless the run was cancelled or
         // the answer was a rate limit's or a refused key's.
-        Err(failure) if unanswered(&failure) => {
-            return Ok(Posted::Unconfirmed(got_no_answer(rule, failure)));
+        Err(failure) => {
+            proof_decl! { let ghost by = wire.log().last(); }
+            proof_with! { Ghost(by) }
+            let unknown = unanswered(&failure);
+            if unknown {
+                return Ok(Posted::Unconfirmed(got_no_answer(rule, failure)));
+            }
+            return refused_post(failure);
         }
-        Err(failure) => return refused_post(failure),
     };
     if answer.status >= 500 {
         return Ok(Posted::Unconfirmed(got_status(rule, &answer)));
@@ -390,6 +407,8 @@ async fn post(
         Ghost(by): Ghost<Seq<Exchange>>,
     requires
         <Place as crate::deploy::listed::Place>::creates(org.at@, by, id@),
+    ensures
+        remembered(*org, rule.body, id@),
 )]
 fn made(org: &Org<'_>, rule: &RuleDeploy, id: &str) {
     let tags = rule_tags(&rule.body).unwrap_or_default();
@@ -398,7 +417,9 @@ fn made(org: &Org<'_>, rule: &RuleDeploy, id: &str) {
     proof! {
         assert(texts_of(Seq::<String>::empty()) =~= Seq::empty());
     }
+    proof_decl! { let ghost kept = made; }
     record(org, &rule.body, made);
+    proof! { assert(keeps(*org, rule.body, id@, kept)); }
 }
 
 /// Creates *rule*, once Datadog validated its body. A create Datadog may have
@@ -414,14 +435,12 @@ fn made(org: &Org<'_>, rule: &RuleDeploy, id: &str) {
     requires
         allows(old(wire).license(), order_of(*rule), org.at@),
         no_create(org.at@, old(wire).log()),
+        quiet(org.at@, old(wire).log()),
         creates(order_of(*rule), org.at@),
     ensures
         final(wire).license() == old(wire).license(),
-        r matches Ok(did) ==> (did is Created || did is Found || did is Failed) && came_to(
-            order_of(*rule),
-            org.at@,
-            did,
-        ),
+        r matches Ok(did) ==> did is Created || did is Found || did is Failed,
+        went(*org, *rule, final(wire).log(), r),
 )]
 async fn create(
     wire: &mut Wire<'_, Failure>,
@@ -496,7 +515,11 @@ async fn create(
     // The run made it: a later listing may lack it still.
     proof_with! { Ghost(by) }
     made(org, rule, id);
-    proof! { assert(found_as(org.at@, rule.body, seen, id@)); }
+    proof! {
+        assert(found_as(org.at@, rule.body, seen, id@));
+        assert(wire.log()[log.len() as int] == lost);
+        assert(found_lost(org.at@, rule.body, wire.log(), log.len() as int, seen, id@));
+    }
     Ok(Did::Found(id.to_owned()))
 }
 
@@ -560,6 +583,7 @@ async fn confirmed_gone(
     requires
         allows(old(wire).license(), order_of(*rule), org.at@),
         no_create(org.at@, old(wire).log()),
+        quiet(org.at@, old(wire).log()),
         old(wire).log().len() > 0,
         targets(*rule, id@),
         if answered is Some {
@@ -569,8 +593,7 @@ async fn confirmed_gone(
         },
     ensures
         final(wire).license() == old(wire).license(),
-        r matches Ok(did) ==> came_to(order_of(*rule), org.at@, did),
-        (r matches Ok(did) && leaves(did)) ==> no_create(org.at@, final(wire).log()),
+        went(*org, *rule, final(wire).log(), r),
 )]
 async fn gone(
     wire: &mut Wire<'_, Failure>,
@@ -601,7 +624,7 @@ async fn gone(
             }
         };
         proof! { lemma_goes(gone, org.at@, id@); }
-        forget(org, gone);
+        forget(org, id, gone);
         if !rule.marked {
             notes.warnings.push(missing(id));
         }
@@ -638,10 +661,10 @@ async fn gone(
         old(wire).log().len() > 0,
         shows(org.at@, old(wire).log().last(), id@, *stored),
         no_create(org.at@, old(wire).log()),
+        quiet(org.at@, old(wire).log()),
     ensures
         final(wire).license() == old(wire).license(),
-        r matches Ok(did) ==> came_to(order_of(*rule), org.at@, did),
-        no_create(org.at@, final(wire).log()),
+        went(*org, *rule, final(wire).log(), r),
 )]
 async fn remove(
     wire: &mut Wire<'_, Failure>,
@@ -679,8 +702,10 @@ async fn remove(
             Err(Unsure::Failed(failure)) => return Err(failure),
         };
         proof! { lemma_goes(gone, org.at@, id@); }
-        forget(org, gone);
+        forget(org, id, gone);
+        proof! { assert(removal_missed(org.at@, by, id@)); }
         if answer.earlier_copy_may_have_run {
+            proof! { assert(removes(org.at@, by, id@)); }
             // The earlier copy deleted it (#3911).
             return Ok(Did::Deleted);
         }
@@ -695,11 +720,11 @@ async fn remove(
         )));
     }
     proof_decl! { let ghost from = seq![by]; }
-    proof! { assert(deletes(org.at@, from[0], id@)); }
+    proof! { assert(deletes(org.at@, from[0], id@) && removes(org.at@, by, id@)); }
     proof_with! { Ghost(from) }
     let gone = Gone::new(org.at, id);
     proof! { lemma_goes(gone, org.at@, id@); }
-    forget(org, gone);
+    forget(org, id, gone);
     Ok(Did::Deleted)
 }
 
@@ -717,10 +742,10 @@ async fn remove(
         old(wire).log().len() > 0,
         shows(org.at@, old(wire).log().last(), id@, *stored),
         no_create(org.at@, old(wire).log()),
+        quiet(org.at@, old(wire).log()),
     ensures
         final(wire).license() == old(wire).license(),
-        r matches Ok(did) ==> came_to(order_of(*rule), org.at@, did),
-        (r matches Ok(did) && leaves(did)) ==> no_create(org.at@, final(wire).log()),
+        went(*org, *rule, final(wire).log(), r),
 )]
 async fn rewrite(
     wire: &mut Wire<'_, Failure>,
@@ -758,6 +783,7 @@ async fn rewrite(
     };
     proof! {
         assert(wire.log()[log.len() - 1] == by);
+        assert(fresh(org.at@, rule.body, wire.log(), by));
         assert(call@ == update_of(org.at@, id@, fields));
         assert(rewrites(order_of(*rule), org.at@, wire.log(), id@, by, *stored, fields));
         assert(may_send(order_of(*rule), org.at@, wire.log(), call@));
@@ -801,10 +827,10 @@ async fn rewrite(
     requires
         allows(old(wire).license(), order_of(*rule), org.at@),
         no_create(org.at@, old(wire).log()),
+        quiet(org.at@, old(wire).log()),
     ensures
         final(wire).license() == old(wire).license(),
-        r matches Ok(did) ==> came_to(order_of(*rule), org.at@, did),
-        (r matches Ok(did) && leaves(did)) ==> no_create(org.at@, final(wire).log()),
+        went(*org, *rule, final(wire).log(), r),
 )]
 async fn run(
     wire: &mut Wire<'_, Failure>,
@@ -971,6 +997,8 @@ pub(super) async fn deploy(org: &Org<'_>, rule: Rule<'_>) -> Result<DeployOutcom
                 ==> shaped(uuid@, false)),
             step.sound(*rule.ask),
             step is End || no_create(org.at@, wire.log()),
+            step matches Step::End(end) ==> *end is Ok || quiet(org.at@, wire.log()),
+            step is End || quiet(org.at@, wire.log()),
             step matches Step::End(end) ==> (*end matches Ok(done) ==> reported(*rule.ask, org.at@, done)),
             step matches Step::LookUp(looking) ==> follows_gone(*rule.ask, org.at@, looking.stale(), looking.said()),
             step matches Step::Send(_, sending) ==> grounds_hold(*rule.ask, org.at@, sending.grounds(), seen),
@@ -1044,9 +1072,12 @@ pub(super) async fn deploy(org: &Org<'_>, rule: Rule<'_>) -> Result<DeployOutcom
         *body == body_in(*rule.ask),
         allows(old(wire).license(), asked(*rule.ask, target), org.at@),
         no_create(org.at@, old(wire).log()),
+        quiet(org.at@, old(wire).log()),
     ensures
         final(wire).license() == old(wire).license(),
         r matches Ok(Answered::Gone(_)) ==> no_create(org.at@, final(wire).log()),
+        // What Datadog took is never told as a failure.
+        !(r matches Ok(Answered::Done(_))) ==> quiet(org.at@, final(wire).log()),
         answers(*rule.ask, org.at@, target, r),
 )]
 async fn send_to(
@@ -1112,6 +1143,8 @@ async fn send_to(
 ///
 /// The rule's failure.
 #[verus_spec(r =>
+    requires
+        outcome.failure is Some ==> outcome.state is Keep,
     ensures
         r is Ok <==> outcome.failure is None,
         r matches Ok(done) ==> done.id_change == Some(outcome.state) && match outcome.state {
@@ -1177,16 +1210,31 @@ pub(super) enum Unclean {
 /// # Errors
 ///
 /// Why it is not known to be gone.
-#[verus_spec(r =>
-    ensures
-        r matches Ok(cleaned) ==> (cleaned is Absent || cleaned is Deleted ==> gone_for_good(
-            org.at@,
-            copy.id@,
-        )),
-)]
+#[verus_spec(r => ensures r matches Ok(cleaned) ==> cleans(*org, *copy, cleaned))]
 pub(super) async fn retire(org: &Org<'_>, copy: &Staged<'_>) -> Result<Cleaned, Unclean> {
     proof_with! { Ghost(retires(*copy, org.at@)) }
     let mut wire = Wire::open(org.line);
+    clean(&mut wire, org, copy).await
+}
+
+/// [`retire`], over *wire*.
+///
+/// # Errors
+///
+/// Why it is not known to be gone.
+#[verus_spec(r =>
+    requires
+        old(wire).license() == retires(*copy, org.at@),
+        old(wire).log().len() == 0,
+    ensures
+        r matches Ok(cleaned) ==> cleans(*org, *copy, cleaned),
+        !(r matches Ok(Cleaned::Deleted)) ==> quiet(org.at@, final(wire).log()),
+)]
+async fn clean(
+    wire: &mut Wire<'_, Failure>,
+    org: &Org<'_>,
+    copy: &Staged<'_>,
+) -> Result<Cleaned, Unclean> {
     let id = copy.id;
     let url = match address(org, id) {
         Ok(url) => url,
@@ -1197,10 +1245,10 @@ pub(super) async fn retire(org: &Org<'_>, copy: &Staged<'_>) -> Result<Cleaned, 
         Err(failure) => return Err(Unclean::Failed(failure)),
     };
     if answer.status == 404 {
-        return match confirmed_gone(&mut wire, org, id).await {
+        return match confirmed_gone(wire, org, id).await {
             Ok(gone) => {
                 proof! { lemma_goes(gone, org.at@, id@); }
-                forget(org, gone);
+                forget(org, id, gone);
                 Ok(Cleaned::Absent)
             }
             Err(Unsure::Shown(shown)) => Err(Unclean::Unsure("GET", shown)),
@@ -1227,6 +1275,7 @@ pub(super) async fn retire(org: &Org<'_>, copy: &Staged<'_>) -> Result<Cleaned, 
         return Err(Unclean::Failed(another(org, id, &answer)));
     }
     proof_decl! { let ghost by = wire.log().last(); }
+    proof! { assert(reads(org.at@, by, id@, rule)); }
     // Read `isDeleted: true`, once it is this rule: Datadog's own word that it
     // is gone.
     if is_true(&rule, "isDeleted") {
@@ -1234,7 +1283,7 @@ pub(super) async fn retire(org: &Org<'_>, copy: &Staged<'_>) -> Result<Cleaned, 
         proof_with! { Ghost(from) }
         let gone = Gone::new(org.at, id);
         proof! { lemma_goes(gone, org.at@, id@); }
-        forget(org, gone);
+        forget(org, id, gone);
         return Ok(Cleaned::Absent);
     }
     if is_true(&rule, "isDefault") {
@@ -1262,10 +1311,14 @@ pub(super) async fn retire(org: &Org<'_>, copy: &Staged<'_>) -> Result<Cleaned, 
     };
     proof_decl! { let ghost by = wire.log().last(); }
     if answer.status == 404 {
-        return match confirmed_gone(&mut wire, org, id).await {
+        proof! {
+            assert(removal_missed(org.at@, by, id@));
+            assert(answer.earlier_copy_may_have_run ==> removes(org.at@, by, id@));
+        }
+        return match confirmed_gone(wire, org, id).await {
             Ok(gone) => {
                 proof! { lemma_goes(gone, org.at@, id@); }
-                forget(org, gone);
+                forget(org, id, gone);
                 // The earlier copy of the delete did it (#3911).
                 Ok(if answer.earlier_copy_may_have_run {
                     Cleaned::Deleted
@@ -1281,11 +1334,11 @@ pub(super) async fn retire(org: &Org<'_>, copy: &Staged<'_>) -> Result<Cleaned, 
         return Err(Unclean::Failed(refusal_of("DELETE", org, id, &answer)));
     }
     proof_decl! { let ghost from = seq![by]; }
-    proof! { assert(deletes(org.at@, from[0], id@)); }
+    proof! { assert(deletes(org.at@, from[0], id@) && removes(org.at@, by, id@)); }
     proof_with! { Ghost(from) }
     let gone = Gone::new(org.at, id);
     proof! { lemma_goes(gone, org.at@, id@); }
-    forget(org, gone);
+    forget(org, id, gone);
     Ok(Cleaned::Deleted)
 }
 
@@ -1587,12 +1640,17 @@ fn record(org: &Org<'_>, body: &Json, made: Made) {
     cache(org).record(org.key, id.as_str(), made);
 }
 
-/// The org does not hold *gone* any more: the run never finds it again.
+/// The org does not hold the rule *id* any more, as *gone* says: the run never
+/// finds it again.
 #[verus_spec(
+    requires
+        goes(gone, org.at@, id@),
     ensures
-        kept_by(*org.kept).deleted(org.key@, gone) || kept_by(*org.kept).unlisted(org.key@),
+        forgotten(*org, id@),
 )]
-fn forget(org: &Org<'_>, gone: Gone) {
+fn forget(org: &Org<'_>, id: &str, gone: Gone) {
+    // The proof reads it.
+    let _ = id;
     cache(org).forget_rule(org.key, gone);
 }
 
@@ -1615,6 +1673,7 @@ fn left_to_the_lookup(rule: &Rule<'_>, id: &str) -> bool {
 /// Whether *answer* has a body that is not blank.
 // unproved(no-promise): what a 2xx other than a 204 says is not Datadog's to say
 #[verus_verify(external_body)]
+#[verus_spec(r => ensures r == !blank(answer@.body))]
 fn says_something(answer: &Answer) -> bool {
     !answer.text().trim().is_empty()
 }
@@ -1623,6 +1682,12 @@ fn says_something(answer: &Answer) -> bool {
 /// answer came. A cancelled run says nothing of it either, and stops.
 // unproved(no-promise): which failures end the run is not a promise of the deploy's
 #[verus_verify(external_body)]
+#[verus_spec(r =>
+    with
+        Ghost(by): Ghost<Exchange>,
+    ensures
+        !r ==> dismissed(by),
+)]
 fn unanswered(failure: &Failure) -> bool {
     matches!(failure, Failure::NoAnswer(error) if !matches!(error, ConnectorError::Cancelled))
 }
@@ -1995,6 +2060,7 @@ fn placed(tenant: &str, failure: DeployFailure) -> DeployFailure {
 /// *rule*'s failure *why*, with what it did before, *done*. One that is the
 /// request's own refusal is the refusal as it was given.
 #[verus_verify(external_body)]
+#[verus_spec(requires done.id_change == Some(IdChange::Keep))]
 fn failed(rule: &Rule<'_>, why: Event, mut done: DeployOutcome) -> DeployError {
     let refusal = rule
         .request
@@ -2128,7 +2194,7 @@ pub(super) open(super) spec fn order_of(rule: RuleDeploy) -> Order {
 }
 
 /// `rule` updates, turns off or deletes the rule `id`.
-spec fn targets(rule: RuleDeploy, id: Seq<char>) -> bool {
+pub(super) open(super) spec fn targets(rule: RuleDeploy, id: Seq<char>) -> bool {
     match rule.action {
         Action::Create => false,
         Action::Update(to) => to@ == id,
@@ -2193,12 +2259,22 @@ spec fn extends(before: Seq<Exchange>, log: Seq<Exchange>) -> bool {
         0 <= i < before.len() ==> #[trigger] log[i] == before[i]
 }
 
+/// What `log` has more than `before` is the call `sent`.
+spec fn adds_only(before: Seq<Exchange>, log: Seq<Exchange>, sent: Sent) -> bool {
+    forall|i: int| before.len() <= i < log.len() ==> (#[trigger] log[i]).sent == sent
+}
+
 /// Datadog accepted `body`, answering `by`.
 pub(super) open(super) spec fn validates(at: Seq<char>, body: Json, by: Exchange) -> bool {
     &&& happened(by)
     &&& by.sent == validation_of(at, body)
-    &&& by.reply matches Some(reply) && success(reply.status)
+    &&& by.reply matches Some(reply) && success(reply.status) && (reply.status == 204 || blank(
+        reply.body,
+    ))
 }
+
+/// `body` says nothing.
+pub(super) uninterp spec fn blank(body: Seq<u8>) -> bool;
 
 /// Datadog accepted `body` in `log`.
 pub(super) open(super) spec fn validated(at: Seq<char>, body: Json, log: Seq<Exchange>) -> bool {
@@ -2215,6 +2291,44 @@ pub(super) open(super) spec fn unconfirmed(by: Exchange) -> bool {
             None => true,
         },
     }
+}
+
+/// The send of `by` ended with no answer, for a reason that says Datadog did
+/// not take it, or that the run stops.
+pub(super) uninterp spec fn dismissed(by: Exchange) -> bool;
+
+/// The create `by` made no rule, as far as is known.
+pub(super) open(super) spec fn turned_down(by: Exchange) -> bool {
+    match by.reply {
+        Some(reply) => reply.status < 500 && !success(reply.status),
+        None => dismissed(by),
+    }
+}
+
+/// `by` changed nothing on the org that Datadog said: a read, a validation, a
+/// refusal, or a create that names no rule.
+pub(super) open(super) spec fn denied(at: Seq<char>, by: Exchange) -> bool {
+    ||| by.sent.verb is Get
+    ||| by.sent.url == at + VALIDATION_PATH@
+    ||| !(by.reply matches Some(reply) && success(reply.status))
+    ||| by.sent.verb is Post && unconfirmed(by)
+}
+
+/// Datadog did not say of any request of `log` that it took it.
+pub(super) open(super) spec fn quiet(at: Seq<char>, log: Seq<Exchange>) -> bool {
+    forall|i: int| 0 <= i < log.len() ==> denied(at, #[trigger] log[i])
+}
+
+/// `by` is in `log`, and only validations of `body` came after it.
+pub(super) open(super) spec fn fresh(
+    at: Seq<char>,
+    body: Json,
+    log: Seq<Exchange>,
+    by: Exchange,
+) -> bool {
+    exists|i: int| #![trigger log[i]]
+        0 <= i < log.len() && log[i] == by && forall|j: int|
+            i < j < log.len() ==> (#[trigger] log[j]).sent == validation_of(at, body)
 }
 
 /// `seen`, the org's whole listing begun after `ended`, holds no rule with the
@@ -2291,7 +2405,7 @@ spec fn makes(at: Seq<char>, by: Seq<Exchange>, id: Seq<char>) -> bool {
 }
 
 /// `gone` is the rule `id` of the org at `at`.
-spec fn goes(gone: Gone, at: Seq<char>, id: Seq<char>) -> bool {
+pub(super) open(super) spec fn goes(gone: Gone, at: Seq<char>, id: Seq<char>) -> bool {
     &&& gone.at() == at
     &&& gone.change() matches Change::Gone { from, id: held } && held == id && shows_gone(
         at,
@@ -2334,7 +2448,7 @@ pub(super) open(super) spec fn rewrites(
     fields: Object,
 ) -> bool {
     &&& order.aim == Aim::Update(id)
-    &&& log.contains(by)
+    &&& fresh(at, order.body, log, by)
     &&& shows(at, by, id, rule)
     &&& content(order, rule, fields)
     &&& order.disable || validated(at, order.body, log)
@@ -2362,7 +2476,7 @@ pub(super) open(super) spec fn may_send(
             by: Exchange,
             rule: Json,
         | #[trigger]
-            shows(at, by, id, rule) && log.contains(by),
+            shows(at, by, id, rule) && log.len() > 0 && log.last() == by,
     }
 }
 
@@ -2447,19 +2561,24 @@ pub(super) open(super) spec fn clears(
 }
 
 /// The licence of a clean-up: what may be sent for the staging copy `copy`.
-pub(super) open(super) spec fn may_retire(copy: Staged<'_>, at: Seq<char>, sent: Sent) -> bool {
+pub(super) open(super) spec fn may_retire(
+    copy: Staged<'_>,
+    at: Seq<char>,
+    log: Seq<Exchange>,
+    sent: Sent,
+) -> bool {
     match sent.verb {
         Verb::Get => true,
         Verb::Delete => sent == removal(at, copy.id@) && exists|by: Exchange, rule: Json|
          #[trigger]
-            clears(copy, at, by, rule),
+            clears(copy, at, by, rule) && log.len() > 0 && log.last() == by,
         _ => false,
     }
 }
 
 /// `may_retire`, as a licence.
 spec fn retires(copy: Staged<'_>, at: Seq<char>) -> License {
-    |log: Seq<Exchange>, sent: Sent| may_retire(copy, at, sent)
+    |log: Seq<Exchange>, sent: Sent| may_retire(copy, at, log, sent)
 }
 
 /// The answer `by` to the create of `body` names the rule `id`.
@@ -2548,7 +2667,14 @@ pub(super) open(super) spec fn came_to(order: Order, at: Seq<char>, did: Did) ->
             id,
         )),
         Did::Unchanged => order.aim matches Aim::Update(id) && unchanged(order, at, id),
-        Did::Deleted | Did::Vanished => order.aim matches Aim::Delete(id) && gone_for_good(at, id),
+        Did::Deleted => order.aim matches Aim::Delete(id) && gone_for_good(at, id) && removed(
+            at,
+            id,
+        ),
+        Did::Vanished => order.aim matches Aim::Delete(id) && gone_for_good(at, id) && missed(
+            at,
+            id,
+        ),
         Did::Gone => match order.aim {
             Aim::Create => false,
             Aim::Update(id) => order.disable && gone_for_good(at, id),
@@ -2557,6 +2683,127 @@ pub(super) open(super) spec fn came_to(order: Order, at: Seq<char>, did: Did) ->
         Did::Absent => order.marked && !order.disable && (order.aim matches Aim::Update(id)
             && answered_gone(at, id)),
         Did::Failed(_) => true,
+    }
+}
+
+/// The answer `by` says that a delete sent here removed the rule `id`: it was
+/// taken, or was answered not found after an earlier copy of it had been sent.
+pub(super) open(super) spec fn removes(at: Seq<char>, by: Exchange, id: Seq<char>) -> bool {
+    deletes(at, by, id) || removal_missed(at, by, id) && by.reply->Some_0.resent
+}
+
+/// The delete `by` of the rule `id` was answered not found.
+pub(super) open(super) spec fn removal_missed(at: Seq<char>, by: Exchange, id: Seq<char>) -> bool {
+    not_found(at, by, id) && by.sent == removal(at, id)
+}
+
+/// The rule `id` was removed by a delete sent here.
+pub(super) open(super) spec fn removed(at: Seq<char>, id: Seq<char>) -> bool {
+    exists|by: Exchange| #[trigger] removes(at, by, id)
+}
+
+/// The rule `id` was gone before the one delete sent here.
+pub(super) open(super) spec fn missed(at: Seq<char>, id: Seq<char>) -> bool {
+    exists|by: Exchange| #[trigger]
+        removal_missed(at, by, id) && !by.reply->Some_0.resent
+}
+
+/// The run's listing of `org` was told of `made`: the rule `id`, with the tags
+/// of `body`.
+pub(super) open(super) spec fn keeps(org: Org<'_>, body: Json, id: Seq<char>, made: Made) -> bool {
+    &&& kept_by(*org.kept).created(org.key@, made.key()->Some_0, made)
+    &&& tagged_as(body, made.change())
+    &&& made.change() matches Change::Made { rule, .. } && rule.id == id
+}
+
+/// The run's listing of `org` holds the rule `id`, made from `body`.
+pub(super) open(super) spec fn remembered(org: Org<'_>, body: Json, id: Seq<char>) -> bool {
+    exists|made: Made| #[trigger] keeps(org, body, id, made)
+}
+
+/// The run's listing of `org`, if there is one, was told that the rule `id` is
+/// gone.
+pub(super) open(super) spec fn forgotten(org: Org<'_>, id: Seq<char>) -> bool {
+    kept_by(*org.kept).unlisted(org.key@) || exists|gone: Gone| #[trigger]
+        goes(gone, org.at@, id) && kept_by(*org.kept).deleted(org.key@, gone)
+}
+
+/// The run's listing of `org` was told what `did` did to `rule`.
+pub(super) open(super) spec fn minded(org: Org<'_>, rule: RuleDeploy, did: Did) -> bool {
+    match did {
+        Did::Created(id) | Did::Found(id) => remembered(org, rule.body, id@),
+        Did::Deleted | Did::Vanished | Did::Gone => forall|id: Seq<char>| #[trigger]
+            targets(rule, id) ==> forgotten(org, id),
+        _ => true,
+    }
+}
+
+/// The create `log[k]` is not confirmed, and the org, listed whole since, holds
+/// one rule with the tag of `body`: `id`.
+pub(super) open(super) spec fn found_lost(
+    at: Seq<char>,
+    body: Json,
+    log: Seq<Exchange>,
+    k: int,
+    seen: Seen,
+    id: Seq<char>,
+) -> bool {
+    &&& 0 <= k < log.len()
+    &&& log[k].sent == create_of(at, body)
+    &&& unconfirmed(log[k])
+    &&& log[k].ended <= seen.begun
+    &&& found_as(at, body, seen, id)
+}
+
+/// `did` says that Datadog took a request.
+spec fn writes(did: Did) -> bool {
+    did is Created || did is Updated || did is Disabled || did is Deleted
+}
+
+/// What the deploy of `rule` to `org` answers, `r`, is what `log` says: what
+/// was done, that nothing was, or, where it failed, nothing that Datadog said
+/// it took.
+spec fn went(
+    org: Org<'_>,
+    rule: RuleDeploy,
+    log: Seq<Exchange>,
+    r: Result<Did, Failure>,
+) -> bool {
+    match r {
+        Err(_) => quiet(org.at@, log),
+        Ok(did) => {
+            &&& came_to(order_of(rule), org.at@, did)
+            &&& minded(org, rule, did)
+            &&& writes(did) || quiet(org.at@, log)
+            &&& leaves(did) ==> no_create(org.at@, log)
+            &&& did matches Did::Found(id) ==> exists|k: int, seen: Seen| #[trigger]
+                found_lost(org.at@, rule.body, log, k, seen, id@)
+        },
+    }
+}
+
+/// The read `by` showed the staging copy `id` as `rule`.
+pub(super) open(super) spec fn reads(at: Seq<char>, by: Exchange, id: Seq<char>, rule: Json) -> bool {
+    by.sent == got(rule_url(at, id)) && said(by) == Some(rule) && id_in(rule) == Some(id)
+}
+
+/// `rule` does not carry the marker of the staging copy `copy`, which must.
+pub(super) open(super) spec fn unmarked_copy(copy: Staged<'_>, rule: Json) -> bool {
+    copy.marked && !(tags_in(rule) matches Some(tags) && tags.contains(marker_of(copy.uuid@)))
+}
+
+/// What the clean-up of `copy` says is what Datadog said.
+pub(super) open(super) spec fn cleans(org: Org<'_>, copy: Staged<'_>, cleaned: Cleaned) -> bool {
+    let at = org.at@;
+    let id = copy.id@;
+    match cleaned {
+        Cleaned::Default => exists|by: Exchange, rule: Json| #[trigger]
+            reads(at, by, id, rule) && says(rule, "isDefault"@),
+        Cleaned::Unmarked => exists|by: Exchange, rule: Json| #[trigger]
+            reads(at, by, id, rule) && unmarked_copy(copy, rule),
+        Cleaned::Kept(_) => !may_delete(copy.clearance, id, Identity::Proven),
+        Cleaned::Deleted => gone_for_good(at, id) && removed(at, id) && forgotten(org, id),
+        Cleaned::Absent => gone_for_good(at, id) && forgotten(org, id),
     }
 }
 
