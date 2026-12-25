@@ -4,6 +4,7 @@
 //! columns) become byte offsets here, once, before any engine sees them
 //! (P1.5).
 
+use crate::checks::is_validates;
 use crate::protocol::PullParts;
 use crate::reply::Reply;
 use crate::server::{host_info, path_to_uri_value};
@@ -3125,10 +3126,16 @@ fn allow_actions(
         return Vec::new();
     };
     let (levels, file) = session.levels_of(uri.as_str(), doc);
+    let analysis = session.unleveled(uri.as_str(), doc);
     let mut seen = BTreeSet::new();
     let mut actions = Vec::new();
     for finding in findings {
-        let line = finding.diagnostic.range.start.line as usize + 1;
+        let lsp::Range { start, end } = finding.diagnostic.range;
+        let range = Range::new(
+            Position::new(start.line, start.character),
+            Position::new(end.line, end.character),
+        );
+        let line = start.line as usize + 1;
         let severity = finding.diagnostic.severity;
         let accepted = levels.accepts(
             Some(&file),
@@ -3137,7 +3144,8 @@ fn allow_actions(
                 note: severity != Some(lsp::DiagnosticSeverity::WARNING),
                 field_path: &finding.field_path,
                 line,
-                error: severity == Some(lsp::DiagnosticSeverity::ERROR),
+                error: severity == Some(lsp::DiagnosticSeverity::ERROR)
+                    && is_validates(&finding.code, range, &analysis.diagnostics),
             },
         );
         // One comment covers every finding of a code on its line.

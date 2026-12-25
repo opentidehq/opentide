@@ -215,7 +215,7 @@ pub const LINT_CODES: [&str; 12] = [
 ];
 
 /// The codes of [`LINT_CODES`] that the editor shows ([`lint_file`]).
-const EDITOR_CODES: [&str; 4] = [
+pub const EDITOR_CODES: [&str; 4] = [
     codes::FILENAME,
     codes::METADATA,
     codes::REVIEWED_BEFORE_MODIFIED,

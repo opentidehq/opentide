@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 
 use opentide_schema::configuration::allow::{Allow, FAULTS, Found, MARKER, judge, read};
 use opentide_schema::configuration::conditions::{Block, Object, text};
-use opentide_schema::configuration::level::Level;
 use opentide_schema::configuration::lint::check_of_code;
 use opentide_schema::configuration::lints::CATALOGUE;
 use opentide_schema::configuration::resolver::{Finding, Resolution, Resolver};
@@ -329,16 +328,15 @@ impl Levels {
 
 impl Levels {
     /// Whether a comment in `file` (resolved) could allow `shown`: a lint's
-    /// finding, where `lint.toml` does not say `allow = false`. An error is one
-    /// only where `lint.toml` raised the lint to it.
+    /// finding, where `lint.toml` does not say `allow = false`.
     // unproved(library): the answer of the proved resolver, for the object looked up in a `HashMap`
     #[must_use]
     pub fn accepts(&self, file: Option<&Path>, shown: &Shown<'_>) -> bool {
-        let accepted = |note: bool| {
-            self.level_of(file, shown.code, note, shown.field_path, None)
-                .is_some_and(|found| found.allow && (!shown.error || found.level == Level::Error))
-        };
-        !FAULTS.contains(&shown.code) && (accepted(shown.note) || accepted(false))
+        !shown.error
+            && !FAULTS.contains(&shown.code)
+            && self
+                .level_of(file, shown.code, shown.note, shown.field_path, None)
+                .is_some_and(|found| found.allow)
     }
 
     /// What the allow comments of `text`, the object in `file` (resolved), do
@@ -363,10 +361,7 @@ impl Levels {
             .map(|finding| Found {
                 code: finding.code,
                 line: Some(finding.line),
-                allow: !finding.error
-                    && self
-                        .level_of(file, finding.code, finding.note, finding.field_path, None)
-                        .is_some_and(|level| level.allow),
+                allow: self.accepts(file, finding),
             })
             .collect();
         let checks: Vec<LintCheck> = LintCheck::ALL
