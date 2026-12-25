@@ -310,12 +310,14 @@ impl Workspace {
     /// the key.
     pub fn tenants(&self, platform: &str) -> Result<Vec<TenantConfig>, Error> {
         crate::workspace::known_platform(platform)?;
-        let config =
-            opentide_compile::config::Config::from_resolved(&self.inner().configuration().resolved)
-                .map_err(|error| Error::Configuration {
-                    code: error.code(),
-                    message: error.to_string(),
-                })?;
+        let config = opentide_compile::config::Config::for_platform(
+            &self.inner().configuration().resolved,
+            platform,
+        )
+        .map_err(|error| Error::Configuration {
+            code: error.code(),
+            message: error.to_string(),
+        })?;
         Ok(opentide_connectors::tenant::configured(&config, platform)
             .into_iter()
             .zip(config.tenants(platform))

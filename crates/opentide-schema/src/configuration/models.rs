@@ -2442,8 +2442,10 @@ fn generic_setup() -> GenericTenantSetup {
     GenericTenantSetup { ssl: ssl_true() }
 }
 
-/// `[[tenants]]` of a platform opentide has no model for: open.
+/// `[[tenants]]` of a platform opentide has no model for. A plugin is handed the
+/// `setup` table alone, so only that is open: any other key reaches no reader.
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
+#[serde(deny_unknown_fields)]
 #[from_node(model = "GenericTenant")]
 pub struct GenericTenant {
     /// Tenant name.
@@ -2466,8 +2468,10 @@ pub struct GenericTenant {
     pub parameters: Option<BTreeMap<String, NodeRef>>,
 }
 
-/// Merged `platforms/<id>.toml` of a platform opentide has no model for: open.
+/// Merged `platforms/<id>.toml` of a platform opentide has no model for (a
+/// plugin's), open in `[tenants.setup]` only.
 #[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
+#[serde(deny_unknown_fields)]
 #[from_node(model = "PlatformConfiguration")]
 pub struct PlatformConfiguration {
     /// Platform identity.

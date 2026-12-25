@@ -131,9 +131,11 @@ fn read(
             });
         }
     }
-    let config =
-        opentide_compile::config::Config::from_resolved(&workspace.configuration().resolved)
-            .map_err(|error| error.to_string())?;
+    let config = opentide_compile::config::Config::for_platform(
+        &workspace.configuration().resolved,
+        platform,
+    )
+    .map_err(|error| error.to_string())?;
     let tenants = opentide_compile::plan::tenants(&config, &PlatformKey::new(platform))
         .iter()
         .map(|tenant| Configured {
@@ -231,15 +233,16 @@ fn queries(count: usize) -> String {
 }
 
 /// The refusal for a configuration that does not load, if there is one.
-fn configuration_refusal(cx: &Context<'_>) -> Option<Report> {
+fn configuration_refusal(cx: &Context<'_>, platform: &str) -> Option<Report> {
     const COMMAND: &str = "validate query";
     // A configuration file that does not parse is `config_parse`, its place
     // and its diagnostic (#1659).
     let (_, options) = placement(cx.repo, cx.env, cx.cwd);
     match super::open_for(COMMAND, options) {
         Ok(workspace) => {
-            let typed = opentide_compile::config::Config::from_resolved(
+            let typed = opentide_compile::config::Config::for_platform(
                 &workspace.configuration().resolved,
+                platform,
             );
             crate::app::release(workspace);
             if let Err(error) = typed {
@@ -387,7 +390,7 @@ pub fn validate_live(
         all: selection.is_empty(),
         ..selection.clone()
     };
-    if let Some(refused) = configuration_refusal(cx) {
+    if let Some(refused) = configuration_refusal(cx, platform) {
         return refused;
     }
     let (rules, tenants) = match read(platform, &all, cx) {

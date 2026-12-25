@@ -2,11 +2,8 @@
 # whose request bodies are the *.api.json files beside this one.
 [platform]
 enabled = true
-identifier = "exabeam"
 name = "Exabeam New-Scale SIEM"
-subschema = "Exabeam New-Scale SIEM"
 description = "Correlation rules for Exabeam New-Scale Security Operations Platform."
-flags = []
 
 [[tenants]]
 name = "exabeam-eu"

@@ -760,10 +760,7 @@ fn workspace_with_tenant(rule: &str) -> Workspace {
     fs.write("/ws/objects/rules/r.yaml", rule.to_owned());
     fs.write(
         "/ws/.opentide/configurations/platforms/graylog.toml",
-        fixture("tenant.toml")
-            .replace("identifier = \"graylog\"\n", "")
-            .replace("subschema = \"Graylog\"\n", "")
-            .replace("flags = []\n", ""),
+        fixture("tenant.toml"),
     );
     Workspace::open(
         fs as Arc<dyn FileSystem>,
