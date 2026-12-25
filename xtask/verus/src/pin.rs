@@ -9,7 +9,7 @@
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// `xtask/verus.toml`.
@@ -20,6 +20,9 @@ pub struct Pin {
     pub verus: Verus,
     /// The crates it proves, and the ones it does not.
     pub crates: Crates,
+    /// The proof question of each function.
+    #[serde(default)]
+    pub functions: Functions,
     /// The modules that may hold no proof and no classification yet.
     #[serde(default)]
     pub modules: Modules,
@@ -104,6 +107,26 @@ pub struct Unverified {
     pub pending: Option<u32>,
     /// One line: what the crate is and why that verdict holds.
     pub reason: String,
+    /// `false` for tooling no user runs: its functions are not asked ([`crate::asked`]).
+    #[serde(default = "shipped")]
+    pub shipped: bool,
+}
+
+/// A crate is shipped unless its entry says it is not.
+const fn shipped() -> bool {
+    true
+}
+
+/// The `[functions]` table ([`crate::asked`]).
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Functions {
+    /// Whether an unanswered function, a wrong reason or a budget that does not hold fails
+    /// `cargo xtask verify-scope`, or is only printed.
+    pub enforce: bool,
+    /// For each crate, how many functions say `unproved(<cause>)`; a crate not listed has none.
+    #[serde(default)]
+    pub no: BTreeMap<String, usize>,
 }
 
 /// The `[modules]` table.

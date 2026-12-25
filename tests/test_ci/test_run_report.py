@@ -30,6 +30,14 @@ def job(name: str, conclusion: str | None = "success") -> dict[str, Any]:
     return {"name": name, "conclusion": conclusion, "html_url": f"https://x/{name[:3]}"}
 
 
+def filed(number: int, title: str, *labels: str) -> dict[str, Any]:
+    return {"number": number, "title": title, "labels": [{"name": label} for label in labels]}
+
+
+#: What nightly_mutants.py titles a report with a gap in proved code.
+WITH_A_GAP = "Mutation testing report D: 1 proved-code gap in 1 file, 2 survivors in 1 file"
+
+
 class FakeGh:
     """The runs' jobs, the workflow's scheduled runs and the open issues; writes are recorded."""
 
@@ -40,9 +48,22 @@ class FakeGh:
         issues: tuple[tuple[int, str], ...] = (),
         refuses: str = "",
         milestones: tuple[str, ...] = (),
+        locked: tuple[str, ...] = (),
+        pushes: tuple[tuple[int, str], ...] = (),
+        said: str = "",
     ) -> None:
+        self.pushes, self.said = pushes, said
         self.runs, self.scheduled, self.issues, self.refuses = runs, scheduled, issues, refuses
-        self.milestones = [{"number": n, "title": t} for n, t in enumerate(milestones, 1)]
+        self.milestones = [
+            {
+                "number": n,
+                "title": t,
+                "description": "Exclusions.\n\nScope: locked (25 December)."
+                if t in locked
+                else None,
+            }
+            for n, t in enumerate(milestones, 1)
+        ]
         self.writes: list[tuple[str, ...]] = []
 
     def __call__(self, *args: str) -> str:
@@ -54,14 +75,27 @@ class FakeGh:
                 return json.dumps(self.milestones)
             if "milestone=none" in line:
                 assert "state=open" in line and "creator=github-actions%5Bbot%5D" in line
-                return json.dumps([{"number": 7}, {"number": 8, "pull_request": {}}, {"number": 9}])
+                return json.dumps(
+                    [
+                        filed(7, "Mutation testing report D: 3 survivors in 1 file", "mutants"),
+                        filed(8, "A pull request") | {"pull_request": {}},
+                        filed(9, WITH_A_GAP, "mutants"),
+                        filed(10, "Nightly CI failure", "nightly-failure"),
+                    ]
+                )
             if "/jobs" in line:
                 run = int(line.split("/runs/")[1].split("/")[0])
                 return "\n".join(json.dumps(j) for j in self.runs[run])
             if "/workflows/" in line:
-                assert "/workflows/77/" in line and "event=schedule" in line
+                assert "/workflows/77/" in line
+                if "event=push" in line:
+                    assert "branch=development" in line
+                    return "\n".join(str(n) for n, how in self.pushes if f"status={how}&" in line)
+                assert "event=schedule" in line
                 assert "branch=development" in line and "status=completed" in line
                 return "\n".join(map(str, self.scheduled))
+            if "/issues/" in line:
+                return self.said if "/comments" in line else ""
             return "77\n"
         if args[:2] == ("issue", "list"):
             return json.dumps([{"number": n, "title": t} for n, t in self.issues])
@@ -182,6 +216,52 @@ def test_a_pass_closes_the_workflows_own_issue_only(report: Any) -> None:
     assert none_open.writes == []
 
 
+def test_a_red_push_opens_the_issue_and_says_each_failure_once(report: Any) -> None:
+    """Twenty pushes in a row failed on one test: one issue, not twenty comments."""
+    red = {9: [job("Tests / Rust (2/8)", "failure"), job("Lint / Rust"), job("Report", None)]}
+    first = FakeGh(red)
+    assert report(first, "--push", event="push") == 0
+    assert first.verbs() == ["label create", "issue create"]
+    assert "[Tests / Rust (2/8)](https://x/Tes): failure" in first.body()
+    # The next push, with the same job red: the issue's text or a comment has it.
+    again = FakeGh(red, issues=((41, TITLE),), said=first.body())
+    assert report(again, "--push", event="push") == 0
+    assert again.writes == []
+    # Another job red as well.
+    more = {9: [*red[9], job("Packages / Node", "failure")]}
+    other = FakeGh(more, issues=((41, TITLE),), said=first.body())
+    assert report(other, "--push", event="push") == 0
+    assert other.verbs() == ["issue comment"]
+
+
+def test_a_green_push_closes_the_issue_whatever_throughput_says(report: Any) -> None:
+    jobs = [job("Tests / Rust (2/8)"), job("Throughput (not required)", "failure")]
+    fake = FakeGh({9: jobs}, issues=((41, TITLE),))
+    assert report(fake, "--push", event="push") == 0
+    assert fake.verbs() == ["issue close"]
+    assert report(none := FakeGh({9: jobs}), "--push", event="push") == 0
+    assert none.writes == []
+
+
+@pytest.mark.parametrize(
+    ("conclusion", "pushes", "writes"),
+    [
+        # A pass says nothing of a newer push that failed, and all of an older one.
+        ("success", ((10, "failure"),), 0),
+        ("success", ((8, "failure"), (10, "success")), 1),
+        # A failure a newer push has already repaired is no news.
+        ("failure", ((10, "success"),), 0),
+        ("failure", ((8, "success"), (10, "failure")), 1),
+    ],
+)
+def test_a_push_that_a_newer_one_outdates_changes_nothing(
+    report: Any, conclusion: str, pushes: tuple[tuple[int, str], ...], writes: int
+) -> None:
+    fake = FakeGh({9: [job("Lint / Rust", conclusion)]}, issues=((41, TITLE),), pushes=pushes)
+    assert report(fake, "--push", event="push") == 0
+    assert len(fake.writes) == writes
+
+
 def test_a_partial_run_by_hand_closes_nothing_but_still_files_a_failure(report: Any) -> None:
     issues = ((41, TITLE),)
     passed = FakeGh({9: [job("Fuzz (1)")]}, issues=issues)
@@ -244,7 +324,7 @@ def test_the_jobs_issues_are_booked_on_the_next_release(
     assert report(fake) == 0
     assert fake.writes == [
         ("api", "-X", "PATCH", f"repos/o/r/issues/{n}", "-F", f"milestone={booked_on}", "--silent")
-        for n in (7, 9)
+        for n in (7, 9, 10)
         if booked_on is not None
     ]
     elsewhere = FakeGh({9: [job("Oracle")]}, milestones=titles)
@@ -252,12 +332,30 @@ def test_the_jobs_issues_are_booked_on_the_next_release(
     assert elsewhere.writes == []
 
 
+@pytest.mark.parametrize(
+    ("locked", "survivors_on"),
+    [((), 1), (("1.6.0",), 2), (("1.6.0", "1.7.0"), 3), (("1.6.0", "1.7.0", "2.0.0"), 3)],
+)
+def test_a_release_whose_scope_is_locked_takes_only_what_holds_it_up(
+    report: Any, locked: tuple[str, ...], survivors_on: int
+) -> None:
+    """A failed run and a gap in a proof go on the next release, a survivor on one still open."""
+    fake = FakeGh({9: [job("Oracle")]}, milestones=("1.6.0", "1.7.0", "2.0.0"), locked=locked)
+    assert report(fake) == 0
+    assert [(write[3][-2:], write[5]) for write in fake.writes] == [
+        ("/7", f"milestone={survivors_on}"),
+        ("/9", "milestone=1"),
+        ("10", "milestone=1"),
+    ]
+
+
 def test_issues_are_booked_when_the_report_fails_and_a_refused_booking_is_an_error(
     report: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:
     unread = FakeGh({9: [job("Oracle")]}, milestones=("1.5.0",), refuses="/jobs")
     assert report(unread) == 2
-    assert [write[3] for write in unread.writes] == ["repos/o/r/issues/7", "repos/o/r/issues/9"]
+    booked = [write[3].removeprefix("repos/o/r/issues/") for write in unread.writes]
+    assert booked == ["7", "9", "10"]
     refused = FakeGh({9: [job("Oracle")]}, milestones=("1.5.0",), refuses="milestone=none")
     assert report(refused) == 2
     assert "::error::the jobs' issues were not booked on a milestone" in capsys.readouterr().out

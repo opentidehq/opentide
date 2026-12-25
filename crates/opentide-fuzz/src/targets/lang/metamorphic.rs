@@ -723,7 +723,7 @@ mod tests {
         }
         // `LET` is not `let`, and a trailing `let` has no name: nothing to rename.
         assert_eq!(renamed_let(cases[4].0), None);
-        // A name that starts with a digit is no name.
+        // A name that starts with a digit is left alone.
         assert_eq!(renamed_let("let 1x = 1; print 1x"), None);
         // Two lets, or none, are left alone.
         assert_eq!(renamed_let("let a = 1; let b = 2; print a"), None);

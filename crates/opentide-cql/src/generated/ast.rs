@@ -2407,7 +2407,7 @@ impl From<Array> for ArgumentOperand {
     }
 }
 
-/// `ArgumentName = 'word'`
+/// `ArgumentName = 'word' | 'pattern'`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ArgumentName {
     syntax: SyntaxNode,
@@ -2429,10 +2429,15 @@ impl AstNode for ArgumentName {
 impl ArgumentName {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("word_token", self.word_token(), &[T![word] as u16]);
+        probe.token("pattern_token", self.pattern_token(), &[T![pattern] as u16]);
     }
     /// The token child.
     pub fn word_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![word])
+    }
+    /// The token child.
+    pub fn pattern_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![pattern])
     }
 }
 
@@ -4599,8 +4604,8 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::ARGUMENT_NAME as u16,
         name: "ArgumentName",
-        text: "'word'",
-        rule: Rule::Kind(T![word] as u16),
+        text: "'word' | 'pattern'",
+        rule: Rule::Alt(&[Rule::Kind(T![word] as u16), Rule::Kind(T![pattern] as u16)]),
     },
     NodeRule {
         kind: SyntaxKind::ARRAY as u16,

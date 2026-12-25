@@ -1,0 +1,1 @@
+- **The editor completes an exclusion's `field` with the columns of the result** ([#5132](https://github.com/opentidehq/opentide/issues/5132)). On a Sentinel or Defender rule, and an Elastic `esql` rule, completion of `field` offers the columns where the filter lands after the query, when they are known. On an Elastic rule that reads ECS indices only, it offers the ECS fields.

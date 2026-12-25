@@ -779,9 +779,8 @@ pub async fn read(
         .filter(|rule| rule.ids.len() > 1)
         .map(|rule| rule.name.clone())
         .collect();
-    for (name, definitions) in reader
-        .definitions(RULE_GROUPS, &shared, "rules", progress)
-        .await?
+    for (name, definitions) in
+        Box::pin(reader.definitions(RULE_GROUPS, &shared, "rules", progress)).await?
     {
         if let Some(rule) = rules.iter_mut().find(|rule| rule.name == name) {
             rule.tunings = definitions
@@ -794,12 +793,9 @@ pub async fn read(
     one("rules");
     let macro_names = names(&reader.get::<Vec<Summary>>(MACROS, &[]).await?);
     let list_names = names(&reader.get::<Vec<Summary>>(LISTS, &[]).await?);
-    let macros = reader
-        .definitions(MACRO_GROUPS, &macro_names, "macros", progress)
-        .await?;
-    let lists = reader
-        .definitions(LIST_GROUPS, &list_names, "lists", progress)
-        .await?;
+    let macros =
+        Box::pin(reader.definitions(MACRO_GROUPS, &macro_names, "macros", progress)).await?;
+    let lists = Box::pin(reader.definitions(LIST_GROUPS, &list_names, "lists", progress)).await?;
     let mut snapshot = Snapshot::default();
     snapshot.policies = policies.into_iter().map(policy).collect();
     snapshot.rules = rules;

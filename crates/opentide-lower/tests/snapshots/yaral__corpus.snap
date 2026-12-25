@@ -1,7 +1,7 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-135 queries: 32 with neither, 6 with a box, 100 with an open value
+136 queries: 32 with neither, 7 with a box, 100 with an open value
     68  open yaral:hop_origin
     68  open yaral:hop_step
     33  open yaral:case_folding
@@ -19,6 +19,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  box options.suppression_window (unsupported)
      1  box yaral (unresolved)
      1  box yaral.count (unsupported)
+     1  box yaral.outer_join (unsupported)
      1  open yaral:median_pick
      1  open yaral:round_digits
      1  open yaral:round_half

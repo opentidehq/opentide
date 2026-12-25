@@ -4,15 +4,19 @@
 //! series, and until then every command but `search` is read as a command
 //! with arguments no rule models yet.
 
-mod expr;
+pub(crate) mod expr;
 mod rest;
 mod search;
 mod stats;
 mod table;
 
+#[cfg(verus_keep_ghost)]
+use crate::grammar as g;
 use crate::lexer::lex;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
-use opentide_parse::{Grammar, Input, Parse, Parser, build};
+use opentide_parse::{CompletedMarker, Grammar, Input, Parse, Parser, build};
+#[cfg(verus_keep_ghost)]
+use opentide_parse::{Cursor, Tok, group_follows};
 use vstd::prelude::*;
 
 /// The parser's input: `source`'s lexemes, which tile it (`lex`'s `ensures`).
@@ -136,10 +140,93 @@ pub(super) fn at_word(p: &Parser<'_>, text: &str) -> bool {
 }
 
 /// Consumes the current token as `kind`, in a node of `node`.
-pub(super) fn leaf(p: &mut Parser<'_>, node: K, kind: K) {
+#[verus_spec(requires ready(*old(p)), ensures ready(*final(p)), final(p)@.steps(old(p)@))]
+pub(super) fn leaf(p: &mut Parser<'_>, node: K, kind: K) -> CompletedMarker {
     let m = p.start();
     p.bump_as(kind.raw());
-    m.complete(p, node.raw());
+    m.complete(p, node.raw())
+}
+
+/// The kind of the `n`th token ahead.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+        n < 0xffff,
+    ensures
+        forall|k: K, i: int|
+            k != K::EOF && k != K::ERROR && i == p@.pos + n ==> p@.cut() || #[trigger] g::on(
+                p@.toks,
+                i,
+                k,
+            ) == (r == k),
+        r != K::EOF && r != K::ERROR ==> p@.live() && g::on(p@.toks, p@.pos + n, r),
+)]
+pub(super) fn kind(p: &Parser<'_>, n: usize) -> K {
+    let kind = K::from_raw(p.nth(n));
+    proof! {
+        lemma_kinds();
+    }
+    kind
+}
+
+/// Whether the `n`th token ahead is a `kind`.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+        n < 0xffff,
+        kind != K::EOF,
+    ensures
+        r ==> p@.live() && g::on(p@.toks, p@.pos + n, kind),
+        !r ==> p@.cut() || !g::on(p@.toks, p@.pos + n, kind),
+)]
+pub(super) fn on(p: &Parser<'_>, n: usize, kind: K) -> bool {
+    p.nth(n).0 == kind.raw().0
+}
+
+/// Consumes the current token if it is a `kind`.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+        kind != K::EOF,
+    ensures
+        ready(*final(p)),
+        r ==> old(p)@.live() && final(p)@.steps(old(p)@) && g::on(
+            old(p)@.toks,
+            old(p)@.pos,
+            kind,
+        ),
+        !r ==> final(p)@.quiet(old(p)@) && (final(p)@.cut() || !g::on(
+            old(p)@.toks,
+            old(p)@.pos,
+            kind,
+        )),
+)]
+pub(super) fn eat(p: &mut Parser<'_>, kind: K) -> bool {
+    p.eat(kind.raw())
+}
+
+/// Whether `text` is `word`, in any case. Trusted: Verus has no contract for the comparison.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == g::spells(text@, word@))]
+#[inline]
+pub(super) fn is(text: &str, word: &str) -> bool {
+    text.eq_ignore_ascii_case(word)
+}
+
+/// `AND`, `OR` and `NOT` are reserved: they are no name, field or value.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::reserved(p@.toks, p@.pos),
+)]
+pub(super) fn reserved(p: &Parser<'_>) -> bool {
+    if !on(p, 0, K::IDENT) {
+        return false;
+    }
+    let word = p.current_text();
+    word == "AND" || word == "OR" || word == "NOT"
 }
 
 /// `)`, `]`: consumed if it is there, else `missing` is an error and nothing
@@ -238,7 +325,7 @@ const STATS_COMMANDS: [&str; 9] = [
 fn command_stage(p: &mut Parser<'_>, first: bool) {
     if at(p, K::MACRO_TOKEN) {
         search::macro_call(p);
-    } else if at(p, K::IDENT) && !stats::reserved(p) {
+    } else if at(p, K::IDENT) && !reserved(p) {
         let name = folded(p.current_text());
         match name.as_ref() {
             "search" => search::search_command(p),
@@ -260,6 +347,49 @@ fn command_stage(p: &mut Parser<'_>, first: bool) {
         }
     }
 }
+
+// The contract: what the code above is proved against, with `crate::grammar`. Ghost only, erased
+// from a normal build.
+verus! {
+
+broadcast use group_follows;
+
+/// No token has the kind that stands for the end.
+pub(crate) open spec fn lexed(t: Seq<Tok>) -> bool {
+    forall|i: int| 0 <= i < t.len() ==> (#[trigger] t[i]).kind.0 != K::EOF.code()
+}
+
+/// What every rule needs, and keeps.
+pub(crate) open spec fn ready(p: Parser<'_>) -> bool {
+    p.wf() && p@.eof.0 == K::EOF.code() && lexed(p@.toks)
+}
+
+/// [`Cursor::reads`], of a rule that is never empty.
+pub(crate) open spec fn eats(new: Cursor, old: Cursor, end: Option<int>) -> bool {
+    &&& new.reads(old, end)
+    &&& new.cut() || (end matches Some(e) ==> old.pos < e)
+}
+
+/// [`eats`] when the rule was `found` where the parser was, and else nothing done: a rule that
+/// starts nowhere there says nothing, and leaves the error to its caller.
+pub(crate) open spec fn tried(new: Cursor, old: Cursor, found: bool, end: Option<int>) -> bool {
+    &&& new.follows(old)
+    &&& new.level(old)
+    &&& new.cut() || if found {
+        eats(new, old, end)
+    } else {
+        new.pos == old.pos && new.errors == old.errors && end is None
+    }
+}
+
+/// Two kinds with one number are one kind.
+pub(crate) proof fn lemma_kinds()
+    ensures
+        forall|a: K, b: K| #[trigger] a.code() == #[trigger] b.code() ==> a == b,
+{
+}
+
+} // verus!
 
 #[cfg(test)]
 pub(super) mod tests {
@@ -388,10 +518,20 @@ pub(super) mod tests {
         let out = render("a=1 And b=2 or c in (1, 2)");
         assert!(!out.contains("SEARCH_BOOLEAN"), "{out}");
         assert!(!out.contains("IN_CLAUSE"), "{out}");
-        // `NOT(` negates; in another case it calls a function, as in Splunk.
-        assert!(render("| where NOT(a=2)").contains("UNARY_EXPR"));
-        for source in ["| where not(a=2)", "| where Not(a=2)"] {
-            assert!(render(source).contains("FUNCTION_CALL"), "{source}");
+        // A parenthesis that touches the word makes it a call, as in Splunk.
+        for word in ["NOT", "not", "Not"] {
+            assert!(
+                render(&format!("| where {word}(a=2)")).contains("FUNCTION_CALL"),
+                "{word}"
+            );
+            for blank in [" ", "\n", "```c```"] {
+                let out = render(&format!("| where b=1 AND {word}{blank}(a=2)"));
+                assert!(
+                    out.contains("UNARY_EXPR") && !out.contains("FUNCTION_CALL"),
+                    "{out}"
+                );
+                assert!(out.ends_with("--\n"), "{out}");
+            }
         }
     }
 
@@ -435,20 +575,20 @@ pub(super) mod tests {
             let out = render(source);
             assert!(out.ends_with("--\n"), "{source}: {out}");
             assert!(out.contains("FUNCTION_CALL@"), "{source}: {out}");
-            assert!(!out.contains("VALUE_LIST@"), "{source}: {out}");
+            assert!(!out.contains("EXPR_LIST@"), "{source}: {out}");
         }
         for source in [
-            "| where a in (b-c, d*)",
-            "| where a IN (b-c, d*)",
-            "| where in in (b-c, d*)",
-            "| where lower(a) in (b-c, d*)",
-            "| where \"a\" in (b-c, d*)",
-            "| where `m` in (b-c, d*)",
-            "| eval x=if(a in (b-c, d*),1,2)",
+            "| where a in (b-c, d*2)",
+            "| where a IN (b-c, d*2)",
+            "| where in in (b-c, d*2)",
+            "| where lower(a) in (b-c, d*2)",
+            "| where \"a\" in (b-c, d*2)",
+            "| where `m` in (b-c, d*2)",
+            "| eval x=if(a in (b-c, d*2),1,2)",
         ] {
             let out = render(source);
             assert!(out.ends_with("--\n"), "{source}: {out}");
-            assert!(out.contains("VALUE_LIST@"), "{source}: {out}");
+            assert!(out.contains("EXPR_LIST@"), "{source}: {out}");
         }
     }
 

@@ -444,7 +444,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`kql_rule_search_star`](#kql_rule_search_star) | A Microsoft Sentinel analytics rule's query contains `search *`, which Microsoft does not allow in a scheduled rule. |
 | [`kql_rule_too_long`](#kql_rule_too_long) | A Microsoft Sentinel analytics rule's query is longer than the 10,000 characters Microsoft allows. |
 | [`kql_rule_union_star`](#kql_rule_union_star) | A Microsoft Sentinel analytics rule's query contains `union *`, which Microsoft does not allow in a scheduled rule. |
-| [`kql_table_misspelt`](#kql_table_misspelt) | A KQL table is not one the engine knows or the workspace declares, but is a near miss of one that is (one edit for a name of up to seven characters, two for a longer one, and not a custom `_CL` table): most likely a typo. |
+| [`kql_table_misspelt`](#kql_table_misspelt) | A KQL table is not one the engine knows or the workspace declares, but is a near miss of one that is (one edit for a name of up to seven characters, two for a longer one, and not a custom `_CL` table): most likely a typo, unless the workspace saved a function of that name. |
 | [`kql_table_not_declared`](#kql_table_not_declared) | The table is one the engine knows for the platform, but no log source of the workspace declares it in visibility.toml. |
 | [`kql_type_mismatch`](#kql_type_mismatch) | The operator cannot apply to the column's documented or declared type. |
 | [`kql_unknown_column`](#kql_unknown_column) | The column is not in the documented schema of the table or ASIM parser it comes from, or in the columns visibility.toml declares for the table. |
@@ -599,7 +599,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`s1ql_indexed_array`](#s1ql_indexed_array) | An indexed array field (`resources[0].name`, or the name quoted) in an S1QL query, which SentinelOne refuses (HTTP 400): use the `[*]` wildcard accessor. |
 | [`s1ql_legacy_operator`](#s1ql_legacy_operator) | An S1QL 1.0 operator (`ContainsCIS`, `StartsWithCIS`, `EndsWithCIS`, `RegExp`, `In Contains`, `In AnyCase`) in a 2.0 rule body, which SentinelOne accepts and never matches; `In (` is the 1.0 spelling of `in (` (warning). |
 | [`s1ql_literal_backslash`](#s1ql_literal_backslash) | A single backslash in an S1QL string literal that is not a `matches` pattern: the engine reads a backslash as an escape and drops it, so the value is not the path written. Double it, or use a raw string `r'…'`. |
-| [`s1ql_named_subquery`](#s1ql_named_subquery) | A `let` or a `columns` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support. |
+| [`s1ql_named_subquery`](#s1ql_named_subquery) | A `let`, a `columns` or a `group` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support. |
 | [`s1ql_nolimit_subquery`](#s1ql_nolimit_subquery) | A SentinelOne hunt has a `nolimit` and a membership subquery (`field in (filter | ...)`), which SentinelOne refuses together. |
 | [`s1ql_not_star`](#s1ql_not_star) | `field != *` in an S1QL query, which SentinelOne refuses (HTTP 400): absence is `!(field = *)`. |
 | [`s1ql_null_comparison`](#s1ql_null_comparison) | `field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body and in a hunt's filters before its first `limit`, `group` or `lookup` (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`. |
@@ -657,18 +657,22 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sigma_unused_identifier`](#sigma_unused_identifier) | A Sigma search identifier is defined but no condition reaches it: not named, not covered by `them` or a pattern, and not prefixed with an underscore. |
 | [`signal_entry_mixed`](#signal_entry_mixed) | An entry of `objective.signals` on an `objective::1.1` document is not exactly one of a binding and a definition: it has `reuse` and a definition field, or it has neither. |
 | [`signal_tlp`](#signal_tlp) | An `objective::1.1` binds a signal whose owning objective has a more restrictive `metadata.tlp` than its own. A binding may not widen the signal's distribution. |
+| [`spl_command_arguments`](#spl_command_arguments) | An argument of a command that Splunk refuses, such as a field listed twice. |
 | [`spl_command_without_pipe`](#spl_command_without_pipe) | The query starts with a command name but no |, so Splunk searches for the word instead of running the command. |
 | [`spl_datamodel_value`](#spl_datamodel_value) | The value is not one the CIM data model lists for the field (a hint: add-ons emit others). |
 | [`spl_dataset_not_declared`](#spl_dataset_not_declared) | The sourcetype is not one the workspace declares in visibility.toml. |
 | [`spl_empty_command`](#spl_empty_command) | A command with no arguments: Splunk runs it, but it does nothing, returns no results, or fails at run time. |
 | [`spl_empty_stage`](#spl_empty_stage) | A trailing | with no command; Splunk ignores it. |
+| [`spl_function_arguments`](#spl_function_arguments) | An eval function with too few or too many arguments, which Splunk refuses. |
 | [`spl_leading_not`](#spl_leading_not) | A base search that starts with NOT scans every event before excluding any. |
 | [`spl_parse_error`](#spl_parse_error) | The SPL search does not parse. |
 | [`spl_search_operator`](#spl_search_operator) | A search clause compares with an operator search does not have (`==`, `<>`, `=>`, `=<`, `!~`): Splunk accepts it but the comparison never matches, or `=~`, which compares with a value that starts with `~`. |
 | [`spl_subsearch_truncation`](#spl_subsearch_truncation) | A subsearch is silently truncated at its result or time limit. |
+| [`spl_type_mismatch`](#spl_type_mismatch) | An eval or where expression with a value of the wrong type, which Splunk refuses. |
 | [`spl_unknown_command`](#spl_unknown_command) | The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command or a subsearch starts with search terms. |
 | [`spl_unknown_datamodel`](#spl_unknown_datamodel) | The CIM data model or dataset is not one Splunk CIM defines. |
 | [`spl_unknown_datamodel_field`](#spl_unknown_datamodel_field) | The field is not in the CIM data model the search reads. |
+| [`spl_unknown_function`](#spl_unknown_function) | A function Splunk's eval and where do not have. |
 | [`spl_wildcard`](#spl_wildcard) | A leading or mid-token wildcard in a base search that nothing else narrows (no index, sourcetype, source, host, TERM() or macro) cannot use the index and scans every event. |
 | [`splunk_frequency`](#splunk_frequency) | A Splunk block's `scheduling.schedule.frequency` is not 1 to 60 minutes, 1 to 24 hours or 1 to 30 days, so Splunk refuses the rule. |
 | [`splunk_frequency_uneven`](#splunk_frequency_uneven) | A Splunk block's `scheduling.schedule.frequency` does not divide its hour or day, or is more than one day, so the rule's runs are not that far apart. |
@@ -8923,9 +8927,9 @@ Name the tables the rule reads: `union SecurityEvent, WindowsEvent | where Event
 
 ## kql_table_misspelt
 
-A KQL table is not one the engine knows or the workspace declares, but is a near miss of one that is (one edit for a name of up to seven characters, two for a longer one, and not a custom `_CL` table): most likely a typo.
+A KQL table is not one the engine knows or the workspace declares, but is a near miss of one that is (one edit for a name of up to seven characters, two for a longer one, and not a custom `_CL` table): most likely a typo, unless the workspace saved a function of that name.
 
-Severity: error. Reported by the analysis engine in a KQL query under `sentinel`, at the table's name: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; an editor running `opentide lsp start` shows it too. It never applies to a `_CL` table, to a `let` binding or a function the engine knows, or to a name further from every known table than the bound: those are `kql_unknown_table`, a warning, because a Sentinel workspace holds tables and functions no catalog lists (`Sysmon` is a parser function two edits from `Syslog`, so it is not reported here). A match that differs only in case, `_`, `-` or spaces counts as no edit at all, so `SIGNINLOGS` is reported. Under `microsoft_defender` an unknown table is already an error, `kql_unknown_table`, with the same suggestion.
+Severity: error where the workspace declares its `sentinel` log sources in `visibility.toml`, or where only the case is wrong; warning otherwise, because nothing then tells a typo from a function the workspace holds (`ADOAuditLogs`, a function one of Microsoft's solutions saves, is two letters from `AEWAuditLogs`). Reported by the analysis engine in a KQL query under `sentinel`, at the table's name: the error by `opentide validate` (its `queries` check) and `opentide validate query`, the warning by `opentide lint` (its `queries` check); an editor running `opentide lsp start` shows both. It never applies to a `_CL` table, to a `let` binding or a function the engine knows, or to a name further from every known table than the bound: those are `kql_unknown_table`, a warning, because a Sentinel workspace holds tables and functions no catalog lists (`Sysmon` is a parser function two edits from `Syslog`, so it is not reported here). A match that differs only in case, `_`, `-` or spaces counts as no edit at all, so `SIGNINLOGS` is reported. Under `microsoft_defender` an unknown table is already an error, `kql_unknown_table`, with the same suggestion.
 
 KQL names are case-sensitive ([#3405](https://github.com/opentidehq/opentide/issues/3405)). A catalog table or ASIM parser written in another case is this error under every dialect, with the exact name as the suggestion. That includes names that start with a lowercase letter (`securityevent`, `_im_networksession`). Without `visibility.toml`, other lowercase names are left alone, because they may be workspace functions. A `let` binding of that name is not reported, nor is a log source the workspace declares by exactly that name (a pattern such as `Sec*` does not count). If a workspace saves a function whose name is a catalog table's in another case, declare it in `visibility.toml`.
 
@@ -8940,7 +8944,7 @@ SecurityEvnt   // one letter from SecurityEvent
 
 ### How to fix
 
-Correct the name to the table in the message (`did you mean 'SecurityEvent'?`). If the workspace really holds a table or function by that name, declare it as a log source in `visibility.toml` so it is known (the editor offers this as a quick fix), or run `opentide validate --queries warn` to report it as a warning:
+Correct the name to the table in the message (`did you mean 'SecurityEvent'?`). If the workspace really holds a table or function by that name, declare it as a log source in `visibility.toml` so it is known (the editor offers this as a quick fix), or, for a workspace that already declares some, run `opentide validate --queries warn` to report it as a warning:
 
 ```toml
 [[logsources]]
@@ -11798,7 +11802,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## s1ql_named_subquery
 
-A `let` or a `columns` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support.
+A `let`, a `columns` or a `group` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support.
 
 Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
 
@@ -12836,6 +12840,32 @@ objective:
 
 Raise the consumer's `metadata.tlp` to the owner's or above, lower the owner's if it may be shared as widely, or define the signal on this objective instead of reusing it. Note that raising an owner's TLP can make an objective that binds its signals invalid without touching that objective: a full `opentide validate` reports it on the consumer.
 
+## spl_command_arguments
+
+An argument of a command that Splunk refuses, such as a field listed twice.
+
+Reported by the analysis engine in an SPL query (`splunk`), at the argument. It is an error, a query the platform would reject: `opentide validate` (its `queries` check) and `opentide validate query` fail on it, and an editor running `opentide lsp start` shows it. Splunk checks these arguments before a search runs, and refuses the whole search.
+
+These commands are checked:
+
+- `stats`, `eventstats`, `streamstats`, `chart`, `timechart`, `tstats`, `geostats` and the summary-index forms (`sistats` and others): an aggregate that does not exist or has no field, two results with one name, a result named as a field of `by`, a field given twice in `by`, an `eval(...)` with no name after `as`, wildcards that do not match between a field and its new name, and an option the command does not take.
+- `dedup`, `rename` and `sort`: a field twice, wildcards that do not match, two numbers of results, an option value that is no boolean.
+- `head` and `tail`: a number of results below 1, a condition split by a space outside parentheses.
+- `accum`, `delta`, `autoregress` and `reverse`: more arguments than they take.
+- `rex`: a pattern with no named group, and with `mode=sed` an expression that is not `s/from/to/` or `y/abc/xyz/`.
+
+Nothing is reported about an argument that comes from a macro or a `$token$`.
+
+#### Example
+
+```spl
+index=main | stats count(eval(action="failure")) by user
+```
+
+#### How to fix
+
+The message says what Splunk refuses and, where there is one way to write it, how. Here the aggregate needs a name: `stats count(eval(action="failure")) as failures by user`. Remove a field or an option given twice, and give each result a name of its own (`stats count as events, dc(host) as hosts by user`).
+
 ## spl_command_without_pipe
 
 The query starts with a command name but no |, so Splunk searches for the word instead of running the command.
@@ -12930,6 +12960,22 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
 
+## spl_function_arguments
+
+An eval function with too few or too many arguments, which Splunk refuses.
+
+Reported by the analysis engine in a SPL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```bash
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
+
 ## spl_leading_not
 
 A base search that starts with NOT scans every event before excluding any.
@@ -12994,6 +13040,28 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
 
+## spl_type_mismatch
+
+An eval or where expression with a value of the wrong type, which Splunk refuses.
+
+Reported by the analysis engine in an SPL query (`splunk`), at the value or the operator. It is an error, a query the platform would reject: `opentide validate` (its `queries` check) and `opentide validate query` fail on it, and an editor running `opentide lsp start` shows it. Splunk checks these types before a search runs and answers `Type checking failed` or `The arguments to the 'len' function are invalid`.
+
+A field can hold a number or a text, so a field alone is never reported where either fits. What a function or an operator returns has one type: `strftime` and `substr` return a text, `round` and `len` a number, `isnull` and `match` a condition (true or false).
+
+A name with a point is a text too: outside single quotes `.` joins two values, so `foo.bar > 5` joins the fields `foo` and `bar` and compares a text with a number.
+
+Nothing is reported about a macro, a `$token$` or a subsearch, nor about what is made of one.
+
+#### Example
+
+```spl
+index=main | eval hour=strftime(_time, "%H") | where strftime(_time, "%H") > 18
+```
+
+#### How to fix
+
+Make both sides one type: `tonumber(strftime(_time, "%H")) > 18`, or `substr(code, 1, 2)="10"` with the number in quotes. Write a field whose name has a point in single quotes (`'foo.bar' > 5`). Give `where` a comparison (`where isnotnull(user)`, not `where user`), and give `eval` a value: `eval ok=if(a=1, 1, 0)`, not `eval ok=(a=1)`.
+
 ## spl_unknown_command
 
 The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command or a subsearch starts with search terms.
@@ -13039,6 +13107,22 @@ Change the query where the frame points, then run `opentide validate query` (`--
 ## spl_unknown_datamodel_field
 
 The field is not in the CIM data model the search reads.
+
+Reported by the analysis engine in a SPL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
+
+### Example
+
+```bash
+opentide validate query
+```
+
+### How to fix
+
+Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
+
+## spl_unknown_function
+
+A function Splunk's eval and where do not have.
 
 Reported by the analysis engine in a SPL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 

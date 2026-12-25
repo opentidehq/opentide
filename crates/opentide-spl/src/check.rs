@@ -42,7 +42,7 @@ fn span(range: TextRange) -> ByteSpan {
 }
 
 /// A node's span, never empty so editors can show it.
-fn shown(range: TextRange) -> ByteSpan {
+pub(crate) fn shown(range: TextRange) -> ByteSpan {
     let start = usize::from(range.start());
     ByteSpan::new(start, usize::from(range.end()).max(start + 1))
 }
@@ -77,6 +77,8 @@ pub fn analyze(source: &str) -> AnalyzeResult {
         &mut diagnostics,
     );
     rejects(&index, &lines, &mut diagnostics);
+    crate::arguments::collect(&index.nodes, &broken, &lines, &mut diagnostics);
+    crate::types::collect(&index.nodes, &lines, &mut diagnostics);
     crate::cim::collect(source, catalog, &lines, &mut diagnostics);
     crate::declared::collect(source, catalog, &lines, &mut diagnostics);
     // No hint in a broken stage at or after its syntax error, nor over it:
@@ -399,7 +401,7 @@ fn closes_later(index: &TreeIndex, opener: &SyntaxToken) -> bool {
     false
 }
 
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     let line = text.trim().lines().next().unwrap_or("");
     if line.chars().count() <= MAX_QUOTED {
         return line.to_string();

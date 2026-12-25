@@ -29,6 +29,7 @@ import operator
 import random
 import re
 import sys
+import unicodedata
 import urllib.parse
 from datetime import datetime, timedelta, timezone, tzinfo
 from fractions import Fraction
@@ -293,19 +294,67 @@ def ascii_fold(text: str) -> str:
     return "".join(c.lower() if "A" <= c <= "Z" else c for c in text)
 
 
+# Simple foldings that Python has no function for: `casefold` gives several characters for these.
+FOLDS = {"\u1fd3": "\u0390", "\u1fe3": "\u03b0", "\ufb05": "\ufb06"}
+
+
+def one_of(c: str, *mapped: str) -> str:
+    """The first of some mappings of a character that is one character, or itself."""
+    return next((m for m in mapped if len(m) == 1), c)
+
+
 def simple_fold(text: str) -> str:
     """Fold each character to one character."""
-    return "".join(next((f for f in (c.casefold(), c.lower()) if len(f) == 1), c) for c in text)
+    return "".join(FOLDS.get(c) or one_of(c, c.casefold(), c.lower()) for c in text)
+
+
+def simple_case(text: str, name: str) -> str:
+    """Each character's simple lower or upper case."""
+    if name == "lower":
+        return "".join("i" if c == "\u0130" else one_of(c, c.lower()) for c in text)
+    return "".join(one_of(c, c.upper(), c.title()) for c in text)
+
+
+# Unicode's White_Space: `str.isspace` and `\s` also take U+001C to U+001F.
+BLANKS = "\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+
+
+def letter_or_digit(c: str) -> bool:
+    """Whether Unicode calls a character a letter or a digit."""
+    return unicodedata.category(c)[0] == "L" or unicodedata.category(c) == "Nd"
+
+
+def stretches(text: str, of: Any) -> list[tuple[int, int]]:
+    """Where the longest runs of such characters stand."""
+    found, start = [], None
+    for i, c in enumerate(text + "\0"):
+        inside = i < len(text) and of(c)
+        if inside and start is None:
+            start = i
+        elif not inside and start is not None:
+            found.append((start, i))
+            start = None
+    return found
 
 
 FOLD = {"exact": str, "ascii": ascii_fold, "simple": simple_fold, "full": str.casefold}
-TOKENIZERS = {
-    "letters_digits": r"[^\W_]+",
-    "ascii": r"[A-Za-z0-9]+",
-    "letters_digits_underscore": r"\w+",
-    "not_space": r"\S+",
+TOKENIZERS: dict[str, Any] = {
+    "letters_digits": letter_or_digit,
+    "ascii": lambda c: c.isascii() and c.isalnum(),
+    "letters_digits_underscore": lambda c: c == "_" or letter_or_digit(c),
+    "not_space": lambda c: c not in BLANKS,
+    # Near enough for letters of European scripts: Python has no table of word breaks.
     "uax29": r"(?:\w|(?<=[^\W\d_])[.:'’·](?=[^\W\d_])|(?<=\d)[.,;'’](?=\d))+",
 }
+
+
+def cut(text: str, words: Any) -> list[tuple[int, int]]:
+    """Where the words of a text stand, by a tokenizer or a pattern of one word."""
+    if callable(words):
+        return stretches(text, words)
+    spans = [m.span() for m in re.finditer(words, text)]
+    return [(a, b) for a, b in spans if words != TOKENIZERS["uax29"] or any(map(letter_or_digit, text[a:b]))]
+
 
 # --- Structure ----------------------------------------------------------------------------------
 
@@ -696,7 +745,7 @@ class Run:
             if case == "ascii":
                 return ascii_fold(text) if name == "lower" else re.sub("[a-z]+", lambda m: m[0].upper(), text)
             if case == "simple":
-                return simple_fold(text) if name == "lower" else "".join(c.upper() if len(c.upper()) == 1 else c for c in text)
+                return simple_case(text, name)
             return text.lower() if name == "lower" else text.upper()
         if name in ("length", "substring", "truncate"):
             unit = self.option(term.get("unit"), "char")
@@ -716,8 +765,8 @@ class Run:
         if name == "concat":
             return "".join(as_text(a) for a in args)
         if name == "trim":
-            cut = {"both": text.strip, "start": text.lstrip, "end": text.rstrip}[self.option(term.get("side"), "both")]
-            return cut(term.get("chars"))
+            trimmed = {"both": text.strip, "start": text.lstrip, "end": text.rstrip}[self.option(term.get("side"), "both")]
+            return trimmed(term.get("chars", BLANKS))
         if name == "replace":
             what, new, count = as_text(args[1]), as_text(args[2]), 1 if self.option(term.get("first"), False) else 0
             if "dialect" in term:
@@ -765,16 +814,10 @@ class Run:
             special = {"weekday": at.isoweekday(), "yearday": at.timetuple().tm_yday}
             return special.get(term["part"]) or getattr(at, term["part"], 0)
         if name == "format_time":
-            fraction = f"{value % SECOND:09d}"
-            layout = re.sub(r"%([369])f", lambda m: fraction[: int(m[1])], term["format"])
-            return moment(value, self.option(term.get("zone"), "UTC")).strftime(layout)
+            return format_time(value, term["format"], self.option(term.get("zone"), "UTC"))
         if name == "parse_time":
-            try:
-                at = datetime.strptime(text, re.sub(r"%[369]f", "%f", term["format"]))
-            except ValueError:
-                return self.failed(term)
-            at = at if at.tzinfo else at.replace(tzinfo=clock_of(self.option(term.get("zone"), "UTC")))
-            return Time(calendar.timegm(at.utctimetuple()) * SECOND + at.microsecond * 1000)
+            at = parse_time(text, term["format"], self.option(term.get("zone"), "UTC"))
+            return self.failed(term) if at is None else at
         if name == "format_number":
             return format_number(value, term)
         if name == "parse_json":
@@ -827,8 +870,8 @@ class Run:
         try:
             data = {
                 "url_decode": lambda: percent_decoded(text.replace("+", " ") if self.option(term["plus"]) == "space" else text),
-                "base64_decode": lambda: base64.b64decode(text, validate=True),
-                "hex_decode": lambda: bytes.fromhex(text),
+                "base64_decode": lambda: base64_decoded(text),
+                "hex_decode": lambda: hex_decoded(text),
             }[name]()
             return data.decode(term.get("charset", "utf-8"))
         except (ValueError, binascii.Error):
@@ -1671,6 +1714,103 @@ TRIGONOMETRY = frozenset("sin cos tan asin acos atan atan2 exp".split())
 ANY_VALUE = frozenset("coalesce list list_concat list_zip least greatest size index_of slice type_of list_distinct list_sort list_sum list_map list_filter entries get to_json join".split())
 
 
+MONTHS = "January February March April May June July August September October November December".split()
+DAYS = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split()
+LETTERS = re.compile(r"%(?:%|-[mdHI]|[369]f|[A-Za-z])")
+TOGETHER = {"%F": "%Y-%m-%d", "%T": "%H:%M:%S", "%R": "%H:%M", "%D": "%m/%d/%y"}
+
+
+def format_time(at: Time, layout: str, zone: str) -> str:
+    """A time in a format (specs/mir.md#dates-in-a-format)."""
+    t = moment(at, zone)
+    ahead = int(t.utcoffset().total_seconds())
+    yearday, hour = t.timetuple().tm_yday, (t.hour + 11) % 12 + 1
+    made = {
+        "%Y": f"{t.year:04d}", "%y": f"{t.year % 100:02d}", "%m": f"{t.month:02d}", "%d": f"{t.day:02d}",
+        "%H": f"{t.hour:02d}", "%M": f"{t.minute:02d}", "%S": f"{t.second:02d}", "%I": f"{hour:02d}",
+        "%-m": str(t.month), "%-d": str(t.day), "%-H": str(t.hour), "%-I": str(hour),
+        "%p": "AM" if t.hour < 12 else "PM", "%B": MONTHS[t.month - 1], "%b": MONTHS[t.month - 1][:3],
+        "%A": DAYS[t.weekday()], "%a": DAYS[t.weekday()][:3], "%e": f"{t.day:2d}", "%j": f"{yearday:03d}",
+        "%u": str(t.isoweekday()), "%w": str(t.isoweekday() % 7), "%%": "%",
+        "%U": f"{(yearday + 6 - t.isoweekday() % 7) // 7:02d}", "%W": f"{(yearday + 6 - t.weekday()) // 7:02d}",
+        "%z": f"{'-' if ahead < 0 else '+'}{abs(ahead) // 3600:02d}{abs(ahead) // 60 % 60:02d}",
+        **{f"%{n}f": f"{at % SECOND:09d}"[:n] for n in (3, 6, 9)},
+    }  # fmt: skip
+    return LETTERS.sub(lambda m: made[m[0]], re.sub(r"%%|%[FTRD]", lambda m: TOGETHER.get(m[0], m[0]), layout))
+
+
+def parse_time(text: str, layout: str, zone: str) -> Time | None:
+    """The time a text in a format writes, or None (specs/mir.md#dates-in-a-format)."""
+    layout = re.sub(r"%%|%[FTRD]", lambda m: TOGETHER.get(m[0], m[0]), layout)
+    widths = {"%Y": "4", "%-m": "1,2", "%-d": "1,2", "%-H": "1,2", "%-I": "1,2", "%3f": "3", "%6f": "6", "%9f": "9"}
+    parts: dict[str, int] = {}
+    place = 0
+    for piece in re.findall(r"%(?:%|-[mdHI]|[369]f|[A-Za-z])|[^%]", layout, re.DOTALL):
+        letter = piece[-1]
+        if piece[0] != "%" or piece == "%%":
+            shape = re.escape(letter)
+        elif letter in "bB":
+            shape = "|".join(m[:3] if letter == "b" else m for m in MONTHS)
+        else:
+            shape = {"p": "AM|PM", "z": "[+-][0-9]{4}"}.get(letter) or "[0-9]{%s}" % widths.get(piece, "2")
+        found = re.compile(shape).match(text, place)
+        if found is None:
+            return None
+        place, read = found.end(), found[0]
+        if piece[0] != "%" or piece == "%%":
+            continue
+        if letter in "bB":
+            letter, value = "m", 1 + [m[: len(read)] if letter == "b" else m for m in MONTHS].index(read)
+        elif letter == "p":
+            value = int(read == "PM")
+        elif letter == "z":
+            if int(read[1:3]) > 23 or int(read[3:]) > 59:
+                return None
+            value = (-1 if read[0] == "-" else 1) * (int(read[1:3]) * 60 + int(read[3:]))
+        elif letter == "f":
+            letter, value = piece, int(read)
+        else:
+            value = int(read)
+        if parts.setdefault(letter, value) != value:
+            return None
+    if place != len(text):
+        return None
+    if "y" in parts:
+        year = parts["y"] + (1900 if parts["y"] > 68 else 2000)
+        if parts.setdefault("Y", year) != year:
+            return None
+    if not 1 <= parts.get("I", 12) <= 12:
+        return None
+    hour = parts.get("H", parts.get("I", 12) % 12 + 12 * parts.get("p", 0))
+    if ("I" in parts and (hour + 11) % 12 + 1 != parts["I"]) or ("p" in parts and hour // 12 != parts["p"]):
+        return None
+    fractions = {n: parts[f"%{n}f"] for n in (3, 6, 9) if f"%{n}f" in parts}
+    nano = fractions[max(fractions)] * 10 ** (9 - max(fractions)) if fractions else 0
+    if any(nano // 10 ** (9 - n) != f for n, f in fractions.items()):
+        return None
+    try:
+        at = datetime(parts.get("Y", 1970), parts.get("m", 1), parts.get("d", 1), hour, parts.get("M", 0), parts.get("S", 0))
+        ahead = parts["z"] * 60 if "z" in parts else int(at.replace(tzinfo=clock_of(zone)).utcoffset().total_seconds())
+    except (ValueError, OverflowError):
+        return None
+    made = (calendar.timegm(at.timetuple()) - ahead) * SECOND + nano
+    return Time(made) if -(2**63) <= made < 2**63 else None
+
+
+def base64_decoded(text: str) -> bytes:
+    """The bytes of RFC 4648 section 4, whole groups of four characters."""
+    if not re.fullmatch(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?", text):
+        raise ValueError(text)
+    return base64.b64decode(text)
+
+
+def hex_decoded(text: str) -> bytes:
+    """The bytes of pairs of hexadecimal digits, with nothing between them."""
+    if not re.fullmatch(r"(?:[0-9A-Fa-f]{2})*", text):
+        raise ValueError(text)
+    return bytes.fromhex(text)
+
+
 def percent_decoded(text: str) -> bytes:
     """The bytes of a percent-encoded text."""
     if re.search(r"%(?![0-9A-Fa-f]{2})", text):
@@ -1829,16 +1969,16 @@ def glob(text: str, pattern: str, fold: Any, wildcards: str) -> bool:
     return bool(re.fullmatch(out, text, re.DOTALL))
 
 
-def word(text: str, value: str, words: str, part: str) -> bool:
+def word(text: str, value: str, words: Any, part: str) -> bool:
     """A test on a text cut into words."""
     if part in ("phrase", "all_words"):
-        have, want = re.findall(words, text), re.findall(words, value)
+        have, want = ([t[a:b] for a, b in cut(t, words)] for t in (text, value))
         if part == "all_words":
             return bool(want) and set(want) <= set(have)
         return bool(want) and any(have[i : i + len(want)] == want for i in range(len(have)))
-    spans = [m.span() for m in re.finditer(words, text)]
+    spans = cut(text, words)
     inside = {i for a, b in spans for i in range(a + 1, b)}  # places no word may be cut
-    alone = [m.span() for m in re.finditer(words, value)]
+    alone = cut(value, words)
     at = text.find(value)
     while value and at >= 0:
         end = at + len(value)

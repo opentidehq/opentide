@@ -925,8 +925,6 @@ enum Paren {
     Search,
     /// The arguments of a call: expressions.
     Expr,
-    /// The list after `IN` in an expression: search values.
-    List,
 }
 
 /// A pipeline (the query, or one `[ ... ]`).
@@ -989,8 +987,6 @@ impl Frame {
     /// How the next token is lexed.
     fn mode(&self) -> Paren {
         match (self.class, self.parens.last()) {
-            // `x IN (a-b, c*)` in an expression lists search values.
-            (_, Some(Paren::List)) => Paren::Search,
             (Class::Expr, _) => Paren::Expr,
             (_, top) => top.copied().unwrap_or(Paren::Search),
         }
@@ -1024,7 +1020,8 @@ fn command_class(word: &str) -> (Class, Spelling) {
     let plain = Spelling::default();
     // A command's name is read in any case, as the parser does (#4691).
     match crate::parser::folded(word).as_ref() {
-        "eval" | "where" => (Class::Expr, plain),
+        // `head`'s argument is an expression: `head (count > 5)`.
+        "eval" | "where" | "head" => (Class::Expr, plain),
         "search" => (Class::Search, plain),
         "stats" | "eventstats" | "streamstats" | "sistats" | "chart" | "timechart" | "sichart"
         | "sitimechart" | "geostats" => (Class::Agg, plain),
@@ -1060,10 +1057,18 @@ fn command_class(word: &str) -> (Class, Spelling) {
             },
         ),
         "table" | "rex" | "fillnull" | "mvexpand" | "makemv" | "join" | "lookup"
-        | "outputlookup" | "foreach" | "spath" | "tojson" | "head" | "tail" => (
+        | "outputlookup" | "foreach" | "spath" | "tail" => (
             Class::Generic,
             Spelling {
                 narrow_words: true,
+                ..plain
+            },
+        ),
+        "tojson" => (
+            Class::Generic,
+            Spelling {
+                narrow_words: true,
+                field_calls: true,
                 ..plain
             },
         ),
@@ -1094,6 +1099,8 @@ struct Spelling {
     narrow_words: bool,
     /// `where` starts a search (tstats, inputlookup); elsewhere it is a name.
     search_where: bool,
+    /// `tojson` takes a field in a call, where a wildcard may stand: `auto(user*)`.
+    field_calls: bool,
 }
 
 /// The length of a tstats prefix field (`dst=`, `*=`) at the start of `s`.
@@ -1134,6 +1141,7 @@ fn remembered(text: &str) -> &'static str {
         b"prefix" => "prefix",
         b"xor" => "xor",
         b"like" => "like",
+        b"eval" => "eval",
         b"in" => "in",
         b"notin" => "notin",
         b"and" => "and",
@@ -1248,10 +1256,10 @@ impl Modes<'_> {
         f.name_after_operator = kind == K::IDENT
             && f.prev
                 .is_some_and(|(k, _)| matches!(k, K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE));
-        let word = if kind != K::IDENT || f.calls_in(text) {
-            ""
-        } else {
+        let word = if kind == K::IDENT {
             remembered(text)
+        } else {
+            ""
         };
         f.prev = Some((kind, end));
         f.prev_word = word;
@@ -1322,40 +1330,6 @@ fn search_lexed(token: Search, slice: &str, len: usize, ctx: TokenContext) -> (K
 }
 
 impl Frame {
-    /// Whether `text`, the token just counted, is the eval function
-    /// `in(field, values)`: an `in` that starts an operand of an expression.
-    /// After an operand it is the operator, whose parenthesis opens a list.
-    fn calls_in(&self, text: &str) -> bool {
-        text.len() == 2
-            && text.eq_ignore_ascii_case("in")
-            && self.mode() == Paren::Expr
-            && !self.after_operand()
-    }
-
-    /// Whether the token before the one just counted in `stage_tokens` ends an
-    /// operand, so that one can be an operator.
-    fn after_operand(&self) -> bool {
-        self.prev.is_some_and(|(kind, _)| match kind {
-            // The first word of a stage is its command's name.
-            K::IDENT => {
-                self.stage_tokens > 2
-                    && !matches!(
-                        self.prev_word,
-                        "AND" | "OR" | "NOT" | "and" | "or" | "not" | "xor" | "like"
-                    )
-            }
-            K::NUMBER_TOKEN
-            | K::STRING_TOKEN
-            | K::TOKEN_NAME
-            | K::TEMPLATE_NAME
-            | K::DYNAMIC_NAME
-            | K::MACRO_TOKEN
-            | K::R_PAREN
-            | K::R_BRACKET => true,
-            _ => false,
-        })
-    }
-
     /// Starts a stage at its first token, or turns `by` or `where` into a
     /// clause. Returns true after a tstats `where`, which is the whole token.
     fn begin_stage_or_clause(&mut self, kind: K, text: &str, rest: &str, end: usize) -> bool {
@@ -1442,9 +1416,7 @@ impl Frame {
             f.directive = true;
             return true;
         }
-        let paren = if matches!(f.prev_word, "IN" | "in") && f.mode() == Paren::Expr {
-            Paren::List
-        } else if f.mode() == Paren::Expr {
+        let paren = if f.mode() == Paren::Expr {
             Paren::Expr
         } else if adjacent_name
             && !(if f.class == Class::Generic {
@@ -1456,8 +1428,14 @@ impl Frame {
         {
             match f.class {
                 // The call of an option value (`x=if(a, b)`) takes expressions.
-                Class::Agg if f.parens.is_empty() && !f.name_after_operator => Paren::Search,
+                // And `chart eval(avg(a)/max(b)) as x` is an expression itself.
+                Class::Agg
+                    if f.parens.is_empty() && !f.name_after_operator && f.prev_word != "eval" =>
+                {
+                    Paren::Search
+                }
                 Class::Search => Paren::Search,
+                _ if f.spelling.field_calls => Paren::Search,
                 _ => Paren::Expr,
             }
         } else {
@@ -7212,7 +7190,6 @@ mod tests {
             "foreach",
             "spath",
             "tojson",
-            "head",
             "tail",
         ] {
             let source = format!("| {command} a'b'c");

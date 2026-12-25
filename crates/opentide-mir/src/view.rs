@@ -1,5 +1,4 @@
 //! Which formal module a module is.
-
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -1097,24 +1096,15 @@ pub open spec fn function_of(of: Function) -> formal::Function
         Function::UrlDecode { plus, on_fail, charset } => formal::Function::UrlDecode {
             plus: chosen(plus),
             on_fail: chosen(on_fail),
-            charset: match charset {
-                Some(v) => Some(v@),
-                None => None,
-            },
+            charset,
         },
         Function::Base64Decode { on_fail, charset } => formal::Function::Base64Decode {
             on_fail: chosen(on_fail),
-            charset: match charset {
-                Some(v) => Some(v@),
-                None => None,
-            },
+            charset,
         },
         Function::HexDecode { on_fail, charset } => formal::Function::HexDecode {
             on_fail: chosen(on_fail),
-            charset: match charset {
-                Some(v) => Some(v@),
-                None => None,
-            },
+            charset,
         },
         Function::Hash { algorithm } => formal::Function::Hash { algorithm },
     }

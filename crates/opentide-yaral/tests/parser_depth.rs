@@ -70,6 +70,28 @@ fn constructs(n: usize) -> Vec<(&'static str, String)> {
             "function calls",
             rule(&format!("$e.a = {}", nest("f(", "1", ")"))),
         ),
+        (
+            "conditionals",
+            rule(&format!("$e.a = {}", nest("if($a, ", "1", ")"))),
+        ),
+        (
+            "conditions",
+            rule(&format!("$e.a = {}", nest("if(", "1", ", 1, 2)"))),
+        ),
+        (
+            "table calls",
+            rule(&format!("$e.a = {}", nest("%t.f(", "1", ")"))),
+        ),
+        (
+            "quantified arrays",
+            rule(&nest("any of [", "$e.a = 1", "]")),
+        ),
+        ("counted arrays", rule(&nest("2 of [$a, ", "$e.a = 1", "]"))),
+        (
+            "named arguments",
+            rule(&format!("$e.a = {}", nest("f(a.b: ", "1", ")"))),
+        ),
+        ("right sides", rule(&nest("$e.a = (", "1", ")"))),
     ]
 }
 
@@ -85,6 +107,35 @@ fn every_construct_parses_at_the_nesting_floor_and_at_max_depth() {
             assert!(n < depth && depth < MAX_TREE_DEPTH, "{name} x{n}: {depth}");
         }
     }
+}
+
+/// The proof of the parser leaves a parse that hits a limit open, so a text far
+/// from every limit must hit none: each corpus text has syntax errors alone.
+#[test]
+fn no_text_of_the_corpora_hits_a_limit() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata");
+    let mut read = 0;
+    for dir in [
+        "corpus/yaral",
+        "conformance/external/yaral",
+        "conformance/google-yaral",
+    ] {
+        for entry in std::fs::read_dir(root.join(dir)).expect(dir) {
+            let path = entry.expect("an entry").path();
+            if path.extension().is_none_or(|x| x != "yaral") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).expect("a text");
+            let (errors, _) = errors_and_depth(&source);
+            assert!(
+                errors.iter().all(|e| *e == ErrorKind::Syntax),
+                "{}: {errors:?}",
+                path.display()
+            );
+            read += 1;
+        }
+    }
+    assert!(read > 100, "{read}");
 }
 
 #[test]

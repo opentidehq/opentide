@@ -239,6 +239,8 @@ opentide_parse::kinds! {
         SEARCH_GROUP,
         IN_CLAUSE,
         VALUE_LIST,
+        /// `(a, len(b))` after an expression's `IN`
+        EXPR_LIST,
         TERM_CLAUSE,
         CASE_CLAUSE,
         PREFIX_CLAUSE,

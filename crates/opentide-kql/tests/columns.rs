@@ -145,6 +145,48 @@ fn a_documented_table_reports_near_misses_only() {
     assert!(column_errors("SigninLogs | where TenantId == 'x' and _ResourceId != '' and MyField_CF == 1 and _ItemId != ''").is_empty());
 }
 
+/// #5168: columns that only Microsoft's table schemas list. Each is close to
+/// a column of the reference, so a query that reads one was an error.
+#[test]
+fn a_column_of_the_table_schemas_is_no_near_miss() {
+    for (table, names) in [
+        (
+            "AADNonInteractiveUserSignInLogs",
+            &["ConditionalAccessPoliciesV2"][..],
+        ),
+        (
+            "AADServicePrincipalSignInLogs",
+            &["ConditionalAccessPoliciesV2"],
+        ),
+        (
+            "AADManagedIdentitySignInLogs",
+            &["ConditionalAccessPoliciesV2"],
+        ),
+        (
+            "OfficeActivity",
+            &[
+                "ActorContextId_",
+                "ClientIP_",
+                "OfficeTenantId_",
+                "OrganizationId_",
+                "Site_Url_",
+                "SourceFileName_",
+                "SourceRelativeUrl_",
+                "UserId_",
+            ],
+        ),
+    ] {
+        for name in names {
+            let found = column_errors(&format!("{table} | where isnotempty({name})"));
+            assert!(found.is_empty(), "{table}.{name}: {found:?}");
+        }
+    }
+    // A misspelling of a listed column is still one.
+    let found = column_errors("OfficeActivity | where ClientIPP == 'x'");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "'ClientIPP' is not a column of OfficeActivity");
+}
+
 /// #1386: a list of several items leaves the columns it names, as Kusto does,
 /// and what it defines stays known.
 #[test]

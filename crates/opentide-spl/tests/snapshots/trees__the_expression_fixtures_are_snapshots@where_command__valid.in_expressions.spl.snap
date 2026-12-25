@@ -1,0 +1,74 @@
+---
+source: crates/opentide-spl/tests/trees.rs
+expression: render(&body(path))
+input_file: crates/testdata/corpus/spl/where_command__valid.in_expressions.spl
+---
+SOURCE_FILE@0..79
+  PIPELINE@0..79
+    BARE_SEARCH@0..10
+      FIELD_VALUE@0..10
+        FIELD_REF@0..5
+          IDENTIFIER@0..5
+            IDENT@0..5 "index"
+        EQ@5..6 "="
+        FIELD_VALUE_RHS@6..10
+          IDENTIFIER@6..10
+            IDENT@6..10 "main"
+    WHITESPACE@10..11 " "
+    PIPE@11..12 "|"
+    WHITESPACE@12..13 " "
+    WHERE_COMMAND@13..79
+      WHERE_KW@13..18 "where"
+      WHITESPACE@18..19 " "
+      BIN_EXPR@19..79
+        BIN_EXPR@19..65
+          IDENTIFIER@19..23
+            IDENT@19..23 "user"
+          WHITESPACE@23..24 " "
+          IN_KW@24..26 "IN"
+          WHITESPACE@26..27 " "
+          EXPR_LIST@27..65
+            L_PAREN@27..28 "("
+            FUNCTION_CALL@28..40
+              IDENTIFIER@28..33
+                IDENT@28..33 "lower"
+              L_PAREN@33..34 "("
+              IDENTIFIER@34..39
+                IDENT@34..39 "owner"
+              R_PAREN@39..40 ")"
+            COMMA@40..41 ","
+            WHITESPACE@41..42 " "
+            STR@42..48
+              STRING_TOKEN@42..48 "\"root\""
+            COMMA@48..49 ","
+            WHITESPACE@49..50 " "
+            UNARY_EXPR@50..54
+              MINUS@50..51 "-"
+              NUMBER@51..54
+                NUMBER_TOKEN@51..54 "2.5"
+            COMMA@54..55 ","
+            WHITESPACE@55..56 " "
+            IDENTIFIER@56..59
+              IDENT@56..59 "a.b"
+            COMMA@59..60 ","
+            WHITESPACE@60..61 " "
+            BIN_EXPR@61..64
+              IDENTIFIER@61..62
+                IDENT@61..62 "c"
+              EQ@62..63 "="
+              NUMBER@63..64
+                NUMBER_TOKEN@63..64 "1"
+            R_PAREN@64..65 ")"
+        WHITESPACE@65..66 " "
+        OR_LOWER_KW@66..68 "or"
+        WHITESPACE@68..69 " "
+        BIN_EXPR@69..79
+          IDENTIFIER@69..73
+            IDENT@69..73 "host"
+          WHITESPACE@73..74 " "
+          IN_KW@74..76 "IN"
+          WHITESPACE@76..77 " "
+          EXPR_LIST@77..79
+            L_PAREN@77..78 "("
+            R_PAREN@78..79 ")"
+--

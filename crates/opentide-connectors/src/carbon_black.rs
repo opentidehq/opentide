@@ -1295,8 +1295,14 @@ impl ReportRun<'_> {
         &self,
         permit: DeletePermit,
     ) -> Result<Result<Answer, SdkError>, ConnectorError> {
+        let report = permit.id().to_owned();
         let sent = CarbonBlack::delete_report(self.cx, self.org, &self.reports_path, permit);
         let (uri, answer) = sent.await?;
+        // The report's own not-found after a copy of the `DELETE` that may
+        // have run is that copy's work (#5153).
+        if answer.earlier_copy_may_have_run && retire::names_report(&answer, &report) {
+            return Ok(Ok(answer));
+        }
         Ok(match sdk_error("DELETE", &uri, &answer) {
             Some(error) => Err(error),
             None => Ok(answer),
@@ -3121,6 +3127,7 @@ mod tests {
 
     fn answer(status: u16, body: &[u8]) -> Answer {
         Answer {
+            earlier_copy_may_have_run: false,
             status,
             content_type: None,
             body: body.to_vec(),

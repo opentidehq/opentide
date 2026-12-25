@@ -642,6 +642,15 @@ fn the_report_says_what_changed(world: &World, ran: &Ran) -> Verdict {
             let mut told_of_it = rows.clone();
             let one_did = told_of_it.any(|row| row.action == "delete" && row.status == "deployed");
             let found_gone = |row: &Row| row.status == "skipped" && one_did && after.is_empty();
+            // A delete whose first answer was lost, sent again, finds the rule
+            // gone. Nobody can tell then whether the first removed it or it was
+            // gone before (#5153).
+            let mut lost = ran.exchanges.iter().filter(|sent| {
+                sent.host == tenant.host
+                    && !sent.asked.reads()
+                    && matches!(sent.status, None | Some(504))
+            });
+            let maybe_did = lost.next().is_some() && before.is_empty() && after.is_empty();
             // Turned off is production's copy, not a pull request's own, which
             // a record lists and no shard binds, and not one whose state was
             // lost under a name the rule has no more (law 5), nor what a change
@@ -662,7 +671,8 @@ fn the_report_says_what_changed(world: &World, ran: &Ran) -> Verdict {
             });
             let off = still_on.next().is_none();
             let lie = rows.find(|row| {
-                let deletes = row.action == "delete" && (half_made_went || found_gone(row));
+                let deletes =
+                    row.action == "delete" && (half_made_went || found_gone(row) || maybe_did);
                 let disables = row.action == "disable" && off;
                 // A create with no answer, found again by the same job.
                 let one = matches!(after.as_slice(), [copy] if row.id.as_ref() == Some(&copy.id));

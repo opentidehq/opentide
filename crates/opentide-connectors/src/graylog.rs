@@ -3125,6 +3125,7 @@ mod tests {
 
     fn answer(status: u16, body: &str) -> Answer {
         Answer {
+            earlier_copy_may_have_run: false,
             status,
             content_type: Some("application/json".to_owned()),
             body: body.as_bytes().to_vec(),

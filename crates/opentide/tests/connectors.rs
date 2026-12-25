@@ -82,6 +82,26 @@ fn a_workspace_lists_its_tenants_in_file_order() {
 }
 
 #[test]
+fn a_misspelt_key_in_a_platforms_file_refuses_its_tenants() {
+    let ws = opentide::Workspace::from_files(
+        "/ws",
+        [(
+            ".opentide/configurations/platforms/splunk.toml",
+            "[[tenants]]\nname = \"prod\"\nstrategis = [\"PREVIEW\"]\n",
+        )],
+    )
+    .unwrap();
+    let error = ws.tenants("splunk").unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("platforms/splunk.toml: tenants.0.strategis: unknown key"),
+        "{error}"
+    );
+    assert!(ws.tenants("elastic").unwrap().is_empty());
+}
+
+#[test]
 fn a_workspace_tenant_carries_its_backtest_table_and_one_without_has_none() {
     let ws = opentide::Workspace::from_files(
         "/ws",

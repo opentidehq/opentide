@@ -7,8 +7,9 @@ exit: 1
 view: diagnostics (code, severity, file, line, column and counts; a warning's text; log events by name; no other message text)
 
 ━━━ stdout · json
-findings: 47
+findings: 50
   falco_misplaced_list | error | objects/rules/covert-downgrade-rule-0429.yaml | 47 | 16
+  spl_function_arguments | error | objects/rules/covert-implant-rule-0199.yaml | 40 | 27
   eql_unknown_function | error | objects/rules/covert-pivot-rule-0289.yaml | 62 | 21
   ecs_type_mismatch | error | objects/rules/encoded-downgrade-rule-0078.yaml | 60 | 20
   falco_field_argument | error | objects/rules/hidden-exfiltration-rule-0191.yaml | 45 | 27
@@ -20,10 +21,12 @@ findings: 47
   eql_function_arity | error | objects/rules/lateral-downgrade-rule-0142.yaml | 78 | 21
   spl_search_operator | error | objects/rules/lateral-implant-rule-0087.yaml | 36 | 22
   spl_unknown_datamodel_field | error | objects/rules/lateral-implant-rule-0115.yaml | 42 | 59
+  spl_type_mismatch | error | objects/rules/lateral-injection-rule-0171.yaml | 50 | 26
   falco_rhs_field | error | objects/rules/lateral-loader-rule-0331.yaml | 32 | 39
   falco_append_condition | error | objects/rules/lateral-pivot-rule-0177.yaml | 52 | 7
   falco_modifier_unsupported | error | objects/rules/lateral-spray-rule-0471.yaml | 41 | 37
   esql_unknown_type | error | objects/rules/persistent-beacon-rule-0247.yaml | 75 | 56
+  spl_command_arguments | error | objects/rules/persistent-downgrade-rule-0185.yaml | 52 | 38
   kql_unknown_function | error | objects/rules/persistent-dropper-rule-0127.yaml | 46 | 20
   kql_rule_union_star | error | objects/rules/persistent-loader-rule-0211.yaml | 60 | 13
   falco_unknown_field | error | objects/rules/persistent-spray-rule-0400.yaml | 100 | 27
@@ -56,17 +59,17 @@ findings: 47
   kql_unknown_table | error | objects/rules/staged-spray-rule-0032.yaml | 58 | 7
   issues_found | - | - | - | -
 exit_code: 1
-queries[].errors: 46
+queries[].errors: 49
 queries_validated: 2071
 schema_version: 1
-summary.error_files: 46
-summary.errors: 46
+summary.error_files: 49
+summary.errors: 49
 summary.files: 690
 summary.notes: 0
 summary.queries: 2071
 summary.warning_files: 0
 summary.warnings: 0
-diagnostics[]: 46 items
+diagnostics[]: 49 items
 next_actions[]: 2 items
 platforms[]: 13 items
 queries[]: 2071 items

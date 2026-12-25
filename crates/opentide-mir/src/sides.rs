@@ -55,6 +55,7 @@ use crate::value::Value;
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
 use crate::view::{chosen, ends_of, predicate_of, term_of};
+use crate::work::compare_keys;
 
 /// The keys of a row, those that stand alone among them.
 pub(crate) type Keys = Vec<Option<Vec<Value>>>;
@@ -650,7 +651,7 @@ fn matches_of(
     i: usize,
     at: Scope<'_>,
 ) -> Result<Vec<usize>, Ended> {
-    w.budget.compare(of.right.len())?;
+    compare_keys(w.budget, &of.left_keys[i], &of.right_keys)?;
     let mut out: Vec<usize> = Vec::new();
     let mut j: usize = 0;
     proof_decl! {

@@ -28,6 +28,7 @@ use crate::option::word;
 use crate::scope::{Here, Scope};
 #[cfg(verus_keep_ghost)]
 use crate::scope::{scope_is, suits};
+use crate::size::hold_place;
 use crate::standing::Way;
 #[cfg(verus_keep_ghost)]
 use crate::standing::runs;
@@ -214,7 +215,9 @@ proof fn lemma_place_by(w: Here, at: Scope, order: Vec<OrderKey>, r: Result<Vec<
 fn place_by(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Vec<Value>, Ended> {
     let r = order_values(w, order, at);
     proof! { lemma_place_by(*w, at, *order, r); }
-    r
+    let place = r?;
+    hold_place(w.budget, &place)?;
+    Ok(place)
 }
 
 /// The place of what is read here, by an order: as many values as it has

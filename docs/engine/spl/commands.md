@@ -188,6 +188,28 @@ Do not change the logical result set; they change **where / how** commands run.
 
 ---
 
+## Arguments Splunk refuses
+
+Splunk checks a command's arguments before a search runs, and opentide reports the same as `spl_command_arguments` (`crates/opentide-spl/src/arguments.rs`). The rules are measured on Splunk 10.6.1 ([#5109](https://github.com/opentidehq/opentide/issues/5109)); `crates/opentide-spl/tests/data/command_arguments.txt` holds its answers.
+
+- **An aggregate alone** (`stats sum`) stands for all fields in the `stats` family. `chart` and `timechart` take only `count`, `c` and `sparkline` alone, and `tstats` only `count` and `c`.
+- **The names of the results** differ from each other and from the fields of `by`. An `eval(...)` needs `as`.
+- **Wildcards** of a field and its new name match in number (`sum(x*) as s*`). `tstats` and `timechart` take none, nor does `chart` with two split fields.
+- **`by`**: `chart` splits by two fields at most, `timechart` by one, because it groups by `_time` already. No field stands twice.
+- **Percentiles** (`perc95`, `p95`, `exactperc95`, `upperperc95`) have a number from 0 to below 100.
+- **`stats` takes options that Splunk does not document**: `force_prestats`, `partition_fields`, `prestats_as_events` and `reset_after_preview`. Any other unknown option is refused.
+- **The options that cut an axis** (`span`, `bins`, `start`, `end`, `minspan`, `aligntime`) stand after the field of `by` in `chart` (`chart count by delay span=10`). With `over` they stand anywhere, as in `timechart`.
+- **`head`** takes a number from 1, or a condition without a space outside parentheses: `head count>5`, `head (count > 5)`.
+- **`rex`** takes a pattern with a named group (`(?<name>...)`, `(?P<name>...)`, `(?'name'...)`). A pattern that does not compile is not reported.
+- **`rex mode=sed`** takes `s/from/to/` with `g` or a number from 1 after it, and `y/abc/xyz/` with two texts of one length. A space stands between two commands, and any character may be the delimiter. Only `sed` in lower case is a mode; Splunk reads `mode=SED` as no mode.
+- **A boolean** is `t`, `f`, `true`, `false`, `1`, `0`, `yes` or `no`, in any case.
+
+Splunk also takes `sort a*`, `sort 'a'` and `stats count by a*`, but does not do what they say: `sort` leaves the order as it is, and `stats` returns nothing. opentide refuses them.
+
+In a search, a backslash at the end of a value takes one space into it: `path=C:\dir\ b=1` is `path` with the value `C:\dir\ b` and then a second `=`, which Splunk refuses. opentide reports it as `spl_parse_error`. With two spaces, `\\` or quotes the value ends there.
+
+---
+
 ## Aliases (same command, second name)
 
 | Alias | Canonical | Citation |

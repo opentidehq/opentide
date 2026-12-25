@@ -622,7 +622,8 @@ impl Driver<'_> {
                 assign: true,
                 ..Flags::default()
             },
-            Mode::Value | Mode::PName => Flags {
+            // `ArgName` since #5216.
+            Mode::Value | Mode::PName | Mode::ArgName => Flags {
                 value: true,
                 ..Flags::default()
             },
@@ -631,7 +632,7 @@ impl Driver<'_> {
                 assign: elem,
                 ..Flags::default()
             },
-            Mode::Cmp | Mode::Link | Mode::After | Mode::ArgName => Flags::default(),
+            Mode::Cmp | Mode::Link | Mode::After => Flags::default(),
         }
     }
 
@@ -1004,7 +1005,19 @@ impl Driver<'_> {
         let end = string_end_as_before(s, start, &mut self.memo)
             .map(|end| (K::STRING_TOKEN, end))
             .or_else(|| {
-                let end = skip_while(s, start, |c| is_field_char(c) || c == '-');
+                let first = s.as_bytes().get(start).copied();
+                let filter = matches!(
+                    self.mode,
+                    Mode::Step | Mode::Guard | Mode::Value | Mode::Cmp
+                );
+                let whole = filter || matches!(first, Some(b'*' | b'+' | b':'));
+                let end = if first == Some(b'/') {
+                    start
+                } else {
+                    skip_while(s, start, |c| {
+                        is_field_char(c) || c == '-' || whole && (is_pattern_only(c) || c == ':')
+                    })
+                };
                 (end > start).then_some((K::PARAMETER_NAME_TOKEN, end))
             });
         if let Some((kind, end)) = end {

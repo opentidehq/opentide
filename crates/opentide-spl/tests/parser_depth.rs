@@ -60,13 +60,23 @@ fn constructs(n: usize) -> Vec<(&'static str, String)> {
             "rename calls",
             format!("| rename {} as x", nested("f(", ")", "y")),
         ),
-        (
-            "tojson calls",
-            format!("| tojson {}", nested("f(", ")", "x")),
-        ),
+        ("head calls", format!("| head {}", nested("f(", ")", "x"))),
         ("foreach bodies", nested("| foreach * [ ", " ]", "eval x=1")),
         ("join bodies", nested("| join a [ ", " ]", "search b")),
         ("not chain", format!("{}a", "NOT ".repeat(n))),
+        ("where not chain", format!("| where {}a", "NOT ".repeat(n))),
+        (
+            "negated calls",
+            format!("| where {}", nested("NOT f(", ")", "a")),
+        ),
+        (
+            "negated parens",
+            format!("| where {}", nested("NOT (", ")", "a")),
+        ),
+        (
+            "eval in lists",
+            format!("| where {}", nested("a IN (", ")", "1")),
+        ),
         ("unary chain", format!("| eval x={}1", "-".repeat(n))),
         ("or chain", format!("| where {}a", "a or ".repeat(n))),
         ("pipes", format!("a{}", " | head 1".repeat(n))),
@@ -85,6 +95,10 @@ const SUBSEARCH_FAMILY: [&str; 7] = [
     "join bodies",
 ];
 
+/// The constructs that nest through a negation cost two levels each: 1,000 of them, inside the
+/// limit, aborted a 1 MB stack (found by review, #5253).
+const NEGATED: [&str; 2] = ["negated calls", "negated parens"];
+
 #[test]
 fn nesting_at_the_floor_parses_on_a_small_stack() {
     let floor = MAX_DEPTH as usize;
@@ -92,11 +106,20 @@ fn nesting_at_the_floor_parses_on_a_small_stack() {
     // than the limit, for the root); a subsearch costs four levels.
     for n in [floor / 2, floor - 2] {
         for (name, source) in constructs(n) {
-            if SUBSEARCH_FAMILY.contains(&name) {
+            if SUBSEARCH_FAMILY.contains(&name) || NEGATED.contains(&name) {
                 continue;
             }
             let (errors, too_deep) = on_small_stack(source);
             assert!(!too_deep, "{name} x {n}: too deep ({errors} errors)");
+        }
+    }
+    for (name, source) in constructs(floor / 2 - 1) {
+        if NEGATED.contains(&name) {
+            let (errors, too_deep) = on_small_stack(source);
+            assert!(
+                !too_deep,
+                "{name}: too deep at half the limit ({errors} errors)"
+            );
         }
     }
     for (name, source) in constructs(floor / 4 - 1) {
@@ -132,8 +155,8 @@ fn nesting_past_the_limit_is_one_diagnostic_on_a_small_stack() {
 /// before the next level: `f(a OR b AND NOT c == d + e * -(`. Found by review (#1473):
 /// each operator's operand recursed without a level, so 450 of these aborted a 1 MB stack.
 /// Each nesting step of the chain is now a level of `max_depth`: the call, the four operands
-/// that have operators of their own (`b AND`, `NOT c ==`, `d +`, `e *`) and the parenthesis,
-/// so the shape stops with one `TooDeep`.
+/// that have operators of their own (`b AND`, `c ==`, `d +`, `e *`), the negation and the
+/// parenthesis, so the shape stops with one `TooDeep`.
 fn eval_ladder(n: usize) -> String {
     format!(
         "| eval z={}1{}",
@@ -143,11 +166,11 @@ fn eval_ladder(n: usize) -> String {
 }
 
 /// The levels one step of [`eval_ladder`] takes.
-const LADDER_LEVELS: usize = 6;
+const LADDER_LEVELS: usize = 7;
 
 #[test]
 fn an_eval_precedence_chain_in_every_level_stops_with_one_diagnostic() {
-    // 170 levels take 1,020 of the 1,024; the 171st is past them.
+    // 146 levels take 1,022 of the 1,024; the 147th is past them.
     let clean = MAX_DEPTH as usize / LADDER_LEVELS;
     let (errors, too_deep) = on_small_stack(eval_ladder(clean));
     assert_eq!((errors, too_deep), (0, false), "{clean} levels");

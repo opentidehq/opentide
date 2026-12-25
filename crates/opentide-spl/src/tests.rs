@@ -509,7 +509,7 @@ fn eval_signatures_come_from_search_reference() {
         .iter()
         .filter(|f| f.kind.as_deref() == Some("aggregate"))
         .count();
-    assert_eq!(evals, 109, "{evals}");
+    assert_eq!(evals, 126, "{evals}");
     assert!(aggs >= 39, "{aggs}");
     assert!(
         c.functions
@@ -517,6 +517,20 @@ fn eval_signatures_come_from_search_reference() {
             .filter(|f| f.name == "sum")
             .any(|f| f.kind.as_deref() == Some("aggregate")),
     );
+}
+
+/// Functions Splunk runs, some of them undocumented (#5109): the hover knows them, and says so.
+#[test]
+fn newer_eval_functions_have_a_hover() {
+    let hover_of = |call: &str| {
+        let src = format!("| makeresults | eval x={call}");
+        let at = src.find(call).expect("the call") + 1;
+        assert!(analyze(&src).diagnostics.is_empty(), "{call}");
+        hover(&src, at).expect(call)
+    };
+    assert!(hover_of("json_delete(a, \"b\")").contains("json_delete(json, keys...)"));
+    assert!(hover_of("tomv(a)").contains("Convert a JSON array to a multivalue"));
+    assert!(hover_of("mvreverse(a)").contains("does not document it"));
 }
 
 #[test]

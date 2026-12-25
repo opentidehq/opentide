@@ -1,6 +1,5 @@
 //! What an aggregate of a `window` gives a row (specs/mir.md, "Aggregates"),
 //! in every world and scope that these are.
-
 use std::cmp::Ordering;
 
 use vstd::prelude::*;
@@ -55,6 +54,7 @@ use crate::value::Value;
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
 use crate::view::{agg_of, aggregate_of, aggregates_of, frame_of, ordering_of, term_of};
+use crate::work::compare_key;
 
 verus! {
 
@@ -134,7 +134,6 @@ proof fn lemma_windowed(
 }
 
 } // verus!
-
 /// How many rows of a part come before one.
 #[verus_spec(r =>
     with
@@ -271,7 +270,6 @@ pub open(crate) spec fn window_value(
 }
 
 } // verus!
-
 verus! {
 
 /// Whether an aggregate of a `window` reads the frame of a row.
@@ -303,7 +301,6 @@ proof fn lemma_over_frame(
 }
 
 } // verus!
-
 /// What an aggregate gives that reads the frame of a row.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -393,7 +390,7 @@ fn over_frame(
 }
 
 /// What an aggregate of a `window` gives a row of a part.
-#[verus_verify(spinoff_prover, rlimit(20))]
+#[verus_verify(spinoff_prover, rlimit(40))]
 #[verus_spec(r =>
     requires
         p matches Plan::Window { order, aggs, .. } && all_run(*w, ordering_of(*order), ways@) && nth
@@ -444,6 +441,7 @@ pub(crate) fn nth_value(
             }
         }
         Agg::Rank => {
+            compare_key(w.budget, &part[i].place, part.len())?;
             proof_with! { Ghost(table@.len() as int) }
             let first = before(ways, part, i);
             if first == usize::MAX {

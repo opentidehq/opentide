@@ -69,6 +69,26 @@ const TROUBLES: [(&str, Trouble); 4] = [
     ("machine lost", Trouble::MachineLost),
 ];
 
+/// The trouble [`draw`] never deals, so that a seed plays the history it
+/// always did. Each history with an answer lost is played again with this one
+/// in its place ([`behind_a_gateway`]).
+pub const GATEWAY: &str = "gateway";
+
+/// Every trouble a history's text can name.
+fn troubles() -> impl Iterator<Item = (&'static str, Trouble)> {
+    TROUBLES.into_iter().chain([(GATEWAY, Trouble::Gateway)])
+}
+
+/// *history* with a gateway's `504` where an answer is lost, when one is.
+pub fn behind_a_gateway(history: &[Op]) -> Option<Vec<Op>> {
+    let swap = |op: &Op| match *op {
+        Op::Trouble(at, Trouble::Unanswered) => Op::Trouble(at, Trouble::Gateway),
+        other => other,
+    };
+    let swapped: Vec<Op> = history.iter().map(swap).collect();
+    (swapped != history).then_some(swapped)
+}
+
 fn word<T: PartialEq>(words: &[(&'static str, T)], wanted: &T) -> &'static str {
     let found = words.iter().find(|(_, value)| value == wanted);
     found.expect("every value has a word").0
@@ -81,7 +101,7 @@ fn meant<T: Copy>(words: &[(&str, T)], text: &str) -> Option<T> {
 
 /// The word of *trouble*.
 pub fn trouble(trouble: Trouble) -> &'static str {
-    word(&TROUBLES, &trouble)
+    word(&troubles().collect::<Vec<_>>(), &trouble)
 }
 
 /// The word of every kind of step ([`Op::word`]).
@@ -145,7 +165,7 @@ impl std::fmt::Display for Op {
             Self::DailyCleanup => write!(f, "daily cleanup"),
             Self::RunAgain => write!(f, "run again"),
             Self::Trouble(at, trouble) => {
-                write!(f, "next job: request {at} {}", word(&TROUBLES, trouble))
+                write!(f, "next job: request {at} {}", self::trouble(*trouble))
             }
             Self::PersonCreates(tenant, letter) => {
                 write!(f, "a person creates {letter} on tenant {tenant}")
@@ -181,7 +201,8 @@ fn parse(line: &str) -> Op {
         }
         if let Some(rest) = line.strip_prefix("next job: request ") {
             let (at, trouble) = rest.split_once(' ')?;
-            return Some(Op::Trouble(digit(at)?, meant(&TROUBLES, trouble)?));
+            let troubles: Vec<_> = troubles().collect();
+            return Some(Op::Trouble(digit(at)?, meant(&troubles, trouble)?));
         }
         if let Some(rest) = line.strip_prefix("a person ") {
             let (did, tenant) = rest.split_once(" on tenant ")?;

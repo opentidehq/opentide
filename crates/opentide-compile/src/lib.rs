@@ -132,19 +132,43 @@ impl Owned {
     ///
     /// # Errors
     ///
-    /// [`config::ConfigError`] when a configuration file holds a key of the
-    /// wrong type, naming the file and the key.
+    /// [`config::ConfigError`] when a configuration file holds a key no model
+    /// names or a value of the wrong type, naming the file and the key.
     pub fn new(
         vocabularies: &Vocabularies,
         resolved: &opentide_schema::configuration::resolve::Resolved,
     ) -> Result<Self, config::ConfigError> {
-        Ok(Self {
+        let config = config::Config::from_resolved(resolved)?;
+        Ok(Self::over(vocabularies, resolved, config))
+    }
+
+    /// [`Owned::new`] over [`config::Config::lenient`]: for `validate`'s own
+    /// checks, whose `configuration` check reports a key no model names.
+    ///
+    /// # Errors
+    ///
+    /// [`config::ConfigError`] when a configuration file holds a key of the
+    /// wrong type, naming the file and the key.
+    pub fn lenient(
+        vocabularies: &Vocabularies,
+        resolved: &opentide_schema::configuration::resolve::Resolved,
+    ) -> Result<Self, config::ConfigError> {
+        let config = config::Config::lenient(resolved)?;
+        Ok(Self::over(vocabularies, resolved, config))
+    }
+
+    fn over(
+        vocabularies: &Vocabularies,
+        resolved: &opentide_schema::configuration::resolve::Resolved,
+        config: config::Config,
+    ) -> Self {
+        Self {
             attack: attack::Attack::new(vocabularies),
             statuses: strategy::Statuses::from_resolved(resolved),
-            config: config::Config::from_resolved(resolved)?,
+            config,
             sysdig_policy_types: opentide_core::sysdig::PolicyTypes::new(),
             today: opentide_schema::configuration::backtest::today_utc(),
-        })
+        }
     }
 
     /// The same, resolving a Sysdig rule's policies offline against

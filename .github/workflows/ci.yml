@@ -89,6 +89,7 @@ jobs:
       website: ${{ steps.plan.outputs.website }}
       node: ${{ steps.plan.outputs.node }}
       wasm: ${{ steps.plan.outputs.wasm }}
+      wasm_modules: ${{ steps.plan.outputs.wasm_modules }}
       ts_packages: ${{ steps.plan.outputs.ts_packages }}
       textmate: ${{ steps.plan.outputs.textmate }}
       gitlab: ${{ steps.plan.outputs.gitlab }}
@@ -181,6 +182,12 @@ jobs:
         run: |
           bash scripts/engine/check-io-free.sh
           bash scripts/engine/check-names.sh
+
+      # No Rust test passes because a variable is unset. A Rust change does not run the CI contracts
+      # below, which hold this one too.
+      - name: No silent skip
+        if: env.CI_CONTRACTS != 'true'
+        run: uv run --no-sync pytest tests/test_ci/test_rust_env_skips.py -q --no-cov -p no:cacheprovider -n 2
 
       - name: The agent skills
         if: env.SKILLS == 'true'
@@ -473,6 +480,8 @@ jobs:
       CRATES: ${{ fromJSON(needs.changes.outputs.shards)[matrix.shard].crates }}
       PACKAGES: ${{ fromJSON(needs.changes.outputs.shards)[matrix.shard].packages }}
       FEATURES: ${{ fromJSON(needs.changes.outputs.shards)[matrix.shard].features }}
+      # `--test <name>` of each test binary, in a shard of a crate split over several; else empty.
+      TARGETS: ${{ fromJSON(needs.changes.outputs.shards)[matrix.shard].targets }}
       FILTER: ${{ fromJSON(needs.changes.outputs.shards)[matrix.shard].filter }}
       PROFILE: ${{ needs.changes.outputs.profile }}
     steps:
@@ -500,7 +509,8 @@ jobs:
         run: |
           read -ra pkg_args <<< "${PACKAGES}"
           read -ra feature_args <<< "${FEATURES}"
-          cargo nextest run --no-run --locked "${pkg_args[@]}" "${feature_args[@]}" --timings
+          read -ra target_args <<< "${TARGETS}"
+          cargo nextest run --no-run --locked "${pkg_args[@]}" "${target_args[@]}" "${feature_args[@]}" --timings
 
       # Before the tests, so that a failed one holds no fresh cache back. One job saves: the first of
       # a push or Run workflow, which builds the whole workspace. A pull request saves nothing.
@@ -534,9 +544,20 @@ jobs:
         if: steps.bins.outputs.xtask == 'true'
         run: target/debug/xtask check-toml-values
 
+      # A pull request is asked about the functions it adds or edits, a push about all of them
+      # (xtask/verus.toml's [functions]).
       - name: Verus scope
         if: steps.bins.outputs.xtask == 'true'
-        run: target/debug/xtask verify-scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -n "${BASE_SHA}" ]]; then
+            git fetch --no-tags --depth=1 origin "${BASE_SHA}"
+            target/debug/xtask verify-scope --base "${BASE_SHA}" --issues
+          else
+            target/debug/xtask verify-scope
+          fi
 
       - name: Language artefacts
         if: steps.bins.outputs.xtask == 'true'
@@ -586,29 +607,25 @@ jobs:
         with:
           python-version: "3.12"
 
-      # No Rust test passes because a variable is unset. Here, since a Rust change does not run
-      # tests/test_ci. It reads the sources only.
-      - name: No silent skip
-        if: env.FILTER != ''
-        run: uvx pytest@9.2.0 --noconftest -q -o addopts= tests/test_ci/test_rust_env_skips.py
-
       # The tests write under a temporary folder, never in the checkout: compared after them.
       - name: Note the checkout's state
         if: env.FILTER != ''
         run: git status --porcelain --untracked-files=all -- . ':(exclude)specifications' > "$RUNNER_TEMP/tree-before"
 
       # The snapshot cases on the workspaces xtask generates (`fault`, `heavy-small`): with the
-      # variable set, they fail without them. Only here: macOS and Windows skip those cases.
+      # variable set, they fail without them. Only here: macOS and Windows skip those cases. In the
+      # shard that runs them, which builds xtask for it, with the features its libraries have.
       - name: Generated workspaces for the CLI snapshots
-        if: env.FILTER != ''
+        if: env.FILTER != '' && fromJSON(needs.changes.outputs.shards)[matrix.shard].generated == 'true'
         run: |
-          if [[ " ${CRATES} " == *" opentide-cli "* ]]; then
-            out="$RUNNER_TEMP/generated-workspaces"
-            target/debug/xtask corpus faults --out "$out/fault"
-            target/debug/xtask corpus generate --seed 1 --threats 30 --objectives 30 --rules 50 --out "$out/heavy-small"
-            echo "OPENTIDE_REPLAY_FIXTURES=fault=$out/fault,heavy-small=$out/heavy-small" >> "$GITHUB_ENV"
-            echo "OPENTIDE_SNAPSHOT_REQUIRE_GENERATED=1" >> "$GITHUB_ENV"
-          fi
+          read -ra pkg_args <<< "${PACKAGES}"
+          read -ra feature_args <<< "${FEATURES}"
+          cargo build --locked -p xtask "${pkg_args[@]}" "${feature_args[@]}" --bin xtask
+          out="$RUNNER_TEMP/generated-workspaces"
+          target/debug/xtask corpus faults --out "$out/fault"
+          target/debug/xtask corpus generate --seed 1 --threats 30 --objectives 30 --rules 50 --out "$out/heavy-small"
+          echo "OPENTIDE_REPLAY_FIXTURES=fault=$out/fault,heavy-small=$out/heavy-small" >> "$GITHUB_ENV"
+          echo "OPENTIDE_SNAPSHOT_REQUIRE_GENERATED=1" >> "$GITHUB_ENV"
 
       - name: cargo nextest
         if: env.FILTER != ''
@@ -620,14 +637,20 @@ jobs:
           # here.
           MUTANTS_TEST_AS_MB: "2048"
         run: |
+          # The temporary folder has a second name, as on macOS (a link) and Windows (a short name):
+          # what is read, reported or compared by path must hold under both (#5127).
+          mkdir "${RUNNER_TEMP}/real"
+          ln -s real "${RUNNER_TEMP}/link"
+          export TMPDIR="${RUNNER_TEMP}/link"
           read -ra pkg_args <<< "${PACKAGES}"
           read -ra feature_args <<< "${FEATURES}"
-          cargo nextest run --locked --profile "${PROFILE}" "${pkg_args[@]}" "${feature_args[@]}" \
+          read -ra target_args <<< "${TARGETS}"
+          cargo nextest run --locked --profile "${PROFILE}" "${pkg_args[@]}" "${target_args[@]}" "${feature_args[@]}" \
             --no-tests=pass -E "${FILTER}"
 
       # nextest runs no doctests.
       - name: Doctests
-        if: env.FILTER != ''
+        if: env.FILTER != '' && fromJSON(needs.changes.outputs.shards)[matrix.shard].doctests == 'true'
         run: |
           read -ra pkg_args <<< "${PACKAGES}"
           read -ra feature_args <<< "${FEATURES}"
@@ -1358,12 +1381,13 @@ jobs:
         run: npm test
 
   # The browser module and the WASI language server, each smoke-tested, and the npm packages build
-  # and pack. When the parser layer changes too: a C dependency gained, and the stack a deep parse
-  # needs, show only in WebAssembly.
+  # and pack. When opentide-parse changes too: the stack a deep parse needs shows only in
+  # WebAssembly. For the other crates a pull request runs clippy on the targets (`engine-lint-wasm`),
+  # and the push this job.
   wasm:
     name: Packages / WebAssembly
     needs: changes
-    if: needs.changes.outputs.wasm == 'true'
+    if: needs.changes.outputs.wasm_modules == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -1413,7 +1437,7 @@ jobs:
   wasm-cli:
     name: Packages / WebAssembly command line
     needs: changes
-    if: needs.changes.outputs.wasm == 'true'
+    if: needs.changes.outputs.wasm_modules == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -1500,6 +1524,8 @@ jobs:
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
         run: |
+          # Made first: two builds that each make `target` can take it from the other.
+          mkdir -p target/native
           CARGO_TARGET_DIR=target/native cargo build --locked -p opentide-lsp -p opentide-cli &
           native=$!
           bash scripts/engine/build-wasm.sh browser wasi
@@ -1728,6 +1754,32 @@ jobs:
           save: ${{ job.status == 'success' && steps.sccache.outputs.save == 'true' }}
 
   # --- The one required check -----------------------------------------------------------------
+
+  # A push that fails on development opens an issue, and one that passes closes it: a pull request
+  # leaves the slow tests and most packages to the push, so a break can show first there.
+  push-report:
+    name: Report
+    needs: gate
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/development' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Two reports at once would both look for the open issue before either files: one at a time. A
+    # third drops the second, whose push the third's outdates.
+    concurrency:
+      group: ci-push-report
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read # this run's jobs, and the newer pushes
+      issues: write # the one issue
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Open or close the issue of a red development
+        run: python3 scripts/ci/run_report.py --title "CI failure on development" --push
 
   # Passes when `changes` succeeded and every other job succeeded or was skipped, which `changes`
   # alone decides. Branch protection requires this name (.github/AGENTS.md, "Required checks").

@@ -3,23 +3,10 @@ source: crates/opentide-mir/tests/evaluated.rs
 expression: "said.join(\"\\n\")"
 ---
 aggregates rows: lacks RealFunction
-alert-active-dates alerts: lacks Zone
-any-value-of-the-row rows: lacks Words
 capture-all rows: lacks Regex
-case-and-glob rows: lacks LetterCase
-case-simple-full rows: lacks LetterCase
 functions-bits-and-lists rows: lacks RealFunction
-functions-lists rows: lacks LetterCase
 functions-more rows: lacks Regex
 functions-text rows: lacks Regex
-functions-time rows: lacks Zone
-functions-types rows: lacks Decoding
-open-value rows: lacks Words
 text-operators-on-a-number rows: lacks Regex
-word-all rows: lacks Words
-word-custom-tokenizer rows: lacks Words
-word-open-any rows: lacks Words
-word-pattern rows: lacks Words
-word-prefix rows: lacks Words
-word-whole rows: lacks Words
-zone-as-an-offset rows: lacks DateFormat
+word-custom-tokenizer rows: lacks Regex
+word-pattern rows: lacks Regex

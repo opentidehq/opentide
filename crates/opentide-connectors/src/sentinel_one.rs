@@ -19,10 +19,10 @@ use serde::Deserialize;
 use crate::answer::Answer;
 use crate::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, Completeness, DELETE_PASSES,
-    DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope, Deployer,
-    LiveCheck, LiveValidator, Operation, Platform, Prober, QueryColumn, QueryOutcome, QueryRequest,
-    QueryRunner, Retired, Row, StagedDelete, TenantContext, TimeWindow, probe_verdict, quoted_code,
-    utc_z,
+    Deletion, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
+    Deployer, LiveCheck, LiveValidator, Operation, Platform, Prober, QueryColumn, QueryOutcome,
+    QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext, TimeWindow,
+    probe_verdict, quoted_code, utc_z,
 };
 use crate::deploy::adopt::{self, Codes, Listing, Sent, Target};
 use crate::deploy::listing::Listings;
@@ -446,8 +446,8 @@ impl SentinelOne {
         Ok(Self::call(cx, setup, method, &url, Some(bytes)).await?)
     }
 
-    /// Deletes the rule *permit* is for (#3849); `Ok(true)` when the
-    /// console held it no longer, so nothing was deleted. The delete is a
+    /// Deletes the rule *permit* is for (#3849), and says what came of it
+    /// ([`Deletion`]). The delete is a
     /// filter: SentinelOne answers `200` with `data.affected`, the count of
     /// the rules it matched, and a filter that names an id it does not hold
     /// with `400` "Could not find rule with id"; a `404` may be the route's.
@@ -477,7 +477,7 @@ impl SentinelOne {
         &self,
         cx: TenantContext<'_>,
         permit: DeletePermit,
-    ) -> Result<bool, SentinelOneError> {
+    ) -> Result<Deletion, SentinelOneError> {
         let id = rule_id(permit.id())?.to_string();
         let setup = setup(cx)?;
         let query = url::form_urlencoded::Serializer::new(String::new())
@@ -485,9 +485,11 @@ impl SentinelOne {
             .finish();
         let url = format!("{}{RULES_PATH}?{query}", setup.url);
         let mut deleted = false;
+        let mut unanswered = false;
         let mut pass = 1;
         loop {
             let answer = Self::send_delete(cx, &setup, permit.clone()).await?;
+            unanswered |= answer.earlier_copy_may_have_run;
             let refusal = match answer.status {
                 200 if affected(&answer) != Some(0) => {
                     deleted = true;
@@ -502,7 +504,8 @@ impl SentinelOne {
             };
             let read = Self::call(cx, &setup, crate::transport::Method::GET, &url, None).await?;
             let shown = match confirms_gone(read.status, read.json().as_ref(), &id) {
-                Ok(()) => return Ok(!deleted),
+                Ok(()) if deleted => return Ok(Deletion::Deleted),
+                Ok(()) => return Ok(Deletion::confirmed_gone(unanswered)),
                 Err(NotGone::Held(_)) if refusal.is_none() && pass < DELETE_PASSES => {
                     pass += 1;
                     continue;
@@ -2068,16 +2071,13 @@ impl SentinelOne {
             .delete_unless_gone(cx, permit)
             .await
             .map_err(|error| retire_error(error, tenant))?;
-        if gone {
+        if gone == Deletion::AlreadyGone {
             self.marked.doubt(tenant, text);
+            Ok(Retired::Gone)
         } else {
             self.marked.forget(tenant, text);
+            Ok(Retired::Deleted)
         }
-        Ok(if gone {
-            Retired::Gone
-        } else {
-            Retired::Deleted
-        })
     }
 }
 
@@ -2190,10 +2190,14 @@ impl SentinelOne {
             ),
             Target::Delete(permit) => {
                 let rule = permit.id().to_owned();
-                if self.delete_unless_gone(cx, permit).await.map_err(answer)? {
-                    events.push(
-                        DeployEvent::new(crate::connector::RULE_GONE).with_field("rule_id", rule),
-                    );
+                let deletion = self.delete_unless_gone(cx, permit).await.map_err(answer)?;
+                if deletion != Deletion::Deleted {
+                    if deletion == Deletion::AlreadyGone {
+                        events.push(
+                            DeployEvent::new(crate::connector::RULE_GONE)
+                                .with_field("rule_id", rule),
+                        );
+                    }
                     return Ok(Sent::Gone(DeployOutcome {
                         id_change: None,
                         sysdig: None,

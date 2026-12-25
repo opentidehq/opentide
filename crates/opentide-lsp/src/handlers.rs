@@ -2123,7 +2123,7 @@ fn handle_completion(
         return None;
     }
     if doc.language == LanguageId::TideYaml
-        && let Some(choices) = crate::exclusions::field_choices(&doc.text, offset)
+        && let Some(choices) = session.exclusion_field_choices(uri, &doc.text, offset)
     {
         let range = completion_edit_range(&doc.text, choices.start, offset);
         return Some(completion_reply(session, field_items(choices, range)));
@@ -2236,8 +2236,8 @@ fn handle_completion(
     Some(completion_reply(session, items))
 }
 
-/// The items of an exclusion's `field` on a rule that does not take every
-/// entry, each replacing the value typed so far (`range`).
+/// The items of an exclusion's `field` where the rule says which fields it
+/// takes or has, each replacing the value typed so far (`range`).
 fn field_items(choices: crate::exclusions::FieldChoices, range: lsp::Range) -> Vec<ListedItem> {
     choices
         .fields

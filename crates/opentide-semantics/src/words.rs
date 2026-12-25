@@ -3,7 +3,6 @@
 //!
 //! They are types an implementation can hold as well, so that its options are
 //! the definition's; nothing here runs.
-
 use vstd::prelude::*;
 
 use crate::truth::Truth;
@@ -1087,6 +1086,19 @@ pub enum Algorithm {
     Sha256,
     /// SHA-512.
     Sha512,
+}
+
+/// The character sets a coded text's bytes are read in. It is never open.
+#[derive(Clone, Copy)]
+pub enum Charset {
+    /// UTF-8.
+    Utf8,
+    /// UTF-16, the low byte first.
+    Utf16Le,
+    /// UTF-16, the high byte first.
+    Utf16Be,
+    /// Latin 1.
+    Latin1,
 }
 
 impl Word for JoinKind {

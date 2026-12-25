@@ -9,11 +9,15 @@
     reason = "imported from language-server with public items undocumented: crates/AGENTS.md, Lints"
 )]
 
+mod arguments;
 mod assist;
 mod catalog;
 mod check;
 mod cim;
 mod declared;
+#[cfg(verus_keep_ghost)]
+#[doc(hidden)]
+pub mod grammar;
 mod hidden;
 mod highlight;
 mod lexer;
@@ -48,6 +52,7 @@ pub use catalog_model::{CommandOption, CommandRow, DatamodelRow, FieldRow, Funct
 mod catalog_model;
 mod index;
 mod parens;
+mod types;
 
 pub use opentide_highlight::AnalyzeResult;
 

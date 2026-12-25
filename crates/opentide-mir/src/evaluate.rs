@@ -43,6 +43,7 @@ use crate::schedule::{Trace, Turn, all_runs, arrived};
 #[cfg(verus_keep_ghost)]
 use crate::schedule::{all_started, run_of, runs_of, trace_of};
 use crate::scope::Here;
+use crate::size::check_given;
 use crate::table::{Line, same_ids};
 #[cfg(verus_keep_ghost)]
 use crate::table::{ids_of, line_of, lines_of};
@@ -275,6 +276,7 @@ fn of_query(
     if turns.is_empty() {
         return Ok(out);
     }
+    check_given(t, env)?;
     let turn = &turns[0];
     let events = arrived(t, turn.times.now);
     let budget = budget::of(env);

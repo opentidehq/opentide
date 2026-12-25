@@ -658,3 +658,32 @@ fn an_exclusion_the_compiled_query_refuses_fails_validate() {
         );
     }
 }
+
+#[test]
+fn a_misspelt_key_hides_no_finding_that_needs_the_configuration() {
+    // A run refuses the file (#5167); `validate` reports the key beside the rest.
+    let misspelt = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"sentinel-prod\"\n\
+                    strategis = [\"PREVIEW\"]\n";
+    let rules = corpus_with(&[NO_GROUPING], &[(SENTINEL_FILE, misspelt.to_owned())]);
+    assert_eq!(
+        codes(&validate(&rules, Some(Check::Schema))),
+        ["compile_missing_field"]
+    );
+    let budget = "[[overrides]]\nname = \"gone\"\nconditions = { tenants = [\"gone\"] }\n\
+                  daily_mean = 1\ndaily_peak = 5\n";
+    let found = |platform: &str| {
+        let ws = corpus_with(
+            &[],
+            &[
+                (SENTINEL_FILE, platform.to_owned()),
+                (BACKTEST_FILE, budget.to_owned()),
+            ],
+        );
+        backtest_findings(&backtest_validate(&ws))
+    };
+    assert_eq!(found(misspelt).len(), 1);
+    assert_eq!(
+        found(misspelt),
+        found(&misspelt.replace("strategis", "strategies"))
+    );
+}

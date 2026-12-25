@@ -154,13 +154,13 @@ impl<'s> Input<'s> {
     /// The kind of the `n`th significant token after `pos`, or the end's.
     ///
     /// The sum cannot overflow: `pos` counts a `Vec`'s elements of 4 bytes or
-    /// more, and `n` is small. So in the two functions below.
+    /// more, and `n` is small or goes no further than they do. So in the two functions below.
     #[inline]
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             pos <= tokens_of(*self).len(),
-            n <= 0xffff,
+            n <= 0xffff || pos + n <= tokens_of(*self).len(),
         ensures
             r == kind_in(tokens_of(*self), eof_of(*self), pos + n),
     )]
@@ -176,7 +176,7 @@ impl<'s> Input<'s> {
     #[verus_spec(r =>
         requires
             pos <= tokens_of(*self).len(),
-            n <= 0xffff,
+            n <= 0xffff || pos + n <= tokens_of(*self).len(),
         ensures
             r@ == text_in(tokens_of(*self), pos + n),
     )]
@@ -190,7 +190,7 @@ impl<'s> Input<'s> {
     #[verus_spec(r =>
         requires
             pos <= tokens_of(*self).len(),
-            n <= 0xffff,
+            n <= 0xffff || pos + n <= tokens_of(*self).len(),
         ensures
             r == range_in(tokens_of(*self), pos + n),
     )]

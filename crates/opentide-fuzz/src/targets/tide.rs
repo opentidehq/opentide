@@ -453,7 +453,8 @@ pub fn semantic_run_in(
         drift_policy: None,
         ..ValidateOptions::default()
     });
-    let Ok(owned) = opentide_compile::Owned::new(
+    // Past a key no model names, or most mutated configurations would plan nothing.
+    let Ok(owned) = opentide_compile::Owned::lenient(
         VOCABULARIES.get_or_init(Vocabularies::bundled),
         &workspace.configuration().resolved,
     ) else {

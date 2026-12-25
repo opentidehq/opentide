@@ -48,9 +48,12 @@ use crate::module::{Agg, Aggregate};
 use crate::picks::numbers_of;
 use crate::picks::order;
 use crate::scope::{Here, Scope};
+use crate::size::{add_up, keep};
+#[cfg(verus_keep_ghost)]
+use crate::sorting::first;
 use crate::standing::{Way, in_order};
 #[cfg(verus_keep_ghost)]
-use crate::standing::{by_place, first, lemma_sorted, lemma_stands, places_of, runs};
+use crate::standing::{by_place, lemma_sorted, lemma_stands, places_of, runs};
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::{lines_of, paired};
@@ -160,7 +163,7 @@ fn values_in_order(ways: &Vec<Way>, of: &Vec<Taken>) -> Vec<Value> {
         invariant
             k <= found@.len(),
             out@.len() == k,
-            crate::standing::below(ints_of(found@), of@.len() as int),
+            crate::sorting::below(ints_of(found@), of@.len() as int),
             forall|j: int| 0 <= j < k ==> value_of(#[trigger] out@[j]) == value_of(
                 of@[found@[j] as int].value,
             ),
@@ -524,9 +527,12 @@ fn read_exactly(
             } else {
                 match values_taken(w, a, table, rows, at) {
                     Err(why) => Err(why),
-                    Ok(every) => match aggregated(w.env, a, &every) {
+                    Ok(every) => match add_up(w.budget, &a.agg, &every) {
                         Err(why) => Err(why),
-                        Ok(v) => Ok((v, present(&every).len())),
+                        Ok(()) => match aggregated(w.env, a, &every) {
+                            Err(why) => Err(why),
+                            Ok(v) => Ok((v, present(&every).len())),
+                        },
                     },
                 }
             }
@@ -579,11 +585,16 @@ pub(crate) fn over_rows(
     rows: &Vec<usize>,
     at: Scope<'_>,
 ) -> Result<Value, Ended> {
+    let before = w.budget.held();
     let found = read_exactly(w, a, table, rows, at);
     proof_decl! { let ghost given = to_exact(found); }
     let r = match found {
         Err(why) => Err(why),
-        Ok((v, many)) => estimated(w.env, a, v, many),
+        Ok((v, many)) => {
+            // What it read is gone, and its value stays.
+            keep(w.budget, before, &v)?;
+            estimated(w.env, a, v, many)
+        }
     };
     proof! {
         assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(

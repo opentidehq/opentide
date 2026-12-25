@@ -131,7 +131,7 @@ fn power_of_two(k: u32) -> u64 {
 verus! {
 
 /// Doubling at once as often as the last of the steps allows.
-proof fn lemma_skip(n: nat, d: nat, k: nat)
+pub(crate) proof fn lemma_skip(n: nat, d: nat, k: nat)
     requires
         d > 0,
         k > 0 ==> n >= two_to(53) * (d * two_to((k - 1) as nat)),
@@ -169,7 +169,7 @@ proof fn lemma_skip(n: nat, d: nat, k: nat)
 }
 
 /// A quotient of two numbers, both times another.
-proof fn lemma_rounded_times(n: int, d: int, c: int, half: Half)
+pub(crate) proof fn lemma_rounded_times(n: int, d: int, c: int, half: Half)
     requires
         d > 0,
         c > 0,

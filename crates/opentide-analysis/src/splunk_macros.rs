@@ -11,7 +11,7 @@
 use std::ops::Range;
 
 use opentide_core::splunk_macros::{Macro, NEUTRAL_ARGUMENT, substitute};
-use opentide_core::{LineIndex, Severity};
+use opentide_core::{LineIndex, Severity, codes};
 
 /// Which value of an entry a finding is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +41,15 @@ const EVAL_PREFIX: &str = "| makeresults | eval opentide_macro = ";
 /// `search` command.
 const SEARCH_PREFIX: &str = "search ";
 
+/// What is not asked of a macro alone: the types of its values. An argument may stand for a
+/// condition, or for several values, and a `validation` is a condition, which `eval` cannot assign.
+/// And every argument is read as one name here, which `dedup $a$ $b$` would then have twice.
+const TYPES: [&str; 3] = [
+    codes::SPL_TYPE_MISMATCH,
+    codes::SPL_FUNCTION_ARGUMENTS,
+    codes::SPL_COMMAND_ARGUMENTS,
+];
+
 /// The engine's errors over `value`, read after `prefix`, with `args`
 /// replaced by [`NEUTRAL_ARGUMENT`].
 fn check(
@@ -59,7 +68,7 @@ fn check(
     opentide_spl::analyze(&search)
         .diagnostics
         .into_iter()
-        .filter(|d| d.severity == Severity::Error)
+        .filter(|d| d.severity == Severity::Error && !TYPES.contains(&d.code.as_str()))
         .map(|d| {
             let start = lines.offset(d.range.start).saturating_sub(prefix.len());
             let end = lines
@@ -213,6 +222,14 @@ mod tests {
             tenants: vec!["t".into()],
             origin: Origin::File(0),
         }
+    }
+
+    #[test]
+    fn the_types_of_a_macro_alone_are_not_asked() {
+        let of = |definition| definition_findings(&mac(&["c"], definition, true, "len($c$)"));
+        assert!(of("if($c$, 1, 2)").is_empty());
+        assert!(of("round($c$, 1, 2)").is_empty());
+        assert_eq!(of("lenn($c$)").len(), 1);
     }
 
     #[test]

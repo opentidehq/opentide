@@ -27,7 +27,17 @@ With --sentinel, the columns of Azure-Sentinel's KQL validation schemas
 (.script/tests/KqlvalidationsTests/CustomTables, MIT), which Microsoft's own
 CI checks Sentinel content against, are added to the tables the reference
 has: they carry columns the reference lags behind on (IdentityInfo's
-advanced hunting AccountUpn beside AccountUPN).
+advanced hunting AccountUpn beside AccountUPN). So are the columns of its
+table schemas (Sample Data/Tables/*/metadata.json, MIT), which list columns
+workspaces hold and the reference leaves out (SecurityEvent's AccessList,
+ConditionalAccessPoliciesV2 on the sign-in tables, #5168). Without them, a
+query that reads such a column is an error when the name is close to one the
+reference has.
+
+With --catalog in place of --docs, the tables are the committed catalog's and
+only the table schemas are read: for when MicrosoftDocs/azure-monitor-docs
+cannot be cloned (it was not public on 2026-12-25). Columns are added, never
+removed.
 
 Usage (a sparse checkout is enough):
     git clone --depth 1 --filter=blob:none --sparse \\
@@ -38,6 +48,8 @@ Usage (a sparse checkout is enough):
         --docs azure-monitor-docs --sentinel Azure-Sentinel
     python scripts/engine/sync_azure_monitor_tables.py \\
         --docs azure-monitor-docs --sentinel Azure-Sentinel --check
+    python scripts/engine/sync_azure_monitor_tables.py \\
+        --catalog data/catalogs/kql/azure-monitor/tables.toml --sentinel Azure-Sentinel
 """
 
 from __future__ import annotations
@@ -52,8 +64,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "data/catalogs/kql/azure-monitor/tables.toml"
+GENERATOR = "scripts/engine/sync_azure_monitor_tables.py"
 TABLES = Path("articles/azure-monitor/reference/tables")
 VALIDATION = Path(".script/tests/KqlvalidationsTests/CustomTables")
+SCHEMAS = Path("Sample Data/Tables")
+# Columns of the table schemas that are left out, because the engine adds them
+# itself: the standard columns of every workspace table (`STANDARD_COLUMNS` in
+# crates/opentide-kql/src/catalog.rs), and advanced hunting's `Timestamp`.
+SCHEMA_SKIPPED = frozenset({"SourceSystem", "TenantId", "Timestamp", "Type"})
 LEARN = "https://learn.microsoft.com/azure/azure-monitor/reference/tables/"
 # Kusto scalar types, as the reference spells them, to the names the KQL
 # catalog uses (data/catalogs/kql/core/types.toml).
@@ -176,6 +194,64 @@ def validation_columns(sentinel: Path) -> dict[str, list[dict[str, str]]]:
     return out
 
 
+def schema_columns(sentinel: Path) -> dict[str, list[dict[str, str]]]:
+    """The columns of Azure-Sentinel's table schemas, by table. They carry no
+    descriptions."""
+    out: dict[str, list[dict[str, str]]] = {}
+    for path in sorted((sentinel / SCHEMAS).glob("*/metadata.json")):
+        doc = json.loads(path.read_text(encoding="utf-8-sig"))
+        name = doc["table"]
+        columns = []
+        for column, kind in doc["columns"].items():
+            if column in SCHEMA_SKIPPED or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", column):
+                continue
+            if kind.lower() not in TYPES:
+                raise SystemExit(f"{path}: column {column} has unknown type {kind!r}")
+            columns.append({"name": column, "type": TYPES[kind.lower()]})
+        out[name] = columns
+    if not out:
+        # A sparse checkout without the folder would drop every such column.
+        raise SystemExit(f"no table schemas under {sentinel / SCHEMAS}: is it in the checkout?")
+    return out
+
+
+def add_columns(tables: list[dict], extra: dict[str, list[dict[str, str]]]) -> None:
+    """Add to each table the columns of `extra` it lacks. A table with an open
+    schema, and one the reference does not have, stay as they are."""
+    for row in tables:
+        listed = row.get("columns")
+        if listed is None or row["name"] not in extra:
+            continue
+        have = {c["name"] for c in listed}
+        for column in extra[row["name"]]:
+            if column["name"] not in have:
+                listed.append(column)
+                have.add(column["name"])
+        listed.sort(key=lambda c: c["name"].lower())
+
+
+def schema_source(sentinel: Path) -> dict[str, str]:
+    return {
+        "source": f"Azure/Azure-Sentinel {SCHEMAS.as_posix()}",
+        "commit": head(sentinel),
+        "license": "MIT",
+    }
+
+
+def extend_catalog(catalog: Path, sentinel: Path) -> dict:
+    """The committed catalog with the table schemas' columns added."""
+    text = catalog.read_text(encoding="utf-8")
+    own = schema_source(sentinel)
+    sources = [
+        {"source": m[1], "commit": m[2], "license": m[3]}
+        for m in re.finditer(r"^# (.+)@([0-9a-f]{40}) \((.+)\)$", text, re.MULTILINE)
+        if m[1] != own["source"]
+    ]
+    tables = tomllib.loads(text)["tables"]
+    add_columns(tables, schema_columns(sentinel))
+    return {"sources": [*sources, own], "generator": GENERATOR, "tables": tables}
+
+
 def generate(docs: Path, sentinel: Path | None) -> dict:
     tables = []
     names: set[str] = set()
@@ -198,17 +274,8 @@ def generate(docs: Path, sentinel: Path | None) -> dict:
         # Columns the reference does not list but Microsoft's own validation
         # schemas have (advanced hunting columns such as IdentityInfo's
         # AccountUpn): added to the tables the reference has.
-        extra = validation_columns(sentinel)
-        for row in tables:
-            listed = row.get("columns")
-            if listed is None or row["name"] not in extra:
-                continue
-            have = {c["name"] for c in listed}
-            for column in extra[row["name"]]:
-                if column["name"] not in have:
-                    listed.append(column)
-                    have.add(column["name"])
-            listed.sort(key=lambda c: c["name"].lower())
+        add_columns(tables, validation_columns(sentinel))
+        add_columns(tables, schema_columns(sentinel))
         sources.append(
             {
                 "source": f"Azure/Azure-Sentinel {VALIDATION.as_posix()}",
@@ -216,10 +283,11 @@ def generate(docs: Path, sentinel: Path | None) -> dict:
                 "license": "MIT",
             }
         )
+        sources.append(schema_source(sentinel))
     tables.sort(key=lambda t: t["name"])
     return {
         "sources": sources,
-        "generator": "scripts/sync_azure_monitor_tables.py",
+        "generator": GENERATOR,
         "tables": tables,
     }
 
@@ -262,16 +330,29 @@ def dump(payload: dict) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--docs", type=Path, required=True, help="azure-monitor-docs checkout")
+    reference = parser.add_mutually_exclusive_group(required=True)
+    reference.add_argument("--docs", type=Path, help="azure-monitor-docs checkout")
+    reference.add_argument(
+        "--catalog",
+        type=Path,
+        help="the committed catalog, to add only the table schemas' columns (needs --sentinel)",
+    )
     parser.add_argument(
         "--sentinel",
         type=Path,
-        help="Azure-Sentinel checkout: adds its validation schemas' columns",
+        help="Azure-Sentinel checkout: adds the columns of its validation and table schemas",
     )
     parser.add_argument("--out", type=Path, default=OUT)
     parser.add_argument("--check", action="store_true", help="fail if the catalog is stale")
     args = parser.parse_args()
-    text = dump(generate(args.docs.resolve(), args.sentinel.resolve() if args.sentinel else None))
+    sentinel = args.sentinel.resolve() if args.sentinel else None
+    if args.docs is not None:
+        payload = generate(args.docs.resolve(), sentinel)
+    elif sentinel is not None:
+        payload = extend_catalog(args.catalog.resolve(), sentinel)
+    else:
+        parser.error("--catalog needs --sentinel")
+    text = dump(payload)
     if args.check:
         current = args.out.read_text(encoding="utf-8") if args.out.exists() else ""
         if current != text:
@@ -280,8 +361,7 @@ def main() -> int:
         return 0
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(text, encoding="utf-8")
-    payload = tomllib.loads(text)
-    print(f"wrote {args.out}: {len(payload['tables'])} tables")
+    print(f"wrote {args.out}: {len(tomllib.loads(text)['tables'])} tables")
     return 0
 
 

@@ -385,3 +385,189 @@ fn a_tenant_name_that_is_padded_or_taken_stops_the_configuration() {
     let config = load(&(table("lab") + &table("lab")), false).unwrap();
     assert!(config.tenants("splunk").is_empty());
 }
+
+/// A workspace's configuration as the readers have it.
+fn resolved(text: &str) -> Resolved {
+    Resolved {
+        tree: opentide_schema::configuration::toml::parse(text).unwrap(),
+        parsed: 1,
+        exclusions: std::sync::Arc::default(),
+        sysdig_rule_sources: std::sync::Arc::default(),
+    }
+}
+
+/// Splunk's file, on or off, with *tenant* in its one tenant.
+fn splunk(enabled: bool, tenant: &str) -> Resolved {
+    resolved(&format!(
+        "[platforms.elastic.platform]\nenabled = true\n\
+         [platforms.splunk.platform]\nenabled = {enabled}\n\
+         [[platforms.splunk.tenants]]\nname = \"lab\"\n{tenant}\n"
+    ))
+}
+
+/// What refuses *loaded*: the code, the file and the key.
+fn stopped(loaded: Result<Config, ConfigError>) -> (&'static str, String, String) {
+    let error = loaded.expect_err("a refusal");
+    (error.code, error.file, error.key)
+}
+
+fn unknown(file: &str, key: &str) -> (&'static str, String, String) {
+    ("unknown_key", file.to_owned(), key.to_owned())
+}
+
+#[test]
+fn a_misspelt_key_stops_a_run_wherever_it_is() {
+    for (tenant, key) in [
+        ("strategis = [\"PREVIEW\"]", "tenants.0.strategis"),
+        ("manuel = true", "tenants.0.manuel"),
+        (
+            "[platforms.splunk.tenants.setup]\nurl = \"https://s.example\"\nssll = false",
+            "tenants.0.setup.ssll",
+        ),
+        ("[platforms.splunk.modifier]\na = 1", "modifier"),
+    ] {
+        let found = stopped(Config::from_resolved(&splunk(true, tenant)));
+        assert_eq!(found, unknown("platforms/splunk.toml", key), "{tenant}");
+    }
+    let deployment = resolved("[deployment.promotion]\nenabeld = true\n");
+    assert_eq!(
+        stopped(Config::from_resolved(&deployment)),
+        unknown("deployment.toml", "promotion.enabeld")
+    );
+    let error = Config::from_resolved(&deployment).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "deployment.toml: promotion.enabeld: unknown key"
+    );
+}
+
+#[test]
+fn a_plugins_file_is_held_to_what_a_plugin_is_handed() {
+    let plugin = |tenant: &str| {
+        resolved(&format!(
+            "[platforms.acme.platform]\nenabled = true\n\
+             [[platforms.acme.tenants]]\nname = \"a\"\n{tenant}\n"
+        ))
+    };
+    assert_eq!(
+        stopped(Config::from_resolved(&plugin("strategis = [\"PREVIEW\"]"))),
+        unknown("platforms/acme.toml", "tenants.0.strategis")
+    );
+    // Its `setup` is its own.
+    Config::from_resolved(&plugin(
+        "strategies = [\"PREVIEW\"]\n[platforms.acme.tenants.setup]\nany_key = \"$A\"",
+    ))
+    .unwrap();
+}
+
+#[test]
+fn a_platform_that_is_off_stops_only_the_command_that_names_it() {
+    let off = splunk(false, "strategis = [\"PREVIEW\"]");
+    Config::from_resolved(&off).unwrap();
+    Config::for_platform(&off, "elastic").unwrap();
+    assert_eq!(
+        stopped(Config::for_platform(&off, "splunk")),
+        unknown("platforms/splunk.toml", "tenants.0.strategis")
+    );
+    // A misspelt `enabled` is why a platform is off, so it stops every run.
+    let misspelt = resolved("[platforms.splunk.platform]\nenabeld = true\n");
+    assert_eq!(
+        stopped(Config::from_resolved(&misspelt)),
+        unknown("platforms/splunk.toml", "platform.enabeld")
+    );
+}
+
+#[test]
+fn a_command_on_one_platform_reads_no_other_file() {
+    let deployment = resolved("[deployment.promotion]\nenabeld = true\n");
+    Config::for_platform(&deployment, "splunk").unwrap();
+    Config::for_platform(&splunk(true, "strategis = [\"PREVIEW\"]"), "elastic").unwrap();
+}
+
+#[test]
+fn a_missing_key_a_refused_value_and_a_responders_fault_are_left_to_their_reader() {
+    // The tenant has no `setup`: what needs a credential names it.
+    let bare = splunk(true, "");
+    assert!(
+        bare.document_issues()
+            .iter()
+            .any(|(_, issue)| issue.code == "missing_field")
+    );
+    Config::from_resolved(&bare).unwrap();
+    Config::for_platform(&bare, "splunk").unwrap();
+    // A lab's `http://` address is `validate`'s to report.
+    Config::from_resolved(&resolved(
+        "[platforms.datadog.platform]\nenabled = true\n\
+         [[platforms.datadog.tenants]]\nname = \"lab\"\n\
+         [platforms.datadog.tenants.setup]\napi_url = \"http://127.0.0.1:1\"\n",
+    ))
+    .unwrap();
+    // `validate` warns about it.
+    Config::from_resolved(&resolved("[[deployment.responders]]\nnaem = \"a\"\n")).unwrap();
+}
+
+#[test]
+fn a_lenient_load_leaves_an_unknown_key_to_validate() {
+    let config = Config::lenient(&splunk(true, "strategis = [\"PREVIEW\"]")).unwrap();
+    assert_eq!(config.platform("splunk").unwrap().tenants.len(), 1);
+    // A value it cannot read still stops it.
+    assert_eq!(
+        stopped(Config::lenient(&splunk(true, "manual = \"yes\""))).2,
+        "tenants.0.manual"
+    );
+}
+
+#[test]
+fn a_misspelt_key_in_a_policy_or_a_backtest_table_stops_a_run() {
+    let sysdig = resolved(
+        "[platforms.sysdig.platform]\nenabled = true\n\
+         [[platforms.sysdig.tenants]]\nname = \"lab\"\n\
+         [platforms.sysdig.tenants.setup]\nurl = \"https://s.example\"\napi_token = \"$T\"\n\
+         policies = [{ id = 7 }, { idd = 5 }]\n",
+    );
+    let refused = stopped(Config::from_resolved(&sysdig));
+    assert_eq!(refused.0, "sysdig_tenant_policies");
+    assert!(refused.2.starts_with("tenants.0.setup.policies.1"));
+    let backtest = "[platforms.splunk.tenants.backtest]\ntokn = \"$T\"";
+    assert_eq!(
+        stopped(Config::from_resolved(&splunk(true, backtest))),
+        (
+            "backtest_unknown_key",
+            "platforms/splunk.toml".to_owned(),
+            "tenants.0.backtest.tokn".to_owned()
+        )
+    );
+    // A plugin has no backtest, so its table is a key like any other.
+    let plugin = resolved(
+        "[platforms.acme.platform]\nenabled = true\n[[platforms.acme.tenants]]\n\
+         name = \"a\"\n[platforms.acme.tenants.backtest]\nx = \"$A\"\n",
+    );
+    assert_eq!(
+        stopped(Config::from_resolved(&plugin)).1,
+        "platforms/acme.toml"
+    );
+}
+
+#[test]
+fn a_misspelt_table_that_turns_a_platform_off_stops_a_run() {
+    for (text, key) in [
+        ("[platforms.splunk.platfrom]\nenabled = true\n", "platfrom"),
+        ("[platforms.splunk]\nenabled = true\n", "enabled"),
+    ] {
+        assert_eq!(
+            stopped(Config::from_resolved(&resolved(text))),
+            unknown("platforms/splunk.toml", key)
+        );
+    }
+}
+
+#[test]
+fn a_command_that_names_a_platform_that_is_off_says_what_is_wrong_in_its_file() {
+    let off = splunk(false, "manual = \"yes\"");
+    Config::from_resolved(&off).unwrap();
+    let error = Config::for_platform(&off, "splunk").unwrap_err();
+    assert_eq!(
+        (error.code, error.key.as_str()),
+        ("schema_validation", "tenants.0.manual")
+    );
+}

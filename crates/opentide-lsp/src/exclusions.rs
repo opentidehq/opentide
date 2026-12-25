@@ -7,7 +7,7 @@
 //! links between a failing query and its entry, the code lenses, the
 //! `opentide/compiledExclusions` request, and help before the error: which
 //! entries a rule takes, on a hover of its `exclusions` and in the completion
-//! of an entry's `field`.
+//! of an entry's `field`, and the fields a condition can be on there.
 //!
 //! Verus: out of scope (rule 3): maps the workspace's answers to protocol values
 
@@ -19,7 +19,7 @@ use opentide_analysis::{ConfigIssue, place_configuration_issues};
 use opentide_core::json::Json;
 use opentide_schema::platforms::PlatformId;
 use opentide_workspace::Workspace;
-use opentide_workspace::exclusions::{Lands, Reach, Takes, Unsafe, lands, takes};
+use opentide_workspace::exclusions::{Lands, Reach, Takes, Unsafe, lands, offered_fields, takes};
 use opentide_workspace::validate::exclusions::{CompiledBlock, Instead};
 use serde_json::{Value, json};
 
@@ -132,7 +132,7 @@ fn field_value_start(before: &str) -> Option<usize> {
 }
 
 /// The fields a rule offers an entry's `field`, when it does not take every
-/// entry.
+/// entry or the fields where the filter lands are known.
 pub(crate) struct FieldChoices {
     /// Where the value they replace starts.
     pub(crate) start: usize,
@@ -143,10 +143,15 @@ pub(crate) struct FieldChoices {
 }
 
 /// The completion of `configurations.<platform>.exclusions[].match[].field`
-/// at byte `offset`, on a rule that takes an entry only on its keys, or none
-/// ([`takes`]). `None` elsewhere, and on a rule that takes every entry: the
-/// completion of the document is then offered as it is.
-pub(crate) fn field_choices(text: &str, offset: usize) -> Option<FieldChoices> {
+/// at byte `offset`: on a rule that takes an entry only on its keys, or none
+/// ([`takes`]), and on one that takes every entry, the fields `known` says
+/// the block's filter can be on. `None` elsewhere, and where those are not
+/// known: the completion of the document is then offered as it is.
+pub(crate) fn field_choices(
+    text: &str,
+    offset: usize,
+    known: impl FnOnce(PlatformId, &Json) -> Option<Vec<String>>,
+) -> Option<FieldChoices> {
     let before = text.get(..offset)?;
     let start = field_value_start(before)?;
     let (stripped, at) = opentide_core::strip_bom_at(text, offset);
@@ -169,7 +174,18 @@ pub(crate) fn field_choices(text: &str, offset: usize) -> Option<FieldChoices> {
     })?;
     let secops = platform == PlatformId::GoogleSecops;
     let keys = match takes(platform, Some(&block)) {
-        Takes::Every => return None,
+        Takes::Every => {
+            let detail = match lands(platform, Some(&block))? {
+                Lands::Rows => "a column of the query's result",
+                Lands::Events => "an ECS field",
+            };
+            let fields = known(platform, &block)?.into_iter();
+            return Some(FieldChoices {
+                start,
+                fields: fields.map(|name| (name.clone(), name)).collect(),
+                detail,
+            });
+        }
         Takes::Keys(keys) => keys,
         Takes::None(_) => Vec::new(),
     };
@@ -317,6 +333,24 @@ fn text_of(session: &Session, root: Option<usize>, file: &Path) -> Option<String
 }
 
 impl Session {
+    /// [`field_choices`] at `offset` of the rule `text` open at `uri`, with
+    /// the datasets its workspace declares.
+    pub(crate) fn exclusion_field_choices(
+        &self,
+        uri: &str,
+        text: &str,
+        offset: usize,
+    ) -> Option<FieldChoices> {
+        field_choices(text, offset, |platform, block| {
+            let path = uri_to_path(uri);
+            in_workspace(self, self.root_for(&path), &path, |workspace, _| {
+                workspace.offered_exclusion_fields(platform, block)
+            })
+            // Outside a workspace, the datasets in use.
+            .unwrap_or_else(|| offered_fields(platform, block))
+        })
+    }
+
     /// What `validate` reports on the open `exclusions.toml` at `path`
     /// against the rules of its root, and the queries its entries break,
     /// placed in `text`.
@@ -684,7 +718,7 @@ mod tests {
         let text = rule(platform, block, typed);
         let marker = format!("- field: {typed}");
         let offset = text.find(&marker).unwrap_or_default() + marker.len();
-        let found = field_choices(&text, offset)?;
+        let found = field_choices(&text, offset, offered_fields)?;
         assert_eq!(
             text.get(found.start..offset),
             Some(typed.trim_start_matches('"'))
@@ -727,7 +761,8 @@ mod tests {
             offered("sentinel", "    trigger:\n      operator: LessThan\n", ""),
             Some(Vec::new())
         );
-        // Every entry is: the document's own completion stands.
+        // Every entry is, and the fields are not known: the document's own
+        // completion stands.
         assert_eq!(offered("sentinel", "    query: A\n", ""), None);
         assert_eq!(offered("elastic", "    type: query\n", ""), None);
     }
@@ -738,13 +773,93 @@ mod tests {
             "configurations:\n  elastic:\n{NEW_TERMS}    exclusions:\n      - name: a\n        \
              match: [{{field: us, is: x}}]\n"
         );
-        let found = field_choices(&flow, flow.find("us, is").unwrap_or_default() + 2);
+        let at = flow.find("us, is").unwrap_or_default() + 2;
+        let found = field_choices(&flow, at, offered_fields);
         assert_eq!(found.map(|found| found.fields), Some(same(&["user.name"])));
         let text = rule("elastic", NEW_TERMS, "user.name");
         for at in ["name: a", "is: x", "type: new_terms"] {
             let offset = text.find(at).unwrap_or_default() + at.len();
-            assert!(field_choices(&text, offset).is_none(), "{at}");
+            assert!(
+                field_choices(&text, offset, offered_fields).is_none(),
+                "{at}"
+            );
         }
+    }
+
+    /// The names offered on a `platform` rule whose query is `query`.
+    fn columns(platform: &str, kind: &str, query: &str) -> Option<Vec<String>> {
+        let block = format!("{kind}    query: |\n      {query}\n");
+        let found = offered(platform, &block, "")?;
+        Some(found.into_iter().map(|(label, _)| label).collect())
+    }
+
+    fn named(names: &[&str]) -> Option<Vec<String>> {
+        Some(names.iter().map(|name| (*name).to_owned()).collect())
+    }
+
+    #[test]
+    fn field_completion_offers_the_columns_of_the_result() {
+        for (platform, query, names) in [
+            (
+                "sentinel",
+                "SigninLogs | project UserPrincipalName, IPAddress",
+                &["UserPrincipalName", "IPAddress"][..],
+            ),
+            (
+                "sentinel",
+                "SigninLogs | summarize Failed = count() by UserPrincipalName",
+                &["UserPrincipalName", "Failed"],
+            ),
+            (
+                "microsoft_defender",
+                "DeviceEvents | project Timestamp, DeviceId",
+                &["Timestamp", "DeviceId"],
+            ),
+        ] {
+            assert_eq!(columns(platform, "", query), named(names), "{query}");
+        }
+        // A table with no `project`: its documented columns, each once.
+        let all = columns("sentinel", "", "SigninLogs | extend Mine = 1").unwrap_or_default();
+        for name in ["UserPrincipalName", "IPAddress", "Mine"] {
+            assert_eq!(all.iter().filter(|held| *held == name).count(), 1, "{name}");
+        }
+        // An ES|QL rule, where the query says its columns.
+        let esql = "    type: esql\n";
+        assert_eq!(
+            columns("elastic", esql, "FROM logs-* | KEEP user.name, host.name"),
+            named(&["user.name", "host.name"])
+        );
+        // A column no entry can name (`count(*)`) is not offered.
+        assert_eq!(
+            columns("elastic", esql, "FROM logs-* | STATS count(*) BY user.name"),
+            named(&["user.name"])
+        );
+    }
+
+    #[test]
+    fn field_completion_offers_no_column_it_does_not_know() {
+        for (platform, kind, query) in [
+            ("sentinel", "", "Custom_CL | project A, B"),
+            (
+                "sentinel",
+                "",
+                "SigninLogs | evaluate bag_unpack(DeviceDetail)",
+            ),
+            ("sentinel", "", "union SigninLogs, Custom_CL"),
+            ("sentinel", "", "SigninLogs |"),
+            ("elastic", "    type: esql\n", "FROM logs-*"),
+            ("splunk", "", "index=a | table user"),
+        ] {
+            assert_eq!(columns(platform, kind, query), None, "{query}");
+        }
+    }
+
+    #[test]
+    fn field_completion_offers_ecs_fields_to_filters_on_ecs_indices() {
+        let block = |index: &str| format!("    type: query\n    index: [{index}]\n");
+        let found = offered("elastic", &block("logs-*"), "user.").unwrap_or_default();
+        assert!(found.iter().any(|(label, _)| label == "user.name"));
+        assert_eq!(offered("elastic", &block("my-index"), ""), None);
     }
 
     /// The hover on the `exclusions` key of a rule with `block`.

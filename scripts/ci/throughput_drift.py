@@ -15,7 +15,8 @@ tests/test_ci/test_throughput_drift.py holds them equal.
 Each push whose throughput job ran leaves ``counts.json`` (xtask's
 ``counts_json``: every count beside the budget it was held to) as the
 ``throughput-counts`` artifact. A budget recorded between two runs starts the
-drift over, because each file carries its own.
+drift over, because each file carries its own. One recorded since the newest run,
+which the checked-out budgets file shows, ends it too: no push has counted yet.
 
 Usage (nightly.yml sets the environment)::
 
@@ -45,6 +46,7 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -62,6 +64,8 @@ THRESHOLD_PERCENT = 1.0
 #: thousandth of a larger budget (`allocation_slack`).
 ALLOCATIONS = "_allocations"
 ALLOCATION_SLACK = 2
+#: The budgets a push is held to now.
+BUDGETS = Path(__file__).resolve().parents[2] / "tests/bench/instructions.toml"
 #: How many consecutive counted pushes it takes.
 RUNS = 3
 #: How many artifacts to list: pushes whose job did not run have none.
@@ -156,6 +160,21 @@ def find_drift(
     return drifted
 
 
+def still_unrecorded(
+    drifted: Sequence[Drift],
+    newest: Mapping[str, Any],
+    budgets: Mapping[str, Mapping[str, int]],
+) -> list[Drift]:
+    """`drifted` without the counts whose budget was recorded since the newest run."""
+    held_to = {(row["language"], str(row["key"])): row["budget"] for row in newest["rows"]}
+    return [
+        drift
+        for drift in drifted
+        if budgets.get(drift.language, {}).get(drift.key)
+        in (None, held_to[drift.language, drift.key])
+    ]
+
+
 def report(
     drifted: Sequence[Drift], documents: Sequence[Mapping[str, Any]], threshold: float
 ) -> str:
@@ -239,6 +258,7 @@ def main(argv: Sequence[str] | None = None, run_gh: Gh = gh) -> int:
     parser.add_argument("directory", nargs="?", default="throughput-history", type=Path)
     parser.add_argument("--threshold", type=float, default=THRESHOLD_PERCENT)
     parser.add_argument("--runs", type=int, default=RUNS)
+    parser.add_argument("--budgets", type=Path, default=BUDGETS)
     args = parser.parse_args(argv)
     paths = fetch(
         run_gh,
@@ -260,7 +280,9 @@ def main(argv: Sequence[str] | None = None, run_gh: Gh = gh) -> int:
         return no_verdict(f"the runs' environments differ: {'; '.join(found)}")
     if not shared_counts(documents):
         return no_verdict("the runs share no count", "error")
+    budgets = tomllib.loads(args.budgets.read_text(encoding="utf-8"))
     drifted = find_drift(documents, args.threshold)
+    drifted = still_unrecorded(drifted, documents[0], budgets)
     say(report(drifted, documents, args.threshold))
     if not drifted:
         return 0

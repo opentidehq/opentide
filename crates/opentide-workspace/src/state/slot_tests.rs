@@ -20,14 +20,16 @@ use crate::MemoryFs;
 const UUID: &str = "00000000-0000-4000-8003-000000000041";
 const T: &str = "lab";
 
+/// A rule's id, and the one it replaces.
+type Held = Option<(&'static str, Option<&'static str>)>;
 type Listed = &'static [(&'static str, Option<&'static str>)];
 
 /// The ids of one case, as [`Slot`] names them, and whether the record's
 /// binding has the name of the rule it replaces.
 #[derive(Clone, Copy, Debug)]
 struct Case {
-    shard: Option<(&'static str, Option<&'static str>)>,
-    bound: Option<(&'static str, Option<&'static str>)>,
+    shard: Held,
+    bound: Held,
     same_name: bool,
     displaced: Listed,
     duplicates: Listed,
@@ -98,6 +100,9 @@ impl Case {
     }
 }
 
+/// What the shard holds in the cases.
+const SHARDS: [Held; 3] = [None, Some(("10", None)), Some(("10", Some("20")))];
+
 fn cases() -> Vec<Case> {
     let lists: [Listed; 10] = [
         &[],
@@ -122,7 +127,7 @@ fn cases() -> Vec<Case> {
         }
     }
     let mut out = Vec::new();
-    for shard in [None, Some(("10", None)), Some(("10", Some("20")))] {
+    for shard in SHARDS {
         for (bound, same_name) in &bindings {
             for displaced in lists {
                 for duplicates in lists {
@@ -178,14 +183,18 @@ fn a_slot_holds_every_id_the_files_name() {
 fn no_fold_forgets_a_rule_or_moves_production_to_one_it_does_not_deploy() {
     let mut moved = 0;
     for case in cases() {
-        for deploys in [Some(true), Some(false), None] {
-            for (confirmed, open) in [(true, false), (true, true), (false, false), (false, true)] {
-                let changes = [change(1), change(2)];
-                let changes = if open { &changes[..] } else { &changes[..1] };
-                let (mut record, mut shard) = case.files(changes);
-                let (was, before) = (known(&record, &shard), record.clone());
-                let bound = record.get(sysdig::PLATFORM, T).map(str::to_owned);
-                let production = shard.get(sysdig::PLATFORM, T).map(str::to_owned);
+        for open in [false, true] {
+            let changes = [change(1), change(2)];
+            let changes = if open { &changes[..] } else { &changes[..1] };
+            let (before, tenant) = case.files(changes);
+            let was = known(&before, &tenant);
+            let bound = before.get(sysdig::PLATFORM, T).map(str::to_owned);
+            let production = tenant.get(sysdig::PLATFORM, T).map(str::to_owned);
+            let runs = [Some(true), Some(false), None]
+                .into_iter()
+                .flat_map(|deploys| [(deploys, true), (deploys, false)]);
+            for (deploys, confirmed) in runs {
+                let (mut record, mut shard) = (before.clone(), tenant.clone());
                 let ask = |change: &Change| match change.number {
                     1 if confirmed => Merged::MergedIntoDefault,
                     1 => Merged::Unknown,
@@ -238,15 +247,31 @@ fn facts_plan(record: &DeploymentRecord, shard: &Shard, bits: u8) -> Plan {
 }
 
 #[test]
-fn no_cleanup_forgets_a_rule_or_deletes_productions() {
+fn no_cleanup_forgets_a_rule_when_the_shard_holds_none() {
+    no_cleanup_forgets_a_rule_or_deletes_productions(SHARDS[0]);
+}
+
+#[test]
+fn no_cleanup_forgets_a_rule_or_deletes_the_one_the_shard_holds() {
+    no_cleanup_forgets_a_rule_or_deletes_productions(SHARDS[1]);
+}
+
+#[test]
+fn no_cleanup_forgets_a_rule_or_deletes_the_one_the_shard_is_replacing_with() {
+    no_cleanup_forgets_a_rule_or_deletes_productions(SHARDS[2]);
+}
+
+/// Every case with *held* in the shard: a test for each of [`SHARDS`], so that
+/// each is short enough for a pull request.
+fn no_cleanup_forgets_a_rule_or_deletes_productions(held: Held) {
     let mut deleted = 0;
-    for case in cases() {
-        for bits in 0..8_u8 {
-            for open in [false, true] {
-                let changes = [change(1), change(2)];
-                let changes = if open { &changes[..] } else { &changes[..1] };
-                let (record, shard) = case.files(changes);
-                let was = known(&record, &shard);
+    for case in cases().into_iter().filter(|case| case.shard == held) {
+        for open in [false, true] {
+            let changes = [change(1), change(2)];
+            let changes = if open { &changes[..] } else { &changes[..1] };
+            let (record, shard) = case.files(changes);
+            let was = known(&record, &shard);
+            for bits in 0..8_u8 {
                 let plan = facts_plan(&record, &shard, bits);
                 // Every delete is accepted; then each in turn fails.
                 for failed in std::iter::once(None).chain((0..plan.retirements.len()).map(Some)) {

@@ -471,11 +471,17 @@ fn month_pattern(java: &str) -> Option<(String, String, bool)> {
             rest = after;
             continue;
         }
-        let run = rest.len() - rest.trim_start_matches(c).len();
+        let after = rest.trim_start_matches(c);
+        let run = rest.len() - after.len();
+        // Java gives a single `d` right before other digits as many of them as
+        // the rest leaves, so where it ends is not in the letters.
+        if (c, run) == ('d', 1) && after.starts_with(['y', 'H', 'm', 's']) {
+            return None;
+        }
         let (piece, letter) = match (c, run) {
             ('y', 4) => (r"\d{4}", "%Y"),
             ('M', 3) => (MONTHS, "%b"),
-            ('d', 1) => (r"\d{1,2}", "%d"),
+            ('d', 1) => (r"\d{1,2}", "%-d"),
             ('d', 2) => (r"\d{2}", "%d"),
             ('H', 2) => (r"\d{2}", "%H"),
             ('m', 2) => (r"\d{2}", "%M"),

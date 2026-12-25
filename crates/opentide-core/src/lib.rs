@@ -4350,6 +4350,14 @@ pub mod codes {
         SPL_UNKNOWN_COMMAND = "spl_unknown_command" suggests Replacement
             => "The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command or a subsearch starts with search terms.";
         SPL_PARSE_ERROR = "spl_parse_error" => "The SPL search does not parse.";
+        SPL_TYPE_MISMATCH = "spl_type_mismatch"
+            => "An eval or where expression with a value of the wrong type, which Splunk refuses.";
+        SPL_FUNCTION_ARGUMENTS = "spl_function_arguments"
+            => "An eval function with too few or too many arguments, which Splunk refuses.";
+        SPL_COMMAND_ARGUMENTS = "spl_command_arguments"
+            => "An argument of a command that Splunk refuses, such as a field listed twice.";
+        SPL_UNKNOWN_FUNCTION = "spl_unknown_function" suggests Replacement
+            => "A function Splunk's eval and where do not have.";
         SPL_WILDCARD = "spl_wildcard"
             => "A leading or mid-token wildcard in a base search that nothing else narrows (no index, sourcetype, source, host, TERM() or macro) cannot use the index and scans every event.";
         SPL_LEADING_NOT = "spl_leading_not"
@@ -5354,7 +5362,7 @@ pub mod codes {
         S1QL_AMBIGUOUS_HYPHEN = "s1ql_ambiguous_hyphen" suggests Replacement
             => "A hyphen without spaces next to a name a SentinelOne hunt already uses (`total-min`), which SentinelOne refuses (HTTP 400 `Identifier is ambiguous`): write `total - min` to subtract.";
         S1QL_NAMED_SUBQUERY = "s1ql_named_subquery"
-            => "`let` or `columns` gives a name to a query in parentheses in a SentinelOne hunt, which SentinelOne does not support: write the values, or use `join`.";
+            => "`let`, `columns` or `group` gives a name to a query in parentheses in a SentinelOne hunt, which SentinelOne does not support: write the values, or use `join`.";
         S1QL_FIRST_LAST_WITHOUT_SORT = "s1ql_first_last_without_sort"
             => "`first()` or `last()` in a `group` of a SentinelOne hunt with no `sort` before it, which SentinelOne refuses: sort first, or use `min_by` or `max_by`.";
         S1QL_NOLIMIT_SUBQUERY = "s1ql_nolimit_subquery"

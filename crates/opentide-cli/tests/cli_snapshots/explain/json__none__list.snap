@@ -1738,7 +1738,7 @@ exit: 0
     },
     {
       "code": "kql_table_misspelt",
-      "meaning": "A KQL table is not one the engine knows or the workspace declares, but is a near miss of one that is (one edit for a name of up to seven characters, two for a longer one, and not a custom `_CL` table): most likely a typo."
+      "meaning": "A KQL table is not one the engine knows or the workspace declares, but is a near miss of one that is (one edit for a name of up to seven characters, two for a longer one, and not a custom `_CL` table): most likely a typo, unless the workspace saved a function of that name."
     },
     {
       "code": "kql_table_not_declared",
@@ -2358,7 +2358,7 @@ exit: 0
     },
     {
       "code": "s1ql_named_subquery",
-      "meaning": "A `let` or a `columns` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support."
+      "meaning": "A `let`, a `columns` or a `group` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support."
     },
     {
       "code": "s1ql_nolimit_subquery",
@@ -2589,6 +2589,10 @@ exit: 0
       "meaning": "An `objective::1.1` binds a signal whose owning objective has a more restrictive `metadata.tlp` than its own. A binding may not widen the signal's distribution."
     },
     {
+      "code": "spl_command_arguments",
+      "meaning": "An argument of a command that Splunk refuses, such as a field listed twice."
+    },
+    {
       "code": "spl_command_without_pipe",
       "meaning": "The query starts with a command name but no |, so Splunk searches for the word instead of running the command."
     },
@@ -2609,6 +2613,10 @@ exit: 0
       "meaning": "A trailing | with no command; Splunk ignores it."
     },
     {
+      "code": "spl_function_arguments",
+      "meaning": "An eval function with too few or too many arguments, which Splunk refuses."
+    },
+    {
       "code": "spl_leading_not",
       "meaning": "A base search that starts with NOT scans every event before excluding any."
     },
@@ -2625,6 +2633,10 @@ exit: 0
       "meaning": "A subsearch is silently truncated at its result or time limit."
     },
     {
+      "code": "spl_type_mismatch",
+      "meaning": "An eval or where expression with a value of the wrong type, which Splunk refuses."
+    },
+    {
       "code": "spl_unknown_command",
       "meaning": "The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command or a subsearch starts with search terms."
     },
@@ -2635,6 +2647,10 @@ exit: 0
     {
       "code": "spl_unknown_datamodel_field",
       "meaning": "The field is not in the CIM data model the search reads."
+    },
+    {
+      "code": "spl_unknown_function",
+      "meaning": "A function Splunk's eval and where do not have."
     },
     {
       "code": "spl_wildcard",
@@ -3337,13 +3353,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "831 diagnostic codes",
+  "message": "835 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 831
+    "codes": 835
   }
 }
 

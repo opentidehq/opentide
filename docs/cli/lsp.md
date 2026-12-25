@@ -129,6 +129,7 @@ On platforms that take [exclusions](../usage/concepts/exclusions.md), each query
 
 - **Hover** over a block's `exclusions` key to see which entries the rule takes (every entry, only entries on its keys, or none) and where the filter lands, as [`opentide exclusions explain`](./exclusions.md#explain) says.
 - **Completion** of an entry's `field` offers only the keys on a rule that takes nothing else.
+- On any other rule, **completion** of `field` offers the fields where the filter lands, when they are known: the result columns of a Sentinel, Defender or ES|QL query (after `| project UserPrincipalName, IPAddress`, exactly those two), and the ECS fields of an Elastic rule on ECS indices. Where they are not known, such as a custom table, nothing is guessed.
 
 ### Splunk search macros
 

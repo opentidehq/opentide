@@ -159,8 +159,8 @@ accessors! {
         FieldsCommand => [fields_token, minus_token, plus_token, field_names, comma_token],
         DedupCommand => [dedup_token, number, dedup_options, field_names, comma_token, sortby_token, sort_items],
         SortCommand => [sort_token, number, command_options, sort_items, comma_token, desc_token, d_token],
-        HeadCommand => [head_token, number, command_options, comma_token],
-        TailCommand => [tail_token, number],
+        HeadCommand => [head_token, exprs, command_options, comma_token],
+        TailCommand => [tail_token, number, command_option],
         JoinCommand => [join_token, command_options, identifiers, strs, comma_token, subsearch],
         LookupCommand => [lookup_token, command_options, lookup_words, lookup_fields, output_token, outputnew_token, comma_token],
         MakemvCommand => [makemv_token, command_options, delim_token, eq_token, strs, identifiers, comma_token],
@@ -213,7 +213,7 @@ accessors! {
         FieldName => [],
         RenameItem => [identifiers, globs, strs, function_calls, comma_token, as_token],
         RenameOld => [],
-        DedupOption => [keepevents_token, keepempty_token, consecutive_token, eq_token, boolean, identifier],
+        DedupOption => [keepevents_token, keepempty_token, consecutive_token, eq_token, boolean, identifier, number, str],
         SortItem => [plus_token, minus_token, identifier, str, function_call],
         Boolean => [bool_token],
         LookupWord => [],
@@ -225,9 +225,10 @@ accessors! {
         CatalogCommandName => [catalog_command_word_token],
         ArgumentList => [macro_calls, subsearches, search_booleans, command_options, comparisons, function_calls, strs, identifiers, numbers, globs, search_words, comma_token],
         Comparison => [field, operator, value],
-        BinExpr => [exprs, value_lists, or_token, xor_token, and_token, eqeq_token, neq_token, l_angle_token, r_angle_token, lteq_token, gteq_token, eq_token, like_token, in_token, plus_token, minus_token, dot_token, star_token, slash_token, percent_token],
+        BinExpr => [exprs, expr_lists, or_token, xor_token, and_token, eqeq_token, neq_token, l_angle_token, r_angle_token, lteq_token, gteq_token, eq_token, like_token, in_token, plus_token, minus_token, dot_token, star_token, slash_token, percent_token],
         UnaryExpr => [operator, expr],
         ParenExpr => [l_paren_token, expr, r_paren_token],
+        ExprList => [l_paren_token, exprs, comma_token, r_paren_token],
 }
 
 /// Every `.spl` file under `crates/testdata`, without a corpus file's tag line.

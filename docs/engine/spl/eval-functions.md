@@ -31,6 +31,7 @@ Notes:
 - Nested calls are allowed: `if(cidrmatch("10.0.0.0/8", src_ip), "internal", "external")`.
 - `true()` is the usual default arm of `case(...)`.
 - `ceil` is accepted as an alias of `ceiling` in SPL.
+- `geohex(lat,lon,resolution)` gives the H3 cell of a coordinate. Splunk runs it but does not document it.
 
 Functions marked **detection-common** appear constantly in ES / ESCU searches.
 
@@ -54,6 +55,7 @@ Functions marked **detection-common** appear constantly in ES / ESCU searches.
 | `true` | `true()` | yes | Boolean true (default `case` arm). | [true](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConditionalFunctions) |
 | `false` | `false()` | | Boolean false. | [false](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConditionalFunctions) |
 | `lookup` | `lookup(table, json_object, json_array)` | | Eval-time CSV lookup returning JSON. Rare vs the `lookup` **command**. | [lookup](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConditionalFunctions) |
+| `ifnull` | `ifnull(X,Y,...)` | | First value that is not null, like coalesce. Splunk runs it but does not document it. | [ifnull](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/CommonEvalFunctions) |
 
 ---
 
@@ -71,6 +73,7 @@ Functions marked **detection-common** appear constantly in ES / ESCU searches.
 | `rtrim` | `rtrim(X,Y)` | | Right trim. | [rtrim](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/TextFunctions) |
 | `urldecode` | `urldecode(X)` | yes | Decode `%xx` URL encoding. | [urldecode](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/TextFunctions) |
 | `spath` | `spath(X,Y)` | yes | Extract from JSON/XML string X at path Y (eval form of the `spath` command). | [spath](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/TextFunctions) |
+| `length` | `length(X)` | | Character count, like len. Splunk runs it but does not document it. | [length](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/CommonEvalFunctions) |
 
 ---
 
@@ -91,6 +94,7 @@ Functions marked **detection-common** appear constantly in ES / ESCU searches.
 | `mvsort` | `mvsort(X)` | | Lexicographic sort. | [mvsort](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/MultivalueEvalFunctions) |
 | `mvzip` | `mvzip(X,Y,"Z")` | | Zip two mv fields with delimiter Z. | [mvzip](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/MultivalueEvalFunctions) |
 | `commands` | `commands(X)` | | Mv list of SPL commands used in search string X. | [commands](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/MultivalueEvalFunctions) |
+| `mvreverse` | `mvreverse(X)` | | The values in reverse order. Splunk runs it but does not document it. | [mvreverse](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/CommonEvalFunctions) |
 
 ---
 
@@ -104,6 +108,10 @@ Functions marked **detection-common** appear constantly in ES / ESCU searches.
 | `ipmask` | `ipmask(mask, ip)` | | Mask IPv4 via bitwise AND (`ipmask("255.255.0.0", src)`). | [ipmask](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConversionFunctions) |
 | `toint` | `toint(value, base)` | | Convert to integer (later platform versions). | [toint](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConversionFunctions) |
 | `todouble` | `todouble(value, base)` | | Convert to double. | [todouble](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConversionFunctions) |
+| `tobool` | `tobool(X)` | | Convert to a boolean, for if, case or where; eval cannot assign one to a field. | [tobool](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConversionFunctions) |
+| `toarray` | `toarray(X)` | | Convert to a JSON array; null if X holds none. | [toarray](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConversionFunctions) |
+| `toobject` | `toobject(X)` | | Convert to a JSON object; null if X holds none. | [toobject](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConversionFunctions) |
+| `tomv` | `tomv(X)` | | Convert a JSON array to a multivalue; text in it keeps its quotation marks, unlike json_array_to_mv. | [tomv](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConversionFunctions) |
 
 ---
 
@@ -132,6 +140,11 @@ Format tokens: [Date and time format variables](https://docs.splunk.com/Document
 | `typeof` | `typeof(X)` | yes | `"Number"`, `"String"`, `"Boolean"`, `"Invalid"`, … | [typeof](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/InformationalFunctions) |
 | `isbool` | `isbool(X)` | | True if Boolean. | [isbool](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/InformationalFunctions) |
 | `isint` | `isint(X)` | | True if integer. | [isint](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/InformationalFunctions) |
+| `isarray` | `isarray(X)` | | True if a JSON array, or text that holds one. | [isarray](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/InformationalFunctions) |
+| `isdouble` | `isdouble(X)` | | True if a number with a decimal part. | [isdouble](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/InformationalFunctions) |
+| `ismv` | `ismv(X)` | | True if a multivalue. | [ismv](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/InformationalFunctions) |
+| `isobject` | `isobject(X)` | | True if a JSON object, or text that holds one. | [isobject](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/InformationalFunctions) |
+| `isjson` | `isjson(X)` | | True if a JSON value made by a JSON function; false for text, for which use json_valid. Splunk runs it but does not document it. | [isjson](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/CommonEvalFunctions) |
 
 ---
 
@@ -164,6 +177,10 @@ These hash the **string value**, not a file on disk. Detections usually compare 
 | `json_extract_exact` | `json_extract_exact(json, keys...)` | | Extract by literal strings. | [json_extract_exact](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/JSONFunctions) |
 | `json_array_to_mv` | `json_array_to_mv(json_array)` | | JSON array → mv field. | [json_array_to_mv](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/JSONFunctions) |
 | `mv_to_json_array` | `mv_to_json_array(mv)` | | Mv field → JSON array. | [mv_to_json_array](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/JSONFunctions) |
+| `json` | `json(X)` | | X as a JSON value; null if it is not JSON. | [json](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/JSONFunctions) |
+| `json_delete` | `json_delete(json, keys...)` | | The JSON object without these keys. | [json_delete](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/JSONFunctions) |
+| `json_entries` | `json_entries(json)` | | JSON array with an object of key and value for each top-level key. | [json_entries](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/JSONFunctions) |
+| `json_has_key_exact` | `json_has_key_exact(json, key)` | | True if the object has this top-level key; the key is a name, not a path. | [json_has_key_exact](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/JSONFunctions) |
 
 ---
 
@@ -235,6 +252,25 @@ Rare in detections. Citation: [Trig and Hyperbolic functions](https://docs.splun
 | `sinh` | `sinh(X)` | Hyperbolic sine of X radians. | [sinh](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/TrigandHyperbolicFunctions) |
 | `tan` | `tan(X)` | Tangent of X radians. | [tan](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/TrigandHyperbolicFunctions) |
 | `tanh` | `tanh(X)` | Hyperbolic tangent of X radians. | [tanh](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/TrigandHyperbolicFunctions) |
+
+---
+
+## Types
+
+Splunk checks the types of an `eval` or `where` expression before the search runs, and refuses the search where they do not fit. opentide reports the same as `spl_type_mismatch`, `spl_function_arguments` and `spl_unknown_function` (`crates/opentide-spl/src/types.rs`). The rules are measured on Splunk 10.6.1 ([#5109](https://github.com/opentidehq/opentide/issues/5109)); `crates/opentide-spl/tests/data/eval_functions.txt` holds its answer for each function with each mix of argument types.
+
+- A **field** is a number or a text, so it fits where either does. It is never a condition: `where user` and `NOT user` are refused.
+- `=`, `!=`, `<`, `<=`, `>` and `>=` compare two values of one type. `=` and `!=` also compare two conditions.
+- `+` takes two numbers or two texts. `-`, `*`, `/` and `%` take numbers. `.` takes numbers and texts, and gives a text.
+- `*`, `/`, `%` and a sign bind tighter than `.`, and `+`, `-` and `.` are one level, read from the left: `a.b*2` is `a . (b*2)`, and `1-a.b` is `(1-a) . b`. Both are texts.
+- A **name with a point** outside single quotes joins fields: `foo.bar > 5` is refused, `'foo.bar' > 5` is not.
+- `AND`, `OR`, `XOR` and `NOT` take conditions, `where` needs one, and `eval` cannot assign one.
+- `if` and `case` give the type their values share. With a number and a text among them the result fits as a field does.
+- `json_extract` and the other functions that return a value of the JSON fit everywhere, but as the whole of a `where`.
+- `IN` takes a list of expressions between commas, or an empty one.
+- A sign stands right before its value (`a > -1`, not `a > - 1`). A negation is no side of another operator without parentheses: `a = (NOT isnull(b))`.
+
+A type that opentide cannot know is not reported: a macro, a `$token$`, a subsearch, and what is made of one. Nor is what depends on a constant's value (`ln(0)` is null).
 
 ---
 

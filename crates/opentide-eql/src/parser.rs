@@ -1081,15 +1081,7 @@ fn prefix(p: &mut Parser<'_>, min: u8) -> Option<(CompletedMarker, u8)> {
         return Some((m.complete(p, K::NOT_EXPRESSION.raw()), AND));
     }
     if min <= COMPARISON && at(p, K::WORD) && next_is(p, K::OF_KW) {
-        let m = p.start();
-        leaf(p, K::IDENTIFIER);
-        p.bump();
-        if at_any(p, &OPENS) {
-            subquery(p);
-        } else {
-            p.error("a subquery `[ ... ]` is missing");
-        }
-        return Some((m.complete(p, K::RELATIONSHIP.raw()), AND));
+        return Some((lineage(p), AND));
     }
     if at_any(p, &ADDITIVE_OPS) {
         let m = p.start();
@@ -1102,6 +1094,38 @@ fn prefix(p: &mut Parser<'_>, min: u8) -> Option<(CompletedMarker, u8)> {
     }
     let operand = primary(p, min)?;
     Some((predicate(p, operand), MULTIPLICATIVE))
+}
+
+/// A lineage: `child of [ ... ]`, at its word.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        live(*old(p)),
+        g::on(old(p)@.toks, old(p)@.pos, K::WORD),
+        old(p)@.cut() || g::on(old(p)@.toks, old(p)@.pos + 1, K::OF_KW),
+    ensures
+        ready(*final(p)),
+        eats(
+            final(p)@,
+            old(p)@,
+            g::expr(old(p)@.toks, old(p)@.pos, COMPARISON as int),
+        ),
+    decreases old(p)@.left(), 1nat,
+)]
+fn lineage(p: &mut Parser<'_>) -> CompletedMarker {
+    let m = p.start();
+    leaf(p, K::IDENTIFIER);
+    p.bump();
+    proof! {
+        let (t, i) = (old(p)@.toks, old(p)@.pos);
+        assert(p@.cut() || g::expr(t, i, COMPARISON as int) == g::subquery(t, i + 2));
+    }
+    if at_any(p, &OPENS) {
+        subquery(p);
+    } else {
+        p.error("a subquery `[ ... ]` is missing");
+    }
+    m.complete(p, K::RELATIONSHIP.raw())
 }
 
 /// Whether the token after the current one is a `kind`.

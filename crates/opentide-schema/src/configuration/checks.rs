@@ -570,11 +570,7 @@ fn validate(key: &str, merged: Node<'_>) -> Vec<Finding> {
     let mut issues: Vec<Finding> = errors
         .into_iter()
         .map(|error| {
-            let tolerated = key == "deployment.toml"
-                && error.path.len() >= 2
-                && error.path[0] == RESPONDERS
-                && !error.path[1].is_empty()
-                && error.path[1].chars().all(|ch| ch.is_ascii_digit());
+            let tolerated = key == "deployment.toml" && is_a_responders(&error.path);
             let message = native_jobs_message(key, &error.path)
                 .unwrap_or_else(|| describe_error(error.kind, &error.message));
             Finding::new(
@@ -592,6 +588,14 @@ fn validate(key: &str, merged: Node<'_>) -> Vec<Finding> {
         .collect();
     issues.extend(cross.into_iter().flatten());
     issues
+}
+
+/// Whether the key at `path` of `deployment.toml` is in a `[[responders]]` entry:
+/// a fault there is a warning, and stops no run.
+pub fn is_a_responders(path: &[String]) -> bool {
+    matches!(path, [table, index, ..] if table == RESPONDERS
+        && !index.is_empty()
+        && index.chars().all(|ch| ch.is_ascii_digit()))
 }
 
 /// The code of a finding inside a tenant's `[tenants.backtest]` (specifications
@@ -1026,9 +1030,19 @@ pub fn buffer_issues(path: &str, text: &str, context: &BufferContext) -> Vec<Fin
 /// Every merged configuration document of a resolved workspace, checked as
 /// `validate --check configuration` reports them:
 /// each finding's message names the file
-/// and key, its context the file. Sharing has its own check; a platform
-/// plugin's file is its own.
+/// and key, its context the file. Sharing has its own check. A platform
+/// plugin's file is checked against the open model of every platform file,
+/// whose `setup` takes any key (#5167).
 pub fn workspace_issues(resolved: Node<'_>) -> Vec<Finding> {
+    document_issues(resolved)
+        .into_iter()
+        .map(|(file_key, issue)| named(issue, &file_key))
+        .collect()
+}
+
+/// [`workspace_issues`], each with the key of its file
+/// (`platforms/splunk.toml`), its message without the place.
+pub fn document_issues(resolved: Node<'_>) -> Vec<(String, Finding)> {
     let mut documents: Vec<(String, Node<'_>)> = Vec::new();
     for (key, file_key) in [
         ("paths", "paths.toml"),
@@ -1051,11 +1065,9 @@ pub fn workspace_issues(resolved: Node<'_>) -> Vec<Finding> {
             tenant_names.extend(
                 tenant_name_issues(entry.value)
                     .into_iter()
-                    .map(|issue| named(issue, &file_key)),
+                    .map(|issue| (file_key.clone(), issue)),
             );
-            if PLATFORMS.contains(&identifier.as_str()) {
-                documents.push((format!("platforms/{identifier}.toml"), entry.value));
-            }
+            documents.push((file_key, entry.value));
         }
     }
     let statuses = resolved
@@ -1064,16 +1076,14 @@ pub fn workspace_issues(resolved: Node<'_>) -> Vec<Finding> {
     let mut issues = tenant_names;
     for (file_key, document) in documents {
         if !matches!(document.value(), Value::Map(_)) {
-            issues.push(
-                Finding::new(
-                    codes::SCHEMA_VALIDATION,
-                    Severity::Error,
-                    Vec::new(),
-                    format!("{file_key}: the file must be a TOML table."),
-                    None,
-                )
-                .with("file", file_key.clone()),
+            let issue = Finding::new(
+                codes::SCHEMA_VALIDATION,
+                Severity::Error,
+                Vec::new(),
+                "the file must be a TOML table.",
+                None,
             );
+            issues.push((file_key, issue));
             continue;
         }
         if file_key == "visibility.toml"
@@ -1091,13 +1101,13 @@ pub fn workspace_issues(resolved: Node<'_>) -> Vec<Finding> {
                 // `sysdig.toml`'s `[[macros]]` and `[[lists]]` by theirs, as in
                 // `merged_findings`.
                 .filter(|issue| !read_elsewhere(&file_key, &issue.field_path))
-                .map(|issue| named(issue, &file_key)),
+                .map(|issue| (file_key.clone(), issue)),
         );
         if let Some(platform) = platform {
             issues.extend(
                 modifier_issues(platform, document, &statuses)
                     .into_iter()
-                    .map(|issue| named(issue, &file_key)),
+                    .map(|issue| (file_key.clone(), issue)),
             );
         }
     }

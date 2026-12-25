@@ -32,7 +32,7 @@ use crate::columns::{column_of_row, columns, leaves};
 use crate::family::{
     Family, agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops,
 };
-use crate::given::{Ended, Kernel, Lacks, Row};
+use crate::given::{Ended, Lacks, Row};
 #[cfg(verus_keep_ghost)]
 use crate::given::{ends, given_of, is_fate, lacking};
 use crate::keyed::{again, one};
@@ -50,6 +50,7 @@ use crate::scope::{Bound, Here, Scope, named};
 use crate::scope::{bound_of, scope_is, sides_of, suits};
 #[cfg(verus_keep_ghost)]
 use crate::simple::{heads, lemma_scalar};
+use crate::size::{hold_call, hold_test, keep};
 use crate::table::lay;
 #[cfg(verus_keep_ghost)]
 use crate::table::{lines_of, paired};
@@ -65,6 +66,7 @@ use crate::view::{
     argument_of, arguments_of, cases_of, columns_of, function_of, opaque_of, open_predicate_of,
     open_term_of, plan_of, predicate_of, predicates_of, term_of, terms_of, test_of,
 };
+use crate::work::find_column;
 
 verus! {
 
@@ -157,7 +159,10 @@ proof fn lemma_over(v: Fate<Means>, name: Text, p: Says, s: Sees)
     decreases w.left, *x, 1nat, 1nat,
 )]
 pub(crate) fn term(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
-    term_here(w, x, deeper(w, at)?)
+    let before = w.budget.held();
+    let made = term_here(w, x, deeper(w, at)?)?;
+    keep(w.budget, before, &made)?;
+    Ok(made)
 }
 
 /// The same, where it is counted.
@@ -176,7 +181,7 @@ fn term_here(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
         broadcast use {lemma_field, lemma_const, lemma_choose, lemma_bool, lemma_param, lemma_element, lemma_run};
     }
     match x {
-        Term::Field(name, of) => Ok(field(at, name.as_str(), of.as_ref())),
+        Term::Field(name, of) => field(w, at, name.as_str(), of.as_ref()),
         Term::Const(v) => Ok(again(v)),
         Term::Call(..) => call_of(w, x, at),
         Term::Choose(cases, otherwise) => match first_case(w, cases, at)? {
@@ -304,7 +309,8 @@ pub(crate) fn time(at: Option<i64>) -> Value {
 /// "The row's value", of another side where `of` names one.
 #[verus_spec(r =>
     ensures
-        value_of(r) == opentide_semantics::value::one(
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+        r matches Ok(r) ==> value_of(r) == opentide_semantics::value::one(
             opentide_semantics::value::column(
                 Means::Map(
                     match of {
@@ -320,7 +326,7 @@ pub(crate) fn time(at: Option<i64>) -> Value {
             ),
         ),
 )]
-fn field(at: Scope<'_>, name: &str, of: Option<&String>) -> Value {
+fn field(w: &Here<'_>, at: Scope<'_>, name: &str, of: Option<&String>) -> Result<Value, Ended> {
     let nothing: Vec<(String, Value)> = Vec::new();
     proof! { assert(record_of(nothing) =~= Seq::empty()); }
     let row = match of {
@@ -330,7 +336,8 @@ fn field(at: Scope<'_>, name: &str, of: Option<&String>) -> Value {
             None => &nothing,
         },
     };
-    again(one(&column_of_row(row, characters(name).as_slice())))
+    find_column(w.budget, row, name)?;
+    Ok(again(one(&column_of_row(row, characters(name).as_slice()))))
 }
 
 /// The value of an open one.
@@ -522,6 +529,7 @@ fn preds(w: &Here<'_>, xs: &Vec<Predicate>, at: Scope<'_>) -> Result<Vec<Truth>,
 }
 
 /// The values of a box's arguments.
+#[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
     ensures
         all_give(*w, at, of_arguments(arguments_of(*xs)), xs@.len(), to_values(r)),
@@ -620,6 +628,7 @@ fn call_of(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
         }
     }
     let values = terms(w, args, at)?;
+    hold_call(w.budget, of, &values, each_element)?;
     match of {
         Function::ListMap { .. } | Function::ListFilter { .. } => {
             on_items(w, of, &values, each_element, at)
@@ -959,6 +968,23 @@ fn first_case(
 }
 
 /// What a predicate says.
+#[verus_spec(r =>
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+            *w,
+            r,
+            #[trigger] formal::pred(f, predicate_of(*p), s),
+        ),
+    decreases w.left, *p, 3nat,
+)]
+pub(crate) fn pred(w: &Here<'_>, p: &Predicate, at: Scope<'_>) -> Result<Truth, Ended> {
+    let before = w.budget.held();
+    let said = pred_here(w, p, deeper(w, at)?)?;
+    w.budget.leave(before)?;
+    Ok(said)
+}
+
+/// The same, where it is counted.
 #[verus_verify(spinoff_prover, rlimit(30))]
 #[verus_spec(r =>
     ensures
@@ -969,8 +995,7 @@ fn first_case(
         ),
     decreases w.left, *p, 2nat,
 )]
-pub(crate) fn pred(w: &Here<'_>, p: &Predicate, at: Scope<'_>) -> Result<Truth, Ended> {
-    let at = deeper(w, at)?;
+fn pred_here(w: &Here<'_>, p: &Predicate, at: Scope<'_>) -> Result<Truth, Ended> {
     proof! {
         assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies #[trigger] formal::pred(
             f,
@@ -1057,10 +1082,9 @@ fn tested(w: &Here<'_>, p: &Test, at: Scope<'_>) -> Result<Truth, Ended> {
     }
     let v = term(w, &p.test, at)?;
     let values = terms(w, &p.values, at)?;
-    match test(testing(w.env, p)?, &v, &values) {
-        Some(t) => Ok(t),
-        None => Err(Ended::Lacks(Lacks::Function(Kernel::LetterCase))),
-    }
+    let of = testing(w.env, &w.module.tokenizers, p)?;
+    hold_test(w.budget, of.by, &v, &values)?;
+    Ok(test(of, &v, &values))
 }
 
 /// What an open one says.
@@ -1140,7 +1164,7 @@ pub open(crate) spec fn to_truths_if(r: Result<Option<Vec<Truth>>, Ended>) -> Re
                 s,
             ),
         ),
-    decreases w.left, *p, 5nat,
+    decreases w.left, *p, 6nat,
 )]
 fn said_of_each(
     w: &Here<'_>,
@@ -1180,7 +1204,7 @@ fn said_of_each(
 #[verus_spec(r =>
     ensures
         all_give(*w, at, of_said(predicate_of(*p), name@, values_of(*items)), items@.len(), to_truths(r)),
-    decreases w.left, *p, 4nat,
+    decreases w.left, *p, 5nat,
 )]
 fn said_of_items(
     w: &Here<'_>,
@@ -1247,7 +1271,7 @@ fn said_of_items(
                 r,
                 formal::pred(f, predicate_of(*p), s.part(1).element(i, name@, value_of(*v))),
             ),
-    decreases w.left, *p, 3nat,
+    decreases w.left, *p, 4nat,
 )]
 fn of_one(
     w: &Here<'_>,

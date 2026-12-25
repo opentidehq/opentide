@@ -27,12 +27,53 @@ use crate::given::{Ended, Environment, Kernel, Lacks};
 #[cfg(verus_keep_ghost)]
 use crate::given::{given_of, lacking};
 use crate::module::{Op, Test};
-use crate::option::word;
+use crate::option::{name, word};
+#[cfg(verus_keep_ghost)]
+use crate::rules::lemma_has_not;
 use crate::tested::Testing;
 #[cfg(verus_keep_ghost)]
 use crate::tested::is_test;
 #[cfg(verus_keep_ghost)]
-use crate::view::{op_of, test_of};
+use crate::view::{named, op_of, renames_of, test_of};
+use crate::worded::Tokenizer;
+#[cfg(verus_keep_ghost)]
+use crate::worded::is_tokenizer;
+
+/// How the tokenizer of a name cuts a text; `None` when the module defines it,
+/// as a regular expression, or nothing does.
+#[verus_spec(r =>
+    ensures
+        r matches Some(r) ==> is_tokenizer(r, named(renames_of(*own)), name@),
+)]
+fn tokenizer(own: &Vec<(String, String)>, name: &str) -> Option<Tokenizer> {
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= own@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] own@[k]).0@ != name@,
+        decreases own@.len() - i,
+    ))]
+    while i < own.len() {
+        if own[i].0.as_str() == name {
+            return None;
+        }
+        i += 1;
+    }
+    proof! { lemma_has_not(renames_of(*own), name@); }
+    if name == "letters_digits" {
+        Some(Tokenizer::LettersDigits)
+    } else if name == "ascii" {
+        Some(Tokenizer::Ascii)
+    } else if name == "letters_digits_underscore" {
+        Some(Tokenizer::LettersDigitsUnderscore)
+    } else if name == "not_space" {
+        Some(Tokenizer::NotSpace)
+    } else if name == "uax29" {
+        Some(Tokenizer::Uax29)
+    } else {
+        None
+    }
+}
 
 /// How a test compares.
 #[verus_spec(r =>
@@ -41,13 +82,14 @@ use crate::view::{op_of, test_of};
             Ok(r) => forall|e: Env| #[trigger] extends(e, given_of(*g)) ==> crate::compared::is_op(
                 r,
                 e,
+                named(renames_of(*own)),
                 op_of(*op),
             ),
             Err(Ended::Lacks(what)) => lacking(*g, what),
             Err(_) => false,
         },
 )]
-fn operator(g: &Environment, op: &Op) -> Result<Operator, Ended> {
+fn operator(g: &Environment, own: &Vec<(String, String)>, op: &Op) -> Result<Operator, Ended> {
     Ok(match op {
         Op::Eq => Operator::Eq,
         Op::Lt => Operator::Lt,
@@ -59,7 +101,13 @@ fn operator(g: &Environment, op: &Op) -> Result<Operator, Ended> {
         Op::Contains => Operator::Contains,
         Op::Glob(wildcards) => Operator::Glob(word(g, wildcards)?),
         Op::Regex(..) => return Err(Ended::Lacks(Lacks::Function(Kernel::Regex))),
-        Op::Word(..) => return Err(Ended::Lacks(Lacks::Function(Kernel::Words))),
+        Op::Word(of, part) => {
+            let of = name(g, of)?;
+            match tokenizer(own, of.as_str()) {
+                Some(of) => Operator::Word(of, word(g, part)?),
+                None => return Err(Ended::Lacks(Lacks::Function(Kernel::Regex))),
+            }
+        }
         Op::Cidr => Operator::Cidr,
     })
 }
@@ -68,18 +116,27 @@ fn operator(g: &Environment, op: &Op) -> Result<Operator, Ended> {
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(r) => forall|e: Env| #[trigger] extends(e, given_of(*g)) ==> is_test(r, e, test_of(*p)),
+            Ok(r) => forall|e: Env| #[trigger] extends(e, given_of(*g)) ==> is_test(
+                r,
+                e,
+                named(renames_of(*own)),
+                test_of(*p),
+            ),
             Err(Ended::Lacks(what)) => lacking(*g, what),
             Err(_) => false,
         },
 )]
-pub(crate) fn testing(g: &Environment, p: &Test) -> Result<Testing, Ended> {
+pub(crate) fn testing(
+    g: &Environment,
+    own: &Vec<(String, String)>,
+    p: &Test,
+) -> Result<Testing, Ended> {
     let convert = match &p.convert {
         Some(to) => Some(word(g, to)?),
         None => None,
     };
     let by = Comparison {
-        op: operator(g, &p.op)?,
+        op: operator(g, own, &p.op)?,
         case: word(g, &p.case)?,
         convert,
     };

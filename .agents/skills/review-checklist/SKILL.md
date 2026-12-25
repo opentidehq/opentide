@@ -1,6 +1,6 @@
 ---
 name: review-checklist
-description: opentide's correctness checklist for writing and reviewing code — the defect classes that have actually shipped here (HTTP timeouts and TLS, swallowed errors, exit codes and --json purity, file encodings and line endings, overwriting user files, YAML/KQL/Markdown built from strings, per-tenant settings, CI diff bases, stale caches; in Rust, panics on user input, unsafe, suppressions and layering; whether a function is in scope for formal verification with Verus; snapshot rules (what a snapshot may hold, reviewed diffs, no loosened net)) plus the definition of done for a change. Use before committing any fix or feature, when reviewing a diff or PR, and when touching the connectors (crates/opentide-connectors), the command line (crates/opentide-cli), the Python package (src/opentide) or anything else in the Rust workspace.
+description: opentide's correctness checklist for writing and reviewing code — the defect classes that have actually shipped here (HTTP timeouts and TLS, swallowed errors, exit codes and --json purity, file encodings and line endings, overwriting user files, YAML/KQL/Markdown built from strings, per-tenant settings, CI diff bases, stale caches; in Rust, panics on user input, unsafe, suppressions and layering; whether each function is proved with Verus or says why not; snapshot rules (what a snapshot may hold, reviewed diffs, no loosened net)) plus the definition of done for a change. Use before committing any fix or feature, when reviewing a diff or PR, and when touching the connectors (crates/opentide-connectors), the command line (crates/opentide-cli), the Python package (src/opentide) or anything else in the Rust workspace.
 ---
 
 # Review checklist — opentide
@@ -88,6 +88,9 @@ mistake already fixed somewhere else. Check these on every diff, before the sect
 - [ ] **Names derived from titles collide**: two rules slug to the same filename, or differ
       only by case on macOS/Windows. Detect the collision (suffix with the UUID) and use
       `Path.samefile` for case-only renames.
+- [ ] **A path has more than one name**: the folder a user opens can be under a link (macOS's temporary
+      folder is). Compare resolved paths, name a file as the user named its root, and ask whether a
+      link leads somewhere before calling it broken. CI's Rust tests run in a linked temporary folder.
 - [ ] **State writes are atomic** (a temporary file beside it, then a rename: `write_durable` in
       `crates/opentide-cli/src/commands/deploy_state.rs`).
 - [ ] **Paths from data stay inside the workspace** (no `..`, no absolute paths from YAML).
@@ -199,19 +202,19 @@ and the lint policy: [`rust`](../rust/SKILL.md), [`crates/AGENTS.md`](../../../c
 
 ## Formal verification (any Rust change)
 
-Some code earns a proof rather than more tests: [`verus`](../verus/SKILL.md) says which, and how.
+What can usefully be proved is proved: [`verus`](../verus/SKILL.md) says what that is, and how.
 
-- [ ] **Is a changed function in scope for formal verification?** Apply the five rules in
-      [`verus`](../verus/SKILL.md) section 1 to every new or changed function that computes an
-      offset, a span, a bound, a count, an ordering, a routing decision or a round trip: an exact
-      spec, a costly and quiet failure, an input space beyond tests, within Verus's reach, a stable
-      spec. All five pass → the pull request proves it (once its module is verified), or links its
-      proof issue under the Verus epic (#2587), or opens one. One fails → nothing to do; a reviewer
-      who disagrees names the rule.
+- [ ] **Does each new or changed function answer the two questions?** Should it be proved (can you
+      write in one sentence what must always be true of its result, without repeating the code)? Can
+      it be (none of the four causes in [`verus`](../verus/SKILL.md) section 1 holds)? Both yes → it
+      is proved, or says `// unproved(pending #N)` with an open issue. Else it says
+      `// unproved(<cause>): <reason>` above it. `cargo xtask verify-scope --base origin/development`
+      names the ones that do not.
+- [ ] **Each new "no" was tested.** Give a second agent the function and its reason, and have it try to
+      write the promise. If it can, the reason is a finding. So is one that says the code is async,
+      uses the network, is hard or is covered by tests.
 - [ ] **The scope gate is green.** `cargo xtask verify-scope` passes: a new crate is verified or has
-      its `unverified` entry (the rule it fails, or the issue that plans its proofs), a new file in
-      a verified crate holds a proof or a `//! Verus:` line, and `[modules] baseline` did not grow
-      ([`verus`](../verus/SKILL.md) section 1).
+      its `unverified` entry, and `[modules] baseline` did not grow.
 - [ ] **A verified module stays verified.** `cargo xtask verify` is green; a changed `requires` or
       `ensures` is reviewed as an API change and called out in the PR body; no new `admit`,
       `assume`, `external_body` or `assume_specification` outside the trusted list in

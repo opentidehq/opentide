@@ -1135,10 +1135,10 @@ fn a_rules_tenants_and_remote_ids() {
         append(
             ws,
             ".opentide/configurations/platforms/crowdstrike.toml",
-            "\n[[tenants]]\nname = \"lab\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\nx = 1\n\n\
+            "\n[[tenants]]\nname = \"lab\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\nssl = true\n\n\
              [[tenants]]\nname = \"prod\"\ndescription = \"Production SOC\"\n\
-             strategies = [\"RELEASE\"]\n[tenants.setup]\nx = 1\n\n\
-             [[tenants]]\nname = \"vip\"\nmanual = true\n[tenants.setup]\nx = 1\n",
+             strategies = [\"RELEASE\"]\n[tenants.setup]\nssl = true\n\n\
+             [[tenants]]\nname = \"vip\"\nmanual = true\n[tenants.setup]\nssl = true\n",
         );
         let states = ws.join(".opentide/states/deployment");
         std::fs::create_dir_all(&states).unwrap();
@@ -1666,9 +1666,9 @@ fn with_exclusions(block: &str, file: &str) -> String {
         append(
             ws,
             ".opentide/configurations/platforms/sentinel.toml",
-            "\n[[tenants]]\nname = \"contoso\"\n[tenants.setup]\nx = 1\n\n\
-             [[tenants]]\nname = \"fabrikam\"\n[tenants.setup]\nx = 1\n\n\
-             [[tenants]]\nname = \"vip\"\nmanual = true\n[tenants.setup]\nx = 1\n",
+            "\n[[tenants]]\nname = \"contoso\"\n[tenants.setup]\nssl = true\n\n\
+             [[tenants]]\nname = \"fabrikam\"\n[tenants.setup]\nssl = true\n\n\
+             [[tenants]]\nname = \"vip\"\nmanual = true\n[tenants.setup]\nssl = true\n",
         );
         append(
             ws,

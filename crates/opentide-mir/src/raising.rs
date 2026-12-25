@@ -63,6 +63,7 @@ use crate::value::Value;
 use crate::value::values_of;
 #[cfg(verus_keep_ghost)]
 use crate::view::{alert_of, cap_of, dedup_of, keyed_of, module_of, span_of, terms_of};
+use crate::work::{compare_alerts, compare_raised};
 
 /// Some rows again.
 #[verus_spec(r =>
@@ -387,6 +388,8 @@ fn after_dedup(
                 Dedup::SameEvents(limit) | Dedup::SameValues(_, limit) => span_if(w.env, limit)?,
                 Dedup::Joins(..) => None,
             };
+            let by_events = matches!(dedup, Dedup::SameEvents(_));
+            compare_raised(w.budget, by_events, all, past, limit, w.times.now)?;
             proof_with! { Ghost(formal_rule) }
             let kept = fresh(w, dedup, past, all, waited, limit);
             Ok((None, kept))
@@ -422,6 +425,7 @@ fn after_suppression(
     match &rule.suppression {
         Some((length, by, false)) => {
             let length = span(w.env, length)?;
+            compare_raised(w.budget, false, all, past, Some(length), w.times.now)?;
             proof! { assert(terms_of(by.terms).len() == by.terms@.len()); }
             proof_with! { Ghost(alert_of(*rule)), Ghost(keyed_of(*by)) }
             let r = unsuppressed(w, !by.terms.is_empty(), length, past, all, &of);
@@ -620,6 +624,7 @@ pub(crate) fn sort_out(
             && waiting(h) + tables_of(now@) == all_now by {}
     }
     let all = known?;
+    compare_alerts(w.budget, rule, &all, past)?;
     proof_decl! {
         let ghost tables = all_rows_in(all@);
         let ghost waited = past.waiting@.len();

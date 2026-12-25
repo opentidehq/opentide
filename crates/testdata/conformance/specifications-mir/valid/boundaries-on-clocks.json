@@ -1,0 +1,118 @@
+{
+  "about": "unit boundaries on clocks that are put back, from 02:30 to 02:10, and forward, from 01:59 to 03:00",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          [
+            "back_minute_boundaries",
+            {
+              "call": "date_diff",
+              "args": [{"const": "2026-10-25T00:30:00Z", "type": "time"}, {"const": "2026-10-25T01:10:00Z", "type": "time"}],
+              "unit": "minute",
+              "count": "boundaries",
+              "zone": "Europe/Paris"
+            }
+          ],
+          [
+            "back_minute_elapsed",
+            {
+              "call": "date_diff",
+              "args": [{"const": "2026-10-25T00:30:00Z", "type": "time"}, {"const": "2026-10-25T01:10:00Z", "type": "time"}],
+              "unit": "minute",
+              "count": "elapsed",
+              "zone": "Europe/Paris"
+            }
+          ],
+          [
+            "back_hour_boundaries",
+            {
+              "call": "date_diff",
+              "args": [{"const": "2026-10-25T00:30:00Z", "type": "time"}, {"const": "2026-10-25T01:10:00Z", "type": "time"}],
+              "unit": "hour",
+              "count": "boundaries",
+              "zone": "Europe/Paris"
+            }
+          ],
+          [
+            "back_hour_elapsed",
+            {
+              "call": "date_diff",
+              "args": [{"const": "2026-10-25T00:30:00Z", "type": "time"}, {"const": "2026-10-25T01:10:00Z", "type": "time"}],
+              "unit": "hour",
+              "count": "elapsed",
+              "zone": "Europe/Paris"
+            }
+          ],
+          [
+            "skipped_minute_boundaries",
+            {
+              "call": "date_diff",
+              "args": [{"const": "2026-03-29T00:59:00Z", "type": "time"}, {"const": "2026-03-29T01:00:00Z", "type": "time"}],
+              "unit": "minute",
+              "count": "boundaries",
+              "zone": "Europe/Paris"
+            }
+          ],
+          [
+            "skipped_minute_elapsed",
+            {
+              "call": "date_diff",
+              "args": [{"const": "2026-03-29T00:59:00Z", "type": "time"}, {"const": "2026-03-29T01:00:00Z", "type": "time"}],
+              "unit": "minute",
+              "count": "elapsed",
+              "zone": "Europe/Paris"
+            }
+          ],
+          [
+            "skipped_hour_boundaries",
+            {
+              "call": "date_diff",
+              "args": [{"const": "2026-03-29T00:59:00Z", "type": "time"}, {"const": "2026-03-29T01:00:00Z", "type": "time"}],
+              "unit": "hour",
+              "count": "boundaries",
+              "zone": "Europe/Paris"
+            }
+          ],
+          [
+            "skipped_hour_elapsed",
+            {
+              "call": "date_diff",
+              "args": [{"const": "2026-03-29T00:59:00Z", "type": "time"}, {"const": "2026-03-29T01:00:00Z", "type": "time"}],
+              "unit": "hour",
+              "count": "elapsed",
+              "zone": "Europe/Paris"
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": ["a"],
+          "columns": {
+            "back_minute_boundaries": -20,
+            "back_minute_elapsed": 40,
+            "back_hour_boundaries": 0,
+            "back_hour_elapsed": 0,
+            "skipped_minute_boundaries": 61,
+            "skipped_minute_elapsed": 1,
+            "skipped_hour_boundaries": 2,
+            "skipped_hour_elapsed": 0
+          }
+        }
+      ]
+    }
+  ]
+}

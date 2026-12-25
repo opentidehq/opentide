@@ -67,6 +67,7 @@ const SAMPLES: &[&str] = &[
     "before",
     "every",
     "cross join",
+    "left join",
     "f(1)",
     "a.b",
     "\n",

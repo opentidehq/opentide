@@ -111,7 +111,8 @@ impl CarbonBlack {
     }
 
     /// Deletes, by *permit*, the report *report* under *reports*, which holds
-    /// the IOC *ioc* alone; `false` when the tenant answers its own not-found.
+    /// the IOC *ioc* alone; `false` when the tenant answers its own not-found,
+    /// and no earlier copy of the `DELETE` may have run.
     async fn retire_report(
         cx: TenantContext<'_>,
         org: &Org,
@@ -121,7 +122,7 @@ impl CarbonBlack {
     ) -> Result<bool, DeployError> {
         let (uri, answer) = Self::delete_report(cx, org, reports, permit).await?;
         if names_report(&answer, report) {
-            return Ok(false);
+            return Ok(answer.earlier_copy_may_have_run);
         }
         match sdk_error("DELETE", &uri, &answer) {
             Some(error) => Err(failed(cx, &error, ioc)),
@@ -267,7 +268,7 @@ fn ioc_ids(answer: &Answer, id: &str) -> Option<Vec<String>> {
 /// whole token, other than as a path segment (`/<id>`). A route's `404` that echoes the request
 /// path, an HTML or text body, or JSON that does not name the id is not:
 /// that report could still exist (platform-carbon-black-cloud 1.8).
-fn names_report(answer: &Answer, id: &str) -> bool {
+pub(super) fn names_report(answer: &Answer, id: &str) -> bool {
     answer.status == 404
         && !id.is_empty()
         && serde_json::from_slice::<Value>(&answer.body).is_ok_and(|body| names(&body, id))

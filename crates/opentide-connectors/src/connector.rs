@@ -1025,6 +1025,32 @@ pub const ADOPTED_SUFFIX: &str = "_rule_adopted";
 #[verus_verify]
 pub const RULE_GONE: &str = "rule_gone";
 
+/// What a delete that confirms the tenant's "no such rule" came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deletion {
+    /// The tenant took the `DELETE`.
+    Deleted,
+    /// The rule is confirmed gone, and an earlier copy of the `DELETE` may
+    /// have run ([`crate::answer::Answer::earlier_copy_may_have_run`]): this
+    /// run deleted it. A recorded rule is still looked up by its marker.
+    DeletedUnanswered,
+    /// The rule is confirmed gone with no such copy: nothing was deleted.
+    AlreadyGone,
+}
+
+impl Deletion {
+    /// A rule confirmed gone, *earlier* saying whether a copy of the `DELETE`
+    /// may have run before the answer that found it gone.
+    #[must_use]
+    pub fn confirmed_gone(earlier: bool) -> Self {
+        if earlier {
+            Self::DeletedUnanswered
+        } else {
+            Self::AlreadyGone
+        }
+    }
+}
+
 /// Why a delete that had no permit was not sent, as the message about *what*
 /// (the rule or its object, as a sentence begins with it) on *tenant* says it.
 pub(crate) fn refused_delete(what: &str, tenant: &str, why: Refusal) -> String {
@@ -2255,6 +2281,18 @@ pub enum Retired {
     /// copy is left and its entry kept (deployment-state 1.27, `ownership
     /// check not available`).
     Unavailable,
+}
+
+impl Retired {
+    /// This answer, where a [`Retired::Gone`] that followed a `DELETE` whose
+    /// earlier copy may have run (*earlier*) is the copy this run deleted.
+    #[must_use]
+    pub fn deleted_if(self, earlier: bool) -> Self {
+        match self {
+            Self::Gone if earlier => Self::Deleted,
+            other => other,
+        }
+    }
 }
 
 /// [`Deployer::open`]'s future from a resolution whose failures are connector

@@ -8,6 +8,9 @@
 //! Verus: out of scope (rule 1): the list of the modules
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+// Verus reads its specification of `f64::to_bits`; a normal build, nothing.
+use opentide_spec as _;
+
 pub mod alert;
 pub mod cql;
 pub mod datadog;
@@ -23,12 +26,14 @@ pub mod kql;
 pub mod kuery;
 pub mod language;
 pub mod lucene;
+pub mod made;
 pub mod profile;
 pub mod s1ql;
 pub mod seal;
 pub mod session;
 pub mod sigma;
 pub mod spl;
+pub mod told;
 pub mod words;
 pub mod yaral;
 mod zone;

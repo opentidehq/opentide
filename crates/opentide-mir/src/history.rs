@@ -1,5 +1,4 @@
 //! What a rule raises over all of its runs (specs/mir.md, "The alert level").
-
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -58,6 +57,7 @@ use crate::scope::suits;
 #[cfg(verus_keep_ghost)]
 use crate::shown::_VERUS_VERIFIED_payload;
 use crate::shown::payload;
+use crate::size::{check_given, hold_tables, keep_run};
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::lines_of;
@@ -96,7 +96,6 @@ proof fn lemma_at_start(w: Here, f: World, rows: Table, more: bool)
 }
 
 } // verus!
-
 /// An alert that is raised.
 #[verus_spec(r =>
     requires
@@ -187,7 +186,6 @@ proof fn lemma_raised_with(
 }
 
 } // verus!
-
 /// The alerts that a run raises, after those of before.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -337,7 +335,6 @@ proof fn lemma_known_with(
 }
 
 } // verus!
-
 /// What counts as an earlier alert after a run: that of before, and each alert
 /// it raised.
 #[verus_verify(spinoff_prover)]
@@ -589,7 +586,6 @@ proof fn lemma_left(
 }
 
 } // verus!
-
 /// What is remembered of a run's alerts.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -680,6 +676,9 @@ fn count_up(w: &Here<'_>, rule: &Alert, by: Option<&String>, past: Past) -> Resu
     proof_with! { Ghost(alert_of(*rule)) }
     let counted = guarded(w, &rule.guardrails, by);
     let counted = counted?;
+    let seen = (past.counts.len() as u64).saturating_add(past.raised.len() as u64);
+    w.budget
+        .spend(seen.saturating_mul(rule.guardrails.len() as u64) / 128)?;
     let mut past = past;
     proof_decl! { let ghost was = past; }
     past.counts.push((w.times.now, counted));
@@ -735,7 +734,6 @@ pub open(crate) spec fn leaves(
 }
 
 } // verus!
-
 /// What is left after a run that ended.
 #[verus_spec(r =>
     ensures
@@ -775,6 +773,10 @@ fn ran_on(w: &Here<'_>, rule: &Alert, by: Option<&String>, past: Past) -> Result
         Ok(rows) => rows,
         Err(why) => return stopped(past, why),
     };
+    if let Some(hours) = &rule.active {
+        // Each reads the file of its zone, as a `date_part` does.
+        w.budget.spend((hours.len() as u64).saturating_mul(2))?;
+    }
     proof_with! { Ghost(formal_rule) }
     let active = is_active(&rule.active, w.times.now);
     if !active? {
@@ -785,6 +787,8 @@ fn ran_on(w: &Here<'_>, rule: &Alert, by: Option<&String>, past: Past) -> Result
         Err(why) => return stopped(past, why),
     };
     let now = turned(w, rule, now)?;
+    hold_tables(w.budget, &now)?;
+    hold_tables(w.budget, &past.waiting)?;
     let sorted = match sort_out(w, rule, &past, &now) {
         Ok(sorted) => sorted,
         Err(why) => {
@@ -886,7 +890,6 @@ proof fn lemma_past_anywhere(past: Past, h: History, f: World, g: World, rule: m
 }
 
 } // verus!
-
 /// What one run leaves.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -973,6 +976,8 @@ pub(crate) fn history(
     turns: &Vec<Turn>,
 ) -> Result<Past, Ended> {
     let budget = budget::of(env);
+    check_given(t, env)?;
+    let mut raised: u64 = 0;
     let mut past = Past {
         raised: Vec::new(),
         known: Vec::new(),
@@ -1017,6 +1022,8 @@ pub(crate) fn history(
             continue;
         }
         let turn = &turns[i];
+        budget.spend(t.events.len() as u64 / 128 + 1)?;
+        let had = (past.raised.len(), past.known.len());
         let events = arrived(t, turn.times.now);
         let w = Here {
             module: m,
@@ -1055,6 +1062,7 @@ pub(crate) fn history(
             }
         }
         past = next?;
+        raised = keep_run(&budget, &past, had, raised)?;
         i += 1;
     }
     Ok(past)

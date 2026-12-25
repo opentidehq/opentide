@@ -1311,6 +1311,46 @@ ops = [
 ]
 
 [[kind]]
+id = "spl-type-mismatch"
+codes = ["spl_type_mismatch"]
+severity = "error"
+command = ["validate"]
+target = { family = "rule", platform = "splunk" }
+ops = [
+    { op = "set", path = "configurations.splunk.query", value = "index=main | where len(user) = \"5\"\n" },
+]
+
+[[kind]]
+id = "spl-command-arguments"
+codes = ["spl_command_arguments"]
+severity = "error"
+command = ["validate"]
+target = { family = "rule", platform = "splunk" }
+ops = [
+    { op = "set", path = "configurations.splunk.query", value = "index=main | dedup user, host, user\n" },
+]
+
+[[kind]]
+id = "spl-function-arguments"
+codes = ["spl_function_arguments"]
+severity = "error"
+command = ["validate"]
+target = { family = "rule", platform = "splunk" }
+ops = [
+    { op = "set", path = "configurations.splunk.query", value = "index=main | eval x=len(a, b)\n" },
+]
+
+[[kind]]
+id = "spl-unknown-function"
+codes = ["spl_unknown_function"]
+severity = "warning"
+command = ["lint"]
+target = { family = "rule", platform = "splunk" }
+ops = [
+    { op = "set", path = "configurations.splunk.query", value = "index=main | eval x=frobnicate(a)\n" },
+]
+
+[[kind]]
 id = "spl-unknown-command"
 codes = ["spl_unknown_command"]
 severity = "warning"

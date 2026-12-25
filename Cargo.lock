@@ -4142,6 +4142,7 @@ dependencies = [
  "opentide-s1ql",
  "opentide-semantics",
  "opentide-sigma",
+ "opentide-spec",
  "opentide-spl",
  "opentide-yaral",
  "rowan",
@@ -4205,12 +4206,19 @@ dependencies = [
 name = "opentide-mir"
 version = "1.5.2"
 dependencies = [
+ "base64 0.23.1",
  "insta",
+ "jiff",
+ "jiff-tzdb",
  "opentide-real",
  "opentide-semantics",
  "opentide-spec",
+ "opentide-unicode",
+ "opentide-zones",
+ "percent-encoding",
  "proptest",
  "serde_json",
+ "sha2 0.11.3",
  "vstd",
 ]
 
@@ -4387,6 +4395,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "opentide-unicode"
+version = "1.5.2"
+dependencies = [
+ "opentide-semantics",
+ "vstd",
+]
+
+[[package]]
 name = "opentide-wasm"
 version = "1.5.2"
 dependencies = [
@@ -4470,6 +4486,15 @@ dependencies = [
  "rowan",
  "serde",
  "toml",
+ "vstd",
+]
+
+[[package]]
+name = "opentide-zones"
+version = "1.5.2"
+dependencies = [
+ "jiff-tzdb",
+ "opentide-semantics",
  "vstd",
 ]
 

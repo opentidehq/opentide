@@ -175,6 +175,12 @@ impl Resolved {
         checks::workspace_issues(self.tree.node())
     }
 
+    /// [`Resolved::issues`], each with the key of its file and its message
+    /// without the place ([`checks::document_issues`]).
+    pub fn document_issues(&self) -> Vec<(String, super::Finding)> {
+        checks::document_issues(self.tree.node())
+    }
+
     /// The `platforms` table: every platform's merged configuration, by
     /// identifier (the 0.x `systems` merged in).
     pub fn platforms(&self) -> Option<Node<'_>> {

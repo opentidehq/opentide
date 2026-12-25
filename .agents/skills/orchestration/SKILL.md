@@ -165,7 +165,9 @@ sessions held 32 of the 47 open issues, and none had an assignee.
   it. A bug goes on the next release unless its fix is too large or too risky for it; a feature goes
   on the release that has room for it, never on one whose scope is closed. An epic is on the release
   of its last sub-issue. When none fits, take the most sensible one and say so in the issue. Move
-  the issue when its fix moves. Other repositories: the specifications' milestones are named for the
+  the issue when its fix moves. The line `Scope: locked` in a milestone's description closes a
+  release: the nightly then books its survivors and other findings on the release after it
+  (`scripts/ci/run_report.py`). Other repositories: the specifications' milestones are named for the
   opentide release that implements them (`opentide 2.0.0`), the rest use their own versions.
 - **Check** after claiming. Assigning is not a lock: if another session holds an older **live**
   claim (not "Released") on the same work, that session keeps it. Delete your comment and leave the
@@ -180,6 +182,10 @@ sessions held 32 of the 47 open issues, and none had an assignee.
 - **Release** what you stop working on: change the state to "Released", say what is done and what is
   left, and remove the assignee. A blocked issue stays assigned only while its owner means to
   resume it.
+- **Close a scheduled run's issue when its round is handled.** A "Nightly CI failure" or a "Mutation
+  testing report" closes once every failure or survivor it names has its merged fix or its answer.
+  Never keep one open to see whether the next night is green: a new failure opens a new issue. What
+  is left over gets an issue of its own.
 - **A claim that looks dead** (its session is archived or silent, and its PR closed or missing) goes
   to the orchestrator, or to the user when there is none. They check the session and the PR, then
   release or reassign it. A worker never takes it over on its own.

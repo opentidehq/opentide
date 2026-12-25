@@ -151,35 +151,17 @@ impl Walker<'_> {
     fn node(&mut self, node: &SyntaxNode, parent: Option<K>) {
         match node.kind() {
             K::OR_EXPR => {
-                with_ast(node, |n: ast::OrExpr| {
-                    let and = n.exprs().find_map(|e| match e {
-                        ast::Expr::AndExpr(and) => Some(and.syntax().clone()),
-                        _ => None,
-                    });
-                    self.mixed_boolean(n.syntax(), and);
-                });
+                self.mixed_boolean(node, K::AND_EXPR);
                 self.or_free_text(node);
             }
-            K::VALUE_OR_EXPR => with_ast(node, |n: ast::ValueOrExpr| {
-                let and = n.value_exprs().find_map(|e| match e {
-                    ast::ValueExpr::ValueAndExpr(and) => Some(and.syntax().clone()),
-                    _ => None,
-                });
-                self.mixed_boolean(n.syntax(), and);
-            }),
-            K::AND_EXPR => with_ast(node, |n: ast::AndExpr| {
-                let clauses: Vec<Clause> = n.exprs().map(Clause::of_expr).collect();
-                self.lowercase_operators(&clauses, false);
-            }),
-            K::VALUE_AND_EXPR => with_ast(node, |n: ast::ValueAndExpr| {
-                let clauses: Vec<Clause> = n.value_exprs().map(Clause::of_value).collect();
-                self.lowercase_operators(&clauses, true);
-            }),
+            K::VALUE_OR_EXPR => self.mixed_boolean(node, K::VALUE_AND_EXPR),
+            K::AND_EXPR => self.lowercase_operators(node, ast::Expr::can_cast, false),
+            K::VALUE_AND_EXPR => self.lowercase_operators(node, ast::ValueExpr::can_cast, true),
             K::TERM => {
                 self.term = TermFlags::default();
                 // A term under a field clause is its value (`FieldClause = Field ':' value`).
                 if parent == Some(K::FIELD_CLAUSE) {
-                    with_ast(node, |n: ast::Term| self.leading_minus(&n));
+                    self.leading_minus(node);
                 }
                 self.term_node(node, parent);
             }
@@ -273,9 +255,10 @@ impl Walker<'_> {
     }
 
     /// A field's value that starts with an unescaped `-`.
-    fn leading_minus(&mut self, term: &ast::Term) {
-        let node = term.syntax();
-        if node.first_token().is_some_and(|t| t.kind() == K::MINUS) {
+    fn leading_minus(&mut self, node: &SyntaxNode) {
+        let green = node.green();
+        let first = green.children().next();
+        if first.is_some_and(|piece| K::from_raw(piece.kind()) == K::MINUS) {
             self.term.special = true;
             self.push(
                 codes::DATADOG_UNESCAPED_SPECIAL,
@@ -400,6 +383,10 @@ impl Walker<'_> {
     /// Curly quotes: a pair `“…”` is one mistake, reported on its opening quote; a closing
     /// quote with none open is reported on its own.
     fn curly_quotes(&mut self, token: &SyntaxToken) {
+        // Most words are plain ASCII, which holds no curly quote.
+        if token.text().is_ascii() {
+            return;
+        }
         let mut report = false;
         for c in token.text().chars() {
             match c {
@@ -425,13 +412,16 @@ impl Walker<'_> {
     }
 
     /// An OR beside an AND, written or implied, with no parentheses between them: `node` is
-    /// the OR, `and` its first AND operand.
-    fn mixed_boolean(&mut self, node: &SyntaxNode, and: Option<SyntaxNode>) {
-        let Some(first) = and else {
+    /// the OR, `and` the kind of an AND in it. Read off the green children, as
+    /// [`Walker::range`] says why.
+    fn mixed_boolean(&mut self, node: &SyntaxNode, and: K) {
+        let green = node.green();
+        let first = operands(green, node.text_range().start()).find(|(kind, ..)| *kind == and);
+        let Some((_, first, _)) = first else {
             return;
         };
         // `shorten` reads a bounded prefix: nested ORs do not re-read their whole text.
-        let group = shorten(self.text(first.text_range()));
+        let group = shorten(self.text(first));
         self.push(
             codes::DATADOG_MIXED_BOOLEAN,
             Severity::Warning,
@@ -444,34 +434,47 @@ impl Walker<'_> {
     }
 
     /// `and`, `or`, `not` in a lower-case spelling where an operator was meant: between two
-    /// clauses that are not free text, or anywhere in a value group (`value`). `clauses` are the
-    /// operands of one AND.
-    fn lowercase_operators(&mut self, clauses: &[Clause], value: bool) {
-        for (i, clause) in clauses.iter().enumerate() {
-            let Some((term, word)) = clause
-                .term
-                .as_ref()
-                .and_then(|t| Some((t, lowercase_operator(t)?)))
-            else {
+    /// clauses that are not free text, or anywhere in a value group (`value`). `node` is the AND,
+    /// whose operands are the children of a kind `is_operand` takes: read off the green tree, as
+    /// [`Walker::range`] says why, and nothing is kept of the ones before.
+    fn lowercase_operators(&mut self, node: &SyntaxNode, is_operand: fn(K) -> bool, value: bool) {
+        let green = node.green();
+        // Whether the operand before is one that is not free text.
+        let mut after_field = false;
+        // A word after such an operand: a finding if the next operand is not free text either.
+        let mut waiting: Option<(TextRange, &str)> = None;
+        for (kind, range, operand) in operands(green, node.text_range().start()) {
+            if !is_operand(kind) {
                 continue;
-            };
-            let between_fields = i > 0
-                && i + 1 < clauses.len()
-                && !clauses[i - 1].free_text
-                && !clauses[i + 1].free_text;
-            if value || between_fields {
-                let upper = word.to_ascii_uppercase();
-                self.push(
-                    codes::DATADOG_LOWERCASE_OPERATOR,
-                    Severity::Warning,
-                    format!(
-                        "`{word}` is searched as a word, not as an operator: operators are upper \
-                         case (`{upper}`)"
-                    ),
-                    span(term.syntax().text_range()),
-                );
             }
+            let free_text = matches!(kind, K::TERM | K::PHRASE);
+            if let Some((range, word)) = waiting.take().filter(|_| !free_text) {
+                self.lowercase_operator(range, word);
+            }
+            if kind == K::TERM
+                && let Some(word) = lowercase_operator(operand)
+            {
+                if value {
+                    self.lowercase_operator(range, word);
+                } else if after_field {
+                    waiting = Some((range, word));
+                }
+            }
+            after_field = !free_text;
         }
+    }
+
+    fn lowercase_operator(&mut self, range: TextRange, word: &str) {
+        let upper = word.to_ascii_uppercase();
+        self.push(
+            codes::DATADOG_LOWERCASE_OPERATOR,
+            Severity::Warning,
+            format!(
+                "`{word}` is searched as a word, not as an operator: operators are upper case \
+                 (`{upper}`)"
+            ),
+            span(range),
+        );
     }
 
     /// A bare key: a dotted one is searched as a tag; `_exists_` and `_missing_` are the
@@ -759,9 +762,13 @@ impl Walker<'_> {
     /// colon this leaves in a value gets that error instead.
     fn glued_operator(&mut self, token: &SyntaxToken, parent: K) {
         let text = token.text();
-        if !has_glued_operator(text)
-            || parent == K::TERM && std::mem::replace(&mut self.term.glued_reported, true)
-        {
+        // `term_node` read every word of a term already.
+        let glued = if parent == K::TERM {
+            self.term.glued && has_glued_operator(text)
+        } else {
+            has_glued_operator(text)
+        };
+        if !glued || parent == K::TERM && std::mem::replace(&mut self.term.glued_reported, true) {
             return;
         }
         let word = shorten(text);
@@ -861,46 +868,35 @@ fn with_ast<N: AstNode<Language = Lang>>(node: &SyntaxNode, check: impl FnOnce(N
     }
 }
 
-/// An operand of an AND, as [`Walker::lowercase_operators`] reads it.
-struct Clause {
-    /// The operand, when it is a term.
-    term: Option<ast::Term>,
-    /// Whether it is free text (a term or a phrase without a field).
-    free_text: bool,
-}
-
-impl Clause {
-    fn of_expr(expr: ast::Expr) -> Self {
-        let free_text = matches!(expr, ast::Expr::Term(_) | ast::Expr::Phrase(_));
-        let term = match expr {
-            ast::Expr::Term(term) => Some(term),
-            _ => None,
-        };
-        Clause { term, free_text }
-    }
-
-    fn of_value(expr: ast::ValueExpr) -> Self {
-        let free_text = matches!(expr, ast::ValueExpr::Term(_) | ast::ValueExpr::Phrase(_));
-        let term = match expr {
-            ast::ValueExpr::Term(term) => Some(term),
-            _ => None,
-        };
-        Clause { term, free_text }
-    }
+/// The nodes directly in `green`, which starts at `start`: the kind, the range and the green node
+/// of each.
+fn operands(
+    green: &rowan::GreenNodeData,
+    start: rowan::TextSize,
+) -> impl Iterator<Item = (K, TextRange, &rowan::GreenNodeData)> {
+    let mut at = start;
+    green.children().filter_map(move |child| {
+        let range = TextRange::at(at, child.text_len());
+        at = range.end();
+        let node = child.into_node()?;
+        Some((K::from_raw(node.kind()), range, node))
+    })
 }
 
 /// The word of a one-word term that spells an operator in a case Datadog does not read as one.
-fn lowercase_operator(term: &ast::Term) -> Option<String> {
-    let node = term.syntax();
-    let token = node.first_token()?;
-    if token.kind() != K::WORD || node.last_token().as_ref() != Some(&token) {
+fn lowercase_operator(term: &rowan::GreenNodeData) -> Option<&str> {
+    let mut pieces = term.children();
+    let (Some(NodeOrToken::Token(token)), None) = (pieces.next(), pieces.next()) else {
+        return None;
+    };
+    if K::from_raw(token.kind()) != K::WORD {
         return None;
     }
     let text = token.text();
     let is_operator = ["and", "or", "not"]
         .iter()
         .any(|op| text.eq_ignore_ascii_case(op));
-    (is_operator && text != text.to_ascii_uppercase()).then(|| text.to_owned())
+    (is_operator && text.bytes().any(|b| b.is_ascii_lowercase())).then_some(text)
 }
 
 /// The field's and the value's ranges of a field clause starting at `start`, when its value
@@ -954,7 +950,12 @@ fn has_duration_unit(node: &rowan::GreenNodeData) -> bool {
 
 /// Whether a word holds `&&` or `||`: an operator that touches a term.
 fn has_glued_operator(text: &str) -> bool {
-    text.contains("&&") || text.contains("||")
+    // Two bytes at a time: a search for a text sets up more than a word's length costs.
+    let bytes = text.as_bytes();
+    bytes
+        .iter()
+        .zip(bytes.iter().skip(1))
+        .any(|(a, b)| a == b && matches!(a, b'&' | b'|'))
 }
 
 /// Whether a value is a regular expression between slashes (`/ab+c/`): it starts and ends with
@@ -1019,6 +1020,9 @@ fn has_unescaped_dot(text: &str) -> bool {
 /// Whether a phrase holds a `*` or `?` next to a letter or a digit: `"*test*"`, not `"*"` or
 /// `"SELECT *"`.
 fn wildcard_in_phrase(phrase: &str) -> bool {
+    if !phrase.bytes().any(|b| matches!(b, b'*' | b'?')) {
+        return false;
+    }
     let chars: Vec<char> = phrase.chars().collect();
     chars.iter().enumerate().any(|(i, &c)| {
         matches!(c, '*' | '?')

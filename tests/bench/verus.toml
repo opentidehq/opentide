@@ -21,10 +21,10 @@ factor = 2.0
 slack = 100.0
 
 # About how long each crate takes on CI's runner (ubuntu-latest, 4 vCPU), in seconds, proving beside
-# the others: the median of five push runs of 24 December 2026 (one run for `opentide-lower`). It
-# plans the proof job's shards (scripts/ci/changes.py) and the nightly's spec gaps
-# (scripts/ci/nightly_mutants.py), and holds nothing. Refresh it from the jobs' logs when a crate's
-# time has clearly changed.
+# the others: the median of five push runs of 24 December 2026 (`opentide-lower`: one run by itself,
+# on four cores, of 25 December). It plans the proof job's shards (scripts/ci/changes.py) and the
+# nightly's spec gaps (scripts/ci/nightly_mutants.py), and holds nothing. Refresh it from the jobs'
+# logs when a crate's time has clearly changed.
 [seconds]
 opentide-analysis = 6.3
 opentide-cassette = 4.1
@@ -44,13 +44,13 @@ opentide-highlight = 5.7
 opentide-kql = 21.3
 opentide-kuery = 40.0
 opentide-leql = 4.7
-opentide-lower = 2.4
+opentide-lower = 42.6
 opentide-lsp = 14.1
 opentide-lucene = 18.5
 opentide-mir = 485.7
 opentide-parse = 31.7
 opentide-real = 1.1
-opentide-s1ql = 18.0
+opentide-s1ql = 33.7
 opentide-schema = 56.6
 opentide-semantics = 269.5
 opentide-sigma = 5.8
@@ -58,7 +58,8 @@ opentide-spec = 7.0
 opentide-spl = 47.7
 opentide-workspace = 27.9
 opentide-yara = 4.7
-opentide-yaral = 9.5
+opentide-yaral = 17.8
+opentide-zones = 1.4
 
 [budget]
 opentide-analysis = 10.3
@@ -67,24 +68,24 @@ opentide-cli = 17.6
 opentide-compile = 133.2
 opentide-connectors = 70.5
 opentide-core = 409.6
-opentide-cql = 211.9
+opentide-cql = 246.8
 opentide-datadog = 233.7
 opentide-dataset = 1.2
 opentide-ecs = 26.8
 opentide-eql = 88.3
 opentide-esql = 37.7
-opentide-exabeam = 23.8
-opentide-falco = 83.1
+opentide-exabeam = 98.4
+opentide-falco = 103.1
 opentide-highlight = 1.9
 opentide-kql = 79.3
 opentide-kuery = 188.8
 opentide-leql = 5.1
-opentide-lower = 0.7
+opentide-lower = 113.8
 opentide-lsp = 23.1
 opentide-lucene = 82.0
 opentide-mir = 1317.1
 opentide-parse = 441.5
-opentide-s1ql = 55.5
+opentide-s1ql = 146.1
 opentide-schema = 57.1
 opentide-semantics = 686.2
 opentide-sigma = 15.8
@@ -92,4 +93,4 @@ opentide-spec = 5.7
 opentide-spl = 261.3
 opentide-workspace = 35.1
 opentide-yara = 3.6
-opentide-yaral = 5.4
+opentide-yaral = 62.4

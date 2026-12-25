@@ -671,6 +671,66 @@ mod tests {
         );
     }
 
+    /// What decides an Elastic rule's alerts and a search of its text leaves
+    /// out: its own `filters`, or the exclusions deploy adds to them there.
+    #[test]
+    fn what_a_search_leaves_out_is_the_filters_or_the_exclusions() {
+        let day = jiff::civil::date(2026, 1, 1);
+        let left = |platform: &str, body: &str, tenant: &str| {
+            let rule = rule(&format!("{HEAD}configurations:\n  {platform}:\n{body}"));
+            let query = rule_queries(&rule, platform).unwrap().remove(0);
+            query.left_out(tenant, day).unwrap()
+        };
+        let excluded = "    exclusions:\n      - name: a\n        reason: r\n        owner: o\n        \
+                        match: [{field: host.name, is: b}]\n        tenants: [lab]\n";
+        let filters = "    filters: [{field: f, value: v}]\n";
+        for kind in ["query", "eql"] {
+            let body = format!("    type: {kind}\n    query: a\n{filters}");
+            assert_eq!(left("elastic", &body, "lab"), Some("filters"), "{kind}");
+        }
+        let kuery = format!("    type: query\n    query: a:1\n{excluded}");
+        assert_eq!(left("elastic", &kuery, "lab"), Some("exclusions"));
+        assert_eq!(left("elastic", &kuery, "prod"), None);
+        let plain = "    type: query\n    query: a:1\n";
+        assert_eq!(left("elastic", plain, "lab"), None);
+        // An `esql` query and a Splunk search hold their exclusions.
+        let esql = format!("    type: esql\n    query: FROM logs\n{excluded}");
+        assert_eq!(left("elastic", &esql, "lab"), None);
+        let splunk = format!("    status: STAGING\n    query: index=a\n{excluded}");
+        assert_eq!(left("splunk", &splunk, "lab"), None);
+    }
+
+    /// The entries of `exclusions.toml` that a search of an Elastic rule does
+    /// not apply are said once, beside the block's own, and not at all when
+    /// none targets the rule.
+    #[test]
+    fn an_elastic_search_says_once_that_shared_exclusions_are_not_applied() {
+        let file = opentide_schema::configuration::exclusions::read_layers([(
+            "exclusions.toml",
+            "[[exclusions]]\nname = \"scanner\"\nreason = \"r\"\nowner = \"o\"\n\
+             expires = 2999-01-01\n[exclusions.conditions]\nrules = \
+             [\"00000000-0000-4000-8000-0000000000ab\"]\n\
+             [[exclusions.match.elastic]]\nfield = \"host.name\"\nis = \"a\"\n",
+        )]);
+        let note = |head: &str, body: &str| {
+            let rule = rule(&format!(
+                "{head}configurations:\n  elastic:\n    type: query\n    query: a:1\n{body}"
+            ));
+            let mut query = rule_queries(&rule, "elastic").unwrap().remove(0);
+            query.share(&file, &rule, "elastic");
+            assert_eq!(query.faults, []);
+            query.note
+        };
+        let head = HEAD.replace("AA", "ab");
+        let once = Some("the rule's exclusions are not applied");
+        assert_eq!(note(&head, "").as_deref(), once);
+        let own = "    exclusions:\n      - name: a\n        reason: r\n        owner: o\n        \
+                   match: [{field: host.name, is: b}]\n";
+        assert_eq!(note(&head, own).as_deref(), once);
+        let other = head.replace("ab", "cd");
+        assert_eq!(note(&other, ""), None);
+    }
+
     fn texts(rule: &Rule, platform: &str) -> Vec<String> {
         rule_queries(rule, platform)
             .unwrap()

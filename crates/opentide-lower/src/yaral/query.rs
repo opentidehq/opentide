@@ -561,6 +561,8 @@ impl Lowering<'_, '_> {
                         "a join with no keys is made of the inputs this names",
                     );
                 }
+                // The whole query is a box: `Lowering::refused`.
+                ast::Statement::OuterJoin(outer) => self.session.stage(span(outer.syntax())),
                 // The lines of a section are one `and`, so an `and` written on
                 // one of them is a part of the same chain.
                 ast::Statement::Expr(expr) => conjuncts.extend(chain(expr, Connective::All)),

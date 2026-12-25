@@ -1,6 +1,7 @@
-//! `exclusion_field_unknown`: a condition on a field that the platform's
-//! catalogue does not have, where opentide has one (exclusions 1.0,
-//! diagnostics). A tenant adds fields, so it is a warning, and nothing is
+//! The fields a condition can be on, as far as opentide knows them: what a
+//! language server offers ([`offered_fields`]) and what
+//! `exclusion_field_unknown` warns about, a condition on a field that the
+//! platform's catalogue does not have (exclusions 1.0, diagnostics). A tenant adds fields, so it is a warning, and nothing is
 //! said where the catalogue cannot tell:
 //!
 //! - Sentinel and Defender: the columns of the query's tables, with the ones
@@ -21,7 +22,7 @@
 //!
 //! Verus: out of scope (rule 3): looks names up in catalogues, tested per platform
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use indexmap::IndexMap;
@@ -31,10 +32,10 @@ use opentide_core::json::Json;
 use opentide_kql::output::{Documented, documented_columns};
 use opentide_kql::{Catalog, Dialect};
 use opentide_schema::objects::platform::Exclusion;
-use opentide_schema::objects::platform::exclusion::Condition;
+use opentide_schema::objects::platform::exclusion::{Condition, is_field_name};
 use opentide_schema::platforms::PlatformId;
 
-use super::{Language, Target, language_fault};
+use super::{Lands, Language, Target, lands, language_fault};
 
 /// What one run has worked out already: many rules read the same table, and
 /// the entries of `exclusions.toml` reach every one of them.
@@ -141,6 +142,50 @@ fn columns_of(base: &str, platform: PlatformId) -> Option<Arc<Documented>> {
     Some(Arc::new(built_in))
 }
 
+/// The fields a condition of an entry of the `platform` block `block` can be
+/// on where its filter lands, under the datasets in use: the columns of the
+/// query's result where it lands on rows (KQL, and ES|QL), and the ECS fields
+/// of a rule whose `filters` read ECS indices only. Only names the compiler
+/// takes. `None` where they are not known, as `exclusion_field_unknown` says
+/// nothing there.
+pub fn offered_fields(platform: PlatformId, block: &Json) -> Option<Vec<String>> {
+    let query = || block.get("query").and_then(Json::as_str);
+    let found: Vec<String> = match (lands(platform, Some(block))?, platform) {
+        (Lands::Rows, PlatformId::Sentinel | PlatformId::MicrosoftDefender) => {
+            columns_of(query()?, platform)?.columns.clone()
+        }
+        (Lands::Rows, PlatformId::Elastic) => opentide_esql::output_columns(query()?)?,
+        (Lands::Events, PlatformId::Elastic) => {
+            let indices = ecs_indices(block)?;
+            let declared = opentide_ecs::declared_fields(&indices);
+            let ecs = opentide_ecs::fields()
+                .iter()
+                .map(|field| field.name.clone());
+            ecs.chain(declared.into_keys()).collect()
+        }
+        _ => return None,
+    };
+    let mut seen = HashSet::new();
+    let fields: Vec<String> = found
+        .into_iter()
+        .filter(|name| is_field_name(platform.as_str(), name) && seen.insert(name.clone()))
+        .collect();
+    (!fields.is_empty()).then_some(fields)
+}
+
+/// The indices of an Elastic rule, where each holds ECS documents.
+fn ecs_indices(block: &Json) -> Option<Vec<&str>> {
+    // A data view's indices are the tenant's to say.
+    if block.get("data_view_id").is_some_and(|id| !id.is_null()) {
+        return None;
+    }
+    let Some(Json::Array(index)) = block.get("index") else {
+        return None;
+    };
+    let indices: Vec<&str> = index.iter().filter_map(Json::as_str).collect();
+    opentide_ecs::indices_are_ecs(&indices).then_some(indices)
+}
+
 /// Why the field of `condition` is no column of the query's tables.
 fn not_a_column(
     memo: &Memo,
@@ -187,17 +232,7 @@ fn not_a_column(
 /// Why the field of `condition` looks like a misspelt ECS field, where the
 /// rule reads ECS indices only.
 fn not_ecs(block: &Json, condition: &Condition) -> Option<String> {
-    // A data view's indices are the tenant's to say.
-    if block.get("data_view_id").is_some_and(|id| !id.is_null()) {
-        return None;
-    }
-    let Some(Json::Array(index)) = block.get("index") else {
-        return None;
-    };
-    let indices: Vec<&str> = index.iter().filter_map(Json::as_str).collect();
-    if !opentide_ecs::indices_are_ecs(&indices) {
-        return None;
-    }
+    let indices = ecs_indices(block)?;
     let field = condition.field.as_str();
     let near = opentide_ecs::with_declared_fields(&indices, || opentide_ecs::unknown_field(field))?;
     Some(format!(

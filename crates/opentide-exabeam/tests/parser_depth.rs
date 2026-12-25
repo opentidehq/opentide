@@ -3,7 +3,7 @@
 //! parses at `MAX_DEPTH` levels with no error, one level past it is one error and no
 //! overflow, and a long chain is flat.
 //!
-//! The limit is 200 levels of groups, `NOT`s and `FOREACH`s (`src/parser.rs`), the reference
+//! The limit is 200 levels of groups and `NOT`s (`src/parser.rs`), the reference
 //! checker's: the floor of `EXABEAM_NEST_FLOOR` in
 //! `crates/opentide-analysis/tests/deep_queries.rs`.
 
@@ -46,8 +46,8 @@ fn parse_on_small_stack(name: &'static str, source: String) -> (Vec<ErrorKind>, 
     out
 }
 
-/// Each recursive construct, `d` levels deep, as a valid query: a group, a `NOT` and a
-/// `FOREACH` are a level each, and so is the term inside them all.
+/// Each recursive construct, `d` levels deep, as a valid query: a group and a `NOT` are
+/// a level each, and so is the term inside them all.
 fn constructs(d: usize) -> Vec<(&'static str, String)> {
     let n = d - 1;
     let rep = |open: &str, core: &str, close: &str, n: usize| {
@@ -73,12 +73,12 @@ fn constructs(d: usize) -> Vec<(&'static str, String)> {
             format!("{} | SELECT a LIMIT 1", rep("(", "a:b", ")", n)),
         ),
         (
-            "groups in a foreach",
-            format!("a:b | FOREACH c [{}]", rep("(", "d:e", ")", n - 1)),
+            "nots in a statement",
+            format!("SELECT a WHERE {}", rep("NOT ", "a:b", "", n)),
         ),
         (
-            "foreach in a foreach",
-            format!("a:b | {}", rep("FOREACH c [", "d:e", "]", n)),
+            "groups in a foreach",
+            format!("a:b | FOREACH c [{}]", rep("(", "d:e", ")", n)),
         ),
     ]
 }

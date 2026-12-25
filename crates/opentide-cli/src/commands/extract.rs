@@ -60,8 +60,9 @@ pub(crate) fn config_refusal(platform: &str, cx: &Context<'_>) -> Option<Report>
     let command = format!("generate extract {platform}");
     match super::open_for(&command, options) {
         Ok(workspace) => {
-            let typed = opentide_compile::config::Config::from_resolved(
+            let typed = opentide_compile::config::Config::for_platform(
                 &workspace.configuration().resolved,
+                platform,
             );
             crate::app::release(workspace);
             typed
@@ -76,9 +77,11 @@ pub(crate) fn config_refusal(platform: &str, cx: &Context<'_>) -> Option<Report>
 fn configured(cx: &Context<'_>, platform: &str) -> Result<(Vec<Configured>, PathBuf), String> {
     let (shown, options) = placement(cx.repo, cx.env, cx.cwd);
     let workspace = open(options)?;
-    let config =
-        opentide_compile::config::Config::from_resolved(&workspace.configuration().resolved)
-            .map_err(|error| error.to_string())?;
+    let config = opentide_compile::config::Config::for_platform(
+        &workspace.configuration().resolved,
+        platform,
+    )
+    .map_err(|error| error.to_string())?;
     let tenants = opentide_compile::plan::tenants(&config, &PlatformKey::new(platform))
         .iter()
         .map(|tenant| Configured {
