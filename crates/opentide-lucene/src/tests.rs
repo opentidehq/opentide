@@ -3527,3 +3527,143 @@ fn a_carbon_black_network_is_a_value() {
         assert_eq!(found.tokens.len(), plain.tokens.len(), "{query:?}");
     }
 }
+
+/// The leaf the parser reads for each value, and the queries no dialect but Carbon Black's takes.
+#[test]
+fn a_carbon_black_network_is_one_term_with_its_own_text() {
+    let terms = |query: &str| -> Vec<String> {
+        syntax_tree_in(query, Dialect::CarbonBlack)
+            .unwrap_or_else(|| panic!("{query:?} parses"))
+            .descendants_with_tokens()
+            .filter_map(rowan::NodeOrToken::into_token)
+            .filter(|t| matches!(t.kind(), SyntaxKind::Term | SyntaxKind::Phrase))
+            .map(|t| t.text().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        terms("netconn_ipv4:192.168.0.0/24"),
+        ["netconn_ipv4", "192.168.0.0/24"]
+    );
+    assert_eq!(
+        terms("(a:b OR -netconn_local_ipv4:10.0.0.0/8^2)"),
+        ["a", "b", "netconn_local_ipv4", "10.0.0.0/8"]
+    );
+    // The vendor's other examples.
+    assert_eq!(
+        terms("netconn_ipv4:192.168.0.10"),
+        ["netconn_ipv4", "192.168.0.10"]
+    );
+    for network in ["\"2001:db8::/127\"", "\"192.168.0.0/24\""] {
+        assert_eq!(
+            terms(&format!("netconn_ipv6:{network}")),
+            ["netconn_ipv6", network]
+        );
+    }
+    let found = analyze_with("netconn_ipv6:\"2001:db8::/127\"", Dialect::CarbonBlack).diagnostics;
+    assert!(found.is_empty(), "{found:?}");
+    for dialect in [
+        Dialect::Elastic,
+        Dialect::Graylog,
+        Dialect::Esql { lenient: true },
+    ] {
+        assert!(syntax_tree_in("netconn_ipv4:192.168.0.0/24", dialect).is_none());
+    }
+}
+
+/// A `/` outside a network is a regular expression's, in this dialect too.
+#[test]
+fn a_network_in_a_regexp_or_a_phrase_is_its_text() {
+    for query in [
+        "a:/ netconn_ipv4:10.0.0.0/",
+        "a:\"x netconn_ipv4:10.0.0.0/8 y\"",
+        "netconn_ipv4:/10.*/",
+        // `/8/` is a regular expression.
+        "netconn_ipv4:10.0.0.0/8/9",
+    ] {
+        let green = |tree: Option<SyntaxNode>| tree.expect("parses").green().to_owned();
+        assert_eq!(
+            green(syntax_tree_in(query, Dialect::CarbonBlack)),
+            green(syntax_tree(query)),
+            "{query:?}"
+        );
+    }
+    for query in [
+        "netconn_ipv4:10.0.0.0/",
+        "netconn_ipv4:10.0.0.0/256",
+        "netconn_ipv4:10.0.0.0/8a",
+        "netconn_ipv4: 10.0.0.0/8",
+        // A no-break space is a term's character.
+        "netconn_ipv4:10.0.0.0/8\u{a0}AND a:b",
+        "netconn_ipv4:x:10.0.0.0/8",
+        "netconn_ipv4:10.0.0.0 /8",
+        "10.0.0.0/8",
+        ":10.0.0.0/8",
+    ] {
+        assert!(!parses_dialect(query, Dialect::CarbonBlack), "{query:?}");
+    }
+    assert!(parses_dialect(
+        "netconn_ipv4:10.0.0.0/32",
+        Dialect::CarbonBlack
+    ));
+}
+
+/// The dialect changes nothing but a network: every short text of these pieces reads as
+/// Elasticsearch's, once the `/` of each network is another character.
+#[test]
+fn the_carbon_black_dialect_differs_only_in_networks() {
+    const PIECES: [&str; 12] = [
+        "netconn_ipv4:",
+        ":",
+        "10.0.0.0",
+        "/8",
+        "/",
+        "a",
+        " ",
+        "(",
+        ")",
+        "^2",
+        "\"",
+        "[",
+    ];
+    let mut layer = vec![String::new()];
+    let mut networks = 0;
+    for _ in 0..5 {
+        layer = layer
+            .iter()
+            .flat_map(|s| PIECES.iter().map(move |p| format!("{s}{p}")))
+            .collect();
+        for text in &layer {
+            if let Some(elastic) = syntax_tree(text) {
+                // What Elasticsearch takes, Carbon Black takes, unless a network was read
+                // where a regular expression stood.
+                let same = syntax_tree_in(text, Dialect::CarbonBlack)
+                    .is_some_and(|tree| tree.green() == elastic.green());
+                assert!(same || text.contains(":10.0.0.0/8"), "{text:?}");
+            } else if parses_dialect(text, Dialect::CarbonBlack) {
+                networks += 1;
+                assert!(text.contains("netconn_ipv4:10.0.0.0/8"), "{text:?}");
+                assert!(
+                    parses(&text.replace("netconn_ipv4:10.0.0.0/8", "netconn_ipv4:10.0.0.0_8")),
+                    "{text:?}"
+                );
+            }
+        }
+    }
+    assert!(networks > 20, "{networks}");
+}
+
+/// Elasticsearch reads one regular expression from the first `/` to the second.
+#[test]
+fn hover_reads_a_query_with_two_carbon_black_networks() {
+    let query = "netconn_ipv4:10.0.0.0/8 OR netconn_ipv4:192.168.0.0/16";
+    let hovered = |part: &str| {
+        let offset = query.rfind(part).expect("in the query");
+        hover_dialect(query, offset, Dialect::CarbonBlack)
+    };
+    assert!(hovered("OR").is_some_and(|text| text.contains("`OR`")));
+    assert!(hovered("netconn_ipv4").is_some_and(|text| text.contains("netconn_ipv4")));
+    assert_eq!(
+        hover_dialect(query, query.find("OR").expect("OR"), Dialect::Elastic),
+        None
+    );
+}

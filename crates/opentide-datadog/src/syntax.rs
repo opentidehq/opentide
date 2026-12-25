@@ -7,6 +7,7 @@
 //! optional duration unit) where it is a whole value.
 
 use opentide_parse::TokenSet;
+use vstd::prelude::*;
 
 macro_rules! kinds {
     (
@@ -14,6 +15,7 @@ macro_rules! kinds {
         nodes: [$($node:ident),* $(,)?] $(,)?
     ) => {
         /// A token or node kind. Tokens come first (below `TokenSet::CAPACITY`).
+        #[verus_verify]
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
         #[repr(u16)]
         #[expect(

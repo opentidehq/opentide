@@ -1,9 +1,9 @@
 //! Lucene, in the dialects of Graylog and Carbon Black Cloud: the shape of a query, whether its
 //! time functions need rebasing, how to rebase them, and its source filter (issue 06b).
 //!
-//! Everything is read off the tree of the query (`opentide_lucene::syntax_tree`, which is `None`
-//! for text that does not parse), never the text. One grammar serves both dialects: they differ in
-//! the diagnostics, not in what a query is. A query that does not parse, or holds no query (the
+//! Everything is read off the tree of the query (`opentide_lucene::syntax_tree_in`, which is `None`
+//! for text that does not parse), never the text. One grammar serves both dialects, but for Carbon
+//! Black's bare networks: they differ in the diagnostics, not in what a query is. A query that does not parse, or holds no query (the
 //! empty text), is [`QueryShape::Unknown`], time-relative and [`NotRebasable::Malformed`].
 //!
 //! # Shape
@@ -30,24 +30,32 @@
 //! that it cannot say.
 
 use jiff::Timestamp;
-use opentide_lucene::{SyntaxKind as K, SyntaxNode};
+use opentide_lucene::{Dialect, SyntaxKind as K, SyntaxNode};
 
 use super::{NotRebasable, QueryShape, Rebase};
 
 /// How `text` relates to the rows each run sees.
 pub(super) fn classify(text: &str) -> QueryShape {
-    if tree(text).is_some() {
-        QueryShape::RowWise
-    } else {
+    if trees(text).is_empty() {
         QueryShape::Unknown
+    } else {
+        QueryShape::RowWise
     }
 }
 
-/// The tree of `text` when it parses clean and holds a query: the empty text and a text of
-/// whitespace are none.
-fn tree(text: &str) -> Option<SyntaxNode> {
-    let root = opentide_lucene::syntax_tree(text)?;
-    root.children().next().is_some().then_some(root)
+/// The trees of `text`, one for each way a product may read it: those that parse clean and hold a
+/// query. The empty text and a text of whitespace have none.
+///
+/// The caller names no platform, and Carbon Black Cloud reads a bare network
+/// (`netconn_ipv4:192.168.0.0/24`) where every other product's `/` opens a regular expression, which
+/// a second network closes: a text with two has a tree each way. What may hold of the query is
+/// asked of both.
+fn trees(text: &str) -> Vec<SyntaxNode> {
+    [Dialect::Elastic, Dialect::CarbonBlack]
+        .into_iter()
+        .filter_map(|dialect| opentide_lucene::syntax_tree_in(text, dialect))
+        .filter(|root| root.children().next().is_some())
+        .collect()
 }
 
 /// Whether the tree reads the clock: date math (`now`, `now-1h`, `now/d`) as a bound of a range,
@@ -94,15 +102,19 @@ fn quoted_bound_follows(node: &SyntaxNode) -> bool {
 /// Whether `text` reads the clock: date math in a range. Text that does not parse, and text with
 /// no query in it, might, so it is taken to.
 pub(super) fn time_relative(text: &str) -> bool {
-    tree(text).is_none_or(|root| has_date_math(&root))
+    let trees = trees(text);
+    trees.is_empty() || trees.iter().any(has_date_math)
 }
 
 /// `text` as it is, when it reads no clock. [`NotRebasable::Malformed`] when the text does not
 /// parse or holds no query, [`NotRebasable::Unsupported`] when a range has date math.
 pub(super) fn rebase(text: &str, now: Timestamp) -> Result<Rebase, NotRebasable> {
     let _ = now;
-    let root = tree(text).ok_or(NotRebasable::Malformed)?;
-    if has_date_math(&root) {
+    let trees = trees(text);
+    if trees.is_empty() {
+        return Err(NotRebasable::Malformed);
+    }
+    if trees.iter().any(has_date_math) {
         return Err(NotRebasable::Unsupported);
     }
     Ok(Rebase::Rewritten {
@@ -162,6 +174,8 @@ mod tests {
             // Graylog's and Carbon Black's.
             "source:fw AND gl2_remote_ip:10.0.0.1",
             "process_name:cmd.exe AND parent_name:winword.exe",
+            "netconn_ipv4:192.168.0.0/24 AND process_name:cmd.exe",
+            "netconn_ipv6:\"2001:db8::/127\"",
         ] {
             assert_eq!(classify(text), QueryShape::RowWise, "`{text}`");
         }
@@ -169,7 +183,15 @@ mod tests {
 
     #[test]
     fn text_that_does_not_parse_or_holds_no_query_is_not_told_reads_the_clock_and_is_malformed() {
-        for text in ["", "   ", "\n", "a:b AND (", "a:\"unclosed", "a:[1 TO"] {
+        for text in [
+            "",
+            "   ",
+            "\n",
+            "device_name:10.0.0.0/8",
+            "a:b AND (",
+            "a:\"unclosed",
+            "a:[1 TO",
+        ] {
             assert_eq!(classify(text), QueryShape::Unknown, "`{text}`");
             assert!(time_relative(text), "`{text}`");
             assert_eq!(rebase(text, at()), Err(NotRebasable::Malformed), "`{text}`");
@@ -186,6 +208,7 @@ mod tests {
             "a:now",
             "created:[2026-01-01 TO 2026-02-01]",
             "a:[1 TO *]",
+            "netconn_ipv4:192.168.0.0/24",
         ] {
             assert!(!time_relative(text), "`{text}`");
             assert_eq!(
@@ -223,6 +246,8 @@ mod tests {
             "a:b AND NOT t:>=\"now-1d\"",
             "t:(>=\"now-1d\")",
             "a:b -t:<\"now\" c:d",
+            // Every product but Carbon Black reads one regular expression from `/` to `/`.
+            "netconn_ipv4:10.0.0.0/8 AND t:[now-1h TO now] AND netconn_ipv4:192.168.0.0/16",
         ] {
             assert!(time_relative(text), "`{text}`");
             assert_eq!(

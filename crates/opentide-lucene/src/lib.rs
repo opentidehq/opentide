@@ -54,7 +54,7 @@ pub fn debug_parse(source: &str) -> String {
 #[doc(hidden)]
 #[must_use]
 pub fn debug_lex(source: &str) -> Vec<(String, std::ops::Range<usize>)> {
-    lexer::lex(source)
+    lexer::lex(source, false)
         .iter()
         .map(|l| {
             let kind = syntax::SyntaxKind::from_raw(l.kind);
@@ -85,8 +85,8 @@ use opentide_core::text::cut;
 
 use tree::Tree;
 
-/// Which product runs the query. One grammar serves both; the diagnostics
-/// differ where the products do.
+/// Which product runs the query. One grammar serves them all, but for Carbon
+/// Black's bare networks; the diagnostics differ where the products do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Dialect {
     /// Elasticsearch `query_string` (Elastic Security `language: lucene`).
@@ -109,6 +109,13 @@ pub enum Dialect {
 }
 
 impl Dialect {
+    /// Whether the network of an IPv4 field is one term, its `/` bare
+    /// (`netconn_ipv4:192.168.0.0/24`): Carbon Black Cloud documents that form.
+    /// In every other product that `/` opens a regular expression.
+    pub(crate) fn bare_networks(self) -> bool {
+        self == Dialect::CarbonBlack
+    }
+
     /// The dialect of a detection platform, as a `configurations` key:
     /// `carbon_black_cloud` and `graylog` have their own, every other
     /// platform (and none) is Elastic's.
@@ -142,18 +149,15 @@ pub use opentide_highlight::AnalyzeResult;
 /// was written for `language: lucene`); pass it to `opentide_kuery::analyze`.
 #[must_use]
 pub fn parses(source: &str) -> bool {
-    parser::accepts(source)
+    parser::accepts(source, Dialect::Elastic)
 }
 
-/// [`parses`] as `dialect` reads `source`: Carbon Black writes an IPv4 network
-/// with a bare `/`. For the exclusions compiler. Not part of the API.
+/// [`parses`] as `dialect` reads `source` ([`Dialect::bare_networks`]). For the
+/// exclusions compiler. Not part of the API.
 #[doc(hidden)]
 #[must_use]
 pub fn parses_dialect(source: &str, dialect: Dialect) -> bool {
-    match dialect {
-        Dialect::CarbonBlack => parses(&carbon_black::mask_networks(source.into())),
-        _ => parses(source),
-    }
+    parser::accepts(source, dialect)
 }
 
 /// The tree of `source` when it parses without a syntax error, `None` otherwise: a broken tree's
@@ -162,7 +166,15 @@ pub fn parses_dialect(source: &str, dialect: Dialect) -> bool {
 #[doc(hidden)]
 #[must_use]
 pub fn syntax_tree(source: &str) -> Option<SyntaxNode> {
-    let (root, parse) = parser::parse(source);
+    syntax_tree_in(source, Dialect::Elastic)
+}
+
+/// [`syntax_tree`] as `dialect` reads `source`: a Carbon Black network is one term. Not part of
+/// the API.
+#[doc(hidden)]
+#[must_use]
+pub fn syntax_tree_in(source: &str, dialect: Dialect) -> Option<SyntaxNode> {
+    let (root, parse) = parser::parse_in(source, dialect);
     parse.errors.is_empty().then_some(root)
 }
 
