@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Eac
 
 ## [Unreleased]
 
+## [1.5.2] — 2026-12-25
+
+Two rare deploy fixes: a CrowdStrike pull request no longer deletes production's rule to make another, and a disabled Sysdig rule no longer keeps running after a pull request renames it.
+
+### Fixed
+
+- **CrowdStrike: a pull request never deletes production's rule to make another** ([#4895](https://github.com/opentidehq/opentide/issues/4895)). On a Falcon tenant that `[[tenants]]` names twice, a pull request whose own copy was gone found production's rule by its marker. When the change removed the schedule's `end`, deploy deleted that rule and created it again. It now keeps the rule and its stop, sends the rest, and warns `deployment_state_shard_kept`. The production run creates the rule again after merge.
+- **Sysdig: a pull request that renames a rule again leaves production's rule in its own policies** ([#4941](https://github.com/opentidehq/opentide/issues/4941)). It could put production's rule in a policy that no deployment state recorded, and the rule then went on running after it was disabled.
+
 ## [1.5.1] — 2026-12-24
 
 Two fixes: a Sysdig pull request no longer deletes production's rule after repeated renames, and the language server keeps answering under VS Code's optional WASM WASI Core host.
@@ -4052,7 +4061,8 @@ export OPENTIDE_REPO_ROOT=/path/to/detection-repo
 opentide validate --strict
 ```
 
-[Unreleased]: https://github.com/opentidehq/opentide/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/opentidehq/opentide/compare/v1.5.2...HEAD
+[1.5.2]: https://github.com/opentidehq/opentide/releases/tag/v1.5.2
 [1.5.1]: https://github.com/opentidehq/opentide/releases/tag/v1.5.1
 [1.5.0]: https://github.com/opentidehq/opentide/releases/tag/v1.5.0
 [1.4.1]: https://github.com/opentidehq/opentide/releases/tag/v1.4.1
