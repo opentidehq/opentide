@@ -582,6 +582,7 @@ core = [
 also = ["Update application", "Update service principal"]
 sources = [
     "https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities",
+    "https://learn.microsoft.com/en-us/security/operations/incident-response-playbook-compromised-malicious-app",
 ]
 
 [[sets]]
@@ -651,6 +652,7 @@ also = [
 ]
 sources = [
     "https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities",
+    "https://learn.microsoft.com/en-us/purview/audit-log-activities",
 ]
 
 [[sets]]
@@ -699,7 +701,10 @@ also = [
     "UpdateInboxRules", "Enable-InboxRule", "Set-Mailbox", "New-TransportRule", "Set-TransportRule",
     "Set-MailboxJunkEmailConfiguration",
 ]
-sources = ["https://learn.microsoft.com/en-us/powershell/module/exchange/new-inboxrule"]
+sources = [
+    "https://learn.microsoft.com/en-us/powershell/module/exchange/new-inboxrule",
+    "https://learn.microsoft.com/en-us/powershell/module/exchange/set-inboxrule",
+]
 note = "Outlook on the desktop logs UpdateInboxRules"
 
 [[sets]]
@@ -712,7 +717,10 @@ also = [
     "Enable-TransportRule", "Disable-TransportRule", "Remove-TransportRule", "New-JournalRule",
     "New-InboundConnector", "New-OutboundConnector", "Set-OutboundConnector", "Set-RemoteDomain",
 ]
-sources = ["https://learn.microsoft.com/en-us/powershell/module/exchange/new-transportrule"]
+sources = [
+    "https://learn.microsoft.com/en-us/powershell/module/exchange/new-transportrule",
+    "https://learn.microsoft.com/en-us/powershell/module/exchange/set-transportrule",
+]
 
 [[sets]]
 name = "Open a mailbox to someone"
@@ -734,7 +742,10 @@ relation = "job"
 names = 2
 core = ["Set-AdminAuditLogConfig", "Set-MailboxAuditBypassAssociation"]
 also = ["Set-Mailbox", "Set-OrganizationConfig", "Remove-UnifiedAuditLogRetentionPolicy"]
-sources = ["https://learn.microsoft.com/en-us/powershell/module/exchange/set-adminauditlogconfig"]
+sources = [
+    "https://learn.microsoft.com/en-us/powershell/module/exchange/set-adminauditlogconfig",
+    "https://learn.microsoft.com/en-us/powershell/module/exchange/set-mailboxauditbypassassociation",
+]
 
 [[sets]]
 name = "Weaken mail protection"
@@ -812,9 +823,7 @@ also = [
     "Microsoft.SerialConsole/serialPorts/connect/action",
     "Microsoft.Automation/automationAccounts/jobs/write",
 ]
-sources = [
-    "https://learn.microsoft.com/en-us/azure/role-based-access-control/resource-provider-operations",
-]
+sources = ["https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/compute"]
 
 [[sets]]
 name = "Give a role"
@@ -828,7 +837,7 @@ also = [
     "Microsoft.Authorization/roleAssignmentScheduleRequests/write",
 ]
 sources = [
-    "https://learn.microsoft.com/en-us/azure/role-based-access-control/resource-provider-operations",
+    "https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/management-and-governance",
 ]
 
 [[sets]]
@@ -842,9 +851,7 @@ also = [
     "Microsoft.Storage/storageAccounts/listAccountSas/action",
     "Microsoft.Storage/storageAccounts/listServiceSas/action",
 ]
-sources = [
-    "https://learn.microsoft.com/en-us/azure/role-based-access-control/resource-provider-operations",
-]
+sources = ["https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/storage"]
 
 [[sets]]
 name = "Blind Azure"
@@ -858,9 +865,7 @@ also = [
     "Microsoft.OperationalInsights/workspaces/delete",
     "Microsoft.EventHub/namespaces/eventhubs/delete", "Microsoft.EventHub/namespaces/delete",
 ]
-sources = [
-    "https://learn.microsoft.com/en-us/azure/role-based-access-control/resource-provider-operations",
-]
+sources = ["https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/monitor"]
 
 [[sets]]
 name = "Take a disk"
@@ -872,9 +877,7 @@ also = [
     "Microsoft.Compute/snapshots/beginGetAccess/action", "Microsoft.Compute/snapshots/write",
     "Microsoft.Compute/restorePointCollections/restorePoints/retrieveSasUris/action",
 ]
-sources = [
-    "https://learn.microsoft.com/en-us/azure/role-based-access-control/resource-provider-operations",
-]
+sources = ["https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/compute"]
 
 [[sets]]
 name = "Read a vault"
@@ -898,7 +901,7 @@ also = [
     "google.iam.admin.v1.UploadServiceAccountKey", "GenerateAccessToken", "GenerateIdToken",
     "SignBlob", "SignJwt",
 ]
-sources = ["https://cloud.google.com/logging/docs/audit/services"]
+sources = ["https://cloud.google.com/iam/docs/audit-logging"]
 
 [[sets]]
 name = "Give a role"
@@ -910,7 +913,7 @@ also = [
     "google.iam.admin.v1.CreateRole", "google.iam.admin.v1.UpdateRole",
     "google.iam.admin.v1.SetIAMPolicy",
 ]
-sources = ["https://cloud.google.com/logging/docs/audit/services"]
+sources = ["https://cloud.google.com/iam/docs/audit-logging"]
 
 [[sets]]
 name = "Change the firewall"
@@ -923,7 +926,7 @@ also = [
     "v1.compute.firewallPolicies.addRule", "v1.compute.firewallPolicies.patchRule",
     "v1.compute.networkFirewallPolicies.addRule", "google.appengine.v1.Firewall.CreateIngressRule",
 ]
-sources = ["https://cloud.google.com/logging/docs/audit/services"]
+sources = ["https://cloud.google.com/compute/docs/logging/audit-logging"]
 note = "The version at the front changes: v1, beta, alpha. Match the end"
 
 [[sets]]
@@ -941,7 +944,7 @@ also = [
     "google.logging.v2.ConfigServiceV2.UpdateExclusion",
     "google.logging.v2.LoggingServiceV2.DeleteLog",
 ]
-sources = ["https://cloud.google.com/logging/docs/audit/services"]
+sources = ["https://cloud.google.com/logging/docs/audit-logging"]
 
 [[sets]]
 name = "Write an object"
@@ -970,7 +973,10 @@ relation = "job"
 names = 2
 core = ["pods/exec", "pods/attach"]
 also = ["pods/portforward", "pods/ephemeralcontainers", "nodes/proxy", "pods/proxy"]
-sources = ["https://kubernetes.io/docs/reference/access-authn-authz/authorization/"]
+sources = [
+    "https://kubernetes.io/docs/reference/access-authn-authz/authorization/",
+    "https://kubernetes.io/docs/reference/command-line-tools-reference/feature-gates/",
+]
 
 [[sets]]
 name = "Start a pod"
@@ -989,7 +995,10 @@ relation = "job"
 names = 2
 core = ["rolebindings", "clusterrolebindings"]
 also = ["roles", "clusterroles", "serviceaccounts/token"]
-sources = ["https://kubernetes.io/docs/reference/access-authn-authz/authorization/"]
+sources = [
+    "https://kubernetes.io/docs/reference/access-authn-authz/authorization/",
+    "https://kubernetes.io/docs/reference/access-authn-authz/rbac/",
+]
 
 [[sets]]
 name = "Take code"
@@ -1043,6 +1052,7 @@ level = "lookup"
 core = ["7045", "4697"]
 sources = [
     "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4697",
+    "https://attack.mitre.org/techniques/T1569/002/",
 ]
 note = "7045 is in System and 4697 in Security"
 
@@ -1064,7 +1074,7 @@ log = "windows_event_log"
 relation = "job"
 names = 2
 core = ["4699"]
-also = ["4701", "141", "142"]
+also = ["141"]
 sources = [
     "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4699",
 ]
@@ -1112,6 +1122,7 @@ core = ["4723", "4724"]
 also = ["4738"]
 sources = [
     "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4724",
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4723",
 ]
 note = "4723 is a user's own change and 4724 a reset"
 
@@ -1158,7 +1169,7 @@ names = 1
 core = ["2004"]
 also = ["2071", "2097", "4946"]
 sources = [
-    "https://learn.microsoft.com/windows/security/operating-system-security/network-security/windows-firewall/",
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4946",
 ]
 note = "2071 and 2097 are the same event on Windows 11"
 
@@ -1170,6 +1181,7 @@ names = 2
 core = ["5140", "5145"]
 sources = [
     "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-5145",
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-5140",
 ]
 
 [[sets]]
@@ -1189,7 +1201,10 @@ log = "windows_event_log"
 relation = "same"
 level = "lookup"
 core = ["4688", "1"]
-sources = ["https://learn.microsoft.com/sysinternals/downloads/sysmon"]
+sources = [
+    "https://learn.microsoft.com/sysinternals/downloads/sysmon",
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4688",
+]
 note = "1 is Sysmon's"
 
 [[sets]]
@@ -1260,8 +1275,11 @@ log = "windows_event_log"
 relation = "job"
 names = 2
 core = ["21", "25"]
-also = ["1149", "22", "24", "4778", "4779", "4624"]
-sources = ["https://learn.microsoft.com/windows-server/remote/remote-desktop-services/"]
+also = ["1149", "22", "4778", "4624"]
+sources = [
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4778",
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4624",
+]
 
 [[sets]]
 name = "Ask for a ticket"

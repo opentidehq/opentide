@@ -50,7 +50,7 @@ pub fn changes(text: &str) -> Result<Vec<Change>> {
 ///
 /// # Errors
 ///
-/// The appendix does not read: a table or a row of it is missing.
+/// A row of the appendix does not read, or its paragraph on Sysinternals is missing.
 pub fn unexplained(lists: &Lists, appendix: &str, changes: &[Change]) -> Result<Vec<String>> {
     let (now, then) = (of_lists(lists), of_appendix(appendix)?);
     let mut said: BTreeMap<Place, &str> = BTreeMap::new();

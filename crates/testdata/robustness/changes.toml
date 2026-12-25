@@ -108,7 +108,7 @@ why = "Cited SigmaHQ/sigma; now cites the makers' own pages, or MITRE ATT&CK whe
 file = "programs"
 name = "Download a file"
 system = "macos"
-why = "Cited LOOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: nscurl, osascript. With one core name left it cannot give a finding, so it is `lookup`."
+why = "Cited LOOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: nscurl, osascript. With one core name left it cannot give a finding, so it is `lookup`. Gone from the sources, as it shows no member or no longer opens: https://docs.python.org/3/howto/urllib2.html."
 
 [[changes]]
 file = "programs"
@@ -270,10 +270,520 @@ why = "Cited elastic/detection-rules; now cites the makers' own pages, or MITRE 
 file = "places"
 name = "Places a user can write to"
 system = "windows"
-why = "Cited api0cradle/UltimateAppLockerByPassList; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: \\PerfLogs\\, \\$Recycle.Bin\\, \\Windows\\SysWOW64\\Tasks\\, \\Windows\\debug\\WIA\\, \\Intel\\, \\Users\\Default\\."
+why = "Cited api0cradle/UltimateAppLockerByPassList; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: \\PerfLogs\\, \\$Recycle.Bin\\, \\Windows\\SysWOW64\\Tasks\\, \\Windows\\debug\\WIA\\, \\Intel\\, \\Users\\Default\\. Gone from the sources, as it shows no member or no longer opens: https://github.com/microsoft/AaronLocker/blob/main/AaronLocker/Support/Create-Policies-AppLocker.ps1."
 
 [[changes]]
 file = "programs"
 name = "Sysinternals cpustres"
 system = "windows"
 why = "https://live.sysinternals.com/ has it."
+
+[[changes]]
+file = "programs"
+name = "net and the program it starts"
+system = "windows"
+why = "Its pages did not show net1.exe: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Node.js"
+system = "linux"
+why = "Its pages did not show node, nodejs: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "7-Zip"
+system = "windows"
+why = "Its pages did not show 7za.exe: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "7-Zip"
+system = "linux"
+why = "Its pages did not show 7za: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Netcat on Windows"
+system = "windows"
+why = "Its pages did not show nc.exe: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "vi and its family"
+system = "linux"
+why = "Its pages did not show vi, vim: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "grep"
+system = "linux"
+why = "Its pages did not show egrep, fgrep: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Red Hat packages"
+system = "linux"
+why = "Its pages did not show yum, dnf: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Python packages"
+system = "linux"
+why = "Its pages did not show pip3: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Node packages"
+system = "any"
+why = "Its pages did not show yarn, pnpm: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Add a user to a group"
+system = "linux"
+why = "Its pages did not show adduser: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Run a container"
+system = "linux"
+why = "Its pages did not show nerdctl: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Kubernetes client"
+system = "any"
+why = "Its pages did not show kubectl, oc: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Run as another user"
+system = "linux"
+why = "Its pages did not show sudo, su, pkexec: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://man7.org/linux/man-pages/man8/runuser.8.html."
+
+[[changes]]
+file = "programs"
+name = "Schedule a job"
+system = "linux"
+why = "Its pages did not show systemd-run: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Keep running after logout"
+system = "linux"
+why = "Its pages did not show nohup: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Encode or decode"
+system = "linux"
+why = "Its pages did not show base64, base32, openssl: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://www.gnu.org/software/coreutils/manual/."
+
+[[changes]]
+file = "programs"
+name = "Delete a file"
+system = "linux"
+why = "Its pages did not show rm, shred, unlink: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://www.gnu.org/software/coreutils/manual/."
+
+[[changes]]
+file = "programs"
+name = "Copy or move a file"
+system = "linux"
+why = "Its pages did not show cp, mv: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://www.gnu.org/software/coreutils/manual/."
+
+[[changes]]
+file = "programs"
+name = "Change the host firewall"
+system = "linux"
+why = "Its pages did not show iptables, nft, ufw, firewall-cmd: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://wiki.nftables.org/."
+
+[[changes]]
+file = "programs"
+name = "Network configuration"
+system = "linux"
+why = "Its pages did not show ifconfig, route: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Who am I"
+system = "linux"
+why = "Its pages did not show whoami, id, groups: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Scan a network"
+system = "any"
+why = "Its pages did not show masscan, zmap: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Change file attributes or rights"
+system = "linux"
+why = "Its pages did not show chmod, chown: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Capture network traffic"
+system = "any"
+why = "Its pages did not show dumpcap: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Windows processes that only the system starts"
+system = "windows"
+why = "Its pages did not show lsass.exe, winlogon.exe, wininit.exe, csrss.exe, smss.exe: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Terminals and shells"
+system = "windows"
+why = "Its pages did not show cmd.exe: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Encrypt with GnuPG"
+system = "any"
+why = "Its pages did not show gpg2: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "sh"
+system = "linux"
+why = "Its pages did not show sh, dash: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "nc"
+system = "linux"
+why = "Its pages did not show nc, ncat: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "iptables"
+system = "linux"
+why = "Its pages did not show iptables, xtables-nft-multi: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Compilers"
+system = "linux"
+why = "Its pages did not show gcc, cc: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Delete shadow copies"
+system = "windows"
+why = "Its pages did not show wmic.exe: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Run on another host"
+system = "windows"
+why = "Its pages did not show winrs.exe, wmic.exe: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Who and where am I"
+system = "windows"
+why = "Its pages did not show ipconfig.exe: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "Look around a domain"
+system = "windows"
+why = "Its pages did not show net.exe: pages that do are added."
+
+[[changes]]
+file = "programs"
+name = "List sessions"
+system = "windows"
+why = "Its pages did not show quser.exe, qwinsta.exe: pages that do are added."
+
+[[changes]]
+file = "operations"
+name = "Give an application a credential"
+system = "entra_audit"
+why = "Its pages did not show Update application – Certificates and secrets management: pages that do are added."
+
+[[changes]]
+file = "operations"
+name = "Set a password"
+system = "entra_audit"
+why = "Its pages did not show Reset user password: pages that do are added."
+
+[[changes]]
+file = "operations"
+name = "Hide or forward mail with a rule"
+system = "m365_audit"
+why = "Its pages did not show Set-InboxRule: pages that do are added."
+
+[[changes]]
+file = "operations"
+name = "Reroute mail for everyone"
+system = "m365_audit"
+why = "Its pages did not show Set-TransportRule: pages that do are added."
+
+[[changes]]
+file = "operations"
+name = "Blind the audit log"
+system = "m365_audit"
+why = "Its pages did not show Set-MailboxAuditBypassAssociation: pages that do are added."
+
+[[changes]]
+file = "operations"
+name = "Run a command on a machine"
+system = "azure_activity"
+why = "Its pages did not show Microsoft.Compute/virtualMachines/runCommand/action: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://learn.microsoft.com/en-us/azure/role-based-access-control/resource-provider-operations."
+
+[[changes]]
+file = "operations"
+name = "Give a role"
+system = "azure_activity"
+why = "Its pages did not show Microsoft.Authorization/roleAssignments/write: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://learn.microsoft.com/en-us/azure/role-based-access-control/resource-provider-operations."
+
+[[changes]]
+file = "operations"
+name = "Read storage keys"
+system = "azure_activity"
+why = "Its pages did not show Microsoft.Storage/storageAccounts/listKeys/action: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://learn.microsoft.com/en-us/azure/role-based-access-control/resource-provider-operations."
+
+[[changes]]
+file = "operations"
+name = "Blind Azure"
+system = "azure_activity"
+why = "Its pages did not show Microsoft.Insights/diagnosticSettings/delete: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://learn.microsoft.com/en-us/azure/role-based-access-control/resource-provider-operations."
+
+[[changes]]
+file = "operations"
+name = "Take a disk"
+system = "azure_activity"
+why = "Its pages did not show Microsoft.Compute/disks/beginGetAccess/action: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://learn.microsoft.com/en-us/azure/role-based-access-control/resource-provider-operations."
+
+[[changes]]
+file = "operations"
+name = "Get a service account's credential"
+system = "gcp_audit"
+why = "Its pages did not show google.iam.admin.v1.CreateServiceAccountKey: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://cloud.google.com/logging/docs/audit/services."
+
+[[changes]]
+file = "operations"
+name = "Give a role"
+system = "gcp_audit"
+why = "Its pages did not show SetIamPolicy: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://cloud.google.com/logging/docs/audit/services."
+
+[[changes]]
+file = "operations"
+name = "Change the firewall"
+system = "gcp_audit"
+why = "Its pages did not show v1.compute.firewalls.insert, v1.compute.firewalls.patch: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://cloud.google.com/logging/docs/audit/services."
+
+[[changes]]
+file = "operations"
+name = "Blind Google Cloud"
+system = "gcp_audit"
+why = "Its pages did not show google.logging.v2.ConfigServiceV2.DeleteSink, google.logging.v2.ConfigServiceV2.UpdateSink: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://cloud.google.com/logging/docs/audit/services."
+
+[[changes]]
+file = "operations"
+name = "Get into a pod"
+system = "kubernetes_audit"
+why = "Its pages did not show pods/attach: pages that do are added."
+
+[[changes]]
+file = "operations"
+name = "Give rights"
+system = "kubernetes_audit"
+why = "Its pages did not show rolebindings, clusterrolebindings: pages that do are added."
+
+[[changes]]
+file = "operations"
+name = "Install a service"
+system = "windows_event_log"
+why = "Its pages did not show 7045: pages that do are added."
+
+[[changes]]
+file = "operations"
+name = "Remove a task"
+system = "windows_event_log"
+why = "Gone as wrong: 4701. 4701 is \"a scheduled task was disabled\", not a removal (Microsoft event-4701 page). Gone as wrong: 142. TaskScheduler 142 is \"task disabled\", not a removal."
+
+[[changes]]
+file = "operations"
+name = "Set a password"
+system = "windows_event_log"
+why = "Its pages did not show 4723: pages that do are added."
+
+[[changes]]
+file = "operations"
+name = "Add a firewall rule"
+system = "windows_event_log"
+why = "Cites pages on its members. Gone from the sources, as it shows no member or no longer opens: https://learn.microsoft.com/windows/security/operating-system-security/network-security/windows-firewall/."
+
+[[changes]]
+file = "operations"
+name = "Reach a share"
+system = "windows_event_log"
+why = "Its pages did not show 5140: pages that do are added."
+
+[[changes]]
+file = "operations"
+name = "Start a process"
+system = "windows_event_log"
+why = "Its pages did not show 4688: pages that do are added."
+
+[[changes]]
+file = "operations"
+name = "Sign in by remote desktop"
+system = "windows_event_log"
+why = "Cites pages on its members. Gone from the sources, as it shows no member or no longer opens: https://learn.microsoft.com/windows-server/remote/remote-desktop-services/. Gone as wrong: 4779. 4779 is a session disconnect, not a sign-in (Microsoft event-4779 page). Gone as wrong: 24. LocalSessionManager 24 is a session disconnect, not a sign-in."
+
+[[changes]]
+file = "places"
+name = "Script files"
+system = "windows"
+why = "Its pages did not show .vbs, .js, .hta, .bat, .cmd, .ps1, .wsf: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://attack.mitre.org/techniques/T1059/."
+
+[[changes]]
+file = "places"
+name = "Programs and libraries"
+system = "windows"
+why = "Its pages did not show .scr: pages that do are added."
+
+[[changes]]
+file = "places"
+name = "Archives"
+system = "any"
+why = "Its pages did not show .7z: pages that do are added."
+
+[[changes]]
+file = "places"
+name = "Office files with macros"
+system = "windows"
+why = "Its pages did not show .xlsm, .pptm, .docm: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://learn.microsoft.com/office/compatibility/office-file-format-reference."
+
+[[changes]]
+file = "places"
+name = "Web shells, by server"
+system = "any"
+why = "Its pages did not show .asp, .jsp: pages that do are added."
+
+[[changes]]
+file = "places"
+name = "Files that open something else"
+system = "windows"
+why = "Its pages did not show .url: pages that do are added."
+
+[[changes]]
+file = "places"
+name = "Databases"
+system = "any"
+why = "Its pages did not show .mdf, .bak, .sql: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://attack.mitre.org/techniques/T1486/."
+
+[[changes]]
+file = "places"
+name = "Places anyone can write to"
+system = "linux"
+why = "Its pages did not show /tmp/, /var/tmp/, /dev/shm/: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://refspecs.linuxfoundation.org/FHS_3.0/fhs/index.html."
+
+[[changes]]
+file = "places"
+name = "Places anyone can write to"
+system = "macos"
+why = "Its pages did not show /private/tmp/, /Users/Shared/, /tmp/: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/."
+
+[[changes]]
+file = "places"
+name = "Places programs live"
+system = "linux"
+why = "Its pages did not show /usr/bin/, /bin/, /usr/sbin/, /sbin/: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://refspecs.linuxfoundation.org/FHS_3.0/fhs/index.html."
+
+[[changes]]
+file = "places"
+name = "Places programs live"
+system = "macos"
+why = "Its pages did not show /usr/bin/, /usr/local/bin/: pages that do are added."
+
+[[changes]]
+file = "places"
+name = "Windows program folders"
+system = "windows"
+why = "Its pages did not show \\Windows\\System32\\, \\Windows\\SysWOW64\\: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://learn.microsoft.com/windows/win32/winprog64/file-system-redirector."
+
+[[changes]]
+file = "places"
+name = "Program Files"
+system = "windows"
+why = "Its pages did not show \\Program Files\\, \\Program Files (x86)\\: pages that do are added."
+
+[[changes]]
+file = "places"
+name = "Cron files"
+system = "linux"
+why = "Its pages did not show /etc/crontab, /etc/cron.d/: pages that do are added."
+
+[[changes]]
+file = "places"
+name = "Other files that start programs"
+system = "linux"
+why = "Its pages did not show /etc/rc.local, /etc/init.d/, /etc/rc.d/: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://attack.mitre.org/techniques/T1546/."
+
+[[changes]]
+file = "places"
+name = "Other keys read at logon"
+system = "windows"
+why = "Its pages did not show \\Winlogon\\Shell, \\Winlogon\\Userinit: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://learn.microsoft.com/sysinternals/downloads/autoruns."
+
+[[changes]]
+file = "places"
+name = "The machine hive"
+system = "windows"
+why = "Its pages did not show \\REGISTRY\\MACHINE, HKLM: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://learn.microsoft.com/windows/win32/sysinfo/registry-key-object-manager."
+
+[[changes]]
+file = "places"
+name = "The user hive"
+system = "windows"
+why = "Its pages did not show HKEY_USERS, HKCU: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://learn.microsoft.com/windows/win32/sysinfo/registry-key-object-manager."
+
+[[changes]]
+file = "places"
+name = "The PowerShell engine"
+system = "windows"
+why = "Its pages did not show System.Management.Automation.dll: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://learn.microsoft.com/powershell/scripting/developer/hosting/windows-powershell-host-quickstart."
+
+[[changes]]
+file = "places"
+name = "The task scheduler interface"
+system = "windows"
+why = "Its pages did not show taskschd.dll: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://learn.microsoft.com/windows/win32/taskschd/task-scheduler-start-page."
+
+[[changes]]
+file = "places"
+name = "Cloud keys on disk"
+system = "any"
+why = "Its pages did not show /.kube/config, /.azure/: pages that do are added."
+
+[[changes]]
+file = "places"
+name = "Password stores"
+system = "windows"
+why = "Its pages did not show ntds.dit: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://attack.mitre.org/techniques/T1003/."
+
+[[changes]]
+file = "places"
+name = "Logs worth wiping"
+system = "linux"
+why = "Its pages did not show /var/log/wtmp, /var/log/syslog, /var/log/auth.log: pages that do are added. Gone from the sources, as it shows no member or no longer opens: https://attack.mitre.org/techniques/T1070/002/."
+
+[[changes]]
+file = "places"
+name = "Remote access ports"
+system = "any"
+why = "Its pages did not show 5985, 3389: pages that do are added."
+
+[[changes]]
+file = "fields"
+name = "proc.exe"
+system = "falco"
+why = "It is the first argument, which whoever starts the process writes. proc.exepath is the path."

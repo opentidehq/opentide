@@ -31,6 +31,7 @@ names = 1
 core = ["net.exe", "net1.exe"]
 sources = [
     "https://learn.microsoft.com/troubleshoot/windows-server/networking/net-commands-on-operating-systems",
+    "https://attack.mitre.org/software/S0039/",
 ]
 note = "net.exe starts net1.exe for most commands, and net1.exe can be called alone"
 
@@ -71,7 +72,11 @@ system = "linux"
 relation = "same"
 level = "lookup"
 core = ["node", "nodejs"]
-sources = ["https://packages.debian.org/stable/nodejs"]
+sources = [
+    "https://packages.debian.org/stable/nodejs",
+    "https://manpages.debian.org/stable/nodejs/node.1.en.html",
+    "https://manpages.debian.org/stable/nodejs/nodejs.1.en.html",
+]
 note = "Debian installs both names"
 
 [[sets]]
@@ -90,7 +95,7 @@ relation = "same"
 names = 1
 core = ["7z.exe", "7za.exe", "7zr.exe"]
 also = ["7zg.exe", "7zfm.exe"]
-sources = ["https://7-zip.org/download.html"]
+sources = ["https://7-zip.org/download.html", "https://7-zip.org/faq.html"]
 
 [[sets]]
 name = "7-Zip"
@@ -99,7 +104,10 @@ relation = "same"
 names = 1
 core = ["7z", "7za", "7zr"]
 also = ["7zz", "p7zip"]
-sources = ["https://7-zip.org/download.html"]
+sources = [
+    "https://7-zip.org/download.html",
+    "https://manpages.debian.org/stable/7zip/7z.1.en.html",
+]
 
 [[sets]]
 name = "RAR"
@@ -116,7 +124,7 @@ relation = "swap"
 names = 1
 core = ["nc.exe", "ncat.exe"]
 also = ["nc64.exe", "netcat.exe"]
-sources = ["https://nmap.org/ncat/"]
+sources = ["https://nmap.org/ncat/", "https://nmap.org/ncat/guide/index.html"]
 
 [[sets]]
 name = "Netcat"
@@ -165,7 +173,11 @@ also = [
     "vim.basic", "vim.tiny", "vim.nox", "vim.gtk3", "vimdiff", "view", "rvim", "rview", "ex",
     "nvim", "busybox",
 ]
-sources = ["https://wiki.debian.org/DebianAlternatives"]
+sources = [
+    "https://wiki.debian.org/DebianAlternatives",
+    "https://manpages.debian.org/stable/nvi/vi.1.en.html",
+    "https://manpages.debian.org/stable/vim-common/vim.1.en.html",
+]
 note = "vi and vim point to vim.basic or vim.tiny on Debian"
 
 [[sets]]
@@ -188,7 +200,10 @@ relation = "same"
 level = "lookup"
 core = ["grep", "egrep", "fgrep"]
 also = ["zgrep", "rg"]
-sources = ["https://www.gnu.org/software/grep/manual/"]
+sources = [
+    "https://www.gnu.org/software/grep/manual/",
+    "https://manpages.debian.org/stable/grep/egrep.1.en.html",
+]
 
 [[sets]]
 name = "C compilers"
@@ -219,7 +234,11 @@ relation = "swap"
 names = 1
 core = ["yum", "dnf"]
 also = ["microdnf", "dnf5", "rpm", "zypper"]
-sources = ["https://docs.redhat.com/"]
+sources = [
+    "https://docs.redhat.com/",
+    "https://man7.org/linux/man-pages/man8/yum.8.html",
+    "https://man7.org/linux/man-pages/man8/dnf.8.html",
+]
 
 [[sets]]
 name = "Python packages"
@@ -228,7 +247,7 @@ relation = "same"
 names = 1
 core = ["pip", "pip3"]
 also = ["pipx", "uv", "easy_install"]
-sources = ["https://pip.pypa.io/"]
+sources = ["https://pip.pypa.io/", "https://manpages.debian.org/stable/python3-pip/pip3.1.en.html"]
 
 [[sets]]
 name = "Node packages"
@@ -237,7 +256,11 @@ relation = "swap"
 names = 2
 core = ["npm", "npx", "yarn", "pnpm"]
 also = ["bun", "bunx", "corepack"]
-sources = ["https://docs.npmjs.com/"]
+sources = [
+    "https://docs.npmjs.com/",
+    "https://classic.yarnpkg.com/lang/en/docs/cli/",
+    "https://pnpm.io/installation",
+]
 
 [[sets]]
 name = "Create a user"
@@ -272,7 +295,10 @@ relation = "job"
 level = "lookup"
 core = ["usermod", "gpasswd", "adduser"]
 also = ["groupmod", "vigr"]
-sources = ["https://manpages.debian.org/usermod"]
+sources = [
+    "https://manpages.debian.org/usermod",
+    "https://manpages.debian.org/stable/adduser/adduser.8.en.html",
+]
 
 [[sets]]
 name = "Load or remove a kernel module"
@@ -300,7 +326,7 @@ relation = "job"
 names = 2
 core = ["docker", "podman", "nerdctl"]
 also = ["ctr", "crictl", "runc", "crun", "buildah"]
-sources = ["https://docs.podman.io/"]
+sources = ["https://docs.podman.io/", "https://github.com/containerd/nerdctl/blob/main/README.md"]
 note = "podman and nerdctl take docker's arguments"
 
 [[sets]]
@@ -310,7 +336,11 @@ relation = "job"
 names = 2
 core = ["kubectl", "oc"]
 also = ["k3s", "k9s", "helm"]
-sources = ["https://docs.openshift.com/"]
+sources = [
+    "https://docs.openshift.com/",
+    "https://kubernetes.io/docs/reference/kubectl/",
+    "https://github.com/openshift/oc/blob/main/README.md",
+]
 
 [[sets]]
 name = "Run as another user"
@@ -319,7 +349,11 @@ relation = "job"
 names = 2
 core = ["sudo", "su", "pkexec"]
 also = ["doas", "run0", "runuser", "sudoedit", "setpriv"]
-sources = ["https://man7.org/linux/man-pages/man8/runuser.8.html"]
+sources = [
+    "https://man7.org/linux/man-pages/man8/sudo.8.html",
+    "https://man7.org/linux/man-pages/man1/su.1.html",
+    "https://manpages.debian.org/stable/pkexec/pkexec.1.en.html",
+]
 
 [[sets]]
 name = "Schedule a job"
@@ -328,7 +362,10 @@ relation = "job"
 names = 2
 core = ["crontab", "at", "systemd-run"]
 also = ["atd", "batch", "anacron", "fcrontab"]
-sources = ["https://man7.org/linux/man-pages/man1/crontab.1.html"]
+sources = [
+    "https://man7.org/linux/man-pages/man1/crontab.1.html",
+    "https://man7.org/linux/man-pages/man1/systemd-run.1.html",
+]
 
 [[sets]]
 name = "Keep running after logout"
@@ -337,7 +374,10 @@ relation = "job"
 names = 2
 core = ["nohup", "setsid"]
 also = ["disown", "screen", "tmux", "daemonize"]
-sources = ["https://man7.org/linux/man-pages/man1/setsid.1.html"]
+sources = [
+    "https://man7.org/linux/man-pages/man1/setsid.1.html",
+    "https://man7.org/linux/man-pages/man1/nohup.1.html",
+]
 
 [[sets]]
 name = "Print a file"
@@ -380,7 +420,11 @@ also = [
     "basenc", "base16", "base64plain", "base64url", "base64mime", "base64pem", "xxd", "uudecode",
     "uuencode", "python", "perl",
 ]
-sources = ["https://www.gnu.org/software/coreutils/manual/"]
+sources = [
+    "https://man7.org/linux/man-pages/man1/base64.1.html",
+    "https://man7.org/linux/man-pages/man1/base32.1.html",
+    "https://manpages.debian.org/stable/openssl/openssl.1.en.html",
+]
 
 [[sets]]
 name = "Hex dumps"
@@ -401,7 +445,11 @@ relation = "job"
 names = 2
 core = ["rm", "shred", "unlink"]
 also = ["srm", "wipe", "find", "truncate"]
-sources = ["https://www.gnu.org/software/coreutils/manual/"]
+sources = [
+    "https://man7.org/linux/man-pages/man1/rm.1.html",
+    "https://man7.org/linux/man-pages/man1/shred.1.html",
+    "https://man7.org/linux/man-pages/man1/unlink.1.html",
+]
 
 [[sets]]
 name = "Copy or move a file"
@@ -410,7 +458,10 @@ relation = "job"
 names = 2
 core = ["cp", "mv"]
 also = ["rsync", "install", "dd", "ln"]
-sources = ["https://www.gnu.org/software/coreutils/manual/"]
+sources = [
+    "https://man7.org/linux/man-pages/man1/cp.1.html",
+    "https://man7.org/linux/man-pages/man1/mv.1.html",
+]
 
 [[sets]]
 name = "Copy to or from another host"
@@ -435,7 +486,12 @@ relation = "job"
 names = 2
 core = ["iptables", "nft", "ufw", "firewall-cmd"]
 also = ["ip6tables", "iptables-legacy", "iptables-nft", "iptables-restore", "ebtables", "ipset"]
-sources = ["https://wiki.nftables.org/"]
+sources = [
+    "https://man7.org/linux/man-pages/man8/iptables.8.html",
+    "https://manpages.debian.org/stable/nftables/nft.8.en.html",
+    "https://manpages.debian.org/stable/ufw/ufw.8.en.html",
+    "https://manpages.debian.org/stable/firewalld/firewall-cmd.1.en.html",
+]
 
 [[sets]]
 name = "Read or clear logs"
@@ -453,7 +509,11 @@ relation = "job"
 names = 2
 core = ["ifconfig", "ip", "route", "netstat", "ss"]
 also = ["arp", "hostname", "nmcli", "networkctl", "resolvectl"]
-sources = ["https://man7.org/linux/man-pages/man8/ss.8.html"]
+sources = [
+    "https://man7.org/linux/man-pages/man8/ss.8.html",
+    "https://man7.org/linux/man-pages/man8/ifconfig.8.html",
+    "https://man7.org/linux/man-pages/man8/route.8.html",
+]
 note = "ip and ss replace ifconfig, route and netstat, which newer systems do not install"
 
 [[sets]]
@@ -463,7 +523,12 @@ relation = "job"
 names = 2
 core = ["whoami", "id", "groups"]
 also = ["who", "w", "logname", "users"]
-sources = ["https://www.gnu.org/software/coreutils/manual/"]
+sources = [
+    "https://www.gnu.org/software/coreutils/manual/",
+    "https://man7.org/linux/man-pages/man1/whoami.1.html",
+    "https://man7.org/linux/man-pages/man1/id.1.html",
+    "https://man7.org/linux/man-pages/man1/groups.1.html",
+]
 
 [[sets]]
 name = "List processes"
@@ -481,7 +546,11 @@ relation = "job"
 names = 2
 core = ["nmap", "masscan", "zmap"]
 also = ["nc", "ncat", "rustscan", "fping", "hping3", "naabu", "arp-scan", "nbtscan", "ipscan"]
-sources = ["https://nmap.org/"]
+sources = [
+    "https://nmap.org/",
+    "https://manpages.debian.org/stable/masscan/masscan.8.en.html",
+    "https://manpages.debian.org/stable/zmap/zmap.1.en.html",
+]
 
 [[sets]]
 name = "Change file attributes or rights"
@@ -490,7 +559,11 @@ relation = "job"
 names = 2
 core = ["chmod", "chown"]
 also = ["setfacl", "setcap", "chgrp", "install", "chattr"]
-sources = ["https://man7.org/linux/man-pages/man1/chattr.1.html"]
+sources = [
+    "https://man7.org/linux/man-pages/man1/chattr.1.html",
+    "https://man7.org/linux/man-pages/man1/chmod.1.html",
+    "https://man7.org/linux/man-pages/man1/chown.1.html",
+]
 
 [[sets]]
 name = "Trace or read another process"
@@ -690,7 +763,10 @@ relation = "job"
 names = 2
 core = ["tcpdump", "tshark", "dumpcap"]
 also = ["wireshark", "ngrep", "ettercap", "bettercap", "pktmon.exe", "netsh.exe", "windump.exe"]
-sources = ["https://attack.mitre.org/techniques/T1040/"]
+sources = [
+    "https://attack.mitre.org/techniques/T1040/",
+    "https://www.wireshark.org/docs/man-pages/dumpcap.html",
+]
 
 [[sets]]
 name = "SSH server processes"
@@ -729,7 +805,14 @@ also = [
     "lsaiso.exe", "svchost.exe", "fontdrvhost.exe", "dwm.exe", "logonui.exe", "userinit.exe",
     "spoolsv.exe", "taskhostw.exe", "wermgr.exe",
 ]
-sources = ["https://learn.microsoft.com/sysinternals/resources/windows-internals"]
+sources = [
+    "https://learn.microsoft.com/sysinternals/resources/windows-internals",
+    "https://attack.mitre.org/techniques/T1036/005/",
+    "https://learn.microsoft.com/windows-server/security/windows-authentication/credentials-processes-in-windows-authentication",
+    "https://learn.microsoft.com/windows/security/identity-protection/credential-guard/configure",
+    "https://learn.microsoft.com/windows-hardware/drivers/debugger/debugging-csrss",
+    "https://learn.microsoft.com/windows-hardware/drivers/debugger/bug-check-0xef--critical-process-died",
+]
 
 [[sets]]
 name = "Terminals and shells"
@@ -741,7 +824,10 @@ also = [
     "wt.exe", "windowsterminal.exe", "openconsole.exe", "conhost.exe", "powershell_ise.exe",
     "bash.exe", "wsl.exe",
 ]
-sources = ["https://learn.microsoft.com/windows/terminal/"]
+sources = [
+    "https://learn.microsoft.com/windows/terminal/",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/cmd",
+]
 
 [[sets]]
 name = "Stop a process"
@@ -770,7 +856,10 @@ relation = "link"
 names = 1
 core = ["gpg", "gpg2"]
 also = ["gpg.exe", "gpg2.exe", "gpgsm"]
-sources = ["https://www.gnupg.org/documentation/manuals/gnupg/"]
+sources = [
+    "https://www.gnupg.org/documentation/manuals/gnupg/",
+    "https://manpages.debian.org/stable/gnupg2/gpg2.1.en.html",
+]
 
 [[sets]]
 name = "sh"
@@ -779,7 +868,11 @@ relation = "link"
 names = 1
 core = ["sh", "dash"]
 also = ["bash", "busybox"]
-sources = ["https://wiki.debian.org/Shell"]
+sources = [
+    "https://wiki.debian.org/Shell",
+    "https://manpages.debian.org/stable/dash/sh.1.en.html",
+    "https://man7.org/linux/man-pages/man1/dash.1.html",
+]
 note = "sh is dash on Debian and Ubuntu, bash on Red Hat and busybox on Alpine"
 
 [[sets]]
@@ -789,7 +882,11 @@ relation = "link"
 names = 1
 core = ["nc", "ncat"]
 also = ["nc.openbsd", "nc.traditional", "busybox"]
-sources = ["https://wiki.debian.org/DebianAlternatives"]
+sources = [
+    "https://wiki.debian.org/DebianAlternatives",
+    "https://manpages.debian.org/stable/netcat-openbsd/nc.1.en.html",
+    "https://man7.org/linux/man-pages/man1/ncat.1.html",
+]
 note = "nc points to nc.openbsd or nc.traditional on Debian and to ncat on Red Hat"
 
 [[sets]]
@@ -809,7 +906,11 @@ relation = "link"
 level = "lookup"
 core = ["iptables", "xtables-nft-multi"]
 also = ["xtables-legacy-multi", "iptables-nft", "iptables-legacy"]
-sources = ["https://wiki.debian.org/nftables"]
+sources = [
+    "https://wiki.debian.org/nftables",
+    "https://man7.org/linux/man-pages/man8/iptables.8.html",
+    "https://manpages.debian.org/stable/iptables/xtables-nft-multi.8.en.html",
+]
 note = "iptables points to xtables-nft-multi"
 
 [[sets]]
@@ -819,7 +920,10 @@ relation = "link"
 level = "lookup"
 core = ["gcc", "cc"]
 also = ["x86_64-linux-gnu-gcc-*", "aarch64-linux-gnu-gcc-*", "clang-*"]
-sources = ["https://wiki.debian.org/DebianAlternatives"]
+sources = [
+    "https://wiki.debian.org/DebianAlternatives",
+    "https://man7.org/linux/man-pages/man1/gcc.1.html",
+]
 note = "gcc points to a file with the architecture and version in its name"
 
 [[sets]]
@@ -844,8 +948,9 @@ level = "lookup"
 core = ["curl"]
 also = ["python3", "ruby", "perl", "php", "swift", "wget", "scp", "sftp"]
 sources = [
-    "https://curl.se/docs/manpage.html", "https://attack.mitre.org/techniques/T1105/",
-    "https://docs.python.org/3/howto/urllib2.html", "https://perldoc.perl.org/HTTP::Tiny",
+    "https://curl.se/docs/manpage.html",
+    "https://attack.mitre.org/techniques/T1105/",
+    "https://perldoc.perl.org/HTTP::Tiny",
     "https://docs.ruby-lang.org/en/master/OpenURI.html",
     "https://www.php.net/manual/function.file-get-contents.php",
     "https://developer.apple.com/documentation/foundation/downloading-files-from-websites",
@@ -1130,6 +1235,7 @@ core = ["vssadmin.exe", "wmic.exe"]
 also = ["wbadmin.exe", "diskshadow.exe", "powershell.exe", "pwsh.exe", "bcdedit.exe", "vshadow.exe"]
 sources = [
     "https://learn.microsoft.com/windows-server/administration/windows-commands/vssadmin-delete-shadows",
+    "https://learn.microsoft.com/windows/win32/wmisdk/wmic",
 ]
 note = "WMI and COM can delete them with no process at all"
 
@@ -1235,7 +1341,11 @@ also = [
     "psexec64.exe", "psexesvc.exe", "paexec.exe", "schtasks.exe", "sc.exe", "at.exe",
     "powershell.exe", "pwsh.exe", "mstsc.exe", "ssh.exe", "csexec.exe", "remcom.exe",
 ]
-sources = ["https://attack.mitre.org/techniques/T1569/002/"]
+sources = [
+    "https://attack.mitre.org/techniques/T1569/002/",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/winrs",
+    "https://attack.mitre.org/techniques/T1047/",
+]
 
 [[sets]]
 name = "Who and where am I"
@@ -1247,7 +1357,10 @@ also = [
     "net.exe", "net1.exe", "quser.exe", "qwinsta.exe", "query.exe", "tasklist.exe", "netstat.exe",
     "route.exe", "arp.exe", "wmic.exe", "klist.exe", "cmdkey.exe",
 ]
-sources = ["https://attack.mitre.org/techniques/T1033/"]
+sources = [
+    "https://attack.mitre.org/techniques/T1033/",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/ipconfig",
+]
 
 [[sets]]
 name = "Look around a domain"
@@ -1260,7 +1373,7 @@ also = [
     "klist.exe", "nslookup.exe", "powershell.exe", "sharphound.exe", "adexplorer.exe",
     "adexplorer64.exe",
 ]
-sources = ["https://attack.mitre.org/techniques/T1482/"]
+sources = ["https://attack.mitre.org/techniques/T1482/", "https://attack.mitre.org/software/S0039/"]
 
 [[sets]]
 name = "List sessions"
@@ -1269,7 +1382,11 @@ relation = "starts"
 names = 1
 core = ["query.exe", "quser.exe", "qwinsta.exe"]
 also = ["qprocess.exe", "qappsrv.exe"]
-sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/query"]
+sources = [
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/query",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/quser",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/qwinsta",
+]
 note = "query user and query session start quser and qwinsta"
 
 [[sets]]

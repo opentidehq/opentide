@@ -2,7 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use opentide_analysis::robustness::{Level, Lists, Set};
+use anyhow::{Context, Result};
+use opentide_analysis::robustness::{Level, Lists, Set, Texts};
+
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 use super::said;
 
@@ -43,13 +47,16 @@ pub fn problems(lists: &Lists) -> Vec<String> {
             );
         }
     }
-    let mut forms = BTreeSet::new();
+    let (mut names, mut forms) = (BTreeSet::new(), BTreeSet::new());
     let options = lists.options.iter().map(|o| ("option", &o.name, &o.forms));
     let aliases = lists
         .aliases
         .iter()
         .map(|a| ("alias", &a.command, &a.forms));
     for (what, name, of) in options.chain(aliases) {
+        if !names.insert((what, name)) {
+            found.push(format!("spellings: {name}: there are two of it"));
+        }
         if of.is_empty() {
             found.push(format!("spellings: {name}: no form"));
         }
@@ -96,6 +103,49 @@ pub fn problems(lists: &Lists) -> Vec<String> {
         }
     }
     found
+}
+
+/// A table or key that no list reads, such as a mistyped `[[set]]`: the reader passes over it, so
+/// its rows would be gone without a word.
+///
+/// # Errors
+///
+/// A file is not TOML, or holds such a table or key.
+pub fn whole<T: AsRef<str>>(texts: &Texts<T>) -> Result<()> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Sets {
+        #[serde(rename = "sets")]
+        _sets: IgnoredAny,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Spellings {
+        #[serde(rename = "prefixes")]
+        _prefixes: IgnoredAny,
+        #[serde(rename = "powershell")]
+        _powershell: IgnoredAny,
+        #[serde(rename = "options")]
+        _options: IgnoredAny,
+        #[serde(rename = "aliases")]
+        _aliases: IgnoredAny,
+        #[serde(rename = "tools")]
+        _tools: IgnoredAny,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Fields {
+        #[serde(rename = "fields")]
+        _fields: IgnoredAny,
+        #[serde(rename = "sources")]
+        _sources: IgnoredAny,
+    }
+    toml::from_str::<Sets>(texts.programs.as_ref()).context("programs.toml")?;
+    toml::from_str::<Sets>(texts.operations.as_ref()).context("operations.toml")?;
+    toml::from_str::<Sets>(texts.places.as_ref()).context("places.toml")?;
+    toml::from_str::<Spellings>(texts.spellings.as_ref()).context("spellings.toml")?;
+    toml::from_str::<Fields>(texts.fields.as_ref()).context("fields.toml")?;
+    Ok(())
 }
 
 /// The system or the log a set applies to, by its key in the file.

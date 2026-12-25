@@ -78,7 +78,7 @@ fn a_set() -> Set {
 /// The problems of the real lists with one set replaced.
 fn wrong(change: impl FnOnce(&mut Set)) -> Vec<String> {
     let mut set = a_set();
-    set.name = "Mine".to_owned();
+    "Mine".clone_into(&mut set.name);
     change(&mut set);
     let mut lists = lists();
     lists.programs = vec![set];
@@ -193,6 +193,17 @@ fn a_row_that_is_there_twice_or_empty_is_said() {
     let twice = format!("spellings: {command}: `{form}` is there twice");
     assert_eq!(check::problems(&lists), [twice]);
 
+    // Two rows of one name are two, also when their forms differ.
+    let mut lists = whole.clone();
+    let (mut option, mut alias) = (lists.options[0].clone(), lists.aliases[0].clone());
+    option.forms = vec!["zz".to_owned()];
+    alias.forms = vec!["zz".to_owned()];
+    let same =
+        [&option.name, &alias.command].map(|of| format!("spellings: {of}: there are two of it"));
+    lists.options.push(option);
+    lists.aliases.push(alias);
+    assert_eq!(check::problems(&lists), same);
+
     let mut lists = whole.clone();
     let mut tool = lists.tools[0].clone();
     let place = format!("spellings: {}, {}", tool.tool, tool.job);
@@ -229,6 +240,33 @@ fn a_row_that_is_there_twice_or_empty_is_said() {
             format!("fields: source {} is there twice", source.name)
         ]
     );
+}
+
+#[test]
+fn a_table_that_no_list_reads_is_an_error() {
+    let root = tempfile::tempdir().unwrap();
+    for (file, table) in [
+        ("programs", "set"),
+        ("operations", "set"),
+        ("places", "set"),
+        ("spellings", "option"),
+        ("fields", "field"),
+    ] {
+        workspace(root.path());
+        let path = format!("{FOLDER}/{file}.toml");
+        let text = read(&root.path().join(&path)).unwrap();
+        put(
+            root.path(),
+            &path,
+            &format!("{text}\n[[{table}]]\nname = \"a\"\n"),
+        );
+        let error = format!("{:#}", checked(root.path()).unwrap_err());
+        assert!(error.starts_with(&format!("{file}.toml: ")), "{error}");
+        assert!(
+            error.contains(&format!("unknown field `{table}`")),
+            "{error}"
+        );
+    }
 }
 
 #[test]
@@ -592,6 +630,15 @@ fn names_that_one_condition_lists_are_pairs() {
         kql(r#"T | where tolower(FileName) in ("aa.exe", "bb.exe")"#),
         ab
     );
+    assert_eq!(
+        kql(r#"T | where RemotePort == 1 and FileName in ("aa.exe", "bb.exe")"#),
+        ab
+    );
+    // A command line holds more than a program's name.
+    assert_eq!(
+        kql(r#"T | where ProcessCommandLine in ("aa.exe", "bb.exe")"#),
+        []
+    );
     let starts = r#"T | where FileName startswith "aa.exe" or FileName startswith "bb.exe""#;
     assert_eq!(kql(starts), []);
     // Two conditions, another field, no name, or an exclusion.
@@ -809,8 +856,25 @@ fn sync_fetches_says_and_writes_what_is_new() {
     // A pair that a set holds by now leaves the file.
     let known = "pairs = [[\"aa\", \"bb\"], [\"powershell.exe\", \"pwsh.exe\"]]\n";
     put(root, &format!("{TESTDATA}/mined.toml"), known);
+    let news = compared(root, cache).unwrap();
+    assert!(news.summary.ends_with(
+        "\n### In a set by now, so no longer in mined.toml\n\n- `powershell.exe` and `pwsh.exe`\n"
+    ));
     assert!(run(root, &sync(true)).unwrap());
     assert!(!testdata(root, "mined.toml").unwrap().contains("pwsh"));
+
+    // A repository whose rules moved is not read as one with nothing new.
+    let folder = SPLUNK.folder(cache);
+    fs::remove_dir_all(folder.join("detections")).unwrap();
+    let error = compared(root, cache).err().unwrap().to_string();
+    let moved = "splunk/security_content has no query: its layout must have changed";
+    assert_eq!(error, moved);
+
+    // A clone that stopped half way is not read either: it is fetched again.
+    fs::rename(&folder, folder.with_extension("part")).unwrap();
+    fetch(cache, &url, &page).unwrap();
+    assert!(folder.join("detections/one.yml").is_file());
+    assert!(!folder.with_extension("part").exists());
 }
 
 #[test]

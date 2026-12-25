@@ -2464,7 +2464,7 @@ role = "path"
 schema = "microsoft"
 name = "Process"
 writer = "renaming"
-role = "program_path"
+role = "program_name"
 system = "windows"
 
 [[fields]]
@@ -3127,7 +3127,7 @@ role = "program_path"
 schema = "splunk_cim"
 name = "process_exec"
 writer = "renaming"
-role = "program_path"
+role = "program_name"
 
 [[fields]]
 schema = "splunk_cim"
@@ -3151,7 +3151,7 @@ role = "parent_path"
 schema = "splunk_cim"
 name = "parent_process_exec"
 writer = "renaming"
-role = "parent_path"
+role = "parent_name"
 
 [[fields]]
 schema = "splunk_cim"
@@ -4423,8 +4423,8 @@ system = "linux"
 [[fields]]
 schema = "falco"
 name = "proc.exe"
-writer = "renaming"
-role = "program_path"
+writer = "freely"
+role = "arguments"
 system = "linux"
 
 [[fields]]

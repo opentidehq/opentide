@@ -13,7 +13,9 @@ also = [
     ".vbe", ".jse", ".wsh", ".sct", ".psm1", ".psd1", ".py", ".pyw", ".msh", ".msh1", ".msh2",
     ".cpl", ".reg", ".scf", ".url",
 ]
-sources = ["https://attack.mitre.org/techniques/T1059/"]
+sources = [
+    "https://learn.microsoft.com/previous-versions/troubleshoot/browsers/security-privacy/information-about-the-unsafe-file-list",
+]
 
 [[sets]]
 name = "Programs and libraries"
@@ -23,7 +25,10 @@ relation = "job"
 level = "lookup"
 core = [".exe", ".dll", ".scr", ".com"]
 also = [".pif", ".cpl", ".ocx", ".sys", ".drv", ".ax", ".efi", ".mui", ".tsp", ".acm"]
-sources = ["https://learn.microsoft.com/windows/win32/debug/pe-format"]
+sources = [
+    "https://learn.microsoft.com/windows/win32/debug/pe-format",
+    "https://support.microsoft.com/en-us/office/blocked-attachments-in-outlook-434752e1-02d3-4e90-9124-8b81e49a8519",
+]
 note = "All are PE files"
 
 [[sets]]
@@ -37,7 +42,10 @@ also = [
     ".tar", ".gz", ".tgz", ".bz2", ".xz", ".cab", ".arj", ".lzh", ".ace", ".zst", ".z", ".iso",
     ".img", ".uue", ".wim",
 ]
-sources = ["https://attack.mitre.org/techniques/T1560/"]
+sources = [
+    "https://attack.mitre.org/techniques/T1560/",
+    "https://attack.mitre.org/techniques/T1560/001/",
+]
 
 [[sets]]
 name = "Disk images"
@@ -61,7 +69,11 @@ also = [
     ".dotm", ".xltm", ".potm", ".xlsb", ".xlam", ".ppam", ".ppsm", ".sldm", ".doc", ".xls", ".ppt",
     ".xll", ".wll", ".rtf", ".accde", ".mde", ".slk", ".iqy",
 ]
-sources = ["https://learn.microsoft.com/office/compatibility/office-file-format-reference"]
+sources = [
+    "https://support.microsoft.com/en-us/office/file-formats-that-are-supported-in-excel-0943ff2c-6014-4e8d-aaea-b83d51d46247",
+    "https://support.microsoft.com/en-us/office/file-formats-that-are-supported-in-powerpoint-252c6fa0-a4bc-41be-ac82-b77c9773f9dc",
+    "https://support.microsoft.com/en-us/office/open-xml-formats-and-file-name-extensions-5200d93c-3449-4380-8e11-31ef14555b18",
+]
 
 [[sets]]
 name = "Web shells, by server"
@@ -75,7 +87,11 @@ also = [
     ".war", ".ashx", ".asmx", ".ascx", ".asax", ".cshtml", ".vbhtml", ".soap", ".cfm", ".cgi",
     ".pl",
 ]
-sources = ["https://attack.mitre.org/techniques/T1505/003/"]
+sources = [
+    "https://attack.mitre.org/techniques/T1505/003/",
+    "https://learn.microsoft.com/previous-versions/aspnet/2wawkw1c(v=vs.100)",
+    "https://jakarta.ee/specifications/pages/3.1/jakarta-server-pages-spec-3.1.html",
+]
 
 [[sets]]
 name = "Files that open something else"
@@ -88,7 +104,10 @@ also = [
     ".scf", ".library-ms", ".searchconnector-ms", ".search-ms", ".website", ".pif",
     ".settingcontent-ms", ".rdp",
 ]
-sources = ["https://attack.mitre.org/techniques/T1204/002/"]
+sources = [
+    "https://attack.mitre.org/techniques/T1204/002/",
+    "https://support.microsoft.com/en-us/office/blocked-attachments-in-outlook-434752e1-02d3-4e90-9124-8b81e49a8519",
+]
 
 [[sets]]
 name = "Keys and certificates"
@@ -124,7 +143,11 @@ also = [
     ".ldf", ".ndf", ".dbf", ".mdb", ".accdb", ".sqlite", ".db", ".ora", ".myd", ".ibd", ".edb",
     ".dmp",
 ]
-sources = ["https://attack.mitre.org/techniques/T1486/"]
+sources = [
+    "https://learn.microsoft.com/sql/relational-databases/databases/database-files-and-filegroups",
+    "https://learn.microsoft.com/sql/relational-databases/backup-restore/create-a-full-database-backup-sql-server",
+    "https://sqlite.org/fileformat.html",
+]
 
 [[sets]]
 name = "Places anyone can write to"
@@ -137,7 +160,10 @@ also = [
     "/run/user/", "/run/shm/", "/var/run/", "/run/", "/var/lock/", "/run/lock/", "/var/crash/",
     "/dev/mqueue/", "/var/spool/cron/", "/home/",
 ]
-sources = ["https://refspecs.linuxfoundation.org/FHS_3.0/fhs/index.html"]
+sources = [
+    "https://man7.org/linux/man-pages/man7/hier.7.html",
+    "https://man7.org/linux/man-pages/man7/shm_overview.7.html",
+]
 
 [[sets]]
 name = "Places anyone can write to"
@@ -151,7 +177,8 @@ also = [
     "/Volumes/",
 ]
 sources = [
-    "https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/",
+    "https://attack.mitre.org/techniques/T1074/001/",
+    "https://attack.mitre.org/techniques/T1059/004/",
 ]
 note = "/tmp is a link to /private/tmp. Agents log the second"
 
@@ -176,7 +203,6 @@ sources = [
     "https://attack.mitre.org/versions/v16/techniques/T1053/005/",
     "https://learn.microsoft.com/windows/win32/shell/knownfolderid",
     "https://github.com/microsoft/AaronLocker/blob/main/AaronLocker/Support/Enum-WritableDirs.ps1",
-    "https://github.com/microsoft/AaronLocker/blob/main/AaronLocker/Support/Create-Policies-AppLocker.ps1",
 ]
 note = "Which Windows folders a user can write to can vary by installation"
 
@@ -191,7 +217,7 @@ also = [
     "/usr/local/bin/", "/usr/local/sbin/", "/opt/", "/snap/bin/", "/usr/libexec/",
     "/home/linuxbrew/.linuxbrew/bin/", "/nix/store/",
 ]
-sources = ["https://refspecs.linuxfoundation.org/FHS_3.0/fhs/index.html"]
+sources = ["https://man7.org/linux/man-pages/man7/hier.7.html"]
 
 [[sets]]
 name = "Places programs live"
@@ -204,7 +230,11 @@ also = [
     "/opt/homebrew/bin/", "/opt/homebrew/Cellar/", "/usr/sbin/", "/sbin/", "/opt/local/bin/",
     "/nix/store/",
 ]
-sources = ["https://docs.brew.sh/Installation"]
+sources = [
+    "https://docs.brew.sh/Installation",
+    "https://attack.mitre.org/techniques/T1036/005/",
+    "https://docs.brew.sh/Formula-Cookbook",
+]
 note = "Homebrew moved to /opt/homebrew on Apple silicon"
 
 [[sets]]
@@ -218,7 +248,10 @@ also = [
     "\\Windows\\Sysnative\\", "\\Windows\\WinSxS\\", "\\Windows\\SysArm32\\",
     "\\Windows\\SyChpe32\\",
 ]
-sources = ["https://learn.microsoft.com/windows/win32/winprog64/file-system-redirector"]
+sources = [
+    "https://attack.mitre.org/techniques/T1036/005/",
+    "https://attack.mitre.org/techniques/T1543/003/",
+]
 note = "A 32-bit program sees Sysnative"
 
 [[sets]]
@@ -229,7 +262,10 @@ relation = "job"
 level = "lookup"
 core = ["\\Program Files\\", "\\Program Files (x86)\\"]
 also = ["\\Program Files (Arm)\\", "\\ProgramW6432\\", "\\PROGRA~1\\", "\\PROGRA~2\\"]
-sources = ["https://learn.microsoft.com/windows/win32/winprog64/wow64-implementation-details"]
+sources = [
+    "https://learn.microsoft.com/windows/win32/winprog64/wow64-implementation-details",
+    "https://learn.microsoft.com/windows/win32/shell/knownfolderid",
+]
 
 [[sets]]
 name = "Cron files"
@@ -243,7 +279,10 @@ also = [
     "/var/spool/cron/crontabs/", "/etc/anacrontab", "/var/spool/anacron/",
     "/var/spool/cron/atjobs/", "/var/spool/at/", "/etc/cron.allow", "/etc/cron.deny",
 ]
-sources = ["https://attack.mitre.org/techniques/T1053/003/"]
+sources = [
+    "https://attack.mitre.org/techniques/T1053/003/",
+    "https://man7.org/linux/man-pages/man5/crontab.5.html",
+]
 
 [[sets]]
 name = "systemd units"
@@ -292,7 +331,10 @@ also = [
     "/etc/dracut.conf.d/", "/etc/initramfs-tools/", "/etc/dbus-1/system.d/",
     "/etc/polkit-1/rules.d/", "/etc/pam.d/", "/etc/git/hooks/",
 ]
-sources = ["https://attack.mitre.org/techniques/T1546/"]
+sources = [
+    "https://attack.mitre.org/techniques/T1037/004/",
+    "https://attack.mitre.org/techniques/T1037/",
+]
 
 [[sets]]
 name = "Agents and daemons"
@@ -360,7 +402,7 @@ also = [
     "\\Explorer\\SharedTaskScheduler", "\\Explorer\\Browser Helper Objects",
     "\\AppCompatFlags\\Custom", "\\AppCompatFlags\\InstalledSDB",
 ]
-sources = ["https://learn.microsoft.com/sysinternals/downloads/autoruns"]
+sources = ["https://attack.mitre.org/techniques/T1547/004/"]
 
 [[sets]]
 name = "The machine hive"
@@ -370,7 +412,10 @@ relation = "same"
 level = "lookup"
 core = ["HKLM", "\\REGISTRY\\MACHINE"]
 also = ["HKEY_LOCAL_MACHINE", "MACHINE"]
-sources = ["https://learn.microsoft.com/windows/win32/sysinfo/registry-key-object-manager"]
+sources = [
+    "https://learn.microsoft.com/windows-hardware/drivers/kernel/registry-key-object-routines",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/reg-add",
+]
 note = "One hive, spelled as the agent likes"
 
 [[sets]]
@@ -381,7 +426,10 @@ relation = "same"
 level = "lookup"
 core = ["HKCU", "HKEY_USERS"]
 also = ["HKEY_CURRENT_USER", "HKU", "\\REGISTRY\\USER", "USER"]
-sources = ["https://learn.microsoft.com/windows/win32/sysinfo/registry-key-object-manager"]
+sources = [
+    "https://learn.microsoft.com/windows-hardware/drivers/kernel/registry-key-object-routines",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/reg-add",
+]
 note = "HKCU is a view of HKEY_USERS\\<SID>. Agents log the second"
 
 [[sets]]
@@ -416,9 +464,7 @@ kind = "path"
 relation = "job"
 names = 2
 core = ["System.Management.Automation.dll", "System.Management.Automation.ni.dll"]
-sources = [
-    "https://learn.microsoft.com/powershell/scripting/developer/hosting/windows-powershell-host-quickstart",
-]
+sources = ["https://learn.microsoft.com/dotnet/api/system.management.automation"]
 
 [[sets]]
 name = "The task scheduler interface"
@@ -428,7 +474,9 @@ relation = "job"
 names = 2
 core = ["taskschd.dll"]
 also = ["mstask.dll", "taskcomp.dll"]
-sources = ["https://learn.microsoft.com/windows/win32/taskschd/task-scheduler-start-page"]
+sources = [
+    "https://learn.microsoft.com/windows/win32/api/taskschd/nf-taskschd-itaskservice-connect",
+]
 
 [[sets]]
 name = "Browser passwords"
@@ -478,7 +526,11 @@ also = [
     "/.git-credentials", "/.netrc", "/.npmrc", "/.pypirc", "/.terraform.d/credentials.tfrc.json",
     "/.oci/config", "/.config/doctl/config.yaml", "/.vault-token", "/.ssh/",
 ]
-sources = ["https://attack.mitre.org/techniques/T1552/001/"]
+sources = [
+    "https://attack.mitre.org/techniques/T1552/001/",
+    "https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/",
+    "https://learn.microsoft.com/en-us/cli/azure/azure-cli-configuration",
+]
 
 [[sets]]
 name = "SSH keys"
@@ -512,7 +564,7 @@ also = [
     "\\Microsoft\\Protect\\", "\\Microsoft\\Vault\\", "\\repair\\SAM", "\\Panther\\unattend.xml",
     "\\Sysprep\\unattend.xml", "\\Policies\\*\\Groups.xml",
 ]
-sources = ["https://attack.mitre.org/techniques/T1003/"]
+sources = ["https://attack.mitre.org/techniques/T1003/003/"]
 
 [[sets]]
 name = "Logs worth wiping"
@@ -526,7 +578,11 @@ also = [
     "/var/log/messages", "/var/log/audit/", "/var/log/journal/", "/run/log/journal/",
     "/var/log/cron", ".bash_history", ".zsh_history",
 ]
-sources = ["https://attack.mitre.org/techniques/T1070/002/"]
+sources = [
+    "https://man7.org/linux/man-pages/man5/utmp.5.html",
+    "https://man7.org/linux/man-pages/man8/sudo.8.html",
+    "https://attack.mitre.org/techniques/T1685/006/",
+]
 
 [[sets]]
 name = "Cloud metadata address"
@@ -550,7 +606,11 @@ relation = "job"
 level = "lookup"
 core = ["22", "3389", "5985"]
 also = ["5986", "23", "445", "135", "5900", "5800", "2222", "3388", "47001"]
-sources = ["https://www.iana.org/assignments/service-names-port-numbers/"]
+sources = [
+    "https://www.iana.org/assignments/service-names-port-numbers/",
+    "https://learn.microsoft.com/windows/win32/winrm/installation-and-configuration-for-windows-remote-management",
+    "https://learn.microsoft.com/troubleshoot/windows-server/networking/service-overview-and-network-port-requirements",
+]
 
 [[sets]]
 name = "Addresses that are not the internet"

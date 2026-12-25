@@ -15,7 +15,9 @@ pub mod appendix;
 pub mod check;
 pub mod mine;
 pub mod sync;
+// They clone and fetch over file:// addresses, which Windows writes another way.
 #[cfg(test)]
+#[cfg(unix)]
 mod tests;
 
 use std::collections::BTreeSet;
@@ -99,7 +101,9 @@ pub fn run(root: &Path, command: &Cmd) -> Result<bool> {
 ///
 /// A file does not read.
 pub fn checked(root: &Path) -> Result<Vec<String>> {
-    let lists = Lists::read(&texts(root)?)?;
+    let texts = texts(root)?;
+    check::whole(&texts)?;
+    let lists = Lists::read(&texts)?;
     let mut found = check::problems(&lists);
     let changes = appendix::changes(&testdata(root, "changes.toml")?)?;
     let appendix = testdata(root, "appendix-a.md")?;
@@ -189,7 +193,12 @@ fn fetch(cache: &Path, host: &str, sysinternals: &str) -> Result<()> {
             continue;
         }
         let url = format!("{host}/{}", of.name);
-        let to = folder.to_string_lossy();
+        // Under its own name only once it is whole: a run that stopped half way fetches again.
+        let part = folder.with_extension("part");
+        if part.is_dir() {
+            fs::remove_dir_all(&part)?;
+        }
+        let to = part.to_string_lossy();
         let clone = [
             "clone",
             "-q",
@@ -204,6 +213,7 @@ fn fetch(cache: &Path, host: &str, sysinternals: &str) -> Result<()> {
         let mut sparse = vec!["-C", &to, "sparse-checkout", "set", "--no-cone"];
         sparse.extend(of.paths);
         output("git", &sparse)?;
+        fs::rename(&part, &folder)?;
     }
     let page = cache.join("sysinternals.html");
     if !page.is_file() {
@@ -261,7 +271,10 @@ fn compared(root: &Path, cache: &Path) -> Result<News> {
     let mut keep: BTreeSet<Pair> = mine::unknown(&lists, &every).into_keys().collect();
     keep.extend(new.iter().map(|(pair, _)| (*pair).clone()));
 
-    let mut summary = String::from("## The evasion lists and their sources\n");
+    let answered: Vec<&Pair> = asked.difference(&keep).collect();
+
+    let title = "## The evasion lists and their sources\n";
+    let mut summary = title.to_owned();
     section(
         &mut summary,
         "Written into the lists",
@@ -283,7 +296,13 @@ fn compared(root: &Path, cache: &Path) -> Result<News> {
         &new,
         |((a, b), rules)| format!("`{a}` and `{b}`, in {rules}"),
     );
-    if outcome.changes.is_empty() && outcome.gone.is_empty() && new.is_empty() {
+    section(
+        &mut summary,
+        "In a set by now, so no longer in mined.toml",
+        &answered,
+        |(a, b)| format!("`{a}` and `{b}`"),
+    );
+    if summary == title {
         summary.push_str("\nNothing is new.\n");
     }
 
@@ -431,6 +450,18 @@ fn queries(cache: &Path) -> Result<Vec<Query>> {
                 text,
             }));
         }
+    }
+    for (of, schema) in [
+        (ELASTIC, Schema::Ecs),
+        (SIGMA, Schema::Sigma),
+        (SENTINEL, Schema::Microsoft),
+        (SPLUNK, Schema::SplunkCim),
+    ] {
+        ensure!(
+            found.iter().any(|query| query.schema == schema),
+            "{} has no query: its layout must have changed",
+            of.name
+        );
     }
     Ok(found)
 }

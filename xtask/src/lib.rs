@@ -20,8 +20,8 @@ pub mod layers;
 pub mod lsp;
 pub mod parallel;
 pub mod pymodels;
-#[cfg(unix)]
 pub mod robustness;
+#[cfg(unix)]
 pub mod script;
 pub mod spec_fields;
 pub mod stubs;

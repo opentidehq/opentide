@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 use opentide_analysis::robustness::{Lists, Role, Schema};
-use opentide_lower::language::{Elastic, Given, lower};
+use opentide_lower::language::{Given, lower};
 use regex::Regex;
 use serde_json::Value;
 
@@ -41,11 +41,7 @@ pub fn pairs(lists: &Lists, queries: &[Query]) -> BTreeMap<Pair, usize> {
         .collect();
     let mut counts: BTreeMap<Pair, usize> = BTreeMap::new();
     for query in queries {
-        let given = Given {
-            elastic: Elastic::default(),
-            ..Given::default()
-        };
-        let lowered = lower(&query.language, &query.text, &given).ok();
+        let lowered = lower(&query.language, &query.text, &Given::default()).ok();
         let module = lowered.and_then(|of| serde_json::from_str(&of.module.write()).ok());
         let Some(module) = module else {
             continue;

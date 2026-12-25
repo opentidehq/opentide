@@ -279,8 +279,8 @@ impl Lists {
     ///
     /// A text is not in the form of a catalog, or an item has a key or a value
     /// that the lists do not know.
-    // unproved(library): `toml` and the derived `Deserialize` decide what an item is; this only
-    // says which file and table each list comes from
+    // unproved(no-decision): it only names the file and the table of each list. `array_items`
+    // reads them, and leaves out a table with a name it was not asked for
     pub fn read<T: AsRef<str>>(texts: &Texts<T>) -> Result<Self, CatalogError> {
         let spellings = texts.spellings.as_ref();
         let Spellings {
@@ -307,11 +307,14 @@ mod tests {
     use super::*;
 
     fn text(name: &str) -> String {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../data/catalogs/robustness"
-        );
-        std::fs::read_to_string(format!("{path}/{name}.toml")).expect("a list")
+        match name {
+            "programs" => include_str!("../../../data/catalogs/robustness/programs.toml"),
+            "operations" => include_str!("../../../data/catalogs/robustness/operations.toml"),
+            "places" => include_str!("../../../data/catalogs/robustness/places.toml"),
+            "spellings" => include_str!("../../../data/catalogs/robustness/spellings.toml"),
+            _ => include_str!("../../../data/catalogs/robustness/fields.toml"),
+        }
+        .to_owned()
     }
 
     fn texts() -> Texts<String> {
