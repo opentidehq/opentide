@@ -139,10 +139,11 @@ short = ['int = f\)']
 
 [[kql]]
 id = "kql-short-empty-lists"
-reason = "Kept on purpose. Kusto.Language parses a function with no body and lists with nothing in them, or nothing before their first comma, where a query always means a value: `{ }`, `datatable (a:int) [, 1]`, `externaldata (a:int) []`, `parse a with`, `scan with ()`."
+reason = "Kept on purpose. Kusto.Language parses a function with no body and lists with nothing in them, or nothing before their first comma, where a query always means a value: `{ }`, `{ let g = 1; }`, `datatable (a:int) [, 1]`, `externaldata (a:int) []`, `parse a with`, `scan with ()`."
 ours = "rejects"
 short = [
   '\{ ;? ?\}+; T',
+  '\) \{ (let g = 1; )*(; )?\}',
   'datatable \(a:int\) \[ ,',
   'externaldata \(a:int\) \[ \]',
   "parse (kind = regex )?(a|with|regex|'s'( 's')?) with$",
