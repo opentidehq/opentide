@@ -146,7 +146,7 @@ same for calibration (12). The `Backtester` trait only **fetches**:
 | Method | Answers |
 |---|---|
 | `limits()` | `Limits { max_span, max_rows, native_chunk, concurrency, per_minute }`, which the planner (07) reads |
-| `retention(cx, sources)` | How long the tenant keeps the data of the rule's `sources` (the tables, indexes, data views or streams its queries read); a platform that keeps no data per source ignores them |
+| `retention(cx, now, sources)` | How long, counted back from `now`, the tenant keeps the data of the rule's `sources` (the tables, indexes, data views or streams its queries read); a platform that keeps no data per source ignores them |
 | `retention_reads_sources()` | Whether `retention` answers differently for different `sources` (Splunk): the command then asks once per set of sources, else once per tenant |
 | `rows(cx, &RowsRequest)` | `Rows { observations, truncated, partial }` |
 | `bins(cx, &BinsRequest)` | `Bins { bins, truncated, partial }`, counts per `every`-sized bin |

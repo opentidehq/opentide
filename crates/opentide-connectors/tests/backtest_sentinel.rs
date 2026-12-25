@@ -19,7 +19,7 @@ use opentide_compile::Json;
 use opentide_compile::backtest::Observation;
 use opentide_connectors::backtest::exec::read_timeout;
 use opentide_connectors::backtest::sentinel::{
-    self, Clock, Endpoints, Pace, SentinelBacktest, bins_text, rows_text,
+    Clock, Endpoints, Pace, SentinelBacktest, bins_text, rows_text,
 };
 use opentide_connectors::backtest::{
     Backtester, Bin, BinsRequest, Invocation, NativeRequest, RowsRequest, SourceRequest,
@@ -1219,7 +1219,10 @@ async fn a_429_on_a_source_count_and_on_the_retention_is_inconclusive() {
         matches!(source, ConnectorError::Inconclusive { status: 429, .. }),
         "{source:?}"
     );
-    let retention = backtester.retention(stand.cx(), &[]).await.unwrap_err();
+    let retention = backtester
+        .retention(stand.cx(), Timestamp::now(), &[])
+        .await
+        .unwrap_err();
     assert!(
         matches!(retention, ConnectorError::Inconclusive { status: 429, .. }),
         "{retention:?}"
@@ -1365,16 +1368,14 @@ async fn the_retention_is_the_age_of_the_oldest_record() {
     let stand = Stand::new().await;
     stand.answer("oldest").await;
     let oldest = at("2026-09-14T03:21:07.25Z");
-    let before = Timestamp::now();
+    // Its age at the instant given, not at the clock's.
+    let now = oldest + Duration::from_hours(5 * 24);
     let kept = stand
         .backtester()
-        .retention(stand.cx(), &[])
+        .retention(stand.cx(), now, &[])
         .await
-        .unwrap()
         .unwrap();
-    let after = Timestamp::now();
-    assert!(kept >= sentinel::age(oldest, before), "{kept:?}");
-    assert!(kept <= sentinel::age(oldest, after), "{kept:?}");
+    assert_eq!(kept, Some(Duration::from_hours(5 * 24)));
     let queries = stand.queries().await;
     // its own span is pinned by the two-year test below
     assert_eq!(
@@ -1394,13 +1395,21 @@ async fn a_workspace_with_no_records_has_no_retention_to_report() {
     answer["tables"][0]["rows"] = serde_json::json!([[null]]);
     stand.answer_with(200, &answer).await;
     assert_eq!(
-        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
+        stand
+            .backtester()
+            .retention(stand.cx(), Timestamp::now(), &[])
+            .await
+            .unwrap(),
         None
     );
     let stand = Stand::new().await;
     stand.answer("empty").await;
     assert_eq!(
-        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
+        stand
+            .backtester()
+            .retention(stand.cx(), Timestamp::now(), &[])
+            .await
+            .unwrap(),
         None
     );
 }
@@ -1411,7 +1420,11 @@ async fn a_partial_oldest_is_not_a_retention() {
     stand.answer("oldest_partial").await;
     // the oldest of the tables that finished would be a shorter retention
     assert_eq!(
-        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
+        stand
+            .backtester()
+            .retention(stand.cx(), Timestamp::now(), &[])
+            .await
+            .unwrap(),
         None
     );
 }
@@ -1421,7 +1434,11 @@ async fn a_cut_oldest_is_not_a_retention_either() {
     let stand = Stand::new().await;
     stand.answer_with(504, &vendor_body()).await;
     assert_eq!(
-        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
+        stand
+            .backtester()
+            .retention(stand.cx(), Timestamp::now(), &[])
+            .await
+            .unwrap(),
         None
     );
 }
@@ -1430,7 +1447,11 @@ async fn a_cut_oldest_is_not_a_retention_either() {
 async fn the_oldest_is_looked_for_in_two_years_up_to_now() {
     let stand = Stand::new().await;
     stand.answer("oldest").await;
-    stand.backtester().retention(stand.cx(), &[]).await.unwrap();
+    stand
+        .backtester()
+        .retention(stand.cx(), Timestamp::now(), &[])
+        .await
+        .unwrap();
     let queries = stand.queries().await;
     let timespan = queries[0]["timespan"].as_str().unwrap();
     let (start, end) = timespan.split_once('/').unwrap();

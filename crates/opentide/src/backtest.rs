@@ -705,6 +705,7 @@ pub(crate) async fn measure(
     let input = ExecInput {
         extracted: &planned.extracted,
         window: &window,
+        now,
         budget: options.timeout,
         cache: &NoCache,
         samples: 0,
