@@ -18,8 +18,8 @@
 //! or `504`, or that could not connect, is sent again on the shared policy's
 //! waits ([`RetryPolicy::standard`]). A `POST` and a `PUT` (which carries the
 //! `version`) are sent once. A create that got no answer, or a `5xx`, is
-//! looked for (#3433): the org's custom rules are listed (one listing a run
-//! per tenant, taken after the create was sent) and matched by the rule's
+//! looked for (#3433): the org's custom rules are listed (by a listing begun
+//! after the create failed, #5354) and matched by the rule's
 //! `opentide_uuid:<uuid>` tag. None: the create is sent once more. One: its
 //! id is recorded, as a create's, with `datadog_create_confirmed`. More
 //! than one: the rule fails `datadog_rule_duplicated`, naming them. A
