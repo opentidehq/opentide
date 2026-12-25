@@ -822,6 +822,7 @@ fn language_server(
     })
 }
 
+// unproved(pending #5285)
 fn check_files(
     workspace: &Workspace,
     root: &Path,

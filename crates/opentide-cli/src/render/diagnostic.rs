@@ -29,6 +29,7 @@ pub enum Severity {
 
 impl Severity {
     /// `error`, `warning`, `advisory` or `note`.
+    // unproved(no-decision): the name of each severity, one row each
     pub fn as_str(self) -> &'static str {
         match self {
             Severity::Error => "error",

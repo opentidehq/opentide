@@ -3818,6 +3818,7 @@ fn fs_read(session: &Session, path: &str) -> String {
         .unwrap_or_default()
 }
 
+// unproved(pending #5284)
 fn handle_custom_analyze(
     session: &mut Session,
     params: custom::TextParams,

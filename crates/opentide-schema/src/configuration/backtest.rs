@@ -217,6 +217,7 @@ pub struct Conditions {
 impl Conditions {
     /// The same conditions as the matcher that `lint.toml` shares reads them
     /// ([`conditions::applies`](super::conditions::applies)).
+    // unproved(pending #5281)
     pub fn shared(&self) -> super::conditions::Conditions {
         let list = |values: &Option<Vec<String>>| {
             values.as_ref().map(|values| {
@@ -1328,6 +1329,7 @@ fn read_layer(
 /// that hold no error. A layer's own faults never hide another's, nor its
 /// own date findings: those are read from its nodes, against `today` (UTC)
 /// and the layers' last valid `max_exception_days`.
+// unproved(pending #5281)
 pub fn read_layers(layers: &[Node<'_>], today: jiff::civil::Date) -> Read {
     let mut issues = Vec::new();
     let mut settings = Settings::default();
@@ -1466,6 +1468,33 @@ fn date_issues(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each condition of an entry reaches the matcher that `lint.toml` shares,
+    /// under its own key.
+    #[test]
+    fn the_shared_matcher_gets_every_condition() {
+        use crate::configuration::conditions::{Conditions as Shared, text};
+        let own = |value: &str| Some(vec![value.to_owned()]);
+        let conditions = Conditions {
+            platforms: own("sentinel"),
+            tenants: own("emea"),
+            severity: own("High"),
+            status: own("PRODUCTION"),
+            flags: own("noisy"),
+        };
+        let list = |value: &str| Some(vec![text(value)]);
+        assert_eq!(
+            conditions.shared(),
+            Shared {
+                platforms: list("sentinel"),
+                tenants: list("emea"),
+                severity: list("High"),
+                status: list("PRODUCTION"),
+                flags: list("noisy"),
+                ..Shared::default()
+            }
+        );
+    }
 
     #[test]
     fn levels_are_ordered_off_info_warning_error() {

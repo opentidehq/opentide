@@ -20,6 +20,7 @@ const FRAME: Color = Color::Blue;
 
 /// The style a severity is shown in: bold, and red for an error, yellow for a
 /// warning, magenta for an advisory, blue for a note.
+// unproved(no-promise): the colour a word is shown in
 pub fn severity_style(severity: &str) -> Style {
     let bold = Style::new().add_modifier(Modifier::BOLD);
     match severity {
@@ -32,6 +33,7 @@ pub fn severity_style(severity: &str) -> Style {
 }
 
 /// A severity's rank: errors first.
+// unproved(pending #5285)
 fn rank(severity: &str) -> u8 {
     match severity {
         "error" => 0,
@@ -271,6 +273,7 @@ pub fn diagnostic_text(finding: &Finding, root: &Path, cwd: &Path) -> Vec<Line<'
 
 /// `✗ 1  ! 2  on lines 8, 28 · n next finding, p previous`; a finding with
 /// no line is shown in full.
+// unproved(pending #5285)
 pub fn findings_summary(findings: &[&Finding], root: &Path, cwd: &Path) -> Vec<Line<'static>> {
     let placed: Vec<&&Finding> = findings.iter().filter(|item| item.line.is_some()).collect();
     let mut lines = Vec::new();

@@ -3,9 +3,6 @@
 //! ([`level_of`]): `opentide lint`, the language server and the MCP server.
 //!
 //! The decision is [`Resolver`]'s (`opentide_schema::configuration::resolver`).
-//!
-//! Verus: out of scope (rule 1): an object's fields read into the values that
-//! the proved resolver compares.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -39,6 +36,7 @@ pub struct Reading<'a> {
 /// The facts of the object `root` of `kind` (`rule`) at `path`, from the
 /// workspace root: its path and kind alone for a file that does not parse.
 #[must_use]
+// unproved(pending #5360)
 pub fn object_facts(
     kind: &str,
     path: &str,
@@ -106,6 +104,7 @@ pub fn object_facts(
 /// The platform of a finding on a rule's block, from its field path
 /// (`configurations.sentinel.query`).
 #[must_use]
+// unproved(pending #5360)
 pub fn block_platform(field_path: &[String]) -> Option<&str> {
     match field_path {
         [first, platform, ..] if first == "configurations" => Some(platform),
@@ -117,6 +116,7 @@ pub fn block_platform(field_path: &[String]) -> Option<&str> {
 /// a code that is no lint's. `note` says that the engine reported it as a note;
 /// `platform` is the platform of a query that is in no block.
 #[must_use]
+// unproved(pending #5360)
 pub fn level_of(
     resolver: &Resolver,
     code: &str,
@@ -165,6 +165,7 @@ impl Levels {
     /// The levels of `lint.toml` alone, or the catalogue's for one that cannot
     /// be used: `lint` refuses to run on it, and `validate` reports it.
     #[must_use]
+    // unproved(pending #5360)
     pub fn of_configuration(workspace: &crate::Workspace) -> Self {
         let config = workspace.configuration().resolved.lint_config();
         let config = config.unwrap_or_default();
@@ -180,6 +181,7 @@ impl Levels {
 
     /// The levels of the object files `files` (resolved), or of every one.
     #[must_use]
+    // unproved(pending #5360)
     pub fn of(
         workspace: &crate::Workspace,
         files: Option<&[PathBuf]>,
@@ -234,6 +236,7 @@ impl Levels {
     /// [`level_of`] a finding on the object in `file` (resolved), or on a query
     /// of no object.
     #[must_use]
+    // unproved(pending #5360)
     pub fn level_of(
         &self,
         file: Option<&Path>,
@@ -257,6 +260,7 @@ impl Levels {
 
 /// The severity a finding of `level` is shown at; `None` for one that is off.
 #[must_use]
+// unproved(pending #5360)
 pub const fn severity_of(level: opentide_schema::configuration::level::Level) -> Option<Severity> {
     use opentide_schema::configuration::level::Level;
     match level {

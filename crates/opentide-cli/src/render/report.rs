@@ -302,6 +302,7 @@ pub fn own_path(diagnostic: &Diagnostic) -> Option<String> {
 /// finding carries that is not there. `automationDetails.id` is
 /// `opentide/<command>/`, so code scanning keeps `validate` and `lint` apart.
 /// A finding about one object names its UUID as a logical location.
+// unproved(pending #5285)
 pub fn sarif_report(
     diagnostics: &[Diagnostic],
     command: &str,
@@ -405,6 +406,7 @@ pub fn sarif_report(
 }
 
 /// The object a finding is on, by its UUID.
+// unproved(pending #5285)
 fn logical_locations(diagnostic: &Diagnostic) -> Option<Json> {
     let uuid = diagnostic.object_uuid.as_ref()?;
     (!uuid.is_empty()).then(|| {
@@ -416,6 +418,7 @@ fn logical_locations(diagnostic: &Diagnostic) -> Option<Json> {
 }
 
 /// SARIF's level of a severity: an advisory is a `note`.
+// unproved(pending #5285)
 const fn sarif_level(severity: Severity) -> &'static str {
     match severity {
         Severity::Error => "error",
@@ -425,6 +428,7 @@ const fn sarif_level(severity: Severity) -> &'static str {
 }
 
 /// GitLab Code Quality severities: `info`, `minor`, `major`.
+// unproved(pending #5285)
 pub fn codequality_severity(severity: Severity) -> &'static str {
     match severity {
         Severity::Error => "major",

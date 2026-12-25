@@ -562,6 +562,7 @@ pub(crate) struct ConfigFault<'a> {
 
 /// The failed report of a configuration file that is not TOML or cannot be
 /// read, its path shown from `root` ([`open_for`]).
+// unproved(pending #5285)
 pub(crate) fn config_unread(command: &str, root: &Path, fault: &ConfigFault<'_>) -> Report {
     let &ConfigFault {
         path,
@@ -649,6 +650,7 @@ pub(crate) fn config_unread(command: &str, root: &Path, fault: &ConfigFault<'_>)
 
 /// Whether *path* is the file *name* of a configuration folder (the
 /// workspace's or its parent instance's).
+// unproved(pending #5285)
 fn is_configuration(path: &str, name: &str) -> bool {
     let path = Path::new(path);
     path == Path::new(name) || path.ends_with(Path::new(".opentide/configurations").join(name))
@@ -686,6 +688,7 @@ pub(crate) fn refusal_parts(report: &Report) -> (String, String, Option<Json>) {
 /// # Errors
 ///
 /// The configuration does not resolve.
+// unproved(pending #5285)
 pub(crate) fn open_coded(
     command: &str,
     options: RootOptions,

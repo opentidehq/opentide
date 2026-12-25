@@ -5,9 +5,6 @@
 //! The decision is [`level::resolve_level`]'s, which is proved. This module
 //! gives the catalogue's names their numbers, writes a setting on a replaced
 //! code under the code that replaced it, and words where the level came from.
-//!
-//! Verus: out of scope (rule 1): names mapped to numbers for the proved
-//! [`resolve_level`](super::level::resolve_level).
 
 use super::conditions::{Object, Text, text};
 use super::level::{self, CheckLevel, From, Level, Name, Policy, Set};
@@ -58,6 +55,7 @@ struct Entries {
 }
 
 /// The place of an item in a list no longer than the catalogue.
+// unproved(pending #5360)
 fn number(at: Option<usize>) -> Option<u32> {
     at.and_then(|at| u32::try_from(at).ok())
 }
@@ -66,15 +64,18 @@ fn code_number(code: &str) -> Option<u32> {
     number(CATALOGUE.lints.get_index_of(code))
 }
 
+// unproved(pending #5360)
 fn group_number(group: &str) -> Option<u32> {
     number(GROUPS.iter().position(|known| *known == group))
 }
 
+// unproved(pending #5360)
 fn check_number(check: &str) -> Option<u32> {
     number(CHECK_NAMES.iter().position(|known| *known == check))
 }
 
 /// A table of levels under the numbers of its names.
+// unproved(pending #5360)
 fn sets(levels: &Levels) -> Vec<Set> {
     levels
         .iter()
@@ -92,6 +93,7 @@ fn sets(levels: &Levels) -> Vec<Set> {
 
 /// What `levels` says of a code that `lint` replaced in the finding's language
 /// or on its platform: the most severe, when the table does not set `lint`.
+// unproved(pending #5360)
 fn replaced<'l>(
     levels: &'l Levels,
     lint: &Entry,
@@ -112,6 +114,7 @@ fn replaced<'l>(
     found
 }
 
+// unproved(pending #5360)
 fn texts(values: Option<&Vec<String>>) -> Option<Vec<Text>> {
     values.map(|values| values.iter().map(|value| text(value)).collect())
 }
@@ -137,26 +140,17 @@ impl Conditions {
 /// found. A place that is off is left out, and the finding is gone when fewer
 /// than `needs` are left; its level is the highest of the rest.
 #[must_use]
+// unproved(pending #5360)
 pub fn highest(places: Vec<Resolution>, needs: usize) -> Option<Resolution> {
-    let left: Vec<Resolution> = places
-        .into_iter()
-        .filter(|place| place.level != Level::Off)
-        .collect();
-    if left.len() < needs {
-        return None;
-    }
-    left.into_iter().reduce(|most, place| {
-        if most.level.most_severe(place.level) == most.level {
-            most
-        } else {
-            place
-        }
-    })
+    let levels: Vec<Level> = places.iter().map(|place| place.level).collect();
+    let at = level::highest(&levels, needs)?;
+    places.into_iter().nth(at)
 }
 
 impl Resolver {
     /// The resolver of `config`.
     #[must_use]
+    // unproved(pending #5360)
     pub fn new(config: &LintConfig) -> Self {
         Self {
             severity: config
@@ -197,6 +191,7 @@ impl Resolver {
     /// The level of `finding` on `object`. `None` for a code that is no lint's:
     /// the finding keeps the level it has.
     #[must_use]
+    // unproved(pending #5360)
     pub fn resolve(&self, finding: &Finding<'_>, object: &Object) -> Option<Resolution> {
         let entry = CATALOGUE.lint(finding.code)?;
         let lint = level::Lint {

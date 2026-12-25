@@ -131,6 +131,7 @@ fn detect_language(path: &Path, override_lang: Option<&str>) -> Result<LanguageI
         .with_context(|| format!("cannot detect language from extension {ext:?}; pass --language"))
 }
 
+// unproved(pending #5284)
 fn cmd_analyze(
     file: &Path,
     language: Option<&str>,
