@@ -21,10 +21,15 @@
 #[cfg(verus_keep_ghost)]
 use super::{_VERUS_VERIFIED_comment_scan, _VERUS_VERIFIED_find_block_end};
 #[cfg(verus_keep_ghost)]
-use super::{DOUBLE, SINGLE, line_break, triple_ok};
+use super::{
+    DOUBLE, SINGLE, closes_at, double_ref, ends, first_end, line_break, opt, quoted_ref, triple_ok,
+};
 use super::{Memo, comment_scan, find_block_end};
 #[cfg(verus_keep_ghost)]
-use opentide_spec::{Work, chain_paid_slack, lemma_chain_bound_slack, paid};
+use opentide_spec::{
+    CommentReading, Work, chain_paid_slack, comment_end, comment_run, comment_step,
+    lemma_chain_bound_slack, paid, push_reading,
+};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -76,6 +81,7 @@ pub(super) const SLASH_BLOCK: u8 = 2;
         i <= b@.len(),
     ensures
         i <= r <= b@.len(),
+        r == run_end(b@, i as int, digit()),
         forall|k: int| i <= k < r ==> is_digit(#[trigger] b@[k]),
         r == b@.len() || !is_digit(b@[r as int]),
         final(rd)@ == old(rd)@ + (r - i) + if r < b@.len() {
@@ -94,6 +100,9 @@ fn digits_end(b: &[u8], i: usize) -> usize {
     ))]
     while j < b.len() && b[j] >= b'0' && b[j] <= b'9' {
         j += 1;
+    }
+    proof! {
+        lemma_run_end(b@, i as int, j as int, digit());
     }
     count_reads(j - i);
     if j < b.len() {
@@ -121,6 +130,7 @@ fn digits_end(b: &[u8], i: usize) -> usize {
         i <= b@.len(),
     ensures
         i <= r <= b@.len(),
+        r == exponent_ref(b@, i as int),
         old(rd)@ <= final(rd)@ <= old(rd)@ + (r - i) + 3,
 )]
 fn exponent_end(b: &[u8], i: usize) -> usize {
@@ -163,6 +173,7 @@ fn exponent_end(b: &[u8], i: usize) -> usize {
     ensures
         memo_wf(*final(memo), s.spec_bytes()),
         start < end <= s.spec_bytes().len(),
+        end == number_ref(s.spec_bytes(), start as int),
         final(memo).last@ == end,
         paid(
             work_k(),
@@ -212,6 +223,7 @@ pub(super) fn number_end(s: &str, start: usize, memo: &mut Memo) -> usize {
     ensures
         memo_wf(*final(memo), s.spec_bytes()),
         start < end <= s.spec_bytes().len(),
+        end == dot_ref(s.spec_bytes(), start as int),
         final(memo).last@ == end,
         paid(
             work_k(),
@@ -252,6 +264,7 @@ pub(super) fn dot_end(s: &str, start: usize, memo: &mut Memo) -> usize {
         s.spec_bytes()[start as int] == 0x22u8,
     ensures
         memo_wf(*final(memo), s.spec_bytes()),
+        opt(r) == double_ref(s.spec_bytes(), start as int),
         r matches Some(e) ==> start < e <= s.spec_bytes().len(),
         final(memo).last@ == (match r {
             Some(e) => e as int,
@@ -295,6 +308,10 @@ pub(super) fn double_scan(s: &str, start: usize, memo: &mut Memo) -> Option<usiz
         s.spec_bytes()[start as int] == 0x27u8,
     ensures
         memo_wf(*final(memo), s.spec_bytes()),
+        opt(r) == match quoted_ref(s.spec_bytes(), 0x27u8, start as int + 1) {
+            Ok(e) => Some(e),
+            Err(_) => None,
+        },
         r matches Some(e) ==> start < e <= s.spec_bytes().len(),
         final(memo).last@ == (match r {
             Some(e) => e as int,
@@ -338,6 +355,7 @@ pub(super) fn single_scan(s: &str, start: usize, memo: &mut Memo) -> Option<usiz
         i <= b@.len(),
     ensures
         i <= r <= b@.len(),
+        r == run_end(b@, i as int, white()),
         forall|k: int| i <= k < r ==> is_ws(#[trigger] b@[k]),
         r == b@.len() || !is_ws(b@[r as int]),
         final(rd)@ == old(rd)@ + (r - i) + if r < b@.len() {
@@ -356,6 +374,9 @@ fn ws_end(b: &[u8], i: usize) -> usize {
     ))]
     while j < b.len() && (b[j] == 0x20 || b[j] == 0x09 || b[j] == 0x0A || b[j] == 0x0D) {
         j += 1;
+    }
+    proof! {
+        lemma_run_end(b@, i as int, j as int, white());
     }
     count_reads(j - i);
     if j < b.len() {
@@ -382,6 +403,7 @@ fn ws_end(b: &[u8], i: usize) -> usize {
         i <= b@.len(),
     ensures
         i <= r <= b@.len(),
+        r == run_end(b@, i as int, tick()),
         forall|k: int| i <= k < r ==> (#[trigger] b@[k]) == 0x60u8,
         r == b@.len() || b@[r as int] != 0x60u8,
         final(rd)@ == old(rd)@ + (r - i) + if r < b@.len() {
@@ -400,6 +422,9 @@ fn ticks_end(b: &[u8], i: usize) -> usize {
     ))]
     while j < b.len() && b[j] == b'`' {
         j += 1;
+    }
+    proof! {
+        lemma_run_end(b@, i as int, j as int, tick());
     }
     count_reads(j - i);
     if j < b.len() {
@@ -427,6 +452,7 @@ fn ticks_end(b: &[u8], i: usize) -> usize {
         i <= b@.len(),
     ensures
         i <= r <= b@.len(),
+        r == run_end(b@, i as int, in_line()),
         forall|k: int| i <= k < r ==> !line_break(#[trigger] b@[k]),
         r == b@.len() || line_break(b@[r as int]),
         final(rd)@ == old(rd)@ + (r - i) + if r < b@.len() {
@@ -445,6 +471,9 @@ fn line_end(b: &[u8], i: usize) -> usize {
     ))]
     while j < b.len() && b[j] != 13 && b[j] != 10 {
         j += 1;
+    }
+    proof! {
+        lemma_run_end(b@, i as int, j as int, in_line());
     }
     count_reads(j - i);
     if j < b.len() {
@@ -470,6 +499,7 @@ fn line_end(b: &[u8], i: usize) -> usize {
     requires
         from <= to <= b@.len(),
     ensures
+        r <==> exists|j: int| from <= j < to - 1 && #[trigger] opens_at(b@, j),
         old(rd)@ <= final(rd)@ <= old(rd)@ + (to - from),
 )]
 fn find_open(b: &[u8], from: usize, to: usize) -> bool {
@@ -480,10 +510,14 @@ fn find_open(b: &[u8], from: usize, to: usize) -> bool {
             from <= i <= to,
             to <= b@.len(),
             rd@ == old(rd)@,
+            forall|j: int| from <= j < i ==> !#[trigger] opens_at(b@, j),
         decreases to - i,
     ))]
     while to - i >= 2 {
         if b[i] == b'/' && b[i + 1] == b'*' {
+            proof! {
+                assert(opens_at(b@, i as int));
+            }
             count_reads(i + 2 - from);
             proof! { *rd = Ghost(rd@ + (i + 2 - from)); }
             return true;
@@ -513,6 +547,7 @@ fn find_open(b: &[u8], from: usize, to: usize) -> bool {
         s.spec_bytes()[start as int] == 0x3Fu8,
     ensures
         memo_wf(*final(memo), s.spec_bytes()),
+        opt(r) == question_ref(s.spec_bytes(), start as int),
         r matches Some(e) ==> start < e <= s.spec_bytes().len(),
         final(memo).last@ == (match r {
             Some(e) => e as int,
@@ -578,6 +613,7 @@ pub(super) fn question_end(s: &str, start: usize, memo: &mut Memo) -> Option<usi
                 Some(e) => start + 3 <= e <= i && b@[e - 1] == quote && forall|k: int|
                     e <= k < i ==> (#[trigger] b@[k]) != quote,
             },
+            raw_ref(b@, quote, start as int + 2, None) == raw_ref(b@, quote, i as int, opt(last)),
         decreases len - i,
     ))]
     while i < len && b[i] != 13 && b[i] != 10 && !(b[i] == quote && b[i - 1] != b'\\') {
@@ -649,6 +685,7 @@ pub(super) fn question_end(s: &str, start: usize, memo: &mut Memo) -> Option<usi
         s.spec_bytes()[start as int] == 0x60u8,
     ensures
         memo_wf(*final(memo), s.spec_bytes()),
+        opt(r) == name_ref(s.spec_bytes(), start as int + 1, 0, None),
         r matches Some(e) ==> start < e <= s.spec_bytes().len(),
         final(memo).last@ == (match r {
             Some(e) => e as int,
@@ -692,6 +729,7 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> Option<
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             len == b@.len(),
+            bs == b@,
             limit <= len,
             start + 1 <= i <= limit,
             before.last@ <= start,
@@ -699,6 +737,10 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> Option<
             (before.tail is Some) ==> limit == before.tail->Some_0,
             (before.tail is None) ==> limit == len,
             rd0 <= rd@,
+            name_ref(bs, start as int + 1, 0, None) == match found {
+                None => name_ref(bs, i as int, 0, opt(run)),
+                Some(e) => Some(e as int),
+            },
             match found {
                 None => rd@ <= rd0 + 2 * (i - (start + 1)) && match run {
                     None => forall|k: int| start + 1 <= k < i ==> (#[trigger] b@[k]) != 0x60u8,
@@ -727,6 +769,9 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> Option<
                 if (before.tail is Some) && re > limit {
                     assert(b@[limit as int] == 0x60u8);
                 }
+            }
+            proof! {
+                lemma_name_run(bs, i as int, re as int, opt(run));
             }
             if (re - i) % 2 == 1 {
                 found = Some(re);
@@ -771,6 +816,7 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> Option<
         if before.tail is Some {
             assert(i == limit);
             assert(run is None);
+            lemma_name_none(bs, i as int);
         }
         lemma_mono(before, bs, end);
     }
@@ -804,6 +850,7 @@ pub(super) fn quoted_name_end(s: &str, start: usize, memo: &mut Memo) -> Option<
         s.spec_bytes()[start as int] == 0x5Bu8,
     ensures
         memo_wf(*final(memo), s.spec_bytes()),
+        opt(r) == index_ref(s.spec_bytes(), start as int + 1, false),
         r matches Some(e) ==> start < e <= s.spec_bytes().len(),
         final(memo).last@ == (match r {
             Some(e) => e as int,
@@ -841,6 +888,8 @@ pub(super) fn bracket_end(s: &str, start: usize, memo: &mut Memo) -> Option<usiz
             len == b@.len(),
             start + 1 <= i <= len,
             forall|k: int| start + 1 <= k < i ==> is_ws(#[trigger] b@[k]) || is_digit(b@[k]),
+            index_ref(b@, start as int + 1, false) == index_ref(b@, i as int, any),
+            done ==> i == len || !(is_ws(b@[i as int]) || is_digit(b@[i as int])),
             rd0 <= rd@,
             rd@ <= rd0 + 3 * (i - (start + 1)) + if done {
                 2int
@@ -860,6 +909,10 @@ pub(super) fn bracket_end(s: &str, start: usize, memo: &mut Memo) -> Option<usiz
         let after_space = ws_end(b, i);
         proof_with! { Tracked(&mut rd) }
         let e = digits_end(b, after_space);
+        proof! {
+            lemma_index_run(b@, i as int, after_space as int, any);
+            lemma_index_run(b@, after_space as int, e as int, any);
+        }
         if e == after_space {
             i = after_space;
             done = true;
@@ -905,6 +958,7 @@ pub(super) fn bracket_end(s: &str, start: usize, memo: &mut Memo) -> Option<usiz
         start < r.0 <= s.spec_bytes().len(),
         r.1 == SLASH_PLAIN || r.1 == SLASH_LINE || r.1 == SLASH_BLOCK,
         r.1 == SLASH_PLAIN ==> r.0 == start + 1,
+        slash_ok(s.spec_bytes(), start as int, r.0 as int, r.1),
         final(memo).last@ == r.0,
         paid(
             work_k(),
@@ -940,6 +994,11 @@ pub(super) fn slash_end(s: &str, start: usize, memo: &mut Memo) -> (usize, u8) {
         return (le, SLASH_LINE);
     }
     if b[start + 1] != b'*' || memo.no_block_end {
+        proof! {
+            if before.no_block_end {
+                lemma_first_none(bs, start + 2);
+            }
+        }
         proof! { memo.scan_reads = rd; }
         proof! { memo.last = Ghost(start as int + 1); }
         proof! {
@@ -964,6 +1023,9 @@ pub(super) fn slash_end(s: &str, start: usize, memo: &mut Memo) -> (usize, u8) {
     proof_with! { Tracked(&mut rd) }
     let inner = find_open(b, start + 2, first - 1);
     if !inner {
+        proof! {
+            lemma_plain_comment(bs, start as int, first as int);
+        }
         proof! { memo.scan_reads = rd; }
         proof! { memo.last = Ghost(first as int); }
         proof! {
@@ -1099,6 +1161,7 @@ pub(super) open spec fn memo_wf(m: Memo, b: Seq<u8>) -> bool {
     &&& q_ok(m.qs@, 0x27u8, b, m.last@)
     &&& tick_ok(m.tail, b, m.last@)
     &&& bracket_ok(m.bracket@, b, m.last@)
+    &&& block_ok(m.no_block_end, b, m.last@)
     &&& fuel_ok(m.fuel, m.spent@, b.len() as int)
 }
 
@@ -1126,7 +1189,350 @@ pub(super) proof fn lemma_mono(m: Memo, b: Seq<u8>, last: int)
         q_ok(m.qs@, 0x27u8, b, last),
         tick_ok(m.tail, b, last),
         bracket_ok(m.bracket@, b, last),
+        block_ok(m.no_block_end, b, last),
 {
+}
+
+// ---- What each scan finds ------------------------------------------------------------------
+/// The end of the run of bytes from `i` that `f` holds for.
+pub(super) open spec fn run_end(b: Seq<u8>, i: int, f: spec_fn(u8) -> bool) -> int
+    decreases b.len() - i,
+{
+    if 0 <= i < b.len() && f(b[i]) {
+        run_end(b, i + 1, f)
+    } else {
+        i
+    }
+}
+
+/// [`is_digit`], for [`run_end`].
+pub(super) open spec fn digit() -> spec_fn(u8) -> bool {
+    |c: u8| is_digit(c)
+}
+
+/// [`is_ws`], for [`run_end`].
+pub(super) open spec fn white() -> spec_fn(u8) -> bool {
+    |c: u8| is_ws(c)
+}
+
+/// A backtick, for [`run_end`].
+pub(super) open spec fn tick() -> spec_fn(u8) -> bool {
+    |c: u8| c == 0x60u8
+}
+
+/// A byte that ends no line, for [`run_end`].
+pub(super) open spec fn in_line() -> spec_fn(u8) -> bool {
+    |c: u8| !line_break(c)
+}
+
+/// The run that starts at `i` ends at `r` when `f` holds up to `r` and not at `r`.
+pub(super) proof fn lemma_run_end(b: Seq<u8>, i: int, r: int, f: spec_fn(u8) -> bool)
+    requires
+        0 <= i <= r <= b.len(),
+        forall|k: int| i <= k < r ==> f(#[trigger] b[k]),
+        r == b.len() || !f(b[r]),
+    ensures
+        run_end(b, i, f) == r,
+    decreases r - i,
+{
+    if i < r {
+        lemma_run_end(b, i + 1, r, f);
+    }
+}
+
+/// The end of the exponent at `i` (`EXPONENT`: `[Ee] [+-]? DIGIT+`), or `i` when there is none.
+pub(super) open spec fn exponent_ref(b: Seq<u8>, i: int) -> int {
+    if 0 <= i < b.len() && (b[i] == 0x65u8 || b[i] == 0x45u8) {
+        let sign = if i + 1 < b.len() && (b[i + 1] == 0x2Bu8 || b[i + 1] == 0x2Du8) {
+            i + 2
+        } else {
+            i + 1
+        };
+        let end = run_end(b, sign, digit());
+        if end > sign {
+            end
+        } else {
+            i
+        }
+    } else {
+        i
+    }
+}
+
+/// The end of the number that starts with the digit at `start` (`INTEGER_VALUE` and the forms of
+/// `DECIMAL_VALUE` that start with a digit).
+pub(super) open spec fn number_ref(b: Seq<u8>, start: int) -> int {
+    let whole = run_end(b, start + 1, digit());
+    if whole < b.len() && b[whole] == 0x2Eu8 {
+        exponent_ref(b, run_end(b, whole + 1, digit()))
+    } else {
+        exponent_ref(b, whole)
+    }
+}
+
+/// The end of the token the `.` at `start` starts: a number (`DECIMAL_VALUE`: `DOT DIGIT+
+/// EXPONENT?`) if a digit follows, else the `.` alone.
+pub(super) open spec fn dot_ref(b: Seq<u8>, start: int) -> int {
+    let digits = run_end(b, start + 1, digit());
+    if digits > start + 1 {
+        exponent_ref(b, digits)
+    } else {
+        start + 1
+    }
+}
+
+/// The end of a raw string closed by `q`, read from `i`: after the first `q` with no backslash
+/// before it, else after the last `q` before the line ends (`last`: the last one read so far).
+pub(super) open spec fn raw_ref(b: Seq<u8>, q: u8, i: int, last: Option<int>) -> Option<int>
+    decreases b.len() - i,
+{
+    if i < 1 || i >= b.len() || line_break(b[i]) {
+        last
+    } else if b[i] != q {
+        raw_ref(b, q, i + 1, last)
+    } else if b[i - 1] != 0x5Cu8 {
+        Some(i + 1)
+    } else {
+        raw_ref(b, q, i + 1, Some(i + 1))
+    }
+}
+
+/// The end of the raw string the `?` at `start` opens, if a quote follows it and it closes.
+pub(super) open spec fn question_ref(b: Seq<u8>, start: int) -> Option<int> {
+    if start + 1 < b.len() && (b[start + 1] == 0x22u8 || b[start + 1] == 0x27u8) {
+        raw_ref(b, b[start + 1], start + 2, None)
+    } else {
+        None
+    }
+}
+
+/// The end of a name in backticks, read from `i` with `count` backticks in a row just before it.
+/// An odd run closes the name. An even one is content, and `fallback` is the end if nothing closes
+/// it later: one backtick before the last run's end.
+pub(super) open spec fn name_ref(b: Seq<u8>, i: int, count: int, fallback: Option<int>) -> Option<
+    int,
+>
+    decreases b.len() - i,
+{
+    if 0 <= i < b.len() && b[i] == 0x60u8 {
+        name_ref(b, i + 1, count + 1, fallback)
+    } else if count % 2 == 1 {
+        Some(i)
+    } else {
+        let after = if count > 0 {
+            Some(i)
+        } else {
+            fallback
+        };
+        if 0 <= i < b.len() {
+            name_ref(b, i + 1, 0, after)
+        } else {
+            match after {
+                Some(e) => Some(e - 1),
+                None => None,
+            }
+        }
+    }
+}
+
+/// A run of backticks from `i` to `re`, read one by one.
+proof fn lemma_name_count(b: Seq<u8>, i: int, re: int, count: int, fallback: Option<int>)
+    requires
+        0 <= i <= re <= b.len(),
+        forall|k: int| i <= k < re ==> (#[trigger] b[k]) == 0x60u8,
+    ensures
+        name_ref(b, i, count, fallback) == name_ref(b, re, count + (re - i), fallback),
+    decreases re - i,
+{
+    if i < re {
+        lemma_name_count(b, i + 1, re, count + 1, fallback);
+    }
+}
+
+/// A run of backticks closes the name when it is odd, and is the fallback when it is even.
+proof fn lemma_name_run(b: Seq<u8>, i: int, re: int, fallback: Option<int>)
+    requires
+        0 <= i < re <= b.len(),
+        forall|k: int| i <= k < re ==> (#[trigger] b[k]) == 0x60u8,
+        re == b.len() || b[re] != 0x60u8,
+    ensures
+        name_ref(b, i, 0, fallback) == if (re - i) % 2 == 1 {
+            Some(re)
+        } else {
+            name_ref(b, re, 0, Some(re))
+        },
+{
+    lemma_name_count(b, i, re, 0, fallback);
+}
+
+/// With no backtick left, no name closes.
+proof fn lemma_name_none(b: Seq<u8>, i: int)
+    requires
+        0 <= i <= b.len(),
+        forall|k: int| i <= k < b.len() ==> (#[trigger] b[k]) != 0x60u8,
+    ensures
+        name_ref(b, i, 0, None) is None,
+    decreases b.len() - i,
+{
+    if i < b.len() {
+        lemma_name_none(b, i + 1);
+    }
+}
+
+/// The end of an index, read from `i` after its `[`: white space and digits, at least one digit
+/// (`any`: one was read), then `]`.
+pub(super) open spec fn index_ref(b: Seq<u8>, i: int, any: bool) -> Option<int>
+    decreases b.len() - i,
+{
+    if i < 0 || i >= b.len() {
+        None
+    } else if is_digit(b[i]) {
+        index_ref(b, i + 1, true)
+    } else if is_ws(b[i]) {
+        index_ref(b, i + 1, any)
+    } else if b[i] == 0x5Du8 && any {
+        Some(i + 1)
+    } else {
+        None
+    }
+}
+
+/// A run of white space, or of digits, inside an index.
+proof fn lemma_index_run(b: Seq<u8>, i: int, r: int, any: bool)
+    requires
+        0 <= i <= r <= b.len(),
+        (forall|k: int| i <= k < r ==> is_ws(#[trigger] b[k])) || (forall|k: int|
+            i <= k < r ==> is_digit(#[trigger] b[k])),
+    ensures
+        index_ref(b, i, any) == index_ref(b, r, any || (i < r && is_digit(b[i]))),
+    decreases r - i,
+{
+    if i < r {
+        lemma_index_run(b, i + 1, r, any || is_digit(b[i]));
+    }
+}
+
+/// Whether a `/*` stands at `j`.
+pub(super) open spec fn opens_at(b: Seq<u8>, j: int) -> bool {
+    0 <= j && j + 1 < b.len() && b[j] == 0x2Fu8 && b[j + 1] == 0x2Au8
+}
+
+/// No `*/` can end a comment that opens at or after the last token's end, once a scan has read
+/// to the end of the source and found none.
+pub(super) open spec fn block_ok(none: bool, b: Seq<u8>, last: int) -> bool {
+    none ==> forall|j: int| last + 1 <= j ==> !#[trigger] closes_at(b, j)
+}
+
+/// With no `*/` left, [`first_end`] finds none.
+proof fn lemma_first_none(b: Seq<u8>, i: int)
+    requires
+        forall|j: int| i <= j ==> !#[trigger] closes_at(b, j),
+    ensures
+        first_end(b, i) is None,
+    decreases b.len() - i,
+{
+    if 0 <= i && i + 1 < b.len() {
+        lemma_first_none(b, i + 1);
+    }
+}
+
+/// The token the `/` at `start` starts. `//` runs to the end of the line. `/*` is a comment when a
+/// `*/` follows: up to where Elasticsearch ends it (`comment_end`), or, when the comments inside
+/// it cost more than the source's fuel or need too many paths, to the first `*/`. Anything else is
+/// the division.
+pub(super) open spec fn slash_ok(b: Seq<u8>, start: int, end: int, kind: u8) -> bool {
+    if start + 1 < b.len() && b[start + 1] == 0x2Fu8 {
+        kind == SLASH_LINE && end == run_end(b, start, in_line())
+    } else if start + 1 < b.len() && b[start + 1] == 0x2Au8 && first_end(b, start + 2) is Some {
+        let first = first_end(b, start + 2)->Some_0;
+        &&& kind == SLASH_BLOCK
+        &&& comment_end(b, start) == Some(end) || (end == first && exists|j: int|
+            start + 2 <= j < first - 2 && #[trigger] opens_at(b, j))
+    } else {
+        kind == SLASH_PLAIN && end == start + 1
+    }
+}
+
+/// The readings of a comment with no `/*` inside, after the byte before `pos`: plain text, and
+/// half of a delimiter when that byte is one.
+spec fn plain_readings(b: Seq<u8>, start: int, pos: int) -> Seq<CommentReading> {
+    if pos > start + 2 && b[pos - 1] == 0x2Au8 {
+        seq![(1int, 1u8), (1int, 0u8)]
+    } else if pos > start + 2 && b[pos - 1] == 0x2Fu8 {
+        seq![(1int, 2u8), (1int, 0u8)]
+    } else {
+        seq![(1int, 0u8)]
+    }
+}
+
+/// One byte of such a comment: the readings after it, or the close.
+proof fn lemma_plain_step(b: Seq<u8>, start: int, pos: int)
+    requires
+        0 <= start,
+        start + 2 <= pos < b.len(),
+        pos > start + 2 ==> !opens_at(b, pos - 1),
+    ensures
+        comment_step(plain_readings(b, start, pos), b[pos], 0, Seq::empty()) == if pos > start + 2
+            && closes_at(b, pos - 1) {
+            (Seq::empty(), true)
+        } else {
+            (plain_readings(b, start, pos + 1), false)
+        },
+{
+    reveal_with_fuel(comment_step, 4);
+    let e = Seq::<CommentReading>::empty();
+    let c = b[pos];
+    let rs = plain_readings(b, start, pos);
+    let half = if c == 0x2Au8 {
+        push_reading(e, (1int, 1u8))
+    } else if c == 0x2Fu8 {
+        push_reading(e, (1int, 2u8))
+    } else {
+        e
+    };
+    let next = push_reading(half, (1int, 0u8));
+    assert(!e.contains((1int, 0u8)) && !e.contains((1int, 1u8)) && !e.contains((1int, 2u8)));
+    assert(!half.contains((1int, 0u8)));
+    assert(next =~= plain_readings(b, start, pos + 1));
+    let k = rs.len() - 1;
+    assert(rs[k] == (1int, 0u8));
+    assert(comment_step(rs, c, k, e) == comment_step(rs, c, k + 1, next));
+}
+
+/// Those readings, read on from `pos` to the first `*/`, end there.
+proof fn lemma_plain_run(b: Seq<u8>, start: int, pos: int, first: int)
+    requires
+        0 <= start,
+        start + 2 <= pos < first <= b.len(),
+        closes_at(b, first - 2),
+        start + 2 <= first - 2,
+        forall|j: int| start + 2 <= j < first - 2 ==> !#[trigger] closes_at(b, j),
+        forall|j: int| start + 2 <= j < first - 2 ==> !#[trigger] opens_at(b, j),
+    ensures
+        comment_run(b, pos, plain_readings(b, start, pos), None) == Some(first),
+    decreases first - pos,
+{
+    assert(pos > start + 2 && pos == first - 1 ==> b[pos - 1] == 0x2Au8);
+    lemma_plain_step(b, start, pos);
+    if pos == first - 1 {
+        reveal_with_fuel(comment_run, 3);
+    } else {
+        lemma_plain_run(b, start, pos + 1, first);
+    }
+}
+
+/// A comment with no `/*` before its first `*/` ends there for Elasticsearch too.
+proof fn lemma_plain_comment(b: Seq<u8>, start: int, first: int)
+    requires
+        0 <= start,
+        start + 4 <= first <= b.len(),
+        closes_at(b, first - 2),
+        forall|j: int| start + 2 <= j < first - 2 ==> !#[trigger] closes_at(b, j),
+        forall|j: int| start + 2 <= j < first - 2 ==> !#[trigger] opens_at(b, j),
+    ensures
+        comment_end(b, start) == Some(first),
+{
+    lemma_plain_run(b, start, start + 2, first);
 }
 
 /// A run of the lexer over `n` bytes reads at most `(WORK_K + WORK_F) * n + WORK_D` bytes:
