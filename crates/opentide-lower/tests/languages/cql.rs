@@ -397,7 +397,7 @@ fn group_by_beside_an_aggregate_is_read_to_a_depth() {
         let open = "appendAggregation({ ".repeat(n);
         format!("{open}{beside}{}", " })".repeat(n))
     };
-    let chain = vec![beside; 9].join(" | ");
+    let chain = [beside; 9].join(" | ");
     boxes(
         "groupBy",
         &[
