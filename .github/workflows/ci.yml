@@ -801,7 +801,8 @@ jobs:
           chmod +x "${RUNNER_TEMP}/xtask/xtask"
           reports=()
           for counts in "${RUNNER_TEMP}"/counts/*/counts.lcov; do reports+=(--lcov "${counts}"); done
-          "${RUNNER_TEMP}/xtask/xtask" coverage new "${reports[@]}" --base HEAD^1 | tee -a "$GITHUB_STEP_SUMMARY"
+          "${RUNNER_TEMP}/xtask/xtask" coverage new "${reports[@]}" --base HEAD^1 \
+            --not-measured opentide-native --not-measured opentide-node | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The Python package on the wheel `native` built: the SDK, the plugin API, the console script end
   # to end (CLI, MCP, LSP), in one pytest run with the coverage gate; then the GitLab CI lint. When

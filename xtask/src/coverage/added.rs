@@ -163,6 +163,26 @@ fn side(text: &str) -> (u32, u32) {
     (first.parse().unwrap_or(0), count.parse().unwrap_or(0))
 }
 
+/// Takes the files of `crates` out of what a change adds, and returns those of them that add a line.
+/// For counts that leave out the tests of a crate: what they say of its lines is not the answer.
+pub fn leave_out(
+    added: &mut BTreeMap<PathBuf, BTreeSet<u32>>,
+    members: &[Member],
+    crates: &[String],
+) -> BTreeSet<String> {
+    let mut left_out = BTreeSet::new();
+    added.retain(|path, lines| match member_of(members, path) {
+        Some(member) if crates.contains(&member.name) => {
+            if !lines.is_empty() {
+                left_out.insert(member.name.clone());
+            }
+            false
+        }
+        _ => true,
+    });
+    left_out
+}
+
 /// What a change adds, against the counts.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct NewLines {

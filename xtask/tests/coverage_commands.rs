@@ -583,6 +583,43 @@ fn coverage_new_finds_each_files_lines_whatever_git_is_set_to() {
 }
 
 #[test]
+fn coverage_new_names_a_crate_the_counts_leave_out_and_does_not_judge_it() {
+    let repo = measured_repository("left-out");
+    let new = |name: &str| {
+        let mut command = xtask(&repo, &["coverage", "new", "--base", "HEAD"]);
+        command
+            .args(COUNTS)
+            .args(["--not-measured", name])
+            .output()
+            .unwrap()
+    };
+    let output = new("measured");
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let said = text(&output);
+    assert!(said.contains("coverage new: 0 added lines"), "{said}");
+    assert!(
+        said.contains("note: measured: these counts leave its tests out"),
+        "{said}"
+    );
+
+    // Named for the crate that adds a line only.
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "measured"]);
+    let output = new("measured");
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(!text(&output).contains("note:"), "{}", text(&output));
+
+    // A crate that was renamed would be judged again, or never.
+    let output = new("mesured");
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("--not-measured mesured: no such crate in the workspace"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
 fn coverage_new_refuses_counts_older_than_the_code() {
     let repo = measured_repository("stale");
     let lcov = repo.join("lcov.info");

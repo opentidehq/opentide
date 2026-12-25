@@ -3,9 +3,11 @@ wrapper that instruments the changed crates (#5271)."""
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -93,6 +95,15 @@ def test_the_wrapper_instruments_the_named_crates_alone(
         text=True,
     )
     assert json.loads(ran.stdout) == ["rustc", *crate, *extra]
+
+
+def test_the_check_leaves_out_the_crates_the_plan_does_not_count() -> None:
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    left_out = set(re.findall(r"--not-measured (\S+)", workflow))
+    source = (ROOT / "scripts/ci/changes.py").read_text(encoding="utf-8")
+    planned = re.search(r"^NOT_COUNTED = (\{.*\})$", source, re.MULTILINE)
+    assert planned is not None
+    assert left_out == ast.literal_eval(planned[1])
 
 
 def test_each_program_has_its_own_profiles() -> None:

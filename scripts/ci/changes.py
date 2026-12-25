@@ -543,6 +543,11 @@ THROUGHPUT_PATHS = (
 )
 
 
+#: The crates whose lines the `coverage` job does not judge: the Python and the Node suite run them,
+#: in jobs that build them without counters. The nightly's floors hold them (xtask/coverage.toml).
+NOT_COUNTED = {"opentide-native", "opentide-node"}
+
+
 @dataclass
 class Plan:
     """What a run checks."""
@@ -771,7 +776,7 @@ def plan_for_paths(
     paths = list(paths)
     # First, for every path: a shared file, which ends the plan early, skips no line's check.
     owners = {owning_crate(path, dirs) for path in paths if path.endswith(".rs")}
-    plan.counted = {crate for crate in owners if crate is not None}
+    plan.counted = {crate for crate in owners if crate is not None} - NOT_COUNTED
     plan.instrumented = reverse_closure(plan.counted, rdeps)
     members = list(dirs)
     changed: set[str] = set()

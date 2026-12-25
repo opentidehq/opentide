@@ -4460,28 +4460,3 @@ mod tests {
         assert_eq!(too_long.range.start, opentide_core::Position::new(0, 2));
     }
 }
-
-/// Temporary: what #5271's check says of a line with no test.
-#[doc(hidden)]
-#[must_use]
-pub fn coverage_probe(value: u32) -> u32 {
-    if value > 3 {
-        return value - 3;
-    }
-    value + 1
-}
-
-/// Temporary: generic, and only another crate's test calls it (#5271).
-#[doc(hidden)]
-pub fn coverage_probe_generic<T: Into<u64>>(value: T) -> u64 {
-    let wide = value.into();
-    wide + 1
-}
-
-#[cfg(test)]
-mod coverage_probe_tests {
-    #[test]
-    fn a_small_value_grows() {
-        assert_eq!(super::coverage_probe(1), 2);
-    }
-}
