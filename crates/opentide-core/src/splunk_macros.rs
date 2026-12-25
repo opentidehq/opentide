@@ -1313,6 +1313,138 @@ impl Expanded {
         proof! { if wf { lemma_walk_end(self.pieces@, tl(*self), n, at as int, ain, aout); } }
         step_from(aout, at - ain)
     }
+
+    /// The outermost piece that holds the byte `at` of [`Self::text`].
+    #[verus_spec(r =>
+        ensures
+            r is Some ==> r.unwrap() < self.pieces@.len()
+                && is_outer(self.pieces@[r.unwrap() as int])
+                && held(self.pieces@[r.unwrap() as int], at as int),
+            r is None ==> outside(self.pieces@, at as int),
+    )]
+    fn outer_at(&self, at: usize) -> Option<usize> {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.pieces@.len(),
+                forall|j: int|
+                    0 <= j < i && is_outer(#[trigger] self.pieces@[j])
+                        ==> !held(self.pieces@[j], at as int),
+            decreases self.pieces@.len() - i,
+        ))]
+        while i < self.pieces.len() {
+            let piece = &self.pieces[i];
+            if piece.chain.len() == 1 && piece.range.start <= at && at < piece.range.end {
+                return Some(i);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// Where the search writes the bytes `start..end` of [`Self::text`]: a
+    /// part a macro wrote is where its outermost call is, whole.
+    ///
+    /// Proved for the pieces [`expand`] writes (`map_wf`, a search of `n`
+    /// bytes): the range is one of the search (`r.0 <= r.1 <= n`); a range
+    /// inside an outermost piece is its whole call; one that touches no piece
+    /// is itself, moved, and as long; and where only one end is inside a
+    /// piece, that end is its call's (`placed`). An empty range is where its byte is: the
+    /// call that holds it, or nothing at its place.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.0 <= r.1,
+            forall|n: int|
+                n <= usize::MAX && #[trigger] map_wf(self.pieces@, tl(*self), n)
+                    && start <= end <= tl(*self) ==> placed(
+                    self.pieces@,
+                    n,
+                    start as int,
+                    end as int,
+                    r.0 as int,
+                    r.1 as int,
+                ),
+    )]
+    pub fn source_range(&self, start: usize, end: usize) -> (usize, usize) {
+        // The proof reads neither: they are the lemma's.
+        verus_exec_expr! { { hide(map_wf); hide(placed); } };
+        let from = self.source_offset(start);
+        let last = if start < end { end - 1 } else { start };
+        let to = match self.outer_at(last) {
+            Some(i) => self.pieces[i].call.end,
+            None if start < end => step_from(self.source_offset(last), 1),
+            None => from,
+        };
+        proof! {
+            let ps = self.pieces@;
+            assert forall|n: int|
+                n <= usize::MAX && #[trigger] map_wf(ps, tl(*self), n) && start <= end
+                    <= tl(*self) implies from <= to && placed(ps, n, start as int, end as int, from as int, to as int) by {
+                lemma_one_outer(ps, tl(*self), n, last as int);
+                lemma_range(ps, tl(*self), n, start as int, last as int);
+                lemma_placed(ps, tl(*self), n, start as int, end as int, from as int, to as int);
+            }
+        }
+        (from, if to < from { from } else { to })
+    }
+
+    /// The innermost piece that covers the bytes `start..end` of
+    /// [`Self::text`]. Its chain is every macro whose expansion they are in,
+    /// outermost first.
+    ///
+    /// Proved for the pieces [`expand`] writes (`tree`): the chain is the
+    /// names of the pieces that cover the range, in their order, no more and
+    /// no fewer (`macros_over`).
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r is Some ==> self.pieces@.contains(*r.unwrap())
+                && covers(*r.unwrap(), start as int, end as int),
+            forall|hi: int| #[trigger]
+                tree(self.pieces@, Seq::empty(), hi) && start <= end ==> macros_over(
+                    self.pieces@,
+                    start as int,
+                    end as int,
+                ) == chain_of(r),
+    )]
+    pub fn piece_over(&self, start: usize, end: usize) -> Option<&Piece> {
+        let mut best: Option<usize> = None;
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.pieces@.len(),
+                last_over(self.pieces@, i as int, start as int, end as int, best),
+                forall|hi: int| #[trigger]
+                    tree(self.pieces@, Seq::empty(), hi) && start <= end ==> macros_over(
+                        self.pieces@.take(i as int),
+                        start as int,
+                        end as int,
+                    ) == names_at(self.pieces@, best),
+            decreases self.pieces@.len() - i,
+        ))]
+        while i < self.pieces.len() {
+            let piece = &self.pieces[i];
+            proof! {
+                assert(self.pieces@.take(i + 1).drop_last() =~= self.pieces@.take(i as int));
+                assert forall|hi: int| #[trigger]
+                    tree(self.pieces@, Seq::empty(), hi) && start <= end && covers(*piece, start as int, end as int)
+                    implies names_at(self.pieces@, best).push(piece.chain@.last()@)
+                    == texts(piece.chain@) by {
+                    lemma_next_over(self.pieces@, hi, i as int, start as int, end as int, best);
+                }
+            }
+            if piece.range.start <= start && start < piece.range.end && end <= piece.range.end {
+                best = Some(i);
+            }
+            i += 1;
+        }
+        proof! { assert(self.pieces@.take(i as int) =~= self.pieces@); }
+        match best {
+            Some(b) => Some(&self.pieces[b]),
+            None => None,
+        }
+    }
 }
 
 /// `from` and then `by` more bytes, or the end of the offsets if there are no
@@ -1620,6 +1752,7 @@ impl<'a> Expander<'a> {
             old(stack)@.len() == old(chain)@.len(),
             1 <= old(stack)@.len() <= DEPTH_LIMIT,
             base + tl(*old(out)) + text.spec_bytes().len() <= old(self).search + old(self).grown,
+            tree(old(out).pieces@, texts(old(chain)@), base + tl(*old(out))),
         ensures
             final(self).wf(),
             final(self).search == old(self).search,
@@ -1628,6 +1761,7 @@ impl<'a> Expander<'a> {
             final(stack)@ == old(stack)@,
             final(chain)@ == old(chain)@,
             r is Ok ==> {
+                &&& tree(final(out).pieces@, texts(old(chain)@), base + tl(*final(out)))
                 &&& tl(*old(out)) <= tl(*final(out))
                 &&& tl(*final(out)) <= tl(*old(out)) + text.spec_bytes().len()
                     + (final(self).grown - old(self).grown)
@@ -1693,6 +1827,7 @@ impl<'a> Expander<'a> {
                     old(chain)@.len() + 1,
                 ),
                 out.pieces@.len() - old(out).pieces@.len() <= self.spent - old(self).spent,
+                tree(out.pieces@, texts(chain@), base + tl(*out)),
             decreases scans@.len() - i,
         ))]
         while i < scans.len() {
@@ -1707,6 +1842,8 @@ impl<'a> Expander<'a> {
                 let ghost hi0 = base + tl(*out);
             }
             push_cut(&mut out.text, text, copied, span.start);
+            proof! { lemma_tree_grow(before, texts(chain@), hi0, base + tl(*out)); }
+            proof_decl! { let ghost hi1 = base + tl(*out); }
             copied = span.end;
             match scanned {
                 Scanned::Malformed { message, .. } => {
@@ -1721,6 +1858,7 @@ impl<'a> Expander<'a> {
                     push_cut(&mut out.text, text, span.start, span.end);
                     proof! {
                         assert(out.pieces@ =~= before);
+                        lemma_tree_grow(before, texts(chain@), hi1, base + tl(*out));
                         assert(before.take(before.len() as int) =~= before);
                         lemma_pieces_extend(before, out.pieces@, old(out).pieces@.len() as int, base + tl(*old(out)), hi0, base + tl(*out), *at, old(chain)@.len() + 1, base + tl(*old(out)));
                     }
@@ -1730,6 +1868,7 @@ impl<'a> Expander<'a> {
                         push_cut(&mut out.text, text, span.start, span.end);
                         proof! {
                             assert(out.pieces@ =~= before);
+                            lemma_tree_grow(before, texts(chain@), hi1, base + tl(*out));
                             assert(before.take(before.len() as int) =~= before);
                             lemma_pieces_extend(before, out.pieces@, old(out).pieces@.len() as int, base + tl(*old(out)), hi0, base + tl(*out), *at, old(chain)@.len() + 1, base + tl(*old(out)));
                         }
@@ -1745,7 +1884,9 @@ impl<'a> Expander<'a> {
             }
             i += 1;
         }
+        proof_decl! { let ghost hi0 = base + tl(*out); }
         push_cut(&mut out.text, text, copied, size);
+        proof! { lemma_tree_grow(out.pieces@, texts(chain@), hi0, base + tl(*out)); }
         Ok(())
     }
 
@@ -1760,6 +1901,7 @@ impl<'a> Expander<'a> {
             old(stack)@.len() == old(chain)@.len(),
             old(stack)@.len() <= DEPTH_LIMIT,
             base + tl(*old(out)) <= old(self).search + old(self).grown,
+            tree(old(out).pieces@, texts(old(chain)@), base + tl(*old(out))),
         ensures
             final(self).wf(),
             final(self).search == old(self).search,
@@ -1771,6 +1913,7 @@ impl<'a> Expander<'a> {
                 &&& final(self).grown == old(self).grown
             },
             r is Ok ==> {
+                &&& tree(final(out).pieces@, texts(old(chain)@), base + tl(*final(out)))
                 &&& 0 <= tl(*final(out)) - tl(*old(out)) <= final(self).grown - old(self).grown
                 &&& final(out).pieces@.len() > old(out).pieces@.len()
                 &&& final(out).pieces@.take(old(out).pieces@.len() as int) == old(out).pieces@
@@ -1818,8 +1961,14 @@ impl<'a> Expander<'a> {
             pieces: Vec::new(),
             findings: Vec::new(),
         };
+        proof_decl! { let ghost stanza_text = stanza@; }
         chain.push(stanza);
         stack.push(identity);
+        proof! {
+            assert(texts(chain@) =~= texts(old(chain)@).push(stanza_text));
+            assert(inner.pieces@ =~= Seq::empty());
+            lemma_tree_none(texts(chain@), start as int);
+        }
         let result = self.fill(m, args, &mut inner, start, stack, chain, at);
         stack.pop();
         if let Err(stop) = result {
@@ -1844,12 +1993,26 @@ impl<'a> Expander<'a> {
             chain: chain.clone(),
         });
         chain.pop();
-        proof_decl! { let ghost pieces1 = out.pieces@; }
+        proof_decl! {
+            let ghost pieces1 = out.pieces@;
+            let ghost piece_chain = pieces1.last().chain@;
+        }
         out.pieces.append(&mut inner.pieces);
         out.findings.append(&mut inner.findings);
         proof! {
             assert(out.pieces@ =~= pieces1 + inner_pieces);
             assert(out.pieces@.take(pieces0.len() as int) =~= pieces0);
+            assert(texts(piece_chain) =~= texts(old(chain)@).push(stanza_text));
+            lemma_tree_call(
+                pieces0,
+                texts(old(chain)@),
+                start as int,
+                pieces1.last(),
+                stanza_text,
+                inner_pieces,
+                end as int,
+            );
+            assert(pieces1 + inner_pieces =~= pieces0.push(pieces1.last()) + inner_pieces);
             assert(*at == Range { start: at.start, end: at.end });
         }
         Ok(())
@@ -1864,6 +2027,7 @@ impl<'a> Expander<'a> {
             old(stack)@.len() == old(chain)@.len(),
             1 <= old(stack)@.len() <= DEPTH_LIMIT,
             base + tl(*old(out)) <= old(self).search + old(self).grown,
+            tree(old(out).pieces@, texts(old(chain)@), base + tl(*old(out))),
         ensures
             final(self).wf(),
             final(self).search == old(self).search,
@@ -1872,6 +2036,7 @@ impl<'a> Expander<'a> {
             final(stack)@ == old(stack)@,
             final(chain)@ == old(chain)@,
             r is Ok ==> {
+                &&& tree(final(out).pieces@, texts(old(chain)@), base + tl(*final(out)))
                 &&& 0 <= tl(*final(out)) - tl(*old(out)) <= final(self).grown - old(self).grown
                 &&& final(out).pieces@.len() >= old(out).pieces@.len()
                 &&& final(out).pieces@.take(old(out).pieces@.len() as int) == old(out).pieces@
@@ -1920,7 +2085,9 @@ impl<'a> Expander<'a> {
         self.grown += size;
         if m.iseval {
             proof! { vstd::utf8::encode_utf8_concat(out.text@, body@); }
+            proof_decl! { let ghost hi0 = base + tl(*out); }
             out.text.push_str(body.as_str());
+            proof! { lemma_tree_grow(out.pieces@, texts(chain@), hi0, base + tl(*out)); }
             return Ok(());
         }
         self.write(body.as_str(), out, base, stack, chain, at)
@@ -1957,10 +2124,12 @@ pub fn expand(
         is_char_boundary(search.spec_bytes(), start as int),
         is_char_boundary(search.spec_bytes(), end as int),
         map_wf(old(out).pieces@, tl(*old(out)), start as int),
+        tree(old(out).pieces@, Seq::empty(), tl(*old(out))),
     ensures
         final(out).pieces == old(out).pieces,
         tl(*final(out)) == tl(*old(out)) + (end - start),
         map_wf(final(out).pieces@, tl(*final(out)), end as int),
+        tree(final(out).pieces@, Seq::empty(), tl(*final(out))),
 )]
 fn copy_into(out: &mut Expanded, search: &str, start: usize, end: usize) {
     proof_decl! {
@@ -1973,6 +2142,7 @@ fn copy_into(out: &mut Expanded, search: &str, start: usize, end: usize) {
             assert(encode_utf8(out.text@).len() == encode_utf8(out.text@).len());
         }
         lemma_map_copy(ps0, t0, start as int, end - start);
+        lemma_tree_grow(ps0, Seq::empty(), t0, tl(*out));
     }
 }
 
@@ -1991,6 +2161,7 @@ fn copy_into(out: &mut Expanded, search: &str, start: usize, end: usize) {
     ensures
         tl(r) <= search.spec_bytes().len() + SIZE_LIMIT,
         map_wf(r.pieces@, tl(r), search.spec_bytes().len() as int),
+        tree(r.pieces@, Seq::empty(), tl(r)),
         r.pieces@.len() <= CALL_LIMIT,
         forall|i: int|
             0 <= i < r.pieces@.len() ==> 1 <= (#[trigger] r.pieces@[i]).chain@.len()
@@ -2016,6 +2187,7 @@ fn expand_with(search: &str, resolver: Resolver<'_>) -> Expanded {
             severity: Severity::Error,
             message: stop.message,
         });
+        proof! { lemma_tree_none(Seq::empty(), search.spec_bytes().len() as int); }
         return Expanded {
             text: search.to_owned(),
             pieces: Vec::new(),
@@ -2052,6 +2224,8 @@ fn expand_with(search: &str, resolver: Resolver<'_>) -> Expanded {
             assert(out.pieces@ =~= Seq::<Piece>::empty());
             reveal_with_fuel(shift_of, 1);
         }
+        assert(out.pieces@ =~= Seq::empty());
+        lemma_tree_none(Seq::empty(), tl(out));
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -2069,6 +2243,7 @@ fn expand_with(search: &str, resolver: Resolver<'_>) -> Expanded {
             chain@.len() == 0,
             tl(out) <= copied + expander.grown,
             map_wf(out.pieces@, tl(out), copied as int),
+            tree(out.pieces@, Seq::empty(), tl(out)),
             out.pieces@.len() <= expander.spent,
             forall|k: int|
                 0 <= k < out.pieces@.len() ==> 1 <= (#[trigger] out.pieces@[k]).chain@.len()
@@ -2085,6 +2260,7 @@ fn expand_with(search: &str, resolver: Resolver<'_>) -> Expanded {
         copy_into(&mut out, search, copied, span.start);
         copied = span.end;
         proof_decl! { let ghost ps0 = out.pieces@; }
+        proof! { assert(texts(chain@) =~= Seq::empty()); }
         match scanned {
             Scanned::Malformed { message, .. } => {
                 expander.note(
@@ -3395,6 +3571,605 @@ proof fn lemma_piece_in_outer(ps: Seq<Piece>, len: int, n: int, i: int, at: int)
                 && ps[i].range.end <= ps[k].range.end && ps[k].call == ps[i].call;
         assert(0 <= k < ps.len() && is_outer(ps[k]) && held(ps[k], at) && ps[k].call == ps[i].call);
     }
+}
+
+/// No outermost piece holds the byte `at`.
+pub open spec fn outside(ps: Seq<Piece>, at: int) -> bool {
+    forall|k: int| 0 <= k < ps.len() && is_outer(#[trigger] ps[k]) ==> !held(ps[k], at)
+}
+
+/// The piece `p` holds the byte `start` and every one after it up to `end`.
+pub open spec fn covers(p: Piece, start: int, end: int) -> bool {
+    held(p, start) && end <= p.range.end
+}
+
+/// No outermost piece has a byte in `start..end`, or lies between two of them.
+pub open spec fn apart(ps: Seq<Piece>, start: int, end: int) -> bool {
+    forall|k: int|
+        0 <= k < ps.len() && is_outer(#[trigger] ps[k]) ==> !held(ps[k], start) && (ps[k].range.end
+            <= start || end <= ps[k].range.start)
+}
+
+/// The first outermost piece from `k` on that ends after `at`, or how many
+/// pieces there are.
+proof fn lemma_first_after(ps: Seq<Piece>, k: int, at: int) -> (i: int)
+    requires
+        0 <= k <= ps.len(),
+        forall|j: int| 0 <= j < k && is_outer(#[trigger] ps[j]) ==> ps[j].range.end <= at,
+    ensures
+        k <= i <= ps.len(),
+        forall|j: int| 0 <= j < i && is_outer(#[trigger] ps[j]) ==> ps[j].range.end <= at,
+        i < ps.len() ==> is_outer(ps[i]) && ps[i].range.end > at,
+    decreases ps.len() - k,
+{
+    if k == ps.len() || (is_outer(ps[k]) && ps[k].range.end > at) {
+        k
+    } else {
+        lemma_first_after(ps, k + 1, at)
+    }
+}
+
+/// A byte outside every piece, `i` the first outermost piece that ends after
+/// it: how far it moved, and that it is before the call of `i`.
+proof fn lemma_moved(ps: Seq<Piece>, len: int, n: int, i: int, at: int)
+    requires
+        map_wf(ps, len, n),
+        0 <= at <= len,
+        outside(ps, at),
+        0 <= i <= ps.len(),
+        forall|j: int| 0 <= j < i && is_outer(#[trigger] ps[j]) ==> ps[j].range.end <= at,
+        i < ps.len() ==> is_outer(ps[i]) && ps[i].range.end > at,
+    ensures
+        shift_upto(ps, at) == shift_of(ps.take(i)),
+        i < ps.len() ==> at - shift_upto(ps, at) < ps[i].call.start,
+        i == ps.len() ==> at - shift_upto(ps, at) == at - len + n,
+{
+    assert forall|j: int| i <= j < ps.len() && is_outer(#[trigger] ps[j]) implies ps[j].range.end
+        > at by {
+        if j > i {
+            assert(ps[i].range.end <= ps[j].range.start);
+        }
+    }
+    lemma_shift_upto(ps, i, at);
+    if i < ps.len() {
+        assert(!held(ps[i], at));
+        assert(ps[i].range.start == ps[i].call.start + shift_of(ps.take(i)));
+    } else {
+        assert(ps.take(i) =~= ps);
+    }
+}
+
+/// What comes after the outermost piece `k` is after its call in the search.
+proof fn lemma_after_call(ps: Seq<Piece>, len: int, n: int, k: int, i: int, at: int)
+    requires
+        pieces_bounded(ps, len, n),
+        pieces_aligned(ps),
+        pieces_ordered(ps),
+        0 <= k < i <= ps.len(),
+        is_outer(ps[k]),
+        forall|j: int| 0 <= j < i && is_outer(#[trigger] ps[j]) ==> ps[j].range.end <= at,
+    ensures
+        at - shift_of(ps.take(i)) >= ps[k].call.end,
+    decreases i,
+{
+    let j = i - 1;
+    assert(ps.take(i) =~= ps.take(j).push(ps[j]));
+    lemma_shift_push(ps.take(j), ps[j]);
+    if is_outer(ps[j]) {
+        assert(ps[j].range.start == ps[j].call.start + shift_of(ps.take(j)));
+        assert(ps[j].range.end <= at);
+        if k < j {
+            assert(ps[k].call.end <= ps[j].call.start);
+        }
+    } else {
+        lemma_after_call(ps, len, n, k, j, at);
+    }
+}
+
+/// One outermost piece at most holds a byte.
+proof fn lemma_one_outer(ps: Seq<Piece>, len: int, n: int, at: int)
+    requires
+        map_wf(ps, len, n),
+    ensures
+        forall|i: int, j: int|
+            0 <= i < ps.len() && 0 <= j < ps.len() && is_outer(#[trigger] ps[i]) && is_outer(
+                #[trigger] ps[j],
+            ) && held(ps[i], at) && held(ps[j], at) ==> i == j,
+{
+    assert forall|i: int, j: int|
+        0 <= i < ps.len() && 0 <= j < ps.len() && is_outer(#[trigger] ps[i]) && is_outer(
+            #[trigger] ps[j],
+        ) && held(ps[i], at) && held(ps[j], at) implies i == j by {
+        if i < j {
+            assert(ps[i].range.end <= ps[j].range.start);
+        } else if j < i {
+            assert(ps[j].range.end <= ps[i].range.start);
+        }
+    }
+}
+
+/// The two ends of a range, `a` its first byte and `b` its last, keep their
+/// order in the search, and stay in it.
+proof fn lemma_range(ps: Seq<Piece>, len: int, n: int, a: int, b: int)
+    requires
+        n <= usize::MAX && map_wf(ps, len, n),
+        0 <= a <= b <= len,
+    ensures
+        outside(ps, b) ==> b - shift_upto(ps, b) <= n,
+        outside(ps, b) && b < len ==> b - shift_upto(ps, b) < n,
+        outside(ps, a) && outside(ps, b) ==> a - shift_upto(ps, a) <= b - shift_upto(ps, b),
+        forall|p: int|
+            0 <= p < ps.len() && is_outer(#[trigger] ps[p]) && held(ps[p], a) && outside(ps, b)
+                ==> ps[p].call.start <= b - shift_upto(ps, b),
+        forall|q: int|
+            0 <= q < ps.len() && is_outer(#[trigger] ps[q]) && held(ps[q], b) && outside(ps, a)
+                ==> a - shift_upto(ps, a) <= ps[q].call.end,
+        forall|p: int, q: int|
+            0 <= p < ps.len() && 0 <= q < ps.len() && is_outer(#[trigger] ps[p]) && is_outer(
+                #[trigger] ps[q],
+            ) && held(ps[p], a) && held(ps[q], b) ==> ps[p].call.start <= ps[q].call.end,
+{
+    let i = lemma_first_after(ps, 0, a);
+    let j = lemma_first_after(ps, 0, b);
+    if outside(ps, b) {
+        lemma_moved(ps, len, n, j, b);
+    }
+    if outside(ps, a) {
+        lemma_moved(ps, len, n, i, a);
+        if outside(ps, b) && i < j {
+            lemma_after_call(ps, len, n, i, j, b);
+        }
+        if i > j {
+            assert(ps[j].range.end <= a);
+        }
+    }
+    assert forall|p: int|
+        0 <= p < ps.len() && is_outer(#[trigger] ps[p]) && held(ps[p], a) && outside(
+            ps,
+            b,
+        ) implies ps[p].call.start <= b - shift_upto(ps, b) by {
+        assert(!held(ps[p], b));
+        if p >= j {
+            if p > j {
+                assert(ps[j].range.end <= ps[p].range.start);
+            }
+            assert(false);
+        }
+        lemma_after_call(ps, len, n, p, j, b);
+    }
+    assert forall|q: int|
+        0 <= q < ps.len() && is_outer(#[trigger] ps[q]) && held(ps[q], b) && outside(
+            ps,
+            a,
+        ) implies a - shift_upto(ps, a) <= ps[q].call.end by {
+        assert(i <= q) by {
+            if q < i {
+                assert(ps[q].range.end <= a);
+            }
+        }
+        if i < q {
+            assert(ps[i].call.end <= ps[q].call.start);
+        }
+    }
+    assert forall|p: int, q: int|
+        0 <= p < ps.len() && 0 <= q < ps.len() && is_outer(#[trigger] ps[p]) && is_outer(
+            #[trigger] ps[q],
+        ) && held(ps[p], a) && held(ps[q], b) implies ps[p].call.start <= ps[q].call.end by {
+        if p < q {
+            assert(ps[p].call.end <= ps[q].call.start);
+        } else if q < p {
+            assert(ps[q].range.end <= ps[p].range.start);
+        }
+    }
+}
+
+/// A range that touches no piece moved as one.
+proof fn lemma_apart(ps: Seq<Piece>, len: int, n: int, a: int, b: int, end: int)
+    requires
+        n <= usize::MAX && map_wf(ps, len, n),
+        0 <= a <= b <= len,
+        b == a || b < end,
+        apart(ps, a, end),
+    ensures
+        outside(ps, a),
+        outside(ps, b),
+        shift_upto(ps, a) == shift_upto(ps, b),
+{
+    let i = lemma_first_after(ps, 0, a);
+    assert forall|k: int| 0 <= k < ps.len() && is_outer(#[trigger] ps[k]) implies !held(
+        ps[k],
+        b,
+    ) by {
+        assert(!held(ps[k], a));
+    }
+    if i < ps.len() {
+        assert(!held(ps[i], a));
+        assert(ps[i].range.end > a);
+    }
+    lemma_moved(ps, len, n, i, a);
+    lemma_moved(ps, len, n, i, b);
+}
+
+/// `from..to` is where a search of `n` bytes writes the bytes `start..end` of
+/// its expanded text.
+pub open spec fn placed(ps: Seq<Piece>, n: int, start: int, end: int, from: int, to: int) -> bool {
+    &&& from <= to <= n
+    &&& forall|k: int|
+        0 <= k < ps.len() && is_outer(#[trigger] ps[k]) ==> {
+            &&& covers(ps[k], start, end) ==> from == ps[k].call.start && to == ps[k].call.end
+            &&& held(ps[k], start) ==> from == ps[k].call.start
+            &&& start < end && held(ps[k], end - 1) ==> to == ps[k].call.end
+        }
+    &&& apart(ps, start, end) ==> from == start - shift_upto(ps, start) && to - from == end - start
+}
+
+/// Where the first byte and the last are makes where the range is.
+proof fn lemma_placed(ps: Seq<Piece>, len: int, n: int, start: int, end: int, from: int, to: int)
+    requires
+        n <= usize::MAX && map_wf(ps, len, n),
+        0 <= start <= end <= len,
+        outside(ps, start) ==> from == start - shift_upto(ps, start),
+        forall|k: int|
+            0 <= k < ps.len() && is_outer(#[trigger] ps[k]) && held(ps[k], start) ==> from
+                == ps[k].call.start,
+        ({
+            let last = if start < end {
+                end - 1
+            } else {
+                start
+            };
+            &&& outside(ps, last) ==> to == last - shift_upto(ps, last) + if start < end {
+                1int
+            } else {
+                0
+            }
+            &&& forall|k: int|
+                0 <= k < ps.len() && is_outer(#[trigger] ps[k]) && held(ps[k], last) ==> to
+                    == ps[k].call.end
+        }),
+    ensures
+        placed(ps, n, start, end, from, to),
+        from <= to,
+{
+    let last = if start < end {
+        end - 1
+    } else {
+        start
+    };
+    lemma_range(ps, len, n, start, last);
+    if apart(ps, start, end) {
+        lemma_apart(ps, len, n, start, last, end);
+    }
+}
+
+/// The piece `j` was written inside the piece `i`, by a macro that the macros
+/// of `i` lead to.
+pub open spec fn inside(ps: Seq<Piece>, i: int, j: int) -> bool {
+    &&& ps[i].range.start <= ps[j].range.start
+    &&& ps[j].range.end <= ps[i].range.end
+    &&& ps[i].chain@.len() < ps[j].chain@.len()
+    &&& texts(ps[j].chain@).take(ps[i].chain@.len() as int) == texts(ps[i].chain@)
+}
+
+/// The pieces of the calls written so far under the macros `over`, in a text
+/// that ends at `hi`: a tree, each piece before those inside it. Two pieces
+/// are one inside the other or one after the other, and the macro that calls
+/// a piece's macro has the piece around it.
+#[verifier::opaque]
+pub open spec fn tree(ps: Seq<Piece>, over: Seq<Seq<char>>, hi: int) -> bool {
+    &&& tree_under(ps, over, hi)
+    &&& tree_laid(ps)
+    &&& tree_parents(ps, over.len())
+}
+
+/// Each piece ends by `hi`, and its chain goes on from the macros `over`.
+pub open spec fn tree_under(ps: Seq<Piece>, over: Seq<Seq<char>>, hi: int) -> bool {
+    forall|j: int|
+        0 <= j < ps.len() ==> {
+            &&& (#[trigger] ps[j]).range.start <= ps[j].range.end <= hi
+            &&& over.len() < ps[j].chain@.len()
+            &&& texts(ps[j].chain@).take(over.len() as int) == over
+        }
+}
+
+/// Of two pieces, the later is after the other or inside it.
+pub open spec fn tree_laid(ps: Seq<Piece>) -> bool {
+    forall|i: int, j: int|
+        0 <= i < j < ps.len() ==> (#[trigger] ps[i]).range.end <= (#[trigger] ps[j]).range.start
+            || inside(ps, i, j)
+}
+
+/// Each piece more than one macro below the first `depth` has its parent.
+pub open spec fn tree_parents(ps: Seq<Piece>, depth: nat) -> bool {
+    forall|j: int|
+        0 <= j < ps.len() && (#[trigger] ps[j]).chain@.len() > depth + 1 ==> has_parent(ps, j)
+}
+
+/// No pieces are a tree.
+proof fn lemma_tree_none(over: Seq<Seq<char>>, hi: int)
+    ensures
+        tree(Seq::empty(), over, hi),
+{
+    reveal(tree);
+}
+
+/// A tree stays one when text comes after it.
+proof fn lemma_tree_grow(ps: Seq<Piece>, over: Seq<Seq<char>>, lo: int, hi: int)
+    requires
+        tree(ps, over, lo),
+        lo <= hi,
+    ensures
+        tree(ps, over, hi),
+{
+    reveal(tree);
+}
+
+/// A piece before `j` holds it, and is one macro less deep.
+pub open spec fn has_parent(ps: Seq<Piece>, j: int) -> bool {
+    exists|i: int| 0 <= i < j && parent(ps, i, j)
+}
+
+/// The piece `j` was written by a call in the definition the piece `i` is.
+pub open spec fn parent(ps: Seq<Piece>, i: int, j: int) -> bool {
+    inside(ps, i, j) && ps[i].chain@.len() + 1 == ps[j].chain@.len()
+}
+
+/// One more call after the tree `ps`: its own piece `p`, of the macro `name`,
+/// and `inner`, the tree of those inside it.
+spec fn a_call(
+    ps: Seq<Piece>,
+    over: Seq<Seq<char>>,
+    lo: int,
+    p: Piece,
+    name: Seq<char>,
+    inner: Seq<Piece>,
+    hi: int,
+) -> bool {
+    &&& tree_under(ps, over, lo) && tree_laid(ps) && tree_parents(ps, over.len())
+    &&& tree_under(inner, over.push(name), hi) && tree_laid(inner) && tree_parents(
+        inner,
+        over.len() + 1,
+    )
+    &&& p.range.start == lo && p.range.end == hi && lo <= hi
+    &&& texts(p.chain@) == over.push(name)
+    &&& forall|i: int| 0 <= i < inner.len() ==> lo <= (#[trigger] inner[i]).range.start
+}
+
+/// The bounds and chains of the pieces with one more call.
+proof fn lemma_call_under(
+    ps: Seq<Piece>,
+    over: Seq<Seq<char>>,
+    lo: int,
+    p: Piece,
+    name: Seq<char>,
+    inner: Seq<Piece>,
+    hi: int,
+)
+    requires
+        a_call(ps, over, lo, p, name, inner, hi),
+    ensures
+        tree_under(ps.push(p) + inner, over, hi),
+{
+    let all = ps.push(p) + inner;
+    let l = ps.len() as int;
+    assert(p.chain@.len() == over.len() + 1) by {
+        assert(texts(p.chain@).len() == p.chain@.len());
+    }
+    assert forall|j: int| 0 <= j < all.len() implies {
+        &&& (#[trigger] all[j]).range.start <= all[j].range.end <= hi
+        &&& over.len() < all[j].chain@.len()
+        &&& texts(all[j].chain@).take(over.len() as int) == over
+    } by {
+        if j < l {
+            assert(all[j] == ps[j]);
+        } else if j == l {
+            assert(over.push(name).take(over.len() as int) =~= over);
+        } else {
+            let q = inner[j - l - 1];
+            assert(all[j] == q);
+            let named = texts(q.chain@);
+            assert(named.take(over.len() as int) =~= named.take(over.push(name).len() as int).take(
+                over.len() as int,
+            ));
+            assert(over.push(name).take(over.len() as int) =~= over);
+        }
+    }
+}
+
+/// The order of the pieces with one more call.
+proof fn lemma_call_laid(
+    ps: Seq<Piece>,
+    over: Seq<Seq<char>>,
+    lo: int,
+    p: Piece,
+    name: Seq<char>,
+    inner: Seq<Piece>,
+    hi: int,
+)
+    requires
+        a_call(ps, over, lo, p, name, inner, hi),
+    ensures
+        tree_laid(ps.push(p) + inner),
+{
+    let all = ps.push(p) + inner;
+    let l = ps.len() as int;
+    assert(p.chain@.len() == over.len() + 1) by {
+        assert(texts(p.chain@).len() == p.chain@.len());
+    }
+    assert forall|i: int, j: int| 0 <= i < j < all.len() implies (#[trigger] all[i]).range.end <= (
+    #[trigger] all[j]).range.start || inside(all, i, j) by {
+        if j < l {
+            assert(all[i] == ps[i] && all[j] == ps[j]);
+            assert(ps[i].range.end <= ps[j].range.start || inside(ps, i, j));
+        } else if i < l {
+            assert(all[i] == ps[i]);
+            if j > l {
+                assert(all[j] == inner[j - l - 1]);
+            }
+        } else if i == l {
+            assert(all[j] == inner[j - l - 1]);
+        } else {
+            let (x, y) = (i - l - 1, j - l - 1);
+            assert(all[i] == inner[x] && all[j] == inner[y]);
+            assert(inner[x].range.end <= inner[y].range.start || inside(inner, x, y));
+        }
+    }
+}
+
+/// The parents of the pieces with one more call.
+proof fn lemma_call_parents(
+    ps: Seq<Piece>,
+    over: Seq<Seq<char>>,
+    lo: int,
+    p: Piece,
+    name: Seq<char>,
+    inner: Seq<Piece>,
+    hi: int,
+)
+    requires
+        a_call(ps, over, lo, p, name, inner, hi),
+    ensures
+        tree_parents(ps.push(p) + inner, over.len()),
+{
+    let all = ps.push(p) + inner;
+    let l = ps.len() as int;
+    assert(p.chain@.len() == over.len() + 1) by {
+        assert(texts(p.chain@).len() == p.chain@.len());
+    }
+    assert forall|j: int|
+        0 <= j < all.len() && (#[trigger] all[j]).chain@.len() > over.len() + 1 implies has_parent(
+        all,
+        j,
+    ) by {
+        if j < l {
+            assert(all[j] == ps[j]);
+            assert(has_parent(ps, j));
+            let i = choose|i: int| 0 <= i < j && parent(ps, i, j);
+            assert(all[i] == ps[i]);
+            assert(parent(all, i, j));
+        } else if j > l {
+            let y = j - l - 1;
+            assert(all[j] == inner[y]);
+            if inner[y].chain@.len() > over.len() + 2 {
+                assert(has_parent(inner, y));
+                let x = choose|x: int| 0 <= x < y && parent(inner, x, y);
+                assert(all[x + l + 1] == inner[x]);
+                assert(parent(all, x + l + 1, j));
+            } else {
+                assert(all[l] == p);
+                assert(parent(all, l, j));
+            }
+        }
+    }
+}
+
+/// The pieces with those of one more call are a tree.
+proof fn lemma_tree_call(
+    ps: Seq<Piece>,
+    over: Seq<Seq<char>>,
+    lo: int,
+    p: Piece,
+    name: Seq<char>,
+    inner: Seq<Piece>,
+    hi: int,
+)
+    requires
+        tree(ps, over, lo),
+        tree(inner, over.push(name), hi),
+        p.range.start == lo,
+        p.range.end == hi,
+        lo <= hi,
+        texts(p.chain@) == over.push(name),
+        forall|i: int| 0 <= i < inner.len() ==> lo <= (#[trigger] inner[i]).range.start,
+    ensures
+        tree(ps.push(p) + inner, over, hi),
+{
+    reveal(tree);
+    lemma_call_under(ps, over, lo, p, name, inner, hi);
+    lemma_call_laid(ps, over, lo, p, name, inner, hi);
+    lemma_call_parents(ps, over, lo, p, name, inner, hi);
+}
+
+/// The macros whose expansion the bytes `start..end` are in: the name of each
+/// piece that covers them, in the order of the pieces, the outermost first.
+pub open spec fn macros_over(ps: Seq<Piece>, start: int, end: int) -> Seq<Seq<char>>
+    decreases ps.len(),
+{
+    if ps.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = macros_over(ps.drop_last(), start, end);
+        if covers(ps.last(), start, end) {
+            before.push(ps.last().chain@.last()@)
+        } else {
+            before
+        }
+    }
+}
+
+/// The names of the chain of a piece, none without one.
+pub open spec fn chain_of(p: Option<&Piece>) -> Seq<Seq<char>> {
+    match p {
+        Some(p) => texts(p.chain@),
+        None => Seq::empty(),
+    }
+}
+
+/// The names of the chain of the piece at `at`, none without one.
+spec fn names_at(ps: Seq<Piece>, at: Option<usize>) -> Seq<Seq<char>> {
+    match at {
+        Some(i) => texts(ps[i as int].chain@),
+        None => Seq::empty(),
+    }
+}
+
+/// `best` is the last of the first `n` pieces that covers `start..end`.
+spec fn last_over(ps: Seq<Piece>, n: int, start: int, end: int, best: Option<usize>) -> bool {
+    match best {
+        Some(b) => b < n && covers(ps[b as int], start, end) && forall|j: int|
+            b < j < n ==> !covers(#[trigger] ps[j], start, end),
+        None => forall|j: int| 0 <= j < n ==> !covers(#[trigger] ps[j], start, end),
+    }
+}
+
+/// The next piece `k` that covers a range is one macro deeper than the last
+/// one that did: the macro that calls its own is that one.
+proof fn lemma_next_over(ps: Seq<Piece>, hi: int, k: int, start: int, end: int, best: Option<usize>)
+    requires
+        tree(ps, Seq::empty(), hi),
+        0 <= k < ps.len(),
+        start <= end,
+        covers(ps[k], start, end),
+        last_over(ps, k, start, end, best),
+    ensures
+        names_at(ps, best).push(ps[k].chain@.last()@) == texts(ps[k].chain@),
+{
+    reveal(tree);
+    let names = texts(ps[k].chain@);
+    if ps[k].chain@.len() > 1 {
+        assert(has_parent(ps, k));
+        let i = choose|i: int| 0 <= i < k && parent(ps, i, k);
+        assert(covers(ps[i], start, end));
+        assert(best is Some);
+        let b = best.unwrap() as int;
+        assert(i <= b);
+        assert(ps[b].range.end <= ps[k].range.start || inside(ps, b, k));
+        assert(inside(ps, b, k));
+        if i < b {
+            assert(ps[i].range.end <= ps[b].range.start || inside(ps, i, b));
+            assert(inside(ps, i, b));
+            assert(false);
+        }
+        assert(names_at(ps, best) =~= names.take(names.len() - 1));
+    } else {
+        if best is Some {
+            let b = best.unwrap() as int;
+            assert(ps[b].range.end <= ps[k].range.start || inside(ps, b, k));
+            assert(0 < ps[b].chain@.len());
+            assert(false);
+        }
+    }
+    assert(names_at(ps, best).push(ps[k].chain@.last()@) =~= names);
 }
 
 /// Whether the edges of `at` lead to `to`.

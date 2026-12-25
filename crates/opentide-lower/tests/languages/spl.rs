@@ -120,6 +120,30 @@ fn a_macro_is_its_definition() {
     assert!(unknown.contains("\"unresolved\""), "{unknown}");
 }
 
+/// A test right before a macro that writes nothing is where the test is, and
+/// not over the call too.
+#[test]
+fn a_test_ends_before_an_empty_macro() {
+    let workspace = MacroWorkspace {
+        macros: vec![defined("nothing", &[], "")].into(),
+        ..MacroWorkspace::default()
+    };
+    let tenant = Tenant {
+        name: "one".to_owned(),
+        app: "search".to_owned(),
+    };
+    let macros = Some(Macros {
+        workspace: &workspace,
+        tenant: &tenant,
+        catalogue: &|_| Vec::new(),
+    });
+    let search = "index=main u=bob`nothing` | stats count";
+    let lowered = lower(search, &Context { macros, zone: None }).unwrap();
+    let module = lowered.module.write();
+    assert!(module.contains("\"at\":[11,16]"), "{module}");
+    assert!(!module.contains("\"at\":[11,25]"), "{module}");
+}
+
 /// A zone is a name of the IANA database. Another text says nothing, so the
 /// zone is open, as without one: `PST` is no name, and `GMT-8` is 8 hours ahead
 /// of UTC to a POSIX system.
