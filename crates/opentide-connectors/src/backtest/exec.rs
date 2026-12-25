@@ -1228,7 +1228,7 @@ fn phase_candidate(
     let sampled = !folded && phase.population as usize > phase.runs.len();
     let effective = if let Some(planned) = env.planned {
         // The plan knew the retention: its window is the one, from its first
-        // run, in every arm (never this clock's, which a later `now` moves).
+        // run, in every arm (never clipped again from `input.now`).
         planned
     } else if sampled {
         // The first run of the population with all its data, not the

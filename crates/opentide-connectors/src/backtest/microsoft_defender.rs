@@ -411,7 +411,9 @@ impl DefenderBacktest {
     }
 
     /// The same backtester counting the 30 days advanced hunting keeps from
-    /// `now` instead of the system's (a stand-in tenant's fixed dates).
+    /// `now` instead of the system's (a stand-in tenant's fixed dates). It is
+    /// the clock otherwise, whatever `now` a caller gives the execution: Graph
+    /// refuses a span older than 30 days before the real date.
     #[must_use]
     pub fn counting_from(mut self, now: Timestamp) -> Self {
         self.now = Some(now);
