@@ -732,6 +732,33 @@ mod tests {
         }
     }
 
+    /// A finding on the workspace is known by its code and its subject: not by
+    /// the file, the field or the words it is shown with.
+    #[test]
+    fn a_finding_on_the_workspace_is_known_by_its_subject() {
+        let print = |code: &str, subject: &str, path: &str| {
+            let mut item = Diagnostic::new(code, Severity::Note, &format!("read in {path}"));
+            item.field_path = vec![path.to_owned()];
+            item.kind = Some(path.to_owned());
+            item.subject = Some(subject.to_owned());
+            fingerprint(&item, path, &mut HashMap::new())
+        };
+        let table = print("kql_unknown_table", "sentinel::A_CL", "a.yaml");
+        assert_eq!(table.len(), 64);
+        assert_eq!(
+            table,
+            print("kql_unknown_table", "sentinel::A_CL", "b.yaml")
+        );
+        assert_ne!(
+            table,
+            print("kql_unknown_table", "sentinel::B_CL", "a.yaml")
+        );
+        assert_ne!(
+            table,
+            print("kql_table_not_declared", "sentinel::A_CL", "a.yaml")
+        );
+    }
+
     #[test]
     fn a_zero_width_region_has_no_end_column() {
         let mut item = Diagnostic::new("x", Severity::Error, "m");
