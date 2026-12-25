@@ -249,6 +249,10 @@ index=main | eval a=validate(isnotnull(u), "no user", u!="", "empty")
 index=main | eval a=coalesce(u, "none")
 {"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[13,39],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"map","set":[["a",{"args":[{"at":[29,30],"field":"u"},{"at":[32,38],"const":"none"}],"at":[20,39],"call":"coalesce"}]]}},"profile":"spl/1"}
 
+## eval: ifnull is coalesce
+index=main | eval a=ifnull(u, "none")
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[13,37],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"map","set":[["a",{"args":[{"at":[27,28],"field":"u"},{"at":[30,36],"const":"none"}],"at":[20,37],"call":"coalesce"}]]}},"profile":"spl/1"}
+
 ## eval: nullif
 index=main | eval a=nullif(h, "web1")
 {"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[13,37],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"map","set":[["a",{"at":[20,37],"choose":[[{"as":"string","elements":"any","missing":false,"op":"eq","test":{"at":[27,28],"field":"h"},"values":[{"at":[30,36],"const":"web1"}]},{"const":null}]],"else":{"at":[27,28],"field":"h"}}]]}},"profile":"spl/1"}
@@ -256,6 +260,10 @@ index=main | eval a=nullif(h, "web1")
 ## eval: len, lower and upper
 index=main | eval a=len(p), b=lower(p), c=upper(u)
 {"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[13,50],"input":{"at":[28,38],"input":{"at":[18,26],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"map","set":[["a",{"args":[{"at":[24,25],"field":"p"}],"at":[20,26],"call":"length","unit":"char"}]]},"node":"map","set":[["b",{"args":[{"at":[36,37],"field":"p"}],"at":[30,38],"call":"lower","case":"simple","lists":"each"}]]},"node":"map","set":[["c",{"args":[{"at":[48,49],"field":"u"}],"at":[42,50],"call":"upper","case":"simple","lists":"each"}]]}},"profile":"spl/1"}
+
+## eval: length is len
+index=main | eval a=length(p), b=lower(p), c=upper(u)
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[13,53],"input":{"at":[31,41],"input":{"at":[18,29],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"map","set":[["a",{"args":[{"at":[27,28],"field":"p"}],"at":[20,29],"call":"length","unit":"char"}]]},"node":"map","set":[["b",{"args":[{"at":[39,40],"field":"p"}],"at":[33,41],"call":"lower","case":"simple","lists":"each"}]]},"node":"map","set":[["c",{"args":[{"at":[51,52],"field":"u"}],"at":[45,53],"call":"upper","case":"simple","lists":"each"}]]}},"profile":"spl/1"}
 
 ## eval: lower of a list
 index=main | eval a=upper('t{}')
