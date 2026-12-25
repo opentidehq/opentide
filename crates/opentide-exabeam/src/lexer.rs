@@ -1063,12 +1063,18 @@ pub(crate) fn ident_like_end(text: &str, at: usize, hyphen: bool) -> Option<usiz
     Some(end)
 }
 
-/// `(?i)(group|order)-by\b` at `at`.
+/// Whether `c` after a word makes it part of a longer one: `from-host`, `and.x`
+/// and `groups` hold no keyword (exabeam-1.0, "Profiles": a whole word).
+pub(crate) fn runs_on(c: char) -> bool {
+    is_word_char(c) || c == '.' || c == '-'
+}
+
+/// `(?i)(group|order)-by` at `at`, a whole word ([`runs_on`]).
 pub(crate) fn hyphen_word_end(text: &str, at: usize) -> Option<usize> {
     let rest = text.get(at..)?;
     for word in ["group-by", "order-by"] {
         if let Some(after) = strip_prefix_ignore_case(rest, word)
-            && after.chars().next().is_none_or(|c| !is_word_char(c))
+            && !after.starts_with(runs_on)
         {
             return Some(at + word.len());
         }
@@ -1135,10 +1141,9 @@ pub(crate) fn starts_with_operator(text: &str) -> bool {
         || text.starts_with([':', '=', '<', '>'])
 }
 
-/// `(?i)in\b` at the start of `text`.
+/// `(?i)in` at the start of `text`, a whole word ([`runs_on`]).
 pub(crate) fn starts_with_in(text: &str) -> bool {
-    strip_prefix_ignore_case(text, "in")
-        .is_some_and(|rest| rest.chars().next().is_none_or(|c| !is_word_char(c)))
+    strip_prefix_ignore_case(text, "in").is_some_and(|rest| !rest.starts_with(runs_on))
 }
 
 /// `(?i)as\s+name\s*` before the end, a pipe, GROUP-BY, ORDER-BY, or LIMIT:
@@ -1165,8 +1170,7 @@ pub(crate) fn statement_alias(text: &str) -> bool {
     tail.is_empty()
         || tail.starts_with('|')
         || hyphen_word_end(tail, 0).is_some()
-        || strip_prefix_ignore_case(tail, "limit")
-            .is_some_and(|rest| rest.chars().next().is_none_or(|c| !is_word_char(c)))
+        || strip_prefix_ignore_case(tail, "limit").is_some_and(|rest| !rest.starts_with(runs_on))
 }
 
 /// `(?i)limit\s+\d+\s*\Z`: a trailing `LIMIT <n>`.

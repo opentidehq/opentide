@@ -25,4 +25,4 @@ source_file@0..43
           :@31..32 ":"
           string@32..43 "\"Microsoft\""
 errors:
-15: expected a name
+15: expected a name: letters, digits and `_`

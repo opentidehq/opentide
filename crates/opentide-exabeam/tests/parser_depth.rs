@@ -46,8 +46,8 @@ fn parse_on_small_stack(name: &'static str, source: String) -> (Vec<ErrorKind>, 
     out
 }
 
-/// Each recursive construct, `d` levels deep, as a valid query: a group, a `NOT` and a
-/// `FOREACH` are a level each, and so is the term inside them all.
+/// Each recursive construct, `d` levels deep, as a valid query: a group and a `NOT` are
+/// a level each, and so is the term inside them all.
 fn constructs(d: usize) -> Vec<(&'static str, String)> {
     let n = d - 1;
     let rep = |open: &str, core: &str, close: &str, n: usize| {
@@ -74,11 +74,7 @@ fn constructs(d: usize) -> Vec<(&'static str, String)> {
         ),
         (
             "groups in a foreach",
-            format!("a:b | FOREACH c [{}]", rep("(", "d:e", ")", n - 1)),
-        ),
-        (
-            "foreach in a foreach",
-            format!("a:b | {}", rep("FOREACH c [", "d:e", "]", n)),
+            format!("a:b | FOREACH c [{}]", rep("(", "d:e", ")", n)),
         ),
     ]
 }

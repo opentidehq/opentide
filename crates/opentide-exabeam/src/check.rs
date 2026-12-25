@@ -2062,9 +2062,13 @@ impl<'a> Walk<'a> {
                 }
             }
             Some(Frame {
-                data: Data::Aggregate { args, .. },
+                data: Data::Aggregate { args, pattern, .. },
                 ..
-            }) => *args += 1,
+            }) => {
+                *args += 1;
+                // The pattern is the last argument.
+                *pattern = None;
+            }
             _ => {}
         }
     }

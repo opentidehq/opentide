@@ -263,3 +263,24 @@ rule	process_name:RGX("\x{41}{2}")
 rule	process_name:RGX("\x{41}*")
 rule	process_name:RGX("\x{202E}")
 rule	process_name:RGX("[^?+]")
+search	a: AND b:"c"
+rule	OR:"x"
+rule	user:"a" AND OR(b)
+rule	user:AND(b)
+rule	user:(b, in)
+search	WHERE a:"b" AND LIMIT 5
+search	WHERE SELECT a
+search	WHERE (web OR limit)
+search	SELECT a AS b.c
+search	FROM a.b c:"d"
+rule	a:RGX("x",)
+search	SELECT RGX_EXTRACT(a "x")
+search	SELECT RGX_EXTRACT("x", a)
+search	SELECT a | FOREACH a [FOREACH b [SELECT c]]
+search	SELECT a | FOREACH a [WHERE b:@]
+search	SELECT a | FOREACH a [WHERE b < @a AND c:(@a, @a.b)]
+rule	*"x"
+rule	from-host:"x"
+rule	web in-reply:"x"
+rule	to:"joe" AND in:"x"
+rule	user IN "a" . "b"
