@@ -494,6 +494,26 @@ fn open(why: &Unknown, candidates: Option<Vec<Json>>) -> Json {
     r
 }
 
+/// The same, of any parts.
+#[verus_spec(r =>
+    ensures
+        json(r) == open_json(*why, each(of@)),
+)]
+fn open_all<T: Value>(why: &Unknown, of: Vec<T>) -> Json {
+    let mut out: Vec<Json> = Vec::with_capacity(of.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == of@,
+            out@.len() == iter.index(),
+            forall|i: int| 0 <= i < out@.len() ==> json(#[trigger] out@[i]) == of@[i].formal(),
+    ))]
+    for one in of {
+        out.push(one.json());
+    }
+    proof! { assert(listed(out@)->List_0 =~= each(of@)->List_0); }
+    open(why, Some(out))
+}
+
 /// An option, an order or a name: the one it is, or several of which nobody
 /// says which.
 #[verus_verify]
@@ -528,6 +548,19 @@ impl<T: Value> Choice<T> {
         proof! { assert(listed(of@)->List_0 =~= seq![one.formal(), other.formal()]); }
         Self {
             json: open(why, Some(of)),
+            of: PhantomData,
+        }
+    }
+
+    /// One of these, two or more. How it is read is [`crate::made::several`].
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.formal() == open_json(*why, each(of@)),
+    )]
+    pub fn one_of(why: &Unknown, of: Vec<T>) -> Self {
+        Self {
+            json: open_all(why, of),
             of: PhantomData,
         }
     }
@@ -1115,6 +1148,32 @@ impl Term {
                     && says_function(call_json(function@, each(args@)), f)) by {
                 lemma_call(function@, each(args@), x);
             }
+        }
+        Self(r)
+    }
+
+    /// A core function with options: what is made says what its JSON is, and a
+    /// lemma of who calls it how that is read.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.formal() == formal::Json::Object(seq![
+                ("call"@, formal::Json::Str(function@)),
+                ("args"@, each(args@)),
+            ] + written(options@)),
+    )]
+    pub fn call_with(function: &str, args: Vec<Self>, options: Vec<(&str, Json)>) -> Self {
+        let mut of = vec![("call", text(function)), ("args", terms(args))];
+        proof_decl! { let ghost (first, more) = (of@, options@); }
+        let mut options = options;
+        of.append(&mut options);
+        let r = object(of);
+        proof! {
+            assert(written(first + more) =~= written(first) + written(more));
+            assert(json(r)->Object_0 =~= seq![
+                ("call"@, formal::Json::Str(function@)),
+                ("args"@, each(args@)),
+            ] + written(more));
         }
         Self(r)
     }
@@ -1847,6 +1906,34 @@ impl Predicate {
             assert forall|p: means::Predicate| #[trigger] says(json(r), p) implies (
                 p matches means::Predicate::Open(of) && opens(of, *why, one.formal(), other.formal())) by {
                 lemma_open(*why, one.formal(), other.formal(), p);
+            }
+        }
+        Self(r)
+    }
+
+    /// One of these predicates, two or more.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> (
+                p matches means::Predicate::Open(open) && open.id == why.name()
+                    && (open.candidates matches Some(ps) && each_says(of@, ps))),
+    )]
+    pub fn one_of(why: &Unknown, of: Vec<Self>) -> Self {
+        let r = open_all(why, of);
+        proof! {
+            assert forall|p: means::Predicate| #[trigger] says(json(r), p) implies (
+                p matches means::Predicate::Open(open) && open.id == why.name()
+                    && (open.candidates matches Some(ps) && each_says(of@, ps))) by {
+                let parts = each(of@)->List_0;
+                lemma_open_all(*why, parts, p);
+                let ps = p->Open_0.candidates->0;
+                assert forall|i: int| 0 <= i < of@.len() implies says(
+                    (#[trigger] of@[i]).formal(),
+                    ps[i],
+                ) by {
+                    assert(parts[i] == of@[i].formal());
+                }
             }
         }
         Self(r)

@@ -1046,6 +1046,56 @@ pub open spec fn cases_say(
         )
 }
 
+/// An open predicate is one of all it says, under its name.
+pub proof fn lemma_open_all(why: Unknown, of: Seq<formal::Json>, p: means::Predicate)
+    requires
+        says(open_json(why, formal::Json::List(of)), p),
+    ensures
+        p matches means::Predicate::Open(open) && open.id == why.name() && (
+        open.candidates matches Some(ps) && ps.len() == of.len() && forall|i: int|
+            0 <= i < of.len() ==> says(#[trigger] of[i], ps[i])),
+{
+    letters!["all" "any" "not" "settle" "lit" "present" "truth" "some" "every" "test" "open" "id" "reason"];
+    let j = open_json(why, formal::Json::List(of));
+    let deep = lemma_read(j, p);
+    lemma_absent(j->Object_0);
+    lemma_there(j->Object_0, 0);
+    lemma_there(j->Object_0, 1);
+    lemma_there(j->Object_0, 2);
+    reveal(form::predicate_form);
+    reveal(says);
+}
+
+/// An option that is one of some words, by the name of why it is open.
+pub open spec fn several<T>(why: Unknown, of: Seq<T>) -> means::Choice<T> {
+    means::Choice::Open(means::Open { id: why.name(), candidates: Some(of) })
+}
+
+/// An option of several words is read as these.
+pub proof fn lemma_several<T: Reads>(why: Unknown, of: Seq<T>, c: means::Choice<T>)
+    requires
+        form::option::<T>(open_json(why, each(of))) == Some(c),
+    ensures
+        c == several(why, of),
+{
+    letters!["any" "open" "id" "reason" "example"];
+    let j = open_json(why, each(of));
+    lemma_absent(j->Object_0);
+    lemma_there(j->Object_0, 0);
+    lemma_there(j->Object_0, 1);
+    lemma_there(j->Object_0, 2);
+    let parts = each(of)->List_0;
+    let read = |v: formal::Json| form::word_of::<T>(v);
+    let open = c->Open_0;
+    let all = open.candidates->0;
+    assert(all == parts.map_values(|v: formal::Json| read(v)->0));
+    assert forall|i: int| 0 <= i < of.len() implies #[trigger] all[i] == of[i] by {
+        assert(parts[i] == of[i].formal());
+        of[i].lemma_reads();
+    }
+    assert(all =~= of);
+}
+
 /// Whether an open term has this name, and is one of these two.
 pub open spec fn term_opens(
     of: means::Open<means::Term>,
