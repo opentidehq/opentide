@@ -93,7 +93,7 @@ analyze_external = 1809937
 analyze_external_allocations = 5023
 parse_corpus = 2769480
 parse_corpus_allocations = 5840
-parse_external = 782313
+parse_external = 768397
 parse_external_allocations = 1002
 
 [exabeam]
