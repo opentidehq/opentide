@@ -9,16 +9,16 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     self, Several, Sym, What, as_read, bare, base64_offset, becomes, bytes_of, can_be_read,
-    encoded, escapable, first, flags_end, flagged, has_flag, has_placeholder, is_flag, is_plain,
-    is_placeholder, itself, of_ascii, parts, readable, same_dashes, stands_for, taken_by, takes,
-    text_in,
+    encoded, escapable, first, flagged, flags_end, has_flag, has_placeholder, is_flag,
+    is_placeholder, is_plain, itself, of_ascii, parts, readable, same_dashes, stands_for, taken_by,
+    takes, text_in,
 };
 #[cfg(verus_keep_ghost)]
 use super::modifier::modifiers;
 use super::modifier::{Modifier, Reading};
+use super::value::{Encoding, Pattern, base64, base64_offsets, bytes};
 #[cfg(verus_keep_ghost)]
 use super::value::{all_syms, encoded_as};
-use super::value::{Encoding, Pattern, base64, base64_offsets, bytes};
 use crate::form::Why;
 
 /// A part that has no lowering: the name of its box, and why.

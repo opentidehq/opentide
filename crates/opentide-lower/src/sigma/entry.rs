@@ -12,9 +12,7 @@ use super::column::one_dash;
 use super::column::{as_one, lemma_one_is_one};
 use super::given::{Said, groups, joined, said};
 #[cfg(verus_keep_ghost)]
-use super::given::{
-    is_group, is_said, lemma_one_group, lemma_one_reading, read_as, some_part,
-};
+use super::given::{is_group, is_said, lemma_one_group, lemma_one_reading, read_as, some_part};
 use super::kinds::one_of_all;
 #[cfg(verus_keep_ghost)]
 use super::kinds::{fits, lemma_any_one, says_one};
@@ -23,12 +21,12 @@ use super::meaning::{
     Asked, all_readable, answer, as_specified, asks_size, between, entry, field_of, has,
     has_meaning, is_there, reading, some_values, turned_if, two_readings,
 };
-use super::modifier::{Modifier, Reading, read};
 #[cfg(verus_keep_ghost)]
 use super::modifier::modifiers;
-use super::size::measured;
+use super::modifier::{Modifier, Reading, read};
 #[cfg(verus_keep_ghost)]
 use super::size::all_numbers;
+use super::size::measured;
 #[cfg(verus_keep_ghost)]
 use super::sort::{all_sound, lemma_either};
 use super::unknown;
@@ -67,6 +65,7 @@ use opentide_semantics::value::{Text, Value, column, one};
 verus! {
 
 /// What something says of what is asked.
+#[cfg(verus_keep_ghost)]
 pub(super) type Tells = spec_fn(Asked) -> Truth;
 
 /// Whether a predicate comes to that, for every event and product.
@@ -212,7 +211,15 @@ fn some(name: &str, all: &[Made], says: &Said, how: Reading, dialect: Dialect) -
         r@.len() == groups@.len(),
         forall|i: int| 0 <= i < r@.len() ==> known(#[trigger] r@[i], dialect, some_say(name@, *f, how, i, i + 1)),
 )]
-fn each(s: &Session<'_>, name: &str, f: &Field, groups: &[Vec<Made>], says: &Said, how: Reading, dialect: Dialect) -> Vec<Predicate> {
+fn each(
+    s: &Session<'_>,
+    name: &str,
+    f: &Field,
+    groups: &[Vec<Made>],
+    says: &Said,
+    how: Reading,
+    dialect: Dialect,
+) -> Vec<Predicate> {
     let mut out = Vec::with_capacity(groups.len());
     let mut n = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -248,7 +255,15 @@ fn each(s: &Session<'_>, name: &str, f: &Field, groups: &[Vec<Made>], says: &Sai
     ensures
         known(r, dialect, read_say(name@, *f, how)),
 )]
-fn under(s: &Session<'_>, name: &str, f: &Field, groups: Vec<Vec<Made>>, says: &Said, how: Reading, dialect: Dialect) -> Predicate {
+fn under(
+    s: &Session<'_>,
+    name: &str,
+    f: &Field,
+    groups: Vec<Vec<Made>>,
+    says: &Said,
+    how: Reading,
+    dialect: Dialect,
+) -> Predicate {
     if says.every && groups.len() > 1 {
         let parts = each(s, name, f, &groups, says, how, dialect);
         proof_decl! { let ghost parts_are = parts@; }
@@ -419,7 +434,13 @@ proof fn lemma_exists(r: Predicate, there: Predicate, field: Term, name: Text, i
             Err(_) => !has_meaning(*f),
         },
 )]
-fn exists(name: &str, f: &Field, ms: &[Modifier], says: &Said, #[expect(unused_variables, reason = "the proof names it")] dialect: Dialect) -> Result<Predicate, Cannot> {
+fn exists(
+    name: &str,
+    f: &Field,
+    ms: &[Modifier],
+    says: &Said,
+    #[expect(unused_variables, reason = "the proof names it")] dialect: Dialect,
+) -> Result<Predicate, Cannot> {
     if f.values.len() != 1 {
         return Err(unsupported("exists"));
     }
@@ -435,11 +456,7 @@ fn exists(name: &str, f: &Field, ms: &[Modifier], says: &Said, #[expect(unused_v
     let there = Predicate::present(field);
     proof_decl! { let ghost there_is = there; }
     let same = is != says.negated;
-    let r = if same {
-        there
-    } else {
-        Predicate::not(there)
-    };
+    let r = if same { there } else { Predicate::not(there) };
     proof! {
         lemma_exists(r, there_is, field_is, name@, same, dialect);
         let (a, b) = (exists_say(name@, same), entry_says(name@, *f));
@@ -463,7 +480,14 @@ fn exists(name: &str, f: &Field, ms: &[Modifier], says: &Said, #[expect(unused_v
             Err(_) => !has_meaning(*f),
         },
 )]
-fn readings(s: &Session<'_>, name: &str, f: &Field, ms: &[Modifier], says: &Said, dialect: Dialect) -> Result<Predicate, Cannot> {
+fn readings(
+    s: &Session<'_>,
+    name: &str,
+    f: &Field,
+    ms: &[Modifier],
+    says: &Said,
+    dialect: Dialect,
+) -> Result<Predicate, Cannot> {
     if f.values.is_empty() {
         return Err(unsupported("value"));
     }
@@ -522,7 +546,12 @@ fn readings(s: &Session<'_>, name: &str, f: &Field, ms: &[Modifier], says: &Said
             Err(_) => !has_meaning(*f),
         },
 )]
-pub(super) fn lowered(s: &Session<'_>, name: &str, f: &Field, dialect: Dialect) -> Result<Predicate, Cannot> {
+pub(super) fn lowered(
+    s: &Session<'_>,
+    name: &str,
+    f: &Field,
+    dialect: Dialect,
+) -> Result<Predicate, Cannot> {
     let ms = read(&f.modifiers);
     let says = said(&ms);
     if says.exists {
@@ -533,11 +562,7 @@ pub(super) fn lowered(s: &Session<'_>, name: &str, f: &Field, dialect: Dialect) 
         Err(cannot) => return Err(cannot),
     };
     proof_decl! { let ghost of_is = of; }
-    let r = if says.negated {
-        Predicate::not(of)
-    } else {
-        of
-    };
+    let r = if says.negated { Predicate::not(of) } else { of };
     proof! {
         let (a, b) = (plain_say(name@, *f), entry_says(name@, *f));
         lemma_entry(name@, *f);

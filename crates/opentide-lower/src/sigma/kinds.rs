@@ -275,7 +275,13 @@ fn of_kind(subject: Term, all: &[Made], kind: Kind, exact: bool, dialect: Dialec
         r@.len() == kinds@.len(),
         forall|k: int| 0 <= k < r@.len() ==> for_kind(#[trigger] r@[k], *subject, all@, sort(kinds@[k]), exact, dialect),
 )]
-fn tests(subject: &Term, all: &[Made], kinds: &[Kind], exact: bool, dialect: Dialect) -> Vec<Predicate> {
+fn tests(
+    subject: &Term,
+    all: &[Made],
+    kinds: &[Kind],
+    exact: bool,
+    dialect: Dialect,
+) -> Vec<Predicate> {
     let mut out = Vec::with_capacity(kinds.len());
     let mut n = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(

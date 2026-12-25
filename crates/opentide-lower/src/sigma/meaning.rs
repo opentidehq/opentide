@@ -20,7 +20,9 @@ use opentide_semantics::text::{Asks, Piece, fold, glob, has_word, regex_matches}
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth, all, any, not};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Order, Record, Text, Value, column, key, keys, leaves, one, own, rank};
+use opentide_semantics::value::{
+    Order, Record, Text, Value, column, key, keys, leaves, one, own, rank,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{As, Case, DatePart, Dialect, Fraction, Kind, WordPart};
 #[cfg(verus_keep_ghost)]

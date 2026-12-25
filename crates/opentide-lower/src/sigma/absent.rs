@@ -22,7 +22,9 @@ use super::test::{
 use super::unknown;
 #[cfg(verus_keep_ghost)]
 use super::value::Shape;
-use crate::form::{Choice, Op, Predicate, Term, Value as _};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{Choice, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     Reads as _, case_says, compares, each as each_json, each_says, lemma_plain_options,
@@ -35,7 +37,9 @@ use crate::told::exact::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_plain_gives, worth};
-use crate::words::{As, Case, Elements, Truth};
+#[cfg(verus_keep_ghost)]
+use crate::words::Case;
+use crate::words::{As, Elements, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, taken};
 #[cfg(verus_keep_ghost)]

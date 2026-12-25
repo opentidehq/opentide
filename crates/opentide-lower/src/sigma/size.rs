@@ -12,10 +12,12 @@ use super::column::part_in;
 use super::meaning::{
     self, Asked, Several, What, answer, each_read, number_of, part_read, sizes, tested,
 };
-use super::modifier::{Modifier, Size};
+#[cfg(verus_keep_ghost)]
+use super::modifier::Modifier;
+use super::modifier::Size;
+use super::sort::number;
 #[cfg(verus_keep_ghost)]
 use super::sort::{all_sound, lemma_again};
-use super::sort::number;
 use super::test::ask;
 #[cfg(verus_keep_ghost)]
 use super::test::{asks_so, constant_is, converts, lemma_tested, listed_as, stands};
@@ -189,7 +191,12 @@ fn numbers(all: &[Made]) -> Vec<Term> {
                 only(#[trigger] meaning::measured(q, v, set, ms)),
             ),
 )]
-pub(super) fn measured(subject: Term, all: &[Made], size: Option<Size>, part: Option<DatePart>) -> Predicate {
+pub(super) fn measured(
+    subject: Term,
+    all: &[Made],
+    size: Option<Size>,
+    part: Option<DatePart>,
+) -> Predicate {
     if let Some(part) = part {
         let time = part_in(subject, part);
         let terms = numbers(all);

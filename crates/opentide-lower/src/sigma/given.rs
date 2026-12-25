@@ -9,9 +9,9 @@ use super::meaning::{
     self, Several, What, all_readable, asks_size, becomes, between, has, made, parts, permuted,
     readable, replaces, same_dashes, stands_for, taken_by, takes,
 };
-use super::modifier::{Modifier, Reading, Size, leaves};
 #[cfg(verus_keep_ghost)]
 use super::modifier::modifiers;
+use super::modifier::{Modifier, Reading, Size, leaves};
 #[cfg(verus_keep_ghost)]
 use super::size::all_numbers;
 #[cfg(verus_keep_ghost)]
@@ -389,7 +389,12 @@ fn are_numbers(all: &[Made]) -> bool {
             Err(_) => !all_readable(*f, how),
         },
 )]
-pub(super) fn groups(f: &Field, ms: &[Modifier], says: &Said, how: Reading) -> Result<(Vec<Vec<Made>>, bool), Cannot> {
+pub(super) fn groups(
+    f: &Field,
+    ms: &[Modifier],
+    says: &Said,
+    how: Reading,
+) -> Result<(Vec<Vec<Made>>, bool), Cannot> {
     let mut out: Vec<Vec<Made>> = Vec::with_capacity(f.values.len());
     let mut parted = false;
     let mut n = 0;
@@ -486,7 +491,11 @@ pub(super) proof fn lemma_one_group(groups: Seq<Vec<Made>>, f: Field, how: Readi
         f.values@.len() > 0 ==> r@.len() > 0,
         asks_size(modifiers(f.modifiers@)) ==> all_numbers(r@),
 )]
-pub(super) fn joined(groups: Vec<Vec<Made>>, #[expect(unused_variables, reason = "the proof names it")] f: &Field, #[expect(unused_variables, reason = "the proof names it")] how: Reading) -> Vec<Made> {
+pub(super) fn joined(
+    groups: Vec<Vec<Made>>,
+    #[expect(unused_variables, reason = "the proof names it")] f: &Field,
+    #[expect(unused_variables, reason = "the proof names it")] how: Reading,
+) -> Vec<Made> {
     let mut out: Vec<Made> = Vec::new();
     proof_decl! { let ghost all = groups@; }
     #[cfg_attr(verus_keep_ghost, verus_spec(iter =>

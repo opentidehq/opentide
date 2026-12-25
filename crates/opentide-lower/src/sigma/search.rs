@@ -9,7 +9,8 @@ use opentide_core::datasets::glob_matches;
 use opentide_sigma::Dialect;
 use opentide_sigma::rule::{Expr, Of, Search};
 
-use super::field::{Cannot, Tests};
+use super::field::Tests;
+use super::what::Cannot;
 use crate::form::{Argument, Predicate, Why};
 use crate::seal::Connective;
 use crate::session::Session;

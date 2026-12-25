@@ -7,10 +7,10 @@
 
 pub use opentide_semantics::truth::Truth;
 pub use opentide_semantics::words::{
-    As, BoxRows, Case, Clash, Clock, DatePart, Depends, Dialect, Dir, DropKeep, Edge, Edges, Elements,
-    JoinKind, KeepTies, Kind, ListKey, Maps, Method, MissingKey, OfOne, OnEmpty, OnFailure, Over,
-    PastApply, PastCap, PastGroups, PastKeep, PickKind, Place, Quantor, Repeats, Span, StepTies,
-    TriggerOp, Unit, Wildcards, WordPart,
+    As, BoxRows, Case, Clash, Clock, DatePart, Depends, Dialect, Dir, DropKeep, Edge, Edges,
+    Elements, JoinKind, KeepTies, Kind, ListKey, Maps, Method, MissingKey, OfOne, OnEmpty,
+    OnFailure, Over, PastApply, PastCap, PastGroups, PastKeep, PickKind, Place, Quantor, Repeats,
+    Span, StepTies, TriggerOp, Unit, Wildcards, WordPart,
 };
 
 #[cfg(verus_keep_ghost)]

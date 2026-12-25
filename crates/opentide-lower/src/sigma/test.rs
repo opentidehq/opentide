@@ -8,9 +8,13 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::column::as_one;
 #[cfg(verus_keep_ghost)]
-use super::meaning::{Asked, Says, Several, What, answer, one_says, over_values, some, tested, undecided};
+use super::meaning::{
+    Asked, Says, Several, What, answer, one_says, over_values, some, tested, undecided,
+};
 use super::unknown;
-use crate::form::{Choice, Op, Predicate, Term, Value as _};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{Choice, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     Reads as _, case_says, compares, each as each_json, lemma_plain_options, lemma_several,
@@ -20,7 +24,9 @@ use crate::made::{
 use crate::told::exact::{comes_to, lemma_test_comes, may_be, only};
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_plain_gives, worth};
-use crate::words::{As, Case, Elements, Truth};
+#[cfg(verus_keep_ghost)]
+use crate::words::Case;
+use crate::words::{As, Elements, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]

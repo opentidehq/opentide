@@ -4673,5 +4673,235 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "windash of a field of several values",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|windash|contains: 'a-b'\n  condition: s\n",
+  "covers": [
+   "modifier::windash"
+  ],
+  "says": "hand",
+  "source": "One of the field's values has the text, with another dash.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": [
+      "x",
+      "a/b"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": [
+      "x",
+      "ab"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:windash": 1,
+    "sigma:lists": 0
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "hour of a field of several values",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|hour: 5\n  condition: s\n",
+  "covers": [
+   "modifier::hour"
+  ],
+  "says": "hand",
+  "source": "One of the field's values is a time in that hour.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": [
+      "2026-03-04T05:06:07Z",
+      "2026-03-04T06:06:07Z"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": [
+      "2026-03-04T06:06:07Z",
+      "x"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_zone": {
+     "value": "UTC"
+    },
+    "sigma:lists": 0
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a regular expression matches a number",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|re: '^46'\n  condition: s\n",
+  "covers": [
+   "modifier::re"
+  ],
+  "says": "hand",
+  "source": "Sigma compares every value as a text.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 4624
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 1462
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:regex_span": 0
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a keyword that is a number, anywhere",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    - 4624\n  condition: s\n",
+  "covers": [
+   "search::keywords"
+  ],
+  "says": "hand",
+  "source": "Sigma compares every value as a text.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": 4624
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": 46240
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": "id 4624"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:keywords": 0
+   }
+  },
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "a keyword that is a number, as a word",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    - 4624\n  condition: s\n",
+  "covers": [
+   "search::keywords"
+  ],
+  "says": "hand",
+  "source": "Sigma compares every value as a text.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": 4624
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": 46240
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": "id 4624"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:keywords": 1,
+    "sigma:keyword_words": {
+     "value": "letters_digits_underscore"
+    }
+   }
+  },
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "windash of the name of a field, as the specification",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|windash|fieldref: 'a-b'\n  condition: s\n",
+  "covers": [
+   "modifier::windash",
+   "modifier::fieldref"
+  ],
+  "says": "hand",
+  "source": "Each permutation of the dash names a field; the values of the fields keep their dashes.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "x",
+     "a/b": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "1-2",
+     "a-b": "1/2"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "y",
+     "a/b": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:windash": 1
+   }
+  },
+  "ids": [
+   "a"
+  ]
  }
 ]

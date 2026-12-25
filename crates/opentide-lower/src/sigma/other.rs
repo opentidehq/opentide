@@ -439,7 +439,13 @@ proof fn lemma_as_other(q: Asked, v: Value, all: Several, before: bool, after: b
                 only(#[trigger] compared(q, v, set, Sort::Others(before, after), exact)),
             ),
 )]
-pub(super) fn others(subject: Term, all: &[Made], before: bool, after: bool, exact: bool) -> Predicate {
+pub(super) fn others(
+    subject: Term,
+    all: &[Made],
+    before: bool,
+    after: bool,
+    exact: bool,
+) -> Predicate {
     let kind = Kind::Others(before, after);
     let again = subject.again();
     let (a, b) = (terms(all, kind), terms(all, kind));

@@ -16,9 +16,9 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    self, Bytes, byte, bytes_of, cased, has_placeholder, is_placeholder, digit, digits, letter_or_digit, of_word, permuted, replaced, replaces, six, unit_bytes, wide_bytes,
-    Sym, asks, asks_one, dashed, escapable, is_dash, itself, of_ascii, open_end, open_start, wide,
-    written,
+    self, Bytes, Sym, asks, asks_one, byte, bytes_of, cased, dashed, digit, digits, escapable,
+    has_placeholder, is_dash, is_placeholder, itself, letter_or_digit, of_ascii, of_word, open_end,
+    open_start, permuted, replaced, replaces, six, unit_bytes, wide, wide_bytes, written,
 };
 
 /// A part of a value.
@@ -733,7 +733,6 @@ impl Pattern {
         out
     }
 
-
     /// Whether how letter case is ignored can change what it matches. A folding turns no other
     /// character into one of ASCII that is not a letter, so a text of those alone is found alike
     /// under each; it may change how many characters there are, which a `?` counts.
@@ -1356,7 +1355,8 @@ impl Pattern {
             match &self.0[n] {
                 Part::Any => out.push(Step::Any),
                 Part::One => out.push(Step::One),
-                Part::Text(text) => {
+                Part::Text(text) =>
+                {
                     #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
                         invariant
                             iter.seq() == text@,

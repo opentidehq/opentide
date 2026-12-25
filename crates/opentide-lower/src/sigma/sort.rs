@@ -2,7 +2,6 @@
 //!
 //! What is proved: the test of a kind comes to what `meaning` says of the things of that kind.
 use opentide_mir::{Value as Known, as_text as shown};
-use opentide_sigma::Dialect as Taxonomy;
 use opentide_sigma::rule::Scalar;
 use vstd::prelude::*;
 
@@ -13,32 +12,34 @@ use super::like::{lemma_shape, shape_holds};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     self, Asked, Says, Several, Sort, What, answer, any_case, any_case_of_one, as_syms, case_of,
-    compared, flags_of, has_case, is_like, itself, like, matching, number_of, of_sort, one_says, some, sort_of, tested,
-    within,
+    compared, flags_of, has_case, is_like, itself, like, matching, number_of, of_sort, one_says,
+    some, sort_of, tested, within,
 };
-#[cfg(verus_keep_ghost)]
-use super::test::{asks_so, constant_is, converts, lemma_tested, lemma_over, listed_as, one_of, stands};
 use super::test::ask;
+#[cfg(verus_keep_ghost)]
+use super::test::{
+    asks_so, constant_is, converts, lemma_over, lemma_tested, listed_as, one_of, stands,
+};
 use super::unknown;
+use super::value::{Pattern, Shape};
 #[cfg(verus_keep_ghost)]
 use super::value::{lemma_shown, shaped, shown_as};
-use super::value::{Pattern, Shape};
 use super::what::Made;
 #[cfg(verus_keep_ghost)]
 use super::what::{among, are, sound, what};
+#[cfg(verus_keep_ghost)]
+use crate::form::Unknown;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Choice, Constant, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, case_says, lemma_several, op_says, opens, says, says_term};
 #[cfg(verus_keep_ghost)]
-use crate::told::lemma_constant_is;
-#[cfg(verus_keep_ghost)]
 use crate::told::exact::{comes_to, lemma_open_comes, may_be, only};
 #[cfg(verus_keep_ghost)]
-use crate::told::worth;
+use crate::told::lemma_constant_is;
 #[cfg(verus_keep_ghost)]
-use crate::form::Unknown;
+use crate::told::worth;
 use crate::words::{As, Case, Dialect, Span, Wildcards};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, taken};
@@ -494,7 +495,9 @@ spec fn one_shape(all: Seq<Made>, shape: Shape) -> bool {
 )]
 pub(super) fn is_a(of: &Made, kind: Kind) -> bool {
     match (of, kind) {
-        (Made::Null, Kind::Null) | (Made::Number(_) | Made::Encoded(..), Kind::Texts) | (Made::Network(_), Kind::Networks) => true,
+        (Made::Null, Kind::Null)
+        | (Made::Number(_) | Made::Encoded(..), Kind::Texts)
+        | (Made::Network(_), Kind::Networks) => true,
         (Made::Text(p), Kind::Empty) => {
             let r = p.is_empty();
             proof! { assert(p.syms().len() == 0 || !(sort_of(what(*of)) is Empty)); }
@@ -502,7 +505,11 @@ pub(super) fn is_a(of: &Made, kind: Kind) -> bool {
         }
         (Made::Text(p), Kind::Texts) => !p.is_empty(),
         (Made::Regex(r), Kind::Patterns(f)) => {
-            r.any_case == f.any_case && r.lines == f.lines && r.dots == f.dots && r.spaced == f.spaced && r.anchored == f.anchored
+            r.any_case == f.any_case
+                && r.lines == f.lines
+                && r.dots == f.dots
+                && r.spaced == f.spaced
+                && r.anchored == f.anchored
         }
         (Made::Field(_, a, b), Kind::Others(before, after)) => *a == before && *b == after,
         _ => false,
@@ -516,7 +523,7 @@ pub(super) fn is_a(of: &Made, kind: Kind) -> bool {
     ensures
         one_shape(all@, r),
 )]
-fn shape_in(all: &[Made]) -> Shape {
+pub(super) fn shape_in(all: &[Made]) -> Shape {
     let mut one: Option<Shape> = None;
     let mut n = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -556,7 +563,7 @@ fn shape_in(all: &[Made]) -> Shape {
     ensures
         r == exists|i: int| 0 <= i < all@.len() && sort_of(what(#[trigger] all@[i])) is Texts && has_case(what(all@[i])),
 )]
-fn case_in(all: &[Made]) -> bool {
+pub(super) fn case_in(all: &[Made]) -> bool {
     let mut n = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -613,7 +620,7 @@ fn constant_of(of: &Made, kind: Kind, shape: Shape) -> Term {
         r@.len() == picked(all@, sort(kind)).len(),
         forall|i: int| 0 <= i < r@.len() ==> is_written(#[trigger] r@[i], picked(all@, sort(kind))[i], sort(kind), shape),
 )]
-fn constants(all: &[Made], kind: Kind, shape: Shape) -> Vec<Term> {
+pub(super) fn constants(all: &[Made], kind: Kind, shape: Shape) -> Vec<Term> {
     let mut out = Vec::new();
     let mut n = 0;
     proof! { assert(all@.take(0) =~= Seq::empty()); }
@@ -729,7 +736,7 @@ spec fn case_when(q: Asked, ignored: bool) -> Case {
         is_shape(r, shape),
         forall|q: Asked| #[trigger] cased_as(q, r, case_when(q, ignored)),
 )]
-fn operator(shape: Shape, ignored: bool) -> Op {
+pub(super) fn operator(shape: Shape, ignored: bool) -> Op {
     let case = letter_case(ignored, false);
     match shape {
         Shape::Whole if ignored => Op::Eq(Some(case)),
@@ -934,7 +941,12 @@ spec fn says_over(r: Predicate, subject: Term, all: Seq<Made>, f: Flags, dialect
 )]
 fn patterns_over(subject: Term, all: &[Made], f: Flags, dialect: Dialect, span: Span) -> Predicate {
     let kind = Kind::Patterns(f);
-    let op = Op::Regex(letter_case(f.any_case, true), dialect, written_flags(f), span);
+    let op = Op::Regex(
+        letter_case(f.any_case, true),
+        dialect,
+        written_flags(f),
+        span,
+    );
     let terms = constants(all, kind, Shape::Whole);
     proof_decl! { let ghost (op_is, terms_are) = (op, terms@); }
     let r = ask(subject, op, terms, Some(As::Str), false);
