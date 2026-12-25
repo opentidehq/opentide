@@ -201,8 +201,6 @@ pub struct Levels {
 pub struct Shown<'a> {
     /// Its code.
     pub code: &'a str,
-    /// Whether the engine reported it as a note.
-    pub note: bool,
     /// Its field path.
     pub field_path: &'a [String],
     /// Its line, from 1.
@@ -337,8 +335,9 @@ impl Levels {
     pub fn accepts(&self, file: Option<&Path>, shown: &Shown<'_>) -> bool {
         !shown.error
             && !FAULTS.contains(&shown.code)
+            // Whether it is a note decides its default level alone.
             && self
-                .level_of(file, shown.code, shown.note, shown.field_path, None)
+                .level_of(file, shown.code, false, shown.field_path, None)
                 .is_some_and(|found| found.allow)
     }
 

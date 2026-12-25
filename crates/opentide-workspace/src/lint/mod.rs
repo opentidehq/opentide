@@ -1417,7 +1417,6 @@ impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
         if let Some(files) = files.filter(|_| !blocks.is_empty()) {
             let others = files.iter().filter(|path| !(self.in_scope)(path));
             let loading = Loading {
-                query_check: None,
                 compare: self.compare,
                 ..self.of_others()
             };
@@ -1592,8 +1591,7 @@ impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
         let every: Vec<usize> = (0..records.len()).collect();
         let found = self.judge.engine(found, &facts_of(records, &every));
         let commented: Vec<&Record> = records.iter().collect();
-        // No check: what is wrong with a comment there is not this run's to say, and `fold`
-        // would leave it out, as it is about no subject.
+        // No check: what is wrong with a comment there is not this run's to say.
         allow::settle(self.fs, self.target, found, &commented, &[], self.judge).findings
     }
 }

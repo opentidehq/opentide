@@ -71,21 +71,21 @@ pub(crate) fn check(nodes: &[SyntaxNode], lines: &LineIndex<'_>, out: &mut Vec<D
 
 /// Where a query names things: byte offsets, in order.
 #[derive(Default)]
-struct Reads {
+struct Reads<'a> {
     /// Each name a `let` defines, and where it is read.
-    names: HashMap<String, Vec<usize>>,
+    names: HashMap<&'a str, Vec<usize>>,
     /// Each source that may read a view without naming it.
     patterns: Vec<usize>,
     /// Each query statement.
     queries: Vec<usize>,
 }
 
-impl Reads {
+impl<'a> Reads<'a> {
     // unproved(pending #5382)
-    fn of(nodes: &[SyntaxNode], lets: &[(ast::LetStatement, SyntaxToken)]) -> Self {
+    fn of(nodes: &[SyntaxNode], lets: &'a [(ast::LetStatement, SyntaxToken)]) -> Self {
         let mut reads = Self::default();
         for (_, name) in lets {
-            reads.names.insert(name_text(name).to_owned(), Vec::new());
+            reads.names.insert(name_text(name), Vec::new());
         }
         for node in nodes {
             match node.kind() {
@@ -98,25 +98,21 @@ impl Reads {
                 }
                 _ => {}
             }
-            // The green tree's children, with no cursor for each (ADR 0014).
-            let mut at = usize::from(node.text_range().start());
+            // The green tree's children, with no cursor for each (ADR 0014). A
+            // read is placed at its node, which no `let` starts or ends in: the
+            // nodes come in the order of the text, and so do the places.
             for child in node.green().children() {
-                if let NodeOrToken::Token(token) = child {
-                    let kind = <Lang as rowan::Language>::kind_from_raw(token.kind());
-                    let names = matches!(kind, K::IDENT | K::QUOTED_IDENT)
-                        || kind == K::STRING && node.kind() == K::TABLE_REF;
-                    if names && let Some(places) = reads.names.get_mut(name_of(kind, token.text()))
-                    {
-                        places.push(at);
-                    }
+                let NodeOrToken::Token(token) = child else {
+                    continue;
+                };
+                let kind = <Lang as rowan::Language>::kind_from_raw(token.kind());
+                // After `kind=inner`, a table's `['x']` is a bracket and a string.
+                let names = matches!(kind, K::IDENT | K::QUOTED_IDENT)
+                    || kind == K::STRING && node.kind() == K::TABLE_REF;
+                if names && let Some(places) = reads.names.get_mut(name_of(kind, token.text())) {
+                    places.push(usize::from(node.text_range().start()));
                 }
-                at += usize::from(child.text_len());
             }
-        }
-        // A node's own tokens come before its children's here, and after some
-        // of them in the text.
-        for places in reads.names.values_mut() {
-            places.sort_unstable();
         }
         reads
     }
@@ -242,7 +238,7 @@ mod tests {
             "let x = T | take 1; ['x'] | take 1",
             "let x = T | take 1; [\"x\"] | take 1",
             "let ['x'] = 1; T | where a > x",
-            "let x = T | take 1; ['x'] | take 1",
+            "let x = T | take 1; T | join kind=inner ['x'] on a",
             // By another definition, a function's body and a parameter's default.
             "let x = 1; let y = x; T | where a > y",
             "let x = 1; let f = () { x }; T | where a > f()",

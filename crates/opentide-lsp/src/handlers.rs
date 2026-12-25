@@ -3191,7 +3191,6 @@ fn allow_actions(
             Some(&file),
             &Shown {
                 code: &finding.code,
-                note: severity != Some(lsp::DiagnosticSeverity::WARNING),
                 field_path: &finding.field_path,
                 line,
                 error: severity == Some(lsp::DiagnosticSeverity::ERROR)
