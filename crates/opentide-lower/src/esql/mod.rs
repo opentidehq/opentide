@@ -223,11 +223,8 @@ fn named(from: &SyntaxNode, source: &str) -> Vec<String> {
             .get(at(&node).start..at(&node).end)
             .unwrap_or_default();
         match string_value(raw) {
-            Some(of) => out.extend(
-                of.split(',')
-                    .map(|n| n.trim().to_owned())
-                    .filter(|n| !n.is_empty()),
-            ),
+            // A blank one stays: Elasticsearch refuses the query for it.
+            Some(of) => out.extend(of.split(',').map(|n| n.trim().to_owned())),
             None => out.push(raw.to_owned()),
         }
     }

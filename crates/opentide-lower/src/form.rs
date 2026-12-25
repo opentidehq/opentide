@@ -1003,12 +1003,16 @@ impl Plan {
     /// The events of a source, or of several.
     #[must_use]
     pub fn source(names: &[String]) -> Self {
-        // A blank name is no index: without another, the events are `events`.
-        let kept: Vec<&String> = names.iter().filter(|n| !n.is_empty()).collect();
-        let name = match kept.as_slice() {
-            [] => text("events"),
+        // No source has a blank name, and what a vendor reads then is not known:
+        // neither other events nor those of the names beside it.
+        if names.is_empty() || names.iter().any(String::is_empty) {
+            let of = names.iter().map(|n| Argument::Of(Term::text(n))).collect();
+            let of = Boxed::new("source", Why::Unresolved, of);
+            return Self::boxed(of, Vec::new(), BoxRows::Any);
+        }
+        let name = match names {
             [one] => text(one),
-            _ => list(kept.iter().map(|n| text(n)).collect()),
+            _ => list(names.iter().map(|n| text(n)).collect()),
         };
         node("source", vec![("name", name)])
     }

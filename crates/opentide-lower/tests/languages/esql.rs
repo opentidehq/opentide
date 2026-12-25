@@ -61,3 +61,16 @@ fn every_public_rule_lowers() {
         lower(&rule.query, Context::default())
     });
 }
+
+/// Elasticsearch refuses a blank index name, alone or in a list: the module
+/// reads neither other events nor only those of the names beside it.
+#[test]
+fn a_blank_index_name_is_a_box() {
+    for query in ["FROM \"\"", "FROM \"a,,b\"", "FROM \"a,\" | LIMIT 1"] {
+        let lowered = lower(query, Context::default()).unwrap();
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let module = lowered.module.write();
+        assert!(module.contains(r#""box":"source""#), "{query}: {module}");
+        assert!(!module.contains(r#""node":"source""#), "{query}: {module}");
+    }
+}
