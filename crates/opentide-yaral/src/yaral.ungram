@@ -16,8 +16,8 @@
 //   or `]` (a path); `'table_dot'` is the dot of `%table.column`.
 //   `'index_bracket'` is the `[` of a path's index (no blank before it);
 //   `'['` opens an array.
-// - Keywords are case-insensitive. `every`, `first`, `cross`, `join` and
-//   `graph_*` are keywords only where the grammar takes them: the lexer reads
+// - Keywords are case-insensitive. `every`, `first`, `cross`, `join`,
+//   `left`, `right` and `graph_*` are keywords only where the grammar takes them: the lexer reads
 //   them as names and the parser re-kinds them.
 // - `or`, `and` and `+`/`*` chains are one flat n-ary node.
 // - Statements are written one after the other (a blank, a newline); the
@@ -99,9 +99,13 @@ StageName = 'ident'
 // `cross join $total, $per_user`.
 CrossJoin = 'cross' 'join' Variable (',' Variable)*
 
+// `left join $e.principal.hostname = %hosts.name`: each side of the comparison
+// is a field or a data table's column.
+OuterJoin = side:('left' | 'right') 'join' on:Comparison
+
 // ---------------------------------------------------------- expressions
 
-Statement = Expr | CrossJoin
+Statement = Expr | CrossJoin | OuterJoin
 
 Expr =
   OrExpr

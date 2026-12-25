@@ -9,6 +9,8 @@ use vstd::prelude::*;
 use opentide_semantics::text::{self as formal, ascii_lower, fold, glob, starts, wild};
 use opentide_semantics::words::{Case, Wildcards};
 
+use crate::unicode::folded;
+
 /// A letter from A to Z as the one from a to z.
 #[verus_spec(r =>
     ensures
@@ -28,47 +30,6 @@ pub(crate) fn lower(c: char) -> char {
     } else {
         c
     }
-}
-
-/// A text with its letter case folded; `None` where that takes Unicode's
-/// tables, which this crate does not have.
-#[verus_spec(r =>
-    ensures
-        r is Some == (case is Exact || case is Ascii),
-        r matches Some(t) ==> t@ == fold(case, s@),
-)]
-pub(crate) fn folded(case: Case, s: &[char]) -> Option<Vec<char>> {
-    let ascii = match case {
-        Case::Exact => false,
-        Case::Ascii => true,
-        Case::Simple | Case::Full => return None,
-    };
-    let mut all: Vec<char> = Vec::with_capacity(s.len());
-    let mut i: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= s@.len(),
-            ascii == (case is Ascii),
-            all@.len() == i,
-            forall|k: int| 0 <= k < i ==> #[trigger] all@[k] == if ascii {
-                ascii_lower(s@[k])
-            } else {
-                s@[k]
-            },
-        decreases s@.len() - i,
-    ))]
-    while i < s.len() {
-        all.push(if ascii { lower(s[i]) } else { s[i] });
-        i += 1;
-    }
-    proof! {
-        if ascii {
-            assert(all@ =~= s@.map_values(|c: char| ascii_lower(c)));
-        } else {
-            assert(all@ =~= s@);
-        }
-    }
-    Some(all)
 }
 
 /// Whether a text has another at a place.
@@ -221,28 +182,22 @@ fn is_single(c: char, single: Option<char>) -> bool {
 /// One character of a pattern that stands for itself.
 #[verus_spec(r =>
     ensures
-        r is Some == (case is Exact || case is Ascii),
-        r matches Some(p) ==> piece_of(p) == formal::Piece::Is(fold(case, seq![c])),
+        piece_of(r) == formal::Piece::Is(fold(case, seq![c])),
 )]
 #[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
-fn itself(case: Case, c: char) -> Option<Piece> {
+fn itself(case: Case, c: char) -> Piece {
     let mut only: Vec<char> = Vec::new();
     only.push(c);
     proof! { assert(only@ =~= seq![c]); }
-    match folded(case, only.as_slice()) {
-        Some(c) => Some(Piece::Is(c)),
-        None => None,
-    }
+    Piece::Is(folded(case, only.as_slice()))
 }
 
-/// The parts of a pattern; `None` where its letter case takes Unicode's
-/// tables.
+/// The parts of a pattern.
 #[verus_spec(r =>
     ensures
-        case is Exact || case is Ascii ==> r is Some,
-        r matches Some(all) ==> pieces_of(all@) == formal::pieces(p@, w, case),
+        pieces_of(r@) == formal::pieces(p@, w, case),
 )]
-pub(crate) fn pieces(p: &[char], w: Wildcards, case: Case) -> Option<Vec<Piece>> {
+pub(crate) fn pieces(p: &[char], w: Wildcards, case: Case) -> Vec<Piece> {
     let (run, single) = wildcards(w);
     let mut all: Vec<Piece> = Vec::with_capacity(p.len());
     let mut at: usize = 0;
@@ -275,7 +230,7 @@ pub(crate) fn pieces(p: &[char], w: Wildcards, case: Case) -> Option<Vec<Piece>>
                 assert(rest.skip(2) =~= p@.skip(at + 2));
             }
             if next == '\\' || next == run || is_single(next, single) {
-                let piece = itself(case, next)?;
+                let piece = itself(case, next);
                 proof! {
                     lemma_piece_more(was, piece, formal::pieces(p@.skip(at + 2), w, case));
                 }
@@ -289,7 +244,7 @@ pub(crate) fn pieces(p: &[char], w: Wildcards, case: Case) -> Option<Vec<Piece>>
         } else if is_single(c, single) {
             Piece::One
         } else {
-            itself(case, c)?
+            itself(case, c)
         };
         proof! { lemma_piece_more(was, piece, formal::pieces(p@.skip(at + 1), w, case)); }
         all.push(piece);
@@ -299,7 +254,7 @@ pub(crate) fn pieces(p: &[char], w: Wildcards, case: Case) -> Option<Vec<Piece>>
         assert(formal::pieces(p@.skip(at as int), w, case) =~= Seq::empty());
         assert(pieces_of(all@) + Seq::empty() =~= pieces_of(all@));
     }
-    Some(all)
+    all
 }
 
 /// The places from which the rest of a text matches the last parts of a

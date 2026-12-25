@@ -1290,6 +1290,125 @@ docs = "Build a JSON object."
 citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/JSONFunctions"
 
 [[functions]]
+name = "geohex"
+kind = "eval"
+signature = "geohex(lat,lon,resolution)"
+docs = "H3 cell of a coordinate, as hex text; the resolution is a number (0 to 15). Splunk runs it but does not document it."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/CommonEvalFunctions"
+
+[[functions]]
+name = "ifnull"
+kind = "eval"
+signature = "ifnull(X,Y,...)"
+docs = "First value that is not null, like coalesce. Splunk runs it but does not document it."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/CommonEvalFunctions"
+
+[[functions]]
+name = "isarray"
+kind = "eval"
+signature = "isarray(X)"
+docs = "True if a JSON array, or text that holds one."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/InformationalFunctions"
+
+[[functions]]
+name = "isdouble"
+kind = "eval"
+signature = "isdouble(X)"
+docs = "True if a number with a decimal part."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/InformationalFunctions"
+
+[[functions]]
+name = "isjson"
+kind = "eval"
+signature = "isjson(X)"
+docs = "True if a JSON value made by a JSON function; false for text, for which use json_valid. Splunk runs it but does not document it."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/CommonEvalFunctions"
+
+[[functions]]
+name = "ismv"
+kind = "eval"
+signature = "ismv(X)"
+docs = "True if a multivalue."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/InformationalFunctions"
+
+[[functions]]
+name = "isobject"
+kind = "eval"
+signature = "isobject(X)"
+docs = "True if a JSON object, or text that holds one."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/InformationalFunctions"
+
+[[functions]]
+name = "json"
+kind = "eval"
+signature = "json(X)"
+docs = "X as a JSON value; null if it is not JSON."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/JSONFunctions"
+
+[[functions]]
+name = "json_delete"
+kind = "eval"
+signature = "json_delete(json, keys...)"
+docs = "The JSON object without these keys."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/JSONFunctions"
+
+[[functions]]
+name = "json_entries"
+kind = "eval"
+signature = "json_entries(json)"
+docs = "JSON array with an object of key and value for each top-level key."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/JSONFunctions"
+
+[[functions]]
+name = "json_has_key_exact"
+kind = "eval"
+signature = "json_has_key_exact(json, key)"
+docs = "True if the object has this top-level key; the key is a name, not a path."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/JSONFunctions"
+
+[[functions]]
+name = "length"
+kind = "eval"
+signature = "length(X)"
+docs = "Character count, like len. Splunk runs it but does not document it."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/CommonEvalFunctions"
+
+[[functions]]
+name = "mvreverse"
+kind = "eval"
+signature = "mvreverse(X)"
+docs = "The values in reverse order. Splunk runs it but does not document it."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/CommonEvalFunctions"
+
+[[functions]]
+name = "tobool"
+kind = "eval"
+signature = "tobool(X)"
+docs = "Convert to a boolean, for if, case or where; eval cannot assign one to a field."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConversionFunctions"
+
+[[functions]]
+name = "toarray"
+kind = "eval"
+signature = "toarray(X)"
+docs = "Convert to a JSON array; null if X holds none."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConversionFunctions"
+
+[[functions]]
+name = "toobject"
+kind = "eval"
+signature = "toobject(X)"
+docs = "Convert to a JSON object; null if X holds none."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConversionFunctions"
+
+[[functions]]
+name = "tomv"
+kind = "eval"
+signature = "tomv(X)"
+docs = "Convert a JSON array to a multivalue; text in it keeps its quotation marks, unlike json_array_to_mv."
+citation = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConversionFunctions"
+
+[[functions]]
 name = "json_array"
 kind = "eval"
 signature = "json_array(v,...)"

@@ -29,7 +29,7 @@ fn infix_prec(kind: K) -> Option<u8> {
 /// What a `not` takes: a comparison and what binds tighter.
 const NOT_OPERAND: u8 = 4;
 
-/// Whether a statement (an expression, or `cross join`) can start here.
+/// Whether a statement (an expression, or a join) can start here.
 pub(super) fn at_statement_start(p: &P<'_>) -> bool {
     matches!(
         p.current(),
@@ -58,11 +58,16 @@ pub(super) fn at_statement_start(p: &P<'_>) -> bool {
     )
 }
 
-/// A statement: an expression, or `cross join $a, $b` (`cross` is a keyword
-/// wherever a statement starts).
+/// A statement: an expression, `cross join $a, $b` (`cross` is a keyword
+/// wherever a statement starts), or `left join $e.a = %t.b` (`left` and
+/// `right` are keywords only before `join`).
 pub(super) fn statement(p: &mut P<'_>) {
     if p.at_word(0, "cross") {
         cross_join(p);
+    } else if p.at_word(1, "join") && p.at_word(0, "left") {
+        outer_join(p, K::LEFT_KW);
+    } else if p.at_word(1, "join") && p.at_word(0, "right") {
+        outer_join(p, K::RIGHT_KW);
     } else {
         expr(p);
     }
@@ -89,6 +94,34 @@ fn cross_join(p: &mut P<'_>) {
     p.done(m, K::CROSS_JOIN);
 }
 
+/// `left join $e.a = $f.b`, `right join %table.a = $e.b`.
+fn outer_join(p: &mut P<'_>, side: K) {
+    let m = p.start();
+    p.bump_word(side);
+    p.bump_word(K::JOIN_KW);
+    let on = p.start();
+    if join_side(p) && p.expect(K::EQ) {
+        join_side(p);
+    }
+    p.done(on, K::COMPARISON);
+    p.done(m, K::OUTER_JOIN);
+}
+
+/// A side of an outer join: a field or a data table's column. `false` (and an
+/// error) when none is there.
+fn join_side(p: &mut P<'_>) -> bool {
+    // `current`, not `at`: the error of a wrong side is `field_ref`'s, not "expected a reference list".
+    if p.current() != K::REF_LIST_TOKEN {
+        return field_ref(p);
+    }
+    if p.nth(1) != K::DOT {
+        p.error("expected a data table's column such as `%table.column`");
+        return false;
+    }
+    reference_list(p, false);
+    true
+}
+
 /// An expression, or an error where one was expected. `false` when there was
 /// none (or the nesting limit was reached).
 pub(super) fn expr(p: &mut P<'_>) -> bool {
@@ -99,15 +132,20 @@ pub(super) fn expr(p: &mut P<'_>) -> bool {
     found
 }
 
-/// Operators of precedence `min` and above.
+/// Operators of precedence `min` and above. What an operator made is an operand
+/// only of one that binds no tighter: nothing arithmetic follows `a = b nocase`
+/// or `a in %list`.
 fn expr_bp(p: &mut P<'_>, min: u8) -> Option<CompletedMarker> {
+    // The tightest operator that can still follow.
+    let mut max = if p.current() == K::NOT_KW { 3 } else { 6 };
     let mut lhs = prefix(p)?;
-    while let Some(prec) = infix_prec(p.current()).filter(|&prec| prec >= min) {
+    while let Some(prec) = infix_prec(p.current()).filter(|prec| (min..=max).contains(prec)) {
         lhs = if prec == 4 {
             comparison(p, lhs)
         } else {
             chain(p, lhs, prec)
         };
+        max = prec;
     }
     Some(lhs)
 }

@@ -1,0 +1,22 @@
+[package]
+name = "opentide-unicode"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+description = "opentide engine component: Unicode's tables, which the detection MIR's proofs take as given (I/O-free). Internal: depend on the opentide crate."
+readme = "../COMPONENT.md"
+
+[lints]
+workspace = true
+
+[dependencies]
+# The names the tables have in the formal definition.
+opentide-semantics.workspace = true
+vstd.workspace = true
+
+[package.metadata.verus]
+verify = true

@@ -479,6 +479,8 @@ jobs:
       CRATES: ${{ fromJSON(needs.changes.outputs.shards)[matrix.shard].crates }}
       PACKAGES: ${{ fromJSON(needs.changes.outputs.shards)[matrix.shard].packages }}
       FEATURES: ${{ fromJSON(needs.changes.outputs.shards)[matrix.shard].features }}
+      # `--test <name>` of each test binary, in a shard of a crate split over several; else empty.
+      TARGETS: ${{ fromJSON(needs.changes.outputs.shards)[matrix.shard].targets }}
       FILTER: ${{ fromJSON(needs.changes.outputs.shards)[matrix.shard].filter }}
       PROFILE: ${{ needs.changes.outputs.profile }}
     steps:
@@ -506,7 +508,8 @@ jobs:
         run: |
           read -ra pkg_args <<< "${PACKAGES}"
           read -ra feature_args <<< "${FEATURES}"
-          cargo nextest run --no-run --locked "${pkg_args[@]}" "${feature_args[@]}" --timings
+          read -ra target_args <<< "${TARGETS}"
+          cargo nextest run --no-run --locked "${pkg_args[@]}" "${target_args[@]}" "${feature_args[@]}" --timings
 
       # Before the tests, so that a failed one holds no fresh cache back. One job saves: the first of
       # a push or Run workflow, which builds the whole workspace. A pull request saves nothing.
@@ -540,9 +543,20 @@ jobs:
         if: steps.bins.outputs.xtask == 'true'
         run: target/debug/xtask check-toml-values
 
+      # A pull request is asked about the functions it adds or edits, a push about all of them
+      # (xtask/verus.toml's [functions]).
       - name: Verus scope
         if: steps.bins.outputs.xtask == 'true'
-        run: target/debug/xtask verify-scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -n "${BASE_SHA}" ]]; then
+            git fetch --no-tags --depth=1 origin "${BASE_SHA}"
+            target/debug/xtask verify-scope --base "${BASE_SHA}" --issues
+          else
+            target/debug/xtask verify-scope
+          fi
 
       - name: Language artefacts
         if: steps.bins.outputs.xtask == 'true'
@@ -598,17 +612,19 @@ jobs:
         run: git status --porcelain --untracked-files=all -- . ':(exclude)specifications' > "$RUNNER_TEMP/tree-before"
 
       # The snapshot cases on the workspaces xtask generates (`fault`, `heavy-small`): with the
-      # variable set, they fail without them. Only here: macOS and Windows skip those cases.
+      # variable set, they fail without them. Only here: macOS and Windows skip those cases. In the
+      # shard that runs them, which builds xtask for it, with the features its libraries have.
       - name: Generated workspaces for the CLI snapshots
-        if: env.FILTER != ''
+        if: env.FILTER != '' && fromJSON(needs.changes.outputs.shards)[matrix.shard].generated == 'true'
         run: |
-          if [[ " ${CRATES} " == *" opentide-cli "* ]]; then
-            out="$RUNNER_TEMP/generated-workspaces"
-            target/debug/xtask corpus faults --out "$out/fault"
-            target/debug/xtask corpus generate --seed 1 --threats 30 --objectives 30 --rules 50 --out "$out/heavy-small"
-            echo "OPENTIDE_REPLAY_FIXTURES=fault=$out/fault,heavy-small=$out/heavy-small" >> "$GITHUB_ENV"
-            echo "OPENTIDE_SNAPSHOT_REQUIRE_GENERATED=1" >> "$GITHUB_ENV"
-          fi
+          read -ra pkg_args <<< "${PACKAGES}"
+          read -ra feature_args <<< "${FEATURES}"
+          cargo build --locked -p xtask "${pkg_args[@]}" "${feature_args[@]}" --bin xtask
+          out="$RUNNER_TEMP/generated-workspaces"
+          target/debug/xtask corpus faults --out "$out/fault"
+          target/debug/xtask corpus generate --seed 1 --threats 30 --objectives 30 --rules 50 --out "$out/heavy-small"
+          echo "OPENTIDE_REPLAY_FIXTURES=fault=$out/fault,heavy-small=$out/heavy-small" >> "$GITHUB_ENV"
+          echo "OPENTIDE_SNAPSHOT_REQUIRE_GENERATED=1" >> "$GITHUB_ENV"
 
       - name: cargo nextest
         if: env.FILTER != ''
@@ -627,12 +643,13 @@ jobs:
           export TMPDIR="${RUNNER_TEMP}/link"
           read -ra pkg_args <<< "${PACKAGES}"
           read -ra feature_args <<< "${FEATURES}"
-          cargo nextest run --locked --profile "${PROFILE}" "${pkg_args[@]}" "${feature_args[@]}" \
+          read -ra target_args <<< "${TARGETS}"
+          cargo nextest run --locked --profile "${PROFILE}" "${pkg_args[@]}" "${target_args[@]}" "${feature_args[@]}" \
             --no-tests=pass -E "${FILTER}"
 
       # nextest runs no doctests.
       - name: Doctests
-        if: env.FILTER != ''
+        if: env.FILTER != '' && fromJSON(needs.changes.outputs.shards)[matrix.shard].doctests == 'true'
         run: |
           read -ra pkg_args <<< "${PACKAGES}"
           read -ra feature_args <<< "${FEATURES}"

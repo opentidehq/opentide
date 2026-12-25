@@ -200,6 +200,13 @@ fn what_splunk_refuses_is_an_error() {
         ),
         ("a > - 1", "spl_parse_error", "write `-1`"),
         (
+            "NOT(a=1)",
+            "spl_unknown_function",
+            "put a space after `NOT` to negate",
+        ),
+        ("NOT a=1=2", "spl_parse_error", "unexpected"),
+        ("NOT a IN (1) IN (2)", "spl_parse_error", "unexpected"),
+        (
             "NOT NOT isnull(a)",
             "spl_parse_error",
             "no negation right after another",
@@ -307,4 +314,23 @@ fn long_and_deep_expressions_are_checked() {
     assert_eq!(errors(&chain).len(), 5_000);
     let deep = format!("| eval x={}len(5){}", "abs(".repeat(60), ")".repeat(60));
     assert_eq!(errors(&deep).len(), 1);
+}
+
+/// An operator with no operand is one error, there: what follows it is still read.
+#[test]
+fn a_doubled_operator_is_one_error() {
+    for (query, before) in [
+        ("| where a=1 AND AND b=1", "AND"),
+        ("| where (a=1 AND AND b=1)", "AND"),
+        ("| eval x=if(a=1 AND AND b=1, 1, 2)", "AND"),
+        ("| eval x=round(a * / b, 2)", "/"),
+        ("| eval x=\"a\" . . \"b\"", "."),
+    ] {
+        let found = errors(query);
+        let says = format!("expected an expression after the operator before '{before}'");
+        assert!(
+            matches!(found.as_slice(), [(c, m)] if c == "spl_parse_error" && m.contains(&says)),
+            "{query}: {found:#?}"
+        );
+    }
 }

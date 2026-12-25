@@ -1,0 +1,1 @@
+- **YARA-L rules and searches read Google's newer joins** ([#5218](https://github.com/opentidehq/opentide/issues/5218), [#5220](https://github.com/opentidehq/opentide/issues/5220)). A search may use `left join` and `right join`, and a rule's `condition` may count a data table, such as `#hosts >= 0`. `opentide validate` refused both.

@@ -131,5 +131,21 @@ word-custom-tokenizer main[1]: goes
 word-open-any main[1]: goes
 word-pattern main[1]: goes
 word-prefix main[1]: goes
+word-uax29 main[1, 0]: of no filter
+word-uax29 main[2, 0]: of no filter
+word-uax29 main[3, 0]: of no filter
+word-uax29 main[4, 0]: of no filter
+word-uax29 main[5, 0]: of no filter
+word-uax29 main[6, 0]: of no filter
+word-uax29 main[7, 0]: of no filter
+word-uax29 main[8, 0]: of no filter
+word-unicode main[1, 0]: of no filter
+word-unicode main[2, 0]: of no filter
+word-unicode main[3, 0]: of no filter
+word-unicode main[4, 0]: of no filter
+word-unicode main[5, 0]: of no filter
+word-unicode main[6, 0]: of no filter
+word-unicode main[7, 0]: of no filter
+word-unicode main[8, 0]: of no filter
 word-whole main[1]: goes
 write-changes-nothing main[1]: goes
