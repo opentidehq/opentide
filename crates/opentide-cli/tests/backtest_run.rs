@@ -2303,6 +2303,7 @@ fn the_command_sends_the_query_plan_rule_plans_for_a_rule_with_a_modifier() {
         setup: &CompileJson::Null,
         modifiers: modifiers::of_platform(&owned.config, &key),
         exclusions: &owned.config.exclusions,
+        status: None,
         compiled: &CompileJson::Null,
         window: &window,
         now,
@@ -2318,6 +2319,44 @@ fn the_command_sends_the_query_plan_rule_plans_for_a_rule_with_a_modifier() {
         sent.iter().all(|query| query == planned_text),
         "sent {sent:?}, planned {planned_text:?}"
     );
+}
+
+/// Issue 5029: a `DEVELOPMENT` rule is measured as released, so an entry of
+/// `exclusions.toml` for the released status is in the query the tenant is asked.
+#[test]
+fn a_rule_measured_as_released_takes_the_exclusions_of_the_released_status() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("DEVELOPMENT", 4688)))], "");
+    let entry = |status: &str, host: &str| {
+        format!(
+            "[[exclusions]]\nname = \"{host}\"\nreason = \"r\"\nowner = \"o\"\n\
+             expires = 2027-01-01\n[exclusions.conditions]\nrules = [\"{}\"]\n\
+             status = [\"{status}\"]\n\
+             [[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"{host}\"\n",
+            uuid(1)
+        )
+    };
+    write(
+        ws.path(),
+        ".opentide/configurations/exclusions.toml",
+        &format!(
+            "{}{}",
+            entry("PRODUCTION", "released-host"),
+            entry("DEVELOPMENT", "own-host")
+        ),
+    );
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let args = Args {
+        tenants: vec!["prod".into()],
+        ..all()
+    };
+    let report = run(ws.path(), &scripted, &args);
+    assert_eq!(results(&report).len(), 1, "{:?}", report.outcome);
+    let texts = [scripted.texts("rows"), scripted.texts("bins")].concat();
+    assert!(!texts.is_empty(), "{:?}", report.outcome);
+    for text in texts {
+        assert!(text.contains("released-host"), "{text}");
+        assert!(!text.contains("own-host"), "{text}");
+    }
 }
 
 /// The planner keeps to the limits of the registry's own backtester, the ones

@@ -46,7 +46,7 @@ fn subquery(arg: &Arg) -> Option<ast::Pipeline> {
 
 impl Lowerer<'_> {
     /// The names written for a parameter.
-    fn listed(&self, call: &Call, parameter: &str) -> Option<Vec<String>> {
+    pub(super) fn listed(&self, call: &Call, parameter: &str) -> Option<Vec<String>> {
         call.all(parameter)
             .iter()
             .map(|a| a.literal(self.query))
@@ -425,7 +425,7 @@ impl Lowerer<'_> {
                 let table = Table {
                     plan: None,
                     columns: None,
-                    at,
+                    at: self.s.place(at),
                 };
                 if let Some(old) = self.tables.insert(name, table) {
                     self.unread(&old);
@@ -443,7 +443,7 @@ impl Lowerer<'_> {
         let table = Table {
             plan: Some(sub.plan),
             columns: Some(include),
-            at,
+            at: self.s.place(at),
         };
         if let Some(old) = self.tables.insert(name, table) {
             self.unread(&old);
@@ -459,7 +459,12 @@ impl Lowerer<'_> {
     }
 
     /// The rows of a table: one the query defines, or a lookup file.
-    fn table_rows(&mut self, file: &str, columns: Vec<String>, at: ByteSpan) -> Option<Plan> {
+    pub(super) fn table_rows(
+        &mut self,
+        file: &str,
+        columns: Vec<String>,
+        at: ByteSpan,
+    ) -> Option<Plan> {
         let name = format!("table::{file}");
         match self.tables.get_mut(file) {
             Some(table) => {
@@ -478,10 +483,10 @@ impl Lowerer<'_> {
 
     /// The columns of a table that a stage takes all of: those of the query's
     /// own table, or those of a file that the query reads.
-    fn all_columns(&self, file: &str, stage: ByteSpan) -> Option<(Vec<String>, bool)> {
+    pub(super) fn all_columns(&self, file: &str, stage: ByteSpan) -> Option<(Vec<String>, bool)> {
         match self.tables.get(file) {
             Some(table) => Some((table.columns.clone()?, true)),
-            None => Some((self.file_columns(stage.start)?, false)),
+            None => Some((self.file_columns(self.stage_key(stage))?, false)),
         }
     }
 
@@ -554,13 +559,13 @@ impl Lowerer<'_> {
             ..Columns::default()
         };
         if open {
-            flow.cols.open.insert(at.start, BTreeSet::new());
+            flow.cols.open.insert(self.stage_key(at), BTreeSet::new());
         }
         true
     }
 
     /// Whether a row of a table is the one for a key, in a `match()` mode.
-    fn key_test(
+    pub(super) fn key_test(
         &self,
         param: &str,
         column: &str,
@@ -738,7 +743,7 @@ impl Lowerer<'_> {
             if open {
                 flow.cols
                     .open
-                    .insert(at.start, columns.into_iter().collect());
+                    .insert(self.stage_key(at), columns.into_iter().collect());
             }
         }
         true

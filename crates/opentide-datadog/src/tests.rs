@@ -275,6 +275,14 @@ fn regex() {
 fn cidr() {
     assert!(search("CIDR(@network.client.ip, 10.0.0.0/8, fc00::/7)").is_empty());
     assert!(search("CIDR(@ip,13.0.0.0/8)").is_empty());
+    // An escaped space is no gap: the attribute is one name, as in `@net\ ip:x` (#5019).
+    assert!(search(r"CIDR(@net\ ip, 10.0.0.0/8)").is_empty());
+    assert!(search(r"@net\ ip:x").is_empty());
+    // After a colon and a space it is the next clause, as a field is, and the field has no value.
+    for src in ["@a: CIDR(@ip, 10.0.0.0/8)", "@a: @ip:x"] {
+        assert_eq!(search(src), vec![codes::DATADOG_PARSE_ERROR], "{src}");
+    }
+    assert!(search("@a: CIDR").is_empty());
     assert_eq!(
         search("CIDR(network.client.ip, 10.0.0.0/8)"),
         vec![codes::DATADOG_CIDR]

@@ -13,8 +13,8 @@
 use crate::scan::{escape_end, phrase_end, word_end};
 use crate::syntax::SyntaxKind as K;
 use logos::Logos;
+use opentide_parse::Lexeme;
 use opentide_parse::rowan;
-use opentide_parse::{Grammar, Input, Lexeme};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -157,12 +157,6 @@ pub(crate) fn lex(source: &str) -> Vec<Lexeme> {
     opentide_parse::lex_bom::<Piece>(source, blank(), |piece, _text| piece_kind(piece))
 }
 
-/// The parser's input: `source`'s lexemes, which tile it.
-#[verus_verify]
-pub(crate) fn input(source: &str, grammar: Grammar) -> Input<'_> {
-    Input::new(source, lex(source), grammar)
-}
-
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
@@ -177,6 +171,7 @@ struct ExPiece(Piece);
 /// Whether `text` is a number as VRL reads one (`-?\d+(\.\d+)?(E-?\d+(\.\d+)?)?`), optionally
 /// followed by a duration unit (`100ms`, `5m`, `2days`). The sign is the lexer's `-` token, so
 /// a word never starts with one; an exponent's sign is inside the word (`1E-5`).
+#[verus_verify(external_body)]
 pub(crate) fn is_number(text: &str) -> bool {
     /// The duration units of the search syntax, longest first where one is a prefix of another.
     const UNITS: [&str; 12] = [
