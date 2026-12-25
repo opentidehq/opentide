@@ -84,7 +84,7 @@ error: Metadata deployment is not implemented for splunk
 
 `tests/test_docs/test_docs_commands_golden.py` runs every paired command against a repository scaffolded as in the [tutorial](./usage/tutorial.md), with vendor APIs stubbed. It fails when:
 
-- the command is not in a shell fence on the same page, or is not one the harness runs (`validate`, `lint`, `info`, `generate`, `explain`, `commands`, `deploy`, `tui`);
+- the command is not in a shell fence on the same page, or is not one the harness runs (`validate`, `lint`, `info`, `generate`, `explain`, `commands`, `deploy`, `tui`, `exclusions`);
 - the command returns a code other than `exit=` (`0` when absent), or a non-zero `exit=` sits in a section that never says it exits `` `N` ``;
 - a `text` line is not printed whole and in order, reading stdout and stderr interleaved as a terminal shows them. Write the `--no-color` view; a colour run must carry the same lines, with its rules read back as `== Title ==`. A duration (`1.2s`, `2m05s`) matches any duration, because it changes on every run;
 - a `json` value differs from the document returned. Objects may return keys the sample leaves out, and `"..."` stands for any value.
@@ -94,6 +94,8 @@ A sample of a failure the finished tutorial does not produce names the edit it n
 | `state=` | Edit to `objects/rules/sentinel-kql-rule.yaml` |
 |----------|------------------------------------------------|
 | `dangling-reference` | `detection_model` names an objective that does not exist, as in tutorial step 7 |
+| `exclusions` | none: adds the rule and `exclusions.toml` printed on [the exclusions page](./usage/concepts/exclusions.md), with a `prod` tenant on Sentinel and Splunk |
+| `exclusions-adds-alerts` | the same, with the Sentinel rule alerting on fewer than three results |
 
 The edits live in `REPO_STATES` in the golden test. Add one there instead of leaving a failure sample unchecked.
 

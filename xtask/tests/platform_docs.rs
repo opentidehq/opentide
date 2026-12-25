@@ -223,6 +223,18 @@ fn exclusions_cell(support: ExclusionSupport) -> String {
     }
 }
 
+/// What is wrong with the `Exclusions` cell at `column` of `row`, if anything.
+fn exclusions_wrong(page: &str, row: &Row, column: usize) -> Option<String> {
+    let expected = exclusions_cell(platform(&row.id).exclusions);
+    (row.cell(column) != expected).then(|| {
+        format!(
+            "{page}: `{}`'s exclusions is {:?}, the registry says {expected:?}",
+            row.id,
+            row.cell(column)
+        )
+    })
+}
+
 /// The registry's exclusions counts.
 fn exclusions_counts() -> String {
     format!(
@@ -522,6 +534,23 @@ fn the_platforms_page_s_capability_matrix_is_the_registry_s() {
     }
     for row in &table {
         wrong.extend(backtest_wrong("docs/usage/concepts/platforms.md", row, 7));
+        wrong.extend(exclusions_wrong("docs/usage/concepts/platforms.md", row, 8));
+    }
+    check(&wrong);
+}
+
+#[test]
+fn the_exclusions_page_s_platform_table_is_the_registry_s() {
+    let page = read("docs/usage/concepts/exclusions.md");
+    let table = rows(section(&page, "## Platforms"));
+    let mut wrong = Vec::new();
+    one_row_each("docs/usage/concepts/exclusions.md", &table, &mut wrong);
+    for row in &table {
+        wrong.extend(exclusions_wrong(
+            "docs/usage/concepts/exclusions.md",
+            row,
+            2,
+        ));
     }
     check(&wrong);
 }

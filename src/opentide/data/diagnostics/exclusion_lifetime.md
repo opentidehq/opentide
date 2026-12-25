@@ -4,7 +4,7 @@ An exclusion's `expires` is too far ahead to be reviewed.
 
 Severity: error. Reported by `opentide validate` (check `schema`).
 
-The limit is 365 days after the date of the workspace's HEAD commit, or after today where there is none, as in the language server.
+The limit is `max_lifetime` of `exclusions.toml` (365 days by default) after the date of the workspace's HEAD commit, or after today where there is none, as in the language server.
 
 ## Example
 
@@ -19,4 +19,4 @@ exclusions:
 
 ## How to fix
 
-Set a date within a year, and renew it when it comes if the exclusion is still needed.
+Set a date within `max_lifetime`, and renew it when it comes if the exclusion is still needed.

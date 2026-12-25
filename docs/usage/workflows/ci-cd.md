@@ -286,7 +286,7 @@ Each option is recorded in the `regenerate with` line of the generated header, a
 
 ### Nightly exclusions
 
-An [exclusion](../concepts/platforms.md#exclusions) that expired keeps applying on a tenant until the rule is deployed again, and no push happens on the day it ends. `setup ci --exclusions` adds the nightly job `opentide-exclusions`, which runs [`opentide exclusions hygiene`](../../cli/exclusions.md) on the default branch:
+An [exclusion](../concepts/exclusions.md) that expired keeps applying on a tenant until the rule is deployed again, and no push happens on the day it ends. `setup ci --exclusions` adds the nightly job `opentide-exclusions`, which runs [`opentide exclusions hygiene`](../../cli/exclusions.md) on the default branch:
 
 1. **Re-arm**: the stale targets are deployed from the branch's tip (`--rearm`), and the deployment state is committed back as the production job does.
 2. **Warn**: one issue labelled `opentide-exclusions` lists, by owner, the entries about to expire, those further away than `max_lifetime`, and the targets that were not deployed. It is updated by each run and closed when nothing is left. The job edits and closes only an issue whose text starts with its marker, `<!-- opentide-exclusions -->`, so an issue you file under the label is left alone.
