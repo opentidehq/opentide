@@ -76,7 +76,7 @@ fn at_kw(p: &mut Parser<'_>, kw: K) -> bool {
 enum Reserved {
     /// None: `KEEP as, with`.
     Nothing,
-    /// The sources of `FROM` and `TS`: `metadata`.
+    /// The sources of `FROM` and `TS`: `metadata`, `with`.
     From,
     /// The target of `LOOKUP JOIN`: `as`, `join` and `using`.
     Join,
@@ -100,7 +100,7 @@ impl Reserved {
         let any = |words: &[K]| words.iter().any(|&kw| nth_kw(p, 0, kw));
         match self {
             Self::Nothing => false,
-            Self::From => nth_kw(p, 0, K::METADATA_KW),
+            Self::From => any(&[K::METADATA_KW, K::WITH_KW]),
             Self::Join => {
                 nth_kw(p, 0, K::AS_KW)
                     || nth_kw(p, 0, K::JOIN_KW)
@@ -123,6 +123,13 @@ fn nth_kw(p: &Parser<'_>, n: usize, kw: K) -> bool {
         && [K::WORD, K::SOURCE_TEXT, K::POLICY_PART]
             .map(K::raw)
             .contains(&p.nth(n))
+}
+
+/// Takes the keyword `kw` between two patterns, if the parser is at it: with a quoted name right
+/// after it the word is part of a pattern (``AS`q` ``).
+fn eat_kw_alone(p: &mut Parser<'_>, kw: K) -> bool {
+    let part = p.nth(1) == K::QUOTED_IDENT.raw() && p.touches(0);
+    !part && eat_kw(p, kw)
 }
 
 /// Takes the keyword `kw` if the parser is at it.
@@ -404,9 +411,10 @@ mod tests {
             "DENSE_VECTOR s = \"_v\" ON a, b.c",
             "DENSE_VECTOR x = ?p, a.b",
             "MMR a ON b LIMIT 10 WITH {}",
-            "MMR with ON null.with LIMIT 10",
+            "MMR with ON null LIMIT 10",
             "DISSECT a \"b\" `null` = 1, c = \"d\"",
             "FUSE `rrf` KEY BY a",
+            "WHERE a == ??p AND ??p.b LIKE ??p AND ??f(a)",
             "FUSE on SCORE BY null.first KEY BY ?p, `key`",
         ] {
             clean(&format!("FROM i | {command}"));
@@ -481,7 +489,13 @@ mod tests {
             "DENSE_VECTOR a::keyword",
             "DENSE_VECTOR \"s\" ON a",
             "DENSE_VECTOR s.t = \"_v\" ON a",
-            "DENSE_VECTOR s = \"_v\" ON",
+            "RENAME a AS`q`b",
+            "ENRICH p ON a WITH`q`n = b",
+            "LIMIT ??p",
+            "WHERE a : ??p",
+            "WHERE f({\"k\": ??p})",
+            "WHERE a RLIKE (\"a\", ??p)",
+            "RERANK ??p ON a",
             "MMR ON a LIMIT 1 minutes",
             "MMR ON a LIMIT ?p",
             "MMR ON a LIMIT 1.5",
@@ -499,6 +513,9 @@ mod tests {
             "FROM metadata METADATA _id",
             "FROM a, METADATA _id",
             "FROM a:metadata",
+            "FROM with",
+            "FROM a:with",
+            "TS a METADATA with",
             "FROM a METADATA metadata",
             "TS a METADATA _id, Metadata",
             "PROMQL",
@@ -509,6 +526,12 @@ mod tests {
             let (tree, errors) = tree(source);
             assert!(errors > 0, "{source}\n{tree}");
         }
+    }
+
+    /// Elasticsearch's builder refuses what its grammar takes: a suffix with no field.
+    #[test]
+    fn a_suffix_needs_a_field() {
+        assert!(tree("FROM i | DENSE_VECTOR s = \"_v\" ON").1 > 0);
     }
 
     /// `` `a`b* `` is one pattern of two tokens.

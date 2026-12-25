@@ -295,7 +295,7 @@ length = 4
 name = "sources"
 frames = ["from {}", "from i | lookup join {}"]
 tokens = [
-  "a", "metadata", "as", "on", "join", "using", ",", ":", "::data", "\"s\"", "(from b)", "| limit 1",
+  "a", "metadata", "with", "as", "on", "join", "using", ",", ":", "::data", "\"s\"", "(from b)", "| limit 1",
 ]
 length = 4
 

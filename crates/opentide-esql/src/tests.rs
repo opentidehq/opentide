@@ -1394,3 +1394,17 @@ fn a_pattern_of_a_quoted_name_and_a_star_matches_columns() {
         ["my-field", "my-*b1", "new-name"]
     );
 }
+
+/// #5221: a type in backquotes is checked as the type it names.
+#[test]
+fn a_quoted_type_is_checked() {
+    let codes =
+        |q: &str| -> Vec<String> { analyze(q).diagnostics.into_iter().map(|d| d.code).collect() };
+    for name in ["foo", "long", "aggregate_metric_double"] {
+        assert_eq!(
+            codes(&format!("ROW a = 1::`{name}`")),
+            codes(&format!("ROW a = 1::{name}"))
+        );
+    }
+    assert!(!codes("ROW a = 1::`foo`").is_empty());
+}

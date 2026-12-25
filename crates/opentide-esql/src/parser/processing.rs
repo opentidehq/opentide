@@ -5,7 +5,7 @@ use super::expressions::{
     at_reserved, constant, expr, map_expression, name_part, name_pattern, pattern_token,
     pattern_word, primary, qualified_name, reserved_word,
 };
-use super::{Reserved, at_kw, comma_list, eat_kw, expect_kw, nth_kw, token_node};
+use super::{Reserved, at_kw, comma_list, eat_kw, eat_kw_alone, expect_kw, nth_kw, token_node};
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::Parser;
 
@@ -126,7 +126,7 @@ fn string(p: &mut Parser<'_>) {
 fn rename_clause(p: &mut Parser<'_>) {
     let m = p.start();
     name_pattern(p, Reserved::Rename);
-    if eat_kw(p, K::AS_KW) || p.eat(K::EQ.raw()) {
+    if eat_kw_alone(p, K::AS_KW) || p.eat(K::EQ.raw()) {
         name_pattern(p, Reserved::Rename);
     } else {
         p.error("expected `as` or `=`");
@@ -220,7 +220,7 @@ fn enrich(p: &mut Parser<'_>) {
     if eat_kw(p, K::ON_KW) {
         name_pattern(p, Reserved::Enrich);
     }
-    if eat_kw(p, K::WITH_KW) {
+    if eat_kw_alone(p, K::WITH_KW) {
         comma_list(p, |p| {
             let clause = p.start();
             name_pattern(p, Reserved::Enrich);

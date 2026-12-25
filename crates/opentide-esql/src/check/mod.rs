@@ -1611,8 +1611,8 @@ fn cast_diagnostic(
     suggestions: &mut Suggestions,
 ) -> Option<Diagnostic> {
     let type_node = node.children().find(|c| c.kind() == K::TYPE_NAME)?;
-    let name = text_of(&type_node, source);
-    if name.starts_with('?') || name.starts_with('`') {
+    let name = text_of(&type_node, source).trim_matches('`');
+    if name.starts_with('?') {
         return None;
     }
     let span = span_of(&type_node);

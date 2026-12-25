@@ -297,7 +297,7 @@ fn param_atom(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     } else if next == K::L_PAREN.raw() {
         Some(function_call(p))
     } else {
-        constant(p)
+        Some(parameter(p))
     }
 }
 
@@ -354,7 +354,7 @@ fn is_subquery(p: &Parser<'_>) -> bool {
 fn patterns(p: &mut Parser<'_>) {
     if p.eat(K::L_PAREN.raw()) {
         comma_list(p, |p| {
-            if p.current() == K::PARAM.raw() {
+            if at_value_param(p) {
                 token_node(p, K::PARAM, K::PARAMETER);
             } else if p.current() == K::STRING_LIT.raw() {
                 token_node(p, K::STRING_LIT, K::STRING);
@@ -499,10 +499,8 @@ pub(super) fn constant(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         let m = p.start();
         p.bump();
         Some(m.complete(p, K::STRING.raw()))
-    } else if kind == K::PARAM.raw() {
-        let m = p.start();
-        p.bump();
-        Some(m.complete(p, K::PARAMETER.raw()))
+    } else if at_value_param(p) {
+        Some(parameter(p))
     } else if kind == K::L_BRACK.raw() {
         Some(array(p))
     } else {
@@ -526,6 +524,18 @@ fn signed_constant(p: &mut Parser<'_>) {
         p.error("expected a number");
     }
     m.complete(p, K::UNARY_EXPRESSION.raw());
+}
+
+/// Whether the parser is at a parameter that stands for a value: `??p` stands for a name, and is
+/// an operand but no constant.
+fn at_value_param(p: &Parser<'_>) -> bool {
+    p.current() == K::PARAM.raw() && !p.current_text().starts_with("??")
+}
+
+fn parameter(p: &mut Parser<'_>) -> CompletedMarker {
+    let m = p.start();
+    p.bump();
+    m.complete(p, K::PARAMETER.raw())
 }
 
 fn number(p: &mut Parser<'_>) -> CompletedMarker {

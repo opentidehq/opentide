@@ -1,5 +1,4 @@
 #### `opentide-esql`
-
 - **Queries Elasticsearch accepts are no longer syntax errors**: a signed number after `:` and in a
   map (`field : -1`, `{"boost": -1}`), a quoted name and `*` in one pattern (`` KEEP `my-field`* ``),
   a quoted type, and names that are keywords only in other commands (`MV_EXPAND first`,

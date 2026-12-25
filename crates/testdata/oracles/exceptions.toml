@@ -234,7 +234,7 @@ paths = [
 
 [[esql]]
 id = "esql-short-like-number"
-reason = "@elastic/esql reads any constant after `LIKE`. Elasticsearch's pattern is a string or a parameter, so `LIKE -1` is an error in ours."
+reason = "@elastic/esql reads a number with its sign after `LIKE`, and Elasticsearch then refuses it: a pattern is a text. In ours a sign is an operator there, so `LIKE -1` is a syntax error."
 ours = "rejects"
 short = [' like - 1$']
 
