@@ -653,7 +653,11 @@ fn place(text: &str, line: &str, marked: &str) -> (u64, u64, u64) {
     let number = line_of(text, line);
     let written = text.lines().nth(usize::try_from(number).unwrap()).unwrap();
     let from = written.find(line).unwrap();
-    let at = from + written[from..].find(marked).unwrap();
+    let at = from
+        + written
+            .get(from..)
+            .and_then(|rest| rest.find(marked))
+            .unwrap();
     (number, at as u64, (at + marked.len()) as u64)
 }
 

@@ -438,11 +438,11 @@ fn an_expired_entry_on_a_rule_no_release_run_reaches_is_left() {
 
     // The person removed it on the tenant: the record lets it go, and the
     // next run has nothing left.
-    let forgot = hygiene(ws.path(), &forget(&[&named]), scripted().0);
-    assert_eq!(outcome(&forgot), status("passed", ExitCode::Success));
-    assert!(targets(&forgot).is_empty());
+    let cleared = hygiene(ws.path(), &forget(&[&named]), scripted().0);
+    assert_eq!(outcome(&cleared), status("passed", ExitCode::Success));
+    assert!(targets(&cleared).is_empty());
     assert_eq!(
-        data(&forgot, "forgotten").as_array().unwrap()[0]
+        data(&cleared, "forgotten").as_array().unwrap()[0]
             .get("target")
             .and_then(Json::as_str),
         Some(named.as_str())
