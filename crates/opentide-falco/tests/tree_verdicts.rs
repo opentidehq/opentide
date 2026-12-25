@@ -23,7 +23,7 @@ use opentide_falco::{debug_refusal, tree_has_error};
 /// Whether `check.rs` reads `text` as a tuning's fragment (`leading_bool_op`):
 /// `and` or `or` first, then a blank or a `(`.
 fn is_fragment(text: &str) -> bool {
-    let head = text.trim_start();
+    let head = text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{8}');
     ["and", "or"].iter().any(|kw| {
         head.strip_prefix(kw)
             .is_some_and(|rest| rest.starts_with([' ', '\t', '\n', '\r', '(']))

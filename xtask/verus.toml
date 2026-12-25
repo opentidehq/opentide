@@ -201,6 +201,7 @@ verified = [
   "opentide-yara",
   # `lexer`: the quote scan's memo answers as the scan without it does,
   # within three reads per byte, and the post-pass keeps the tiling (#2639);
+  # `cst`: the parser refuses exactly what libsinsp's grammar does (#4821);
   # `expr`: libsinsp's unescaping, and escaping it reads back;
   # `event_types`: the evt.num comparisons decided for every event, and
   # code sets are sets of the universe, `len` their count; `loader`: list

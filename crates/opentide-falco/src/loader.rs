@@ -520,7 +520,8 @@ fn put_items(
 
 /// Length of a leading `and` / `or` (after blanks) that a tuning starts with.
 pub(crate) fn leading_bool_op(text: &str) -> Option<(usize, usize)> {
-    let rest = text.trim_start();
+    // A backspace is a blank to libsinsp (`lex_blank`).
+    let rest = text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{8}');
     let start = text.len() - rest.len();
     for kw in ["and", "or"] {
         if let Some(after) = rest.strip_prefix(kw)
