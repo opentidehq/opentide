@@ -18,6 +18,8 @@
 mod correlation;
 mod field;
 #[cfg(verus_keep_ghost)]
+mod like;
+#[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod search;
 mod value;
