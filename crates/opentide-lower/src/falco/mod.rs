@@ -2081,3 +2081,26 @@ proof fn lemma_member_of_one(name: Word, of: formal::Json)
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_macro_is_read_where_it_stands() {
+        let d = Definitions {
+            source: "syscall".to_owned(),
+            macros: BTreeMap::from([("shell".to_owned(), "proc.name = sh".to_owned())]),
+            lists: BTreeMap::new(),
+            exceptions: Vec::new(),
+            appends_to: None,
+            default_rules: true,
+            complete: false,
+        };
+        assert_eq!(own_macro(&d, "shell"), Some("proc.name = sh"));
+        assert_eq!(own_macro(&d, "open_write"), None);
+        assert!(default_macro_of("syscall", "open_write").is_some());
+        assert_eq!(default_macro_of("k8s_audit", "open_write"), None);
+        assert_eq!(default_macro_of("syscall", "shell"), None);
+    }
+}
