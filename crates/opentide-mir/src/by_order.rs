@@ -2,7 +2,7 @@
 //! that these are (specs/mir.md, "Keys, order and frames").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, lemma_each_key, lemma_order};
+use crate::held::{all_held, are_parts, lemma_each_key, lemma_order, order_opened};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::{key_terms, order_terms as ordering_parts};
 use vstd::prelude::*;
@@ -405,6 +405,10 @@ pub(crate) fn ways_by(w: &Here<'_>, order: &Vec<OrderKey>) -> Result<Vec<Way>, E
             Err(Ended::Lacks(what)) => lacking(*w.env, what),
             Err(_) => false,
         },
+        r matches Ok(r) ==> (order_opened(module_of(*w.module), *order) ==> are_parts(
+            module_of(*w.module),
+            key_terms(order_of(*r)),
+        )),
 )]
 pub(crate) fn written<'a>(
     w: &Here<'_>,

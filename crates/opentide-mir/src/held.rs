@@ -1028,22 +1028,35 @@ pub proof fn lemma_maybe_predicate(m: means::Module, p: Option<Predicate>)
     reveal(are_parts);
 }
 
-/// What the evaluator uses of these.
-pub broadcast group held_parts {
-    lemma_both,
-    lemma_plan_held,
-    lemma_each_term,
-    lemma_each_predicate,
-    lemma_each_plan,
-    lemma_each_column,
-    lemma_each_key,
-    lemma_each_step,
-    lemma_each_update,
-    lemma_each_pair,
-    lemma_each_case,
-    lemma_each_row,
-    lemma_each_argument,
-    lemma_each_aggregate,
+/// What a step holds is held, each by its name.
+pub open spec fn step_opened(m: means::Module, s: Step) -> bool {
+    &&& are_parts(m, plan(plan_of(*s.input)))
+    &&& are_parts(m, some_terms(terms_of(s.by)))
+    &&& maybe_held(m, s.condition)
+}
+
+/// One of some steps opened.
+#[verifier::spinoff_prover]
+pub proof fn lemma_step_opened(m: means::Module, steps: Vec<Step>, i: int)
+    requires
+        are_parts(m, some_steps(steps_of(steps))),
+        0 <= i < steps@.len(),
+    ensures
+        step_opened(m, steps@[i]),
+{
+    lemma_each_step(m, steps, i);
+    let s = steps@[i];
+    let p0 = plan(plan_of(*s.input));
+    let p1 = some_terms(terms_of(s.by));
+    let p2 = maybe_predicate(
+        match s.condition {
+            Some(v) => Some(predicate_of(v)),
+            None => None,
+        },
+    );
+    assert(parts(Part::Step(step_of(s))) == p0 + p1 + p2);
+    lemma_both(m, p0 + p1, p2);
+    lemma_both(m, p0, p1);
 }
 
 } // verus!

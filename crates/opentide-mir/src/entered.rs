@@ -2,7 +2,7 @@
 //! (specs/mir.md, "Sequences").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::{all_held, lemma_plan, lemma_step_opened};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::plan;
 use vstd::prelude::*;
@@ -57,7 +57,7 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{ordering_of, plan_of, terms_of};
+use crate::view::{module_of, ordering_of, plan_of, terms_of};
 
 /// A row of a step, under one of its keys.
 #[verus_verify]
@@ -144,8 +144,8 @@ pub open(crate) spec fn key_terms(p: Plan, step: int) -> Seq<means::Term> {
 /// Whether a `sequence` has a step with this number, or something that ends all
 /// of them.
 pub open(crate) spec fn is_read_at(p: Plan, step: int) -> bool {
-    p matches Plan::Sequence { steps, until, .. } && step <= steps@.len() && (step == steps@.len() ==> until
-        is Some)
+    p matches Plan::Sequence { steps, until, .. } && step <= steps@.len() && (step == steps@.len()
+        ==> until is Some)
 }
 
 /// What the rows of a step of this `sequence` are read by.
@@ -436,7 +436,9 @@ fn entered_row(
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let by = if step < steps.len() {
+        proof! { lemma_step_opened(module_of(*w.module), *steps, step as int); }
         &steps[step].by
     } else {
         match until {

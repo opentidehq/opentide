@@ -3,6 +3,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::held::{all_held, lemma_each_key};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::alert::{all_stay, order_stays, stays, undropped};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Scope as Sees, Table, each, each_row, picked};
@@ -20,6 +22,8 @@ use opentide_semantics::lineage::each_same;
 use opentide_semantics::meaning::{World, by};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::key_terms;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::reading::each_row_same;
 #[cfg(verus_keep_ghost)]
@@ -60,7 +64,7 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{order_of, term_of};
+use crate::view::{module_of, order_of, term_of};
 
 verus! {
 
@@ -94,6 +98,8 @@ proof fn lemma_place_stays(f: World, order: Seq<means::OrderKey>, s: Sees)
 /// The place of an alert whose first row is read here.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        all_held(*w, key_terms(order_of(*order))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -123,6 +129,7 @@ fn place_staying(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<V
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, key_terms(order_of(*order))),
             i <= order@.len(),
             out@.len() == i,
             terms == order_terms(order_of(*order)),
@@ -136,6 +143,7 @@ fn place_staying(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<V
         decreases order@.len() - i,
     ))]
     while i < order.len() {
+        proof! { lemma_each_key(module_of(*w.module), *order, i as int); }
         let found = term(w, &order[i].by, at);
         proof_decl! { let ghost given = to_value(found); }
         let made = match found {
@@ -226,6 +234,7 @@ pub open(crate) spec fn all_run_by(w: Here, order: Seq<means::OrderKey>, ways: S
     with
         Ghost(table): Ghost<Table>,
     requires
+        all_held(*w, key_terms(order_of(*order))),
         are_heads(heads@, table),
         are_rows(rows@, heads@.len() as int),
     ensures
@@ -256,6 +265,7 @@ fn ranked_as_picked(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, key_terms(order_of(*order))),
             i <= rows@.len(),
             are_heads(heads@, table),
             are_rows(rows@, heads@.len() as int),
@@ -313,6 +323,7 @@ fn ranked_as_picked(
     with
         Ghost(table): Ghost<Table>,
     requires
+        all_held(*w, key_terms(order_of(*order))),
         are_heads(heads@, table),
         are_rows(rows@, heads@.len() as int),
         all_run_by(*w, order_of(*order), ways@),

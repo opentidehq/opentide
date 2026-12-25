@@ -2,7 +2,7 @@
 //! "Sequences").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::{all_held, lemma_plan, lemma_step_opened};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::{plan, some_steps};
 use vstd::prelude::*;
@@ -71,7 +71,7 @@ use crate::turns::{self, broken, read_once};
 #[cfg(verus_keep_ghost)]
 use crate::turns::{all_entries, entry_order, turn_order};
 #[cfg(verus_keep_ghost)]
-use crate::view::{ordering_of, plan_of, step_of, steps_of, until_of};
+use crate::view::{module_of, ordering_of, plan_of, step_of, steps_of, until_of};
 #[cfg(verus_keep_ghost)]
 use crate::waiting::output_of;
 use crate::waiting::pending;
@@ -205,6 +205,7 @@ fn step_tables(
         decreases steps@.len() - i,
     ))]
     while i < steps.len() {
+        proof! { lemma_step_opened(module_of(*w.module), *steps, i as int); }
         let made = table(w, &steps[i].input, at);
         proof! {
             assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
@@ -615,25 +616,31 @@ proof fn lemma_read(
 
 /// What a state machine finds is what is looked for, where that is pending.
 #[verifier::spinoff_prover]
-proof fn lemma_waits(w: Here, h: Hunt, p: Plan, at: Scope, read: Seq<Met>, r: Result<Seq<Found>, Ended>)
+proof fn lemma_waits(
+    w: Here,
+    h: Hunt,
+    p: Plan,
+    at: Scope,
+    read: Seq<Met>,
+    r: Result<Seq<Found>, Ended>,
+)
     requires
         is_ready(w, h, p),
         found_of(read) == sorted(
             formal::once_by_key(crate::hunt::steps_of(h.tables@).flatten()),
             turn_order(turns_of(h.broken@)),
         ),
-        forall|f: World, s: Sees| suits(w, f) ==> (#[trigger] search(h, p, f, s)).seq.pick is Pending,
-        forall|f: World, s: Sees| is_here(w, at, f, s) ==> agrees(
-            w,
-            r,
-            output_of(#[trigger] formal::pending(search(h, p, f, s), found_of(read))),
-        ),
+        forall|f: World, s: Sees|
+            suits(w, f) ==> (#[trigger] search(h, p, f, s)).seq.pick is Pending,
+        forall|f: World, s: Sees|
+            is_here(w, at, f, s) ==> agrees(
+                w,
+                r,
+                output_of(#[trigger] formal::pending(search(h, p, f, s), found_of(read))),
+            ),
     ensures
-        forall|f: World, s: Sees| #[trigger] is_here(w, at, f, s) ==> agrees(
-            w,
-            r,
-            looked(f.env, search(h, p, f, s.part(3)), s),
-        ),
+        forall|f: World, s: Sees| #[trigger]
+            is_here(w, at, f, s) ==> agrees(w, r, looked(f.env, search(h, p, f, s.part(3)), s)),
 {
     assert forall|f: World, s: Sees| #[trigger] is_here(w, at, f, s) implies agrees(
         w,
@@ -1182,6 +1189,7 @@ spec fn until_if(p: Plan) -> Option<means::Until> {
     decreases w.left, *p, 0nat,
 )]
 fn until_rows(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
+    proof! { lemma_plan(module_of(*w.module), *p); }
     match p {
         Plan::Sequence {
             until: Some(until), ..
@@ -1440,6 +1448,7 @@ pub(crate) fn sequence(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line
     let Plan::Sequence { steps, order, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let options = told(w, p)?;
     let ways = ways(w, order)?;
     let one = step_tables(w, p, steps, at);

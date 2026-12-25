@@ -1,7 +1,7 @@
 //! All occurrences of a `sequence` (specs/mir.md, "Sequences").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::all_held;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::plan;
 use vstd::prelude::*;
