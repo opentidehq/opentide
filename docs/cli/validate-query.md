@@ -45,6 +45,7 @@ Live query validation works on **eleven platforms**; the offline engine on fourt
 | `exabeam` (Exabeam Query Language) | ✅ the filter, through Search | ✅ | available (replayed) |
 | `google_secops` (YARA-L 2.0) | ✅ `verifyRuleText` | ✅ YARA-L | available (native) |
 | `datadog` (Datadog search syntax) | ✅ the whole rule, through `rules/validation` | ✅ | available (estimated) |
+| `rapid7` (beta) | no | no | no |
 
 A platform without a live check reports `supported: false`. See [Backtest](./backtest.md) for the last column.
 

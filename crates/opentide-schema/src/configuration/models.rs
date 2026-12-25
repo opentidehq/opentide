@@ -987,6 +987,15 @@ backtest_table!(
 );
 
 backtest_table!(
+    /// `[tenants.backtest]` for Rapid7 SIEM. Rapid7 takes no backtest yet.
+    Rapid7Backtest, "Rapid7Backtest", {
+        /// Replaces `setup`'s `api_key` for a backtest: a `$NAME` placeholder.
+        #[serde(default, skip_serializing)]
+        api_key: Option<EnvPlaceholder>
+    }
+);
+
+backtest_table!(
     /// `[tenants.backtest]` for Datadog Cloud SIEM.
     DatadogBacktest, "DatadogBacktest", {
         /// Replaces `setup`'s `api_key` for a backtest: a `$NAME` placeholder.
@@ -1045,6 +1054,7 @@ pub fn backtest_credential_keys(platform: PlatformId) -> Vec<&'static str> {
         PlatformId::GoogleSecops => keys::<GoogleSecopsBacktest>(),
         PlatformId::Datadog => keys::<DatadogBacktest>(),
         PlatformId::Graylog => keys::<GraylogBacktest>(),
+        PlatformId::Rapid7 => keys::<Rapid7Backtest>(),
     }
 }
 
@@ -2359,6 +2369,73 @@ tenant!(
 platform!(
     /// Merged `platforms/datadog.toml`.
     DatadogConfiguration, "DatadogConfiguration", DatadogTenant
+);
+
+/// The regions a Rapid7 tenant's `region` names (rapid7-1.0): the Insight
+/// Platform's OpenAPI names the first seven, its Terraform provider the last two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, FromNode, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[from_node(literal)]
+pub enum Rapid7Region {
+    /// `us`.
+    Us,
+    /// `us2`.
+    Us2,
+    /// `us3`.
+    Us3,
+    /// `eu`.
+    Eu,
+    /// `ca`.
+    Ca,
+    /// `au`.
+    Au,
+    /// `ap`.
+    Ap,
+    /// `aps2`: no Log Search host.
+    Aps2,
+    /// `me1`: no Log Search host.
+    Me1,
+}
+
+impl Rapid7Region {
+    /// The name in the host and the file.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Us => "us",
+            Self::Us2 => "us2",
+            Self::Us3 => "us3",
+            Self::Eu => "eu",
+            Self::Ca => "ca",
+            Self::Au => "au",
+            Self::Ap => "ap",
+            Self::Aps2 => "aps2",
+            Self::Me1 => "me1",
+        }
+    }
+}
+
+/// `[tenants.setup]` for Rapid7 SIEM.
+#[derive(Debug, Clone, PartialEq, Serialize, FromNode, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[from_node(model = "Rapid7Setup")]
+pub struct Rapid7Setup {
+    /// Verify the tenant's TLS certificate.
+    #[serde(default = "ssl_true")]
+    pub ssl: SslValue,
+    /// The organisation's region: us, us2, us3, eu, ca, au, ap, aps2 or me1.
+    pub region: Rapid7Region,
+    /// An organisation API key with rule write rights. Must be a $NAME placeholder.
+    #[serde(skip_serializing)]
+    pub api_key: EnvPlaceholder,
+}
+tenant!(
+    /// `[[tenants]]` for Rapid7 SIEM.
+    Rapid7Tenant, "Rapid7Tenant", Rapid7Setup, Rapid7Backtest
+);
+platform!(
+    /// Merged `platforms/rapid7.toml`.
+    Rapid7Configuration, "Rapid7Configuration", Rapid7Tenant
 );
 
 /// A Graylog alias or tag: one, or a list (`GraylogName | list[GraylogName]`).

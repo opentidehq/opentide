@@ -743,6 +743,7 @@ fn select_rules(
     if let Some(warning) = no_commits {
         selection.warnings.insert(0, warning);
     }
+    plan::leave_undeployable(&mut selection);
     let named = request.narrowed_to();
     if !named.is_empty() {
         // `--platform`: another platform's blocks are not this run's to

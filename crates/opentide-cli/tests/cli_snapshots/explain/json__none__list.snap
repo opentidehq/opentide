@@ -2225,6 +2225,34 @@ exit: 0
       "meaning": "`validate query --live` could not verify a query, because the tenant answered its check with a server error or a rate limit."
     },
     {
+      "code": "rapid7_action",
+      "meaning": "The `action` of a `rapid7` block is not one Rapid7 takes."
+    },
+    {
+      "code": "rapid7_assess_expires",
+      "meaning": "A `rapid7` rule with `action: assess` does not stay on."
+    },
+    {
+      "code": "rapid7_count_by",
+      "meaning": "A `rapid7` threshold counts distinct values of more than one key."
+    },
+    {
+      "code": "rapid7_group_by",
+      "meaning": "A `rapid7` threshold groups by too many keys."
+    },
+    {
+      "code": "rapid7_priority",
+      "meaning": "The priority of a `rapid7` rule, written or derived, is one Rapid7 does not take."
+    },
+    {
+      "code": "rapid7_threshold",
+      "meaning": "The counts of a `rapid7` threshold are not ones Rapid7 takes."
+    },
+    {
+      "code": "rapid7_window",
+      "meaning": "The window of a `rapid7` threshold is not one Rapid7 takes."
+    },
+    {
       "code": "recommended_field_missing",
       "meaning": "A field the templates ask for is missing; `opentide validate` accepts the object without it."
     },
@@ -3309,13 +3337,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "824 diagnostic codes",
+  "message": "831 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 824
+    "codes": 831
   }
 }
 

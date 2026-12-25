@@ -739,6 +739,31 @@ pub exec const PLATFORMS: &[Platform]
             backtest: BacktestSupport::Available(Fidelity::Estimated),
             exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
         },
+        Platform {
+            id: "rapid7",
+            label: "Rapid7 SIEM",
+            configuration_name: "Rapid7 SIEM",
+            config_class: "Rapid7Config",
+            maturity: Maturity::Beta {
+                reason:
+                    "built from Rapid7's published sources alone: no request has been sent to \
+                         a Rapid7 organisation",
+            },
+            // Rapid7's RRN is kept once opentide deploys (#5161).
+            external_id: ExternalId::None,
+            adopts_by_marker: false,
+            deploys: false,
+            compiles_offline: true,
+            live_check: false,
+            query_runner: false,
+            runner_languages: &[],
+            // LEQL is wired into the engine's hosts apart (#5159); until then
+            // the block's own checks read `query`.
+            offline_languages: &[],
+            query_file_suffixes: &[],
+            backtest: BacktestSupport::Unsupported,
+            exclusions: ExclusionSupport::Pending(ExclusionMode::Inline),
+        },
     ]
 }
 
@@ -1201,7 +1226,8 @@ mod tests {
                 "graylog",
                 "exabeam",
                 "google_secops",
-                "datadog"
+                "datadog",
+                "rapid7"
             ]
         );
     }
@@ -1243,7 +1269,7 @@ mod tests {
                 "datadog"
             ]
         );
-        assert_eq!(ids_where(|p| p.query_runner).len(), PLATFORMS.len() - 2);
+        assert_eq!(ids_where(|p| p.query_runner).len(), PLATFORMS.len() - 3);
         assert_eq!(
             ids_where(|p| p.compiles_offline),
             [
@@ -1254,7 +1280,8 @@ mod tests {
                 "graylog",
                 "exabeam",
                 "google_secops",
-                "datadog"
+                "datadog",
+                "rapid7"
             ]
         );
         assert_eq!(
@@ -1454,7 +1481,8 @@ mod tests {
         assert_eq!(B::Available(F::Native).fidelity(), Some(F::Native));
     }
 
-    /// The capability column: the three platforms with nothing to replay are
+    /// The capability column: the platforms with nothing to replay, and Rapid7,
+    /// which opentide does not deploy to yet, are
     /// `Unsupported`, the other eleven have shipped at the fidelity of
     /// `specs/backtest.md` (Platforms).
     #[test]
@@ -1475,6 +1503,7 @@ mod tests {
             ("exabeam", B::Available(F::Replayed)),
             ("google_secops", B::Available(F::Native)),
             ("datadog", B::Available(F::Estimated)),
+            ("rapid7", B::Unsupported),
         ];
         assert_eq!(targets.len(), super::COUNT);
         for (id, expected) in targets {
@@ -1484,7 +1513,7 @@ mod tests {
             .iter()
             .filter(|platform| platform.backtest == B::Unsupported)
             .count();
-        assert_eq!(unsupported, 3);
+        assert_eq!(unsupported, 4);
         let available = super::PLATFORMS
             .iter()
             .filter(|platform| platform.backtest.is_available())

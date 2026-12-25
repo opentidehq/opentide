@@ -12,6 +12,11 @@
 //! one. Deploy writes the lowercase canonical UUID, and markers are compared
 //! exactly: a UUID held in another case is not the rule's marker.
 //!
+//! Where the whole last line is matched instead (Rapid7), [`with_marker`]
+//! writes the marker and [`final_line_uuid`] reads it: proved, it is
+//! `final_marker`, and what the writer writes for a lowercase uuid reads back
+//! as that uuid, whatever the description (`lemma_final_marker_read_back`).
+//!
 //! Proved with Verus (#4262, `.agents/skills/verus/SKILL.md`), for every text
 //! and listing: [`description_uuid`] is `last_marker`, the plain reading of the
 //! rule above, and what it gives is a piece of the text (`lemma_marker_within`);
@@ -21,9 +26,9 @@
 //! rule that holds the UUID, no other, in listing order, each id once. A normal
 //! build erases the specs and proofs.
 
-use opentide_core::ids::is_hyphenated;
 #[cfg(verus_keep_ghost)]
 use opentide_core::ids::shaped;
+use opentide_core::ids::{is_canonical, is_hyphenated};
 #[cfg(verus_keep_ghost)]
 use opentide_core::text::{bounds_wf, is_break_byte, line_break_len};
 use opentide_core::text::{cut, line_bounds};
@@ -104,6 +109,43 @@ pub fn description_uuid(text: &str) -> Option<&str> {
     }
     proof! { reveal_strlit("opentide: "); }
     None
+}
+
+/// *description* with the marker line of *uuid* below it, a blank line
+/// between: what a deploy sends where the whole last line is matched
+/// (rapid7-1.0, "Pull-request staging"). [`final_line_uuid`] reads it back.
+#[must_use]
+#[verus_spec(r => ensures r@ == marked(description@, uuid@))]
+pub fn with_marker(description: &str, uuid: &str) -> String {
+    let mut out = String::new();
+    out.push_str(description);
+    out.push_str("\n\n");
+    out.push_str(&description_line(uuid));
+    proof! { assert(out@ =~= marked(description@, uuid@)); }
+    out
+}
+
+/// The UUID of the marker *text* ends with, matched as a whole line: what
+/// follows its last line break is `opentide: ` and a lowercase UUID, with
+/// nothing around them. Stricter than [`description_uuid`]: no white space is
+/// trimmed, no blank line follows and the UUID is in lower case.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        r is Some <==> final_marker(text@) is Some,
+        r matches Some(uuid) ==> final_marker(text@) == Some(uuid@),
+)]
+pub fn final_line_uuid(text: &str) -> Option<&str> {
+    let bounds = line_bounds(text);
+    let (start, end) = bounds[bounds.len() - 1];
+    let line = cut(text, start, end);
+    proof! {
+        encode_utf8_valid_utf8(text@);
+        encode_utf8_decode_utf8(text@);
+        lemma_last_bound(text.spec_bytes(), bounds@, line@);
+    }
+    let uuid = marker_uuid(line)?;
+    if is_canonical(uuid) { Some(uuid) } else { None }
 }
 
 /// The UUID of the marker line *line* is, when it is one.
@@ -519,6 +561,7 @@ proof fn lemma_line_read(b: Seq<u8>, bounds: Seq<(usize, usize)>, i: int, line: 
         let prev = bounds[i - 1].1 as int;
         assert(bounds[(i - 1) + 1].0 == bounds[i - 1].1 + line_break_len(b, prev));
         let before = decode_utf8(b.take(prev));
+        assert(vstd::utf8::is_char_boundary(b, bounds[i - 1].0 as int));
         valid_utf8_split(b, prev);
         assert(b[..prev] =~= b.take(prev));
         decode_utf8_encode_utf8(b.take(prev));
@@ -700,15 +743,132 @@ pub proof fn lemma_marker_read_back(before: Seq<char>, uuid: Seq<char>)
     assert(line.skip(10) =~= uuid);
 }
 
+/// What [`with_marker`] writes.
+pub open spec fn marked(description: Seq<char>, uuid: Seq<char>) -> Seq<char> {
+    description + "\n\n"@ + marker_line(uuid)
+}
+
+/// The uuid of the marker `t` ends with, its last line matched whole and the
+/// uuid in lower case.
+pub open spec fn final_marker(t: Seq<char>) -> Option<Seq<char>> {
+    match marker_of(last_line(t)) {
+        Some(uuid) if shaped(uuid, true) => Some(uuid),
+        _ => None,
+    }
+}
+
+/// The last of a text's lines is what follows its last break.
+proof fn lemma_last_bound(b: Seq<u8>, bounds: Seq<(usize, usize)>, line: Seq<char>)
+    requires
+        vstd::utf8::valid_utf8(b),
+        bounds_wf(b, bounds),
+        encode_utf8(line) == b.subrange(bounds.last().0 as int, bounds.last().1 as int),
+    ensures
+        last_line(decode_utf8(b)) == line,
+{
+    let i = bounds.len() - 1;
+    let start = bounds[i].0 as int;
+    let end = bounds[i].1 as int;
+    assert(end == b.len());
+    let head = decode_utf8(b.take(start));
+    valid_utf8_split(b, start);
+    assert(b[..start] =~= b.take(start));
+    decode_utf8_encode_utf8(b.take(start));
+    encode_utf8_concat(head, line);
+    assert(b.take(start) + b.subrange(start, end) =~= b);
+    encode_utf8_decode_utf8(head + line);
+    assert(decode_utf8(b) == head + line);
+    assert forall|k: int| 0 <= k < encode_utf8(line).len() implies !is_break_byte(
+        #[trigger] encode_utf8(line)[k],
+    ) by {
+        assert(encode_utf8(line)[k] == b[start + k]);
+        assert(bounds[i].0 <= start + k < bounds[i].1);
+    }
+    lemma_no_break(line);
+    if i == 0 {
+        assert(b.take(0) =~= Seq::<u8>::empty());
+        assert(head =~= Seq::<char>::empty());
+    } else {
+        let prev = bounds[i - 1].1 as int;
+        assert(bounds[(i - 1) + 1].0 == bounds[i - 1].1 + line_break_len(b, prev));
+        let before = decode_utf8(b.take(prev));
+        assert(vstd::utf8::is_char_boundary(b, bounds[i - 1].0 as int));
+        valid_utf8_split(b, prev);
+        assert(b[..prev] =~= b.take(prev));
+        decode_utf8_encode_utf8(b.take(prev));
+        let brk = if line_break_len(b, prev) == 2 {
+            seq!['\r', '\n']
+        } else if b[prev] == 13u8 {
+            seq!['\r']
+        } else {
+            seq!['\n']
+        };
+        assert(is_ascii_chars(brk));
+        is_ascii_chars_encode_utf8(brk);
+        assert(encode_utf8(brk) =~= b.subrange(prev, start));
+        encode_utf8_concat(before, brk);
+        assert(b.take(prev) + b.subrange(prev, start) =~= b.take(start));
+        encode_utf8_decode_utf8(before + brk);
+        assert(head == before + brk);
+        assert(is_break_char(head.last()));
+    }
+    lemma_last_line(head, line);
+}
+
+/// What [`with_marker`] writes for a lowercase uuid reads back as it, whatever
+/// the description.
+pub proof fn lemma_final_marker_read_back(description: Seq<char>, uuid: Seq<char>)
+    requires
+        shaped(uuid, true),
+    ensures
+        final_marker(marked(description, uuid)) == Some(uuid),
+{
+    reveal_strlit("opentide: ");
+    reveal_strlit("\n\n");
+    let line = marker_line(uuid);
+    let head = description + "\n\n"@;
+    assert(line.len() == 46);
+    assert forall|k: int| 0 <= k < line.len() implies !is_break_char(#[trigger] line[k]) by {
+        if k >= 10 {
+            assert(line[k] == uuid[k - 10]);
+        }
+    }
+    assert(head.last() == '\n');
+    lemma_last_line(head, line);
+    assert(line.take(10) =~= "opentide: "@);
+    assert(line.skip(10) =~= uuid);
+}
+
 } // verus!
 
 #[cfg(test)]
 mod tests {
     use super::{
-        Marked, description_line, description_marks, description_uuid, ids_marked, is_uuid,
+        Marked, description_line, description_marks, description_uuid, final_line_uuid, ids_marked,
+        is_uuid, with_marker,
     };
 
     const U: &str = "abcdef01-0000-4000-8003-00000000005a";
+
+    #[test]
+    fn the_whole_last_line_marker() {
+        for description in ["", "Finds X.", "a\r\nb\n", "opentide: "] {
+            assert_eq!(final_line_uuid(&with_marker(description, U)), Some(U));
+        }
+        let upper = U.to_uppercase();
+        for text in [
+            format!("opentide: {U}\n"),
+            format!("opentide: {U} "),
+            format!("  opentide: {U}"),
+            format!("x opentide: {U}"),
+            format!("opentide: {upper}"),
+            format!("Opentide: {U}"),
+            String::new(),
+        ] {
+            assert_eq!(final_line_uuid(&text), None, "{text:?}");
+        }
+        assert_eq!(final_line_uuid(&format!("x\ropentide: {U}")), Some(U));
+    }
 
     #[test]
     fn the_line_is_the_prefix_and_the_uuid() {

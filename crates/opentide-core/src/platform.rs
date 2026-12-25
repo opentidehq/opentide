@@ -17,7 +17,7 @@ use vstd::prelude::*;
 
 /// How many platforms are built in.
 #[verus_verify]
-pub const COUNT: usize = 14;
+pub const COUNT: usize = 15;
 
 /// A built-in platform, by name: what code matches on in place of its
 /// identifier's text. Its variants are the rows of
@@ -54,6 +54,8 @@ pub enum PlatformId {
     GoogleSecops,
     /// `datadog`: Datadog Cloud SIEM.
     Datadog,
+    /// `rapid7`: Rapid7 SIEM.
+    Rapid7,
 }
 
 #[verus_verify]
@@ -74,6 +76,7 @@ impl PlatformId {
         Self::Exabeam,
         Self::GoogleSecops,
         Self::Datadog,
+        Self::Rapid7,
     ];
 
     /// The identifier: the key under a rule's `configurations`, the
@@ -95,6 +98,7 @@ impl PlatformId {
             Self::Exabeam => "exabeam",
             Self::GoogleSecops => "google_secops",
             Self::Datadog => "datadog",
+            Self::Rapid7 => "rapid7",
         }
     }
 
@@ -151,6 +155,7 @@ pub open spec fn written(p: PlatformId) -> Seq<char> {
         PlatformId::Exabeam => "exabeam"@,
         PlatformId::GoogleSecops => "google_secops"@,
         PlatformId::Datadog => "datadog"@,
+        PlatformId::Rapid7 => "rapid7"@,
     }
 }
 
@@ -179,6 +184,7 @@ pub proof fn lemma_written_unique()
     reveal_strlit("exabeam");
     reveal_strlit("google_secops");
     reveal_strlit("datadog");
+    reveal_strlit("rapid7");
 }
 
 /// [`PlatformId::ALL`] holds the variants in their order: entry `i` is the

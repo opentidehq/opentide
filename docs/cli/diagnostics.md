@@ -566,6 +566,13 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`query_position_needs_platform`](#query_position_needs_platform) | A query on its own is to be checked as a rule's query, but no platform says whose rule block it is. |
 | [`query_rejected`](#query_rejected) | `validate query --live` failed because a tenant refused a rule's query as invalid. |
 | [`query_unverified`](#query_unverified) | `validate query --live` could not verify a query, because the tenant answered its check with a server error or a rate limit. |
+| [`rapid7_action`](#rapid7_action) | The `action` of a `rapid7` block is not one Rapid7 takes. |
+| [`rapid7_assess_expires`](#rapid7_assess_expires) | A `rapid7` rule with `action: assess` does not stay on. |
+| [`rapid7_count_by`](#rapid7_count_by) | A `rapid7` threshold counts distinct values of more than one key. |
+| [`rapid7_group_by`](#rapid7_group_by) | A `rapid7` threshold groups by too many keys. |
+| [`rapid7_priority`](#rapid7_priority) | The priority of a `rapid7` rule, written or derived, is one Rapid7 does not take. |
+| [`rapid7_threshold`](#rapid7_threshold) | The counts of a `rapid7` threshold are not ones Rapid7 takes. |
+| [`rapid7_window`](#rapid7_window) | The window of a `rapid7` threshold is not one Rapid7 takes. |
 | [`recommended_field_missing`](#recommended_field_missing) | A field the templates ask for is missing; `opentide validate` accepts the object without it. |
 | [`reference_not_found`](#reference_not_found) | `--objective` or `--threat` names a UUID that no object in the catalogue carries. |
 | [`retired_configuration_file`](#retired_configuration_file) | A file or folder under `.opentide/configurations/` that opentide does not read. |
@@ -9286,7 +9293,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 A LEQL `IP()` stands outside a key-value condition, or is not an IPv4 block with a prefix from /1 to /32.
 
-Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 `IP()` is the value of a key, holding an IPv4 block with a prefix from `/1` to `/32`.
 
@@ -9305,7 +9312,7 @@ Name the key and write a valid block: `source_address = IP(10.0.0.0/8)`.
 
 A LEQL `!` stands before an operator family, or `NOT` before `=`, `>`, `<` or `==`.
 
-Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 `!` negates `=` alone (`!=`), and `NOT` negates a term or an operator family, not a comparison.
 
@@ -9324,7 +9331,7 @@ Write `user NOT ICONTAINS admin`, or `user != admin`.
 
 A LEQL regular expression is one RE2 refuses, or has a flag other than `i`.
 
-Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 LEQL's regular expressions are RE2's, between slashes, with the one flag `i`. RE2 has no lookaround and no backreference.
 
@@ -9343,7 +9350,7 @@ Rewrite the pattern without what RE2 refuses, and keep only `/i`.
 
 The LEQL event type, key and value checks did not run: no Rapid7 catalogue is synced, or the event type is not known.
 
-Severity: information. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: information. Reported by the `opentide-leql` engine on a LEQL query, in every profile. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 Without the catalogue the engine cannot check event types, keys or values, and says so, rather than report nothing.
 
@@ -9361,7 +9368,7 @@ Sync the catalogue (the `opentide catalogs sync rapid7` command arrives with the
 
 A Rapid7 detection rule's query or exception uses `select`, `groupby`, `calculate`, `having`, `sort`, `limit` or `timeslice`, or an exception uses `from`.
 
-Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profiles `rule` and `exception`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profiles `rule` and `exception`. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 A rule's query takes `from` and `where` only, an exception `where` only. The other clauses shape a search's results.
 
@@ -9379,7 +9386,7 @@ Remove the clause. Aggregate in a log search instead.
 
 LEQL clauses are out of the reference's order (`where`, `groupby`, `calculate`, `having`, `sort`, `limit`, `timeslice`), or one is written twice.
 
-Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in every profile. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 The reference writes the clauses in one order.
 
@@ -9397,7 +9404,7 @@ Order them `where`, `groupby`, `calculate`, `having`, `sort`, `limit`, `timeslic
 
 A LEQL `groupby` takes more than 5 keys.
 
-Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 `groupby` takes at most 5 keys.
 
@@ -9415,7 +9422,7 @@ Keep 5 keys or fewer.
 
 A LEQL `having` names a function the query does not calculate.
 
-Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profile `search`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profile `search`. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 `having` filters groups by a value the query's `calculate` produces.
 
@@ -9433,7 +9440,7 @@ Calculate the function: `calculate(sum:b) having(sum:b > 5)`.
 
 Two terms of a Rapid7 detection rule or exception have no `AND` or `OR` between them.
 
-Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profiles `rule` and `exception`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profiles `rule` and `exception`. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 A search reads two terms side by side as an `AND`. Rapid7 does not support that in a detection rule.
 
@@ -9451,7 +9458,7 @@ Write the operator: `user = admin AND result = SUCCESS`.
 
 A Rapid7 detection rule's query or exception searches by keyword: a word, a string or a regular expression with no key.
 
-Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profiles `rule` and `exception`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profiles `rule` and `exception`. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 A detection rule tests keys. A word, a string or a regular expression on its own searches the whole entry, which a rule cannot do.
 
@@ -9469,7 +9476,7 @@ Name the key to test: `where(process.cmd_line ICONTAINS "mimikatz")`.
 
 A Rapid7 detection rule uses `loose`, which Rapid7 documents for searches only.
 
-Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in profile `rule`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in profile `rule`. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 `loose` turns a comparison into a partial, case-insensitive match. Rapid7 documents it for searches.
 
@@ -9487,7 +9494,7 @@ Remove `loose` and write the whole value, or a partial-match operator such as `I
 
 A LEQL `NOT` stands before an `OR` that no parentheses close: Rapid7 does not document which binds first.
 
-Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in every profile. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 Rapid7 documents no precedence between `NOT` and `OR`.
 
@@ -9505,7 +9512,7 @@ Write the parentheses you mean: `(NOT a = 1) OR b = 2`, or `NOT (a = 1 OR b = 2)
 
 The LEQL query does not parse: an unbalanced bracket or quote, a missing operator or value, an unknown clause or function, a `limit` or percentile out of range, a second `from`, `where` or `select`, or a `from` in a search.
 
-Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 The engine reports where the query stops reading as LEQL. It also refuses a `limit` that is not a whole number above 0, a percentile outside (0, 100], a repeated `from`, `where` or `select`, a `from` after `where`, and a `from` in a search, whose log sets come from the request.
 
@@ -9524,7 +9531,7 @@ Close the bracket or quote, or write each clause once: `where(user = "admin" AND
 
 A Rapid7 detection rule's query has no `from(event_type = …)`.
 
-Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profile `rule`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profile `rule`. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 A custom detection rule watches one event type, which its query names with `from`.
 
@@ -9542,7 +9549,7 @@ Name the event type: `from(event_type = asset_auth) where(user = "admin")`.
 
 A Rapid7 detection rule's query or exception has no `where(…)` that tests a key.
 
-Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profiles `rule` and `exception`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profiles `rule` and `exception`. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 A rule's query and an exception each need a `where` that tests at least one key.
 
@@ -9560,7 +9567,7 @@ Add the condition: `from(event_type = asset_auth) where(user = "admin")`.
 
 A LEQL `select` is not the first clause, or stands with `groupby` or `calculate`.
 
-Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 `select` chooses the keys a search returns. It is the first clause, and an aggregating query has none.
 
@@ -9579,7 +9586,7 @@ Put `select` first, or remove it beside `groupby` and `calculate`.
 
 A LEQL `timeslice` is neither 1 to 200 intervals nor a positive number of `s`, `m`, `h` or `d`.
 
-Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 `timeslice` takes a number of intervals from 1 to 200, or the length of each: a positive whole number of `s`, `m`, `h` or `d`, in lower case.
 
@@ -9598,7 +9605,7 @@ Write `timeslice(60)` or `timeslice(7d)`.
 
 A LEQL condition compares a text key with `>` or `<`, or `IP()` with a key that is not an address.
 
-Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in every profile. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 The key's type does not take the operator.
 
@@ -9617,7 +9624,7 @@ Compare a number key, or test an address key with `IP()`.
 
 A LEQL `from(event_type = …)` names no event type of the synced Rapid7 catalogue.
 
-Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in profile `rule`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in profile `rule`. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 The synced catalogue has no event type of that name. The finding suggests the nearest one.
 
@@ -9635,7 +9642,7 @@ Use the event type's name, or sync the catalogue again: it may be older than the
 
 A LEQL key is not listed by the schema of the query's event type.
 
-Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in every profile. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 The event type's schema does not list the key. Keys under `source_json` and `custom_data` are not checked. A search checks the keys of all the event types of its log sets.
 
@@ -9653,7 +9660,7 @@ Use the key the schema lists, or sync the catalogue again.
 
 A LEQL value is outside the closed list of its key, or a prefix or substring that matches none of it.
 
-Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 The event type's schema lists the values the key takes. The condition matches none of them, so it matches nothing.
 
@@ -11196,6 +11203,144 @@ A Sentinel run where Log Analytics answered one query with HTTP 503 four times, 
 ### How to fix
 
 Nothing in the rule: run the check again later. When the tenant keeps answering 429, it is rate limiting the run: check fewer rules at once (`--uuid`, `--file`) or ask the platform for a higher limit.
+
+## rapid7_action
+
+The `action` of a `rapid7` block is not one Rapid7 takes.
+
+Severity: error. Reported by `opentide validate` on a `rapid7` block (rapid7-1.0, beta). `action` is `alert` (the default), `investigation`, `notable` or `assess`.
+
+### Example
+
+```yaml
+configurations:
+  rapid7:
+    action: block
+```
+
+### How to fix
+
+Write one of `alert`, `investigation`, `notable` or `assess`, or leave `action` out.
+
+## rapid7_assess_expires
+
+A `rapid7` rule with `action: assess` does not stay on.
+
+Severity: warning. Reported by `opentide validate` on a `rapid7` block (rapid7-1.0, beta). Rapid7 switches an assessing rule off after 7 days.
+
+### Example
+
+```yaml
+configurations:
+  rapid7:
+    action: assess
+```
+
+### How to fix
+
+Use `assess` to try a query, then change `action` to `alert`, `investigation` or `notable`.
+
+## rapid7_count_by
+
+A `rapid7` threshold counts distinct values of more than one key.
+
+Severity: error. Reported by `opentide validate` on a `rapid7` block (rapid7-1.0, beta). `count_by` lists at most 1 key.
+
+### Example
+
+```yaml
+configurations:
+  rapid7:
+    threshold:
+      min: 20
+      within: 10m
+      count_by: [account, service]
+```
+
+### How to fix
+
+Keep one key.
+
+## rapid7_group_by
+
+A `rapid7` threshold groups by too many keys.
+
+Severity: error. Reported by `opentide validate` on a `rapid7` block (rapid7-1.0, beta). `group_by` lists at most 3 keys.
+
+### Example
+
+```yaml
+configurations:
+  rapid7:
+    threshold:
+      min: 20
+      within: 10m
+      group_by: [source_ip, account, service, asset]
+```
+
+### How to fix
+
+Keep at most 3 keys.
+
+## rapid7_priority
+
+The priority of a `rapid7` rule, written or derived, is one Rapid7 does not take.
+
+Severity: error. Reported by `opentide validate` on a `rapid7` block (rapid7-1.0, beta). `priority` is `info`, `low`, `medium`, `high` or `critical`. `notable` and `assess` take no priority. An investigation is never `info`, also when the priority is derived from `response.alert_severity` (`Informational`, the default).
+
+### Example
+
+```yaml
+configurations:
+  rapid7:
+    action: notable
+    priority: high
+```
+
+### How to fix
+
+Remove `priority` from a `notable` or `assess` rule. For an investigation, write `priority: low` or higher, or raise `response.alert_severity`.
+
+## rapid7_threshold
+
+The counts of a `rapid7` threshold are not ones Rapid7 takes.
+
+Severity: error. Reported by `opentide validate` on a `rapid7` block (rapid7-1.0, beta). A threshold has `min`, `max` or both, each a whole number from 1 to 5000, with `min` not above `max`.
+
+### Example
+
+```yaml
+configurations:
+  rapid7:
+    threshold:
+      min: 20
+      max: 10
+      within: 10m
+```
+
+### How to fix
+
+Set `min`, `max` or both, from 1 to 5000, `min` first.
+
+## rapid7_window
+
+The window of a `rapid7` threshold is not one Rapid7 takes.
+
+Severity: error. Reported by `opentide validate` on a `rapid7` block (rapid7-1.0, beta). `within` is required: a whole number of minutes or hours (`5m`, `2h`), at most `24h` (`1440m`).
+
+### Example
+
+```yaml
+configurations:
+  rapid7:
+    threshold:
+      min: 20
+      within: 2d
+```
+
+### How to fix
+
+Write the window in minutes or hours, at most 24 hours.
 
 ## recommended_field_missing
 

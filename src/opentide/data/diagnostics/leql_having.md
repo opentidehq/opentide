@@ -2,7 +2,7 @@
 
 A LEQL `having` names a function the query does not calculate.
 
-Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profile `search`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profile `search`. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 `having` filters groups by a value the query's `calculate` produces.
 

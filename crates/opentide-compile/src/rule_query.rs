@@ -386,7 +386,10 @@ fn block_queries(rule: &Rule, platform: &str) -> Result<Vec<RuleQuery>, RuleQuer
         }]),
         PlatformId::Harfanglab => Err(RuleQueryError::AgentRule { rule: name() }),
         PlatformId::GoogleSecops => Err(RuleQueryError::DetectionRule { rule: name() }),
-        PlatformId::Sysdig | PlatformId::Bitdefender => Err(cannot_be_queried(platform)),
+        // Log Search is not wired yet (#5163).
+        PlatformId::Sysdig | PlatformId::Bitdefender | PlatformId::Rapid7 => {
+            Err(cannot_be_queried(platform))
+        }
     }
 }
 

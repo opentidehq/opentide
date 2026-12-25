@@ -41,7 +41,7 @@ Each placeholder line ends in `# opentide:placeholder`. `validate` and the commi
 | Option | What it does |
 |--------|--------------|
 | `--name` | The object's name. The file name comes from it |
-| `--platform` | `sentinel`, `microsoft_defender`, `splunk`, `sentinel_one`, `crowdstrike`, `harfanglab`, `carbon_black_cloud`, `elastic`, `sysdig`, `bitdefender`, `graylog`, `exabeam`, `google_secops` or `datadog` |
+| `--platform` | `sentinel`, `microsoft_defender`, `splunk`, `sentinel_one`, `crowdstrike`, `harfanglab`, `carbon_black_cloud`, `elastic`, `sysdig`, `bitdefender`, `graylog`, `exabeam`, `google_secops`, `datadog` or `rapid7` |
 | `--objective` | UUID of an objective or one of its signals. Fills `detection_model` |
 | `--threat` | UUID of a threat. Fills `objective.threats` |
 | `--path` | A file or folder to write to. Default: the folder for that kind of object |

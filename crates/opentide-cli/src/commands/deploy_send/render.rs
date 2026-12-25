@@ -287,6 +287,8 @@ pub(super) const fn rendering(platform: PlatformId) -> Rendering {
             tenant_text: TenantText::Described,
             ..BASE
         },
+        // Never deployed to yet (#5161).
+        PlatformId::Rapid7 => BASE,
         PlatformId::Sentinel => BY_UUID,
         // The Sigma rule a YARA rule left is a warning, or an event when another source
         // holds it (#4224); the request's own failures are the row's.

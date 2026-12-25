@@ -137,7 +137,7 @@ pub(super) fn select(
             log: false,
         },
     );
-    let selection = match selection {
+    let mut selection = match selection {
         Ok(selection) => selection,
         Err(plan::PlanError::ObjectFile { path, problem }) => {
             // The `yaml_parse` finding `validate` reports for the file, with
@@ -160,6 +160,7 @@ pub(super) fn select(
             return Err(Box::new(failed(&message)));
         }
     };
+    plan::leave_undeployable(&mut selection);
     plan_warnings.extend(selection.warnings.iter().cloned());
     if args.all && args.keep_deprecated.is_none() {
         let options = SelectOptions {

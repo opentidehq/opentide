@@ -154,7 +154,8 @@ fn a_rule_on_an_agent_alerts_for_each_event() {
 #[test]
 fn every_platform_is_held_to_its_alert_level() {
     let mut have: BTreeSet<&str> = LEVELS.iter().map(|(_, id)| id.as_str()).collect();
-    have.extend(["bitdefender", "harfanglab", "sysdig"]);
+    // Rapid7 has no backtest yet, so no level to record (#5161).
+    have.extend(["bitdefender", "harfanglab", "rapid7", "sysdig"]);
     let all: BTreeSet<&str> = PLATFORMS.iter().map(|of| of.id).collect();
     assert_eq!(have, all);
 }

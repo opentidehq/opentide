@@ -1896,7 +1896,7 @@ fn prepare(
     ws: &Workspace,
     options: &Options<'_>,
     release: bool,
-    log_beta: bool,
+    log_platforms: bool,
 ) -> Option<Prepared> {
     let started = clock_start();
     let fs = ws.fs().as_ref();
@@ -1941,17 +1941,8 @@ fn prepare(
     );
     graph.exclusions.declared = exclusions::declared_datasets(resolved.get("visibility"));
     let work = run.work();
-    if log_beta {
-        crate::info::log_beta_platforms(
-            work.iter()
-                .filter(|subject| subject.family == "rule")
-                .filter_map(|subject| subject.document.root_node()?.get("configurations"))
-                .filter_map(|configurations| match configurations.value() {
-                    Value::Map(entries) => Some(entries),
-                    _ => None,
-                })
-                .flat_map(|entries| entries.iter().filter_map(|entry| entry.key.as_str())),
-        );
+    if log_platforms {
+        log_beta(&work);
     }
     let object_workers = workers(work.len());
     let id_workers = if run.has(Check::IdUniqueness) {
@@ -2009,6 +2000,20 @@ fn prepare(
         queries,
         documents,
     })
+}
+
+/// One `platform_beta` line for each beta platform a rule of `work` configures.
+fn log_beta(work: &[Subject<'_>]) {
+    crate::info::log_beta_platforms(
+        work.iter()
+            .filter(|subject| subject.family == "rule")
+            .filter_map(|subject| subject.document.root_node()?.get("configurations"))
+            .filter_map(|configurations| match configurations.value() {
+                Value::Map(entries) => Some(entries),
+                _ => None,
+            })
+            .flat_map(|entries| entries.iter().filter_map(|entry| entry.key.as_str())),
+    );
 }
 
 /// The documents annotation reads once the index is released: those of the
@@ -4659,6 +4664,7 @@ mod tests {
             .chain(models::harfanglab::yara::ADVISORY_CODES)
             .chain(models::harfanglab::ADVISORY_CODES)
             .chain(models::splunk::ADVISORY_CODES)
+            .chain(models::rapid7::ADVISORY_CODES)
             .collect();
         let elsewhere: BTreeSet<&str> = ELSEWHERE.iter().map(|(code, _)| *code).collect();
         let mut unplaced = Vec::new();

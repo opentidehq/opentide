@@ -10,7 +10,7 @@
 
 from typing import Any, Final, SupportsIndex, final
 
-__all__ = ["ValidationError", "BitdefenderActions", "BitdefenderConfig", "BitdefenderCriterion", "BitdefenderDetection", "BitdefenderProcessScope", "BitdefenderTargets", "BitdefenderYara", "CarbonBlackConfig", "CrowdstrikeConfig", "CrowdstrikeDetails", "CrowdstrikeSchedule", "DatadogCalculatedField", "DatadogCase", "DatadogConfig", "DatadogDetection", "DatadogQuery", "DatadogSchedule", "DatadogSignal", "DatadogStep", "DefenderAccountMapping", "DefenderAccountObjectTarget", "DefenderAccountSidTarget", "DefenderActions", "DefenderAlert", "DefenderAmazonResourceMapping", "DefenderAzureResourceMapping", "DefenderCloudApplicationMapping", "DefenderDeviceTarget", "DefenderDnsMapping", "DefenderEmailTarget", "DefenderEntities", "DefenderFileMapping", "DefenderFileTarget", "DefenderGoogleCloudResourceMapping", "DefenderHostMapping", "DefenderIncident", "DefenderIpMapping", "DefenderIsolationTarget", "DefenderMailClusterMapping", "DefenderMailMessageMapping", "DefenderMailboxMapping", "DefenderOAuthApplicationMapping", "DefenderProcessMapping", "DefenderQuarantineTarget", "DefenderRegistryValueMapping", "DefenderSchedule", "DefenderScope", "DefenderSecurityGroupMapping", "DefenderUrlMapping", "DetectionExample", "DetectionObjective", "DetectionObjective_v1_1", "DetectionRule", "DetectionRule_v1_1", "DetectionSignal", "ElasticActions", "ElasticCardinality", "ElasticConfig", "ElasticEql", "ElasticExceptionList", "ElasticExceptions", "ElasticFilter", "ElasticGuide", "ElasticIntegration", "ElasticMachineLearning", "ElasticNewTerms", "ElasticOverrides", "ElasticRequiredField", "ElasticRisk", "ElasticRiskScoreMapping", "ElasticScheduling", "ElasticSeverity", "ElasticSeverityMapping", "ElasticSuppression", "ElasticThreatEntry", "ElasticThreatGroup", "ElasticThreatMatch", "ElasticThreshold", "ElasticTimeline", "ExabeamConfig", "ExabeamCorrelation", "ExabeamEmail", "ExabeamRecurrence", "ExabeamSequence", "ExabeamSuppression", "ExabeamThreshold", "Exclusion", "ExternalDetector", "GoogleSecopsConfig", "GoogleSecopsMatch", "GoogleSecopsOptions", "GoogleSecopsSchedule", "GraylogAggregation", "GraylogConfig", "GraylogEventLookup", "GraylogEventTemplate", "GraylogLookupTable", "GraylogSchedule", "HarfangLabConfig", "HarfangLabSigma", "HarfangLabSigmaLogSource", "HarfangLabSigmaSelection", "HarfangLabYara", "HarfangLabYaraMeta", "MicrosoftDefenderConfig", "ObjectMetadata", "ObjectReferences", "ObjectiveBody", "ObjectiveBody_v1_1", "ObjectiveComposition", "Organisation", "ResponseProcedure", "ResponseSearch", "RuleConfigurations", "RuleMetadata", "RuleResponse", "SentinelAlert", "SentinelAlertGrouping", "SentinelConfig", "SentinelCustomDetails", "SentinelDynamicProperties", "SentinelEntityMapping", "SentinelGrouping", "SentinelMappingEntry", "SentinelOneCondition", "SentinelOneConfig", "SentinelOneCorrelation", "SentinelOneDetails", "SentinelOneResponse", "SentinelOneSingleEvent", "SentinelOneSubQuery", "SentinelScheduling", "SentinelTemplate", "SentinelTrigger", "SignalBinding", "SignalData", "SplunkActions", "SplunkConfig", "SplunkEmail", "SplunkEmailInclude", "SplunkNotable", "SplunkNotableDrilldown", "SplunkNotableEvent", "SplunkRisk", "SplunkRiskObject", "SplunkSchedule", "SplunkScheduling", "SplunkThreatObject", "SplunkThrottling", "SplunkTimerange", "SplunkTrigger", "SysdigConfig", "SysdigException", "SysdigList", "SysdigMacro", "ThreatActor", "ThreatBody", "ThreatVector", "ThreatVector_v1_1"]
+__all__ = ["ValidationError", "BitdefenderActions", "BitdefenderConfig", "BitdefenderCriterion", "BitdefenderDetection", "BitdefenderProcessScope", "BitdefenderTargets", "BitdefenderYara", "CarbonBlackConfig", "CrowdstrikeConfig", "CrowdstrikeDetails", "CrowdstrikeSchedule", "DatadogCalculatedField", "DatadogCase", "DatadogConfig", "DatadogDetection", "DatadogQuery", "DatadogSchedule", "DatadogSignal", "DatadogStep", "DefenderAccountMapping", "DefenderAccountObjectTarget", "DefenderAccountSidTarget", "DefenderActions", "DefenderAlert", "DefenderAmazonResourceMapping", "DefenderAzureResourceMapping", "DefenderCloudApplicationMapping", "DefenderDeviceTarget", "DefenderDnsMapping", "DefenderEmailTarget", "DefenderEntities", "DefenderFileMapping", "DefenderFileTarget", "DefenderGoogleCloudResourceMapping", "DefenderHostMapping", "DefenderIncident", "DefenderIpMapping", "DefenderIsolationTarget", "DefenderMailClusterMapping", "DefenderMailMessageMapping", "DefenderMailboxMapping", "DefenderOAuthApplicationMapping", "DefenderProcessMapping", "DefenderQuarantineTarget", "DefenderRegistryValueMapping", "DefenderSchedule", "DefenderScope", "DefenderSecurityGroupMapping", "DefenderUrlMapping", "DetectionExample", "DetectionObjective", "DetectionObjective_v1_1", "DetectionRule", "DetectionRule_v1_1", "DetectionSignal", "ElasticActions", "ElasticCardinality", "ElasticConfig", "ElasticEql", "ElasticExceptionList", "ElasticExceptions", "ElasticFilter", "ElasticGuide", "ElasticIntegration", "ElasticMachineLearning", "ElasticNewTerms", "ElasticOverrides", "ElasticRequiredField", "ElasticRisk", "ElasticRiskScoreMapping", "ElasticScheduling", "ElasticSeverity", "ElasticSeverityMapping", "ElasticSuppression", "ElasticThreatEntry", "ElasticThreatGroup", "ElasticThreatMatch", "ElasticThreshold", "ElasticTimeline", "ExabeamConfig", "ExabeamCorrelation", "ExabeamEmail", "ExabeamRecurrence", "ExabeamSequence", "ExabeamSuppression", "ExabeamThreshold", "Exclusion", "ExternalDetector", "GoogleSecopsConfig", "GoogleSecopsMatch", "GoogleSecopsOptions", "GoogleSecopsSchedule", "GraylogAggregation", "GraylogConfig", "GraylogEventLookup", "GraylogEventTemplate", "GraylogLookupTable", "GraylogSchedule", "HarfangLabConfig", "HarfangLabSigma", "HarfangLabSigmaLogSource", "HarfangLabSigmaSelection", "HarfangLabYara", "HarfangLabYaraMeta", "MicrosoftDefenderConfig", "ObjectMetadata", "ObjectReferences", "ObjectiveBody", "ObjectiveBody_v1_1", "ObjectiveComposition", "Organisation", "Rapid7Config", "Rapid7Threshold", "ResponseProcedure", "ResponseSearch", "RuleConfigurations", "RuleMetadata", "RuleResponse", "SentinelAlert", "SentinelAlertGrouping", "SentinelConfig", "SentinelCustomDetails", "SentinelDynamicProperties", "SentinelEntityMapping", "SentinelGrouping", "SentinelMappingEntry", "SentinelOneCondition", "SentinelOneConfig", "SentinelOneCorrelation", "SentinelOneDetails", "SentinelOneResponse", "SentinelOneSingleEvent", "SentinelOneSubQuery", "SentinelScheduling", "SentinelTemplate", "SentinelTrigger", "SignalBinding", "SignalData", "SplunkActions", "SplunkConfig", "SplunkEmail", "SplunkEmailInclude", "SplunkNotable", "SplunkNotableDrilldown", "SplunkNotableEvent", "SplunkRisk", "SplunkRiskObject", "SplunkSchedule", "SplunkScheduling", "SplunkThreatObject", "SplunkThrottling", "SplunkTimerange", "SplunkTrigger", "SysdigConfig", "SysdigException", "SysdigList", "SysdigMacro", "ThreatActor", "ThreatBody", "ThreatVector", "ThreatVector_v1_1"]
 
 ValidationError: Final[type[ValueError]]
 """
@@ -8557,6 +8557,211 @@ class Organisation:
         """
 
 @final
+class Rapid7Config:
+    """
+    Rapid7 SIEM custom detection rule (`Rapid7Config`, beta).
+    """
+    __schema_identifier__: Final[str]
+    __tide_fields__: Final[list[tuple[str, str]]]
+    """
+    Each field's attribute and serialised name, in order.
+    """
+    def __eq__(self, value: object, /) -> bool: ...
+    def __hash__(self, /) -> int: ...
+    def __ne__(self, value: object, /) -> bool: ...
+    def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
+    def __repr__(self, /) -> str: ...
+    @property
+    def action(self, /) -> str | None:
+        """
+        What a match does: `alert` (`CREATES_ALERTS`), `investigation`
+        (`CREATES_INVESTIGATIONS`), `notable` (`TRACKS_NOTABLE_EVENTS`), `assess`
+        (`ASSESS_ACTIVITY`). `OFF` comes only from a `DISABLEMENT` status. Rapid7's own default
+        when the field is left out is `CREATES_INVESTIGATIONS` (OpenAPI `RuleAction`); deploy
+        always sends it.
+        """
+    @property
+    def contributors(self, /) -> list[str] | None:
+        """
+        Platform contributors.
+        """
+    @property
+    def enabled(self, /) -> bool:
+        """
+        Whether this platform block is active.
+        """
+    @property
+    def exclusions(self, /) -> list[Exclusion] | None:
+        """
+        Matches this block's query leaves out, per tenant and until a date.
+        """
+    @property
+    def flags(self, /) -> list[str] | None:
+        """
+        Platform flags.
+        """
+    def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> Rapid7Config:
+        """
+        A copy, with `update`'s fields replaced; the result is
+        validated. Models are frozen, so `deep` changes nothing.
+        """
+    def model_dump(self, /, *, mode: str = "python", by_alias: bool = False, exclude_none: bool = False) -> dict:
+        """
+        The fields as a dict: attribute names (`by_alias`: the
+        serialised ones), nested models as dicts. `mode` is
+        `"python"` or `"json"`, which give the same values.
+        """
+    def model_dump_json(self, /, *, by_alias: bool = False, exclude_none: bool = False, indent: SupportsIndex | None = None) -> str:
+        """
+        `model_dump` as JSON text, non-ASCII characters as they are.
+        """
+    @classmethod
+    def model_json_schema(cls, /, by_alias: bool = True, mode: str = "validation") -> dict:
+        """
+        The model's JSON Schema, the fields under their serialised
+        names (`by_alias=True` only); `mode` is `"validation"` or
+        `"serialization"`, which describe the same document.
+        """
+    @classmethod
+    def model_validate(cls, /, obj: Any) -> Rapid7Config:
+        """
+        Builds the model from a dict (or a model), checked; raises
+        `ValidationError` with every error.
+        """
+    @classmethod
+    def model_validate_json(cls, /, json_data: str) -> Rapid7Config:
+        """
+        `model_validate` of a JSON document.
+        """
+    @property
+    def name(self, /) -> str:
+        """
+        Platform-specific rule name.
+        """
+    @property
+    def platform_schema(self, /) -> str | None:
+        """
+        Platform schema identifier, for example `platform::sentinel::1.0`.
+        """
+    @property
+    def priority(self, /) -> str | None:
+        """
+        `info`, `low`, `medium`, `high` or `critical`, sent as `priority_level`. Not used with
+        `notable` or `assess`. Rapid7's `INHERITED` is never sent.
+        """
+    @property
+    def query(self, /) -> str:
+        """
+        The whole LEQL rule: `from(event_type = …)` then one `where(…)`. Sent as `match_value`.
+        """
+    @property
+    def recommendation(self, /) -> str | None:
+        """
+        Advice shown on each detection. White space is collapsed.
+        """
+    @property
+    def schema(self, /) -> str | None:
+        """
+        The serialised name of the schema identifier field,
+        read-only (`metadata.schema`, `block.schema`).
+        """
+    @classmethod
+    def schema_identifier(cls, /) -> str:
+        """
+        The canonical schema identifier (`rule::1.0`).
+        """
+    @property
+    def status(self, /) -> str:
+        """
+        Deployment status of this platform block, from the statuses in `deployment.toml`. Required:
+        the deploy planner selects on it.
+        """
+    @property
+    def tenants(self, /) -> list[str] | None:
+        """
+        Target tenant identifiers.
+        """
+    @property
+    def threshold(self, /) -> Rapid7Threshold | None:
+        """
+        Detect on the N-th match within a window, instead of on every match.
+        """
+
+@final
+class Rapid7Threshold:
+    """
+    Detect on the N-th match within a window (`Rapid7Threshold`).
+    """
+    __tide_fields__: Final[list[tuple[str, str]]]
+    """
+    Each field's attribute and serialised name, in order.
+    """
+    def __eq__(self, value: object, /) -> bool: ...
+    def __hash__(self, /) -> int: ...
+    def __ne__(self, value: object, /) -> bool: ...
+    def __reduce__(self, /) -> tuple[Any, tuple[dict]]: ...
+    def __repr__(self, /) -> str: ...
+    @property
+    def count_by(self, /) -> list[str] | None:
+        """
+        One key: count distinct values instead of events.
+        """
+    @property
+    def group_by(self, /) -> list[str] | None:
+        """
+        Up to 3 keys: a separate window for each distinct set of values.
+        """
+    @property
+    def max(self, /) -> int | None:
+        """
+        The last detection comes on the N-th matching event, 1 to 5,000.
+        """
+    @property
+    def min(self, /) -> int | None:
+        """
+        The first detection comes on the N-th matching event, 1 to 5,000.
+        """
+    def model_copy(self, /, update: dict | None = None, *, deep: bool = False) -> Rapid7Threshold:
+        """
+        A copy, with `update`'s fields replaced; the result is
+        validated. Models are frozen, so `deep` changes nothing.
+        """
+    def model_dump(self, /, *, mode: str = "python", by_alias: bool = False, exclude_none: bool = False) -> dict:
+        """
+        The fields as a dict: attribute names (`by_alias`: the
+        serialised ones), nested models as dicts. `mode` is
+        `"python"` or `"json"`, which give the same values.
+        """
+    def model_dump_json(self, /, *, by_alias: bool = False, exclude_none: bool = False, indent: SupportsIndex | None = None) -> str:
+        """
+        `model_dump` as JSON text, non-ASCII characters as they are.
+        """
+    @classmethod
+    def model_json_schema(cls, /, by_alias: bool = True, mode: str = "validation") -> dict:
+        """
+        The model's JSON Schema, the fields under their serialised
+        names (`by_alias=True` only); `mode` is `"validation"` or
+        `"serialization"`, which describe the same document.
+        """
+    @classmethod
+    def model_validate(cls, /, obj: Any) -> Rapid7Threshold:
+        """
+        Builds the model from a dict (or a model), checked; raises
+        `ValidationError` with every error.
+        """
+    @classmethod
+    def model_validate_json(cls, /, json_data: str) -> Rapid7Threshold:
+        """
+        `model_validate` of a JSON document.
+        """
+    @property
+    def within(self, /) -> str:
+        """
+        The window, `<n>m` or `<n>h`, at most `24h`. Sent as `timespan`, in the form of Rapid7's
+        examples (`24h`, `5m`).
+        """
+
+@final
 class ResponseProcedure:
     """
     The analysis and containment procedure (`ResponseProcedure`).
@@ -8783,6 +8988,11 @@ class RuleConfigurations:
     def model_validate_json(cls, /, json_data: str) -> RuleConfigurations:
         """
         `model_validate` of a JSON document.
+        """
+    @property
+    def rapid7(self, /) -> Rapid7Config | None:
+        """
+        Rapid7 SIEM custom detection rule (`platform::rapid7::1.0`, beta).
         """
     @property
     def sentinel(self, /) -> SentinelConfig | None:

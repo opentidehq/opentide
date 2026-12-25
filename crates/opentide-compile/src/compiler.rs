@@ -21,8 +21,8 @@ use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::{
     Context, bitdefender, carbon_black, crowdstrike, datadog, deploy, elastic, exabeam,
-    google_secops, graylog, harfanglab, microsoft_defender, preview, sentinel, sentinel_one,
-    splunk, sysdig,
+    google_secops, graylog, harfanglab, microsoft_defender, preview, rapid7, sentinel,
+    sentinel_one, splunk, sysdig,
 };
 
 /// The compile of one platform's rules, shared by the dry run and the deploy.
@@ -236,6 +236,38 @@ impl Compiler for Datadog {
     ) -> Result<Json, CompileError> {
         Self::compile(cx, rule, tenant.and_then(|tenant| tenant.table))
             .map(|compiled| datadog::create_request(&compiled))
+    }
+}
+
+/// Rapid7 SIEM: the body does not depend on the tenant; the request's address
+/// does. A dry run alone asks: opentide does not deploy to Rapid7 yet.
+#[derive(Debug, Clone, Copy)]
+pub struct Rapid7;
+
+impl Compiler for Rapid7 {
+    const PLATFORM: PlatformId = PlatformId::Rapid7;
+
+    type Target<'t> = ();
+
+    type Compiled = rapid7::Rapid7Rule;
+
+    fn compile(cx: &Context<'_>, rule: &Rule, (): ()) -> Result<rapid7::Rapid7Rule, CompileError> {
+        rapid7::compile(cx, rule)
+    }
+
+    fn body(compiled: &rapid7::Rapid7Rule) -> Json {
+        compiled.body.clone()
+    }
+
+    fn request(
+        cx: &Context<'_>,
+        rule: &Rule,
+        tenant: Option<TenantView<'_>>,
+    ) -> Result<Json, CompileError> {
+        let setup = tenant
+            .and_then(|tenant| tenant.table)
+            .map(|table| &table.setup);
+        Self::compile(cx, rule, ()).map(|compiled| rapid7::Access::of(setup).create(&compiled))
     }
 }
 
@@ -702,5 +734,6 @@ pub fn request(
         PlatformId::Exabeam => Exabeam::request(cx, rule, tenant),
         PlatformId::GoogleSecops => GoogleSecops::request(cx, rule, tenant),
         PlatformId::Datadog => Datadog::request(cx, rule, tenant),
+        PlatformId::Rapid7 => Rapid7::request(cx, rule, tenant),
     }
 }

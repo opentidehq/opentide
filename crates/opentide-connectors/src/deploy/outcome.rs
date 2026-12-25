@@ -463,6 +463,7 @@ pub const fn keeps(platform: PlatformId) -> Keeps {
         | PlatformId::GoogleSecops
         | PlatformId::Exabeam
         | PlatformId::Datadog
+        | PlatformId::Rapid7
         | PlatformId::Sysdig => true,
         PlatformId::Sentinel
         | PlatformId::MicrosoftDefender

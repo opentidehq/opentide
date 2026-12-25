@@ -1607,6 +1607,8 @@ pub struct SetupPlatformsArgs {
     pub google_secops: bool,
     #[arg(long = "datadog", help = "Enable Datadog Cloud SIEM")]
     pub datadog: bool,
+    #[arg(long = "rapid7", help = "Enable Rapid7 SIEM (beta, no deploy yet)")]
+    pub rapid7: bool,
     #[command(flatten)]
     pub confirm: SetupConfirm,
 }

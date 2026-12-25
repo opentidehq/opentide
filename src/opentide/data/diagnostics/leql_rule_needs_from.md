@@ -2,7 +2,7 @@
 
 A Rapid7 detection rule's query has no `from(event_type = …)`.
 
-Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profile `rule`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profile `rule`. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 A custom detection rule watches one event type, which its query names with `from`.
 

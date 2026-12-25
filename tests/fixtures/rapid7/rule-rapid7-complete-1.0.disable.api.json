@@ -1,0 +1,22 @@
+{
+  "method": "POST",
+  "url": "https://eu.api.insight.rapid7.com/idr/v1/rules/update",
+  "headers": {
+    "X-Api-Key": "$RAPID7_API_KEY",
+    "Content-Type": "application/json",
+    "Accept-version": "strong-force-preview"
+  },
+  "body": [
+    {
+      "rrn": "rrn:cba:eu:00000000-0000-4000-8000-000000000000:detection-rule:9UB6ZVX1HZKF",
+      "events": [
+        {
+          "type": "SET",
+          "field": "rule_action",
+          "old_value": "CREATES_INVESTIGATIONS",
+          "new_value": "OFF"
+        }
+      ]
+    }
+  ]
+}

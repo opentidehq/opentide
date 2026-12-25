@@ -5128,6 +5128,21 @@ pub mod codes {
         // microsoft_defender_xdr_schedule is retired (#3500; opentide-cli's
         // `explain::RETIRED`); its constant stays below, outside the table.
 
+        // --- Rapid7 SIEM's block (platform rapid7-1.0).
+        RAPID7_ACTION = "rapid7_action"
+            => "A Rapid7 action is not alert, investigation, notable or assess.";
+        RAPID7_PRIORITY = "rapid7_priority"
+            => "A Rapid7 priority is not info, low, medium, high or critical, is set with notable or assess, or is info with investigation.";
+        RAPID7_THRESHOLD = "rapid7_threshold"
+            => "A Rapid7 threshold has neither min nor max, one that is not a whole number from 1 to 5000, or min above max.";
+        RAPID7_WINDOW = "rapid7_window"
+            => "A Rapid7 threshold's within is not a whole number of minutes or hours, or is above 24h.";
+        RAPID7_GROUP_BY = "rapid7_group_by"
+            => "A Rapid7 group_by has more than 3 keys.";
+        RAPID7_COUNT_BY = "rapid7_count_by"
+            => "A Rapid7 count_by has more than 1 key.";
+        RAPID7_ASSESS_EXPIRES = "rapid7_assess_expires"
+            => "A Rapid7 rule with action assess switches itself off after 7 days.";
         // --- LEQL (Rapid7 SIEM, specs/languages/leql-1.0.md).
         LEQL_PARSE_ERROR = "leql_parse_error"
             => "The LEQL query does not parse: an unbalanced bracket or quote, a missing operator or value, an unknown clause or function, a `limit` or percentile out of range, a second `from`, `where` or `select`, or a `from` in a search.";

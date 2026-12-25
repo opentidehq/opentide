@@ -465,6 +465,10 @@ mod tests {
     #[test]
     fn every_engine_reference_with_a_language_gives_its_findings_one() {
         for (prefix, name, _) in crate::render::codeframe::ENGINE_REFERENCES {
+            // LEQL is no `LanguageId` until #5159: its messages are one colour.
+            if prefix == "leql_" {
+                continue;
+            }
             assert!(
                 finding_language(&format!("{prefix}x")).is_some(),
                 "{prefix} ({name}) has no language to highlight its messages in"

@@ -1,0 +1,62 @@
+{
+  "method": "POST",
+  "url": "https://eu.api.insight.rapid7.com/idr/v1/rules/update",
+  "headers": {
+    "X-Api-Key": "$RAPID7_API_KEY",
+    "Content-Type": "application/json",
+    "Accept-version": "strong-force-preview"
+  },
+  "body": [
+    {
+      "rrn": "rrn:cba:eu:00000000-0000-4000-8000-000000000000:detection-rule:9UB6ZVX1HZKF",
+      "events": [
+        {
+          "type": "SET",
+          "field": "name",
+          "old_value": "VPN spray",
+          "new_value": "VPN password spray from one address"
+        },
+        {
+          "type": "SET",
+          "field": "rule_action",
+          "old_value": "OFF",
+          "new_value": "CREATES_INVESTIGATIONS"
+        },
+        {
+          "type": "SET",
+          "field": "threshold",
+          "old_value": {
+            "condition": "10..100",
+            "timespan": "10m",
+            "group_by": [
+              "source_ip"
+            ],
+            "count_by": [
+              "account"
+            ]
+          },
+          "new_value": {
+            "condition": "20..100",
+            "timespan": "10m",
+            "group_by": [
+              "source_ip"
+            ],
+            "count_by": [
+              "account"
+            ]
+          }
+        },
+        {
+          "type": "REMOVE",
+          "field": "technique",
+          "old_value": "T1110"
+        },
+        {
+          "type": "ADD",
+          "field": "technique",
+          "new_value": "T1110.003"
+        }
+      ]
+    }
+  ]
+}

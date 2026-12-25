@@ -1,0 +1,30 @@
+{
+  "method": "POST",
+  "url": "https://eu.api.insight.rapid7.com/idr/v1/rules/create",
+  "headers": {
+    "X-Api-Key": "$RAPID7_API_KEY",
+    "Content-Type": "application/json",
+    "Accept-version": "strong-force-preview"
+  },
+  "body": {
+    "name": "VPN password spray from one address",
+    "description": "One source address fails to log in to the VPN as twenty or more different accounts within ten minutes.\n\nopentide: 00000000-0000-4000-8003-000000000137",
+    "rule_action": "CREATES_INVESTIGATIONS",
+    "priority_level": "CRITICAL",
+    "recommendation": "Block the source address at the VPN gateway and reset the accounts it reached.",
+    "techniques": [
+      "T1110.003"
+    ],
+    "match_value": "from(event_type = ingress_auth)\nwhere(result ISTARTS-WITH \"FAILED\" AND service = \"VPN\")",
+    "threshold": {
+      "condition": "20..100",
+      "timespan": "10m",
+      "group_by": [
+        "source_ip"
+      ],
+      "count_by": [
+        "account"
+      ]
+    }
+  }
+}

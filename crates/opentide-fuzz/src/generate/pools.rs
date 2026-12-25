@@ -51,6 +51,8 @@ const RULES: &[&str] = &[
     fixture!("microsoft_defender/microsoft-defender-complete.yaml"),
     fixture!("microsoft_defender/microsoft-defender-minimal.yaml"),
     fixture!("microsoft_defender/microsoft-defender.yaml"),
+    fixture!("rapid7/rule-rapid7-complete-1.0.yaml"),
+    fixture!("rapid7/rule-rapid7-minimal-1.0.yaml"),
     fixture!("sysdig/rule-sysdig-1.0.yaml"),
     fixture!("sysdig/rule-sysdig-tuning-1.0.yaml"),
     fixture!("tide_corpus/current/objects/rules/rule-0001-sentinel-kql.yaml"),

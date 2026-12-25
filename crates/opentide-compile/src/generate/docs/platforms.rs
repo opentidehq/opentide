@@ -50,6 +50,8 @@ pub const GRAYLOG: CodeLanguage = language("Graylog search", "lucene");
 pub const EXABEAM: CodeLanguage = language("Exabeam Query Language", "text");
 /// The Datadog search syntax.
 pub const DATADOG: CodeLanguage = language("Datadog search syntax", "text");
+/// Rapid7's Log Entry Query Language.
+pub const LEQL: CodeLanguage = language("LEQL", "text");
 /// YARA-L.
 pub const YARAL: CodeLanguage = language("YARA-L", "yaral");
 /// Markdown text: an Elastic `guide.` field, Datadog's `message`.
@@ -90,6 +92,7 @@ const fn languages(platform: PlatformId) -> &'static [(&'static str, CodeLanguag
             ("condition", YARAL),
             ("export", YARAL),
         ],
+        PlatformId::Rapid7 => &[("query", LEQL)],
         // Its languages depend on the rule: [`elastic_language`].
         PlatformId::Elastic => &[],
     }

@@ -2,7 +2,7 @@
 
 A Rapid7 detection rule uses `loose`, which Rapid7 documents for searches only.
 
-Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in profile `rule`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in profile `rule`. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 `loose` turns a comparison into a partial, case-insensitive match. Rapid7 documents it for searches.
 

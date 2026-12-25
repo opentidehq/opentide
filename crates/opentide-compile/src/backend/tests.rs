@@ -402,6 +402,24 @@ fn each_platform_tells_its_backends_apart_by_its_key() {
             two(("api_url", "\"$UNSET\""), ("client_id", "\"c\"")),
             Some(true),
         ),
+        (
+            "rapid7",
+            two(("region", "\"us\""), ("api_key", "\"k\"")),
+            two(("region", "\"us\""), ("api_key", "\"k\"")),
+            Some(true),
+        ),
+        (
+            "rapid7",
+            two(("region", "\"us\""), ("api_key", "\"k\"")),
+            two(("region", "\"eu\""), ("api_key", "\"k\"")),
+            None,
+        ),
+        (
+            "rapid7",
+            two(("region", "\"us\""), ("api_key", "\"k\"")),
+            two(("region", "\"us\""), ("api_key", "\"l\"")),
+            Some(false),
+        ),
     ];
     let mut covered = std::collections::BTreeSet::new();
     for (platform, a, b, expected) in &rows {

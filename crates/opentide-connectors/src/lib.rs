@@ -61,6 +61,7 @@ pub mod pace;
 pub mod paging;
 pub mod plugin;
 pub mod proxy;
+pub mod rapid7;
 mod reply;
 pub mod retry;
 pub mod runtime;
@@ -112,6 +113,8 @@ fn builtin_http_settings(platform: PlatformId, timeout: std::time::Duration) -> 
         PlatformId::Bitdefender => bitdefender::http_defaults(),
         PlatformId::Exabeam => exabeam::http_defaults(),
         PlatformId::Datadog => datadog::http_defaults(),
+        // No client yet (#5161).
+        PlatformId::Rapid7 => HttpSettings::default(),
         PlatformId::GoogleSecops => google_secops::http_settings(timeout),
         PlatformId::Graylog => graylog::http_defaults(),
         PlatformId::Elastic => elastic::http_settings(timeout),
@@ -147,7 +150,8 @@ pub fn deploy_http_settings(platform: &str) -> HttpSettings {
         | PlatformId::Bitdefender
         | PlatformId::Graylog
         | PlatformId::Exabeam
-        | PlatformId::Datadog => builtin_http_settings(platform, http::DEFAULT_TIMEOUT),
+        | PlatformId::Datadog
+        | PlatformId::Rapid7 => builtin_http_settings(platform, http::DEFAULT_TIMEOUT),
     }
 }
 
@@ -292,6 +296,7 @@ pub fn builtin_with(environment: &Environment) -> Registry {
         // credentials (google-auth's `default()`).
         Box::new(google_secops::GoogleSecops::new(environment.clone())),
         Box::new(datadog::Datadog::new()),
+        Box::new(rapid7::Rapid7),
     ];
     // The table's order, wherever a connector is listed above; a connector
     // the table does not name would go last (the tests refuse one).
@@ -350,13 +355,20 @@ mod tests {
         );
     }
 
+    fn deploying() -> impl Iterator<Item = &'static str> {
+        opentide_schema::platforms::PLATFORMS
+            .iter()
+            .filter(|platform| platform.deploys)
+            .map(|platform| platform.id)
+    }
+
     #[test]
     fn the_platforms_that_make_the_staging_ownership_check_are_pinned() {
         // Every platform in the registry, so a new one is decided, never
         // switched on (or left off) by accident: `opentide deploy
         // retire-staging` opens only these.
         let registry = super::builtin();
-        for platform in opentide_schema::platforms::PLATFORMS.iter().map(|p| p.id) {
+        for platform in deploying() {
             let want = matches!(
                 platform,
                 "bitdefender"
@@ -385,7 +397,7 @@ mod tests {
     #[test]
     fn each_platform_deploys_with_its_pinned_timeout() {
         // Every platform in the registry, so none goes unchecked.
-        for platform in opentide_schema::platforms::PLATFORMS.iter().map(|p| p.id) {
+        for platform in deploying() {
             let seconds = match platform {
                 "sentinel" | "google_secops" => 60,
                 "elastic" | "exabeam" | "sysdig" | "bitdefender" | "graylog" | "datadog" => 30,
@@ -564,7 +576,8 @@ mod tests {
                 "graylog",
                 "exabeam",
                 "google_secops",
-                "datadog"
+                "datadog",
+                "rapid7"
             ]
         );
         let can = |id: &str| {
@@ -589,6 +602,8 @@ mod tests {
         assert_eq!(can("google_secops"), (true, true, true));
         assert_eq!(can("graylog"), (true, true, true));
         assert_eq!(can("datadog"), (true, true, true));
+        // No HTTP connector yet (#5161).
+        assert_eq!(can("rapid7"), (false, false, false));
         // The platform table says the same of each connector.
         for row in opentide_schema::platforms::PLATFORMS {
             let (_, live, query) = can(row.id);

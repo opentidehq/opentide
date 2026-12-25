@@ -240,6 +240,7 @@ impl Reach {
             | PlatformId::GoogleSecops
             | PlatformId::Exabeam
             | PlatformId::Datadog
+            | PlatformId::Rapid7
             | PlatformId::Graylog => true,
             // Each alerts on a row, on an event, or on at least so many; or
             // takes no exclusion, which its own finding says.

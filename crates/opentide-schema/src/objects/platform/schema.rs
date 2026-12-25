@@ -39,7 +39,9 @@ const fn required_by(platform: PlatformId) -> &'static [&'static str] {
         PlatformId::Exabeam => &["status", "sequences"],
         PlatformId::GoogleSecops => &["status", "events", "condition"],
         PlatformId::Datadog => &["status", "queries", "cases"],
-        PlatformId::CarbonBlackCloud | PlatformId::Graylog => &["status", "query"],
+        PlatformId::CarbonBlackCloud | PlatformId::Graylog | PlatformId::Rapid7 => {
+            &["status", "query"]
+        }
     }
 }
 
@@ -149,6 +151,7 @@ mod tests {
             ("exabeam", &["status", "sequences"]),
             ("google_secops", &["status", "events", "condition"]),
             ("datadog", &["status", "queries", "cases"]),
+            ("rapid7", &["status", "query"]),
         ];
         assert_eq!(expected.len(), crate::platforms::COUNT);
         for (key, keys) in expected {

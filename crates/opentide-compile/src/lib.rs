@@ -68,6 +68,7 @@ pub mod preview;
 pub mod promotion;
 #[cfg(verus_keep_ghost)]
 pub mod proofs;
+pub mod rapid7;
 pub mod rule;
 pub mod rule_query;
 pub mod sentinel;

@@ -2,7 +2,7 @@
 
 A LEQL `from(event_type = …)` names no event type of the synced Rapid7 catalogue.
 
-Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in profile `rule`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in profile `rule`. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 The synced catalogue has no event type of that name. The finding suggests the nearest one.
 

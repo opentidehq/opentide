@@ -14,8 +14,8 @@ use super::models::{
     DatadogConfiguration, DeploymentConfiguration, DocumentationConfiguration,
     ElasticConfiguration, ExabeamConfiguration, GoogleSecopsConfiguration, GraylogConfiguration,
     HarfangLabConfiguration, MicrosoftDefenderConfiguration, PLATFORMS, PathsConfiguration,
-    PlatformConfiguration, SentinelConfiguration, SentinelOneConfiguration, SplunkConfiguration,
-    SysdigConfiguration, VisibilityConfig,
+    PlatformConfiguration, Rapid7Configuration, SentinelConfiguration, SentinelOneConfiguration,
+    SplunkConfiguration, SysdigConfiguration, VisibilityConfig,
 };
 use super::sharing::{SharingIssue, merge_sharing_documents};
 use super::{
@@ -564,6 +564,7 @@ fn validate(key: &str, merged: Node<'_>) -> Vec<Finding> {
         "platforms/google_secops.toml" => (convert::<GoogleSecopsConfiguration>(merged).0, None),
         "platforms/graylog.toml" => (convert::<GraylogConfiguration>(merged).0, None),
         "platforms/datadog.toml" => (convert::<DatadogConfiguration>(merged).0, None),
+        "platforms/rapid7.toml" => (convert::<Rapid7Configuration>(merged).0, None),
         _ => (convert::<PlatformConfiguration>(merged).0, None),
     };
     let mut issues: Vec<Finding> = errors

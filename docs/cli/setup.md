@@ -141,6 +141,7 @@ It creates and enables files under `.opentide/configurations/platforms/`.
 | `--exabeam` | Exabeam New-Scale SIEM |
 | `--google-secops` | Google Security Operations (YARA-L) |
 | `--datadog` | Datadog Cloud SIEM (Datadog search syntax) |
+| `--rapid7` | Rapid7 SIEM, beta (LEQL; no deploy yet) |
 
 A platform file that exists keeps your values, comments and tenants. Only `enabled` is set to `true`.
 

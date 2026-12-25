@@ -2,7 +2,7 @@
 
 The LEQL event type, key and value checks did not run: no Rapid7 catalogue is synced, or the event type is not known.
 
-Severity: information. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+Severity: information. Reported by the `opentide-leql` engine on a LEQL query, in every profile. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
 Without the catalogue the engine cannot check event types, keys or values, and says so, rather than report nothing.
 

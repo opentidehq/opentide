@@ -92,7 +92,8 @@ const fn extra_keys(platform: PlatformId) -> &'static [&'static [&'static str]] 
         | PlatformId::Crowdstrike
         | PlatformId::CarbonBlackCloud
         | PlatformId::Graylog
-        | PlatformId::Exabeam => &[],
+        | PlatformId::Exabeam
+        | PlatformId::Rapid7 => &[],
     }
 }
 
@@ -111,6 +112,12 @@ const fn known_values(platform: PlatformId) -> &'static [KnownValue] {
             (&["details", "outcome"], "detection", true),
         ],
         // A rule without $risk_score earns google_secops_risk_score_missing.
+        // A query has no empty form: one that reads, to be replaced.
+        PlatformId::Rapid7 => &[(
+            &["query"],
+            "from(event_type = ingress_auth)where(result = \"FAILED\")",
+            true,
+        )],
         PlatformId::GoogleSecops => &[(&["outcome"], "$risk_score = 40", true)],
         PlatformId::Sentinel => &[
             (&["scheduling", "frequency"], "1h", true),

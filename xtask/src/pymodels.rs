@@ -281,6 +281,8 @@ fn models_remaining_platforms() -> Vec<Described> {
         opentide_schema::objects::platform::datadog::DatadogSchedule,
         opentide_schema::objects::platform::datadog::DatadogCalculatedField,
         opentide_schema::objects::platform::datadog::DatadogConfig[Platform],
+        opentide_schema::objects::platform::rapid7::Rapid7Threshold,
+        opentide_schema::objects::platform::rapid7::Rapid7Config[Platform],
     ]
 }
 
@@ -290,6 +292,8 @@ fn leaves() -> Vec<Leaf> {
         ($($ty:path => $hint:expr),+ $(,)?) => { vec![$(leaf::<$ty>($hint)),+] };
     }
     leaves![
+    opentide_schema::objects::platform::rapid7::Rapid7Action => Some("hint::STR"),
+    opentide_schema::objects::platform::rapid7::Rapid7Priority => Some("hint::STR"),
     opentide_schema::objects::platform::datadog::DatadogMethod => Some("hint::STR"),
     opentide_schema::objects::platform::datadog::DatadogSeverity => Some("hint::STR"),
     opentide_schema::objects::platform::datadog::DatadogSource => Some("hint::STR"),

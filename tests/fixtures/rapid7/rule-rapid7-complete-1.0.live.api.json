@@ -1,0 +1,20 @@
+{
+  "method": "POST",
+  "url": "https://eu.rest.logs.insight.rapid7.com/query/logs",
+  "after": "GET https://eu.rest.logs.insight.rapid7.com/management/logs: a log whose event_type is ingress_auth, case-insensitively",
+  "headers": {
+    "x-api-key": "$RAPID7_API_KEY",
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "event_type": [
+      "ingress_auth"
+    ],
+    "leql": {
+      "statement": "where(result ISTARTS-WITH \"FAILED\" AND service = \"VPN\")",
+      "during": {
+        "time_range": "last 1 min"
+      }
+    }
+  }
+}

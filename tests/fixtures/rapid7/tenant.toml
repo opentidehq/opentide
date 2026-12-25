@@ -1,0 +1,14 @@
+# The tenant the fixtures/valid/rule-rapid7-*.yaml rules deploy to, and
+# whose requests are the *.api.json files beside this one.
+[platform]
+enabled = true
+name = "Rapid7 SIEM"
+description = "Custom detection rules of Rapid7 SIEM (InsightIDR), Europe."
+
+[[tenants]]
+name = "rapid7-eu"
+description = "Rapid7 SIEM, eu region"
+strategies = ["RELEASE"]
+[tenants.setup]
+region = "eu"
+api_key = "$RAPID7_API_KEY"

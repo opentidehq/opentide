@@ -533,7 +533,7 @@ fn validate_md_s_offline_and_live_tables_are_the_registry_s() {
     let words = |n: usize| {
         [
             "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-            "eleven", "twelve", "thirteen", "fourteen",
+            "eleven", "twelve", "thirteen", "fourteen", "fifteen",
         ]
         .get(n)
         .copied()
@@ -698,7 +698,7 @@ fn the_backtest_counts_word_available_and_pending_apart() {
 fn count_word(n: usize) -> &'static str {
     [
         "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-        "eleven", "twelve", "thirteen", "fourteen",
+        "eleven", "twelve", "thirteen", "fourteen", "fifteen",
     ]
     .get(n)
     .copied()
@@ -745,6 +745,7 @@ fn prose_names(platform: &str) -> &'static [&'static str] {
         "exabeam" => &["Exabeam"],
         "google_secops" => &["Google SecOps", "Google Security Operations"],
         "datadog" => &["Datadog"],
+        "rapid7" => &["Rapid7"],
         other => panic!("no prose name for the registry platform {other:?}: add one here"),
     }
 }

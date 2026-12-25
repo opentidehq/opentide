@@ -593,7 +593,8 @@ fn a_404_is_gone(platform: &str) -> bool {
             | PlatformId::Graylog
             | PlatformId::Exabeam
             | PlatformId::GoogleSecops
-            | PlatformId::Datadog,
+            | PlatformId::Datadog
+            | PlatformId::Rapid7,
         ) => false,
     }
 }

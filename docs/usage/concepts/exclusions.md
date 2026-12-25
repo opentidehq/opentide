@@ -313,6 +313,7 @@ Each platform has one mode: `inline` (compiled into the query or the rule's own 
 | Exabeam New-Scale SIEM | `exabeam` | available (inline) | every sequence's query |
 | Google Security Operations | `google_secops` | available (inline) | YARA-L, the end of `events` |
 | Datadog Cloud SIEM | `datadog` | available (inline) | every query of the rule |
+| Rapid7 SIEM (beta) | `rapid7` | no (target: inline) | — |
 
 An entry that applies where nothing compiles it is `exclusion_unsupported`, never dropped.
 

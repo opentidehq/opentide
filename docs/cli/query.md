@@ -24,7 +24,7 @@ Give exactly one query: the `[QUERY]` argument (`-` reads stdin), `--query-file`
 
 | Option | What it does |
 |--------|--------------|
-| `--platform` | Required. `sentinel`, `microsoft_defender`, `splunk`, `sentinel_one`, `crowdstrike`, `harfanglab`, `carbon_black_cloud`, `elastic`, `graylog`, `exabeam`, `google_secops` or `datadog`. `sysdig` has no query runner and `bitdefender` has no query runner |
+| `--platform` | Required. `sentinel`, `microsoft_defender`, `splunk`, `sentinel_one`, `crowdstrike`, `harfanglab`, `carbon_black_cloud`, `elastic`, `graylog`, `exabeam`, `google_secops` or `datadog`. `sysdig` has no query runner, `bitdefender` has no query runner and `rapid7` has no query runner yet |
 | `--tenant <name>` | A configured tenant, repeatable, or `all` |
 | `--rule <uuid>` | Run the query this rule deploys |
 | `--file <path>` | Run the query of the rule in this file, saved or not |

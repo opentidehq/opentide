@@ -116,7 +116,8 @@ impl Declares {
             | PlatformId::Bitdefender
             | PlatformId::Exabeam
             | PlatformId::GoogleSecops
-            | PlatformId::Datadog => Self::Nothing,
+            | PlatformId::Datadog
+            | PlatformId::Rapid7 => Self::Nothing,
         }
     }
 

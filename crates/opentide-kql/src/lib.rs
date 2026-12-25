@@ -200,7 +200,8 @@ impl Dialect {
                 | PlatformId::Graylog
                 | PlatformId::Exabeam
                 | PlatformId::GoogleSecops
-                | PlatformId::Datadog,
+                | PlatformId::Datadog
+                | PlatformId::Rapid7,
             )
             | None => Dialect::Sentinel,
         }

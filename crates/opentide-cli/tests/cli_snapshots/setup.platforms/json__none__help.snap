@@ -58,6 +58,9 @@ Options:
       --datadog
           Enable Datadog Cloud SIEM
 
+      --rapid7
+          Enable Rapid7 SIEM (beta, no deploy yet)
+
       --plan
           List the files each step would write, and write nothing
 

@@ -4,7 +4,7 @@
 use opentide_schema::objects::platform::{
     BitdefenderConfig, CarbonBlackConfig, CrowdstrikeConfig, DatadogConfig, ElasticConfig,
     ExabeamConfig, GoogleSecopsConfig, GraylogConfig, HarfangLabConfig, MicrosoftDefenderConfig,
-    SentinelConfig, SentinelOneConfig, SplunkConfig, SysdigConfig,
+    Rapid7Config, SentinelConfig, SentinelOneConfig, SplunkConfig, SysdigConfig,
 };
 use opentide_schema::platforms::{Platform, PlatformId, PlatformKey};
 use serde::Serialize;
@@ -200,7 +200,8 @@ fn tenant_writes(
         | PlatformId::Graylog
         | PlatformId::Exabeam
         | PlatformId::GoogleSecops
-        | PlatformId::Datadog => Ok(deploy::writes_json(&[])),
+        | PlatformId::Datadog
+        | PlatformId::Rapid7 => Ok(deploy::writes_json(&[])),
     }
 }
 
@@ -224,7 +225,8 @@ fn tenant_keys(platform: PlatformId) -> &'static [&'static str] {
         | PlatformId::Graylog
         | PlatformId::Exabeam
         | PlatformId::GoogleSecops
-        | PlatformId::Datadog => &[],
+        | PlatformId::Datadog
+        | PlatformId::Rapid7 => &[],
     }
 }
 
@@ -500,6 +502,7 @@ fn model_config_dump(platform: PlatformId, block: &Json) -> Option<Json> {
         PlatformId::GoogleSecops => model_dump::<GoogleSecopsConfig>(block),
         PlatformId::Graylog => model_dump::<GraylogConfig>(block),
         PlatformId::Datadog => model_dump::<DatadogConfig>(block),
+        PlatformId::Rapid7 => model_dump::<Rapid7Config>(block),
     }
 }
 
@@ -587,6 +590,8 @@ pub fn preview_planned(
         PlatformId::Sentinel => sentinel_preview(cx, rule, tenants, known),
         PlatformId::Sysdig => sysdig_preview(cx, rule, tenants, known),
         PlatformId::GoogleSecops => google_secops_preview(cx, rule, tenants, known),
+        // Not deployed yet: shown as with no tenant.
+        PlatformId::Rapid7 => preview(cx, platform, rule),
     }
 }
 
@@ -1180,6 +1185,10 @@ pub fn preview(cx: &Context<'_>, platform: &PlatformKey, rule: &Rule) -> Json {
         // this match exhaustive; `preview_on` compiles it for the run's
         // tenants (`bitdefender_preview`).
         PlatformId::Bitdefender => dump_entry(platform.as_str(), rule),
+        PlatformId::Rapid7 => match crate::compiler::Rapid7::request(cx, rule, None) {
+            Ok(request) => compiled(rule, request),
+            Err(error) => failure(rule, &error),
+        },
     }
 }
 

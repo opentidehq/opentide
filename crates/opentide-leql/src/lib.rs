@@ -241,6 +241,22 @@ pub fn same_query(a: &str, b: &str) -> bool {
     same::equal(&reading(a), &reading(b))
 }
 
+/// A detection rule's query as Log Search takes it: the event type of its `from` clause,
+/// unquoted, and the clauses after that one. `None` when the query does not parse or has no
+/// `from` clause.
+#[must_use]
+pub fn from_parts(source: &str) -> Option<(&str, &str)> {
+    let (root, parse) = parser::parse(source);
+    if !parse.errors.is_empty() {
+        return None;
+    }
+    let from = root.children().find_map(ast::FromClause::cast)?;
+    let value = from.event_type().and_then(|l| l.text())?.text_range();
+    let written = source.get(usize::from(value.start())..usize::from(value.end()))?;
+    let rest = source.get(usize::from(from.syntax().text_range().end())..)?;
+    Some((quoted::body(written).unwrap_or(written), rest.trim()))
+}
+
 /// What `source` is compared as.
 fn reading(source: &str) -> same::Reading<'_> {
     let (root, parse) = parser::parse(source);

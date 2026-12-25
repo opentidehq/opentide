@@ -16453,7 +16453,8 @@ exit: 0
             "graylog",
             "exabeam",
             "google_secops",
-            "datadog"
+            "datadog",
+            "rapid7"
           ],
           "default": null,
           "envvars": [],
@@ -16675,7 +16676,8 @@ exit: 0
             "graylog",
             "exabeam",
             "google_secops",
-            "datadog"
+            "datadog",
+            "rapid7"
           ],
           "default": null,
           "envvars": [],
@@ -17095,7 +17097,8 @@ exit: 0
             "graylog",
             "exabeam",
             "google_secops",
-            "datadog"
+            "datadog",
+            "rapid7"
           ],
           "default": null,
           "envvars": [],
@@ -17337,7 +17340,8 @@ exit: 0
             "graylog",
             "exabeam",
             "google_secops",
-            "datadog"
+            "datadog",
+            "rapid7"
           ],
           "default": null,
           "envvars": [],
@@ -18173,7 +18177,8 @@ exit: 0
             "graylog",
             "exabeam",
             "google_secops",
-            "datadog"
+            "datadog",
+            "rapid7"
           ],
           "default": null,
           "envvars": [],
@@ -18667,7 +18672,8 @@ exit: 0
             "graylog",
             "exabeam",
             "google_secops",
-            "datadog"
+            "datadog",
+            "rapid7"
           ],
           "default": null,
           "envvars": [],
@@ -18813,7 +18819,8 @@ exit: 0
             "graylog",
             "exabeam",
             "google_secops",
-            "datadog"
+            "datadog",
+            "rapid7"
           ],
           "default": null,
           "envvars": [],
@@ -19325,7 +19332,8 @@ exit: 0
             "graylog",
             "exabeam",
             "google_secops",
-            "datadog"
+            "datadog",
+            "rapid7"
           ],
           "default": null,
           "envvars": [],
@@ -20491,7 +20499,8 @@ exit: 0
             "graylog",
             "exabeam",
             "google_secops",
-            "datadog"
+            "datadog",
+            "rapid7"
           ],
           "default": [],
           "envvars": [],
@@ -20775,7 +20784,8 @@ exit: 0
             "graylog",
             "exabeam",
             "google_secops",
-            "datadog"
+            "datadog",
+            "rapid7"
           ],
           "default": [],
           "envvars": [],
@@ -21193,7 +21203,8 @@ exit: 0
             "graylog",
             "exabeam",
             "google_secops",
-            "datadog"
+            "datadog",
+            "rapid7"
           ],
           "default": [],
           "envvars": [],
@@ -21485,6 +21496,21 @@ exit: 0
           "is_flag": true,
           "multiple": false,
           "name": "datadog",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--rapid7"
+          ],
+          "help": "Enable Rapid7 SIEM (beta, no deploy yet)",
+          "is_flag": true,
+          "multiple": false,
+          "name": "rapid7",
           "required": false,
           "secondary_flags": [],
           "type": "boolean"
@@ -21824,7 +21850,8 @@ exit: 0
             "graylog",
             "exabeam",
             "google_secops",
-            "datadog"
+            "datadog",
+            "rapid7"
           ],
           "default": [],
           "envvars": [],
@@ -23210,7 +23237,8 @@ exit: 0
             "graylog",
             "exabeam",
             "google_secops",
-            "datadog"
+            "datadog",
+            "rapid7"
           ],
           "default": null,
           "envvars": [],

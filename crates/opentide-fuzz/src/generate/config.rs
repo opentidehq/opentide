@@ -263,6 +263,10 @@ fn setup(draw: &mut Draw<'_, '_>, platform: &str) -> Json {
                 entries.push(("deletion", s("archive")));
             }
         }
+        "rapid7" => {
+            entries.push(("region", s("eu")));
+            entries.push(("api_key", secret(draw, "RAPID7_API_KEY")));
+        }
         "datadog" => {
             entries.push(("site", s("datadoghq.eu")));
             entries.push(("api_key", secret(draw, "DD_API_KEY")));
@@ -316,6 +320,7 @@ fn edit(platform: &str) -> (&'static str, &'static str, Json) {
         "exabeam" => "delay",
         "google_secops" => "setup",
         "datadog" => "message",
+        "rapid7" => "recommendation",
         // harfanglab, carbon_black_cloud, sysdig, bitdefender
         _ => "tags",
     };
@@ -621,7 +626,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("config.rs"),
-            0x827a_62c4_1e6c_9e7b,
+            0xcfbd_0ab8_5a6f_0e49,
             |written| {
                 for seed in 0..3_000 {
                     let data = seeded(seed);

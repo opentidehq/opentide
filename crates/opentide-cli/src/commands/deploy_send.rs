@@ -1909,6 +1909,10 @@ impl<'c> Sender<'_, 'c> {
                 | PlatformId::CarbonBlackCloud
                 | PlatformId::Harfanglab,
             ) => self.by_uuid(platform, &batches, log),
+            // The plan leaves its rules out; a caller that asks anyway is told.
+            Some(PlatformId::Rapid7) => Err(Raised::new(format!(
+                "Cannot deploy to {platform}: opentide does not deploy to it yet"
+            ))),
             None if crate::plugins::is_plugin(platform) => self.plugin(platform, &batches, log),
             None => Err(unknown_platform(platform)),
         }

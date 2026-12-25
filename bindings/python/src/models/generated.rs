@@ -61,6 +61,8 @@ plain! {
     schema::objects::platform::harfanglab::SelectionValue => type_hint_union!(hint::STR, hint::SELECTION_ITEMS, hint::BOOL, hint::INT, hint::FLOAT, hint::NONE),
     schema::objects::platform::microsoft_defender::DefenderGrouping => hint::STR,
     schema::objects::platform::microsoft_defender::DefenderIsolationType => hint::STR,
+    schema::objects::platform::rapid7::Rapid7Action => hint::STR,
+    schema::objects::platform::rapid7::Rapid7Priority => hint::STR,
     schema::objects::platform::sentinel::SentinelTechnique => hint::STR,
     schema::objects::platform::sentinel::Suppression => type_hint_union!(hint::STR, hint::BOOL),
     schema::objects::platform::sentinel_one::ConditionType => hint::STR,
@@ -328,6 +330,7 @@ py_model! {
         exabeam: Option<schema::objects::platform::exabeam::ExabeamConfig> = "Exabeam New-Scale SIEM correlation rule (`platform::exabeam::1.0`).",
         google_secops: Option<schema::objects::platform::google_secops::GoogleSecopsConfig> = "Google Security Operations YARA-L 2.0 detection rule (`platform::google_secops::1.0`).",
         datadog: Option<schema::objects::platform::datadog::DatadogConfig> = "Datadog Cloud SIEM detection rule (`platform::datadog::1.0`).",
+        rapid7: Option<schema::objects::platform::rapid7::Rapid7Config> = "Rapid7 SIEM custom detection rule (`platform::rapid7::1.0`, beta).",
     }
 }
 
@@ -2309,6 +2312,42 @@ py_model! {
     }
 }
 
+py_model! {
+    Rapid7Threshold = schema::objects::platform::rapid7::Rapid7Threshold, "Rapid7Threshold", "Detect on the N-th match within a window (`Rapid7Threshold`).";
+    identifier = ;
+    schema_alias = ;
+    rule = ;
+    fields {
+        min: Option<i64> = "The first detection comes on the N-th matching event, 1 to 5,000.",
+        max: Option<i64> = "The last detection comes on the N-th matching event, 1 to 5,000.",
+        within: String = "The window, `<n>m` or `<n>h`, at most `24h`. Sent as `timespan`, in the form of Rapid7's\nexamples (`24h`, `5m`).",
+        group_by: Option<Vec<String>> = "Up to 3 keys: a separate window for each distinct set of values.",
+        count_by: Option<Vec<String>> = "One key: count distinct values instead of events.",
+    }
+}
+
+py_model! {
+    Rapid7Config = schema::objects::platform::rapid7::Rapid7Config, "Rapid7Config", "Rapid7 SIEM custom detection rule (`Rapid7Config`, beta).";
+    identifier = <schema::objects::platform::rapid7::Rapid7Config as schema::objects::platform::PlatformBlock>::SCHEMA_IDENTIFIER;
+    schema_alias = platform_schema: Option<String>;
+    rule = ;
+    fields {
+        enabled: bool = "Whether this platform block is active.",
+        name: String = "Platform-specific rule name.",
+        platform_schema: Option<String> = "Platform schema identifier, for example `platform::sentinel::1.0`.",
+        status: String = "Deployment status of this platform block, from the statuses in `deployment.toml`. Required:\nthe deploy planner selects on it.",
+        flags: Option<Vec<String>> = "Platform flags.",
+        tenants: Option<Vec<String>> = "Target tenant identifiers.",
+        contributors: Option<Vec<String>> = "Platform contributors.",
+        exclusions: Option<Vec<schema::objects::platform::exclusion::Exclusion>> = "Matches this block's query leaves out, per tenant and until a date.",
+        query: String = "The whole LEQL rule: `from(event_type = …)` then one `where(…)`. Sent as `match_value`.",
+        action: Option<schema::objects::platform::rapid7::Rapid7Action> = "What a match does: `alert` (`CREATES_ALERTS`), `investigation`\n(`CREATES_INVESTIGATIONS`), `notable` (`TRACKS_NOTABLE_EVENTS`), `assess`\n(`ASSESS_ACTIVITY`). `OFF` comes only from a `DISABLEMENT` status. Rapid7's own default\nwhen the field is left out is `CREATES_INVESTIGATIONS` (OpenAPI `RuleAction`); deploy\nalways sends it.",
+        priority: Option<schema::objects::platform::rapid7::Rapid7Priority> = "`info`, `low`, `medium`, `high` or `critical`, sent as `priority_level`. Not used with\n`notable` or `assess`. Rapid7's `INHERITED` is never sent.",
+        recommendation: Option<String> = "Advice shown on each detection. White space is collapsed.",
+        threshold: Option<schema::objects::platform::rapid7::Rapid7Threshold> = "Detect on the N-th match within a window, instead of on every match.",
+    }
+}
+
 /// `opentide._native.models`: every class, under its Pydantic name, and
 /// [`ValidationError`]. The binding exports it as a submodule.
 #[rustfmt::skip]
@@ -2532,6 +2571,10 @@ pub mod models {
     use super::ObjectiveV1_1;
     #[pymodule_export]
     use super::Organisation;
+    #[pymodule_export]
+    use super::Rapid7Config;
+    #[pymodule_export]
+    use super::Rapid7Threshold;
     #[pymodule_export]
     use super::ResponseProcedure;
     #[pymodule_export]

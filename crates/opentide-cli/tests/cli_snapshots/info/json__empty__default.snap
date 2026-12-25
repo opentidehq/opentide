@@ -258,6 +258,24 @@ exit: 0
       "maturity": "stable",
       "name": "datadog",
       "tenants": []
+    },
+    {
+      "backtest": {
+        "fidelity": null,
+        "state": "unsupported"
+      },
+      "can_deploy": false,
+      "can_query": false,
+      "can_validate": false,
+      "enabled": false,
+      "exclusions": {
+        "mode": "inline",
+        "state": "pending"
+      },
+      "maturity": "beta",
+      "name": "rapid7",
+      "reason": "built from Rapid7's published sources alone: no request has been sent to a Rapid7 organisation",
+      "tenants": []
     }
   ],
   "repo": "<WS>",

@@ -304,9 +304,9 @@ fn models_siem() -> Vec<Model> {
     ]
 }
 
-/// The Exabeam, Google SecOps and Datadog models.
+/// The Exabeam, Google SecOps, Datadog and Rapid7 models.
 fn models_cloud_siem() -> Vec<Model> {
-    use platform::{datadog, exabeam, google_secops};
+    use platform::{datadog, exabeam, google_secops, rapid7};
     models![
         exabeam::ExabeamThreshold,
         exabeam::ExabeamSequence,
@@ -327,6 +327,8 @@ fn models_cloud_siem() -> Vec<Model> {
         datadog::DatadogSchedule,
         datadog::DatadogCalculatedField,
         datadog::DatadogConfig,
+        rapid7::Rapid7Threshold,
+        rapid7::Rapid7Config,
     ]
 }
 

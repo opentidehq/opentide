@@ -101,6 +101,10 @@ fn object_schemas() -> Vec<(String, Value)> {
             "DatadogConfig",
             schemars::schema_for!(platform::DatadogConfig),
         ),
+        (
+            "Rapid7Config",
+            schemars::schema_for!(platform::Rapid7Config),
+        ),
     ];
     schemas
         .drain(..)
