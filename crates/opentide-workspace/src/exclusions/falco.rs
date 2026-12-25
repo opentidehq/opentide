@@ -44,6 +44,10 @@ pub(super) struct Rule {
     /// The rule's event source; `None` for a tuning of a rule that is not a
     /// Falco default rule, whose source the block does not say.
     source: Option<String>,
+    /// The rule the block tunes, when the block names no source itself.
+    tuned: Option<String>,
+    /// The source of the tuned rule on each tenant whose snapshot has it.
+    on_tenants: std::collections::BTreeMap<String, String>,
     /// The names of the block's own exceptions that start with [`PREFIX`].
     reserved: Vec<String>,
     /// The block's lists, by name.
@@ -62,16 +66,18 @@ impl Rule {
             _ => Vec::new(),
         };
         let name = |item: &Json| item.get("name").map(Json::to_text);
-        let source = match (text("source"), text("append_to_rule")) {
-            (Some(source), _) => Some(source.to_owned()),
-            (None, Some(tuned)) => Catalog::cached()
-                .rules
-                .get(tuned)
-                .map(|rule| rule.source.clone()),
-            (None, None) => Some(opentide_falco::DEFAULT_SOURCE.to_owned()),
+        let (source, tuned) = match (text("source"), text("append_to_rule")) {
+            (Some(source), _) => (Some(source.to_owned()), None),
+            (None, Some(tuned)) => {
+                let default = Catalog::cached().rules.get(tuned);
+                (default.map(|rule| rule.source.clone()), Some(tuned))
+            }
+            (None, None) => (Some(opentide_falco::DEFAULT_SOURCE.to_owned()), None),
         };
         Self {
             source,
+            tuned: tuned.map(str::to_owned),
+            on_tenants: std::collections::BTreeMap::new(),
             reserved: items(block, "exceptions")
                 .iter()
                 .filter_map(name)
@@ -85,6 +91,46 @@ impl Rule {
                 })
                 .collect(),
         }
+    }
+
+    /// Keeps, of `sources`, the tuned rule's on each tenant. A source this
+    /// opentide does not know says nothing of what its agent takes, so the
+    /// rule's stays unknown there.
+    pub(super) fn learn(&mut self, sources: &opentide_core::sysdig::RuleSources) {
+        let Some(tuned) = &self.tuned else {
+            return;
+        };
+        self.on_tenants = sources
+            .iter()
+            .filter_map(|(tenant, rules)| Some((tenant, rules.get(tuned)?)))
+            .filter(|(_, source)| opentide_core::sysdig::source(source).is_some())
+            .map(|(tenant, source)| (tenant.clone(), source.clone()))
+            .collect();
+    }
+
+    /// The rule's source on `tenant`: its snapshot's, else the block's. For
+    /// no tenant (`""`), one that some tenant's snapshot gives, not `windows`
+    /// where they differ: each tenant's own compile holds it to its source.
+    pub(super) fn source_on(&self, tenant: &str) -> Option<&str> {
+        let any = || {
+            let sources = tenant.is_empty().then(|| self.on_tenants.values())?;
+            sources.min_by_key(|source| *source == WINDOWS)
+        };
+        self.on_tenants
+            .get(tenant)
+            .or_else(any)
+            .or(self.source.as_ref())
+            .map(String::as_str)
+    }
+
+    /// The rule as `tenant` has it, when its snapshot gives another source
+    /// than the block does.
+    pub(super) fn on(&self, tenant: &str) -> Option<Self> {
+        let source = self.source_on(tenant);
+        (source != self.source.as_deref()).then(|| Self {
+            source: source.map(str::to_owned),
+            ..self.clone()
+        })
     }
 
     /// The first of the block's own exceptions named as opentide names the
@@ -160,8 +206,9 @@ impl Rule {
                  there; `contains` compiles",
             ),
             None => Some(
-                "on a tuning of a rule whose event source opentide does not know (it is no \
-                 Falco default rule), and a windows one cannot take it; `contains` compiles",
+                "on a tuning of a rule whose event source opentide does not know, and a windows \
+                 one cannot take it: `contains` compiles, and `opentide sync sysdig` writes the \
+                 tenant's rules, which give the source",
             ),
             Some(_) => None,
         }

@@ -120,14 +120,15 @@ fn compiled(
 
 /// Sysdig's goldens are the rule's `exceptions`: the block's own, then one for
 /// each entry. `part` is the rule's event source, or `tuning` for a tuning of
-/// a rule whose source the block does not say.
+/// a rule whose source the block does not say; `snapshot` is then the source
+/// the tenant's snapshot gives the rule.
 #[test]
 fn sysdig_goldens() {
     let document = opentide_schema::node::load(SYSDIG).unwrap();
     let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
     assert_eq!(text(&goldens, "platform"), Some("sysdig"));
     let cases = goldens["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 49);
+    assert_eq!(cases.len(), 55);
     let sysdig = PlatformId::Sysdig;
     let found: Vec<String> = cases
         .iter()
@@ -139,7 +140,12 @@ fn sysdig_goldens() {
                 Some("tuning") => block["append_to_rule"] = "A rule Falco does not ship".into(),
                 Some(source) => block["source"] = source.into(),
             }
-            let target = Target::of(sysdig, Some(&Json::from(&block)), "r");
+            let sources = text(case, "snapshot").map(|source| {
+                let rule = ("A rule Falco does not ship".to_owned(), source.to_owned());
+                ("contoso".to_owned(), [rule].into())
+            });
+            let target = Target::of(sysdig, Some(&Json::from(&block)), "r")
+                .with_rule_sources(&sources.into_iter().collect());
             let found = compiled(case, sysdig, "", &target).map(|exceptions| {
                 let mut all = base.as_array().unwrap().clone();
                 all.extend(serde_json::from_str::<Vec<serde_json::Value>>(&exceptions).unwrap());

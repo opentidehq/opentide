@@ -305,12 +305,14 @@ fn read(fs: &dyn FileSystem, roots: &Roots) -> Result<Merged, ConfigError> {
         Some(dir) if !roots.tide_workspace => read_folder(fs, dir, false, &mut files_read)?,
         _ => None,
     };
-    let resolved = resolve(&Instance {
+    let mut resolved = resolve(&Instance {
         workspace: own.as_ref(),
         parent: parent.as_ref(),
         skip_parent: roots.tide_workspace,
     })
     .map_err(ConfigError::Resolve)?;
+    resolved.sysdig_rule_sources =
+        std::sync::Arc::new(crate::catalogs::sysdig::rule_sources(fs, &roots.workspace));
     let mut folders = vec![own_dir];
     if let Some(dir) = parent_dir.filter(|_| !roots.tide_workspace) {
         folders.push(dir);

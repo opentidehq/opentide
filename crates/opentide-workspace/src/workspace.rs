@@ -1271,8 +1271,10 @@ impl Workspace {
     /// the order of the families.
     #[must_use]
     pub fn configuration_changed(&self) -> bool {
-        !config::resolve_only(self.fs.as_ref(), &self.roots)
-            .is_ok_and(|now| now.tree == self.config.resolved.tree)
+        !config::resolve_only(self.fs.as_ref(), &self.roots).is_ok_and(|now| {
+            let then = &self.config.resolved;
+            now.tree == then.tree && now.sysdig_rule_sources == then.sysdig_rule_sources
+        })
     }
 
     /// Drops the index and the parsed files, and with them each node tree the
@@ -1586,14 +1588,15 @@ fn nested_changed(before: &Index, after: &Index, forms: &[Vec<PathBuf>]) -> Vec<
 }
 
 impl Workspace {
-    /// Whether a change is in, or contains, a folder the configuration reads.
+    /// Whether a change is in, or contains, a folder the configuration reads:
+    /// its own, and the Sysdig tenants' snapshots, whose rules' sources it holds.
     fn touches_configuration(&self, forms: &[Vec<PathBuf>]) -> bool {
         let touches =
             |folder: &Path, path: &Path| path.starts_with(folder) || folder.starts_with(path);
+        let snapshots = crate::catalogs::sysdig::folder(self.root(), "");
         forms.iter().flatten().any(|path| {
-            self.config
-                .folders
-                .iter()
+            (self.config.folders.iter())
+                .chain([&snapshots])
                 .any(|folder| touches(folder, path))
         })
     }

@@ -47,6 +47,8 @@ pub struct Context {
     pub tenants: BTreeMap<String, Vec<String>>,
     /// `exclusions.toml`, with its `[settings]`.
     pub file: Arc<WorkspaceExclusions>,
+    /// The event source of each rule in the Sysdig tenants' snapshots.
+    pub sysdig_rule_sources: Arc<opentide_core::sysdig::RuleSources>,
 }
 
 impl Default for Context {
@@ -57,6 +59,7 @@ impl Default for Context {
             reference: today,
             tenants: BTreeMap::new(),
             file: Arc::default(),
+            sysdig_rule_sources: Arc::default(),
         }
     }
 }
@@ -373,23 +376,23 @@ pub(super) fn modified_adds_alerts(
         return Vec::new();
     }
     let rule = label(root, uuid);
-    let before = compiler::Target::of(id, Some(&written), rule.clone());
-    let after = compiler::Target::of(id, Some(&sent), rule);
-    let reaches = |entry: &Exclusion| {
-        tenants
-            .iter()
-            .any(|tenant| compiler::applies(entry, tenant, context.today))
+    let target = |block: &Json| {
+        compiler::Target::of(id, Some(block), rule.clone())
+            .with_rule_sources(&context.sysdig_rule_sources)
     };
-    let judge = |target: &compiler::Target, entry: &Exclusion, file: bool| {
+    let (before, after) = (target(&written), target(&sent));
+    let judge = |target: &compiler::Target, entry: &Exclusion, file: bool, tenant: &str| {
         target
             .adds_alerts(entry, file)
             .map(|message| (codes::EXCLUSION_ADDS_ALERTS, message))
-            .or_else(|| target.cannot_compile(entry))
+            .or_else(|| target.cannot_compile(entry, tenant))
     };
     let judged = |entry: &Exclusion, file: bool| {
-        (reaches(entry) && judge(&before, entry, file).is_none())
-            .then(|| judge(&after, entry, file))
-            .flatten()
+        tenants
+            .iter()
+            .filter(|tenant| compiler::applies(entry, tenant, context.today))
+            .filter(|tenant| judge(&before, entry, file, tenant).is_none())
+            .find_map(|tenant| judge(&after, entry, file, tenant))
     };
     let mut found = Vec::new();
     // A faulty list or file has its own findings.
@@ -800,7 +803,8 @@ pub fn compiled_block(
         },
         |tenant| vec![tenant.to_owned()],
     );
-    let target = compiler::Target::of(platform, Some(&block), label(root, uuid));
+    let target = compiler::Target::of(platform, Some(&block), label(root, uuid))
+        .with_rule_sources(&context.sysdig_rule_sources);
     let variants = bases
         .iter()
         .map(|base| compiler::variants(base, &own, &shared, &target, &tenants, context.today))

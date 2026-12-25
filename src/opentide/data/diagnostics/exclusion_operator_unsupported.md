@@ -15,7 +15,7 @@ opentide never compiles a filter that excludes more or less than the entry says.
 | Elastic | `raw` on a rule that is not `esql`; on such a rule, a field ECS types as `text` |
 | Exabeam | an IPv6 `cidr`, and `cidr` on a field that holds no IP address; a number or a boolean without quotes on a text field, which `:` matches as one word of the value (write `is: "4625"`); a string on a number, boolean or time field |
 | Google SecOps | `is: 0` and `is: false`, which a missing field equals |
-| Sysdig | `raw`; `cidr` on a field that is no network field (write `fd.snet`, not `fd.sip`); a number the field cannot hold, or an unquoted `1.10` on a text; on `evt.type`, all but `is` with the name of an event; on a `windows` rule, and on a tuning of a rule that is no Falco default rule, a text with a letter except through `contains` |
+| Sysdig | `raw`; `cidr` on a field that is no network field (write `fd.snet`, not `fd.sip`); a number the field cannot hold, or an unquoted `1.10` on a text; on `evt.type`, all but `is` with the name of an event; on a `windows` rule, and on a tuning of a rule whose event source is not known (run `opentide sync sysdig`), a text with a letter except through `contains` |
 
 ## Example
 

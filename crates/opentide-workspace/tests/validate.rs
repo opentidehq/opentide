@@ -5140,6 +5140,72 @@ configurations:
         );
     }
 
+    /// #5070: a tuning's entries compile by the source each tenant's snapshot
+    /// gives the rule. The finding is of the tenants whose source refuses it,
+    /// not hidden by one that takes it, whichever comes first.
+    #[test]
+    fn a_tunings_source_is_each_tenants_snapshots() {
+        let on = |snapshots: &[(&str, &str)], filter: &str| {
+            let fs = excluding("sysdig", &entry("a", ""));
+            let mut tenants = String::from("[platform]\nenabled = true\n");
+            for (tenant, rules) in snapshots {
+                tenants.push_str(&format!("\n[[tenants]]\nname = \"{tenant}\"\n"));
+                if rules.is_empty() {
+                    continue;
+                }
+                let folder = format!("/ws/.opentide/catalogs/sysdig/{tenant}");
+                fs.write(
+                    format!("{folder}/meta.json"),
+                    format!(
+                        r#"{{"taken": "t", "tenant": "{tenant}", "url": "https://x.example"}}"#
+                    ),
+                );
+                for file in ["policies", "macros", "lists"] {
+                    fs.write(format!("{folder}/{file}.json"), "[]");
+                }
+                fs.write(format!("{folder}/rules.json"), *rules);
+            }
+            fs.write(
+                "/ws/.opentide/configurations/platforms/sysdig.toml",
+                tenants,
+            );
+            fs.write(
+                "/ws/objects/rules/a.yaml",
+                format!(
+                    "{}configurations:\n  sysdig:\n    status: X\n    append_to_rule: Mine\n    \
+                     exclusions:\n      - name: a\n        reason: r\n        owner: o\n        \
+                     match: [{filter}]\n",
+                    rule(U1, "A")
+                ),
+            );
+            let found = on_pinned_day(&fs);
+            exclusion_codes(&found)
+                .into_iter()
+                .map(|(code, ..)| code.to_owned())
+                .collect::<Vec<_>>()
+        };
+        let is = "{field: proc.name, is: b}";
+        let syscall = r#"[{"ids": [1], "name": "Mine", "source": "syscall", "tunings": []}]"#;
+        let windows = r#"[{"ids": [1], "name": "Mine", "source": "windows", "tunings": []}]"#;
+        let refused = ["exclusion_operator_unsupported"];
+        assert_eq!(on(&[("eu", syscall)], is), [""; 0]);
+        assert_eq!(on(&[("eu", windows)], is), refused);
+        assert_eq!(on(&[("eu", syscall), ("us", windows)], is), refused);
+        assert_eq!(on(&[("eu", windows), ("us", syscall)], is), refused);
+        // No snapshot, one without the rule, one with a source opentide does
+        // not know, and one that does not read: the source is not known.
+        let other = r#"[{"ids": [1], "name": "Mine", "source": "new", "tunings": []}]"#;
+        for rules in ["", "[]", other, "{"] {
+            assert_eq!(on(&[("eu", rules)], is), refused, "{rules}");
+            let contains = "{field: proc.name, contains: b}";
+            assert_eq!(on(&[("eu", rules)], contains), [""; 0], "{rules}");
+        }
+        // The fields are that source's too.
+        let cloud = r#"[{"ids": [1], "name": "Mine", "source": "awscloudtrail", "tunings": []}]"#;
+        assert_eq!(on(&[("eu", cloud)], is), ["exclusion_field"]);
+        assert_eq!(on(&[("eu", cloud)], "{field: ct.user, is: b}"), [""; 0]);
+    }
+
     /// A modifier that makes the rule a `windows` one on a tenant leaves an
     /// entry the deploy there refuses: `validate` says so on the entry.
     #[test]
