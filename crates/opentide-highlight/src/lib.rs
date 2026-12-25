@@ -1530,7 +1530,7 @@ const KQL_STRING_MATCH: &str = r#"(?:(?<![A-Za-z0-9_$])[hH])?(?:@"(?:[^"]|"")*"|
 
 /// A KQL number in the TextMate grammar: hexadecimal (`0x1F`, `0X1f`, `0x`)
 /// or decimal, with an exponent (`1.5e3`). Timespans (`5m`) stay plain.
-const KQL_NUMBER_MATCH: &str = r"\b(?:0[xX][0-9A-Fa-f]*|[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)\b";
+const KQL_NUMBER_MATCH: &str = r"\b(?:0[xX][0-9A-Fa-f]+|[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)\b";
 
 /// Generate TextMate / Monaco / Helix maps from the frozen spec.
 ///
@@ -2778,7 +2778,7 @@ mod kql_tm_literals {
                 "number",
                 "x == 0x1F or y == 0X1f or z == 0x or w == 12.5 or v == 0xFFFFFFFFFFFFFFFF or u == 1.5e3"
             ),
-            ["0x1F", "0X1f", "0x", "12.5", "0xFFFFFFFFFFFFFFFF", "1.5e3"]
+            ["0x1F", "0X1f", "12.5", "0xFFFFFFFFFFFFFFFF", "1.5e3"]
         );
     }
 

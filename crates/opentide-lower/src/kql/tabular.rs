@@ -1154,7 +1154,8 @@ impl Kql<'_> {
                     table,
                     right.as_ref(),
                     kind.as_deref(),
-                    &on,
+                    // `join R where P`: a condition, not pairs of keys.
+                    of.where_token().is_none().then_some(on.as_slice()),
                     env,
                     node,
                     false,
@@ -1165,7 +1166,15 @@ impl Kql<'_> {
                 let kind = kind.unwrap_or_else(|| "leftouter".to_owned());
                 let on: Vec<Expr> = of.exprs().collect();
                 let right = of.tabular_source();
-                self.joined(table, right.as_ref(), Some(&kind), &on, env, node, true)
+                self.joined(
+                    table,
+                    right.as_ref(),
+                    Some(&kind),
+                    Some(&on),
+                    env,
+                    node,
+                    true,
+                )
             }
             TabularOperator::MvExpandOperator(of) => self.expanded_rows(table, of, env),
             TabularOperator::MvApplyOperator(of) => self.applied(table, of, env),
@@ -1846,7 +1855,7 @@ impl Kql<'_> {
         left: Table,
         right: Option<&TabularSource>,
         kind: Option<&str>,
-        on: &[Expr],
+        on: Option<&[Expr]>,
         env: &Scope,
         node: &SyntaxNode,
         looks_up: bool,
@@ -1859,17 +1868,19 @@ impl Kql<'_> {
         let right = Self::unordered(right);
         let mut pairs: Vec<(Term, Term)> = Vec::new();
         let mut same: Vec<(String, String)> = Vec::new();
-        for of in on {
-            if !self.pairs(of, &left, &right, &mut pairs, &mut same) {
-                let text = self.text(node).to_owned();
-                let of = Boxed::new(
-                    if looks_up { "lookup" } else { "join" },
-                    Why::Unsupported,
-                    vec![BoxArgument::Of(Term::text(&text))],
-                );
-                let plan = Plan::boxed(of, vec![left.plan, right.plan], BoxRows::Any);
-                return Self::nowhere(plan);
-            }
+        let paired = on.is_some_and(|on| {
+            on.iter()
+                .all(|of| self.pairs(of, &left, &right, &mut pairs, &mut same))
+        });
+        if !paired {
+            let text = self.text(node).to_owned();
+            let of = Boxed::new(
+                if looks_up { "lookup" } else { "join" },
+                Why::Unsupported,
+                vec![BoxArgument::Of(Term::text(&text))],
+            );
+            let plan = Plan::boxed(of, vec![left.plan, right.plan], BoxRows::Any);
+            return Self::nowhere(plan);
         }
         let flavour = kind.unwrap_or("innerunique");
         let (join, swapped) = match flavour {

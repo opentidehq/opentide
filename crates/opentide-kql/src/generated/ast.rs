@@ -1996,7 +1996,7 @@ impl UnionOperator {
     }
 }
 
-/// `DatatableExpression = 'datatable' '(' DatatableColumn (',' DatatableColumn)* ')' '[' (Expr (',' Expr)* ','?)? ']'`
+/// `DatatableExpression = 'datatable' '(' (DatatableColumn (',' DatatableColumn)* ','?)? ')' '[' (Expr (',' Expr)* ','?)? ']'`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DatatableExpression {
     syntax: SyntaxNode,
@@ -2091,7 +2091,7 @@ impl DatatableExpression {
     }
 }
 
-/// `ExternaldataExpression = name:('externaldata' | 'external_data') OperatorOption* '(' DatatableColumn (',' DatatableColumn)* ','? ')' '[' Expr (',' Expr)* ','? ']' ('with' '(' OperatorOption (',' OperatorOption)* ')')?`
+/// `ExternaldataExpression = name:('externaldata' | 'external_data') OperatorOption* '(' (DatatableColumn (',' DatatableColumn)* ','?)? ')' '[' Expr (',' Expr)* ','? ']' ('with' '(' OperatorOption (',' OperatorOption)* ')')?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ExternaldataExpression {
     syntax: SyntaxNode,
@@ -3521,7 +3521,7 @@ impl SummarizeOperator {
     }
 }
 
-/// `JoinOperator = 'join' OperatorOption* TabularSource 'on' Expr (',' Expr)*`
+/// `JoinOperator = 'join' OperatorOption* TabularSource ('on' | 'where') Expr (',' Expr)*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct JoinOperator {
     syntax: SyntaxNode,
@@ -3554,6 +3554,7 @@ impl JoinOperator {
             &[SyntaxKind::TABULAR_SOURCE as u16],
         );
         probe.token("on_token", self.on_token(), &[T![on] as u16]);
+        probe.token("where_token", self.where_token(), &[T![where] as u16]);
         probe.nodes(
             "exprs",
             self.exprs(),
@@ -3595,6 +3596,10 @@ impl JoinOperator {
     /// The token child.
     pub fn on_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![on])
+    }
+    /// The token child.
+    pub fn where_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![where])
     }
     /// The `Expr` children.
     pub fn exprs(&self) -> AstChildren<Expr> {
@@ -12188,14 +12193,17 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::DATATABLE_EXPRESSION as u16,
         name: "DatatableExpression",
-        text: "'datatable' '(' DatatableColumn (',' DatatableColumn)* ')' '[' (Expr (',' Expr)* ','?)? ']'",
+        text: "'datatable' '(' (DatatableColumn (',' DatatableColumn)* ','?)? ')' '[' (Expr (',' Expr)* ','?)? ']'",
         rule: Rule::Seq(&[
             Rule::Kind(T![datatable] as u16),
             Rule::Kind(T!['('] as u16),
-            Rule::Kind(SyntaxKind::DATATABLE_COLUMN as u16),
-            Rule::Rep(&Rule::Seq(&[
-                Rule::Kind(T![,] as u16),
+            Rule::Opt(&Rule::Seq(&[
                 Rule::Kind(SyntaxKind::DATATABLE_COLUMN as u16),
+                Rule::Rep(&Rule::Seq(&[
+                    Rule::Kind(T![,] as u16),
+                    Rule::Kind(SyntaxKind::DATATABLE_COLUMN as u16),
+                ])),
+                Rule::Opt(&Rule::Kind(T![,] as u16)),
             ])),
             Rule::Kind(T![')'] as u16),
             Rule::Kind(T!['['] as u16),
@@ -12251,7 +12259,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::EXTERNALDATA_EXPRESSION as u16,
         name: "ExternaldataExpression",
-        text: "name:('externaldata' | 'external_data') OperatorOption* '(' DatatableColumn (',' DatatableColumn)* ','? ')' '[' Expr (',' Expr)* ','? ']' ('with' '(' OperatorOption (',' OperatorOption)* ')')?",
+        text: "name:('externaldata' | 'external_data') OperatorOption* '(' (DatatableColumn (',' DatatableColumn)* ','?)? ')' '[' Expr (',' Expr)* ','? ']' ('with' '(' OperatorOption (',' OperatorOption)* ')')?",
         rule: Rule::Seq(&[
             Rule::Alt(&[
                 Rule::Kind(T![externaldata] as u16),
@@ -12259,12 +12267,14 @@ pub static RULES: &[NodeRule] = &[
             ]),
             Rule::Rep(&Rule::Kind(SyntaxKind::OPERATOR_OPTION as u16)),
             Rule::Kind(T!['('] as u16),
-            Rule::Kind(SyntaxKind::DATATABLE_COLUMN as u16),
-            Rule::Rep(&Rule::Seq(&[
-                Rule::Kind(T![,] as u16),
+            Rule::Opt(&Rule::Seq(&[
                 Rule::Kind(SyntaxKind::DATATABLE_COLUMN as u16),
+                Rule::Rep(&Rule::Seq(&[
+                    Rule::Kind(T![,] as u16),
+                    Rule::Kind(SyntaxKind::DATATABLE_COLUMN as u16),
+                ])),
+                Rule::Opt(&Rule::Kind(T![,] as u16)),
             ])),
-            Rule::Opt(&Rule::Kind(T![,] as u16)),
             Rule::Kind(T![')'] as u16),
             Rule::Kind(T!['['] as u16),
             Rule::Alt(&[
@@ -13033,12 +13043,12 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::JOIN_OPERATOR as u16,
         name: "JoinOperator",
-        text: "'join' OperatorOption* TabularSource 'on' Expr (',' Expr)*",
+        text: "'join' OperatorOption* TabularSource ('on' | 'where') Expr (',' Expr)*",
         rule: Rule::Seq(&[
             Rule::Kind(T![join] as u16),
             Rule::Rep(&Rule::Kind(SyntaxKind::OPERATOR_OPTION as u16)),
             Rule::Kind(SyntaxKind::TABULAR_SOURCE as u16),
-            Rule::Kind(T![on] as u16),
+            Rule::Alt(&[Rule::Kind(T![on] as u16), Rule::Kind(T![where] as u16)]),
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),

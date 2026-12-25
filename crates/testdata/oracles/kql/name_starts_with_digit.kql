@@ -1,0 +1,6 @@
+let 3p = 5;
+SecurityEvent
+| project 3plogTime = TimeGenerated, EventID, Computer
+| where EventID > 3p and 3plogTime > ago(5milli)
+| summarize 5_Min_Count = dcount(Computer), 3rdPartyApp = countif(EventID == 1) by bin(5Minutebin = 3plogTime, 5m)
+| where 5_Min_Count > 1

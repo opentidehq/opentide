@@ -25,7 +25,7 @@ use opentide_parse::walk::{
     shape,
 };
 use rowan::NodeOrToken;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use vstd::prelude::*;
 
@@ -905,14 +905,26 @@ fn type_name(name: &SyntaxToken, lines: &LineIndex, out: &mut Vec<Diagnostic>) {
     );
 }
 
-/// Parameters of a function definition that take a table, `(T:(x:string))`
-/// or `(T:(*))`: inside the body their names are tables.
-fn tabular_parameters(definition: &ast::FunctionDefinition) -> Vec<String> {
+/// The parameters of a function definition, and whether each takes a table,
+/// `(T:(x:string))` or `(T:(*))`: inside the body its name is a table. A
+/// scalar one names none, but may stand in a set, where a table may too: `X in
+/// (names)` (#5200).
+fn parameters(definition: &ast::FunctionDefinition) -> BTreeMap<String, bool> {
     definition
         .parameters()
-        .filter(|p| p.r#type().and_then(|t| t.table_type()).is_some())
-        .filter_map(|p| p.name().map(|t| name_text(&t).to_owned()))
+        .filter_map(|p| {
+            let tabular = p.r#type().and_then(|t| t.table_type()).is_some();
+            Some((name_text(&p.name()?).to_owned(), tabular))
+        })
         .collect()
+}
+
+/// Whether the table at `index` is read inside a set, `in (…)`.
+fn in_a_set(nodes: &[SyntaxNode], walk: &ScopeWalk, index: usize) -> bool {
+    std::iter::successors(walk.parent(index), |&above| walk.parent(above))
+        .filter_map(|above| nodes.get(above))
+        .take_while(|above| above.kind() != K::FUNCTION_DEFINITION)
+        .any(|above| above.kind() == K::EXPRESSION_LIST)
 }
 
 /// Whether a `union` has `isfuzzy=true`.
@@ -2535,7 +2547,7 @@ proof fn lemma_step_chain(
 /// names to its body's `let` names, as a layer over the scope it is in, for
 /// the nodes below it (deeper, until the depth comes back to its own). Each
 /// layer holds its own parameters only: copying the scope's names for each
-/// function made `n` functions with tabular parameters quadratic (#1424).
+/// function made `n` functions with parameters quadratic (#1424).
 /// Returns how many names the layers hold, the work count a test bounds.
 fn tables(
     walked: &Walked<SyntaxNode>,
@@ -2549,15 +2561,14 @@ fn tables(
     }
     let nodes = walked.nodes();
     let count = nodes.len();
-    // Each function definition's tabular parameters, when it has some: its
+    // Each function definition's parameters, when it has some: its
     // layer. A query with no function definition allocates neither list.
     let any = holds(nodes, K::FUNCTION_DEFINITION);
     let (walk, params) = walked_scopes(walked, any, &mut |node: &SyntaxNode| {
         if node.kind() != K::FUNCTION_DEFINITION {
             return None;
         }
-        let names = with_ast(node, |d| tabular_parameters(&d)).unwrap_or_default();
-        (!names.is_empty()).then(|| names.into_iter().collect::<BTreeSet<String>>())
+        with_ast(node, |d| parameters(&d)).filter(|names| !names.is_empty())
     });
     // `Some` for every tree (proved, `walked_scopes`): the `None` path, which
     // checks no table, stays total.
@@ -2605,13 +2616,13 @@ fn tables(
             && let Some(name) = with_ast(node, |t: ast::TableRef| t.table()).flatten()
         {
             let over = walk.functions_over(index);
+            let in_a_set = std::cell::LazyCell::new(|| in_a_set(nodes, &walk, index));
             let binds = |name: &str| {
                 lets.contains(name)
                     || over.iter().any(|&j| {
-                        params
-                            .get(j)
-                            .and_then(Option::as_ref)
-                            .is_some_and(|names| names.contains(name))
+                        let names = params.get(j).and_then(Option::as_ref);
+                        let found = names.and_then(|names| names.get(name));
+                        found.is_some_and(|tabular| *tabular || *in_a_set)
                     })
                     || (partitioned && is_partition_key(node, name))
             };
@@ -2641,9 +2652,12 @@ fn tables(
                             .map(|t| name_text(&t).to_owned())
                     })
                     .or_else(|| {
-                        over.iter().find_map(|&j| {
-                            params.get(j)?.as_ref()?.iter().find(|p| same(p)).cloned()
-                        })
+                        over.iter()
+                            .find_map(|&j| {
+                                let mut names = params.get(j)?.as_ref()?.iter();
+                                names.find(|(p, tabular)| **tabular && same(p))
+                            })
+                            .map(|(p, _)| p.clone())
                     })
             };
             check_table_named(
@@ -2656,7 +2670,7 @@ fn tables(
             );
         }
     }
-    params.iter().flatten().map(BTreeSet::len).sum()
+    params.iter().flatten().map(BTreeMap::len).sum()
 }
 
 #[cfg(test)]
@@ -2765,7 +2779,7 @@ mod tests {
         let lets = let_names(walked.nodes());
         let mut out = Vec::new();
         let held = tables(&walked, &LineIndex::new(&source), &catalog, &lets, &mut out);
-        assert_eq!(held, n + 2);
+        assert_eq!(held, 2 * n + 2);
         // A parameter is not a table; an unknown name still is reported.
         assert!(out.iter().all(|d| !d.message.contains("'T'")), "{out:?}");
         assert!(
@@ -2824,6 +2838,38 @@ mod tests {
                  f(SigninLogs)"
             ),
             vec!["D".to_string()]
+        );
+    }
+
+    /// A scalar parameter in an `in (…)`, where a table may stand too, is the
+    /// parameter, though a table has its name in another case (#5200).
+    #[test]
+    fn a_dynamic_parameter_in_a_set_is_no_table() {
+        let codes = |source: &str| {
+            let catalog = Catalog::for_workspace(Dialect::Sentinel, source);
+            analyze(source, &catalog)
+                .diagnostics
+                .into_iter()
+                .map(|d| d.code)
+                .collect::<Vec<_>>()
+        };
+        for source in [
+            "let f = view (span:timespan, operation:dynamic) { AuditLogs \
+             | where OperationName in~ (operation) and TimeGenerated > ago(span) };\n\
+             f(1d, dynamic(['a']))",
+            "let f = (operation:dynamic) { AuditLogs \
+             | where OperationName in (operation | take 1) };\nf(dynamic(['a']))",
+            "let f = (heartbeat:dynamic) { let g = () { AuditLogs \
+             | where OperationName !in (heartbeat) }; g() };\nf(dynamic(['a']))",
+        ] {
+            assert_eq!(codes(source), Vec::<&str>::new(), "{source}");
+        }
+        assert_eq!(
+            codes(
+                "let f = (operation:dynamic) { print operation };\n\
+                 AuditLogs | where OperationName in (operation)"
+            ),
+            [codes::KQL_TABLE_MISSPELT]
         );
     }
 

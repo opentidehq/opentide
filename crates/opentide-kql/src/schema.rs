@@ -700,6 +700,8 @@ enum Ctx<'s> {
     One(&'s Schema),
     /// A join or lookup condition: `$left.X`, `$right.X`, or `X` on both sides.
     Join(&'s Schema, &'s Schema),
+    /// The condition of a `join … where`: `X` on either side.
+    Either(&'s Schema, &'s Schema),
 }
 
 // Functions whose arguments are literals of their type, not expressions over
@@ -1102,6 +1104,74 @@ pub(crate) enum AggArg {
     Other,
 }
 
+/// The columns, each with its type, that the scalar function `name` returns
+/// when it returns several: `series_stats(A)` makes `series_stats_A_min`,
+/// `series_stats_A_min_idx` and five more (the KQL oracle over every function
+/// of the catalog, #5200). `None` for a function of one value.
+pub(crate) fn tuple_columns_of(name: &str) -> Option<&'static [(&'static str, &'static str)]> {
+    const DECOMPOSED: &[(&str, &str)] = &[
+        ("baseline", "dynamic"),
+        ("seasonal", "dynamic"),
+        ("trend", "dynamic"),
+        ("residual", "dynamic"),
+    ];
+    const COMPLEX: &[(&str, &str)] = &[("real", "dynamic"), ("imag", "dynamic")];
+    const PERIODS: &[(&str, &str)] = &[("periods", "dynamic"), ("scores", "dynamic")];
+    // Every name starts so: no other call costs a comparison per name.
+    Some(match name.strip_prefix("series_")? {
+        "decompose" | "decompose_forecast" => DECOMPOSED,
+        "decompose_anomalies" => &[
+            ("ad_flag", "dynamic"),
+            ("ad_score", "dynamic"),
+            ("baseline", "dynamic"),
+        ],
+        "fft" | "ifft" => COMPLEX,
+        "fit_line" => &[
+            ("rsquare", "real"),
+            ("slope", "real"),
+            ("variance", "real"),
+            ("rvariance", "real"),
+            ("interception", "real"),
+            ("line_fit", "dynamic"),
+        ],
+        "fit_2lines" => &[
+            ("rsquare", "real"),
+            ("split_idx", "long"),
+            ("variance", "real"),
+            ("rvariance", "real"),
+            ("line_fit", "dynamic"),
+            ("right_rsquare", "real"),
+            ("right_slope", "real"),
+            ("right_interception", "real"),
+            ("right_variance", "real"),
+            ("right_rvariance", "real"),
+            ("left_rsquare", "real"),
+            ("left_slope", "real"),
+            ("left_interception", "real"),
+            ("left_variance", "real"),
+            ("left_rvariance", "real"),
+        ],
+        "fit_poly" => &[
+            ("rsquare", "real"),
+            ("coefficients", "dynamic"),
+            ("variance", "real"),
+            ("rvariance", "real"),
+            ("poly_fit", "dynamic"),
+        ],
+        "periods_detect" | "periods_validate" => PERIODS,
+        "stats" => &[
+            ("min", "real"),
+            ("min_idx", "long"),
+            ("max", "real"),
+            ("max_idx", "long"),
+            ("avg", "real"),
+            ("stdev", "real"),
+            ("variance", "real"),
+        ],
+        _ => return None,
+    })
+}
+
 /// The columns an unnamed aggregate `name(args)` makes (lower-case `name`), as
 /// Kusto names them; `None` when the naming is not modelled. `by_sources` are
 /// the input's columns that the `by` keys only name (`by K`, `by A = K`,
@@ -1121,7 +1191,10 @@ pub(crate) fn aggregate_columns_for(
     match name {
         "count" => one("count_".into(), Some("long".into())),
         "countif" => one("countif_".into(), Some("long".into())),
-        "make_bag" | "make_bag_if" => one("bag_".into(), Some("dynamic".into())),
+        "make_bag" | "make_bag_if" => one(
+            format!("bag_{}", first().unwrap_or_default()),
+            Some("dynamic".into()),
+        ),
         "dcount" | "dcountif" => one(format!("{name}_{}", first()?), Some("long".into())),
         "sum" | "sumif" | "min" | "max" | "minif" | "maxif" => {
             let column = first()?;

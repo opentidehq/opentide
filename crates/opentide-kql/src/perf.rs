@@ -283,12 +283,13 @@ impl Passes {
                 ..Made::default()
             }),
             // One left row for each value of the keys.
-            None | Some("innerunique") => Self::Keys(
+            // With a `where` in place of the `on`, no key is known (#5200).
+            None | Some("innerunique") if join.where_token().is_none() => Self::Keys(
                 join.exprs()
                     .filter_map(|on| left_key(on.syntax()))
                     .collect(),
             ),
-            Some(_) => Self::Nothing,
+            _ => Self::Nothing,
         }
     }
 
