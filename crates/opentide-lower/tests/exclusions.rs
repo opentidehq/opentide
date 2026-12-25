@@ -1,5 +1,10 @@
 //! The exclusions that deploy writes beside a rule's query:
 //! `opentide_lower::exclusions::filtered` and `excepted`.
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test helpers outside #[test] functions: a panic fails the test"
+)]
 
 use opentide_core::json::Json;
 use opentide_lower::exclusions::{Entry, excepted, filtered};
@@ -46,11 +51,20 @@ fn either(field: &str, condition: &str) -> String {
     format!("not (<not known, kuery:mapping:{field}: {condition}>, else false)")
 }
 
+fn term(field: &str, asked: &str) -> String {
+    format!(r#"{{"term":{{"{field}":{{{asked}}}}}}}"#)
+}
+
+fn like(field: &str, asked: &str) -> String {
+    format!(r#"{{"wildcard":{{"{field}":{{{asked}}}}}}}"#)
+}
+
+fn caseless(value: &str) -> String {
+    format!(r#""value":"{value}","case_insensitive":true"#)
+}
+
 #[test]
-fn a_clause_takes_away_what_elasticsearch_would_match() {
-    let term = |field: &str, asked: &str| format!(r#"{{"term":{{"{field}":{{{asked}}}}}}}"#);
-    let like = |field: &str, asked: &str| format!(r#"{{"wildcard":{{"{field}":{{{asked}}}}}}}"#);
-    let caseless = |value: &str| format!(r#""value":"{value}","case_insensitive":true"#);
+fn a_term_takes_away_what_elasticsearch_would_match() {
     for (clause, expected) in [
         (
             term("process.name", &caseless("Cmd.exe")),
@@ -87,6 +101,22 @@ fn a_clause_takes_away_what_elasticsearch_would_match() {
             term("message", &caseless("a b")),
             not(r#"(<term(message, "a b"), not computed>, else false)"#),
         ),
+    ] {
+        assert_eq!(taken(ECS, &clause), expected, "{clause}");
+    }
+    // Where an index may hold anything, the mapping of an ECS name is not known.
+    assert_eq!(
+        taken(OWN, &term("source.port", r#""value":22"#)),
+        either(
+            "source.port",
+            r#"source.port is any of ["22", 22] or source.port has the word "22" (any case)"#
+        )
+    );
+}
+
+#[test]
+fn a_pattern_and_a_bool_take_away_what_elasticsearch_would_match() {
+    for (clause, expected) in [
         (
             like("process.name", &caseless(r"*a\\**")),
             not(r#"process.name is like "*a\\**" (any case of a to z, wildcards: *?)"#),
@@ -143,14 +173,6 @@ fn a_clause_takes_away_what_elasticsearch_would_match() {
     ] {
         assert_eq!(taken(ECS, &clause), expected, "{clause}");
     }
-    // Where an index may hold anything, the mapping of an ECS name is not known.
-    assert_eq!(
-        taken(OWN, &term("source.port", r#""value":22"#)),
-        either(
-            "source.port",
-            r#"source.port is any of ["22", 22] or source.port has the word "22" (any case)"#
-        )
-    );
 }
 
 #[test]
@@ -193,7 +215,6 @@ fn a_lucene_exclusion_shares_the_mapping_that_the_query_does_not_know() {
     let context = lucene::Context {
         indices: OWN,
         dialect: opentide_lucene::Dialect::Elastic,
-        ..Default::default()
     };
     let lowered = lucene::lower("my.field:x", context).unwrap();
     let clause = Json::parse(r#"{"term":{"my.field":{"value":"a"}}}"#).unwrap();

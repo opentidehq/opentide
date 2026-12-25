@@ -143,10 +143,13 @@ fn a_query_that_does_not_parse_is_refused_with_what_the_parser_says() {
 
 /// What the module does not have of the query, each with its text.
 fn left_out(query: &str) -> Vec<String> {
-    let lowered = lower(query).unwrap();
+    let lowered = lower(query).unwrap_or_else(|e| panic!("{query}: {e}"));
     let each = lowered.left_out.iter();
-    each.map(|of| format!("{}: {}", &query[of.at.start..of.at.end], of.because))
-        .collect()
+    each.map(|of| {
+        let text = query.get(of.at.start..of.at.end).unwrap_or_default();
+        format!("{text}: {}", of.because)
+    })
+    .collect()
 }
 
 #[test]
@@ -194,7 +197,7 @@ fn a_let_of_a_value_reads_as_the_value_written_in_place() {
 
 /// The number of boxes in the module of a query.
 fn boxes(query: &str) -> usize {
-    let lowered = lower(query).unwrap();
+    let lowered = lower(query).unwrap_or_else(|e| panic!("{query}: {e}"));
     assert_eq!(lowered.gave_up, None);
     lowered.module.write().matches(r#""why":"#).count()
 }
