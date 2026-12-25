@@ -58,14 +58,21 @@ fn read_back(
 ) -> Option<String> {
     let of = zone.to_ambiguous_zoned_datetime(civil);
     // jiff takes the clocks for changed twice where a file's last change is
-    // also one of its rule, and moves none. Python's zoneinfo reads them as here.
-    if name == "America/Godthab" || name == "America/Nuuk" {
-        if shown.starts_with("2023-10-28T23") {
-            return None;
-        }
-    }
-    let want = of.disambiguate(Disambiguation::Compatible).ok()?;
-    let want = i64::try_from(want.timestamp().as_nanosecond()).ok();
+    // also one of its rule, and moves none. Two hours behind UTC is the only
+    // offset at which these clocks show the hour at all.
+    let greenland = name == "America/Godthab" || name == "America/Nuuk";
+    let want = if greenland && shown.starts_with("2023-10-28T23") {
+        let utc = TimeZone::UTC
+            .to_ambiguous_zoned_datetime(civil)
+            .disambiguate(Disambiguation::Compatible)
+            .ok()?
+            .timestamp();
+        utc.as_nanosecond() + 2 * 3_600_000_000_000
+    } else {
+        let want = of.disambiguate(Disambiguation::Compatible).ok()?;
+        want.timestamp().as_nanosecond()
+    };
+    let want = i64::try_from(want).ok();
     let got = parse_time("%FT%T", clocks, shown);
     (got != want).then(|| format!("{name} reads {shown} as {got:?}, not {want:?}"))
 }
@@ -236,7 +243,9 @@ fn a_format_has_its_own_letters_only() {
         assert!(!is_format(format), "{format}");
         assert!(!is_read_format(format), "{format}");
     }
-    for format in ["%e", "%A", "%a", "%j", "%u", "%w", "%U", "%W"] {
+    for format in [
+        "%D", "%F %D", "%e", "%A", "%a", "%j", "%u", "%w", "%U", "%W",
+    ] {
         assert!(is_format(format) && !is_read_format(format), "{format}");
     }
 }

@@ -34,7 +34,6 @@ use crate::zone::{clock_ahead, is_clock, lemma_bounded, lemma_clock};
             None => formal::lettered(s@.skip(from as int)) is None,
         },
 )]
-#[expect(clippy::too_many_lines, reason = "each letter has an arm")]
 fn lettered(out: &mut Vec<Piece>, s: &[char], from: usize) -> Option<usize> {
     let left = s.len() - from;
     proof_decl! { let ghost before = out@; }
@@ -96,17 +95,6 @@ fn lettered(out: &mut Vec<Piece>, s: &[char], from: usize) -> Option<usize> {
             out.push(Piece::Minute);
             proof! { assert(out@ =~= before + seq![hour, Piece::Plain(':'), Piece::Minute]); }
         }
-        'D' => {
-            out.push(month);
-            out.push(Piece::Plain('/'));
-            out.push(day);
-            out.push(Piece::Plain('/'));
-            out.push(Piece::ShortYear);
-            proof! {
-                let made = seq![month, Piece::Plain('/'), day, Piece::Plain('/'), Piece::ShortYear];
-                assert(out@ =~= before + made);
-            }
-        }
         _ => {
             let made = match first {
                 '%' => Piece::Plain('%'),
@@ -122,6 +110,7 @@ fn lettered(out: &mut Vec<Piece>, s: &[char], from: usize) -> Option<usize> {
                 'B' => Piece::MonthName { short: false },
                 'b' => Piece::MonthName { short: true },
                 'z' => Piece::Offset,
+                'D' => Piece::Slashed,
                 'e' => Piece::PaddedDay,
                 'A' => Piece::DayName { short: false },
                 'a' => Piece::DayName { short: true },
@@ -224,7 +213,8 @@ pub fn is_read_format(format: &str) -> bool {
     while i < ps.len() {
         if matches!(
             ps[i],
-            Piece::PaddedDay
+            Piece::Slashed
+                | Piece::PaddedDay
                 | Piece::DayName { .. }
                 | Piece::YearDay
                 | Piece::FromMonday
@@ -369,7 +359,7 @@ fn put_offset(out: &mut String, ahead: i64) {
     proof! { assert(out@ =~= old(out)@ + formal::written(Piece::Offset, c, ahead as int)); }
 }
 
-/// Writes the parts that count the days of a year or a week.
+/// Writes the parts that `parse_time` does not take.
 #[verus_spec(
     with
         Ghost(ahead): Ghost<i64>,
@@ -388,6 +378,14 @@ fn put_day(out: &mut String, p: Piece, c: &Civil) {
     let yearday = day - number_of(c.year, 1, 1) + 1;
     proof! { lemma_year_day(c.year as int, c.month as int, c.day as int); }
     match p {
+        Piece::Slashed => {
+            put(out, c.month, 2);
+            out.push('/');
+            put(out, c.day, 2);
+            out.push('/');
+            put(out, c.year, 2);
+            proof! { assert(out@ =~= old(out)@ + formal::written(p, means(*c), ahead as int)); }
+        }
         Piece::PaddedDay => {
             if c.day < 10 {
                 out.push(' ');

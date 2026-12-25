@@ -4,7 +4,7 @@
 //! The crate is proved in full. Every function is checked by Verus against
 //! `opentide-semantics`, the formal definition; nothing here is assumed or
 //! left out; and what a proof must take as given of the standard library is
-//! in `opentide-spec` and `opentide-real`.
+//! in `opentide-spec`, `opentide-real` and `opentide-zones`.
 //!
 //! So far it reads, checks and writes a module: [`read`] gives the one a text
 //! writes when it is well formed, or what is wrong and where; [`Checked::write`]

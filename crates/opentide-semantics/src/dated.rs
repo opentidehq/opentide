@@ -55,6 +55,9 @@ pub enum Piece {
     Nano,
     /// `%z`.
     Offset,
+    /// `%D`, one part because `parse_time` does not take it, and does take each
+    /// of the letters it stands for.
+    Slashed,
     /// `%e`.
     PaddedDay,
     /// `%A`, and `%a` when it is short.
@@ -139,7 +142,7 @@ pub open spec fn lettered(s: Text) -> Option<(Seq<Piece>, int)> {
         } else if c == 'R' {
             seq![hour, Piece::Plain(':'), Piece::Minute]
         } else if c == 'D' {
-            seq![month, Piece::Plain('/'), day, Piece::Plain('/'), Piece::ShortYear]
+            seq![Piece::Slashed]
         } else if c == 'e' {
             seq![Piece::PaddedDay]
         } else if c == 'A' {
@@ -170,7 +173,6 @@ pub open spec fn lettered(s: Text) -> Option<(Seq<Piece>, int)> {
 /// The parts of a format. "Every other character stands for itself." One with
 /// another letter, or that ends in a single `%`, has none.
 #[verifier::opaque]
-#[verifier::opaque]
 pub open spec fn pieces(format: Text) -> Option<Seq<Piece>>
     decreases format.len(),
 {
@@ -195,7 +197,8 @@ pub open spec fn pieces(format: Text) -> Option<Seq<Piece>>
 /// Whether `parse_time` takes a part.
 pub open spec fn is_read(p: Piece) -> bool {
     match p {
-        Piece::PaddedDay
+        Piece::Slashed
+        | Piece::PaddedDay
         | Piece::DayName { .. }
         | Piece::YearDay
         | Piece::FromMonday
@@ -336,6 +339,9 @@ pub open spec fn written(p: Piece, c: Civil, ahead: int) -> Text {
                 },
             ] + last_digits(much / 3600, 2) + last_digits(much / 60 % 60, 2)
         },
+        // "`%m/%d/%y`."
+        Piece::Slashed => last_digits(c.month, 2) + seq!['/'] + last_digits(c.day, 2) + seq!['/']
+            + last_digits(c.year, 2),
         // "A space before a single digit."
         Piece::PaddedDay => if c.day < 10 {
             seq![' '] + last_digits(c.day, 1)

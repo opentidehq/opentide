@@ -794,6 +794,23 @@ fn digests_and_dates_take_the_steps_they_need() {
     }
 }
 
+/// The hours of a rule are in a zone, whose file each run reads for each of them.
+#[test]
+fn many_hours_in_which_no_run_is_lack_budget() {
+    let never = json!({"days": [1, 2, 3, 4, 5, 6, 7], "from": "03:00", "to": "03:01", "zone": "Europe/Paris"});
+    let plans = json!({"main": source()});
+    let mut trace = events(1, scattered);
+    let end = trace.times[0];
+    trace.times = (0..100).map(|run| end + run).collect();
+    for (hours, enough) in [(1, true), (200, false)] {
+        let alert = json!({"schedule": {"every": "1m", "lookback": "1m"}, "unit": "row",
+            "active": vec![never.clone(); hours]});
+        let r = raised(&plans, &alert, &trace, Some(20_000));
+        assert_eq!(r.is_ok(), enough, "{hours} hours");
+        assert!(enough || matches!(r, Err(Lacks::Budget)));
+    }
+}
+
 /// Later runs compare every event with every alert that they know.
 #[test]
 fn events_that_known_alerts_consume_lack_budget() {

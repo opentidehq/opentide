@@ -20,5 +20,5 @@ database, and `vstd`. Only `opentide-mir` and what is above it uses it.
 
 ## Test
 
-`opentide-mir`'s `tests/zone.rs` compares every zone of the database, at every change of its clocks,
-with jiff's reader.
+`opentide-mir`'s `tests/zone.rs` compares every zone of the database with jiff's reader, at the first 250
+changes of its clocks and at some of those that its rule makes after them.

@@ -9,3 +9,7 @@ of `valid/` holds a `module`, an environment and what the module means in it; ea
 `scripts/mir_reference.py` is the specification's own, copied from opentidehq/specifications at 719da3c.
 `crates/opentide-lower/tests/common/` runs lowered queries on its `evaluate` until they run on `opentide-mir`'s
 (#4516). Its `check` is not called here, so its schema is not copied.
+
+The four fixtures of Unicode's tables (`letter-case-of-unicode`, `trim-white-space`, `word-uax29`,
+`word-unicode`) and what they changed in the script are not here yet: they come with the evaluator's
+tables (opentidehq/opentide#5303).
