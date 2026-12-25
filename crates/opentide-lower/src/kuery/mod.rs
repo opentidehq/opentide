@@ -2849,6 +2849,45 @@ spec fn deep(of: Seq<Vec<String>>) -> Seq<Seq<Seq<char>>> {
 } // verus!
 #[cfg(test)]
 mod tests {
+    use crate::seal::{Connective, Place};
+
+    #[test]
+    fn the_session_is_told_of_every_connective() {
+        let query = "a:1 or (b:2 and not c:3)";
+        let part = opentide_kuery::reading::read(query, super::Reader::Kibana)
+            .unwrap()
+            .unwrap();
+        let mut s = crate::session::Session::new(super::profile(), query);
+        super::connectives(&mut s, &part);
+        assert_eq!(
+            told(&s),
+            [
+                ((0, 24), Connective::Any, vec![(0, 3), (8, 23)]),
+                ((8, 23), Connective::All, vec![(8, 11), (16, 23)]),
+                ((16, 23), Connective::Not, vec![(20, 23)]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_query_within_another_tells_its_connectives_where_they_are() {
+        let inner = "a:1 and b:2";
+        let outer = format!("0123456789{inner}");
+        let call = opentide_core::ByteSpan::new(0, outer.len());
+        let mut s = crate::session::Session::new(super::profile(), &outer);
+        assert!(super::held(&mut s, inner, call, Some(10), false).is_some());
+        let of = vec![(10, 13), (18, 21)];
+        assert_eq!(told(&s), [((10, 21), Connective::All, of)]);
+    }
+
+    /// What a session was told of a query's connectives.
+    fn told(s: &crate::session::Session<'_>) -> Vec<(Place, Connective, Vec<Place>)> {
+        let shapes = s.outline().shapes.iter();
+        shapes
+            .map(|one| (one.at, one.what, one.of.clone()))
+            .collect()
+    }
+
     use super::{Mapped, Ty, beyond, chunks, mapped, milliseconds, no_number, odd_network, whole};
 
     #[test]

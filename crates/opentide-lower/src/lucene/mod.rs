@@ -171,10 +171,11 @@ pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
     if !context.indices.is_empty() {
         s.used("index".to_owned());
     }
-    let mut idle = Vec::new();
-    let solr = matches!(context.dialect, Dialect::CarbonBlack);
-    tree::connectives(&mut s, &tree::read(&part, solr, &mut idle));
-    leave_idle(&mut s, idle);
+    tell(
+        &mut s,
+        &part,
+        matches!(context.dialect, Dialect::CarbonBlack),
+    );
     alerting(s, context, &part)
 }
 
@@ -192,12 +193,15 @@ fn parsed(source: &str, dialect: Dialect) -> Result<Option<Part>, Refused> {
     reading::read(source, dialect).map_err(|unread| Refused::Syntax(Some(unread.at), unread.says))
 }
 
-/// Tells the session of the optional clauses that are left out.
+/// Tells the session what a query's tree has: its connectives, and the optional
+/// clauses that are left out. `solr` as Carbon Black reads lists.
 #[verus_spec(
     ensures
         final(s).named() == old(s).named(),
 )]
-fn leave_idle(s: &mut Session<'_>, idle: Vec<ByteSpan>) {
+fn tell(s: &mut Session<'_>, part: &Part, solr: bool) {
+    let mut idle = Vec::new();
+    tree::connectives(s, &tree::read(part, solr, &mut idle));
     proof_decl! { let ghost named = s.named(); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -284,9 +288,7 @@ pub fn held(
     proof! { lemma_same_itself(part); }
     if let Some(body) = body {
         part = moved(part, body);
-        let mut idle = Vec::new();
-        tree::connectives(s, &tree::read(&part, false, &mut idle));
-        leave_idle(s, idle);
+        tell(s, &part, false);
     }
     let r = met(s, &part, call, body.is_some(), ecs);
     proof! {
@@ -464,19 +466,26 @@ proof fn lemma_same_said(a: Part, b: Part)
     decreases a,
 {
     if let (Says::List { of: x, mixed }, Says::List { of: y, .. }) = (a.says, b.says) {
-        assert forall|i: int| #![trigger x@[i]] #![trigger y@[i]] 0 <= i < x@.len() implies x@[i].role
-            == y@[i].role && gone(x@[i].part) == gone(y@[i].part) && (forall|q: Asked, top: bool|
-            #[trigger] said(q, x@[i].part, top) == said(q, y@[i].part, top)) by {
+        assert forall|i: int|
+            #![trigger x@[i]]
+            #![trigger y@[i]]
+            0 <= i < x@.len() implies x@[i].role == y@[i].role && gone(x@[i].part) == gone(
+            y@[i].part,
+        ) && (forall|q: Asked, top: bool| #[trigger]
+            said(q, x@[i].part, top) == said(q, y@[i].part, top)) by {
             lemma_same_said(x@[i].part, y@[i].part);
         }
         assert(gone(a) == gone(b));
         assert forall|q: Asked, top: bool| #[trigger] said(q, a, top) == said(q, b, top) by {
             let solr = q.dialect is CarbonBlack;
-            assert forall|i: int| #![trigger x@[i]] #![trigger y@[i]] 0 <= i < x@.len() implies said(
+            assert forall|i: int|
+                #![trigger x@[i]]
+                #![trigger y@[i]]
+                0 <= i < x@.len() implies said(q, x@[i].part, false) == said(
                 q,
-                x@[i].part,
+                y@[i].part,
                 false,
-            ) == said(q, y@[i].part, false) by {}
+            ) by {}
             assert(some_are(x@, Role::Must) == some_are(y@, Role::Must));
             assert(some_are(x@, Role::Should) == some_are(y@, Role::Should));
             assert(unstated(solr, x@, mixed, top) == unstated(solr, y@, mixed, top));
@@ -3403,10 +3412,68 @@ fn iso(text: &str) -> Option<String> {
 // The proof takes what these read as it is.
 #[cfg(test)]
 mod tests {
+    use opentide_core::ByteSpan;
+    use opentide_lucene::Dialect;
+
     use super::{
-        Loose, Schemed, Taken, has_maths, is_wildcard, iso, loose, lowered, near_enough, network,
-        schemed, taken, trimmed, unsuffixed,
+        Loose, Schemed, Taken, begins, has_maths, held, is_wildcard, iso, loose, lowered,
+        near_enough, network, profile, schemed, taken, tell, trimmed, unsuffixed,
     };
+    use crate::seal::{Connective, Place};
+    use crate::session::Session;
+
+    /// What a session was told of a query's connectives.
+    fn told(s: &Session<'_>) -> Vec<(Place, Connective, Vec<Place>)> {
+        let shapes = s.outline().shapes.iter();
+        shapes
+            .map(|one| (one.at, one.what, one.of.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn the_session_is_told_of_every_connective() {
+        let query = "a:1 OR (b:2 AND NOT c:3)";
+        let part = opentide_lucene::reading::read(query, Dialect::Elastic)
+            .unwrap()
+            .unwrap();
+        let mut s = Session::new(profile(Dialect::Elastic), query);
+        tell(&mut s, &part, false);
+        assert_eq!(
+            told(&s),
+            [
+                ((0, 24), Connective::Any, vec![(0, 3), (8, 23)]),
+                ((8, 23), Connective::All, vec![(8, 11), (16, 23)]),
+                ((16, 23), Connective::Not, vec![(20, 23)]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_query_within_another_tells_its_connectives_where_they_are() {
+        let inner = "a:1 AND b:2";
+        let outer = format!("0123456789{inner}");
+        let call = ByteSpan::new(0, outer.len());
+        let mut s = Session::new(profile(Dialect::Elastic), &outer);
+        assert!(held(&mut s, inner, call, Some(10), false).is_some());
+        let of = vec![(10, 13), (18, 21)];
+        assert_eq!(told(&s), [((10, 21), Connective::All, of)]);
+    }
+
+    #[test]
+    fn a_name_begins_with_a_text() {
+        assert!(begins("_id", "_"));
+        assert!(begins("gl2_source_input", "gl2_"));
+        assert!(!begins("source_ip", "_"));
+        assert!(!begins("a_gl2_b", "gl2_"));
+    }
+
+    /// An expression whose automaton one release builds and the other refuses
+    /// as too complex, which is neither taken nor refused here.
+    #[test]
+    fn the_releases_of_lucene_differ_in_what_is_too_complex() {
+        assert!(matches!(taken("(abc){1,5000}", true), Taken::Unsure));
+        assert!(matches!(taken("(abc){1,5000}", false), Taken::Yes));
+    }
 
     #[test]
     fn the_schema_says_how_graylog_keeps_a_field() {

@@ -313,6 +313,12 @@ impl Session<'_> {
     pub fn alert(&mut self, alert: Alert) {
         self.alert = Some(alert);
     }
+
+    /// What the query's tree was said to have.
+    #[cfg(test)]
+    pub(crate) fn outline(&self) -> &Outline {
+        &self.outline
+    }
 }
 
 #[verus_verify]
