@@ -682,7 +682,11 @@ fn connection_setup(shared: &Shared<'_>, entry: &Entry) -> Json {
 }
 
 /// `rule` as the tenant is sent it, compiled as released.
-fn compiled_for(shared: &Shared<'_>, entry: &Entry, rule: &Rule) -> Result<Json, Failed> {
+fn compiled_for(
+    shared: &Shared<'_>,
+    entry: &Entry,
+    rule: &Rule,
+) -> Result<(Json, Option<String>), Failed> {
     let key = PlatformKey::from(entry.platform);
     let compile_cx = shared.owned.context(shared.workspace.index());
     let sent = modifiers::rule_for_tenant(
@@ -697,7 +701,8 @@ fn compiled_for(shared: &Shared<'_>, entry: &Entry, rule: &Rule) -> Result<Json,
             error.reason
         ))
     })?;
-    let released = match released_as(&shared.owned.statuses, entry, &sent) {
+    let status = released_as(&shared.owned.statuses, entry, &sent);
+    let released = match status {
         Some(status) => modifiers::with_status(&sent, &key, status),
         None => sent.clone().into_owned(),
     };
@@ -708,6 +713,7 @@ fn compiled_for(shared: &Shared<'_>, entry: &Entry, rule: &Rule) -> Result<Json,
         &entry.tenant,
         &preview::Inputs::dry_run(None),
     )
+    .map(|compiled| (compiled, status.map(str::to_owned)))
     .map_err(|error| {
         Failed::Unreachable(format!(
             "the rule does not compile for the tenant: {}",
@@ -738,7 +744,7 @@ async fn measure_rule(
     backtester: &dyn Backtester,
     (connection, samples): (&Connection, u32),
 ) -> Result<Measurement, Failed> {
-    let compiled = compiled_for(shared, entry, rule)?;
+    let (compiled, status) = compiled_for(shared, entry, rule)?;
     let setup = connection_setup(shared, entry);
     let key = PlatformKey::from(entry.platform);
     let planning = |retention| {
@@ -754,6 +760,7 @@ async fn measure_rule(
             setup: &setup,
             modifiers: modifiers::of_platform(&shared.owned.config, &key),
             exclusions: &shared.owned.config.exclusions,
+            status: status.as_deref(),
             compiled: &compiled,
             window: shared.window,
             now: shared.now,

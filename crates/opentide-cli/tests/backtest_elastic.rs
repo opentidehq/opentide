@@ -62,6 +62,16 @@ fn workspace(url: &str, rule_yaml: &str) -> (tempfile::TempDir, Env) {
 /// The result of `opentide backtest --all` of `block` on a tenant whose preview
 /// answers `status`, and the paths it was asked.
 fn measure(block: &str, status: u16) -> (Json, Vec<String>) {
+    let (result, requests) = measured(block, status);
+    let paths = requests
+        .iter()
+        .map(|request| request.url.path().to_owned())
+        .collect();
+    (result, paths)
+}
+
+/// [`measure`], with the requests whole.
+fn measured(block: &str, status: u16) -> (Json, Vec<wiremock::Request>) {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -124,12 +134,7 @@ fn measure(block: &str, status: u16) -> (Json, Vec<String>) {
     );
     let results = report.outcome.data["results"].as_array().unwrap();
     assert_eq!(results.len(), 1, "{:?}", report.outcome);
-    let asked = runtime
-        .block_on(server.received_requests())
-        .unwrap()
-        .iter()
-        .map(|request| request.url.path().to_owned())
-        .collect();
+    let asked = runtime.block_on(server.received_requests()).unwrap();
     (results[0].clone(), asked)
 }
 
@@ -168,6 +173,39 @@ fn a_forbidden_preview_of_a_kql_rule_is_unsupported_with_the_reason() {
     // Never the words of the tenant, never a rejected query.
     assert!(!reason.contains("vendor words"), "{result:?}");
     assert_ne!(reason, "query_rejected", "{result:?}");
+}
+
+const EXCLUDED: &str = "    exclusions:\n      - name: lab\n        reason: r\n        owner: o\n        \
+                        expires: 2026-12-10\n        match: [{field: host.name, is: lab-host}]\n";
+
+/// Issue 5029: the preview applies a rule's exclusions and `filters`; a replay
+/// of the query would count the alerts they remove, so there is none.
+#[test]
+fn a_forbidden_preview_of_a_rule_with_exclusions_or_filters_is_unsupported() {
+    let filters = "    filters: [{field: host.name, value: lab-host}]\n";
+    for extra in [EXCLUDED, filters] {
+        let (result, asked) = measure(&format!("{LUCENE}{extra}"), 403);
+        assert!(
+            asked.iter().any(|path| path.ends_with("rules/preview")),
+            "{asked:?}"
+        );
+        assert_eq!(text(&result, "status"), Some("unsupported"), "{result:?}");
+        let reason = text(&result, "cause").unwrap_or_default();
+        assert!(reason.contains("filters and exclusions"), "{result:?}");
+    }
+}
+
+/// The compiled rule holds the exclusions of the run's date, not the
+/// machine's: this one expired after the run and before today.
+#[test]
+fn the_preview_holds_the_exclusions_of_the_runs_date() {
+    let (_, requests) = measured(&format!("{LUCENE}{EXCLUDED}"), 403);
+    let preview = requests
+        .iter()
+        .find(|request| request.url.path().ends_with("rules/preview"))
+        .unwrap();
+    let body = String::from_utf8_lossy(&preview.body);
+    assert!(body.contains("lab-host"), "{body}");
 }
 
 /// A preview the tenant refuses with a `400` is `unreachable` with the cause

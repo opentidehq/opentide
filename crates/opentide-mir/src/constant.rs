@@ -15,6 +15,8 @@ use opentide_semantics::json::{Json as Form, entries, value_of as meant};
 use opentide_semantics::text::digits_value;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Order, Record, over, texts, with};
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::iter::IteratorSpec;
 
 use crate::big::Big;
 use crate::cast::written;
@@ -42,39 +44,36 @@ use crate::{address, moment};
         },
 )]
 pub(crate) fn compare(a: &str, b: &str) -> Ordering {
-    let (first, second) = (characters(a), characters(b));
-    let mut i: usize = 0;
-    proof! {
-        assert(first@.skip(0) =~= first@);
-        assert(second@.skip(0) =~= second@);
-    }
+    // Neither is copied, so this costs no more than the part they share.
+    let (mut first, mut second) = (a.chars(), b.chars());
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            i <= first@.len(),
-            i <= second@.len(),
-            texts(a@, b@) == texts(first@.skip(i as int), second@.skip(i as int)),
-        decreases first@.len() - i,
+            first.obeys_prophetic_iter_laws(),
+            second.obeys_prophetic_iter_laws(),
+            texts(a@, b@) == texts(first.remaining(), second.remaining()),
+        decreases first.remaining().len(),
     ))]
-    while i < first.len() && i < second.len() {
+    loop {
         proof! {
-            assert(first@.skip(i as int).skip(1) =~= first@.skip(i as int + 1));
-            assert(second@.skip(i as int).skip(1) =~= second@.skip(i as int + 1));
+            assert(first.remaining().len() > 0 ==> first.remaining().drop_first()
+                =~= first.remaining().skip(1));
+            assert(second.remaining().len() > 0 ==> second.remaining().drop_first()
+                =~= second.remaining().skip(1));
         }
-        let (one, other) = (first[i] as u32, second[i] as u32);
-        if one < other {
-            return Ordering::Less;
+        match (first.next(), second.next()) {
+            (Some(one), Some(other)) => {
+                let (one, other) = (one as u32, other as u32);
+                if one < other {
+                    return Ordering::Less;
+                }
+                if one > other {
+                    return Ordering::Greater;
+                }
+            }
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (None, None) => return Ordering::Equal,
         }
-        if one > other {
-            return Ordering::Greater;
-        }
-        i += 1;
-    }
-    if i < second.len() {
-        Ordering::Less
-    } else if i < first.len() {
-        Ordering::Greater
-    } else {
-        Ordering::Equal
     }
 }
 

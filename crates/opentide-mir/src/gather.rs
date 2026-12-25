@@ -1,18 +1,25 @@
 //! What the rules across a module go through: every part of it, and every open
 //! value.
 
+use std::cmp::Ordering;
+
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::{self, part_holds, speaks_of_the_answer, tells_of_the_answer};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::{self as formal, Opens, part_at};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::records::{lemma_texts, lemma_texts_go_on};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::texts;
 
+use crate::constant::compare;
 use crate::module::*;
 use crate::open::opens;
 use crate::opened::Opened;
 #[cfg(verus_keep_ghost)]
-use crate::opened::opened;
+use crate::opened::{one_opened, opened};
 use crate::part::Part;
 #[cfg(verus_keep_ghost)]
 use crate::part::part_of;
@@ -238,60 +245,325 @@ pub open spec fn agree(of: Opens) -> bool {
 
 } // verus!
 
-/// The open value that doesn't agree with those before it, and why.
+/// The open value that is wrong, and why.
+type Wrong<'a> = (&'a String, &'static str);
+
+verus! {
+
+/// Whether open values stand in the order of their `id`, each `id` once.
+spec fn in_line(of: Seq<Opened<'_>>) -> bool {
+    forall|i: int, j: int|
+        0 <= i < j < of.len() ==> texts((#[trigger] of[i]).id@, (#[trigger] of[j]).id@) is Before
+}
+
+/// Whether one stands before all from a place on.
+spec fn before_all(one: Opened<'_>, of: Seq<Opened<'_>>, from: int) -> bool {
+    forall|k: int| from <= k < of.len() ==> texts(one.id@, (#[trigger] of[k]).id@) is Before
+}
+
+/// Whether each has two candidates or more.
+spec fn enough(of: Seq<Opened<'_>>) -> bool {
+    forall|k: int| 0 <= k < of.len() ==> ((#[trigger] of[k]).many matches Some(n) ==> n >= 2)
+}
+
+/// Whether two lists hold open values that don't agree.
+spec fn clash(a: Seq<Opened<'_>>, b: Seq<Opened<'_>>) -> bool {
+    exists|i: int, j: int|
+        0 <= i < a.len() && 0 <= j < b.len() && one_opened(#[trigger] a[i]).0 == one_opened(
+            #[trigger] b[j],
+        ).0 && one_opened(a[i]).1 != one_opened(b[j]).1
+}
+
+/// A list with one more.
+proof fn lemma_one_more(of: Seq<Opened<'_>>, one: Opened<'_>)
+    ensures
+        forall|o: (Seq<char>, Option<nat>)| #[trigger]
+            opened(of.push(one)).contains(o) <==> opened(of).contains(o) || o == one_opened(one),
+{
+    assert(opened(of.push(one)) =~= opened(of).push(one_opened(one)));
+    assert forall|o: (Seq<char>, Option<nat>)| #[trigger]
+        opened(of.push(one)).contains(o) <==> opened(of).contains(o) || o == one_opened(one) by {
+        let (less, more) = (opened(of), opened(of).push(one_opened(one)));
+        if less.contains(o) {
+            let k = choose|k: int| 0 <= k < less.len() && less[k] == o;
+            assert(more[k] == o);
+        }
+        if o == one_opened(one) {
+            assert(more[less.len() as int] == o);
+        }
+        if more.contains(o) {
+            let k = choose|k: int| 0 <= k < more.len() && more[k] == o;
+            if k < less.len() {
+                assert(less[k] == o);
+            }
+        }
+    }
+}
+
+/// The part of a list up to a place, and one further.
+proof fn lemma_one_further(of: Seq<Opened<'_>>, i: int)
+    requires
+        0 <= i < of.len(),
+    ensures
+        forall|o: (Seq<char>, Option<nat>)| #[trigger]
+            opened(of.take(i + 1)).contains(o) <==> opened(of.take(i)).contains(o) || o
+                == one_opened(of[i]),
+{
+    assert(of.take(i + 1) =~= of.take(i).push(of[i]));
+    lemma_one_more(of.take(i), of[i]);
+}
+
+/// Open values in line agree.
+proof fn lemma_in_line(of: Seq<Opened<'_>>)
+    requires
+        in_line(of),
+        enough(of),
+    ensures
+        agree(opened(of)),
+{
+    let all = opened(of);
+    assert forall|a: (Seq<char>, Option<nat>), b: (Seq<char>, Option<nat>)| #[trigger]
+        all.contains(a) && #[trigger] all.contains(b) && a.0 == b.0 implies a.1 == b.1 by {
+        let i = choose|i: int| 0 <= i < all.len() && all[i] == a;
+        let j = choose|j: int| 0 <= j < all.len() && all[j] == b;
+        lemma_texts(of[i].id@, of[j].id@);
+        lemma_texts(of[j].id@, of[i].id@);
+        if i < j {
+            assert(texts(of[i].id@, of[j].id@) is Before);
+        } else if j < i {
+            assert(texts(of[j].id@, of[i].id@) is Before);
+        }
+    }
+    assert forall|a: (Seq<char>, Option<nat>)| #[trigger] all.contains(a) implies (a.1 matches Some(
+        n,
+    ) ==> n >= 2) by {
+        let i = choose|i: int| 0 <= i < all.len() && all[i] == a;
+        assert(of[i].many matches Some(n) ==> n >= 2);
+    }
+}
+
+} // verus!
+
+/// Two lists in line as one, an open value that is in both once.
+#[verus_spec(r =>
+    requires
+        in_line(a@),
+        in_line(b@),
+        enough(a@),
+        enough(b@),
+    ensures
+        match r {
+            Ok(all) => {
+                &&& in_line(all@)
+                &&& enough(all@)
+                &&& forall|o: (Seq<char>, Option<nat>)| #[trigger] opened(all@).contains(o)
+                    <==> opened(a@).contains(o) || opened(b@).contains(o)
+            },
+            Err(_) => clash(a@, b@),
+        },
+)]
+fn together<'a>(a: &Vec<Opened<'a>>, b: &Vec<Opened<'a>>) -> Result<Vec<Opened<'a>>, Wrong<'a>> {
+    let mut all: Vec<Opened<'a>> = Vec::new();
+    let (mut i, mut j): (usize, usize) = (0, 0);
+    proof! {
+        assert(opened(all@) =~= Seq::empty());
+        assert(opened(a@.take(0)) =~= Seq::empty());
+        assert(opened(b@.take(0)) =~= Seq::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= a@.len(),
+            j <= b@.len(),
+            in_line(a@),
+            in_line(b@),
+            enough(a@),
+            enough(b@),
+            in_line(all@),
+            enough(all@),
+            forall|k: int| 0 <= k < all@.len() ==> before_all(#[trigger] all@[k], a@, i as int),
+            forall|k: int| 0 <= k < all@.len() ==> before_all(#[trigger] all@[k], b@, j as int),
+            forall|o: (Seq<char>, Option<nat>)| #[trigger] opened(all@).contains(o)
+                <==> opened(a@.take(i as int)).contains(o) || opened(b@.take(j as int)).contains(o),
+        decreases a@.len() - i + b@.len() - j,
+    ))]
+    while i < a.len() || j < b.len() {
+        let order = if i == a.len() {
+            Ordering::Greater
+        } else if j == b.len() {
+            Ordering::Less
+        } else {
+            compare(a[i].id.as_str(), b[j].id.as_str())
+        };
+        proof! {
+            if i < a@.len() && j < b@.len() {
+                lemma_texts(a@[i as int].id@, b@[j as int].id@);
+            }
+        }
+        let next = match order {
+            Ordering::Less | Ordering::Equal => a[i],
+            Ordering::Greater => b[j],
+        };
+        if matches!(order, Ordering::Equal) {
+            let same = match (a[i].many, b[j].many) {
+                (Some(one), Some(other)) => one == other,
+                (None, None) => true,
+                _ => false,
+            };
+            if !same {
+                proof! {
+                    assert(one_opened(a@[i as int]).0 == one_opened(b@[j as int]).0);
+                }
+                return Err((
+                    a[i].id,
+                    "open values with one `id` have lists of different lengths",
+                ));
+            }
+        }
+        let (past_a, past_b) = (
+            !matches!(order, Ordering::Greater),
+            !matches!(order, Ordering::Less),
+        );
+        proof! {
+            lemma_one_more(all@, next);
+            if past_a {
+                lemma_one_further(a@, i as int);
+            }
+            if past_b {
+                lemma_one_further(b@, j as int);
+            }
+            assert forall|k: int| i + (if past_a { 1int } else { 0 }) <= k < a@.len() implies texts(
+                next.id@,
+                (#[trigger] a@[k]).id@,
+            ) is Before by {
+                if !past_a && i < k {
+                    lemma_texts_go_on(next.id@, a@[i as int].id@, a@[k].id@);
+                }
+            }
+            assert forall|k: int| j + (if past_b { 1int } else { 0 }) <= k < b@.len() implies texts(
+                next.id@,
+                (#[trigger] b@[k]).id@,
+            ) is Before by {
+                if !past_b && j < k {
+                    lemma_texts_go_on(next.id@, b@[j as int].id@, b@[k].id@);
+                }
+            }
+        }
+        all.push(next);
+        if past_a {
+            i += 1;
+        }
+        if past_b {
+            j += 1;
+        }
+    }
+    proof! {
+        assert(a@.take(a@.len() as int) =~= a@);
+        assert(b@.take(b@.len() as int) =~= b@);
+    }
+    Ok(all)
+}
+
+/// The open values between two places in line, each once. A list is halved and
+/// put together again, so the work grows a little faster than its length, not
+/// with its square.
+#[verus_spec(r =>
+    requires
+        from < to <= of@.len(),
+    ensures
+        match r {
+            Ok(all) => {
+                &&& in_line(all@)
+                &&& enough(all@)
+                &&& forall|o: (Seq<char>, Option<nat>)| #[trigger] opened(all@).contains(o)
+                    <==> opened(of@.subrange(from as int, to as int)).contains(o)
+            },
+            Err(_) => !agree(opened(of@)),
+        },
+    decreases to - from,
+)]
+fn lined_up<'a>(
+    of: &Vec<Opened<'a>>,
+    from: usize,
+    to: usize,
+) -> Result<Vec<Opened<'a>>, Wrong<'a>> {
+    if to - from == 1 {
+        let one = of[from];
+        proof! { assert(opened(of@)[from as int] == one_opened(one)); }
+        if let Some(n) = one.many {
+            if n < 2 {
+                proof! { assert(opened(of@).contains(one_opened(one))); }
+                return Err((one.id, "an open value has fewer than two candidates"));
+            }
+        }
+        let all = vec![one];
+        proof! { assert(all@ =~= of@.subrange(from as int, to as int)); }
+        return Ok(all);
+    }
+    let middle = from + (to - from) / 2;
+    let a = lined_up(of, from, middle)?;
+    let b = lined_up(of, middle, to)?;
+    let all = together(&a, &b);
+    proof! {
+        let (first, second) = (of@.subrange(from as int, middle as int), of@.subrange(middle as int, to as int));
+        assert(opened(of@.subrange(from as int, to as int)) =~= opened(first) + opened(second));
+        lemma_in_either(opened(first), opened(second));
+        if all is Err {
+            let (i, j) = choose|i: int, j: int|
+                0 <= i < a@.len() && 0 <= j < b@.len() && one_opened(#[trigger] a@[i]).0 == one_opened(#[trigger] b@[j]).0
+                    && one_opened(a@[i]).1 != one_opened(b@[j]).1;
+            let (one, other) = (one_opened(a@[i]), one_opened(b@[j]));
+            assert(opened(a@)[i] == one);
+            assert(opened(b@)[j] == other);
+            assert(opened(a@).contains(one) && opened(b@).contains(other));
+            lemma_among(of@, from as int, middle as int, one);
+            lemma_among(of@, middle as int, to as int, other);
+        }
+    }
+    all
+}
+
+verus! {
+
+/// What is in a part of a list is in the list.
+proof fn lemma_among(of: Seq<Opened<'_>>, from: int, to: int, o: (Seq<char>, Option<nat>))
+    requires
+        0 <= from <= to <= of.len(),
+        opened(of.subrange(from, to)).contains(o),
+    ensures
+        opened(of).contains(o),
+{
+    let part = opened(of.subrange(from, to));
+    let k = choose|k: int| 0 <= k < part.len() && part[k] == o;
+    assert(opened(of)[from + k] == o);
+}
+
+} // verus!
+
+/// An open value that doesn't agree with another, or has too few candidates,
+/// and why.
 #[verus_spec(r =>
     ensures
         r is None <==> agree(opened(of@)),
 )]
-pub(crate) fn disagrees<'a>(of: &Vec<Opened<'a>>) -> Option<(&'a String, &'static str)> {
-    let mut j: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            j <= of@.len(),
-            opened(of@).len() == of@.len(),
-            forall|k: int| 0 <= k < j ==> ((#[trigger] opened(of@)[k]).1 matches Some(n) ==> n >= 2),
-            forall|a: int, b: int| 0 <= a < b < j && (#[trigger] opened(of@)[a]).0 == (#[trigger] opened(of@)[b]).0
-                ==> opened(of@)[a].1 == opened(of@)[b].1,
-        decreases of@.len() - j,
-    ))]
-    while j < of.len() {
-        let one = &of[j];
-        proof_decl! { let ghost all = opened(of@); }
-        proof! { assert(all.contains(all[j as int])); }
-        if let Some(n) = one.many {
-            if n < 2 {
-                return Some((one.id, "an open value has fewer than two candidates"));
-            }
-        }
-        let mut i: usize = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= j < of@.len(),
-                *one == of@[j as int],
-                all == opened(of@),
-                all.len() == of@.len(),
-                all.contains(all[j as int]),
-                forall|a: int| 0 <= a < i && (#[trigger] all[a]).0 == all[j as int].0 ==> all[a].1 == all[j as int].1,
-            decreases j - i,
-        ))]
-        while i < j {
-            if of[i].id.as_str() == one.id.as_str() {
-                let same = match (of[i].many, one.many) {
-                    (Some(a), Some(b)) => a == b,
-                    (None, None) => true,
-                    _ => false,
-                };
-                if !same {
-                    proof! { assert(all.contains(all[i as int])); }
-                    return Some((
-                        one.id,
-                        "open values with one `id` have lists of different lengths",
-                    ));
-                }
-            }
-            i += 1;
-        }
-        j += 1;
+pub(crate) fn disagrees<'a>(of: &Vec<Opened<'a>>) -> Option<Wrong<'a>> {
+    if of.is_empty() {
+        proof! { assert(opened(of@) =~= Seq::empty()); }
+        return None;
     }
-    None
+    let line = lined_up(of, 0, of.len());
+    proof! {
+        if let Ok(ref line) = line {
+            assert(of@.subrange(0, of@.len() as int) =~= of@);
+            lemma_in_line(line@);
+            let (line, all) = (opened(line@), opened(of@));
+            assert forall|a: (Seq<char>, Option<nat>), b: (Seq<char>, Option<nat>)| #[trigger]
+                all.contains(a) && #[trigger] all.contains(b) && a.0 == b.0 implies a.1 == b.1 by {
+                assert(line.contains(a) && line.contains(b));
+            }
+            assert forall|a: (Seq<char>, Option<nat>)| #[trigger] all.contains(a) implies (a.1 matches Some(n) ==> n >= 2) by {
+                assert(line.contains(a));
+            }
+        }
+    }
+    line.err()
 }

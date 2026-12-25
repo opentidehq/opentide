@@ -4445,11 +4445,6 @@ spec fn compound_pos(m: NoCompound, pos: int) -> bool {
 // call word in `()` (`search_at`, `expr_at`). White space is read from its
 // UTF-8 bytes (`opentide_spec::white_space_at`), which a test holds to
 // `char::is_whitespace` for every `char`.
-// The kinds, as they are: the scanners name them.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-pub struct ExSyntaxKind(K);
-
 // The stage tracker, opaque: the scanners read it through the adapters below.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]

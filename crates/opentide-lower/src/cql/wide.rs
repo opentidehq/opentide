@@ -23,15 +23,21 @@ pub(super) struct Reads {
     closed: BTreeSet<usize>,
     /// Whether something reads all columns of a row.
     whole: bool,
+    /// Those that parse an object, where an element of an array has a path.
+    objects: BTreeSet<usize>,
 }
 
 impl Reads {
     /// The columns of each file, or none where some cannot be told.
     pub(super) fn files(self) -> Files {
         let known = !self.whole && self.open.keys().all(|stage| self.closed.contains(stage));
-        // An element of an array has no column of its own here.
+        // An element of an array of a file has no column of its own here.
         let plain = |name: &String| !name.contains('[');
-        if !known || !self.open.values().flatten().all(plain) {
+        let files = self
+            .open
+            .iter()
+            .filter(|(stage, _)| !self.objects.contains(stage));
+        if !known || !files.flat_map(|(_, names)| names).all(plain) {
             return Files::new();
         }
         self.open
@@ -52,6 +58,11 @@ impl Lowerer<'_> {
                 Some(Vec::new())
             }
         }
+    }
+
+    /// The stage parses an object: its columns may be elements of arrays.
+    pub(super) fn parses_object(&self, stage: usize) {
+        self.reads.borrow_mut().objects.insert(stage);
     }
 
     /// A column is read by its name.

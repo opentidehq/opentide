@@ -325,6 +325,34 @@ fn functions_resolve_case_insensitively_and_tilde_is_checked() {
     assert!(codes_of("process where endsWith~(process.name, \".EXE\")").is_empty());
 }
 
+/// `in~`, `like~` and `regex~` are tokens of their own in Elasticsearch's grammar, so none names a
+/// function (#4821); after an operand they are still operators.
+#[test]
+fn a_tilde_operator_is_no_function_name() {
+    for word in ["in~", "like~", "regex~"] {
+        for src in [
+            format!("process where {word}(a)"),
+            format!("process where {word} ()"),
+            format!("process where not {word}(\"x\")"),
+        ] {
+            assert!(!crate::parser::parse(&src).errors.is_empty(), "{src}");
+            let codes = codes_of(&src);
+            assert!(codes.contains(&codes::EQL_PARSE_ERROR.to_string()), "{src}");
+            assert!(
+                !codes.contains(&codes::EQL_UNKNOWN_FUNCTION.to_string()),
+                "{src}"
+            );
+        }
+        let operator = format!("process where process.name {word} (\"x\")");
+        assert!(codes_of(&operator).is_empty(), "{operator}");
+    }
+    assert!(
+        crate::parser::parse("process where within~(a)")
+            .errors
+            .is_empty()
+    );
+}
+
 #[test]
 fn sequence_shape_checks() {
     assert!(

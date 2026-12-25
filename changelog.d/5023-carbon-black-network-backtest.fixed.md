@@ -1,0 +1,1 @@
+- **`opentide backtest` takes a Carbon Black Cloud rule that names a network.** A query with `netconn_ipv4:192.168.0.0/24`, the form Carbon Black documents, was refused as one that does not parse ([#5023](https://github.com/opentidehq/opentide/issues/5023)).

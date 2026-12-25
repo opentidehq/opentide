@@ -11,6 +11,8 @@
 pub mod alert;
 pub mod cql;
 pub mod datadog;
+pub mod eql;
+pub mod esql;
 pub mod exabeam;
 pub mod explain;
 pub mod falco;

@@ -609,7 +609,10 @@ pub(crate) async fn run(
             // A rule the planner could not model without the platform's engine has
             // no fallback: `unsupported` with fixed words, never `unreachable`.
             let Some(replay) = &plan.fallback else {
-                return Err(no_replay("its schedule or query cannot be replayed"));
+                return Err(no_replay(
+                    "its schedule, its query, or the filters and exclusions sent beside the \
+                     query cannot be replayed",
+                ));
             };
             let rest = ExecInput {
                 budget: input
