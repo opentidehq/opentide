@@ -349,7 +349,7 @@ pub(crate) struct Event {
     clippy::manual_range_contains,
     reason = "Verus reads comparisons, not `RangeInclusive::contains`"
 )]
-#[verus_spec(r => ensures r ==> (c as u32) < 0x80)]
+#[verus_spec(r => ensures r == in_prefix(c), r ==> (c as u32) < 0x80)]
 fn prefix_char(c: char) -> bool {
     ('a' <= c && c <= 'z')
         || ('A' <= c && c <= 'Z')
@@ -395,6 +395,7 @@ pub(crate) struct Scanned {
         all_placed(chars, old(events)@),
     ensures
         all_placed(chars, final(events)@),
+        marks(final(events)@) == marks(old(events)@).push((found, from as int, to as int)),
         final(work)@ == old(work)@ + 2,
 )]
 fn emit(events: &mut Vec<Event>, found: Found, from: usize, to: usize, offs: &[usize]) {
@@ -414,6 +415,7 @@ fn emit(events: &mut Vec<Event>, found: Found, from: usize, to: usize, offs: &[u
         len,
     });
     proof! {
+        assert(marks(events@) =~= marks(old(events)@).push((found, from as int, to as int)));
         assert forall|e: int| 0 <= e < events@.len() implies placed(
             chars,
             #[trigger] events@[e],
@@ -443,6 +445,7 @@ fn tick() {
         masking(chars, old(masked)@),
     ensures
         masking(chars, final(masked)@),
+        final(masked)@ == old(masked)@.update(k as int, '.'),
         final(work)@ == old(work)@ + 1,
 )]
 fn mask(masked: &mut Vec<char>, k: usize) {
@@ -468,6 +471,7 @@ fn mask(masked: &mut Vec<char>, k: usize) {
     requires
         from <= b <= chars@.len(),
     ensures
+        r == number_at(chars@, from as int, b as int),
         final(work)@ <= old(work)@ + (b - from) + 2,
 )]
 fn int_at(chars: &[char], from: usize, b: usize) -> bool {
@@ -485,6 +489,12 @@ fn int_at(chars: &[char], from: usize, b: usize) -> bool {
         invariant
             from <= a <= k <= b <= chars@.len(),
             a <= from + 1,
+            a == from + if from < b && chars@[from as int] == '+' {
+                1int
+            } else {
+                0int
+            },
+            forall|j: int| a <= j < k ==> '0' <= #[trigger] chars@[j] && chars@[j] <= '9',
             work@ <= old(work)@ + 1 + (k - a),
         decreases b - k,
     ))]
@@ -506,6 +516,7 @@ fn int_at(chars: &[char], from: usize, b: usize) -> bool {
     requires
         lo <= hi <= chars@.len(),
     ensures
+        r == two_numbers(chars@, lo as int, hi as int),
         final(work)@ <= old(work)@ + 3 * (hi - lo) + 6,
 )]
 fn numeric_interval(chars: &[char], lo: usize, hi: usize) -> bool {
@@ -513,6 +524,7 @@ fn numeric_interval(chars: &[char], lo: usize, hi: usize) -> bool {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             lo <= d <= hi <= chars@.len(),
+            forall|j: int| lo <= j < d ==> #[trigger] chars@[j] != '-',
             work@ <= old(work)@ + (d - lo),
         decreases hi - d,
     ))]
@@ -531,6 +543,9 @@ fn numeric_interval(chars: &[char], lo: usize, hi: usize) -> bool {
             both = second;
         }
     }
+    proof! {
+        lemma_first_dash(chars@, lo as int, hi as int, d as int);
+    }
     both
 }
 
@@ -546,8 +561,11 @@ fn numeric_interval(chars: &[char], lo: usize, hi: usize) -> bool {
         i + 1 < chars@.len(),
         offsets_ok(chars@, offs@),
         state_ok(chars@, old(events)@, old(masked)@),
+        masked_as(chars@, marks(old(events)@), old(masked)@),
     ensures
         state_ok(chars@, final(events)@, final(masked)@),
+        marks(final(events)@) == marks(old(events)@) + escape_marks(chars@, i as int),
+        masked_as(chars@, marks(final(events)@), final(masked)@),
         r == i + 2,
         final(work)@ <= old(work)@ + 5,
 )]
@@ -565,9 +583,30 @@ fn escape(
         emit(events, Found::WordBoundary, i, i + 2, offs);
         proof_with! { Ghost(chars@), Tracked(work) }
         mask(masked, i + 1);
+        proof! {
+            lemma_mask_push(
+                chars@,
+                marks(old(events)@),
+                (Found::WordBoundary, i as int, i + 2),
+                old(masked)@,
+                masked@,
+            );
+        }
     } else if '1' <= next && next <= '9' {
         proof_with! { Ghost(chars@), Tracked(work) }
         emit(events, Found::Backreference, i, i + 2, offs);
+        proof! {
+            lemma_mask_push(
+                chars@,
+                marks(old(events)@),
+                (Found::Backreference, i as int, i + 2),
+                old(masked)@,
+                masked@,
+            );
+        }
+    }
+    proof! {
+        assert(marks(events@) =~= marks(old(events)@) + escape_marks(chars@, i as int));
     }
     i + 2
 }
@@ -581,8 +620,11 @@ fn escape(
         i < chars@.len(),
         offsets_ok(chars@, offs@),
         state_ok(chars@, old(events)@, old(masked)@),
+        masked_as(chars@, marks(old(events)@), old(masked)@),
     ensures
         state_ok(chars@, final(events)@, final(masked)@),
+        marks(final(events)@) == marks(old(events)@) + class_marks(chars@, class_members(chars@, i as int), true),
+        masked_as(chars@, marks(final(events)@), final(masked)@),
         i < r <= chars@.len(),
         r == class_after(chars@, class_members(chars@, i as int), true),
         final(work)@ <= old(work)@ + 7 * (r - i) + 2,
@@ -612,6 +654,9 @@ fn class(
                 class_members(chars@, i as int),
                 true,
             ),
+            masked_as(chars@, marks(events@), masked@),
+            marks(events@) + class_marks(chars@, k as int, first) == marks(old(events)@)
+                + class_marks(chars@, class_members(chars@, i as int), true),
             work@ <= old(work)@ + 1 + 7 * (k - i - 1),
         decreases n - k,
     ))]
@@ -622,8 +667,11 @@ fn class(
                 assert(class_after(chars@, k + 2, false) == n);
             }
         }
+        proof_decl! { let ghost was = marks(events@); }
+        proof_decl! { let ghost was_masked = masked@; }
+        proof_decl! { let ghost rest = class_marks(chars@, k as int, first); }
+        proof_decl! { let ghost at = k as int; }
         first = false;
-        proof_decl! { let ghost before = work@; }
         proof! { *work = Ghost(work@ + 4); }
         if chars[k] == '\\' {
             if k + 1 < n && (chars[k + 1] == 'b' || chars[k + 1] == 'B') {
@@ -631,12 +679,32 @@ fn class(
                 emit(events, Found::ClassBoundary, k, k + 2, offs);
                 proof_with! { Ghost(chars@), Tracked(work) }
                 mask(masked, k + 1);
+                proof! {
+                    lemma_mask_push(
+                        chars@,
+                        was,
+                        (Found::ClassBoundary, at, at + 2),
+                        was_masked,
+                        masked@,
+                    );
+                }
             }
             k += 1;
         }
         if k < n {
             k += 1;
         }
+        proof! {
+            if at + 1 == n {
+                assert(class_marks(chars@, at + 2, false) =~= Seq::empty());
+                assert(class_marks(chars@, at + 1, false) =~= Seq::empty());
+            }
+            assert(marks(events@) + class_marks(chars@, k as int, false) =~= was + rest);
+        }
+    }
+    proof! {
+        assert(class_marks(chars@, k as int, first) =~= Seq::empty());
+        assert(marks(events@) + class_marks(chars@, k as int, first) =~= marks(events@));
     }
     if k < n { k + 1 } else { n }
 }
@@ -653,6 +721,8 @@ fn class(
     ensures
         all_placed(chars@, final(events)@),
         i < r <= chars@.len(),
+        r == quote_after(chars@, i as int),
+        marks(final(events)@) == marks(old(events)@) + quote_marks(chars@, i as int),
         final(work)@ <= old(work)@ + 2 * (r - i) + 3,
 )]
 fn quoted(chars: &[char], offs: &[usize], events: &mut Vec<Event>, i: usize) -> usize {
@@ -662,6 +732,7 @@ fn quoted(chars: &[char], offs: &[usize], events: &mut Vec<Event>, i: usize) -> 
         invariant
             n == chars@.len(),
             i < k <= n,
+            quote_close(chars@, i + 1) == quote_close(chars@, k as int),
             work@ <= old(work)@ + (k - i - 1),
         decreases n - k,
     ))]
@@ -673,8 +744,14 @@ fn quoted(chars: &[char], offs: &[usize], events: &mut Vec<Event>, i: usize) -> 
     if k < n {
         proof_with! { Ghost(chars@), Tracked(work) }
         emit(events, Found::Quote, i, k + 1, offs);
+        proof! {
+            assert(marks(events@) =~= marks(old(events)@) + quote_marks(chars@, i as int));
+        }
         k + 1
     } else {
+        proof! {
+            assert(marks(events@) =~= marks(old(events)@) + quote_marks(chars@, i as int));
+        }
         n
     }
 }
@@ -690,9 +767,13 @@ fn quoted(chars: &[char], offs: &[usize], events: &mut Vec<Event>, i: usize) -> 
         chars@[i as int + 1] == '?',
         offsets_ok(chars@, offs@),
         state_ok(chars@, old(events)@, old(masked)@),
+        masked_as(chars@, marks(old(events)@), old(masked)@),
     ensures
         state_ok(chars@, final(events)@, final(masked)@),
+        marks(final(events)@) == marks(old(events)@) + group_marks(chars@, i as int),
+        masked_as(chars@, marks(final(events)@), final(masked)@),
         i + 2 <= r <= chars@.len(),
+        r == prefix_end(chars@, i + 2),
         final(work)@ <= old(work)@ + 2 * (r - i) + 4,
 )]
 fn group(
@@ -709,6 +790,7 @@ fn group(
         invariant
             n == chars@.len(),
             start + 1 <= end <= n,
+            prefix_end(chars@, start + 1) == prefix_end(chars@, end as int),
             forall|k: int| start + 1 <= k < end ==> (#[trigger] chars@[k] as u32) < 0x80,
             work@ <= old(work)@ + (end - start - 1),
         decreases n - end,
@@ -729,6 +811,12 @@ fn group(
             chars@[start as int] == '?',
             forall|j: int| start + 1 <= j < end ==> (#[trigger] chars@[j] as u32) < 0x80,
             masking(chars@, masked@),
+            forall|j: int|
+                0 <= j < n ==> #[trigger] masked@[j] == (if start <= j < k {
+                    '.'
+                } else {
+                    old(masked)@[j]
+                }),
             work@ <= before + (k - start),
         decreases end - k,
     ))]
@@ -736,6 +824,16 @@ fn group(
         proof_with! { Ghost(chars@), Tracked(work) }
         mask(masked, k);
         k += 1;
+    }
+    proof! {
+        lemma_mask_push(
+            chars@,
+            marks(old(events)@),
+            (Found::Group { end }, i as int, i + 2),
+            old(masked)@,
+            masked@,
+        );
+        assert(marks(events@) =~= marks(old(events)@) + group_marks(chars@, i as int));
     }
     end
 }
@@ -757,6 +855,12 @@ fn group(
         forall|k: int| i < k < r.1 ==> interval_char(#[trigger] chars@[k]),
         r.0 == r.1 + 1 || r.0 == i + 1,
         i < r.0 <= chars@.len(),
+        match interval_after(chars@, i as int) {
+            Some(after) => r.0 == after && marks(final(events)@) == marks(old(events)@),
+            None => r.0 == i + 1 && marks(final(events)@) == marks(old(events)@).push(
+                (Found::Operator, i as int, i + 1),
+            ),
+        },
         // The interval's check reads only the characters the scan for its end passed, which
         // no other `<` is in: `scan_body` counts them apart, with `reads`.
         final(work)@ <= old(work)@ + 4 * (r.1 - i) + 8,
@@ -773,6 +877,9 @@ fn angle(chars: &[char], offs: &[usize], events: &mut Vec<Event>, i: usize) -> (
     ))]
     while j < n && (('0' <= chars[j] && chars[j] <= '9') || chars[j] == '+' || chars[j] == '-') {
         j += 1;
+    }
+    proof! {
+        lemma_interval_run(chars@, i + 1, j as int);
     }
     proof! { *work = Ghost(work@ + 1); }
     let mut interval = false;
@@ -809,6 +916,8 @@ fn angle(chars: &[char], offs: &[usize], events: &mut Vec<Event>, i: usize) -> (
             ),
         utf8_len(r.masked@) == utf8_len(chars@) == body.spec_bytes().len(),
         all_placed(chars@, r.events@),
+        marks(r.events@) == scan_marks(chars@, 0),
+        masked_as(chars@, marks(r.events@), r.masked@),
         r.reads <= chars@.len(),
         r.work@ <= 24 * (chars@.len() as int),
 )]
@@ -875,6 +984,10 @@ pub(crate) fn scan_body(body: &str, chars: &[char]) -> Scanned {
     // takes, so the scans read each character once.
     proof_decl! { let ghost mut hi: int = 0; }
     let mut i: usize = 0;
+    proof! {
+        assert(marks(events@) =~= Seq::<Mark>::empty());
+        assert(Seq::<Mark>::empty() + scan_marks(chars@, 0) =~= scan_marks(chars@, 0));
+    }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             n == chars@.len(),
@@ -882,6 +995,8 @@ pub(crate) fn scan_body(body: &str, chars: &[char]) -> Scanned {
             0 <= hi <= n,
             offsets_ok(chars@, offs@),
             state_ok(chars@, events@, masked@),
+            masked_as(chars@, marks(events@), masked@),
+            marks(events@) + scan_marks(chars@, i as int) == scan_marks(chars@, 0),
             forall|k: int| i <= k < hi ==> interval_char(#[trigger] chars@[k]),
             reads <= (if i < hi {
                 hi
@@ -898,10 +1013,14 @@ pub(crate) fn scan_body(body: &str, chars: &[char]) -> Scanned {
             work@ <= 12 * i,
         ensures
             work@ <= 12 * n,
+            scan_marks(chars@, i as int) == Seq::<Mark>::empty(),
         decreases n - i,
     ))]
     while i < n {
         let c = chars[i];
+        proof_decl! { let ghost was = marks(events@); }
+        proof_decl! { let ghost was_masked = masked@; }
+        proof_decl! { let ghost at = i as int; }
         // The character and the tests of the branches.
         proof_with! { Tracked(&mut work) }
         tick();
@@ -940,8 +1059,16 @@ pub(crate) fn scan_body(body: &str, chars: &[char]) -> Scanned {
         } else {
             i += 1;
         }
+        proof! {
+            assert(marks(events@) =~= was + step_marks(chars@, at)->Some_0.0);
+            lemma_scan_step(chars@, was, marks(events@), at, i as int);
+            if masked@ == was_masked && c != '\\' && c != '[' && c != '(' {
+                lemma_mask_kept(chars@, was, marks(events@), at, masked@);
+            }
+        }
     }
     proof! {
+        assert(marks(events@) + Seq::<Mark>::empty() =~= marks(events@));
         lemma_masking_offsets(chars@, masked@, n as int);
         assert(masked@.take(n as int) =~= masked@);
         assert forall|k: int| 0 <= k <= chars@.len() implies utf8_len(masked@.take(k)) == utf8_len(
@@ -1029,8 +1156,351 @@ pub(crate) open spec fn state_ok(chars: Seq<char>, events: Seq<Event>, masked: S
     masking(chars, masked) && all_placed(chars, events)
 }
 
+/// A finding without its offsets: what it is, its first character and the one after its last.
+#[cfg(verus_keep_ghost)]
+pub(crate) type Mark = (Found, int, int);
+
+/// The findings as [`Mark`]s.
+pub(crate) open spec fn marks(events: Seq<Event>) -> Seq<Mark> {
+    events.map_values(|e: Event| (e.found, e.from as int, e.to as int))
+}
+
+/// Whether the finding masks the character `k`: the letter of a `\b`, and a group's prefix from
+/// its `?` on.
+pub(crate) open spec fn hides(m: Mark, k: int) -> bool {
+    match m.0 {
+        Found::WordBoundary | Found::ClassBoundary => k == m.1 + 1,
+        Found::Group { end } => m.1 + 1 <= k < end,
+        _ => false,
+    }
+}
+
+/// `masked` is `chars` with a `.` over exactly what a finding hides.
+pub(crate) open spec fn masked_as(chars: Seq<char>, found: Seq<Mark>, masked: Seq<char>) -> bool {
+    &&& masked.len() == chars.len()
+    &&& forall|k: int|
+        0 <= k < chars.len() ==> #[trigger] masked[k] == if hidden(found, k) {
+            '.'
+        } else {
+            chars[k]
+        }
+}
+
+/// Whether one of the findings masks the character `k`.
+pub(crate) open spec fn hidden(found: Seq<Mark>, k: int) -> bool {
+    exists|e: int| 0 <= e < found.len() && hides(#[trigger] found[e], k)
+}
+
+/// One finding more hides what it hides, and no more.
+proof fn lemma_hidden_push(found: Seq<Mark>, m: Mark, k: int)
+    ensures
+        hidden(found.push(m), k) == (hidden(found, k) || hides(m, k)),
+{
+    let more = found.push(m);
+    if hidden(found, k) {
+        let e = choose|e: int| 0 <= e < found.len() && hides(#[trigger] found[e], k);
+        assert(more[e] == found[e]);
+    }
+    if hides(m, k) {
+        assert(more[found.len() as int] == m);
+    }
+    if hidden(more, k) {
+        let e = choose|e: int| 0 <= e < more.len() && hides(#[trigger] more[e], k);
+        if e < found.len() {
+            assert(found[e] == more[e]);
+        }
+    }
+}
+
+/// The mask after one finding more: a `.` over what it hides, the rest as it was.
+proof fn lemma_mask_push(
+    chars: Seq<char>,
+    found: Seq<Mark>,
+    m: Mark,
+    before: Seq<char>,
+    after: Seq<char>,
+)
+    requires
+        masked_as(chars, found, before),
+        after.len() == before.len(),
+        forall|k: int|
+            0 <= k < chars.len() ==> #[trigger] after[k] == if hides(m, k) {
+                '.'
+            } else {
+                before[k]
+            },
+    ensures
+        masked_as(chars, found.push(m), after),
+{
+    assert forall|k: int| 0 <= k < chars.len() implies #[trigger] after[k] == if hidden(
+        found.push(m),
+        k,
+    ) {
+        '.'
+    } else {
+        chars[k]
+    } by {
+        lemma_hidden_push(found, m, k);
+        assert(before[k] == if hidden(found, k) {
+            '.'
+        } else {
+            chars[k]
+        });
+    }
+}
+
+/// Whether `c` is part of a group's prefix after its `?`.
+pub(crate) open spec fn in_prefix(c: char) -> bool {
+    ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9') || c == '_' || c
+        == '<' || c == '>' || c == '=' || c == '!' || c == ':' || c == '-'
+}
+
+/// The end of a group's prefix, read from `k`.
+pub(crate) open spec fn prefix_end(chars: Seq<char>, k: int) -> int
+    decreases chars.len() - k,
+{
+    if 0 <= k < chars.len() && in_prefix(chars[k]) {
+        prefix_end(chars, k + 1)
+    } else {
+        k
+    }
+}
+
+/// The finding of the `(?` at `i`.
+pub(crate) open spec fn group_marks(chars: Seq<char>, i: int) -> Seq<Mark> {
+    seq![(Found::Group { end: prefix_end(chars, i + 2) as usize }, i, i + 2)]
+}
+
+/// The finding of the escape at `i`, if it is one Lucene has not: `\b`, `\B`, `\1` to `\9`.
+pub(crate) open spec fn escape_marks(chars: Seq<char>, i: int) -> Seq<Mark> {
+    let next = chars[i + 1];
+    if next == 'b' || next == 'B' {
+        seq![(Found::WordBoundary, i, i + 2)]
+    } else if '1' <= next && next <= '9' {
+        seq![(Found::Backreference, i, i + 2)]
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The findings of a class whose next member is at `k`: each `\b` and `\B`, up to its `]`.
+pub(crate) open spec fn class_marks(chars: Seq<char>, k: int, first: bool) -> Seq<Mark>
+    decreases chars.len() + 1 - k,
+{
+    if k < 0 || k >= chars.len() || (chars[k] == ']' && !first) {
+        Seq::empty()
+    } else if chars[k] == '\\' {
+        (if k + 1 < chars.len() && (chars[k + 1] == 'b' || chars[k + 1] == 'B') {
+            seq![(Found::ClassBoundary, k, k + 2)]
+        } else {
+            Seq::<Mark>::empty()
+        }) + class_marks(chars, k + 2, false)
+    } else {
+        class_marks(chars, k + 1, false)
+    }
+}
+
+/// The first `"` at or after `k`, or the end.
+pub(crate) open spec fn quote_close(chars: Seq<char>, k: int) -> int
+    decreases chars.len() - k,
+{
+    if 0 <= k < chars.len() && chars[k] != '"' {
+        quote_close(chars, k + 1)
+    } else {
+        k
+    }
+}
+
+/// The finding of the `"` at `i`, if another closes it.
+pub(crate) open spec fn quote_marks(chars: Seq<char>, i: int) -> Seq<Mark> {
+    let close = quote_close(chars, i + 1);
+    if close < chars.len() {
+        seq![(Found::Quote, i, close + 1)]
+    } else {
+        Seq::empty()
+    }
+}
+
+/// Where the scan goes on after the `"` at `i`: after the one that closes it, or at the end.
+pub(crate) open spec fn quote_after(chars: Seq<char>, i: int) -> int {
+    let close = quote_close(chars, i + 1);
+    if close < chars.len() {
+        close + 1
+    } else {
+        chars.len() as int
+    }
+}
+
+/// Whether `chars[from..to]` is a number of an interval: digits, after one `+` or none.
+pub(crate) open spec fn number_at(chars: Seq<char>, from: int, to: int) -> bool {
+    let a = if from < to && chars[from] == '+' {
+        from + 1
+    } else {
+        from
+    };
+    a < to && forall|j: int| a <= j < to ==> '0' <= #[trigger] chars[j] && chars[j] <= '9'
+}
+
+/// Whether `chars[lo..hi]` is `n-m`, two numbers.
+pub(crate) open spec fn two_numbers(chars: Seq<char>, lo: int, hi: int) -> bool {
+    exists|d: int|
+        lo <= d < hi && #[trigger] chars[d] == '-' && number_at(chars, lo, d) && number_at(
+            chars,
+            d + 1,
+            hi,
+        )
+}
+
+/// A number holds no `-`, so two numbers split at the first one.
+proof fn lemma_first_dash(chars: Seq<char>, lo: int, hi: int, d: int)
+    requires
+        0 <= lo <= d <= hi <= chars.len(),
+        forall|j: int| lo <= j < d ==> #[trigger] chars[j] != '-',
+        d < hi ==> chars[d] == '-',
+    ensures
+        two_numbers(chars, lo, hi) == (d < hi && number_at(chars, lo, d) && number_at(
+            chars,
+            d + 1,
+            hi,
+        )),
+{
+    if two_numbers(chars, lo, hi) {
+        let e = choose|e: int|
+            lo <= e < hi && #[trigger] chars[e] == '-' && number_at(chars, lo, e) && number_at(
+                chars,
+                e + 1,
+                hi,
+            );
+        assert(d <= e);
+        if d < e {
+            assert(chars[d] == '-');
+        }
+    }
+}
+
+/// The end of the digits and signs from `k`.
+pub(crate) open spec fn interval_run(chars: Seq<char>, k: int) -> int
+    decreases chars.len() - k,
+{
+    if 0 <= k < chars.len() && interval_char(chars[k]) {
+        interval_run(chars, k + 1)
+    } else {
+        k
+    }
+}
+
+/// The run that starts at `k` ends at `to`.
+proof fn lemma_interval_run(chars: Seq<char>, k: int, to: int)
+    requires
+        0 <= k <= to <= chars.len(),
+        forall|j: int| k <= j < to ==> interval_char(#[trigger] chars[j]),
+        to == chars.len() || !interval_char(chars[to]),
+    ensures
+        interval_run(chars, k) == to,
+    decreases to - k,
+{
+    if k < to {
+        lemma_interval_run(chars, k + 1, to);
+    }
+}
+
+/// The position after the numeric interval `<n-m>` that the `<` at `i` starts, if it does.
+pub(crate) open spec fn interval_after(chars: Seq<char>, i: int) -> Option<int> {
+    let end = interval_run(chars, i + 1);
+    if end < chars.len() && chars[end] == '>' && two_numbers(chars, i + 1, end) {
+        Some(end + 1)
+    } else {
+        None
+    }
+}
+
+/// What the construct at `i` is: its findings, and where the scan goes on. `None` at the end, and
+/// for a `\` that ends the body.
+pub(crate) open spec fn step_marks(chars: Seq<char>, i: int) -> Option<(Seq<Mark>, int)> {
+    let operator = seq![(Found::Operator, i, i + 1)];
+    if i < 0 || i >= chars.len() {
+        None
+    } else if chars[i] == '\\' {
+        if i + 1 < chars.len() {
+            Some((escape_marks(chars, i), i + 2))
+        } else {
+            None
+        }
+    } else if chars[i] == '[' {
+        let members = class_members(chars, i);
+        Some((class_marks(chars, members, true), class_after(chars, members, true)))
+    } else if chars[i] == '"' {
+        Some((quote_marks(chars, i), quote_after(chars, i)))
+    } else if chars[i] == '(' && i + 1 < chars.len() && chars[i + 1] == '?' {
+        Some((group_marks(chars, i), prefix_end(chars, i + 2)))
+    } else if chars[i] == '#' || chars[i] == '&' || chars[i] == '@' || chars[i] == '~' || chars[i]
+        == '>' {
+        Some((operator, i + 1))
+    } else if chars[i] == '<' {
+        match interval_after(chars, i) {
+            Some(after) => Some((Seq::empty(), after)),
+            None => Some((operator, i + 1)),
+        }
+    } else {
+        Some((Seq::empty(), i + 1))
+    }
+}
+
+/// Every finding of the body from `i` on, in order: the reference for [`scan_body`].
+pub(crate) open spec fn scan_marks(chars: Seq<char>, i: int) -> Seq<Mark>
+    decreases chars.len() - i,
+{
+    match step_marks(chars, i) {
+        Some((found, next)) => if i < next <= chars.len() {
+            found + scan_marks(chars, next)
+        } else {
+            found
+        },
+        None => Seq::empty(),
+    }
+}
+
+/// One construct read: what it found is next in the reference.
+proof fn lemma_scan_step(chars: Seq<char>, was: Seq<Mark>, now: Seq<Mark>, i: int, next: int)
+    requires
+        0 <= i < next <= chars.len(),
+        step_marks(chars, i) is Some,
+        step_marks(chars, i)->Some_0.1 == next,
+        now == was + step_marks(chars, i)->Some_0.0,
+    ensures
+        now + scan_marks(chars, next) == was + scan_marks(chars, i),
+{
+    let found = step_marks(chars, i)->Some_0.0;
+    assert((was + found) + scan_marks(chars, next) =~= was + (found + scan_marks(chars, next)));
+}
+
+/// A construct whose findings hide nothing leaves the mask as it was.
+proof fn lemma_mask_kept(
+    chars: Seq<char>,
+    was: Seq<Mark>,
+    now: Seq<Mark>,
+    i: int,
+    masked: Seq<char>,
+)
+    requires
+        masked_as(chars, was, masked),
+        step_marks(chars, i) is Some,
+        now == was + step_marks(chars, i)->Some_0.0,
+        chars[i] != '\\' && chars[i] != '[' && chars[i] != '(',
+    ensures
+        masked_as(chars, now, masked),
+{
+    let found = step_marks(chars, i)->Some_0.0;
+    if found.len() == 0 {
+        assert(now =~= was);
+    } else {
+        assert(now =~= was.push(found[0]));
+        lemma_mask_push(chars, was, found[0], masked, masked);
+    }
+}
+
 /// Where the members of the `[…]` class at `i` start: after `[` or `[^`.
-spec fn class_members(chars: Seq<char>, i: int) -> int {
+pub(crate) open spec fn class_members(chars: Seq<char>, i: int) -> int {
     if i + 1 < chars.len() && chars[i + 1] == '^' {
         i + 2
     } else {
@@ -1040,7 +1510,7 @@ spec fn class_members(chars: Seq<char>, i: int) -> int {
 
 /// The position after the `]` that closes a class whose next member is at `k`, or the end when
 /// none does: a `]` that is the first member does not close it, nor does an escaped one.
-spec fn class_after(chars: Seq<char>, k: int, first: bool) -> int
+pub(crate) open spec fn class_after(chars: Seq<char>, k: int, first: bool) -> int
     decreases chars.len() + 1 - k,
 {
     if k >= chars.len() {
