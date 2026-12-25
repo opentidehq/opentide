@@ -227,6 +227,24 @@ short = ['where where ', 'where project a', '^find \( project a \)$', '\| find \
 # Names: data/catalogs/kql/core against Kusto.Language GlobalState.Default.
 
 [[kql]]
+id = "kql-short-sort-by-name"
+reason = "Kept on purpose. Kusto.Language parses a name before a sort key (`sort by a = b`) and the natural orders of `project-reorder` after one (`sort by a granny-asc`). Learn documents neither for `sort`, and Kusto.Language gives the name no use."
+ours = "rejects"
+short = ['sort by (- )?\S+ granny-asc$', 'sort by a = ']
+
+[[kql]]
+id = "kql-short-top-nested-name"
+reason = "Kept on purpose. Kusto.Language takes `top-nested`, alone of the operators' names with a hyphen, as the name before a `=` (`project top-nested = a`), and then refuses to read the column back unbracketed."
+ours = "rejects"
+short = ['(project|sort by|f\() ?top-nested = ']
+
+[[kql]]
+id = "kql-short-project-away-nothing"
+reason = "Kept on purpose. Kusto.Language parses `project-away` with no column, which removes none, and `(project-away)` as a value, which its semantic check refuses."
+ours = "rejects"
+short = ['T \| project-away$', '\( ?project-away ?\)']
+
+[[kql]]
 id = "kql-log-analytics-functions"
 reason = "Log Analytics / Sentinel functions. Kusto.Language's default GlobalState holds Azure Data Explorer functions only."
 names = ["_GetWatchlist", "workspace"]

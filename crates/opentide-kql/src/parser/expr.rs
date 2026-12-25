@@ -370,10 +370,11 @@ fn primary(p: &mut P<'_>) -> Option<CompletedMarker> {
                 name_ref(p)
             }
         }
-        _ => {
-            p.hyphen_keyword_in_expression();
+        _ if p.at_hyphen_keyword() => {
+            p.keyword_error();
             return None;
         }
+        _ => return None,
     };
     loop {
         p.quoted_name_after_value();
