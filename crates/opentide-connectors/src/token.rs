@@ -364,7 +364,10 @@ impl TokenCache {
         }
         self.forget_issue(label, scope, first.issue);
         let second = self.handed(label, scope, &sign_in).await?;
-        let answer = once(&second.token).await?;
+        let earlier = answer.earlier_copy_may_have_run;
+        let mut answer = once(&second.token).await?;
+        // The refused request's earlier copies are this one's too.
+        answer.earlier_copy_may_have_run |= earlier;
         if answer.status == 401 {
             self.forget_issue(label, scope, second.issue);
             let message = format!(

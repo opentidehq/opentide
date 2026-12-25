@@ -70,7 +70,7 @@ use crate::deploy::adopt::{
 };
 use crate::deploy::listing::Moment;
 use crate::error::ConnectorError;
-use crate::http::HttpSettings;
+use crate::http::{HttpSettings, SendFailure};
 use crate::pace::{Clock, SystemClock};
 use crate::reply::{Lenient, Member, Obj, lenient, object, object_or_none};
 use crate::retry::{Ended, RetryPolicy, Step};
@@ -582,10 +582,6 @@ pub struct Reply {
     pub answer: Answer,
     /// `X-RateLimit-Reset`: the seconds until the rate-limit window resets.
     pub reset: Option<String>,
-    /// An earlier send of the same request was answered by a gateway
-    /// (`502` to `504`) and the request was sent again: the earlier copy may
-    /// have reached Datadog and done its work (#3911).
-    pub resent: bool,
 }
 
 /// The wait an `X-RateLimit-Reset` asks for: whole seconds, as Datadog's
@@ -712,24 +708,29 @@ impl<'a> Session<'a> {
         // every wait is at most `MAX_RATE_LIMIT_WAIT`.
         let mut sends = RetryPolicy::standard().resends(retried_on_failure);
         let mut last = None;
-        // Whether a gateway answered an earlier send: a `429` or a
-        // connection never made was not taken, a gateway's answer may hide
-        // a request that was.
-        let mut gateway_answered = false;
+        // Whether an earlier send may have run: a `429` or a connection never
+        // made was not taken, a gateway's answer or a connection dropped once
+        // sent may hide a request that was (#3911, #5153).
+        let mut may_have_run = false;
         loop {
             match sends.next(last.take()) {
                 Step::Send { .. } => {
                     let builder = self.builder(method, path, &url, bytes.as_deref(), timeout);
                     let mut reply = match self.fetch(builder).await {
                         Ok(reply) => reply,
-                        Err(error @ ConnectorError::Unreachable { .. }) if retried_on_failure => {
+                        Err(SendFailure {
+                            error: error @ ConnectorError::Unreachable { .. },
+                            unsent,
+                        }) if retried_on_failure => {
+                            may_have_run |= !unsent;
                             last = Some((Ended::NotSent, Err(error)));
                             continue;
                         }
-                        Err(error) => return Err(error.into()),
+                        Err(failed) => return Err(failed.error.into()),
                     };
-                    reply.resent = gateway_answered;
+                    reply.answer.earlier_copy_may_have_run = may_have_run;
                     let status = reply.answer.status;
+                    may_have_run |= crate::retry::answer_may_have_run(status);
                     let ended = if status == 429 {
                         let reset = reply.reset.as_deref().and_then(rate_limit_reset);
                         // The decision is `self::rate_limited`'s, proved.
@@ -747,7 +748,6 @@ impl<'a> Session<'a> {
                             },
                         }
                     } else if retried_on_failure && matches!(status, 502..=504) {
-                        gateway_answered = true;
                         Ended::Answer {
                             status,
                             retry_after: None,
@@ -818,18 +818,21 @@ impl<'a> Session<'a> {
         builder
     }
 
-    async fn fetch(
-        &self,
-        builder: crate::transport::RequestBuilder,
-    ) -> Result<Reply, ConnectorError> {
-        let request = builder.build().map_err(|error| ConnectorError::Setup {
-            platform: PLATFORM.to_owned(),
-            tenant: self.tenant().to_owned(),
-            message: error.describe(),
-        })?;
+    async fn fetch(&self, builder: crate::transport::RequestBuilder) -> Result<Reply, SendFailure> {
+        // Whether the request left: one that could not be built did not, and
+        // an answer that does not read whole came after it did.
+        let failed = |unsent: bool| move |error: ConnectorError| SendFailure { error, unsent };
+        let request = builder
+            .build()
+            .map_err(|error| ConnectorError::Setup {
+                platform: PLATFORM.to_owned(),
+                tenant: self.tenant().to_owned(),
+                message: error.describe(),
+            })
+            .map_err(failed(true))?;
         let credentials = crate::answer::Credentials::of(&request);
         let started = std::time::Instant::now();
-        let response = self.cx.http.send(request, self.cx.cancel).await?;
+        let response = self.cx.http.send_or_unsent(request, self.cx.cancel).await?;
         let elapsed = started.elapsed();
         let header = |name: &str| {
             response
@@ -841,11 +844,15 @@ impl<'a> Session<'a> {
         let reset = header("x-ratelimit-reset");
         let content_type = header("content-type");
         let status = response.status().as_u16();
-        let body = self.cx.http.bytes(response, self.cx.cancel).await?;
+        let body = self
+            .cx
+            .http
+            .bytes(response, self.cx.cancel)
+            .await
+            .map_err(failed(false))?;
         Ok(Reply {
             answer: Answer::new(status, content_type, body, elapsed, &credentials),
             reset,
-            resent: false,
         })
     }
 
@@ -970,8 +977,8 @@ impl<'a> Session<'a> {
     /// 2xx, [`Deleted::NotFound`] for a `404`, which a route answers too
     /// (Datadog's `404` body does not name the rule), so the caller confirms
     /// it against the org's listing (#3849). A `404` to a `DELETE` sent again
-    /// after a gateway's answer may be the earlier copy's work (#3911): it
-    /// says so (`resent`).
+    /// after a gateway's answer or a dropped connection may be the earlier
+    /// copy's work (#3911, #5153): it says so.
     pub async fn delete_rule(&self, permit: DeletePermit) -> Result<Deleted, Failure> {
         let rule_id = permit.spend();
         let path = format!("{RULES_PATH}/{}", seg(&self.cx.tenant.label, &rule_id)?);
@@ -981,7 +988,7 @@ impl<'a> Session<'a> {
         match reply.answer.status {
             404 => Ok(Deleted::NotFound {
                 action: format!("DELETE {path}"),
-                resent: reply.resent,
+                resent: reply.answer.earlier_copy_may_have_run,
             }),
             200..=299 => Ok(Deleted::Deleted),
             _ => Err(api_error(&format!("DELETE {path}"), &reply.answer).into()),
@@ -1081,8 +1088,9 @@ pub enum Deleted {
     NotFound {
         /// The request (`DELETE /api/v2/security_monitoring/rules/<id>`).
         action: String,
-        /// The `DELETE` was sent again after a gateway's answer (`502` to
-        /// `504`), so the earlier copy may have deleted the rule.
+        /// The `DELETE` was sent again after a copy that may have run
+        /// ([`Answer::earlier_copy_may_have_run`]), which may have deleted
+        /// the rule.
         resent: bool,
     },
 }
@@ -2813,7 +2821,7 @@ impl Deployer for Datadog {
     /// ([`marker`]), except for a `displaced` copy
     /// ([`StagedDelete::displaced`]). Then the `DELETE`, whose `404` is
     /// confirmed the same way: [`Retired::Gone`], or [`Retired::Deleted`]
-    /// when it answered a `DELETE` resent after a gateway's error. A copy deleted or gone leaves the run's
+    /// when it answered a `DELETE` whose earlier copy may have run. A copy deleted or gone leaves the run's
     /// listing, so a later adoption in the run never finds it.
     ///
     /// # Errors
@@ -2974,9 +2982,7 @@ impl Datadog {
         let retired = match session.delete_rule(permit).await {
             Ok(Deleted::Deleted) => Retired::Deleted,
             Ok(Deleted::NotFound { action, resent }) => match self.unlisted(&session, id).await {
-                // A resent `DELETE`'s `404` is the first copy's work.
-                Ok(None) if resent => Retired::Deleted,
-                Ok(None) => Retired::Gone,
+                Ok(None) => Retired::Gone.deleted_if(resent),
                 Ok(Some(shown)) => return Err(unconfirmed(&action, shown)),
                 Err(failure) => return Err(failed(failure)),
             },
@@ -3422,6 +3428,7 @@ mod tests {
 
     fn answer(status: u16, body: &str) -> Answer {
         Answer {
+            earlier_copy_may_have_run: false,
             status,
             content_type: Some("application/json".to_owned()),
             body: body.as_bytes().to_vec(),

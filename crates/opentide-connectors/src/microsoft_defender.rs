@@ -1206,7 +1206,11 @@ impl MicrosoftDefender {
     ) -> Result<Deployed, crate::connector::DeployError> {
         let id = &permit.id().to_owned();
         let answer = self.send_delete(cx, permit).await?;
-        if succeeded(answer.status) {
+        // The rule's not-found after a copy of the `DELETE` that may have run
+        // is that copy's work (#5153).
+        if succeeded(answer.status)
+            || (answer.status == 404 && answer.earlier_copy_may_have_run && names_rule(&answer, id))
+        {
             return Ok(Deployed::just(Sent::Deleted));
         }
         if answer.status == 404 && !names_rule(&answer, id) {
@@ -1371,7 +1375,9 @@ impl MicrosoftDefender {
         let answer = self.send_delete(cx, permit).await?;
         match answer.status {
             status if succeeded(status) => Ok(Retired::Deleted),
-            404 if names_rule(&answer, id) => Ok(Retired::Gone),
+            404 if names_rule(&answer, id) => {
+                Ok(Retired::Gone.deleted_if(answer.earlier_copy_may_have_run))
+            }
             404 => Err(Self::route_not_found(cx, "delete", id, &answer)),
             _ => Err(Self::refused(cx, "delete", id, &answer)),
         }

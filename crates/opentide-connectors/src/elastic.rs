@@ -1745,7 +1745,13 @@ impl Elastic {
                 // space that does not exist, a proxy page), and fails the
                 // rule below.
                 404 if is_rule_not_found(&answer) => Ok(DeployOutcome {
-                    deployed: Deployed::Gone,
+                    // After a copy of the `DELETE` that may have run, that
+                    // copy deleted it (#5153).
+                    deployed: if answer.earlier_copy_may_have_run {
+                        Deployed::Deleted
+                    } else {
+                        Deployed::Gone
+                    },
                     warnings: Vec::new(),
                 }),
                 401 | 403 => Err(ElasticError::Tenant(http_error_text(
@@ -2476,7 +2482,9 @@ impl Elastic {
             .map_err(DeployError::from)?;
         match deleted.status {
             200..=299 => Ok(Retired::Deleted),
-            404 if is_rule_not_found(&deleted) => Ok(Retired::Gone),
+            404 if is_rule_not_found(&deleted) => {
+                Ok(Retired::Gone.deleted_if(deleted.earlier_copy_may_have_run))
+            }
             status @ (401 | 403) => Err(tenant_failure(ElasticError::Tenant(format!(
                 "Tenant {tenant} auth error: HTTP {status} for {url}"
             )))),
@@ -4499,6 +4507,7 @@ mod tests {
     #[test]
     fn a_redirect_answer_is_no_rule_written() {
         let answer = |status: u16| crate::answer::Answer {
+            earlier_copy_may_have_run: false,
             status,
             content_type: None,
             body: br#"{"message": "moved"}"#.to_vec(),
@@ -4523,6 +4532,7 @@ mod tests {
     #[test]
     fn a_missing_index_is_read_as_json_reads_it() {
         let answer = |status: u16, body: &str| crate::answer::Answer {
+            earlier_copy_may_have_run: false,
             status,
             content_type: None,
             body: body.as_bytes().to_vec(),
@@ -4555,6 +4565,7 @@ mod tests {
     #[test]
     fn only_a_missing_index_answer_is_index_not_found() {
         let answer = |status: u16, body: &str| crate::answer::Answer {
+            earlier_copy_may_have_run: false,
             status,
             content_type: None,
             body: body.as_bytes().to_vec(),

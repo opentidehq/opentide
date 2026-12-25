@@ -706,6 +706,27 @@ impl Outcome<'_> {
     }
 }
 
+/// [`Outcome::may_have_run`] of an answer of `status`, for the send loops
+/// that read their answers themselves.
+pub(crate) fn answer_may_have_run(status: u16) -> bool {
+    status != 429
+}
+
+impl Outcome<'_> {
+    /// Whether the tenant may have run an attempt that ended so: any answer
+    /// but a rate limit's refusal (a gateway's may hide a request the tenant
+    /// took), and any failure once the request may have left. The one place
+    /// that decides it for every send loop
+    /// ([`Response::earlier_copy_may_have_run`](crate::transport::Response::earlier_copy_may_have_run)).
+    pub(crate) fn may_have_run(self) -> bool {
+        match self {
+            Outcome::Answer { status, .. } => answer_may_have_run(status.as_u16()),
+            Outcome::NotSent => false,
+            Outcome::Failed => true,
+        }
+    }
+}
+
 impl RetryPolicy {
     /// No retry: the request is sent once.
     pub const fn none() -> Self {

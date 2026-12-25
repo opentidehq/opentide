@@ -85,7 +85,8 @@ pub(super) async fn retire(
         return Ok(Retired::Deleted);
     }
     if not_found(&answer) {
-        return copy.gone(kind).await;
+        let gone = copy.gone(kind).await?;
+        return Ok(gone.deleted_if(answer.earlier_copy_may_have_run));
     }
     Err(copy.refused(kind, &answer, "Could not delete the staging copy"))
 }

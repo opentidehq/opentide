@@ -2712,7 +2712,7 @@ impl Splunk {
         };
         let deleted = Self::send_delete(cx, permit).await?;
         if deleted.names_missing(name) {
-            return Ok(Retired::Gone);
+            return Ok(Retired::Gone.deleted_if(deleted.answer.earlier_copy_may_have_run));
         }
         deleted.log_failure();
         // A `200` is deleted; any other answer, another `2xx` included,
@@ -3725,6 +3725,7 @@ mod tests {
     fn a_parser_check_refused_with_401_is_the_credentials() {
         let reply = |status, body: &[u8]| Reply {
             answer: Answer {
+                earlier_copy_may_have_run: false,
                 status,
                 content_type: None,
                 body: body.to_vec(),
@@ -3760,6 +3761,7 @@ mod tests {
         let reply = |status| {
             Reply {
             answer: Answer {
+                earlier_copy_may_have_run: false,
                 status,
                 content_type: None,
                 body: b"<response><messages><msg type=\"WARN\">call not properly authenticated</msg></messages></response>".to_vec(),
@@ -3808,6 +3810,7 @@ mod tests {
     fn a_parser_check_answered_with_a_server_error_is_inconclusive() {
         let reply = |status, body: &[u8]| Reply {
             answer: Answer {
+                earlier_copy_may_have_run: false,
                 status,
                 content_type: None,
                 body: body.to_vec(),
@@ -3857,6 +3860,7 @@ mod tests {
     fn a_saved_search_call_refused_with_401_is_the_credentials() {
         let reply = |status, body: &[u8]| Reply {
             answer: Answer {
+                earlier_copy_may_have_run: false,
                 status,
                 content_type: None,
                 body: body.to_vec(),
@@ -3881,6 +3885,7 @@ mod tests {
     fn errors_quote_the_first_message_else_the_bytes() {
         let reply = |status, body: &[u8]| Reply {
             answer: Answer {
+                earlier_copy_may_have_run: false,
                 status,
                 content_type: None,
                 body: body.to_vec(),

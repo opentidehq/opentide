@@ -34,6 +34,10 @@
 //! entry must then fail, so it cannot outlive its bug), under `FIXED` once it
 //! is not.
 //!
+//! A history that loses an answer is played again with a gateway's `504` in
+//! its place (`ops::behind_a_gateway`): the tenant took the request there too,
+//! and the connector sends it again where it may.
+//!
 //! **How many.** A pull request plays the same few histories each time
 //! ([`HISTORIES`] for each platform and layout). The nightly plays others:
 //! `OPENTIDE_DEPLOY_MODEL_HISTORIES` is their number, and
@@ -247,30 +251,33 @@ fn random_histories_keep_the_laws(platform: &'static Platform) {
     let mut applied = Applied::new();
     for layout in platform.layouts() {
         for seed in first..first + count {
-            let history = draw(platform, layout, seed, STEPS);
-            let Some(broken) = broken_counting(platform, layout, &history, &mut applied) else {
-                continue;
-            };
-            if let Some(known) = known(platform, layout, &history, &broken) {
-                println!("{layout:?}, seed {seed}: known. {}", known.bug);
-                continue;
+            let drawn = draw(platform, layout, seed, STEPS);
+            let behind = ops::behind_a_gateway(&drawn);
+            for history in std::iter::once(drawn).chain(behind) {
+                let Some(broken) = broken_counting(platform, layout, &history, &mut applied) else {
+                    continue;
+                };
+                if let Some(known) = known(platform, layout, &history, &broken) {
+                    println!("{layout:?}, seed {seed}: known. {}", known.bug);
+                    continue;
+                }
+                let (history, broken) = shrink(platform, layout, history, broken);
+                panic!(
+                    "{id}, {layout:?}, seed {seed}: this history breaks a law\n\n{}\n{broken}\n\
+                     play it again: OPENTIDE_DEPLOY_MODEL_SEED={seed} \
+                     OPENTIDE_DEPLOY_MODEL_HISTORIES=1 cargo test --locked -p opentide-cli --test \
+                     deploy_model random_histories_of_{id}",
+                    text(&history),
+                    id = platform.id,
+                );
             }
-            let (history, broken) = shrink(platform, layout, history, broken);
-            panic!(
-                "{id}, {layout:?}, seed {seed}: this history breaks a law\n\n{}\n{broken}\n\
-                 play it again: OPENTIDE_DEPLOY_MODEL_SEED={seed} \
-                 OPENTIDE_DEPLOY_MODEL_HISTORIES=1 cargo test --locked -p opentide-cli --test \
-                 deploy_model random_histories_of_{id}",
-                text(&history),
-                id = platform.id,
-            );
         }
     }
     println!("{}: steps played: {applied:?}", platform.id);
     if count < HISTORIES {
         return;
     }
-    for step in ops::words() {
+    for step in ops::words().chain([ops::GATEWAY]) {
         let times = applied.get(step).copied().unwrap_or_default();
         assert!(
             times >= FLOOR,
