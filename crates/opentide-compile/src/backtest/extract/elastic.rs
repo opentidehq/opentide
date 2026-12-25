@@ -39,7 +39,7 @@ const DEFAULT_INTERVAL: &str = "5m";
 /// The extra lookback when the block says nothing.
 const DEFAULT_LOOKBACK: &str = "1m";
 /// Alerts a run raises at most, when the block says nothing.
-const DEFAULT_MAX_ALERTS: u32 = 100;
+pub const DEFAULT_MAX_ALERTS: u32 = 100;
 
 /// The schedule and alert model of `block`, an Elastic rule's block as
 /// `modifiers::rule_for_tenant` returns it for a tenant, with that tenant's
