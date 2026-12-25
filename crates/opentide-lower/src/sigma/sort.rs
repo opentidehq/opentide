@@ -17,7 +17,7 @@ use super::meaning::{
     within,
 };
 #[cfg(verus_keep_ghost)]
-use super::test::{asks_so, constant_is, lemma_tested, lemma_over, listed_as, one_of, put_so, stands};
+use super::test::{asks_so, constant_is, converts, lemma_tested, lemma_over, listed_as, one_of, stands};
 use super::test::ask;
 use super::unknown;
 #[cfg(verus_keep_ghost)]
@@ -195,7 +195,7 @@ spec fn shape_of(of: Made) -> Shape {
 }
 
 /// Whether a constant of a test stands for a text or a number under the operator of a shape.
-spec fn written_as(v: Value, of: What, shape: Shape) -> bool {
+pub(super) open spec fn written_as(v: Value, of: What, shape: Shape) -> bool {
     &&& !(v is List)
     &&& as_text(v) matches Some(t) && if shape is Glob {
         t == shown_as(as_syms(of))
@@ -205,7 +205,7 @@ spec fn written_as(v: Value, of: What, shape: Shape) -> bool {
 }
 
 /// Whether an operator is that of a shape.
-spec fn is_shape(op: Op, shape: Shape) -> bool {
+pub(super) open spec fn is_shape(op: Op, shape: Shape) -> bool {
     match shape {
         Shape::Whole => op is Eq,
         Shape::Prefix => op is Prefix,
@@ -216,7 +216,7 @@ spec fn is_shape(op: Op, shape: Shape) -> bool {
 }
 
 /// Whether the letter case of an operator is taken as this.
-spec fn cased_as(q: Asked, op: Op, case: Case) -> bool {
+pub(super) open spec fn cased_as(q: Asked, op: Op, case: Case) -> bool {
     forall|c: means::Choice<Case>| #[trigger] case_says(op, c) ==> taken(q.env, c) == case
 }
 
@@ -277,7 +277,7 @@ proof fn lemma_shape_says(q: Asked, own: Map<Text, Text>, op: Op, o: means::Op, 
 }
 
 /// The operator of a shape says of a constant what the meaning does of the thing.
-proof fn lemma_like(q: Asked, own: Map<Text, Text>, op: Op, v: Value, of: What, shape: Shape, case: Case)
+pub(super) proof fn lemma_like(q: Asked, own: Map<Text, Text>, op: Op, v: Value, of: What, shape: Shape, case: Case)
     requires
         is_shape(op, shape),
         cased_as(q, op, case),
@@ -289,7 +289,7 @@ proof fn lemma_like(q: Asked, own: Map<Text, Text>, op: Op, v: Value, of: What, 
     hide(is_like);
     let b = as_text(v)->0;
     assert(as_text(v) == Some(b));
-    assert forall|t: means::Test, a: Value| put_so(t, Some(As::Str), false) && op_says(op, t.op) && case_says(op, t.case) implies #[trigger] compare(q.env, own, t, a, v) == like(case)(a, of) by {
+    assert forall|t: means::Test, a: Value| converts(t, Some(As::Str)) && op_says(op, t.op) && case_says(op, t.case) implies #[trigger] compare(q.env, own, t, a, v) == like(case)(a, of) by {
         lemma_texts(q, own, t, a, v, b);
         if let Some(text) = as_text(a) {
             lemma_shape_says(q, own, op, t.op, of, shape, case, text, b);
@@ -857,7 +857,7 @@ proof fn lemma_matching(q: Asked, own: Map<Text, Text>, op: Op, f: Flags, patter
     q.regex.lemma_reads();
     span.lemma_reads();
     let v = Value::Str(pattern);
-    assert forall|t: means::Test, a: Value| put_so(t, Some(As::Str), false) && op_says(op, t.op) && case_says(op, t.case) implies #[trigger] compare(q.env, own, t, a, v) == matching_over(q, span)(a, What::Pattern(read_with(f, pattern))) by {
+    assert forall|t: means::Test, a: Value| converts(t, Some(As::Str)) && op_says(op, t.op) && case_says(op, t.case) implies #[trigger] compare(q.env, own, t, a, v) == matching_over(q, span)(a, What::Pattern(read_with(f, pattern))) by {
         lemma_texts(q, own, t, a, v, pattern);
     }
 }
@@ -960,14 +960,14 @@ fn patterns_over(subject: Term, all: &[Made], f: Flags, dialect: Dialect, span: 
 verus! {
 
 /// Whether two terms are written alike, so that what one is worth the other is.
-proof fn lemma_again(w: World, a: Term, b: Term, at: Scope, v: Value)
+pub(super) proof fn lemma_again(w: World, a: Term, b: Term, at: Scope, v: Value)
     requires
         a.formal() == b.formal(),
         as_one(w, a, at, v),
     ensures
         as_one(w, b, at, v),
 {
-    let u = choose|u: Value| #[trigger] worth(w, a, at, u) && one(u) == one(v);
+    let u = choose|u: Value| #[trigger] worth(w, a, at, u) && one(u) == one(v) && meaning::is_there(u) == meaning::is_there(v);
     assert(worth(w, b, at, u));
 }
 

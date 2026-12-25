@@ -757,7 +757,7 @@ pub open spec fn answer(q: Asked, name: Text, n: nat) -> int {
 
 /// The field of an event.
 pub open spec fn field_of(q: Asked, name: Text) -> Value {
-    one(column(Value::Map(q.row), name))
+    column(Value::Map(q.row), name)
 }
 
 /// How letter case is ignored: "A to Z, or Unicode's simple or full folding" (`letter_case`).
@@ -1024,7 +1024,7 @@ pub open spec fn within() -> Says {
 /// The values of another field that one is compared with, by what a field of several values does.
 pub open spec fn values_of(q: Asked, name: Text) -> Seq<Value> {
     let how = answer(q, "lists"@, 4);
-    match field_of(q, name) {
+    match one(field_of(q, name)) {
         Value::List(items) if how < 2 => if items.len() == 0 {
             seq![Value::Missing]
         } else {
@@ -1262,16 +1262,18 @@ pub open spec fn measured(q: Asked, v: Value, of: Several, ms: Seq<Modifier>) ->
     }
 }
 
+/// How a text is read with every dash as `-`.
+pub open spec fn dash_read() -> spec_fn(Value) -> Value {
+    |a: Value|
+        match as_text(a) {
+            Some(text) => Value::Str(text_in(dashed(itself(text)))),
+            None => Value::Missing,
+        }
+}
+
 /// A text with every dash as `-`; of several, of each that has a text.
 pub open spec fn with_one_dash(v: Value) -> Value {
-    each_read(
-        v,
-        |a: Value|
-            match as_text(a) {
-                Some(text) => Value::Str(text_in(dashed(itself(text)))),
-                None => Value::Missing,
-            },
-    )
+    each_read(v, dash_read())
 }
 
 /// Whether a modifier is among some.

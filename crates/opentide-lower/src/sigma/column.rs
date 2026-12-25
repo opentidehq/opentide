@@ -9,7 +9,7 @@ use vstd::prelude::*;
 use super::unknown;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    Asked, Sym, each_read, dashed, field_of, is_dash, itself, part_of, part_read, text_in, with_one_dash, zone_of,
+    Asked, Sym, dash_read, each_read, dashed, is_nothing, is_there, field_of, is_dash, itself, part_of, part_read, text_in, with_one_dash, zone_of,
 };
 use crate::form::{Choice, Json, Term, Value as _, text};
 #[cfg(verus_keep_ghost)]
@@ -506,9 +506,50 @@ proof fn lemma_read_one(v: Value, u: Value, read: spec_fn(Value) -> Value)
 {
 }
 
-/// Whether a term has a value that is one with this.
+/// Whether a term has a value that is one with this, and is there where this is.
 pub(super) open spec fn as_one(w: World, of: Term, at: Scope, v: Value) -> bool {
-    exists|u: Value| #[trigger] worth(w, of, at, u) && one(u) == one(v)
+    exists|u: Value| #[trigger] worth(w, of, at, u) && one(u) == one(v) && is_there(u) == is_there(v)
+}
+
+/// What is read so is there unless it is nothing.
+proof fn lemma_read_there(v: Value, read: spec_fn(Value) -> Value)
+    requires
+        forall|a: Value| !(a is Missing) && !(a is List) ==> !(#[trigger] read(a) is List),
+    ensures
+        is_there(each_read(v, read)) == !is_nothing(each_read(v, read)),
+{
+    lemma_one_is_one(v);
+    let all = each_read(v, read);
+    match one(v) {
+        Value::List(items) => {
+            let each = items.map_values(|item: Value|
+                if one(item) is Missing || one(item) is List {
+                    Value::Missing
+                } else {
+                    read(one(item))
+                });
+            let of = present(each);
+            lemma_present(each);
+            assert(all == Value::List(of));
+            assert forall|k: int| 0 <= k < of.len() implies !((#[trigger] of[k]) is Missing) && !(of[k] is List) by {
+                let i = choose|i: int| 0 <= i < each.len() && of[k] == #[trigger] each[i];
+                assert(each[i] == read(one(items[i])));
+            }
+            if of.len() == 0 {
+                assert(of =~= Seq::empty());
+            } else if of.len() == 1 {
+                assert(one(all) == one(of[0]));
+                assert(one(of[0]) == of[0]);
+            } else {
+                assert(one(all) == all);
+            }
+        },
+        Value::Missing => {},
+        a => {
+            assert(all == read(a));
+            assert(one(all) == all);
+        },
+    }
 }
 
 } // verus!
@@ -599,6 +640,10 @@ pub(super) fn one_dash(of: Term) -> Term {
             lemma_read_one(v3, u3, swap_one(o[3]));
             lemma_one_more(v, 3);
             lemma_dashes_read(v);
+            lemma_read_there(v3, swap_one(o[3]));
+            lemma_read_there(v, dash_read());
+            lemma_one_is_one(v4);
+            lemma_one_is_one(with_one_dash(v));
         }
     }
     d
@@ -628,6 +673,8 @@ pub(super) fn part_in(of: Term, part: DatePart) -> Term {
                 }
             }
             lemma_part_twice(q, part, v);
+            lemma_read_there(t, of_time(q, part));
+            lemma_read_there(v, part_read(q, part));
         }
     }
     r
@@ -803,11 +850,7 @@ proof fn lemma_dashes_read(v: Value)
     ensures
         each_read(v, swapped_one(4)) == with_one_dash(v),
 {
-    let read = |a: Value|
-        match as_text(a) {
-            Some(text) => Value::Str(text_in(dashed(itself(text)))),
-            None => Value::Missing,
-        };
+    let read = dash_read();
     assert forall|x: Value| !(x is Missing) && !(x is List) implies #[trigger] swapped_one(4)(x) == read(x) by {
         lemma_swap_all(group_text(as_text(x)));
     }

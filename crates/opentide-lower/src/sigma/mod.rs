@@ -15,6 +15,7 @@
 //! Verus: out of scope (rule 4): it reads what `opentide-sigma` made of a `rowan` tree; that a
 //! module keeps its rule is `seal`'s, proved
 
+mod absent;
 mod column;
 mod correlation;
 mod field;

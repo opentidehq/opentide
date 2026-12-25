@@ -209,7 +209,7 @@ pub(super) open spec fn beside_each(q: Asked, own: Map<Text, Text>, t: means::Te
 }
 
 /// Nothing is decided beside a value that is not there.
-proof fn lemma_none(q: Asked, own: Map<Text, Text>, t: means::Test, values: Seq<Value>)
+pub(super) proof fn lemma_none(q: Asked, own: Map<Text, Text>, t: means::Test, values: Seq<Value>)
     requires
         against(q, values).len() > 0,
     ensures
@@ -355,11 +355,53 @@ pub(super) open spec fn listed_as(of: Seq<What>, set: Several) -> bool {
     &&& forall|i: int| 0 <= i < of.len() ==> set(#[trigger] of[i])
 }
 
+/// Whether a test converts both sides to this first.
+pub(super) open spec fn converts(t: means::Test, to: Option<As>) -> bool {
+    t.convert == match to {
+        Some(to) => Some(means::Choice::Set(to)),
+        None => None,
+    }
+}
+
 /// Whether an operator with these options says of one value beside a constant what the meaning
 /// does of it beside the thing that the constant stands for.
 pub(super) open spec fn stands(q: Asked, own: Map<Text, Text>, op: Op, to: Option<As>, v: Value, of: What, holds: Says) -> bool {
     forall|t: means::Test, a: Value|
-        put_so(t, to, false) && op_says(op, t.op) && case_says(op, t.case) ==> #[trigger] compare(q.env, own, t, a, v) == holds(a, of)
+        converts(t, to) && op_says(op, t.op) && case_says(op, t.case) ==> #[trigger] compare(q.env, own, t, a, v) == holds(a, of)
+}
+
+/// What a test says of each value beside its constants is what the meaning says of it.
+pub(super) proof fn lemma_beside(q: Asked, own: Map<Text, Text>, t: means::Test, op: Op, to: Option<As>, v: Value, values: Seq<Value>, of: Seq<What>, set: Several, holds: Says)
+    requires
+        converts(t, to),
+        op_says(op, t.op),
+        case_says(op, t.case),
+        values.len() == of.len(),
+        forall|i: int| 0 <= i < values.len() ==> !((#[trigger] values[i]) is List),
+        forall|i: int| 0 <= i < values.len() ==> stands(q, own, op, to, #[trigger] values[i], of[i], holds),
+        listed_as(of, set),
+    ensures
+        over_values(q, v, beside_each(q, own, t, values)) == over_values(q, v, one_says(set, holds)),
+{
+    hide(compare);
+    lemma_plain_against(q, values);
+    let (mine, theirs) = (beside_each(q, own, t, values), one_says(set, holds));
+    assert forall|a: Value| #[trigger] mine(a) == theirs(a) by {
+        let all = values.map_values(|b: Value| compare(q.env, own, t, a, b));
+        assert forall|i: int| 0 <= i < all.len() implies #[trigger] all[i] == holds(a, of[i]) by {
+            assert(stands(q, own, op, to, values[i], of[i], holds));
+        }
+        let each = |x: What| holds(a, x);
+        assert forall|i: int| 0 <= i < all.len() implies exists|x: What| #[trigger] set(x) && each(x) == #[trigger] all[i] by {
+            assert(set(of[i]) && each(of[i]) == all[i]);
+        }
+        assert forall|x: What| #[trigger] set(x) implies exists|i: int| 0 <= i < all.len() && each(x) == #[trigger] all[i] by {
+            let i = choose|i: int| 0 <= i < of.len() && x == #[trigger] of[i];
+            assert(each(x) == all[i]);
+        }
+        lemma_some(all, set, each);
+    }
+    lemma_over(q, v, mine, theirs);
 }
 
 /// A test against constants comes to what the meaning says of the things they stand for.
@@ -404,23 +446,7 @@ pub(super) proof fn lemma_tested(
         lemma_test_comes(w, t, at, u, values);
         lemma_plain_against(q, values);
         lemma_says(q, own, t, to, false, u, values);
-        let (mine, theirs) = (beside_each(q, own, t, values), one_says(set, holds));
-        assert forall|a: Value| #[trigger] mine(a) == theirs(a) by {
-            let all = values.map_values(|b: Value| compare(q.env, own, t, a, b));
-            assert forall|i: int| 0 <= i < all.len() implies #[trigger] all[i] == holds(a, of[i]) by {
-                assert(stands(q, own, op, to, values[i], of[i], holds));
-            }
-            let each = |x: What| holds(a, x);
-            assert forall|i: int| 0 <= i < all.len() implies exists|x: What| #[trigger] set(x) && each(x) == #[trigger] all[i] by {
-                assert(set(of[i]) && each(of[i]) == all[i]);
-            }
-            assert forall|x: What| #[trigger] set(x) implies exists|i: int| 0 <= i < all.len() && each(x) == #[trigger] all[i] by {
-                let i = choose|i: int| 0 <= i < of.len() && x == #[trigger] of[i];
-                assert(each(x) == all[i]);
-            }
-            lemma_some(all, set, each);
-        }
-        lemma_over(q, v, mine, theirs);
+        lemma_beside(q, own, t, op, to, v, values, of, set, holds);
     }
 }
 
