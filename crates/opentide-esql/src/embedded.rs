@@ -8,6 +8,7 @@
 //! text.
 
 use crate::SyntaxNode;
+use crate::catalog::unquoted;
 use crate::check::gates::{Gate, span_of, text_of};
 use crate::check::{body_places, body_value, range, string_value};
 use crate::syntax::SyntaxKind as K;
@@ -21,8 +22,10 @@ use std::collections::HashMap;
 /// the tokens of the query.
 pub(crate) type InnerTokens = HashMap<usize, Vec<(ByteSpan, String)>>;
 
-/// Whether `text` starts with the letters of `KQL` or `QSTR`: a call of either may.
+/// Whether `text` starts with the letters of `KQL` or `QSTR`, a backquote before them or none: a
+/// call of either may.
 fn starts_a_call(text: &str) -> bool {
+    let text = text.strip_prefix('`').unwrap_or(text);
     ["kql", "qstr"].iter().any(|name| {
         text.get(..name.len())
             .is_some_and(|start| start.eq_ignore_ascii_case(name))
@@ -38,6 +41,7 @@ enum Function {
 
 impl Function {
     fn named(name: &str) -> Option<Self> {
+        let name = &*unquoted(name);
         if name.eq_ignore_ascii_case("kql") {
             Some(Self::Kql)
         } else if name.eq_ignore_ascii_case("qstr") {
@@ -387,7 +391,7 @@ fn open_string(before: &str) -> Option<(Function, usize)> {
         let [(name, from, to), (paren, ..), (_, start, end)] = *window else {
             return None;
         };
-        if !matches!(name, K::WORD | K::IDENT) || paren != K::L_PAREN {
+        if !matches!(name, K::WORD | K::IDENT | K::QUOTED_IDENT) || paren != K::L_PAREN {
             return None;
         }
         let function = Function::named(before.get(from..to)?)?;

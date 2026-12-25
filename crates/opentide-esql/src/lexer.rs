@@ -1991,7 +1991,7 @@ fn promql_marks_end(s: &str, pos: usize) -> usize {
 }
 
 /// Where the token of a PromQL query at `pos` ends, as Elasticsearch's lexer cuts it
-/// (`PROMQL_MODE`): a `#` comment to the end of its line, or the longest of a `'…'`, a quoted
+/// (`PROMQL_MODE`): the longest of a `#` comment to the end of its line, a `'…'`, a quoted
 /// identifier and a source's text, or one character. The `[`, `]`, `=`, `,` and `:` after it, each
 /// a token of its own there, are taken with it, and a source's text after them: the grammar reads
 /// any run of them alike. A `|`, a `(`, a `)` and a `"` are none
@@ -2042,7 +2042,10 @@ fn promql_text_at(s: &str, pos: usize, scans: &mut Scans) -> usize {
             }
             *reads = Ghost(reads@ + (i - pos) + 1);
         }
-        return i;
+        // A `/` before the line break joins it, and the source's text is then the longer.
+        proof_with! { Tracked(reads) }
+        let text = source_text_at(s, pos);
+        return if text > i { text } else { i };
     }
     proof_with! { Tracked(reads) }
     let mut end = source_text_at(s, pos);
@@ -3209,6 +3212,8 @@ mod tests {
             (r"PROMQL ='\' (", &["=", r"'\'", "("]),
             ("PROMQL a # ( |\nb", &["a", "# ( |", "b"]),
             ("PROMQL a#(", &["a#", "("]),
+            ("PROMQL a #x/\n'(' ", &["a", "#x/\n'", "(", "'"]),
+            ("PROMQL a # x/\nb", &["a", "# x/", "b"]),
             ("PROMQL `a(`", &["`a(`"]),
             // The marks after a text, and one text after them, are taken with it.
             ("PROMQL a[5m]", &["a[5m]"]),

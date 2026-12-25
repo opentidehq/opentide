@@ -143,7 +143,7 @@ RerankCommand =
   'rerank' (target:QualifiedName '=')? query:Constant 'on'
   FieldAssignmentOrExpression (',' FieldAssignmentOrExpression)* NamedParameters?
 
-SampleCommand = 'sample' probability:Constant
+SampleCommand = 'sample' probability:SignedConstant
 
 ForkCommand = 'fork' ForkBranch*
 
@@ -170,14 +170,14 @@ TsCollapseCommand = 'ts_collapse'
 
 DedupCommand = 'dedup'
 
-MmrCommand = 'mmr' PrimaryExpression? (('on' | 'limit') PrimaryExpression)* NamedParameters?
+MmrCommand = 'mmr' PrimaryExpression? (('on' | 'limit') (PrimaryExpression | UnaryExpression))* NamedParameters?
 
 HighlightCommand =
   'highlight' prefix_name:OptionName? '='? BooleanExpression* ('on' NamePattern (',' NamePattern)*)? NamedParameters?
 
 DenseVectorCommand = 'dense_vector' PrimaryExpression? (('=' | ',' | 'on') PrimaryExpression)* NamedParameters?
 
-FillNullCommand = 'fillnull' value:FillValue? 'default'? 'on' NamePattern (',' NamePattern)*
+FillNullCommand = 'fillnull' value:SignedConstant? 'default'? 'on' NamePattern (',' NamePattern)*
 
 UnknownCommand = name:CommandName (String | UnknownText)*
 
@@ -261,7 +261,7 @@ String = 'string_lit'
 // Choices that are no node of their own in the tree.
 MapValue = Constant | UnaryExpression | MapExpression
 
-FillValue = Constant | UnaryExpression
+SignedConstant = Constant | UnaryExpression
 
 OptionName = Identifier | QuotedIdentifier
 

@@ -13,10 +13,10 @@
 //! What it accepts that Elasticsearch refuses, and the analysis reports: a
 //! command the grammar does not know (`unknown`), and a reserved word as a
 //! name (`x == not`), a parameter in `METADATA`, a sign in a setting, and a
-//! setting with no query after it.
+//! setting with no query after it; a `LIMIT` or a `SAMPLE` out of its range.
 //!
 //! What it refuses that `EsqlBaseParser.g4` reads and Elasticsearch refuses
-//! next: a sign before a number that is no operand (`LIMIT -1`, `LIKE -1`),
+//! next: a sign before a number where a command takes a text (`GROK -1`, `LIKE -1`),
 //! and names after the text of a `DENSE_VECTOR`. The rules for development
 //! builds alone (a lambda, `LEFT JOIN` of a subquery, `[q].[f]`) are not here.
 
@@ -328,7 +328,8 @@ pub open spec fn constant(t: Seq<Tok>, i: int) -> Option<int> {
     }
 }
 
-/// A constant whose number may have a sign, after `:` in a match and in a map.
+/// A constant whose number may have a sign: after `:` in a match, in a map, and after `LIMIT` and
+/// `SAMPLE`.
 #[verifier::opaque]
 pub open spec fn signed(t: Seq<Tok>, i: int) -> Option<int> {
     if !sign(t, i) {
@@ -706,7 +707,7 @@ pub open spec fn body(t: Seq<Tok>, i: int, k: K) -> Option<int>
         K::RIGHT_KW => join(t, i),
         K::FULL_KW => join(t, i),
         K::FORK_KW => fork(t, i),
-        K::SAMPLE_KW => constant(t, i),
+        K::SAMPLE_KW => signed(t, i),
         K::METRICS_INFO_KW => Some(i),
         K::TS_INFO_KW => Some(i),
         K::TS_COLLAPSE_KW => Some(i),
@@ -749,12 +750,12 @@ pub open spec fn clause(t: Seq<Tok>, i: int, k: K, which: Item) -> Option<int>
     }
 }
 
-/// `limit: constant ("BY" expr ("," expr)*)?`.
+/// `limit: signed ("BY" expr ("," expr)*)?`.
 #[verifier::opaque]
 pub open spec fn limit(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 40nat,
 {
-    match constant(t, i) {
+    match signed(t, i) {
         Some(e) => if ahead(t, i, e) {
             clause(t, e, K::BY_KW, Item::Expr)
         } else {
@@ -1105,7 +1106,21 @@ pub open spec fn extract(t: Seq<Tok>, i: int, parametric: bool) -> Option<int>
     }
 }
 
-/// `mmr: primary? "ON" name "LIMIT" DIGITS ("WITH" map)?`.
+/// `("+" | "-")? DIGITS`: a whole number.
+pub open spec fn whole(t: Seq<Tok>, i: int) -> Option<int> {
+    let n = if sign(t, i) {
+        i + 1
+    } else {
+        i
+    };
+    if on(t, n, K::NUMBER_LIT) && digits(t[n].text) {
+        Some(n + 1)
+    } else {
+        None
+    }
+}
+
+/// `mmr: primary? "ON" name "LIMIT" whole ("WITH" map)?`.
 #[verifier::opaque]
 pub open spec fn mmr(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 40nat,
@@ -1119,10 +1134,11 @@ pub open spec fn mmr(t: Seq<Tok>, i: int) -> Option<int>
     } {
         Some(e) => if kw(t, e, K::ON_KW) {
             match name(t, e + 1, Reserved::Mmr) {
-                Some(f) => if kw(t, f, K::LIMIT_KW) && on(t, f + 1, K::NUMBER_LIT) && digits(
-                    t[f + 1].text,
-                ) {
-                    parameters(t, f + 2)
+                Some(f) => if kw(t, f, K::LIMIT_KW) {
+                    match whole(t, f + 1) {
+                        Some(n) => parameters(t, n),
+                        None => None,
+                    }
                 } else {
                     None
                 },

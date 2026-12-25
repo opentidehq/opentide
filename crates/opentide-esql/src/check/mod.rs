@@ -5,7 +5,7 @@
 
 pub(crate) mod gates;
 
-use crate::catalog::{Catalog, Lifecycle, StackVersion, TypeRow};
+use crate::catalog::{Catalog, Lifecycle, StackVersion, TypeRow, unquoted};
 use crate::embedded::{self, InnerTokens};
 use crate::highlight::highlight_leaves;
 use crate::syntax::SyntaxKind as K;
@@ -151,7 +151,7 @@ fn node_diagnostics(
     }
     if matches!(
         kind,
-        K::LIMIT_COMMAND | K::SAMPLE_COMMAND | K::METADATA_FIELD | K::SET_COMMAND
+        K::LIMIT_COMMAND | K::SAMPLE_COMMAND | K::MMR_COMMAND | K::METADATA_FIELD | K::SET_COMMAND
     ) {
         diagnostics.extend(refused_value(node, source));
     }
@@ -214,9 +214,9 @@ fn node_diagnostics(
     }
 }
 
-/// What the grammar reads and Elasticsearch refuses when it parses the query: a `LIMIT` that is no
-/// whole number, a `SAMPLE` that is no probability, a parameter in `METADATA`, a sign in a setting
-/// and a setting with no query after it.
+/// What the grammar reads and Elasticsearch refuses before it runs the query: a `LIMIT` that is no
+/// whole number, a `SAMPLE` that is no probability, an `MMR` with a limit below one, a parameter in
+/// `METADATA`, a sign in a setting and a setting with no query after it.
 fn refused_value(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
     let refused = |span: ByteSpan, message: String| {
         Some(Diagnostic::error(
@@ -233,6 +233,19 @@ fn refused_value(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
             let taken = match value {
                 K::NUMBER if kind == K::LIMIT_COMMAND => text.parse::<i32>().is_ok(),
                 K::NUMBER => text.parse::<f64>().is_ok_and(|p| p > 0.0 && p < 1.0),
+                K::UNARY_EXPRESSION => {
+                    // The sign and the number, without the blanks and comments between them. A
+                    // sign with no number is a syntax error already.
+                    let sign = text.get(..1)?;
+                    let number = node.first_child()?.first_child()?;
+                    let signed = format!("{sign}{}", text_of(&number, source));
+                    number.kind() == K::NUMBER
+                        && if kind == K::LIMIT_COMMAND {
+                            signed.parse::<i32>().is_ok_and(|n| n >= 0)
+                        } else {
+                            signed.parse::<f64>().is_ok_and(|p| p > 0.0 && p < 1.0)
+                        }
+                }
                 K::STRING | K::BOOLEAN | K::NULL | K::ARRAY | K::QUALIFIED_INTERVAL => false,
                 // A parameter's value is not known here, and an error is reported as one.
                 _ => true,
@@ -244,6 +257,20 @@ fn refused_value(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
             };
             (!taken).then(|| refused(span, format!("{expected}, not `{text}`")))?
         }
+        K::MMR_COMMAND => {
+            let limit = node
+                .children()
+                .filter(|n| matches!(n.kind(), K::NUMBER | K::UNARY_EXPRESSION))
+                .last()?;
+            let text = text_of(&limit, source);
+            // Below one is a negative one or a zero.
+            let positive =
+                !text.starts_with('-') && text.bytes().any(|b| (b'1'..=b'9').contains(&b));
+            (!positive && text.ends_with(|c: char| c.is_ascii_digit())).then(|| {
+                let message = format!("the `LIMIT` of `MMR` is at least 1, not `{text}`");
+                refused(span_of(&limit), message)
+            })?
+        }
         K::METADATA_FIELD => {
             let text = text_of(node, source);
             let name = text.strip_prefix('?')?;
@@ -251,8 +278,7 @@ fn refused_value(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
             name.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_')
                 .then(|| {
-                    let message =
-                        format!("`METADATA` takes the name of a field, not the parameter `{text}`");
+                    let message = format!("`METADATA` takes the name of a field, not `{text}`");
                     refused(span_of(node), message)
                 })?
         }
@@ -275,13 +301,16 @@ fn refused_value(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
                     ),
                 );
             }
+            // Of several settings, the last one says it. Asked first: a walk of the siblings at each
+            // setting would be quadratic.
+            if !text.ends_with(';') || node.next_sibling().is_some() {
+                return None;
+            }
             let queries = node.parent()?.green().children().any(|c| {
                 c.into_node()
                     .is_some_and(|n| K::from_raw(n.kind()) == K::QUERY)
             });
-            // Of several settings, the last one says it.
-            (!queries && text.ends_with(';') && node.next_sibling().is_none())
-                .then(|| refused(span, "a query must follow the setting".to_string()))?
+            (!queries).then(|| refused(span, "a query must follow the setting".to_string()))?
         }
         _ => None,
     }
@@ -1671,7 +1700,7 @@ fn function_diagnostic(
     match catalog.function(name) {
         Some(row) => availability(
             target,
-            &format!("{}()", name.to_ascii_uppercase()),
+            &format!("{}()", unquoted(name).to_ascii_uppercase()),
             "function",
             row.snapshot_only,
             &row.lifecycle(),
@@ -1682,10 +1711,10 @@ fn function_diagnostic(
         None => {
             let mut d = Diagnostic::error(
                 codes::ESQL_UNKNOWN_FUNCTION,
-                format!("unknown ES|QL function `{name}`"),
+                format!("unknown ES|QL function `{}`", unquoted(name)),
                 range(source, span),
             );
-            if let Some(s) = suggestions.function(name) {
+            if let Some(s) = suggestions.function(&unquoted(name)) {
                 d = d.with_suggestion(s.to_ascii_uppercase());
             }
             Some(d)

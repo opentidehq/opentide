@@ -1410,7 +1410,7 @@ fn a_quoted_type_is_checked() {
 }
 
 /// #5359: Elasticsearch's grammar reads these and its `LogicalPlanBuilder` or its lexer refuses
-/// them, all when it parses the query.
+/// them, before it runs the query.
 #[test]
 fn a_value_elasticsearch_refuses_is_reported() {
     let errors = |q: &str| -> Vec<String> {
@@ -1431,8 +1431,16 @@ fn a_value_elasticsearch_refuses_is_reported() {
         ("FROM a | SAMPLE 1", "between 0 and 1"),
         ("FROM a | SAMPLE 1.5", "between 0 and 1"),
         ("FROM a | SAMPLE \"x\"", "between 0 and 1"),
-        ("FROM a METADATA _id, ?p", "not the parameter `?p`"),
-        ("FROM a METADATA ??p", "not the parameter `??p`"),
+        ("FROM a | LIMIT -1", "whole number, not `-1`"),
+        ("FROM a | LIMIT +1.5", "whole number, not `+1.5`"),
+        ("FROM a | LIMIT +1 day", "whole number"),
+        ("FROM a | FORK (LIMIT 1.5) (LIMIT 2)", "whole number"),
+        ("FROM a | WHERE x IN (FROM b | SAMPLE 2)", "between 0 and 1"),
+        ("FROM a | SAMPLE - /* c */ 0.5", "between 0 and 1"),
+        ("FROM a | MMR f ON g LIMIT 0", "at least 1, not `0`"),
+        ("FROM a | MMR f ON g LIMIT -3", "at least 1, not `-3`"),
+        ("FROM a METADATA _id, ?p", "a field, not `?p`"),
+        ("FROM a METADATA ??p", "a field, not `??p`"),
         ("SET a = {\"b\": -1}; FROM a", "has no sign"),
         ("SET a = [1, +1]; FROM a", "has no sign"),
         ("SET a = 1;", "a query must follow"),
@@ -1445,6 +1453,12 @@ fn a_value_elasticsearch_refuses_is_reported() {
     for q in [
         "FROM a | LIMIT 0",
         "FROM a | LIMIT 2147483647 BY b",
+        "FROM a | LIMIT +5 BY b",
+        "FROM a | LIMIT - /* c */ 0",
+        "FROM a | SAMPLE +0.5",
+        "FROM a | FORK (LIMIT +5) (SAMPLE .2)",
+        "FROM a | MMR f ON g LIMIT +3",
+        "FROM a | MMR 1 ON g LIMIT 10",
         "FROM a | LIMIT ?n",
         "FROM a | SAMPLE 0.5",
         "FROM a | SAMPLE 1e-3",
@@ -1457,7 +1471,34 @@ fn a_value_elasticsearch_refuses_is_reported() {
     }
 }
 
-/// #5359: a function in backquotes is the function it names, for every check.
+/// #5359: a query in `` `KQL`("…") `` is read as one in `KQL("…")`.
+#[test]
+fn a_query_in_a_quoted_function_is_checked() {
+    let codes =
+        |q: &str| -> Vec<String> { analyze(q).diagnostics.into_iter().map(|d| d.code).collect() };
+    for name in ["kql", "QSTR"] {
+        let quoted = codes(&format!("FROM a METADATA _id | WHERE `{name}`(\"a : (\")"));
+        assert_eq!(
+            quoted,
+            codes(&format!("FROM a METADATA _id | WHERE {name}(\"a : (\")"))
+        );
+        assert!(!quoted.is_empty(), "{name}");
+    }
+}
+
+/// The settings of a query are looked at once each: a walk of all of them at each one took 14 s
+/// on the 64,000 the review of #5359 tried.
+#[test]
+fn many_settings_are_checked_in_linear_time() {
+    let query = format!("{}FROM a", "SET a = 1;".repeat(64_000));
+    let start = std::time::Instant::now();
+    let found = analyze(&query).diagnostics;
+    let error = found.iter().find(|d| d.severity == Severity::Error);
+    assert_eq!(error, None);
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+}
+
+/// #5359: a function in backquotes is the function it names.
 #[test]
 fn a_quoted_function_is_checked_as_the_one_it_names() {
     let codes =
@@ -1469,5 +1510,7 @@ fn a_quoted_function_is_checked_as_the_one_it_names() {
             "{name}"
         );
     }
+    // Two backquotes in a quoted name are one of the name.
+    assert!(codes("FROM a | EVAL x = `abs```(y)").contains(&codes::ESQL_UNKNOWN_FUNCTION.into()));
     assert!(codes("FROM a | EVAL x = `nosuch`(y)").contains(&codes::ESQL_UNKNOWN_FUNCTION.into()));
 }

@@ -718,9 +718,9 @@ length = 4
 name = "values of commands"
 frames = [
   "from i | fillnull {}", "from i | sample {}", "from i | rerank {}", "from i | grok {}",
-  "from i | uri_parts {}", "from i | limit {}",
+  "from i | uri_parts {}", "from i | limit {}", "from i | mmr f on g limit {}",
 ]
-tokens = ["a", "`q`", "?p", "-", "1", "1.5", "\"s\"", "null", "default", "on", "=", ","]
+tokens = ["a", "`q`", "?p", "-", "+", "1", "1.5", "\"s\"", "null", "default", "on", "=", ","]
 length = 4
 
 [[esql]]

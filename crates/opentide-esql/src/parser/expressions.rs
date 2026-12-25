@@ -1128,8 +1128,8 @@ fn literal(p: &mut Parser<'_>) -> CompletedMarker {
     m.complete(p, node.raw())
 }
 
-/// A constant whose number may have a sign, after `:` in a match and in a map. Elsewhere in an
-/// expression the sign is an operator, and a command that takes a constant takes no negative one.
+/// A constant whose number may have a sign: after `:` in a match, in a map, and after `LIMIT` and
+/// `SAMPLE`. Elsewhere in an expression the sign is an operator.
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -1137,7 +1137,7 @@ fn literal(p: &mut Parser<'_>) -> CompletedMarker {
         ready(*final(p)),
         eats(final(p)@, old(p)@, g::signed(old(p)@.toks, old(p)@.pos)),
 )]
-fn signed_constant(p: &mut Parser<'_>) {
+pub(super) fn signed_constant(p: &mut Parser<'_>) {
     proof! { reveal(g::signed); }
     if !on_any(p, 0, &SIGNS) {
         constant(p);

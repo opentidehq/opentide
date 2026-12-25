@@ -1636,6 +1636,7 @@ impl FieldAssignmentOrExpression {
             &[
                 SyntaxKind::STRING as u16,
                 SyntaxKind::QUALIFIED_NAME as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::NOT_EXPRESSION as u16,
                 SyntaxKind::AND_EXPRESSION as u16,
                 SyntaxKind::OR_EXPRESSION as u16,
@@ -1643,7 +1644,6 @@ impl FieldAssignmentOrExpression {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
@@ -1730,6 +1730,7 @@ impl WhereCommand {
             &[
                 SyntaxKind::STRING as u16,
                 SyntaxKind::QUALIFIED_NAME as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::NOT_EXPRESSION as u16,
                 SyntaxKind::AND_EXPRESSION as u16,
                 SyntaxKind::OR_EXPRESSION as u16,
@@ -1737,7 +1738,6 @@ impl WhereCommand {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
@@ -2005,6 +2005,7 @@ impl LimitCommand {
             &[
                 SyntaxKind::STRING as u16,
                 SyntaxKind::QUALIFIED_NAME as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::NOT_EXPRESSION as u16,
                 SyntaxKind::AND_EXPRESSION as u16,
                 SyntaxKind::OR_EXPRESSION as u16,
@@ -2012,7 +2013,6 @@ impl LimitCommand {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
@@ -2445,6 +2445,7 @@ impl JoinCommand {
             &[
                 SyntaxKind::STRING as u16,
                 SyntaxKind::QUALIFIED_NAME as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::NOT_EXPRESSION as u16,
                 SyntaxKind::AND_EXPRESSION as u16,
                 SyntaxKind::OR_EXPRESSION as u16,
@@ -2452,7 +2453,6 @@ impl JoinCommand {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
@@ -2534,6 +2534,7 @@ impl ChangePointCommand {
             &[
                 SyntaxKind::STRING as u16,
                 SyntaxKind::QUALIFIED_NAME as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::NOT_EXPRESSION as u16,
                 SyntaxKind::AND_EXPRESSION as u16,
                 SyntaxKind::OR_EXPRESSION as u16,
@@ -2541,7 +2542,6 @@ impl ChangePointCommand {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
@@ -2677,7 +2677,7 @@ impl CompletionCommand {
     }
 }
 
-/// `SampleCommand = 'sample' probability:Constant`
+/// `SampleCommand = 'sample' probability:SignedConstant`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SampleCommand {
     syntax: SyntaxNode,
@@ -2704,6 +2704,7 @@ impl SampleCommand {
             self.probability(),
             &[
                 SyntaxKind::STRING as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::NULL as u16,
                 SyntaxKind::QUALIFIED_INTERVAL as u16,
                 SyntaxKind::NUMBER as u16,
@@ -2717,8 +2718,8 @@ impl SampleCommand {
     pub fn sample_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![sample])
     }
-    /// The `Constant` child.
-    pub fn probability(&self) -> Option<Constant> {
+    /// The `SignedConstant` child.
+    pub fn probability(&self) -> Option<SignedConstant> {
         support::child(&self.syntax)
     }
 }
@@ -3347,7 +3348,7 @@ impl DedupCommand {
     }
 }
 
-/// `MmrCommand = 'mmr' PrimaryExpression? (('on' | 'limit') PrimaryExpression)* NamedParameters?`
+/// `MmrCommand = 'mmr' PrimaryExpression? (('on' | 'limit') (PrimaryExpression | UnaryExpression))* NamedParameters?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MmrCommand {
     syntax: SyntaxNode,
@@ -3388,6 +3389,11 @@ impl MmrCommand {
         );
         probe.token("on_token", self.on_token(), &[T![on] as u16]);
         probe.token("limit_token", self.limit_token(), &[T![limit] as u16]);
+        probe.nodes(
+            "unary_expressions",
+            self.unary_expressions(),
+            &[SyntaxKind::UNARY_EXPRESSION as u16],
+        );
         probe.node(
             "named_parameters",
             self.named_parameters(),
@@ -3409,6 +3415,10 @@ impl MmrCommand {
     /// The token child.
     pub fn limit_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![limit])
+    }
+    /// The `UnaryExpression` children.
+    pub fn unary_expressions(&self) -> AstChildren<UnaryExpression> {
+        support::children(&self.syntax)
     }
     /// The `NamedParameters` child.
     pub fn named_parameters(&self) -> Option<NamedParameters> {
@@ -3457,6 +3467,7 @@ impl HighlightCommand {
             &[
                 SyntaxKind::STRING as u16,
                 SyntaxKind::QUALIFIED_NAME as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::NOT_EXPRESSION as u16,
                 SyntaxKind::AND_EXPRESSION as u16,
                 SyntaxKind::OR_EXPRESSION as u16,
@@ -3464,7 +3475,6 @@ impl HighlightCommand {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
@@ -3603,7 +3613,7 @@ impl DenseVectorCommand {
     }
 }
 
-/// `FillNullCommand = 'fillnull' value:FillValue? 'default'? 'on' NamePattern (',' NamePattern)*`
+/// `FillNullCommand = 'fillnull' value:SignedConstant? 'default'? 'on' NamePattern (',' NamePattern)*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FillNullCommand {
     syntax: SyntaxNode,
@@ -3656,8 +3666,8 @@ impl FillNullCommand {
     pub fn fillnull_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![fillnull])
     }
-    /// The `FillValue` child.
-    pub fn value(&self) -> Option<FillValue> {
+    /// The `SignedConstant` child.
+    pub fn value(&self) -> Option<SignedConstant> {
         support::child(&self.syntax)
     }
     /// The token child.
@@ -3898,6 +3908,7 @@ impl OrderExpression {
             &[
                 SyntaxKind::STRING as u16,
                 SyntaxKind::QUALIFIED_NAME as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::NOT_EXPRESSION as u16,
                 SyntaxKind::AND_EXPRESSION as u16,
                 SyntaxKind::OR_EXPRESSION as u16,
@@ -3905,7 +3916,6 @@ impl OrderExpression {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
@@ -3972,6 +3982,7 @@ impl AggregateField {
             &[
                 SyntaxKind::STRING as u16,
                 SyntaxKind::QUALIFIED_NAME as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::NOT_EXPRESSION as u16,
                 SyntaxKind::AND_EXPRESSION as u16,
                 SyntaxKind::OR_EXPRESSION as u16,
@@ -3979,7 +3990,6 @@ impl AggregateField {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
@@ -4614,6 +4624,47 @@ impl MapExpression {
     }
 }
 
+/// `SignedConstant = Constant | UnaryExpression`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum SignedConstant {
+    /// A `Constant`.
+    Constant(Constant),
+    /// A `UnaryExpression`.
+    UnaryExpression(UnaryExpression),
+}
+
+impl AstNode for SignedConstant {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        Constant::can_cast(kind) || UnaryExpression::can_cast(kind)
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        let node = match syntax.kind() {
+            SyntaxKind::UNARY_EXPRESSION => Self::UnaryExpression(UnaryExpression { syntax }),
+            _ => return Constant::cast(syntax.clone()).map(Self::Constant),
+        };
+        Some(node)
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        match self {
+            Self::Constant(it) => it.syntax(),
+            Self::UnaryExpression(it) => it.syntax(),
+        }
+    }
+}
+
+impl From<Constant> for SignedConstant {
+    fn from(node: Constant) -> Self {
+        Self::Constant(node)
+    }
+}
+
+impl From<UnaryExpression> for SignedConstant {
+    fn from(node: UnaryExpression) -> Self {
+        Self::UnaryExpression(node)
+    }
+}
+
 /// `ForkBranch = '(' ProcessingCommand ('|' ProcessingCommand)* ')'`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ForkBranch {
@@ -4696,44 +4747,55 @@ impl ForkBranch {
     }
 }
 
-/// `FillValue = Constant | UnaryExpression`
+/// `UnaryExpression = operator:('-' | '+') operand:OperatorExpression`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum FillValue {
-    /// A `Constant`.
-    Constant(Constant),
-    /// A `UnaryExpression`.
-    UnaryExpression(UnaryExpression),
+pub struct UnaryExpression {
+    syntax: SyntaxNode,
 }
 
-impl AstNode for FillValue {
+impl AstNode for UnaryExpression {
     type Language = Lang;
     fn can_cast(kind: SyntaxKind) -> bool {
-        Constant::can_cast(kind) || UnaryExpression::can_cast(kind)
+        kind == SyntaxKind::UNARY_EXPRESSION
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
-        let node = match syntax.kind() {
-            SyntaxKind::UNARY_EXPRESSION => Self::UnaryExpression(UnaryExpression { syntax }),
-            _ => return Constant::cast(syntax.clone()).map(Self::Constant),
-        };
-        Some(node)
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
     }
     fn syntax(&self) -> &SyntaxNode {
-        match self {
-            Self::Constant(it) => it.syntax(),
-            Self::UnaryExpression(it) => it.syntax(),
-        }
+        &self.syntax
     }
 }
 
-impl From<Constant> for FillValue {
-    fn from(node: Constant) -> Self {
-        Self::Constant(node)
+impl UnaryExpression {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("operator", self.operator(), &[T![-] as u16, T![+] as u16]);
+        probe.node(
+            "operand",
+            self.operand(),
+            &[
+                SyntaxKind::STRING as u16,
+                SyntaxKind::QUALIFIED_NAME as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
+                SyntaxKind::BINARY_EXPRESSION as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
+                SyntaxKind::INLINE_CAST as u16,
+                SyntaxKind::NULL as u16,
+                SyntaxKind::QUALIFIED_INTERVAL as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::PARAMETER as u16,
+                SyntaxKind::ARRAY as u16,
+            ],
+        );
     }
-}
-
-impl From<UnaryExpression> for FillValue {
-    fn from(node: UnaryExpression) -> Self {
-        Self::UnaryExpression(node)
+    /// The token child.
+    pub fn operator(&self) -> Option<SyntaxToken> {
+        support::token_in(&self.syntax, &[T![-], T![+]])
+    }
+    /// The `OperatorExpression` child.
+    pub fn operand(&self) -> Option<OperatorExpression> {
+        support::child(&self.syntax)
     }
 }
 
@@ -4831,6 +4893,7 @@ impl NotExpression {
             &[
                 SyntaxKind::STRING as u16,
                 SyntaxKind::QUALIFIED_NAME as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::NOT_EXPRESSION as u16,
                 SyntaxKind::AND_EXPRESSION as u16,
                 SyntaxKind::OR_EXPRESSION as u16,
@@ -4838,7 +4901,6 @@ impl NotExpression {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
@@ -4890,6 +4952,7 @@ impl AndExpression {
             &[
                 SyntaxKind::STRING as u16,
                 SyntaxKind::QUALIFIED_NAME as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::NOT_EXPRESSION as u16,
                 SyntaxKind::AND_EXPRESSION as u16,
                 SyntaxKind::OR_EXPRESSION as u16,
@@ -4897,7 +4960,6 @@ impl AndExpression {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
@@ -4950,6 +5012,7 @@ impl OrExpression {
             &[
                 SyntaxKind::STRING as u16,
                 SyntaxKind::QUALIFIED_NAME as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::NOT_EXPRESSION as u16,
                 SyntaxKind::AND_EXPRESSION as u16,
                 SyntaxKind::OR_EXPRESSION as u16,
@@ -4957,7 +5020,6 @@ impl OrExpression {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
@@ -5374,58 +5436,6 @@ impl InTuple {
     }
 }
 
-/// `UnaryExpression = operator:('-' | '+') operand:OperatorExpression`
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct UnaryExpression {
-    syntax: SyntaxNode,
-}
-
-impl AstNode for UnaryExpression {
-    type Language = Lang;
-    fn can_cast(kind: SyntaxKind) -> bool {
-        kind == SyntaxKind::UNARY_EXPRESSION
-    }
-    fn cast(syntax: SyntaxNode) -> Option<Self> {
-        Self::can_cast(syntax.kind()).then_some(Self { syntax })
-    }
-    fn syntax(&self) -> &SyntaxNode {
-        &self.syntax
-    }
-}
-
-impl UnaryExpression {
-    fn probe(&self, probe: &mut Probe<Lang>) {
-        probe.token("operator", self.operator(), &[T![-] as u16, T![+] as u16]);
-        probe.node(
-            "operand",
-            self.operand(),
-            &[
-                SyntaxKind::STRING as u16,
-                SyntaxKind::QUALIFIED_NAME as u16,
-                SyntaxKind::UNARY_EXPRESSION as u16,
-                SyntaxKind::BINARY_EXPRESSION as u16,
-                SyntaxKind::FUNCTION_CALL as u16,
-                SyntaxKind::PARENTHESIZED_EXPRESSION as u16,
-                SyntaxKind::INLINE_CAST as u16,
-                SyntaxKind::NULL as u16,
-                SyntaxKind::QUALIFIED_INTERVAL as u16,
-                SyntaxKind::NUMBER as u16,
-                SyntaxKind::BOOLEAN as u16,
-                SyntaxKind::PARAMETER as u16,
-                SyntaxKind::ARRAY as u16,
-            ],
-        );
-    }
-    /// The token child.
-    pub fn operator(&self) -> Option<SyntaxToken> {
-        support::token_in(&self.syntax, &[T![-], T![+]])
-    }
-    /// The `OperatorExpression` child.
-    pub fn operand(&self) -> Option<OperatorExpression> {
-        support::child(&self.syntax)
-    }
-}
-
 /// `Comparison = left:OperatorExpression operator:('==' | '!=' | '<' | '<=' | '>' | '>=') right:OperatorExpression`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Comparison {
@@ -5667,6 +5677,7 @@ impl FunctionCall {
             &[
                 SyntaxKind::STRING as u16,
                 SyntaxKind::QUALIFIED_NAME as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::NOT_EXPRESSION as u16,
                 SyntaxKind::AND_EXPRESSION as u16,
                 SyntaxKind::OR_EXPRESSION as u16,
@@ -5674,7 +5685,6 @@ impl FunctionCall {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
@@ -5760,6 +5770,7 @@ impl ParenthesizedExpression {
             &[
                 SyntaxKind::STRING as u16,
                 SyntaxKind::QUALIFIED_NAME as u16,
+                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::NOT_EXPRESSION as u16,
                 SyntaxKind::AND_EXPRESSION as u16,
                 SyntaxKind::OR_EXPRESSION as u16,
@@ -5767,7 +5778,6 @@ impl ParenthesizedExpression {
                 SyntaxKind::IS_NULL_EXPRESSION as u16,
                 SyntaxKind::LIKE_EXPRESSION as u16,
                 SyntaxKind::MATCH_EXPRESSION as u16,
-                SyntaxKind::UNARY_EXPRESSION as u16,
                 SyntaxKind::COMPARISON as u16,
                 SyntaxKind::BINARY_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
@@ -7197,6 +7207,16 @@ impl ForkBranch {
     }
 }
 
+impl UnaryExpression {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "UnaryExpression", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
 impl CommandName {
     fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
         if let Some(it) = Self::cast(node.clone()) {
@@ -7291,16 +7311,6 @@ impl InTuple {
     fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
         if let Some(it) = Self::cast(node.clone()) {
             let mut probe = Probe::new(node, "InTuple", grammar);
-            it.probe(&mut probe);
-            probe.finish(visits);
-        }
-    }
-}
-
-impl UnaryExpression {
-    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
-        if let Some(it) = Self::cast(node.clone()) {
-            let mut probe = Probe::new(node, "UnaryExpression", grammar);
             it.probe(&mut probe);
             probe.finish(visits);
         }
@@ -7537,6 +7547,7 @@ static EXERCISE: &[fn(&SyntaxNode, Grammar, &mut Visits)] = &[
     NamedParameters::exercise_node,
     MapExpression::exercise_node,
     ForkBranch::exercise_node,
+    UnaryExpression::exercise_node,
     CommandName::exercise_node,
     UnknownText::exercise_node,
     NotExpression::exercise_node,
@@ -7547,7 +7558,6 @@ static EXERCISE: &[fn(&SyntaxNode, Grammar, &mut Visits)] = &[
     LikeExpression::exercise_node,
     MatchExpression::exercise_node,
     InTuple::exercise_node,
-    UnaryExpression::exercise_node,
     Comparison::exercise_node,
     BinaryExpression::exercise_node,
     FunctionCall::exercise_node,
@@ -8596,17 +8606,20 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::SAMPLE_COMMAND as u16,
         name: "SampleCommand",
-        text: "'sample' probability:Constant",
+        text: "'sample' probability:SignedConstant",
         rule: Rule::Seq(&[
             Rule::Kind(T![sample] as u16),
             Rule::Alt(&[
-                Rule::Kind(SyntaxKind::NULL as u16),
-                Rule::Kind(SyntaxKind::QUALIFIED_INTERVAL as u16),
-                Rule::Kind(SyntaxKind::NUMBER as u16),
-                Rule::Kind(SyntaxKind::BOOLEAN as u16),
-                Rule::Kind(SyntaxKind::PARAMETER as u16),
-                Rule::Kind(SyntaxKind::STRING as u16),
-                Rule::Kind(SyntaxKind::ARRAY as u16),
+                Rule::Alt(&[
+                    Rule::Kind(SyntaxKind::NULL as u16),
+                    Rule::Kind(SyntaxKind::QUALIFIED_INTERVAL as u16),
+                    Rule::Kind(SyntaxKind::NUMBER as u16),
+                    Rule::Kind(SyntaxKind::BOOLEAN as u16),
+                    Rule::Kind(SyntaxKind::PARAMETER as u16),
+                    Rule::Kind(SyntaxKind::STRING as u16),
+                    Rule::Kind(SyntaxKind::ARRAY as u16),
+                ]),
+                Rule::Kind(SyntaxKind::UNARY_EXPRESSION as u16),
             ]),
         ]),
     },
@@ -8801,7 +8814,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::MMR_COMMAND as u16,
         name: "MmrCommand",
-        text: "'mmr' PrimaryExpression? (('on' | 'limit') PrimaryExpression)* NamedParameters?",
+        text: "'mmr' PrimaryExpression? (('on' | 'limit') (PrimaryExpression | UnaryExpression))* NamedParameters?",
         rule: Rule::Seq(&[
             Rule::Kind(T![mmr] as u16),
             Rule::Opt(&Rule::Alt(&[
@@ -8823,18 +8836,21 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Alt(&[Rule::Kind(T![on] as u16), Rule::Kind(T![limit] as u16)]),
                 Rule::Alt(&[
                     Rule::Alt(&[
-                        Rule::Kind(SyntaxKind::NULL as u16),
-                        Rule::Kind(SyntaxKind::QUALIFIED_INTERVAL as u16),
-                        Rule::Kind(SyntaxKind::NUMBER as u16),
-                        Rule::Kind(SyntaxKind::BOOLEAN as u16),
-                        Rule::Kind(SyntaxKind::PARAMETER as u16),
-                        Rule::Kind(SyntaxKind::STRING as u16),
-                        Rule::Kind(SyntaxKind::ARRAY as u16),
+                        Rule::Alt(&[
+                            Rule::Kind(SyntaxKind::NULL as u16),
+                            Rule::Kind(SyntaxKind::QUALIFIED_INTERVAL as u16),
+                            Rule::Kind(SyntaxKind::NUMBER as u16),
+                            Rule::Kind(SyntaxKind::BOOLEAN as u16),
+                            Rule::Kind(SyntaxKind::PARAMETER as u16),
+                            Rule::Kind(SyntaxKind::STRING as u16),
+                            Rule::Kind(SyntaxKind::ARRAY as u16),
+                        ]),
+                        Rule::Kind(SyntaxKind::QUALIFIED_NAME as u16),
+                        Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+                        Rule::Kind(SyntaxKind::PARENTHESIZED_EXPRESSION as u16),
+                        Rule::Kind(SyntaxKind::INLINE_CAST as u16),
                     ]),
-                    Rule::Kind(SyntaxKind::QUALIFIED_NAME as u16),
-                    Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
-                    Rule::Kind(SyntaxKind::PARENTHESIZED_EXPRESSION as u16),
-                    Rule::Kind(SyntaxKind::INLINE_CAST as u16),
+                    Rule::Kind(SyntaxKind::UNARY_EXPRESSION as u16),
                 ]),
             ])),
             Rule::Opt(&Rule::Kind(SyntaxKind::NAMED_PARAMETERS as u16)),
@@ -8942,7 +8958,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::FILL_NULL_COMMAND as u16,
         name: "FillNullCommand",
-        text: "'fillnull' value:FillValue? 'default'? 'on' NamePattern (',' NamePattern)*",
+        text: "'fillnull' value:SignedConstant? 'default'? 'on' NamePattern (',' NamePattern)*",
         rule: Rule::Seq(&[
             Rule::Kind(T![fillnull] as u16),
             Rule::Opt(&Rule::Alt(&[
@@ -9319,6 +9335,33 @@ pub static RULES: &[NodeRule] = &[
                 ]),
             ])),
             Rule::Kind(T![')'] as u16),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::UNARY_EXPRESSION as u16,
+        name: "UnaryExpression",
+        text: "operator:('-' | '+') operand:OperatorExpression",
+        rule: Rule::Seq(&[
+            Rule::Alt(&[Rule::Kind(T![-] as u16), Rule::Kind(T![+] as u16)]),
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::UNARY_EXPRESSION as u16),
+                Rule::Kind(SyntaxKind::BINARY_EXPRESSION as u16),
+                Rule::Alt(&[
+                    Rule::Alt(&[
+                        Rule::Kind(SyntaxKind::NULL as u16),
+                        Rule::Kind(SyntaxKind::QUALIFIED_INTERVAL as u16),
+                        Rule::Kind(SyntaxKind::NUMBER as u16),
+                        Rule::Kind(SyntaxKind::BOOLEAN as u16),
+                        Rule::Kind(SyntaxKind::PARAMETER as u16),
+                        Rule::Kind(SyntaxKind::STRING as u16),
+                        Rule::Kind(SyntaxKind::ARRAY as u16),
+                    ]),
+                    Rule::Kind(SyntaxKind::QUALIFIED_NAME as u16),
+                    Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+                    Rule::Kind(SyntaxKind::PARENTHESIZED_EXPRESSION as u16),
+                    Rule::Kind(SyntaxKind::INLINE_CAST as u16),
+                ]),
+            ]),
         ]),
     },
     NodeRule {
@@ -9813,33 +9856,6 @@ pub static RULES: &[NodeRule] = &[
                 ]),
             ])),
             Rule::Kind(T![')'] as u16),
-        ]),
-    },
-    NodeRule {
-        kind: SyntaxKind::UNARY_EXPRESSION as u16,
-        name: "UnaryExpression",
-        text: "operator:('-' | '+') operand:OperatorExpression",
-        rule: Rule::Seq(&[
-            Rule::Alt(&[Rule::Kind(T![-] as u16), Rule::Kind(T![+] as u16)]),
-            Rule::Alt(&[
-                Rule::Kind(SyntaxKind::UNARY_EXPRESSION as u16),
-                Rule::Kind(SyntaxKind::BINARY_EXPRESSION as u16),
-                Rule::Alt(&[
-                    Rule::Alt(&[
-                        Rule::Kind(SyntaxKind::NULL as u16),
-                        Rule::Kind(SyntaxKind::QUALIFIED_INTERVAL as u16),
-                        Rule::Kind(SyntaxKind::NUMBER as u16),
-                        Rule::Kind(SyntaxKind::BOOLEAN as u16),
-                        Rule::Kind(SyntaxKind::PARAMETER as u16),
-                        Rule::Kind(SyntaxKind::STRING as u16),
-                        Rule::Kind(SyntaxKind::ARRAY as u16),
-                    ]),
-                    Rule::Kind(SyntaxKind::QUALIFIED_NAME as u16),
-                    Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
-                    Rule::Kind(SyntaxKind::PARENTHESIZED_EXPRESSION as u16),
-                    Rule::Kind(SyntaxKind::INLINE_CAST as u16),
-                ]),
-            ]),
         ]),
     },
     NodeRule {

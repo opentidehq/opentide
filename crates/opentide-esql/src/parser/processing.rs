@@ -3,7 +3,7 @@
 use super::commands::{COMMAND_END, at_end, identifier, index_pattern, unknown_command};
 use super::expressions::{
     at_reserved, constant, expr, is_literal, map_expression, name_part, name_pattern,
-    pattern_token, pattern_word, primary, qualified_name, reserved_word,
+    pattern_token, pattern_word, primary, qualified_name, reserved_word, signed_constant,
 };
 use super::{
     Item, Reserved, TEXTS, at, at_kw, comma_list, eat, eat_kw, eat_kw_alone, expect, expect_kw,
@@ -129,9 +129,7 @@ fn body(p: &mut Parser<'_>, kw: K) {
         }
         K::LOOKUP_KW | K::LEFT_KW | K::RIGHT_KW | K::FULL_KW => join(p),
         K::FORK_KW => fork(p),
-        K::SAMPLE_KW => {
-            constant(p);
-        }
+        K::SAMPLE_KW => signed_constant(p),
         K::METRICS_INFO_KW | K::TS_INFO_KW | K::TS_COLLAPSE_KW | K::DEDUP_KW => {}
         K::FILLNULL_KW => {
             filling(p);
@@ -296,7 +294,7 @@ pub(super) fn order_expression(p: &mut Parser<'_>) {
 )]
 fn limit(p: &mut Parser<'_>) {
     proof! { reveal(g::limit); reveal(g::clause); }
-    constant(p);
+    signed_constant(p);
     clause(p, K::BY_KW, Item::Expr);
 }
 
@@ -921,7 +919,26 @@ fn mmr(p: &mut Parser<'_>) {
     named_parameters(p);
 }
 
-/// The whole number after `LIMIT` in `MMR`.
+/// The whole number after `LIMIT` in `MMR`, which may have a sign.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, g::whole(old(p)@.toks, old(p)@.pos)),
+)]
+fn whole_number(p: &mut Parser<'_>) {
+    if on(p, 0, K::MINUS) || on(p, 0, K::PLUS) {
+        let m = p.start();
+        p.bump();
+        unsigned_number(p);
+        m.complete(p, K::UNARY_EXPRESSION.raw());
+    } else {
+        unsigned_number(p);
+    }
+}
+
+/// The digits of [`whole_number`].
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -929,7 +946,7 @@ fn mmr(p: &mut Parser<'_>) {
         ready(*final(p)),
         eats(final(p)@, old(p)@, if g::on(old(p)@.toks, old(p)@.pos, K::NUMBER_LIT) && g::digits(old(p)@.toks[old(p)@.pos].text) { Some(old(p)@.pos + 1) } else { None }),
 )]
-fn whole_number(p: &mut Parser<'_>) {
+fn unsigned_number(p: &mut Parser<'_>) {
     if at(p, K::NUMBER_LIT) && is_digits(p.current_text()) {
         token_node(p, K::NUMBER_LIT, K::NUMBER);
     } else {
