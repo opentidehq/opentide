@@ -16,7 +16,7 @@ use opentide_semantics::words::Dialect;
 
 use crate::budget::{Budget, MOST_NESTED};
 use crate::given::Ended;
-use crate::leads::{Memory, Stand, Todo, Wants, search_with};
+use crate::leads::{Stand, Todo, Wants, search};
 #[cfg(verus_keep_ghost)]
 use crate::leads::{does, is_short, state_if, state_of, want_of};
 use crate::pattern::Pattern;
@@ -99,9 +99,7 @@ proof fn lemma_in(x: Stand, s: Text, from: usize, groups: usize)
     requires
         is_read(*of),
         at <= s@.len(),
-        old(memory).is_right(of.nodes@, s@, want_of(want)),
     ensures
-        final(memory).is_right(of.nodes@, s@, want_of(want)),
         match r {
             Ok(r) => state_if(r) == from_here(
                 tree_of(of.nodes@, of.root as nat),
@@ -119,7 +117,6 @@ fn from_place(
     at: usize,
     want: Wants,
     budget: &Budget,
-    memory: &mut Memory,
 ) -> Result<Option<Stand>, Ended> {
     budget.spend(of.groups as u64)?;
     let mut groups: Vec<Option<(usize, usize)>> = Vec::new();
@@ -137,7 +134,7 @@ fn from_place(
         assert(state_of(start).groups =~= fresh(at as nat, of.groups as nat).groups);
         crate::leads::lemma_node(of.nodes@, s@, of.root, state_of(start));
     }
-    let found = search_with(
+    let found = search(
         &of.nodes,
         s,
         Todo::Node(of.root),
@@ -146,7 +143,6 @@ fn from_place(
         of.root,
         MOST_NESTED,
         budget,
-        memory,
     )?;
     proof! {
         let t = tree_of(of.nodes@, of.root as nat);
@@ -183,11 +179,9 @@ pub(crate) fn first(
     whole: bool,
     budget: &Budget,
 ) -> Result<Option<Found>, Ended> {
-    // What leads nowhere from one place is known from the others.
-    let mut memory = Memory::new(&of.nodes);
     if whole {
         return Ok(
-            match from_place(of, s, 0, Wants::EndsAt(s.len()), budget, &mut memory)? {
+            match from_place(of, s, 0, Wants::EndsAt(s.len()), budget)? {
                 Some(end) => Some(Found { start: 0, end }),
                 None => None,
             },
@@ -199,7 +193,6 @@ pub(crate) fn first(
         invariant
             is_read(*of),
             !whole,
-            memory.is_right(of.nodes@, s@, opentide_semantics::pattern::Want::Any),
             t == tree_of(of.nodes@, of.root as nat),
             at <= s@.len() + 1,
             all_of(dialect, *of, s@, whole) == matches_from(dialect, t, s@, of.groups as nat, at as nat, None),
@@ -209,7 +202,7 @@ pub(crate) fn first(
         if at > s.len() {
             return Ok(None);
         }
-        if let Some(end) = from_place(of, s, at, Wants::Any, budget, &mut memory)? {
+        if let Some(end) = from_place(of, s, at, Wants::Any, budget)? {
             return Ok(Some(Found { start: at, end }));
         }
         if at == s.len() {
@@ -244,10 +237,8 @@ pub(crate) fn every(
     budget: &Budget,
 ) -> Result<Vec<Found>, Ended> {
     let mut out: Vec<Found> = Vec::new();
-    // What leads nowhere from one place is known from the others.
-    let mut memory = Memory::new(&of.nodes);
     if whole {
-        if let Some(end) = from_place(of, s, 0, Wants::EndsAt(s.len()), budget, &mut memory)? {
+        if let Some(end) = from_place(of, s, 0, Wants::EndsAt(s.len()), budget)? {
             out.push(Found { start: 0, end });
         }
         proof! { assert(founds(out@) =~= all_of(dialect, *of, s@, whole)); }
@@ -272,7 +263,6 @@ pub(crate) fn every(
         invariant
             is_read(*of),
             !whole,
-            memory.is_right(of.nodes@, s@, opentide_semantics::pattern::Want::Any),
             t == tree_of(of.nodes@, of.root as nat),
             at <= s@.len(),
             in_line(out@, s@, of.groups),
@@ -294,7 +284,7 @@ pub(crate) fn every(
             by: false,
             last,
         };
-        if let Some(end) = from_place(of, s, at, Wants::Any, budget, &mut memory)? {
+        if let Some(end) = from_place(of, s, at, Wants::Any, budget)? {
             if at < end.at {
                 next = Turn {
                     at: end.at,
@@ -315,14 +305,7 @@ pub(crate) fn every(
                 proof! { assert(founds(out@) =~= founds(was).push(found_of(out@.last()))); }
                 if matches!(dialect, Dialect::Pcre) {
                     proof_decl! { let ghost between = out@; }
-                    if let Some(end) = from_place(
-                        of,
-                        s,
-                        at,
-                        Wants::Past(at),
-                        budget,
-                        &mut Memory::new(&of.nodes),
-                    )? {
+                    if let Some(end) = from_place(of, s, at, Wants::Past(at), budget)? {
                         if at < end.at {
                             next = Turn {
                                 at: end.at,

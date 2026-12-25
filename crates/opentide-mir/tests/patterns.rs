@@ -142,40 +142,12 @@ fn captured(pattern: &str, text: &str, steps: u64) -> Result<String, String> {
 #[test]
 fn a_search_ends_or_says_that_its_steps_are_spent() {
     let long = "a".repeat(200);
-    // With a back reference there are more ways to cut the text than anybody
-    // can wait for.
-    for pattern in ["(a*)*\\1b", "(a|a)*\\1b"] {
+    // There are more ways to cut the text than anybody can wait for.
+    for pattern in ["(a+)+$", "(a|a)*b", "(a*)*\\1b"] {
         let r = captured(pattern, &format!("{long}!"), 100_000);
         assert_eq!(r, Err("steps".to_owned()), "{pattern}");
     }
     // And where there are few, the answer comes.
     let r = captured("a.*a!", &format!("{long}!"), 100_000);
     assert_eq!(r, Ok(format!("\"{long}!\"")));
-}
-
-#[test]
-fn what_leads_nowhere_is_tried_once() {
-    // The steps grow as the text does, about eleven for each character at most,
-    // and not as its square or worse.
-    for length in [2_000, 20_000] {
-        let long = "a".repeat(length);
-        let steps = length as u64 * 15;
-        for pattern in [
-            "(a+)+$",
-            "(a|a)*b",
-            "(a*)*b",
-            "(?:a|aa)+b",
-            ".*x",
-            ".*x.*y",
-            ".*.*.*x",
-            "(?:.*,){3}x",
-            "(a|b|ab)*c",
-        ] {
-            let r = captured(pattern, &format!("{long}!"), steps);
-            assert_eq!(r, Ok("null".to_owned()), "{pattern}");
-        }
-        // What the groups hold is that of the match that is found.
-        let r = captured("(a|a)*(a)!", &format!("{long}!"), steps);
-        assert_eq!(r, Ok(format!("\"{long}!\"")));
-    }
 }
