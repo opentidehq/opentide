@@ -853,8 +853,8 @@ fn joined(mut all: Vec<Variant>, next: Vec<Variant>) -> Vec<Variant> {
 
 /// What only a compiled query shows of an entry.
 struct QueryFault {
-    /// `exclusion_query`, `exclusion_operator_unsupported` or
-    /// `exclusion_field`.
+    /// `exclusion_query`, `exclusion_operator_unsupported`,
+    /// `exclusion_field` or `exclusion_duplicate`.
     code: &'static str,
     message: String,
     culprit: Culprit,
@@ -879,12 +879,17 @@ fn query_faults(block: &CompiledBlock, platform: &str, written: Option<&Json>) -
     let mut faults: IndexMap<(Vec<String>, String), QueryFault> = IndexMap::new();
     for variant in &block.variants {
         for fault in &variant.faults {
-            if !matches!(
-                fault.finding.code,
-                codes::EXCLUSION_QUERY
-                    | codes::EXCLUSION_OPERATOR_UNSUPPORTED
-                    | codes::EXCLUSION_FIELD
-            ) {
+            // Two entries of one name are the `schema` check's finding.
+            let reserved = fault.finding.code == codes::EXCLUSION_DUPLICATE
+                && fault.culprit == Culprit::Together;
+            if !reserved
+                && !matches!(
+                    fault.finding.code,
+                    codes::EXCLUSION_QUERY
+                        | codes::EXCLUSION_OPERATOR_UNSUPPORTED
+                        | codes::EXCLUSION_FIELD
+                )
+            {
                 continue;
             }
             let mut field_path = vec!["configurations".to_owned(), platform.to_owned()];
@@ -907,6 +912,8 @@ fn query_faults(block: &CompiledBlock, platform: &str, written: Option<&Json>) -
                         field_path.push(condition.to_string());
                     }
                 }
+                // A Sysdig block's own exception with a name opentide writes.
+                Culprit::Together if reserved => field_path.push("exceptions".to_owned()),
                 Culprit::Together if own(variant) => field_path.push("exclusions".to_owned()),
                 Culprit::Workspace(_) | Culprit::Together => {
                     field_path.push(query_key_of(platform).to_owned());
