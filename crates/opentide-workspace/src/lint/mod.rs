@@ -31,8 +31,10 @@
 //! `advisory` and a note never fail a run, `--strict` included.
 
 pub mod allow;
+pub mod copies;
 mod expected;
 pub mod levels;
+pub mod places;
 pub mod plan;
 pub(crate) mod rules;
 pub mod stems;
@@ -64,7 +66,9 @@ use crate::validate::scope::Scope;
 pub use allow::AllowedFinding;
 use allow::Settled;
 use expected::{Claim, Stems};
+use levels::has_visibility;
 pub use levels::{Levels, TenantReach};
+pub use places::{Place, Subject};
 pub use stems::{
     device_safe, expected_stem, is_windows_device, object_stem, slugify, split_object_name,
     with_object_stem,
@@ -197,13 +201,15 @@ pub mod codes {
     pub const TECHNIQUE_REMOVED: &str = opentide_core::codes::TECHNIQUE_REMOVED;
     /// A rule that says nothing of its false alarms.
     pub const FALSE_POSITIVES_EMPTY: &str = opentide_core::codes::FALSE_POSITIVES_EMPTY;
+    /// Two rules that run the same query.
+    pub const QUERY_COPIED: &str = opentide_core::codes::QUERY_COPIED;
     pub use opentide_schema::configuration::codes::{
         ALLOW_CODE_UNKNOWN, ALLOW_REASON_MISSING, ALLOW_UNUSED,
     };
 }
 
 /// Every code a lint rule reports (`LINT_CODES.values()`).
-pub const LINT_CODES: [&str; 14] = [
+pub const LINT_CODES: [&str; 15] = [
     codes::PARSE,
     codes::NAME,
     codes::FILENAME,
@@ -218,6 +224,7 @@ pub const LINT_CODES: [&str; 14] = [
     codes::ALLOW_UNUSED,
     codes::TECHNIQUE_REMOVED,
     codes::FALSE_POSITIVES_EMPTY,
+    codes::QUERY_COPIED,
 ];
 
 /// The codes of [`LINT_CODES`] that the editor shows ([`lint_file`]).
@@ -377,6 +384,22 @@ pub trait LintQueryCheck: Sync {
         self.check(file, relative, uuid, text)
     }
 
+    /// What each enabled block of the rule in `file` finds, for the lint on two
+    /// rules that run the same query; `document` is `text`'s parse. The default
+    /// compares nothing.
+    // unproved(no-decision): nothing is compared
+    fn same_queries(
+        &self,
+        file: &Path,
+        relative: &str,
+        uuid: Option<&str>,
+        text: &str,
+        document: &node::Document,
+    ) -> Vec<copies::SameQuery> {
+        let _ = (file, relative, uuid, text, document);
+        Vec::new()
+    }
+
     /// The findings of a query file `--file` named ([`LintOptions::query_files`]:
     /// a `.datadog` search, #3416), its text `text`, its path as shown
     /// `relative`: the query's warnings and notes, as lint findings of the
@@ -468,6 +491,11 @@ pub struct LintFinding {
     /// Whether an allow comment may accept it: not where `lint.toml` says
     /// `allow = false`.
     pub allow: bool,
+    /// What a finding on the workspace is about: a check returns such a finding
+    /// for every place, and the run makes one of them.
+    pub subject: Option<Subject>,
+    /// Where a finding on the workspace was found; empty for any other.
+    pub places: Vec<Place>,
     /// The finding as a diagnostic: what a frame, SARIF and a CI annotation
     /// show (its message may be the parser's, where the JSON keeps lint's).
     pub diagnostic: Diagnostic,
@@ -580,9 +608,26 @@ impl LintFinding {
             level_from: DEFAULT_LEVEL.to_owned(),
             assumes: Vec::new(),
             allow: true,
+            subject: None,
+            places: Vec::new(),
             entry,
             diagnostic,
         }
+    }
+
+    /// The finding as one place of what `subject` names.
+    #[must_use]
+    pub fn about(mut self, subject: Subject) -> Self {
+        self.subject = Some(subject);
+        self
+    }
+
+    /// Gives it the level the settings resolve to: `severity`, set by `from`.
+    // unproved(pending #5360)
+    fn set_level(&mut self, severity: Severity, from: String) {
+        self.diagnostic.severity = severity;
+        severity.as_str().clone_into(&mut self.entry.severity);
+        self.level_from = from;
     }
 
     /// `severity` in the JSON.
@@ -617,12 +662,15 @@ impl Serialize for LintFinding {
             group: &'a str,
             level_from: &'a str,
             assumes: &'a [String],
+            #[serde(skip_serializing_if = "<[Place]>::is_empty")]
+            places: &'a [Place],
         }
         Written {
             entry: &self.entry,
             group: &self.group,
             level_from: &self.level_from,
             assumes: &self.assumes,
+            places: &self.places,
         }
         .serialize(serializer)
     }
@@ -999,7 +1047,7 @@ fn lint_with(
 ) -> LintReport {
     let folders = tree.folders.as_slice();
     let target = fs.resolve(tree.root);
-    let judge = Judge::new(tree, config, options);
+    let judge = Judge::new(fs, tree, config, options);
     let selected = selected_checks(config, options);
     let listed = listed(fs, folders, cache);
     let (object_files, nested) = (&listed.0, &listed.1);
@@ -1039,12 +1087,13 @@ fn lint_with(
         parses,
         cache,
         query_check,
+        compare: query_check.filter(|_| judge.may_report(codes::QUERY_COPIED)),
         recommended: selected.contains(&LintCheck::Recommended),
         rules: selected.contains(&LintCheck::Rules),
         in_scope: &in_scope,
         judge: &judge,
     };
-    let (records, mut checked, fields) = loading.load(&candidates);
+    let (records, mut checked, mut fields) = loading.load(&candidates);
     let queried = match query_file_checks(fs, &target, options, query_check, &mut checked) {
         Ok(queried) => queried,
         Err(refused) => return refused_with_warnings(*refused, selected, config),
@@ -1060,6 +1109,7 @@ fn lint_with(
         .filter(|&index| in_scope(&records[index].path))
         .collect();
     let objects = facts_of(&records, &shown);
+    let blocks = std::mem::take(&mut fields.copies);
     let mut findings = record_findings(&selected, config, &records, &shown, fields);
     judge.drafts(&mut findings, &objects);
     let fixer = writer.filter(|_| options.fix);
@@ -1068,6 +1118,13 @@ fn lint_with(
         Err(report) => return *report,
     };
     judge.engine(&mut engine, &objects);
+    // What a selected file shares with the workspace is judged at every place:
+    // the other files are read for it, and only then.
+    let files: Vec<&PathBuf> = object_files.iter().filter(|p| !in_scope(p)).collect();
+    let others = match loading.others(&files, &mut engine, blocks, &objects, (&selected, config)) {
+        Ok(others) => others,
+        Err(report) => return *report,
+    };
     let engine_at = findings.len();
     if selected.contains(&LintCheck::Filenames) {
         let naming = Naming {
@@ -1082,7 +1139,7 @@ fn lint_with(
         );
         judge.drafts(&mut named, &objects);
         findings.extend(named);
-        rewrite_renamed_paths(&mut findings);
+        rewrite_renamed_paths(&mut findings, &mut engine, &target);
     }
     // A run that renames files may have put one at the path of another: what
     // is there now is read.
@@ -1090,6 +1147,7 @@ fn lint_with(
     let all = finish_findings(fs, held, &target, findings, engine, engine_at);
     let mut all = allow::settle(fs, &target, all, (&records, &shown), &selected, &judge);
     write_fixes(fs, fixer, &mut all.findings);
+    all.findings = places::fold(all.findings, others.settle(fs, &target, &judge));
     let files = shown.len() + queried;
     let mut result = report(fs, &target, selected, all, scope, files, options);
     result.skipped = unjudged(config);
@@ -1261,6 +1319,8 @@ struct Loading<'a, 'p, F> {
     parses: Parses<'p>,
     cache: Option<&'a RecordCache>,
     query_check: Option<&'a dyn LintQueryCheck>,
+    /// Says what the blocks find, where the lint on copies is on.
+    compare: Option<&'a dyn LintQueryCheck>,
     recommended: bool,
     rules: bool,
     in_scope: &'a F,
@@ -1274,6 +1334,8 @@ struct FieldFindings {
     missing: Vec<Draft>,
     /// The rules check's.
     rules: Vec<Draft>,
+    /// The blocks that may have a copy.
+    copies: Vec<copies::Candidate>,
 }
 
 /// What one pass over the candidate files makes.
@@ -1283,7 +1345,78 @@ type Loaded = (
     FieldFindings,
 );
 
+/// What a narrowed run reads of the files it does not report on.
+#[derive(Default)]
+struct Others {
+    records: Vec<Record>,
+    /// Their findings on the workspace.
+    findings: Vec<LintFinding>,
+}
+
+impl Others {
+    /// The findings that are on and that no comment allows.
+    // unproved(library): the levels are the proved resolver's and the comments' effect the
+    // proved `split`'s
+    fn settle(mut self, fs: &dyn FileSystem, target: &Path, judge: &Judge<'_>) -> Vec<LintFinding> {
+        let every: Vec<usize> = (0..self.records.len()).collect();
+        judge.engine(&mut self.findings, &facts_of(&self.records, &every));
+        // No check: what is wrong with a comment there is not this run's to say.
+        allow::settle(
+            fs,
+            target,
+            self.findings,
+            (&self.records, &every),
+            &[],
+            judge,
+        )
+        .findings
+    }
+}
+
 impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
+    /// Adds the findings of `blocks` that have a copy to `engine`, those of the
+    /// files the run reports on, and gives what its other `files` share with
+    /// them. Those are read only for that: their queries are checked where a
+    /// finding is on the workspace, and their blocks compared where the run has
+    /// a block to compare them with.
+    // unproved(library): reads the files
+    fn others(
+        &self,
+        files: &[&PathBuf],
+        engine: &mut Vec<LintFinding>,
+        mut blocks: Vec<copies::Candidate>,
+        objects: &Objects<'_>,
+        (selected, config): (&[LintCheck], &LintConfig),
+    ) -> Result<Others, Box<LintReport>> {
+        let shares = engine.iter().any(|finding| finding.subject.is_some());
+        let mut others = Others::default();
+        if !files.is_empty() && (shares || !blocks.is_empty()) {
+            let loading = Loading {
+                fs: self.fs,
+                target: self.target,
+                folders: self.folders,
+                parses: self.parses,
+                cache: None,
+                query_check: self.query_check.filter(|_| shares),
+                compare: self.compare.filter(|_| !blocks.is_empty()),
+                recommended: false,
+                rules: false,
+                in_scope: &|_: &Path| true,
+                judge: self.judge,
+            };
+            let (records, checked, fields) = loading.load(files);
+            blocks.extend(fields.copies.into_iter().map(copies::Candidate::elsewhere));
+            others.records = records;
+            others.findings = engine_findings(checked, self.target, selected, config)?;
+            others.findings.retain(|finding| finding.subject.is_some());
+        }
+        let (mut copied, elsewhere) = copies::findings(blocks);
+        self.judge.engine(&mut copied, objects);
+        engine.extend(copied);
+        others.findings.extend(elsewhere);
+        Ok(others)
+    }
+
     /// The records of `candidates`, the queries check's results in the order
     /// of the files it checked, and the findings on the objects' fields.
     // unproved(pending #5360)
@@ -1356,6 +1489,14 @@ impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
                     })
                 }));
             }
+            if let Some(check) = self.compare {
+                let reach = self.judge.reading.reach;
+                let read = records[first..].par_iter().flat_map_iter(|record| {
+                    let selected = in_scope(&record.path);
+                    copies::candidates(check, record, reach, selected)
+                });
+                fields.copies.par_extend(read);
+            }
             // A tree lint parsed itself is freed here (one from the workspace's
             // index is the index's to free).
             for record in &mut records[first..] {
@@ -1413,14 +1554,27 @@ struct Judge<'a> {
 impl<'a> Judge<'a> {
     /// The levels of `config` on the objects of `tree`.
     // unproved(pending #5360)
-    fn new(tree: &Tree<'a>, config: &LintConfig, options: &LintOptions<'a>) -> Self {
+    fn new(
+        fs: &dyn FileSystem,
+        tree: &Tree<'a>,
+        config: &LintConfig,
+        options: &LintOptions<'a>,
+    ) -> Self {
         Self {
-            resolver: Resolver::new(config),
+            resolver: Resolver::new(config).with_visibility(has_visibility(fs, tree.root)),
             reading: levels::Reading {
                 index: tree.workspace.map(|workspace| workspace.index().as_ref()),
                 reach: options.reach,
             },
         }
+    }
+
+    /// Whether a finding of `code` may be on in this run: a setting that reads
+    /// the objects may turn it on for some.
+    // unproved(no-decision): the proved resolver's answer, or a setting it has yet to read
+    fn may_report(&self, code: &str) -> bool {
+        self.resolver.reads_objects()
+            || self.level(code, None, false, &Object::default()) != Some(Level::Off)
     }
 
     /// What the settings read of `record`; nothing where no setting reads an
@@ -1519,9 +1673,7 @@ impl<'a> Judge<'a> {
             let Some(severity) = levels::severity_of(found.level) else {
                 return false;
             };
-            finding.diagnostic.severity = severity;
-            severity.as_str().clone_into(&mut finding.entry.severity);
-            finding.level_from = found.from;
+            finding.set_level(severity, found.from);
             finding.allow = found.allow;
             true
         });
@@ -2230,6 +2382,8 @@ impl Draft {
             level_from: self.level_from,
             assumes: Vec::new(),
             allow: self.allow,
+            subject: None,
+            places: Vec::new(),
             entry,
             diagnostic,
         }
@@ -2736,15 +2890,24 @@ fn pattern_draft(record: &Record, config: &FilenameConfig, current: &Path) -> Op
 }
 
 /// Points earlier findings at the path `--fix` just renamed their file to.
-fn rewrite_renamed_paths(findings: &mut [Draft]) {
+// unproved(pending #5360)
+fn rewrite_renamed_paths(findings: &mut [Draft], engine: &mut [LintFinding], root: &Path) {
     let renamed: Vec<(String, String)> = findings
         .iter()
         .filter(|draft| draft.fixed())
         .filter_map(|draft| Some((draft.from.clone()?, draft.path.clone())))
         .collect();
+    let now = |path: &str| renamed.iter().find(|(from, _)| from == path);
     for draft in findings {
-        if let Some((_, to)) = renamed.iter().find(|(from, _)| *from == draft.path) {
+        if let Some((_, to)) = now(&draft.path) {
             draft.path.clone_from(to);
+        }
+    }
+    for finding in engine {
+        if let Some((_, to)) = now(&finding.entry.path) {
+            finding.entry.path.clone_from(to);
+            finding.diagnostic.path = Some(to.clone());
+            finding.diagnostic.file_path = Some(root.join(to));
         }
     }
 }

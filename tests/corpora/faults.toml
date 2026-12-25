@@ -1212,6 +1212,25 @@ isolated = true
 note = "isolated so the combined workspace the goldens record stays as it was"
 
 [[kind]]
+id = "query-copied"
+class = "cross-file"
+codes = ["query_copied"]
+severity = "warning"
+command = ["lint"]
+target = { family = "rule", platform = "sentinel" }
+count = 2
+ops = [
+    { op = "set", path = "configurations.sentinel.enabled", value = true },
+    { op = "set", path = "configurations.sentinel.query", value = "SecurityEvent\n| where EventID == 4688\n" },
+    { op = "set", path = "configurations.sentinel.trigger", value = { operator = "GreaterThan", threshold = 0 } },
+    { op = "delete", path = "configurations.sentinel.grouping" },
+]
+per_target = false
+isolated = true
+counts = { query_copied = 1 }
+note = "one finding for both rules; isolated so the combined workspace the goldens record stays as it was"
+
+[[kind]]
 id = "kql-wildcard-table"
 codes = ["kql_wildcard_table"]
 severity = "warning"

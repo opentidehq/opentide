@@ -48,7 +48,7 @@ All six run by default, unless [`lint.toml`](#configuration) turns one off.
 | `metadata` | A missing required `metadata` key (note), or `reviewed` before `modified` (warning) | |
 | `recommended` | A missing recommended field: a rule's `configurations` and `response` (note) | |
 | `placeholders` | A value [`opentide new`](./new.md) filled in and you have not replaced | |
-| `queries` | Slow or deprecated query styles, a KQL name nothing reads, and risky Elastic settings | |
+| `queries` | Slow or deprecated query styles, a KQL name nothing reads, two rules that [run the same query](./diagnostics.md#query_copied), and risky Elastic settings | |
 | `rules` | A [technique ATT&CK removed](#techniques-attck-removed) (advisory), or a rule that [names no false positive](./diagnostics.md#false_positives_empty) (note) | techniques |
 
 The editor reports the same `recommended_field_missing` finding. `reviewed_before_modified` applies to `rule::1.1` only.
@@ -165,7 +165,7 @@ A filename mismatch adds `expected`, the path the file should have. Under `--fix
 | `reviewed_before_modified` | `warning` |
 | `recommended_field_missing` | `info` |
 | `placeholder` | `warning` |
-| Query or Elastic block warning | `warning` |
+| Query or Elastic block warning, `query_copied` included | `warning` |
 | Query note, `name_unused` included | `info` |
 | `technique_removed` | `advisory` |
 | `false_positives_empty` | `info` |

@@ -4255,6 +4255,8 @@ pub mod codes {
             => "The object names an ATT&CK technique that has been removed.";
         FALSE_POSITIVES_EMPTY = "false_positives_empty"
             => "The rule says nothing about its false alarms.";
+        QUERY_COPIED = "query_copied"
+            => "Two rules on one platform run the same query.";
 
         // --- a platform file's `[[tenants]]` names.
         TENANT_DUPLICATE_NAME = "tenant_duplicate_name"

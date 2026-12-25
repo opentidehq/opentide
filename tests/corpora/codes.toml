@@ -473,6 +473,7 @@ query = [
     "missing_author",
     "missing_organisation",
     "name_unused",
+    "query_copied",
     "recommended_field_missing",
     "risk_band",
     "schema_validation",

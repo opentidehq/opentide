@@ -32,17 +32,33 @@ impl<'a> Routes<'a> {
     }
 }
 
-impl TenantReach for Routes<'_> {
-    /// The tenants the block reaches in a run of its own status's strategy. A
-    /// configuration that cannot be read, which `validate` reports, has none.
-    // unproved(pending #5360)
-    fn tenants(&self, platform: &str, block: Node<'_>) -> Vec<String> {
-        let (config, statuses) = self.read.get_or_init(|| {
+impl Routes<'_> {
+    /// The configuration, and its statuses. One that cannot be read, which
+    /// `validate` reports, has no tenant.
+    // unproved(library): the configuration's reader
+    fn read(&self) -> &(Config, Statuses) {
+        self.read.get_or_init(|| {
             (
                 Config::lenient(self.resolved).unwrap_or_default(),
                 Statuses::from_resolved(self.resolved),
             )
-        });
+        })
+    }
+}
+
+impl TenantReach for Routes<'_> {
+    // unproved(no-decision): whether the configured list is empty
+    fn has_tenants(&self, platform: &str) -> bool {
+        PlatformId::parse(platform).is_some_and(|platform| {
+            !tenants(&self.read().0, &PlatformKey::from(platform)).is_empty()
+        })
+    }
+
+    /// The tenants the block reaches in a run of its own status's strategy. A
+    /// configuration that cannot be read, which `validate` reports, has none.
+    // unproved(pending #5360)
+    fn tenants(&self, platform: &str, block: Node<'_>) -> Vec<String> {
+        let (config, statuses) = self.read();
         let strategy = crate::deploy::node_status(block.get("status"))
             .and_then(|status| statuses.strategy(&status).ok());
         let (Some(platform), Some(strategy)) = (PlatformId::parse(platform), strategy) else {

@@ -193,18 +193,21 @@ pub fn artifact_location(path: &str) -> Json {
 /// occurrence number. A schema error is hashed by its kind (`missing_field`,
 /// `expected_string`), the engine's code, so the engine rewording a message
 /// does not open every code-scanning alert again; a finding with no kind is
-/// hashed by its message.
+/// hashed by its message. A finding on the workspace is hashed by what it is
+/// about (a table), wherever it is shown.
+// unproved(pending #5285)
 fn fingerprint(diagnostic: &Diagnostic, path: &str, seen: &mut HashMap<String, usize>) -> String {
-    let key = [
-        diagnostic.code.as_str(),
-        path,
-        &diagnostic.field_path.join("/"),
-        diagnostic
-            .kind
-            .as_deref()
-            .unwrap_or(diagnostic.message.as_str()),
-    ]
-    .join("\u{1f}");
+    let field = diagnostic.field_path.join("/");
+    let (path, field, what) = match (&diagnostic.subject, &diagnostic.kind) {
+        // Shown in the first file it is found in, which another rule can take.
+        (Some(subject), _) => ("", "", subject),
+        (None, kind) => (
+            path,
+            field.as_str(),
+            kind.as_ref().unwrap_or(&diagnostic.message),
+        ),
+    };
+    let key = [diagnostic.code.as_str(), path, field, what].join("\u{1f}");
     let occurrence = seen.entry(key.clone()).or_insert(0);
     let digest = opentide_core::text::sha256_hex(format!("{key}\u{1f}{occurrence}").as_bytes());
     *occurrence += 1;
@@ -331,11 +334,7 @@ pub fn sarif_report(
         let Some(path) = path_for(diagnostic) else {
             continue;
         };
-        let mut physical = vec![("artifactLocation", artifact_location(&path))];
-        if let Some(region) = region(diagnostic) {
-            physical.push(("region", region));
-        }
-        let mut location = vec![("physicalLocation", Json::object(physical))];
+        let mut location = vec![physical_location(diagnostic, &path)];
         location.extend(logical_locations(diagnostic).map(|at| ("logicalLocations", at)));
         let mut text = diagnostic.message.clone();
         if let Some(help) = diagnostic.help.as_ref().filter(|help| !help.is_empty()) {
@@ -358,6 +357,15 @@ pub fn sarif_report(
                 )]),
             ),
         ];
+        let also: Vec<Json> = diagnostic
+            .also
+            .iter()
+            .filter_map(|place| Some(physical_location(place, &path_for(place)?)))
+            .map(|location| Json::object([location]))
+            .collect();
+        if !also.is_empty() {
+            result.push(("relatedLocations", Json::Array(also)));
+        }
         if let Some(fixes) = sarif_fixes(diagnostic, &path) {
             result.push(("fixes", fixes));
         }
@@ -403,6 +411,16 @@ pub fn sarif_report(
             ])]),
         ),
     ])
+}
+
+/// Where a finding is, in the file at `path`.
+// unproved(pending #5285)
+fn physical_location(diagnostic: &Diagnostic, path: &str) -> (&'static str, Json) {
+    let mut physical = vec![("artifactLocation", artifact_location(path))];
+    if let Some(region) = region(diagnostic) {
+        physical.push(("region", region));
+    }
+    ("physicalLocation", Json::object(physical))
 }
 
 /// The object a finding is on, by its UUID.

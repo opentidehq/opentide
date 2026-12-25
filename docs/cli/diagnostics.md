@@ -555,6 +555,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`proxy`](#proxy) | The proxy in `--proxy`, `OPENTIDE_PROXY` or `HTTPS_PROXY` accepts a connection. |
 | [`python_version`](#python_version) | The Python interpreter running opentide. |
 | [`query_check_timeout`](#query_check_timeout) | `validate query --live` failed because a tenant did not answer a query's check within the check timeout. |
+| [`query_copied`](#query_copied) | Two or more enabled blocks on one platform, with a tenant in common, run the same query. Either every alert comes twice, or a rule was copied and its query was never changed: then what the copy is named after is not detected. |
 | [`query_folded_comment`](#query_folded_comment) | A `//` comment in a query that YAML folds into one line comments out the lines after it. |
 | [`query_position_needs_platform`](#query_position_needs_platform) | A query on its own is to be checked as a rule's query, but no platform says whose rule block it is. |
 | [`query_rejected`](#query_rejected) | `validate query --live` failed because a tenant refused a rule's query as invalid. |
@@ -10997,6 +10998,56 @@ A live check of 403 Splunk rules where one parse took longer than 120 seconds, t
 ### How to fix
 
 Raise the timeout with `--check-timeout SECONDS` or `OPENTIDE_QUERY_CHECK_TIMEOUT`, or make the query cheaper. When a gateway answered (HTTP 504), its own timeout may be shorter than the check's: raise the gateway's timeout too.
+
+## query_copied
+
+Two or more enabled blocks on one platform, with a tenant in common, run the same query. Either every alert comes twice, or a rule was copied and its query was never changed: then what the copy is named after is not detected.
+
+Severity: warning. Reported by `opentide lint` (its `queries` check) once for the whole group, at the query of the first rule. The other rules are named with it, and listed as `places` in `--json`. With `--file` or `--changed` a rule is compared with every other one, and the finding is reported if one of the group is in the selected files. The editor does not show it: it needs the other files.
+
+The queries are compared without their comments and spacing, together with every setting of the block that decides what is found or when it alerts, such as a threshold, an index or an exclusion. The schedule, suppression, severity, title and response actions do not count, so a scheduled rule beside its near-real-time twin is reported. On a platform without a configured tenant, blocks are compared unless their `tenants` lists have nothing in common.
+
+### Example
+
+```yaml
+# objects/rules/large-groups-with-generic-all.yaml
+name: Large groups with GenericAll
+configurations:
+  sentinel:
+    enabled: true
+    query: |
+      Paths
+      | where Finding == "LargeGroupsPSRemote"
+```
+
+```yaml
+# objects/rules/large-groups-with-ps-remote.yaml
+name: Large groups with PS Remote
+configurations:
+  sentinel:
+    enabled: true
+    query: |
+      Paths
+      | where Finding == "LargeGroupsPSRemote"
+```
+
+### How to fix
+
+Give the copy its own query, or keep one of the two rules:
+
+```yaml
+    query: |
+      Paths
+      | where Finding == "LargeGroupsGenericAll"
+```
+
+If the rules differ in schedule on purpose, say so above the block of one of them:
+
+```yaml
+configurations:
+  # opentide:allow query_copied -- the scheduled rule covers late events
+  sentinel:
+```
 
 ## query_folded_comment
 

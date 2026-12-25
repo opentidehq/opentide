@@ -16,7 +16,8 @@ mod lint {
     use opentide_schema::configuration::lint::{LintConfig, parse_lint_config};
     use opentide_schema::configuration::toml;
     use opentide_workspace::lint::{
-        Changed, LintCheck, LintFinding, LintOptions, LintReport, LintStatus, NextAction, lint,
+        Changed, LintCheck, LintFinding, LintOptions, LintReport, LintStatus, NextAction, Subject,
+        copies::SameQuery, lint,
     };
     use opentide_workspace::{FileSystem, MemoryFs, RootOptions, Severity, Workspace};
 
@@ -800,6 +801,631 @@ mod lint {
             .collect()
     }
 
+    /// The queries check standing in for a lint on the workspace: a candidate for
+    /// every `# reads: <table>` of a file, in the block of its `# on:` line.
+    /// `needs` is the fewest places, and `asked` the files it was asked about.
+    struct Tables {
+        needs: usize,
+        asked: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl Tables {
+        fn new(needs: usize) -> Self {
+            Self {
+                needs,
+                asked: std::sync::Mutex::default(),
+            }
+        }
+
+        fn asked(&self) -> Vec<String> {
+            let mut asked = std::mem::take(&mut *self.asked.lock().unwrap());
+            asked.sort();
+            asked
+        }
+    }
+
+    impl opentide_workspace::lint::LintQueryCheck for Tables {
+        fn check(
+            &self,
+            file: &Path,
+            relative: &str,
+            uuid: Option<&str>,
+            text: &str,
+        ) -> Result<Vec<LintFinding>, opentide_workspace::lint::LintCheckError> {
+            self.asked.lock().unwrap().push(relative.to_owned());
+            let mut platform = "sentinel";
+            let mut found = Vec::new();
+            for (at, line) in text.lines().enumerate() {
+                if let Some(on) = line.strip_prefix("# on: ") {
+                    platform = on;
+                }
+                let Some(table) = line.strip_prefix("# reads: ") else {
+                    continue;
+                };
+                let mut engine = opentide_workspace::Diagnostic::new(
+                    "kql_table_not_declared",
+                    Severity::Warning,
+                    format!("{table} is not declared"),
+                )
+                .file(file)
+                .at(["configurations", platform, "query"]);
+                engine.path = Some(relative.to_owned());
+                engine.line = Some(at + 1);
+                engine.column = Some(10);
+                engine.end_line = Some(at + 1);
+                engine.end_column = Some(10 + table.len());
+                let subject = Subject {
+                    key: table.to_owned(),
+                    needs: self.needs,
+                };
+                found.push(LintFinding::from_engine(relative, uuid, engine).about(subject));
+            }
+            Ok(found)
+        }
+    }
+
+    /// The rule `name` with a Sentinel block of `status`, that reads `tables`.
+    fn reader(name: &str, status: &str, tables: &[&str]) -> String {
+        let mut text = format!(
+            "name: {name}\nmetadata:\n  uuid: {U1}\n  schema: rule::1.1\nconfigurations:\n  sentinel:\n    status: {status}\n  splunk:\n    status: PRODUCTION\n"
+        );
+        for table in tables {
+            text.push_str(&format!("# reads: {table}\n"));
+        }
+        text
+    }
+
+    /// Three rules: `a` and `c` read `X`, `b` in development reads `X` and `Y`.
+    fn readers() -> MemoryFs {
+        let fs = workspace();
+        for (name, status, tables) in [
+            ("a", "PRODUCTION", &["X"][..]),
+            ("b", "DEVELOPMENT", &["X", "Y"]),
+            ("c", "PRODUCTION", &["X"]),
+        ] {
+            fs.write(
+                format!("/ws/objects/rules/{name}.yaml"),
+                reader(name, status, tables),
+            );
+        }
+        fs
+    }
+
+    fn queries<'a>(check: &'a Tables, files: &[&str]) -> LintOptions<'a> {
+        LintOptions {
+            checks: vec![LintCheck::Queries],
+            query_check: Some(check),
+            files: files.iter().map(|&file| file.to_owned()).collect(),
+            ..options()
+        }
+    }
+
+    /// Each finding: what it is about, its level, where that comes from, the
+    /// file it is shown in and its places.
+    fn shared(report: &LintReport) -> Vec<(String, String, String, String, Vec<String>)> {
+        report
+            .findings
+            .iter()
+            .map(|finding| {
+                let file = |path: &str| path.trim_start_matches("objects/rules/").to_owned();
+                (
+                    finding.diagnostic.subject.clone().unwrap(),
+                    finding.severity().to_owned(),
+                    finding.level_from.clone(),
+                    file(finding.path()),
+                    finding.places.iter().map(|at| file(&at.path)).collect(),
+                )
+            })
+            .collect()
+    }
+
+    fn found(
+        about: &str,
+        level: &str,
+        from: &str,
+        shown: &str,
+        places: &[&str],
+    ) -> (String, String, String, String, Vec<String>) {
+        (
+            about.to_owned(),
+            level.to_owned(),
+            from.to_owned(),
+            shown.to_owned(),
+            places.iter().map(|&at| at.to_owned()).collect(),
+        )
+    }
+
+    const DRAFTS: &str = "[[overrides]]\nname = \"drafts\"\nconditions = { status = [\"DEVELOPMENT\"] }\ncodes = { reliability = \"LEVEL\" }\n";
+
+    #[test]
+    fn a_finding_on_the_workspace_is_reported_once_with_its_places() {
+        let fs = readers();
+        let tables = Tables::new(1);
+        let report = run(&fs, &LintConfig::default(), &queries(&tables, &[]));
+        assert_eq!(
+            shared(&report),
+            [
+                found(
+                    "X",
+                    "warning",
+                    "default",
+                    "a.yaml",
+                    &["a.yaml", "b.yaml", "c.yaml"]
+                ),
+                found("Y", "warning", "default", "b.yaml", &["b.yaml"]),
+            ]
+        );
+        // A whole run asks for each file once.
+        assert_eq!(tables.asked().len(), 3);
+        let summary = report.summary.unwrap();
+        assert_eq!(
+            (summary.files, summary.findings, summary.warnings),
+            (3, 2, 2)
+        );
+        assert_eq!(
+            report.findings[0].diagnostic.notes,
+            [
+                ("also".to_owned(), "objects/rules/b.yaml:10:10".to_owned()),
+                ("also".to_owned(), "objects/rules/c.yaml:10:10".to_owned()),
+            ]
+        );
+        let also: Vec<_> = report.findings[0]
+            .diagnostic
+            .also
+            .iter()
+            .map(|at| (at.path.as_deref(), at.line))
+            .collect();
+        assert_eq!(
+            also,
+            [
+                (Some("objects/rules/b.yaml"), Some(10)),
+                (Some("objects/rules/c.yaml"), Some(10))
+            ]
+        );
+        assert_eq!(
+            entry(&report.findings[1])["places"],
+            serde_json::json!([{
+                "path": "objects/rules/b.yaml",
+                "uuid": U1,
+                "platform": "sentinel",
+                "field_path": ["configurations", "sentinel", "query"],
+                "line": 11,
+                "column": 10,
+                "end_line": 11,
+                "end_column": 11,
+            }])
+        );
+        // Any other finding has no `places`.
+        let engine = Engine(&["kql_table_not_declared"]);
+        let options = LintOptions {
+            query_check: Some(&engine),
+            ..queries(&tables, &[])
+        };
+        let plain = run(&fs, &LintConfig::default(), &options);
+        assert_eq!(plain.findings.len(), 3);
+        assert!(entry(&plain.findings[0]).get("places").is_none());
+    }
+
+    #[test]
+    fn each_place_is_judged_on_its_own_block_and_the_highest_level_stays() {
+        let fs = readers();
+        let tables = Tables::new(1);
+        let shared = |level: &str| {
+            let config = config(&DRAFTS.replace("LEVEL", level));
+            shared(&run(&fs, &config, &queries(&tables, &[])))
+        };
+        let all = ["a.yaml", "b.yaml", "c.yaml"];
+        // Raised in one place, the finding is raised, and is shown where it was.
+        assert_eq!(
+            shared("error"),
+            [
+                found("X", "error", "override drafts", "a.yaml", &all),
+                found("Y", "error", "override drafts", "b.yaml", &["b.yaml"]),
+            ]
+        );
+        assert_eq!(
+            shared("info"),
+            [
+                found("X", "warning", "default", "a.yaml", &all),
+                found("Y", "info", "override drafts", "b.yaml", &["b.yaml"]),
+            ]
+        );
+        // A place that is off is left out, and the finding with the last one.
+        assert_eq!(
+            shared("off"),
+            [found(
+                "X",
+                "warning",
+                "default",
+                "a.yaml",
+                &["a.yaml", "c.yaml"]
+            )]
+        );
+    }
+
+    #[test]
+    fn a_narrowed_run_reads_the_workspace_for_what_a_selected_file_shares() {
+        let fs = readers();
+        let tables = Tables::new(1);
+        let all = ["a.yaml", "b.yaml", "c.yaml"];
+        let report = run(&fs, &LintConfig::default(), &queries(&tables, &["c.yaml"]));
+        // Shown in the selected file, with the places of the whole run. `Y` is
+        // read in no selected file.
+        assert_eq!(
+            shared(&report),
+            [found("X", "warning", "default", "c.yaml", &all)]
+        );
+        assert_eq!(report.summary.unwrap().files, 1);
+        assert_eq!(tables.asked().len(), 3);
+        // The level is the workspace's, not the selected file's alone.
+        let raised = config(&DRAFTS.replace("LEVEL", "error"));
+        assert_eq!(
+            shared(&run(&fs, &raised, &queries(&tables, &["c.yaml"]))),
+            [found("X", "error", "override drafts", "c.yaml", &all)]
+        );
+        // The only place of a selected file is off: the finding is not its.
+        let off = config(&DRAFTS.replace("LEVEL", "off"));
+        assert!(shared(&run(&fs, &off, &queries(&tables, &["b.yaml"]))).is_empty());
+        // The same under `--changed`.
+        let changed = LintOptions {
+            changed: Some(Changed::Files {
+                files: vec![PathBuf::from("/ws/objects/rules/b.yaml")],
+                warning: None,
+            }),
+            ..queries(&tables, &[])
+        };
+        assert_eq!(
+            shared(&run(&fs, &LintConfig::default(), &changed)),
+            [
+                found("X", "warning", "default", "b.yaml", &all),
+                found("Y", "warning", "default", "b.yaml", &["b.yaml"]),
+            ]
+        );
+        // A selected file that shares nothing leaves the others unread.
+        fs.write("/ws/objects/rules/d.yaml", rule(U2, "d"));
+        tables.asked();
+        let alone = run(&fs, &LintConfig::default(), &queries(&tables, &["d.yaml"]));
+        assert!(alone.findings.is_empty());
+        assert_eq!(tables.asked(), ["objects/rules/d.yaml"]);
+    }
+
+    #[test]
+    fn a_finding_that_needs_two_places_is_gone_with_one() {
+        let fs = readers();
+        let tables = Tables::new(2);
+        let report = run(&fs, &LintConfig::default(), &queries(&tables, &[]));
+        let all = ["a.yaml", "b.yaml", "c.yaml"];
+        assert_eq!(
+            shared(&report),
+            [found("X", "warning", "default", "a.yaml", &all)]
+        );
+        // One block that is met twice is one place, and two blocks are two.
+        fs.write(
+            "/ws/objects/rules/d.yaml",
+            reader("d", "PRODUCTION", &["Z", "Z"]),
+        );
+        let report = run(&fs, &LintConfig::default(), &queries(&tables, &["d.yaml"]));
+        assert!(shared(&report).is_empty());
+        let two = reader("d", "PRODUCTION", &["Z"]) + "# on: splunk\n# reads: Z\n";
+        fs.write("/ws/objects/rules/d.yaml", two);
+        let report = run(&fs, &LintConfig::default(), &queries(&tables, &["d.yaml"]));
+        assert_eq!(
+            shared(&report),
+            [found(
+                "Z",
+                "warning",
+                "default",
+                "d.yaml",
+                &["d.yaml", "d.yaml"]
+            )]
+        );
+        let platforms: Vec<_> = report.findings[0]
+            .places
+            .iter()
+            .map(|at| at.platform.as_deref())
+            .collect();
+        assert_eq!(platforms, [Some("sentinel"), Some("splunk")]);
+    }
+
+    /// The host's comparison standing in for the engines': a block of a
+    /// `# runs: <platform> <what>` line. `compared` holds the files it read.
+    #[derive(Default)]
+    struct Copies {
+        compared: std::sync::Mutex<Vec<String>>,
+        checked: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl opentide_workspace::lint::LintQueryCheck for Copies {
+        fn check(
+            &self,
+            _: &Path,
+            relative: &str,
+            _: Option<&str>,
+            _: &str,
+        ) -> Result<Vec<LintFinding>, opentide_workspace::lint::LintCheckError> {
+            self.checked.lock().unwrap().push(relative.to_owned());
+            Ok(Vec::new())
+        }
+
+        fn same_queries(
+            &self,
+            file: &Path,
+            relative: &str,
+            uuid: Option<&str>,
+            text: &str,
+            _: &opentide_schema::node::Document,
+        ) -> Vec<SameQuery> {
+            self.compared.lock().unwrap().push(relative.to_owned());
+            let lines = text.lines().enumerate();
+            lines
+                .filter_map(|(at, line)| {
+                    let (platform, runs) = line.strip_prefix("# runs: ")?.split_once(' ')?;
+                    let mut found = opentide_workspace::Diagnostic::new(
+                        "query_copied",
+                        Severity::Warning,
+                        "a copy",
+                    )
+                    .file(file)
+                    .at(["configurations", platform, "query"]);
+                    found.path = Some(relative.to_owned());
+                    found.line = Some(at + 1);
+                    found.column = Some(1);
+                    Some(SameQuery {
+                        platform: platform.to_owned(),
+                        runs: runs.to_owned(),
+                        finding: LintFinding::from_engine(relative, uuid, found),
+                    })
+                })
+                .collect()
+        }
+    }
+
+    /// Where the blocks of the tests deploy: `sentinel` has tenants, and its
+    /// blocks go to the ones they name; `splunk` has none.
+    struct Sentinel;
+
+    impl opentide_workspace::lint::TenantReach for Sentinel {
+        fn has_tenants(&self, platform: &str) -> bool {
+            platform == "sentinel"
+        }
+
+        fn tenants(&self, _: &str, block: opentide_schema::tree::Node<'_>) -> Vec<String> {
+            let named = block.get("tenants").and_then(|named| named.items());
+            let named = named.into_iter().flatten();
+            named
+                .map(|name| name.as_str().unwrap().to_owned())
+                .collect()
+        }
+    }
+
+    /// Writes the rules `(name, tenants, what it runs)`, each on `platform`.
+    fn copied(platform: &str, rules: &[(&str, &str, &str)]) -> MemoryFs {
+        let fs = workspace();
+        for (name, tenants, runs) in rules {
+            fs.write(
+                format!("/ws/objects/rules/{name}.yaml"),
+                format!(
+                    "name: {name}\nmetadata:\n  uuid: {U1}\n  schema: rule::1.1\nconfigurations:\n  {platform}:\n    status: PRODUCTION\n    tenants: {tenants}\n# runs: {platform} {runs}\n"
+                ),
+            );
+        }
+        fs
+    }
+
+    /// The places of each finding of a run over `files`.
+    fn copies(
+        fs: &MemoryFs,
+        config: &LintConfig,
+        files: &[&str],
+        check: &Copies,
+    ) -> Vec<Vec<String>> {
+        let options = LintOptions {
+            checks: vec![LintCheck::Queries],
+            query_check: Some(check),
+            reach: Some(&Sentinel),
+            files: files.iter().map(|&file| file.to_owned()).collect(),
+            ..options()
+        };
+        run(fs, config, &options)
+            .findings
+            .iter()
+            .map(|finding| {
+                assert_eq!(finding.code(), "query_copied");
+                let name = |path: &str| {
+                    path.trim_start_matches("objects/rules/")
+                        .trim_end_matches(".yaml")
+                        .to_owned()
+                };
+                finding.places.iter().map(|at| name(&at.path)).collect()
+            })
+            .collect()
+    }
+
+    fn groups(platform: &str, rules: &[(&str, &str, &str)]) -> Vec<Vec<String>> {
+        copies(
+            &copied(platform, rules),
+            &LintConfig::default(),
+            &[],
+            &Copies::default(),
+        )
+    }
+
+    #[test]
+    fn two_blocks_that_find_the_same_are_one_finding() {
+        let rules = [
+            ("a", "[x]", "Q"),
+            ("b", "[x]", "R"),
+            ("c", "[x]", "Q"),
+            ("d", "[x]", "Q"),
+        ];
+        assert_eq!(groups("sentinel", &rules), [["a", "c", "d"]]);
+        assert!(groups("sentinel", &rules[..2]).is_empty());
+        // Two platforms never run the same query.
+        let fs = copied("sentinel", &rules[..1]);
+        let other = text_of(&copied("splunk", &rules[..1]), "/ws/objects/rules/a.yaml");
+        fs.write("/ws/objects/rules/b.yaml", other);
+        assert!(copies(&fs, &LintConfig::default(), &[], &Copies::default()).is_empty());
+    }
+
+    /// Copies are on a tenant in common: through a third one is enough, and a
+    /// block that no tenant takes has none.
+    #[test]
+    fn copies_share_a_tenant() {
+        let on = |tenants: &[&str]| {
+            let names = ["a", "b", "c", "d"];
+            let rules: Vec<_> = names
+                .iter()
+                .zip(tenants)
+                .map(|(name, on)| (*name, *on, "Q"))
+                .collect();
+            groups("sentinel", &rules)
+        };
+        assert!(on(&["[x]", "[y]"]).is_empty());
+        assert!(on(&["[]", "[]", "[x]"]).is_empty());
+        assert_eq!(on(&["[x]", "[x, y]"]), [["a", "b"]]);
+        assert_eq!(on(&["[x]", "[y]", "[y, x]"]), [["a", "b", "c"]]);
+        assert_eq!(on(&["[x]", "[y]", "[x]", "[y]"]), [["a", "c"], ["b", "d"]]);
+    }
+
+    /// Without a tenant in the workspace a block is on the ones it names, or on
+    /// any.
+    #[test]
+    fn without_tenants_a_block_is_where_it_says() {
+        let on = |a: &str, b: &str| !groups("splunk", &[("a", a, "Q"), ("b", b, "Q")]).is_empty();
+        assert!(on("[]", "[]"));
+        assert!(on("[]", "[x]"));
+        assert!(on("[x]", "[x]"));
+        assert!(!on("[x]", "[y]"));
+    }
+
+    #[test]
+    fn a_narrowed_run_compares_with_the_files_it_does_not_report_on() {
+        let rules = [
+            ("a", "[x]", "Q"),
+            ("b", "[x]", "Q"),
+            ("c", "[x]", "R"),
+            ("d", "[x]", "R"),
+        ];
+        let (fs, config) = (copied("sentinel", &rules), LintConfig::default());
+        let check = Copies::default();
+        assert_eq!(copies(&fs, &config, &["b.yaml"], &check), [["a", "b"]]);
+        // The others are compared, and their queries are not checked.
+        assert_eq!(check.compared.lock().unwrap().len(), 4);
+        assert_eq!(*check.checked.lock().unwrap(), ["objects/rules/b.yaml"]);
+        // With nothing to compare with, they are not read.
+        let plain = copied("sentinel", &[("a", "[x]", "Q")]);
+        plain.write("/ws/objects/rules/b.yaml", "name: b\n");
+        let check = Copies::default();
+        assert!(copies(&plain, &config, &["b.yaml"], &check).is_empty());
+        assert_eq!(*check.compared.lock().unwrap(), ["objects/rules/b.yaml"]);
+    }
+
+    /// A comment in one of two rules, reported on or not, ends the finding; the
+    /// rest of three keep it.
+    #[test]
+    fn a_comment_takes_one_copy_out() {
+        let allowed = |rules: &[(&str, &str, &str)], file: &[&str]| {
+            let fs = copied("sentinel", rules);
+            let path = "/ws/objects/rules/a.yaml";
+            let text = text_of(&fs, path);
+            fs.write(
+                path,
+                text.replace(
+                    "# runs",
+                    "# opentide:allow query_copied -- its schedule differs\n# runs",
+                ),
+            );
+            copies(&fs, &LintConfig::default(), file, &Copies::default())
+        };
+        let rules = [("a", "[x]", "Q"), ("b", "[x]", "Q"), ("c", "[x]", "Q")];
+        for file in [&[][..], &["b.yaml"]] {
+            assert!(allowed(&rules[..2], file).is_empty(), "{file:?}");
+            assert_eq!(allowed(&rules, file), [["b", "c"]], "{file:?}");
+        }
+    }
+
+    /// A lint that is off compares nothing, unless a setting may turn it on for
+    /// some objects.
+    #[test]
+    fn nothing_is_compared_where_the_lint_is_off() {
+        let fs = copied("sentinel", &[("a", "[x]", "Q"), ("b", "[x]", "Q")]);
+        let off = config("[codes]\nquery_copied = \"off\"\n");
+        let check = Copies::default();
+        assert!(copies(&fs, &off, &[], &check).is_empty());
+        assert!(check.compared.lock().unwrap().is_empty());
+        let some = config(
+            "[codes]\nquery_copied = \"off\"\n[[overrides]]\nname = \"all\"\nconditions = { kinds = [\"rule\"] }\ncodes = { query_copied = \"error\" }\n",
+        );
+        assert_eq!(copies(&fs, &some, &[], &check), [["a", "b"]]);
+    }
+
+    #[test]
+    fn a_frame_names_three_other_places_and_counts_the_rest() {
+        let fs = workspace();
+        let tables = Tables::new(1);
+        let mut last = Vec::new();
+        for name in ["a", "b", "c", "d", "e", "f"] {
+            fs.write(
+                format!("/ws/objects/rules/{name}.yaml"),
+                reader(name, "PRODUCTION", &["X"]),
+            );
+            let report = run(&fs, &LintConfig::default(), &queries(&tables, &[]));
+            let [finding] = <[_; 1]>::try_from(report.findings).unwrap();
+            let notes = finding.diagnostic.notes;
+            assert!(notes.iter().all(|(label, _)| label == "also"));
+            last.push((notes.len(), notes.last().map(|(_, text)| text.clone())));
+        }
+        let at = |file: &str| Some(format!("objects/rules/{file}.yaml:10:10"));
+        assert_eq!(
+            last,
+            [
+                (0, None),
+                (1, at("b")),
+                (2, at("c")),
+                (3, at("d")),
+                (4, Some("1 more place".to_owned())),
+                (4, Some("2 more places".to_owned())),
+            ]
+        );
+    }
+
+    /// An engine that refuses every file but `a.yaml`, which has a candidate.
+    struct RefusesOthers(Tables);
+
+    impl opentide_workspace::lint::LintQueryCheck for RefusesOthers {
+        fn check(
+            &self,
+            file: &Path,
+            relative: &str,
+            uuid: Option<&str>,
+            text: &str,
+        ) -> Result<Vec<LintFinding>, opentide_workspace::lint::LintCheckError> {
+            if relative.ends_with("/a.yaml") {
+                return self.0.check(file, relative, uuid, text);
+            }
+            let gone = "no engine".to_owned();
+            Err(opentide_workspace::lint::LintCheckError::EngineUnavailable(
+                gone,
+            ))
+        }
+    }
+
+    #[test]
+    fn a_file_the_engine_cannot_check_is_no_file_without_the_finding() {
+        let fs = readers();
+        let engine = RefusesOthers(Tables::new(1));
+        let options = LintOptions {
+            query_check: Some(&engine),
+            ..queries(&engine.0, &["a.yaml"])
+        };
+        let report = run(&fs, &LintConfig::default(), &options);
+        assert_eq!(
+            (report.exit_code, report.message.as_str()),
+            (2, "no engine")
+        );
+        assert_eq!(report.failure_code, Some("engine_unavailable"));
+    }
+
     /// OT-5: `[queries.codes]` sets one code's severity, wins over the check's
     /// `severity`, and `off` drops the finding; `--strict` counts the result.
     #[test]
@@ -811,6 +1437,7 @@ mod lint {
         ];
         let fs = workspace();
         fs.write("/ws/objects/rules/a.yaml", rule(U1, "A"));
+        fs.write("/ws/.opentide/configurations/visibility.toml", "");
         let engine = Engine(ALL);
         let strict = LintOptions {
             strict: true,
