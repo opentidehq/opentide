@@ -4121,6 +4121,7 @@ dependencies = [
  "opentide-s1ql",
  "opentide-semantics",
  "opentide-sigma",
+ "opentide-spec",
  "opentide-spl",
  "opentide-yaral",
  "rowan",

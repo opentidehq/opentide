@@ -77,3 +77,12 @@ fn the_notes_say_what_the_query_does_not() {
     assert_eq!(closed, [("tolong", true)]);
     assert_eq!(plain.added, []);
 }
+
+/// A stage nobody can compute is named before what it reads.
+#[test]
+fn a_box_is_named_before_its_inputs() {
+    let page = text(module("T | invoke mystage()").json());
+    let named = page.find("mystage").expect("the box has its name");
+    let input = page.find("rows of T").expect("the box has its input");
+    assert!(named < input, "{page}");
+}
