@@ -1,0 +1,204 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/json/deploy-exclusions-exabeam/dry-run-exclusions-exabeam
+---
+args: opentide --json deploy --dry-run --platform exabeam --strategy PREVIEW --strategy RELEASE --uuid 00000000-0000-4000-8047-0000000000a7
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "changes": [
+    {
+      "action": "adopt",
+      "exclusions": [
+        {
+          "expires": null,
+          "mode": "inline",
+          "name": "scanner-group",
+          "owner": "soc",
+          "reason": "The scanners",
+          "source": "rule",
+          "status": "applied"
+        },
+        {
+          "expires": null,
+          "mode": "inline",
+          "name": "service-accounts",
+          "owner": "soc",
+          "reason": "The service accounts",
+          "source": "rule",
+          "status": "applied"
+        }
+      ],
+      "name": "Exabeam create rule",
+      "platform": "exabeam",
+      "status": "PRODUCTION",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000a7"
+    }
+  ],
+  "command": "deploy",
+  "deployed": [
+    "exabeam"
+  ],
+  "dry_run": true,
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Plan: 0 to create, 0 to update, 0 to disable, 0 to delete, 1 to create or adopt",
+  "next_actions": [],
+  "ok": true,
+  "payloads": {
+    "exabeam": [
+      {
+        "api_request": {
+          "body": {
+            "delayConfig": {
+              "delay": false
+            },
+            "description": "A rule whose exclusions compile into each sequence.\n\nopentide: 00000000-0000-4000-8047-0000000000a7",
+            "enabled": true,
+            "name": "Exabeam create rule",
+            "sequencesConfig": {
+              "commonProperties": {
+                "groupBy": [
+                  "user"
+                ],
+                "time": 5,
+                "unit": "minutes"
+              },
+              "outcomes": {
+                "alertTriage": {
+                  "name": "Exabeam create rule"
+                },
+                "createCase": false,
+                "sendAlertTriage": true,
+                "sendEmail": false
+              },
+              "sequences": [
+                {
+                  "condition": {
+                    "groupBy": [],
+                    "groupByOption": false,
+                    "triggerOnAnyMatch": true
+                  },
+                  "name": "failed",
+                  "query": "(activity_type:\"app-login\" AND outcome:\"fail\") AND NOT ((user:RGXi(\"^svc_\"))) AND NOT ((src_ip IN \"Scanners\"))"
+                },
+                {
+                  "condition": {
+                    "groupBy": [],
+                    "groupByOption": false,
+                    "triggerOnAnyMatch": true
+                  },
+                  "name": "succeeded",
+                  "query": "(activity_type:\"app-login\" AND outcome:\"success\") AND NOT ((user:RGXi(\"^svc_\"))) AND NOT ((src_ip IN \"Scanners\"))"
+                }
+              ]
+            },
+            "severity": "high",
+            "suppressConfig": {
+              "suppressOption": false
+            },
+            "testMode": false
+          },
+          "method": "POST",
+          "path": "/correlation-rules/v2/rules"
+        },
+        "bodies": {
+          "lab": {
+            "body": {
+              "delayConfig": {
+                "delay": false
+              },
+              "description": "A rule whose exclusions compile into each sequence.\n\nopentide: 00000000-0000-4000-8047-0000000000a7",
+              "enabled": true,
+              "name": "Exabeam create rule",
+              "sequencesConfig": {
+                "commonProperties": {
+                  "groupBy": [
+                    "user"
+                  ],
+                  "time": 5,
+                  "unit": "minutes"
+                },
+                "outcomes": {
+                  "alertTriage": {
+                    "name": "Exabeam create rule"
+                  },
+                  "createCase": false,
+                  "sendAlertTriage": true,
+                  "sendEmail": false
+                },
+                "sequences": [
+                  {
+                    "condition": {
+                      "groupBy": [],
+                      "groupByOption": false,
+                      "triggerOnAnyMatch": true
+                    },
+                    "name": "failed",
+                    "query": "(activity_type:\"app-login\" AND outcome:\"fail\") AND NOT ((user:RGXi(\"^svc_\"))) AND NOT ((src_ip IN \"Scanners\"))"
+                  },
+                  {
+                    "condition": {
+                      "groupBy": [],
+                      "groupByOption": false,
+                      "triggerOnAnyMatch": true
+                    },
+                    "name": "succeeded",
+                    "query": "(activity_type:\"app-login\" AND outcome:\"success\") AND NOT ((user:RGXi(\"^svc_\"))) AND NOT ((src_ip IN \"Scanners\"))"
+                  }
+                ]
+              },
+              "severity": "high",
+              "suppressConfig": {
+                "suppressOption": false
+              },
+              "testMode": false
+            },
+            "method": "POST",
+            "path": "/correlation-rules/v2/rules"
+          }
+        },
+        "name": "Exabeam create rule",
+        "tenant": "lab",
+        "uuid": "00000000-0000-4000-8047-0000000000a7"
+      }
+    ]
+  },
+  "plan": {
+    "exabeam": [
+      "00000000-0000-4000-8047-0000000000a7"
+    ]
+  },
+  "schema_version": 1,
+  "scope": "selected",
+  "status": "completed",
+  "strategies": [
+    "PREVIEW",
+    "RELEASE"
+  ],
+  "summary": {
+    "adopt": 1,
+    "create": 0,
+    "delete": 0,
+    "disable": 0,
+    "platforms": 1,
+    "tenants": 1,
+    "update": 0,
+    "upsert": 0
+  },
+  "tenants": {
+    "exabeam": {
+      "lab": [
+        "00000000-0000-4000-8047-0000000000a7"
+      ]
+    }
+  },
+  "warnings": [
+    "a real deploy would need $EXABEAM_CLIENT_SECRET, which is unset"
+  ]
+}
+
+━━━ stderr · empty

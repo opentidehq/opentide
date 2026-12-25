@@ -2426,6 +2426,7 @@ fn no_platform_writes_a_query_with_compiled_exclusions_back() {
         ("graylog", "config.query"),
         ("datadog", "queries[0].query"),
         ("elastic", "query"),
+        ("exabeam", "sequencesConfig.sequences[0].query"),
     ];
     for platform in PlatformId::ALL {
         if !opentide_compile::exclusions::compiles(platform) {

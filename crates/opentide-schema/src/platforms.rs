@@ -626,7 +626,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["exabeam"],
             query_file_suffixes: &["exabeam"],
             backtest: BacktestSupport::Available(Fidelity::Replayed),
-            exclusions: ExclusionSupport::Pending(ExclusionMode::Inline),
+            exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
         },
         Platform {
             id: "google_secops",
