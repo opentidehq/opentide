@@ -158,3 +158,22 @@ fn a_function_of_several_columns_is_a_box() {
     let module = written("T | summarize make_bag(p) by k");
     assert!(module.contains(r#"["bag_p","#), "{module}");
 }
+
+/// `dynamic([datetime(…)])` holds a value JSON has none for: it is a box, and
+/// never a null. A `dynamic` within a `dynamic` is its value (#5288).
+#[test]
+fn a_typed_value_in_a_dynamic_is_no_null() {
+    let written = |value: &str| {
+        lower(&format!("print x = dynamic({value})"))
+            .unwrap()
+            .module
+            .write()
+    };
+    for typed in ["datetime(2024-01-01)", "1d", "long(1)"] {
+        let module = written(&format!("[{typed}, 'a']"));
+        assert_ne!(module, written("[null, 'a']"), "{typed}");
+        assert!(module.contains("\"box\""), "{typed}: {module}");
+    }
+    let nested = written("[dynamic({'a': 1})]");
+    assert!(nested.contains(r#""const":[{"a":1}]"#), "{nested}");
+}
