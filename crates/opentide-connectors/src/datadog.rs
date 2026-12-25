@@ -68,7 +68,9 @@ use crate::connector::{
 use crate::deploy::adopt::{
     Listing, Sent, Settled, Target, Unknown, looks_up_gone, settle_unconfirmed,
 };
-use crate::deploy::listing::Moment;
+#[cfg(verus_keep_ghost)]
+use crate::deploy::listing::texts_of;
+use crate::deploy::listing::{Exact, Keyed, ListedRule, Moment, copied};
 use crate::error::ConnectorError;
 use crate::http::{HttpSettings, SendFailure};
 use crate::pace::{Clock, SystemClock};
@@ -1096,6 +1098,7 @@ pub enum Deleted {
 }
 
 /// A custom rule of the org's listing: its id and its tags.
+#[verus_verify]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
     /// The rule's id.
@@ -1172,9 +1175,35 @@ fn is_retirable_rule_id(id: &str) -> bool {
 /// lookup by tag is kept as the tenant's failure ([`rules_marked`]).
 pub type Listings = crate::deploy::listing::Listings<Vec<Listed>>;
 
-impl crate::deploy::listing::ListedRule for Listed {
+verus! {
+
+impl Keyed for Listed {
+    closed spec fn key(&self) -> Option<Seq<char>> {
+        Some(self.id@)
+    }
+
+    closed spec fn marks(&self) -> Seq<Seq<char>> {
+        texts_of(self.tags@)
+    }
+}
+
+} // verus!
+
+#[verus_verify]
+impl ListedRule for Listed {
+    type Ids = Exact;
+
+    #[verus_spec]
     fn is(&self, id: &str) -> bool {
-        self.id == id
+        self.id.as_str() == id
+    }
+
+    #[verus_spec]
+    fn again(&self) -> Self {
+        Self {
+            id: self.id.as_str().to_owned(),
+            tags: copied(&self.tags),
+        }
     }
 }
 

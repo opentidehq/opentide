@@ -22,7 +22,7 @@ use serde::Deserialize;
 use vstd::prelude::*;
 
 use self::deploy::{Cleaned, Staged, Unclean};
-use self::listed::{Confirmed, Held, Made, Place, Unlisted};
+use self::listed::{Held, Made, Place, Unlisted};
 use self::read::{RuleId, Shown, id_text};
 use crate::answer::Answer;
 use crate::connector::{
@@ -32,7 +32,7 @@ use crate::connector::{
     TenantContext, TimeWindow, probe_verdict, quoted_code, refused_delete, utc_z,
 };
 use crate::deploy::adopt::Codes;
-use crate::deploy::listing::{Listed, ListedRule, Listings};
+use crate::deploy::listing::Listings;
 use crate::deploy::steps::{Ask, Rule};
 use crate::drift::path::{self, Segment};
 use crate::drift::{Difference, Kind, shown};
@@ -1407,37 +1407,6 @@ impl Clone for Held {
 impl Clone for Made {
     fn clone(&self) -> Self {
         self.again()
-    }
-}
-
-impl ListedRule for Made {
-    // unproved(pending #5318)
-    fn is(&self, id: &str) -> bool {
-        self.id() == id
-    }
-}
-
-impl AsRef<str> for Confirmed {
-    fn as_ref(&self) -> &str {
-        self.id()
-    }
-}
-
-impl Listed for Held {
-    type Rule = Marked;
-    type Made = Made;
-    type Gone = Confirmed;
-
-    fn rules(&self) -> &[Marked] {
-        self.as_rules()
-    }
-
-    fn add(&mut self, _id: &str, made: Made) {
-        Held::add(self, &made);
-    }
-
-    fn remove(&mut self, gone: &Confirmed) {
-        Held::remove(self, gone);
     }
 }
 

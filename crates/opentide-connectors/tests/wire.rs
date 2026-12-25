@@ -249,6 +249,32 @@ fn a_call_alone_is_the_sdks() {
 }
 
 /// Every wire of the crate belongs to a connector this file holds.
+/// The state of the listing cache is proved step by step, so nothing Verus does
+/// not read may take one: every function beside its fields is read, and those
+/// of the cache that are not leave the locks alone.
+#[test]
+fn nothing_unread_steps_the_listing_cache() {
+    for file in ["state", "clock", "lock"] {
+        let code = shipped(&format!("deploy/listing/{file}.rs"));
+        let functions = functions(&code);
+        assert!(functions.len() > 3, "{file}: {}", functions.len());
+        for (attributes, body) in functions {
+            let read = attributes.contains("verus_spec") || attributes.contains("verus_verify");
+            assert!(
+                read || attributes.contains("#[cfg(test)]"),
+                "{file}: unread beside the state: {body}"
+            );
+        }
+    }
+    for (attributes, body) in functions(&shipped("deploy/listing.rs")) {
+        let read = attributes.contains("verus_spec") && !attributes.contains("external");
+        let steps = [".run(", ".turns", ".begun"]
+            .iter()
+            .any(|what| body.contains(what));
+        assert!(read || !steps, "unread, on the cache's locks: {body}");
+    }
+}
+
 #[test]
 fn no_other_file_opens_a_wire() {
     let mut folders = vec![source()];

@@ -13,9 +13,17 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Rule(&'static str, &'static str);
 
+impl Keyed for Rule {}
+
 impl ListedRule for Rule {
+    type Ids = Exact;
+
     fn is(&self, id: &str) -> bool {
         self.0 == id
+    }
+
+    fn again(&self) -> Self {
+        self.clone()
     }
 }
 
@@ -288,7 +296,10 @@ async fn a_write_during_a_load_is_applied_to_its_answer() {
 #[tokio::test]
 async fn a_write_is_held_only_while_a_load_runs() {
     let listings = Arc::new(Rules::default());
-    let held = |listings: &Rules| locked(&listings.known("t").unwrap().state).notes.len();
+    let held = |listings: &Rules| {
+        let slot = listings.tenants.known("t").unwrap();
+        slot.turns.state().run(|state| state.held())
+    };
     let (answer, first) = running(&listings).await;
     listings.record("t", "b", Rule("b", "created"));
     assert_eq!(held(&listings), 1);
@@ -636,4 +647,26 @@ async fn a_rule_the_run_created_that_is_listed_after_an_answer_stays() {
         (None, 1)
     );
     assert_eq!(anew(&listings, &["a"]).await, ["a", "new"]);
+}
+
+/// The answer came while the tenant's first listing was read, so that listing
+/// may predate it: the next lookup lists the tenant again, as it does when a
+/// listing was already kept.
+#[tokio::test]
+async fn an_answer_during_the_first_load_is_not_settled_by_it() {
+    for before in [None, Some(&["b"])] {
+        let listings = Rules::default();
+        if let Some(before) = before {
+            load(&listings, "t", before).await;
+        }
+        let read: Result<_, String> = listings
+            .after("t", listings.now(), || async {
+                listings.doubt("t", "a");
+                Ok(listed(&["a", "b"]))
+            })
+            .await;
+        assert_eq!(ids(&read.unwrap()), ["a", "b"]);
+        assert_eq!(load(&listings, "t", &["b"]).await, ["b"], "{before:?}");
+        assert_eq!(kept(&listings, "t").await, ["b"]);
+    }
 }

@@ -2721,8 +2721,8 @@ async fn a_recorded_rule_gone_under_a_refusal_is_not_looked_up() {
         .await
         .unwrap_err();
     assert_eq!(error.failure.code, "deployment_state_ignored");
-    let partial = error.partial.unwrap();
-    assert!(partial.warnings.is_empty(), "{:?}", partial.warnings);
+    // Nothing to keep: the id is of a rule the tenant no longer has.
+    assert!(error.partial.is_none(), "{:?}", error.partial);
     assert_eq!(stand.routes().await.len(), 2);
 }
 

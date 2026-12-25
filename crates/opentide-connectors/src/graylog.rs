@@ -1,3 +1,5 @@
+//! Verus: proved in #5318
+//!
 //! Graylog (graylog-1.0): event definitions through the REST API
 //! (`/api/events/definitions`), the query check (`/api/search/validate`) and
 //! the message search (`/api/search/messages`).
@@ -31,6 +33,7 @@ use opentide_compile::json::Object;
 use opentide_workspace::state::delete::DeletePermit;
 use regex::Regex;
 use serde::Deserialize;
+use vstd::prelude::*;
 
 use crate::answer::Answer;
 use crate::connector::{
@@ -40,7 +43,9 @@ use crate::connector::{
     TenantContext, TenantState,
 };
 use crate::deploy::adopt::{Listing, Sent, Target, looks_up_gone};
-use crate::deploy::listing::{ListedRule, Listings};
+#[cfg(verus_keep_ghost)]
+use crate::deploy::listing::texts_of;
+use crate::deploy::listing::{Exact, Keyed, ListedRule, Listings, copied};
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::reply::{Lenient, Member, Obj, OtherType, lenient, object, text_or_none};
@@ -919,6 +924,7 @@ pub const ADOPTION: crate::deploy::adopt::Codes = crate::deploy::adopt::Codes {
 const TAGS_FROM: Version = Version(7, 2, 0);
 
 /// The members of an event definition the marker is read from.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Listed {
     id: String,
@@ -974,9 +980,36 @@ impl Listed {
     }
 }
 
+verus! {
+
+impl Keyed for Listed {
+    closed spec fn key(&self) -> Option<Seq<char>> {
+        Some(self.id@)
+    }
+
+    closed spec fn marks(&self) -> Seq<Seq<char>> {
+        texts_of(self.tags@).push(self.description@)
+    }
+}
+
+} // verus!
+
+#[verus_verify]
 impl ListedRule for Listed {
+    type Ids = Exact;
+
+    #[verus_spec]
     fn is(&self, id: &str) -> bool {
-        self.id == id
+        self.id.as_str() == id
+    }
+
+    #[verus_spec]
+    fn again(&self) -> Self {
+        Self {
+            id: self.id.as_str().to_owned(),
+            tags: copied(&self.tags),
+            description: self.description.as_str().to_owned(),
+        }
     }
 }
 
@@ -1065,7 +1098,8 @@ fn noted(
             // The definition as the listing shows it: the bare one, as the
             // update sends it (the create wraps it in `entity` from 7.0).
             if let Ok(Some(listed)) = Listed::of(&update_body(compiled, id)) {
-                listings.record(tenant, id, listed);
+                let id = listed.id.clone();
+                listings.record(tenant, &id, listed);
             }
         }
         _ if gone => listings.doubt(tenant, target),

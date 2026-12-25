@@ -797,12 +797,10 @@ fn a_recorded_rule_the_tenant_lost_is_not_created_when_state_cannot_record_it() 
     assert_eq!(ran.failure().code, "deployment_state_ignored");
     assert_eq!(ran.lookups(), 0);
     assert_eq!(ran.count("POST"), 0);
-    // Nothing is created again, so nothing says it is.
-    assert!(
-        ran.partial().warnings.is_empty(),
-        "{:?}",
-        ran.partial().warnings
-    );
+    // Nothing is created again, so nothing says it is, and the id is of a rule
+    // the tenant no longer has.
+    let error = ran.result.as_ref().unwrap_err();
+    assert!(error.partial.is_none(), "{:?}", error.partial);
 }
 
 #[test]

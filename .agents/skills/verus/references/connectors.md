@@ -47,6 +47,17 @@ refuse it.
   Write `a matches P(x) ==> (b matches Q(y) ==> c)`.
 - **Open a page's definitions once, in a lemma for one more page** (`#[verifier::opaque]` on the
   recursive ones): a paging loop that opens them itself runs out of budget.
+- **The run's listing is `Listings`** (`deploy/listing.rs`, proved). A platform gives it a `ListedRule`:
+  `key` (how ids compare: `Exact`, or a `Naming` of its own) and `marks` (what the lookup reads, which a
+  copy keeps). `Vec` of it is a listing. After a delete call `forget`, after a not-found answer nothing
+  confirmed call `doubt`.
+- **State behind a lock is a plain value with a ghost log.** Prove each step on the value and trust the
+  lock for one thing, that steps come one after the other (`listing/lock.rs`). An `async fn` takes no
+  ghost argument: pass what the caller knows in a small struct (`Seen`).
+- **"Some earlier state said so" is a weak promise.** `ensures` that only says a listing was true once
+  also holds of a stale one. Say in which turn it was served, and which load answered it.
+- **A closure that returns a borrowing `async fn`'s future** stops this Verus ("ill-typed AIR code").
+  Put that call alone in an `external_body` function with the callee's contract.
 - **The tests that hold the trusted part** are `src/wire_tests.rs` (the request on the network is the
   call) and `tests/wire.rs`: add the connector to its `PROVED` list.
 

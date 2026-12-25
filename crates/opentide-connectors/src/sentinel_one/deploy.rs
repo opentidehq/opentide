@@ -45,7 +45,9 @@ use vstd::prelude::*;
 use vstd::utf8::encode_utf8;
 
 #[cfg(verus_keep_ghost)]
-use super::listed::{At, Change, Seen, lists, marks_one, one_url, rule_url, rules_url, shows_gone};
+use super::listed::{
+    At, Change, Seen, lemma_unlisted, lists, marks_one, one_url, rule_url, rules_url, shows_gone,
+};
 use super::listed::{Confirmed, Held, Made, Place, list};
 use super::read::{RuleId, Shown, affects_none, item_marker, named_rule, shown, sits_in};
 #[cfg(verus_keep_ghost)]
@@ -56,12 +58,15 @@ use super::{
 };
 use crate::answer::Answer;
 use crate::connector::{
-    DELETE_PASSES, Deletion, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployScope,
-    Operation, RULE_GONE,
+    DELETE_PASSES, Deletion, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
+    DeployScope, Operation, RULE_GONE,
 };
 use crate::deploy::adopt::{self, Listing, Sent as Answered, Target};
 #[cfg(verus_keep_ghost)]
 use crate::deploy::adopt::{candidate, id_of, left, texts};
+use crate::deploy::listing::Listings;
+#[cfg(verus_keep_ghost)]
+use crate::deploy::listing::{Keyed, listed, name_of};
 #[cfg(verus_keep_ghost)]
 use crate::deploy::steps::{Ask, Grounds, grounded, names};
 use crate::deploy::steps::{Rule, Step};
@@ -744,8 +749,12 @@ pub(super) async fn retire(
 ///
 /// The tenant's failure when the listing fails the way that stops the tenant;
 /// otherwise a [`RULE_LOOKUP_FAILED`] rule failure.
-// unproved(pending #5318)
-#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Ok(Some(held)) ==> kept_by(*platform).gives(tenant@, *held),
+        r matches Ok(Some(held)) ==> (gone matches Some(id) ==> !lists(held.seen().rules(), id@)),
+        r matches Ok(None) ==> (gone matches Some(id) && kept_by(*platform).contradicts(tenant@, id@)),
+)]
 async fn listing(
     platform: &SentinelOne,
     line: Line<'_>,
@@ -753,54 +762,105 @@ async fn listing(
     tenant: &str,
     gone: Option<&str>,
 ) -> Result<Option<Arc<Held>>, DeployError> {
+    match proving(platform, line, at, tenant, gone).await {
+        Ok(held) => {
+            proof! {
+                if let (Some(held), Some(id)) = (&held, &gone) {
+                    lemma_unlisted(held, id@);
+                }
+            }
+            Ok(held)
+        }
+        Err(error) => Err(not_listed(tenant, error)),
+    }
+}
+
+/// The run's listings.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures *r == kept_by(*platform))]
+fn marked(platform: &SentinelOne) -> &Listings<Held> {
+    &platform.marked
+}
+
+/// [`Listings::proving`] of the run's listings, each load one whole listing of
+/// the tenant ([`list`]).
+///
+/// Trusted for one thing: a closure that returns the future of an `async fn`
+/// that borrows, as the load does, is what this Verus stops on (an internal
+/// error, "ill-typed AIR code"). The promise is `proving`'s own, word for word.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Ok(Some(held)) ==> kept_by(*platform).gives(tenant@, *held),
+        r matches Ok(Some(held)) ==> (gone matches Some(id) ==> !listed(*held, name_of::<Held>(id@))),
+        r matches Ok(None) ==> (gone matches Some(id) && kept_by(*platform).contradicts(tenant@, id@)),
+)]
+async fn proving(
+    platform: &SentinelOne,
+    line: Line<'_>,
+    at: &Place,
+    tenant: &str,
+    gone: Option<&str>,
+) -> Result<Option<Arc<Held>>, SentinelOneError> {
     let load = || async move {
         list(line, at)
             .await
             .map_err(|why| unlisted_error(tenant, why))
     };
-    platform
-        .marked
-        .proving(tenant, gone, load)
-        .await
-        .map_err(|error| {
-            let reason = error.to_string();
-            let failed = error.into_deploy(tenant);
-            if failed.scope == DeployScope::Tenant {
-                return failed;
-            }
-            lookup_failed(
-                tenant,
-                format!(
-                    "the SentinelOne STAR rules of tenant {tenant:?} could not be listed ({reason})"
-                ),
-            )
-        })
+    marked(platform).proving(tenant, gone, load).await
+}
+
+/// Why a rule's lookup failed when the listing did: the tenant's failure when
+/// it is one, else the rule's.
+// unproved(pending #5317)
+#[verus_verify(external_body)]
+fn not_listed(tenant: &str, error: SentinelOneError) -> DeployError {
+    let reason = error.to_string();
+    let failed = error.into_deploy(tenant);
+    if failed.scope == DeployScope::Tenant {
+        return failed;
+    }
+    lookup_failed(
+        tenant,
+        format!("the SentinelOne STAR rules of tenant {tenant:?} could not be listed ({reason})"),
+    )
 }
 
 /// The run created *made*: a later lookup of the rule finds it.
-// unproved(pending #5318)
-#[verus_verify(external_body)]
-#[verus_spec(requires marked_as(*rule.ask, made.change()))]
+#[verus_spec(
+    requires
+        marked_as(*rule.ask, made.change()),
+    ensures
+        kept_by(*platform).created(rule.tenant@, made.key()->Some_0, made),
+)]
 fn created(platform: &SentinelOne, rule: &Rule<'_>, made: Made) {
     let id = made.id().to_owned();
-    platform.marked.record(rule.tenant, &id, made);
+    marked(platform).record(rule.tenant, id.as_str(), made);
 }
 
 /// The run deleted *gone*: it is never found again in the run (a delete then a
 /// create of the same rule on one SDK connection).
-#[verus_verify(external_body)]
+#[verus_spec(ensures kept_by(*platform).deleted(tenant@, gone) || kept_by(*platform).unlisted(tenant@))]
 pub(super) fn deleted(platform: &SentinelOne, tenant: &str, gone: Confirmed) {
-    platform.marked.forget(tenant, gone);
+    marked(platform).forget_rule(tenant, gone);
 }
 
 /// The console answered not found for the rule *id*: the tenant is listed
 /// again, unless the deploy itself looks it up next.
-// unproved(pending #5318)
-#[verus_verify(external_body)]
+#[verus_spec(
+    ensures
+        marker is None ==> kept_by(*platform).doubts(rule.tenant@, id@) || kept_by(*platform).unlisted(rule.tenant@),
+)]
 fn answered_not_found(platform: &SentinelOne, rule: &Rule<'_>, marker: Option<&str>, id: &str) {
-    if marker.is_none() || !adopt::looks_up_gone(rule.request, id) {
-        platform.marked.doubt(rule.tenant, id);
+    if marker.is_none() || !looked_up_next(rule.request, id) {
+        marked(platform).doubt(rule.tenant, id);
     }
+}
+
+/// [`adopt::looks_up_gone`].
+#[verus_verify(external_body)]
+fn looked_up_next(request: &DeployRequest, id: &str) -> bool {
+    adopt::looks_up_gone(request, id)
 }
 
 /// *gone*, saying that the rule *id* was gone already.
@@ -1400,6 +1460,9 @@ proof fn lemma_reported(
 #[verifier::external_type_specification]
 #[verifier::external_body]
 pub struct ExSentinelOne(SentinelOne);
+
+/// The run's listings of `platform`.
+pub(super) uninterp spec fn kept_by(platform: SentinelOne) -> Listings<Held>;
 
 /// Why a call failed: carried, never read.
 #[cfg(verus_keep_ghost)]

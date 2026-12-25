@@ -1,3 +1,5 @@
+//! Verus: proved in #5318
+//!
 //! Bitdefender GravityZone (bitdefender-1.0, Deploy): custom detection rules
 //! through the Incidents API, JSON-RPC 2.0 at `<url>/v1.0/jsonrpc/incidents`.
 //!
@@ -45,10 +47,15 @@ use opentide_compile::json::Object;
 use opentide_compile::marker::{self, Marked};
 
 use crate::deploy::adopt::{self, Sent, Target, looks_up_gone};
-use crate::deploy::listing::{ListedRule, Listings, Moment};
+#[cfg(verus_keep_ghost)]
+use crate::deploy::listing::texts_of;
+use crate::deploy::listing::{Keyed, ListedRule, Listings, Moment, Naming, copied};
 use opentide_schema::objects::platform::bitdefender::Kind as RuleKind;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::std_specs::ascii_lower;
 use opentide_workspace::state::delete::DeletePermit;
 use serde::Deserialize;
+use vstd::prelude::*;
 
 use crate::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, CodedError, DeployError, DeployEvent,
@@ -792,6 +799,7 @@ async fn deploy_on(
 }
 
 /// One rule of a tenant's listing, as the lookup by marker reads it.
+#[verus_verify]
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Listed {
     /// Its id, trimmed and lower-cased.
@@ -803,11 +811,54 @@ struct Listed {
     kind: Option<RuleKind>,
 }
 
+/// Bitdefender's ids name one rule in either letter case.
+#[verus_verify]
+#[derive(Clone, Copy, Debug)]
+struct AnyCase;
+
+verus! {
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExKind(RuleKind);
+
+impl Naming for AnyCase {
+    open spec fn name(id: Seq<char>) -> Seq<char> {
+        ascii_lower(id)
+    }
+}
+
+impl Keyed for Listed {
+    closed spec fn key(&self) -> Option<Seq<char>> {
+        Some(ascii_lower(self.id@))
+    }
+
+    closed spec fn marks(&self) -> Seq<Seq<char>> {
+        texts_of(self.uuids@)
+    }
+}
+
+} // verus!
+
+#[verus_verify]
 impl ListedRule for Listed {
+    type Ids = AnyCase;
+
     /// Whatever the case of *id*: the listing's are lower-cased, an id given
     /// may not be.
+    #[verus_spec]
     fn is(&self, id: &str) -> bool {
-        self.id.eq_ignore_ascii_case(id)
+        self.id.as_str().eq_ignore_ascii_case(id)
+    }
+
+    #[verus_spec]
+    fn again(&self) -> Self {
+        Self {
+            id: self.id.as_str().to_owned(),
+            uuids: copied(&self.uuids),
+            kind: self.kind,
+        }
     }
 }
 

@@ -719,9 +719,11 @@ impl PartialEq for DeployOutcome {
     }
 }
 
+#[verus_verify]
 impl DeployOutcome {
     /// `operation` done, with the platform's identifier of the rule (`None`
     /// once it is deleted), and no warnings.
+    #[verus_spec(r => ensures plain(r, remote_id, operation))]
     pub fn new(remote_id: Option<String>, operation: Operation) -> Self {
         Self {
             remote_id,
@@ -734,7 +736,9 @@ impl DeployOutcome {
             released: false,
         }
     }
+}
 
+impl DeployOutcome {
     /// `operation` done by a by-id connector that says what it did to the
     /// stored id (`change`, #2939); `remote_id` is what that change means
     /// for a request naming `rule_id`.
@@ -949,6 +953,14 @@ fn ends_with(text: &str, end: &str) -> bool {
 // What an outcome says, as its events and warnings do. Ghost only, erased from a normal build.
 verus! {
 
+/// Whether `event` is `name`, of the rule `id`.
+pub open spec fn names_rule(event: DeployEvent, name: Seq<char>, id: Seq<char>) -> bool {
+    &&& event.name@ == name
+    &&& event.fields@.len() == 1
+    &&& event.fields@[0].0@ == "rule_id"@
+    &&& event.fields@[0].1@ == id
+}
+
 /// Whether one of `events` is named `name`.
 pub open spec fn raised(events: Seq<DeployEvent>, name: Seq<char>) -> bool {
     exists|i: int| 0 <= i < events.len() && (#[trigger] events[i]).name@ == name
@@ -993,11 +1005,36 @@ pub open(crate) spec fn waiting(done: DeployOutcome) -> bool {
         0 <= i < done.warnings@.len() && (#[trigger] done.warnings@[i]).code@ == RULE_SHARED@
 }
 
-/// A failure, which the proofs carry and never read: not modelled.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-#[verifier::external_body]
-pub struct ExDeployError(DeployError);
+/// `done` says `operation` and `id`, and nothing else.
+pub open(crate) spec fn plain(
+    done: DeployOutcome,
+    id: Option<String>,
+    operation: Operation,
+) -> bool {
+    &&& done.remote_id == id
+    &&& done.operation == operation
+    &&& done.warnings@.len() == 0
+    &&& done.events@.len() == 0
+    &&& done.id_change is None
+}
+
+/// What a failed deploy did before it failed.
+pub open(crate) spec fn partial_of(error: DeployError) -> Option<DeployOutcome> {
+    match error.partial {
+        Some(partial) => Some(*partial),
+        None => None,
+    }
+}
+
+/// Whether `partial` is all that is kept of `done`: everything but what it
+/// said of the stored id, or nothing when it carries no id, warning or event.
+pub open(crate) spec fn keeps(partial: Option<DeployOutcome>, done: DeployOutcome) -> bool {
+    match partial {
+        Some(kept) => kept == (DeployOutcome { id_change: None, ..done }),
+        None => done.remote_id is None && done.warnings@.len() == 0 && done.events@.len() == 0
+            && done.sysdig is None && done.sysdig_beside is None,
+    }
+}
 
 /// A request, which the proofs carry for its messages: what a deploy is decided
 /// on is `deploy::steps::Ask`.
@@ -1085,6 +1122,7 @@ pub(crate) fn refused_delete(what: &str, tenant: &str, why: Refusal) -> String {
 
 /// [`refused_delete`] as the warning of a deploy that keeps what it did not
 /// delete ([`SHARD_KEPT`](opentide_compile::state_plan::SHARD_KEPT)).
+#[verus_verify(external_body)]
 pub(crate) fn kept_undeleted(what: &str, tenant: &str, why: Refusal) -> DeployWarning {
     DeployWarning::new(
         opentide_compile::state_plan::SHARD_KEPT,
@@ -1102,28 +1140,75 @@ pub(crate) fn kept_undeleted(what: &str, tenant: &str, why: Refusal) -> DeployWa
 /// [`DELETE_UNDECIDED`] when deployment state does not say whose the rule is:
 /// nothing will delete it until somebody repairs that, so the run says it
 /// failed. *unread* names what does not read, when known.
+#[verus_spec(r =>
+    ensures
+        r is Err <==> why is Unidentified || why is OtherRule || why is OthersUnread,
+        r matches Ok(done) ==> {
+            &&& done.id_change == Some(IdChange::Keep)
+            &&& done.remote_id is None
+            &&& raised(done.events@, RULE_KEPT@)
+            &&& done.events@.len() == 1 && names_rule(done.events@[0], RULE_KEPT@, id@)
+            &&& !raised(done.events@, RULE_GONE@)
+        },
+        r matches Err(error) ==> error.failure.code@ == DELETE_UNDECIDED@ && partial_of(error) is None,
+)]
 pub(crate) fn kept_delete(
     rule: &str,
     id: &str,
     (tenant, unread): (&str, Option<&str>),
     why: Refusal,
 ) -> Result<DeployOutcome, DeployError> {
-    let what = format!("nothing was sent: {rule} {id}");
+    let what = unsent(rule, id);
     if undecided(why) {
-        return Err(DeployError::rule(DeployFailure::new(
+        return Err(DeployError::rule(failure(
             DELETE_UNDECIDED,
-            refused_naming(&what, (tenant, unread), why),
+            refused_naming(what.as_str(), (tenant, unread), why),
         )));
     }
-    Ok(DeployOutcome {
-        id_change: Some(IdChange::Keep),
-        ..DeployOutcome::new(None, Operation::Delete)
+    let mut done = DeployOutcome::new(None, Operation::Delete);
+    done.id_change = Some(IdChange::Keep);
+    done.warnings
+        .push(kept_undeleted(what.as_str(), tenant, why));
+    done.events.push(rule_event(RULE_KEPT, id));
+    proof! {
+        assert(done.events@[0].name@ == RULE_KEPT@);
+        reveal_strlit("sysdig_rule_kept");
+        reveal_strlit("rule_gone");
+        assert(RULE_KEPT@.len() != RULE_GONE@.len());
     }
-    .with_warnings(vec![kept_undeleted(&what, tenant, why)])
-    .with_events(vec![DeployEvent::new(RULE_KEPT).with_field("rule_id", id)]))
+    Ok(done)
+}
+
+/// What was not sent, for a message.
+#[verus_verify(external_body)]
+fn unsent(rule: &str, id: &str) -> String {
+    format!("nothing was sent: {rule} {id}")
+}
+
+/// The failure *code*, saying *message* ([`DeployFailure::new`]).
+#[verus_spec(r => ensures r.code == code, r.message == message)]
+pub(crate) fn failure(code: &'static str, message: String) -> DeployFailure {
+    DeployFailure {
+        code,
+        message,
+        status: None,
+        fields: Vec::new(),
+    }
+}
+
+/// The event *name* of the rule *id*, its `rule_id`.
+#[verus_spec(r => ensures names_rule(r, name@, id@))]
+pub(crate) fn rule_event(name: &str, id: &str) -> DeployEvent {
+    let mut fields = Vec::new();
+    fields.push(("rule_id".to_owned(), id.to_owned()));
+    DeployEvent {
+        name: name.to_owned(),
+        fields,
+    }
 }
 
 /// [`refused_delete`], and *unread*, what does not read, when that is why.
+#[verus_verify(external_body)]
 pub(crate) fn refused_naming(
     what: &str,
     (tenant, unread): (&str, Option<&str>),
@@ -1138,9 +1223,11 @@ pub(crate) fn refused_naming(
 
 /// The code of a delete that was not sent because deployment state does not
 /// say whose the rule is.
+#[verus_verify]
 pub(crate) const DELETE_UNDECIDED: &str = "deployment_state_delete_undecided";
 
 /// Whether a refusal is for want of an answer, not because the rule is to stay.
+#[verus_spec(r => ensures r == (why is Unidentified || why is OtherRule || why is OthersUnread))]
 pub(crate) const fn undecided(why: Refusal) -> bool {
     matches!(
         why,
@@ -1258,6 +1345,8 @@ pub enum DeployScope {
 
 /// Why a deploy failed, as data: a stable code, the message, the HTTP
 /// status when the tenant answered with one, and the fields that locate it.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DeployFailure {
@@ -1310,6 +1399,8 @@ impl DeployFailure {
 
 /// A deploy that failed: a rule's failure as much as a tenant's. A
 /// [`Deployer`] never reports a failed rule as a [`DeployOutcome`].
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, thiserror::Error)]
 #[error("{}", failure.message)]
 #[non_exhaustive]
@@ -1338,8 +1429,10 @@ pub struct DeployError {
     pub more: Vec<DeployFailure>,
 }
 
+#[verus_verify]
 impl DeployError {
     /// A rule's failure.
+    #[verus_spec(r => ensures r.failure == failure, r.scope is Rule, r.partial is None)]
     pub fn rule(failure: DeployFailure) -> Self {
         Self {
             scope: DeployScope::Rule,
@@ -1350,6 +1443,30 @@ impl DeployError {
         }
     }
 
+    /// The same failure, after the deploy did *partial*
+    /// ([`DeployError::partial`]): nothing is kept when it carries no id,
+    /// warning or event. A partial carries no `IdChange`: its state is read
+    /// from its `remote_id` alone, so the intent the connector built its
+    /// outcome with is dropped here, once for every connector (#2939).
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            keeps(partial_of(r), partial),
+            r == (Self { partial: r.partial, ..self }),
+    )]
+    pub fn with_partial(mut self, mut partial: DeployOutcome) -> Self {
+        partial.id_change = None;
+        let empty = partial.remote_id.is_none()
+            && partial.warnings.is_empty()
+            && partial.events.is_empty()
+            && partial.sysdig.is_none()
+            && partial.sysdig_beside.is_none();
+        self.partial = if empty { None } else { Some(Box::new(partial)) };
+        self
+    }
+}
+
+impl DeployError {
     /// A tenant's failure: its other rules would fail the same way.
     pub fn tenant(failure: DeployFailure) -> Self {
         Self {
@@ -1366,23 +1483,6 @@ impl DeployError {
     #[must_use]
     pub fn with_more(mut self, more: impl IntoIterator<Item = DeployFailure>) -> Self {
         self.more.extend(more);
-        self
-    }
-
-    /// The same failure, after the deploy did *partial*
-    /// ([`DeployError::partial`]): nothing is kept when it carries no id,
-    /// warning or event. A partial carries no `IdChange`: its state is read
-    /// from its `remote_id` alone, so the intent the connector built its
-    /// outcome with is dropped here, once for every connector (#2939).
-    #[must_use]
-    pub fn with_partial(mut self, mut partial: DeployOutcome) -> Self {
-        partial.id_change = None;
-        let empty = partial.remote_id.is_none()
-            && partial.warnings.is_empty()
-            && partial.events.is_empty()
-            && partial.sysdig.is_none()
-            && partial.sysdig_beside.is_none();
-        self.partial = (!empty).then(|| Box::new(partial));
         self
     }
 

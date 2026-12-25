@@ -28,6 +28,9 @@ use super::RULES_PATH;
 use super::read::{Entry, Page, entries_of, entry_of, lacks, named, page_of};
 use super::read::{RuleId, listed_page};
 use crate::answer::Answer;
+#[cfg(verus_keep_ghost)]
+use crate::deploy::listing::{self, keys_of};
+use crate::deploy::listing::{Exact, Keyed, Listed, ListedRule, Named, Rules, Text};
 use crate::error::ConnectorError;
 use crate::paging::{Census, Pages, Seen as Cursors};
 use crate::wire::{Call, Line, Verb, Wire, succeeded};
@@ -514,6 +517,7 @@ impl Made {
     }
 
     /// Its id.
+    #[verus_spec(r => ensures self.change() matches Change::Made { rule, .. } && r@ == rule.id)]
     pub(super) fn id(&self) -> &str {
         self.rule.id.as_str()
     }
@@ -540,6 +544,7 @@ impl Confirmed {
     }
 
     /// Its id.
+    #[verus_spec(r => ensures self.change() matches Change::Gone { id, .. } && r@ == id)]
     pub(super) fn id(&self) -> &str {
         self.id.as_str()
     }
@@ -705,6 +710,65 @@ pub(super) async fn list(line: Line<'_>, at: &Place) -> Result<Held, Unlisted> {
         cursor = Some(next);
     }
     Err(Unlisted::Capped)
+}
+
+#[verus_verify]
+impl ListedRule for Made {
+    type Ids = Exact;
+
+    #[verus_spec]
+    fn is(&self, id: &str) -> bool {
+        self.id() == id
+    }
+
+    #[verus_spec]
+    fn again(&self) -> Self {
+        Made::again(self)
+    }
+}
+
+#[verus_verify]
+impl Named for Confirmed {
+    #[verus_spec]
+    fn id(&self) -> &str {
+        Confirmed::id(self)
+    }
+}
+
+#[verus_verify]
+impl Listed for Held {
+    #[verus_spec]
+    fn rules(&self) -> &[Marked] {
+        let rules = self.as_rules();
+        proof! { assert(keys_of(rules@) =~= names(entries_of(rules@))); }
+        rules
+    }
+
+    #[verus_spec]
+    fn add(&mut self, _id: &str, made: &Made) {
+        proof! {
+            let seen = self.seen();
+            assert(seen.changes.push(made.change()).drop_last() =~= seen.changes);
+            lemma_names(seen.rules(), _id@);
+            assert(names(without(seen.rules(), _id@).push(made.change()->rule)) =~= names(without(seen.rules(), _id@)).push(made.key()));
+        }
+        Held::add(self, made);
+    }
+
+    #[verus_spec]
+    fn remove(&mut self, gone: &Confirmed) {
+        proof! {
+            let seen = self.seen();
+            assert(seen.changes.push(gone.change()).drop_last() =~= seen.changes);
+            lemma_names(seen.rules(), gone.text());
+        }
+        Held::remove(self, gone);
+    }
+
+    #[verus_spec]
+    fn again(&self) -> Self {
+        Held::again(self)
+    }
 }
 
 // The contract: what a listing is known from. Ghost only, erased from a normal build.
@@ -989,6 +1053,80 @@ impl Seen {
     /// `change` came after it.
     pub(super) open(super) spec fn then(self, change: Change) -> Seen {
         Seen { changes: self.changes.push(change), ..self }
+    }
+}
+
+/// The names of `rules`, as the run's cache reads them.
+spec fn names(rules: Seq<Entry>) -> Seq<Option<Seq<char>>> {
+    rules.map_values(|rule: Entry| Some(rule.id))
+}
+
+/// A rule taken out by its id is taken out by its name.
+proof fn lemma_names(rules: Seq<Entry>, id: Seq<char>)
+    ensures
+        names(without(rules, id)) == listing::without(names(rules), id),
+    decreases rules.len(),
+{
+    if rules.len() > 0 {
+        lemma_names(rules.drop_last(), id);
+        assert(names(rules).drop_last() =~= names(rules.drop_last()));
+        assert(names(without(rules, id)) =~= listing::without(names(rules), id));
+    } else {
+        assert(names(rules) =~= listing::without(names(rules), id));
+        assert(without(rules, id) =~= rules);
+    }
+}
+
+/// What a listing lacks to the cache, it lacks.
+pub(super) proof fn lemma_unlisted(held: &Held, id: Seq<char>)
+    requires
+        !listing::listed(*held, listing::name_of::<Held>(id)),
+    ensures
+        !lists(held.seen().rules(), id),
+{
+    let rules = held.seen().rules();
+    if lists(rules, id) {
+        let k = choose|k: int| 0 <= k < rules.len() && (#[trigger] rules[k]).id == id;
+        assert(names(rules)[k] == Some(id));
+    }
+}
+
+impl Keyed for Made {
+    open(super) spec fn key(&self) -> Option<Seq<char>> {
+        Some(self.change()->rule.id)
+    }
+
+    open(super) spec fn marks(&self) -> Seq<Seq<char>> {
+        match self.change()->rule.uuid {
+            Some(uuid) => seq![uuid],
+            None => Seq::empty(),
+        }
+    }
+}
+
+impl Text for Confirmed {
+    open(super) spec fn text(&self) -> Seq<char> {
+        self.change()->id
+    }
+}
+
+impl Rules for Held {
+    type Rule = Marked;
+
+    type Made = Made;
+
+    type Gone = Confirmed;
+
+    closed spec fn keys(&self) -> Seq<Option<Seq<char>>> {
+        names(self.seen().rules())
+    }
+
+    open(super) spec fn takes(&self, made: Made) -> bool {
+        made.at() == self.seen().at
+    }
+
+    open(super) spec fn drops(&self, gone: Confirmed) -> bool {
+        gone.at() == self.seen().at
     }
 }
 

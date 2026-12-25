@@ -45,7 +45,8 @@ pub fn report(
     cx: TenantContext<'_>,
     request: &DeployRequest,
 ) -> (Vec<DeployWarning>, Vec<DeployEvent>) {
-    let Some(files) = yara::listed(&request.state, &cx.tenant.label.tenant) else {
+    let listed = yara::complete(&request.state, &cx.tenant.label.tenant);
+    let Some(Ok(files)) = listed.as_deref() else {
         return (Vec::new(), Vec::new());
     };
     let Ok(source) = yara::yara_source(cx) else {
@@ -53,7 +54,7 @@ pub fn report(
     };
     let mut warnings = Vec::new();
     let mut events = Vec::new();
-    for file in left_yara_files(&files, &request.rule_id, source.as_deref()) {
+    for file in left_yara_files(files, &request.rule_id, source.as_deref()) {
         let id = file.id.unwrap_or_default();
         if file.owned {
             warnings.push(DeployWarning::new(
