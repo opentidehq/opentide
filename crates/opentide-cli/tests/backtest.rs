@@ -674,6 +674,29 @@ fn changed_reads_added_modified_and_deleted_files() {
     assert_eq!(report.outcome.data["selection"], Json::str("changed"));
 }
 
+/// #5396: another workspace of the repository changes its own rules and
+/// settings, not this one's, also when the files have the same names.
+#[test]
+fn changed_reads_no_file_of_another_workspace() {
+    let ws = workspace(&[("login", rule(1, &sentinel_block("PRODUCTION", "")))]);
+    let other = "other/objects/rules/login.yaml";
+    let text = rule(2, &splunk_block("PRODUCTION"));
+    write(ws.path(), other, &text);
+    pushed(ws.path(), |ws| {
+        write(ws, other, &text.replace("Rule 2.", "Rule 2, reworded."));
+        write(ws, "other/objects/rules/team/sub.yaml", &text);
+        write(
+            ws,
+            "other/.opentide/configurations/backtest.toml",
+            "not a setting",
+        );
+    });
+    let report = plan(ws.path(), &changed());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(entries(&report), vec![]);
+    assert_eq!(list(&report, "selection_warnings"), []);
+}
+
 /// `--changed` names the changed rule files that sit in subfolders of the
 /// rules folder, which it does not measure: only those, never a file outside
 /// the folder or a rule file directly in it.

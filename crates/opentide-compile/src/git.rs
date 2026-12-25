@@ -30,6 +30,7 @@ use gix_object::{Find as _, FindExt as _};
 use gix_ref::file::ReferenceExt as _;
 use gix_revision::spec::parse::delegate;
 use opentide_workspace::validate::{BaseRevision, Committed};
+use opentide_workspace::{FileSystem as _, OsFs};
 
 /// Which commits the changed files come from (`DiffSource`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3018,29 +3019,88 @@ fn outside_ci_without_since() -> GitError {
     failed("Outside CI, --since must name the commit to diff from")
 }
 
+/// A folder of the workspace as the diff names it: its path from the git top
+/// level, as `/`, empty for the top level itself. A repository may hold several
+/// workspaces, each with an `objects/rules`, so a changed path is the
+/// workspace's only when its **whole** path is below this one: never by how the
+/// path ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckoutFolder(String);
+
+impl CheckoutFolder {
+    /// `path`'s place below the folder; `None` when it is not below it.
+    #[must_use]
+    pub fn below<'a>(&self, path: &'a str) -> Option<&'a str> {
+        if self.0.is_empty() {
+            return Some(path);
+        }
+        path.strip_prefix(self.0.as_str())?.strip_prefix('/')
+    }
+}
+
+/// Where `folder` is in its checkout, to compare with the paths of the run's
+/// diff ([`changed_paths`] with the same `workspace`, `cwd` and `env`).
+/// `spelled` is the folder from the workspace.
+///
+/// The workspace's own checkout places it. In CI that need not be the one the
+/// diff reads: a job may check the repository out a second time, in a folder of
+/// the first. A folder outside it is placed in the diff's checkout; one that is
+/// in neither is read as the top level's.
+#[must_use]
+pub fn folder_in_checkout(
+    workspace: &Path,
+    cwd: &Path,
+    env: Env<'_>,
+    folder: &Path,
+    spelled: &str,
+) -> CheckoutFolder {
+    let os = os_env(env);
+    let named = || {
+        let names = ci_variables(ci(env))?;
+        let searched =
+            set(env, names.checkout).map_or_else(|| cwd.to_path_buf(), |dir| cwd.join(dir));
+        worktree(&searched, &os)
+    };
+    let real = OsFs.resolve(folder);
+    let below = |top: PathBuf| real.strip_prefix(OsFs.resolve(&top)).ok().map(slashed);
+    let placed = top_on_disk(workspace, &os)
+        .and_then(below)
+        .or_else(|| named().and_then(below));
+    CheckoutFolder(placed.unwrap_or_else(|| spelled.trim_matches('/').to_owned()))
+}
+
+/// The work tree of the checkout at or above `start`. git runs a linked
+/// worktree's hooks with `GIT_DIR` set and no `GIT_WORK_TREE`, and then reads
+/// the folder it runs in as the work tree: `start`, which may be a folder of it.
+/// So the checkout on disk is taken when it is of the repository `GIT_DIR` names.
+fn top_on_disk(start: &Path, os: OsEnv<'_>) -> Option<PathBuf> {
+    let (top, git_dir) = discover_with(start, os)?;
+    let given = |name: &str| os(name).is_some_and(|value| !value.is_empty());
+    if given("GIT_DIR") && !given("GIT_WORK_TREE") {
+        let hidden = |name: &str| if name == "GIT_DIR" { None } else { os(name) };
+        if let Some((found, own)) = discover_with(start, &hidden)
+            && OsFs.resolve(&own) == OsFs.resolve(&git_dir)
+        {
+            return Some(found);
+        }
+    }
+    Some(top)
+}
+
 /// Splits changed paths into the rule files directly in `folder` (the rules
-/// folder, workspace-relative) and those in its subfolders: a path matches
-/// when `folder` is one of its whole leading components, at the top level or
-/// below it.
+/// folder) and those in its subfolders.
 #[expect(
     clippy::case_sensitive_file_extension_comparisons,
     reason = "a rule file is `*.yaml` or `*.yml`, case-sensitive: `rule.YAML` is not one"
 )]
-pub fn split_rule_paths(changed: &[String], folder: &str) -> (Vec<String>, Vec<String>) {
-    let folder = folder.trim_matches('/');
+pub fn split_rule_paths(changed: &[String], folder: &CheckoutFolder) -> (Vec<String>, Vec<String>) {
     let mut top = Vec::new();
     let mut nested = Vec::new();
     for path in changed {
         if path.is_empty() || !(path.ends_with(".yaml") || path.ends_with(".yml")) {
             continue;
         }
-        let rest = if let Some(rest) = path.strip_prefix(&format!("{folder}/")) {
-            Some(rest)
-        } else {
-            path.split_once(&format!("/{folder}/"))
-                .map(|(_, rest)| rest)
-        };
-        let Some(rest) = rest else {
+        let Some(rest) = folder.below(path) else {
             continue;
         };
         // Scratch output (`x.debug.yaml`) is never an object (#4730).
@@ -4752,19 +4812,23 @@ mod tests {
     fn rule_paths_split_by_depth() {
         let changed = strings(&[
             "objects/rules/a.yaml",
-            "ws/objects/rules/b.yml",
+            "objects/rules/b.yml",
             "objects/rules/sub/c.yaml",
             "objects/rules/a.txt",
             "xobjects/rules/d.yaml",
+            "objects/rulesx/d.yaml",
+            // Another workspace of the repository.
+            "ws/objects/rules/e.yaml",
             "objects/threats/t.yaml",
             "objects/rules/é.yaml",
         ]);
-        let (top, nested) = split_rule_paths(&changed, "objects/rules");
+        let folder = CheckoutFolder("objects/rules".to_owned());
+        let (top, nested) = split_rule_paths(&changed, &folder);
         assert_eq!(
             top,
             [
                 "objects/rules/a.yaml",
-                "ws/objects/rules/b.yml",
+                "objects/rules/b.yml",
                 "objects/rules/é.yaml"
             ]
         );
@@ -4938,11 +5002,69 @@ mod tests {
         // #1946: the folder is split off, never sliced by byte.
         let changed = vec![
             "é/objects/rules/😀.yaml".to_owned(),
-            "😀/objects/rules/é/x.yml".to_owned(),
+            "é/objects/rules/é/x.yml".to_owned(),
             "é/objects/rulesé/x.yaml".to_owned(),
+            "😀/objects/rules/é.yaml".to_owned(),
         ];
-        let (top, nested) = split_rule_paths(&changed, "objects/rules");
+        let folder = CheckoutFolder("é/objects/rules".to_owned());
+        let (top, nested) = split_rule_paths(&changed, &folder);
         assert_eq!(top, ["é/objects/rules/😀.yaml"]);
-        assert_eq!(nested, ["😀/objects/rules/é/x.yml"]);
+        assert_eq!(nested, ["é/objects/rules/é/x.yml"]);
+    }
+
+    #[test]
+    fn a_folder_is_placed_by_its_whole_path_in_the_checkout_the_diff_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = |name: &str| {
+            let top = dir.path().join(name);
+            for folder in ["objects", "refs"] {
+                std::fs::create_dir_all(top.join(".git").join(folder)).unwrap();
+            }
+            std::fs::write(top.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+            std::fs::create_dir_all(top.join("a/objects")).unwrap();
+            top
+        };
+        let (one, two) = (repo("one"), repo("two"));
+        let place = |workspace: &Path, cwd: &Path, env: &[(&str, &str)]| {
+            // The rules folder itself need not be there: its last rule is gone.
+            let rules = workspace.join("objects/rules");
+            folder_in_checkout(workspace, cwd, &lookup(env), &rules, "objects/rules").0
+        };
+        assert_eq!(place(&one, &one, &[]), "objects/rules");
+        assert_eq!(place(&one.join("a"), &one, &[]), "a/objects/rules");
+        // In CI, the variable's checkout, else the working directory's.
+        let ci = ("GITHUB_ACTIONS", "true");
+        let named = ("GITHUB_WORKSPACE", one.to_str().unwrap());
+        assert_eq!(place(&one.join("a"), &two, &[ci, named]), "a/objects/rules");
+        assert_eq!(place(&one.join("a"), &one, &[ci]), "a/objects/rules");
+        // A second checkout, beside the first or in a folder of it.
+        assert_eq!(place(&two.join("a"), &one, &[ci, named]), "a/objects/rules");
+        let nested = repo("one/second");
+        assert_eq!(place(&nested, &one, &[ci, named]), "objects/rules");
+        assert_eq!(
+            place(&nested.join("a"), &one, &[ci, named]),
+            "a/objects/rules"
+        );
+        // A rules folder outside the workspace's checkout, in the diff's.
+        let shared = one.join("objects/rules");
+        let env = [ci, named];
+        let outside = folder_in_checkout(&nested, &one, &lookup(&env), &shared, "../objects/rules");
+        assert_eq!(outside.0, "objects/rules");
+        // A hook's `GIT_DIR` does not make the workspace the top level.
+        let git_dir = one.join(".git");
+        let hook = ("GIT_DIR", git_dir.to_str().unwrap());
+        assert_eq!(place(&one.join("a"), &one, &[hook]), "a/objects/rules");
+        // `GIT_WORK_TREE` says where it is, and another repository's
+        // `GIT_DIR` reads the workspace as its top level.
+        let tree = one.join("a");
+        let named_tree = ("GIT_WORK_TREE", tree.to_str().unwrap());
+        assert_eq!(place(&tree, &one, &[hook, named_tree]), "objects/rules");
+        assert_eq!(place(&two.join("a"), &two, &[hook]), "objects/rules");
+        // A workspace in no checkout is read as the top level's.
+        let bare = dir.path().join("bare");
+        assert_eq!(place(&bare, &one, &[ci, named]), "objects/rules");
+        // A rules folder that is the top level holds every path.
+        let top = folder_in_checkout(&one, &one, &lookup(&[]), &one, "");
+        assert_eq!(top.below("a.yaml"), Some("a.yaml"));
     }
 }

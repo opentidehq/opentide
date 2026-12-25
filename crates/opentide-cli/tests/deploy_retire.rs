@@ -580,6 +580,176 @@ fn a_moved_rule_file_is_not_retired() {
     assert!(rows(&sent).iter().all(|row| !row.3), "{:?}", rows(&sent));
 }
 
+/// Two Sentinel workspaces of one repository that deploy to one tenant, in the
+/// folders *a* and *b* (empty is the top level), each with one
+/// rule: `KEPT` in *a*'s `login.yaml`, `GONE` in *b*'s *file*. *change*, given
+/// *b*'s rules folder, is the last commit.
+fn two_workspaces(
+    a: &str,
+    (b, file): (&str, &str),
+    change: impl FnOnce(&Path),
+) -> tempfile::TempDir {
+    let top = tempfile::tempdir().unwrap();
+    for (at, file, name, uuid) in [(a, "login.yaml", "A rule", KEPT), (b, file, "B rule", GONE)] {
+        let root = top.path().join(at);
+        let rules = root.join("objects/rules");
+        let platforms = root.join(".opentide/configurations/platforms");
+        std::fs::create_dir_all(&rules).unwrap();
+        std::fs::create_dir_all(&platforms).unwrap();
+        let one = workspace("sentinel", SENTINEL_SETUP, &[]);
+        std::fs::copy(
+            one.path()
+                .join(".opentide/configurations/platforms/sentinel.toml"),
+            platforms.join("sentinel.toml"),
+        )
+        .unwrap();
+        std::fs::write(
+            rules.join(file),
+            rule(name, uuid, &sentinel_block("PRODUCTION")),
+        )
+        .unwrap();
+    }
+    git(top.path(), &["init", "-q"]);
+    git(top.path(), &["add", "-A"]);
+    git(top.path(), &["commit", "-q", "-m", "base"]);
+    change(&top.path().join(b).join("objects/rules"));
+    git(top.path(), &["add", "-A"]);
+    git(top.path(), &["commit", "-q", "-m", "change"]);
+    top
+}
+
+/// What `deploy --strategy RELEASE --prune` in *ws* sends.
+fn pruned(ws: &Path) -> Vec<(String, Operation)> {
+    let (registry, recorder) = recorder("sentinel", Vec::new());
+    let (sent, stderr) = deploy(ws, &release("sentinel", true), &registry);
+    assert_eq!(sent.result.exit, ExitCode::Success, "{stderr}");
+    let seen = recorder.seen.lock().unwrap();
+    (seen.iter())
+        .map(|seen| (seen.rule_id.clone(), seen.operation))
+        .collect()
+}
+
+/// #5396: a change of one workspace was read as the other's when both have a
+/// rule file of that name, and the other's deploy deleted the live rule.
+#[test]
+fn a_change_of_another_workspace_of_the_repository_deletes_nothing() {
+    // Side by side, and each nested in the other.
+    for (a, b) in [("a", "b"), ("", "nested"), ("nested", "")] {
+        let edited = two_workspaces(a, (b, "login.yaml"), |rules| {
+            let path = rules.join("login.yaml");
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, text.replace("B rule", "B rule, edited")).unwrap();
+        });
+        assert_eq!(pruned(&edited.path().join(a)), [], "edited: {a:?}, {b:?}");
+        assert_eq!(
+            pruned(&edited.path().join(b)),
+            [(GONE.to_owned(), Operation::Update)],
+            "edited: {b:?}"
+        );
+        let deleted = two_workspaces(a, (b, "login.yaml"), |rules| {
+            std::fs::remove_file(rules.join("login.yaml")).unwrap();
+        });
+        assert_eq!(pruned(&deleted.path().join(a)), [], "deleted: {a:?}, {b:?}");
+        // The workspace's own deletion is still pruned.
+        assert_eq!(
+            pruned(&deleted.path().join(b)),
+            [(GONE.to_owned(), Operation::Delete)],
+            "deleted: {b:?}"
+        );
+        let renamed = two_workspaces(a, (b, "old.yaml"), |rules| {
+            // To the name of a file of `a`.
+            std::fs::rename(rules.join("old.yaml"), rules.join("login.yaml")).unwrap();
+        });
+        assert_eq!(pruned(&renamed.path().join(a)), [], "renamed: {a:?}, {b:?}");
+        assert_eq!(
+            pruned(&renamed.path().join(b)),
+            [(GONE.to_owned(), Operation::Update)],
+            "renamed: {b:?}"
+        );
+    }
+}
+
+/// A rule moved to another workspace is live, and that workspace may deploy it
+/// to the same tenant: the one it left does not delete it, and says so.
+#[test]
+fn a_rule_moved_to_another_workspace_is_not_deleted() {
+    for (a, b) in [("a", "b"), ("", "nested"), ("nested", "")] {
+        for name in ["new.yaml", "login.yaml"] {
+            let top = two_workspaces(a, (b, "old.yaml"), |rules| {
+                let top = rules
+                    .ancestors()
+                    .find(|at| at.join(".git").is_dir())
+                    .unwrap();
+                let to = top.join(a);
+                std::fs::rename(rules.join("old.yaml"), to.join("objects/rules").join(name))
+                    .unwrap();
+            });
+            let (registry, recorder) = recorder("sentinel", Vec::new());
+            let (_, stderr) = deploy(&top.path().join(b), &release("sentinel", true), &registry);
+            assert_eq!(*recorder.seen.lock().unwrap(), [], "{a:?}, {b:?}, {name}");
+            let at = Path::new(a).join("objects/rules").join(name);
+            let said = format!("is now in {} of the repository", at.to_str().unwrap());
+            assert!(stderr.contains(&said), "{stderr}");
+            assert_eq!(
+                pruned(&top.path().join(a)),
+                [(GONE.to_owned(), Operation::Update)]
+            );
+        }
+    }
+}
+
+/// Two workspaces may each keep a copy of a rule, one for each tenant: the one
+/// that deletes its copy retires it, though the same commit edits the other.
+#[test]
+fn a_rule_that_another_workspace_also_keeps_is_still_pruned() {
+    let copy = rule("B rule", GONE, &sentinel_block("PRODUCTION"));
+    let top = two_workspaces("a", ("b", "login.yaml"), |rules| {
+        let ours = rules.join("../../../a/objects/rules/copy.yaml");
+        std::fs::write(&ours, &copy).unwrap();
+        git(rules, &["add", "-A", ":/"]);
+        git(rules, &["commit", "-q", "-m", "copy"]);
+        std::fs::write(&ours, copy.replace("B rule", "B rule, edited")).unwrap();
+        std::fs::remove_file(rules.join("login.yaml")).unwrap();
+    });
+    assert_eq!(
+        pruned(&top.path().join("b")),
+        [(GONE.to_owned(), Operation::Delete)]
+    );
+}
+
+/// A CI variable that names another repository's checkout makes the diff that
+/// one's: a rule it still holds is not deleted for being in no file here.
+#[test]
+fn a_rule_the_diffs_head_still_holds_is_not_deleted() {
+    let edited = |rules: &Path| {
+        let path = rules.join("login.yaml");
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace("B rule", "B rule, edited")).unwrap();
+    };
+    let diffed = two_workspaces("other", ("", "login.yaml"), edited);
+    let head = std::fs::read_to_string(diffed.path().join(".git/refs/heads/main")).unwrap();
+    let ours = two_workspaces("", ("other", "login.yaml"), edited);
+    let env = Env::from_pairs([
+        ("GITHUB_ACTIONS", "true"),
+        ("GITHUB_EVENT_NAME", "push"),
+        ("GITHUB_REF", "refs/heads/main"),
+        ("GITHUB_WORKSPACE", diffed.path().to_str().unwrap()),
+        ("GITHUB_SHA", head.trim()),
+    ]);
+    let (registry, recorder) = recorder("sentinel", Vec::new());
+    let args = release("sentinel", true);
+    let (_, stderr) = deploy_in(ours.path(), &args, &registry, &env);
+    let seen = recorder.seen.lock().unwrap();
+    assert!(
+        seen.iter().all(|seen| seen.operation != Operation::Delete),
+        "{seen:?}"
+    );
+    assert!(
+        stderr.contains("is now in objects/rules/login.yaml of the repository"),
+        "{stderr}"
+    );
+}
+
 /// A rule file moved to where deploy does not read it still holds the rule
 /// (#4728): a subfolder, a linked one, another case of the suffix, another
 /// family's folder. It is never retired, and the run says where it is.

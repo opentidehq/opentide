@@ -607,7 +607,8 @@ fn changed_scope(
             | opentide_compile::git::GitError::Refused(message) => message,
         },
     })?;
-    let (top, nested) = opentide_compile::git::split_rule_paths(&changed, folder);
+    let folder = opentide_compile::git::folder_in_checkout(&workspace, cwd, &lookup, rules, folder);
+    let (top, nested) = opentide_compile::git::split_rule_paths(&changed, &folder);
     let files: Vec<std::path::PathBuf> = top
         .iter()
         .filter_map(|path| Path::new(path).file_name().map(|name| rules.join(name)))

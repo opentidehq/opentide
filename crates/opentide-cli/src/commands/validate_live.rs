@@ -306,6 +306,8 @@ fn rule_scope(
                     | opentide_compile::git::GitError::Refused(message) => refused(&message, code),
                 }
             })?;
+        let folder =
+            opentide_compile::git::folder_in_checkout(&root, cx.cwd, &lookup, &rules_dir, &folder);
         let (top, _) = opentide_compile::git::split_rule_paths(&changed, &folder);
         let files: Vec<std::path::PathBuf> = top
             .iter()
@@ -437,7 +439,9 @@ fn promoted(
         return Ok(None);
     };
     let (rules_dir, folder) = opentide_compile::dry_run::rules_folder(workspace);
-    let (top, _) = opentide_compile::git::split_rule_paths(&changed, &folder);
+    let placed =
+        opentide_compile::git::folder_in_checkout(&root, cx.cwd, &lookup, &rules_dir, &folder);
+    let (top, _) = opentide_compile::git::split_rule_paths(&changed, &placed);
     let files: Vec<std::path::PathBuf> = top
         .iter()
         .filter_map(|path| Path::new(path).file_name().map(|name| rules_dir.join(name)))

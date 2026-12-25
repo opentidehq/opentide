@@ -1641,6 +1641,43 @@ fn a_push_checks_the_rules_it_will_promote_on_their_release_tenants() {
     );
 }
 
+/// #5396: a change of another workspace's rule checks none of this one's,
+/// though both have a file of that name.
+#[test]
+fn a_change_of_another_workspace_checks_nothing() {
+    let ws = splunk_rules(1);
+    let other = ws.path().join("other/objects/rules");
+    std::fs::create_dir_all(&other).unwrap();
+    let text = std::fs::read_to_string(ws.path().join("objects/rules/rule-1.yaml")).unwrap();
+    std::fs::write(other.join("rule-1.yaml"), &text).unwrap();
+    git(ws.path(), &["init", "-q"]);
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "base"]);
+    std::fs::write(other.join("rule-1.yaml"), text.replace("n=1", "n=2")).unwrap();
+    git(ws.path(), &["commit", "-q", "-a", "-m", "edit"]);
+    let never = || false;
+    let live = run(
+        &Args {
+            platform: Some("splunk".to_owned()),
+            live: true,
+            changed: true,
+            check_timeout: Some("5".to_owned()),
+            ..Args::default()
+        },
+        &Context {
+            repo: Some(ws.path().to_str().unwrap()),
+            env: &Env::from_pairs([("SPLUNK_TOKEN", SECRET)]),
+            cwd: ws.path(),
+            proxy: None,
+            interrupted: &never,
+            now: now(),
+            registry: &Scripted::registry("splunk", Vec::new()),
+            debug: false,
+        },
+    );
+    assert_eq!(value(&live, "queries_validated"), Json::Int(0));
+}
+
 /// A Splunk live validator that keeps the search of each check it gets.
 struct Searches(std::sync::Mutex<Vec<String>>);
 

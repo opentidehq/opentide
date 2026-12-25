@@ -19,8 +19,9 @@
 //!   it").
 //!
 //! A UUID that any rule of the workspace still holds (a file moved or
-//! renamed, to where deploy does not read it too, #4728) is never retired. A
-//! platform that keeps ids retires only the
+//! renamed, to where deploy does not read it too, #4728) is never retired, nor
+//! is one that the same commits moved to another workspace of the repository
+//! (#5396). A platform that keeps ids retires only the
 //! tenants and ids its shard records, and forgets them once retired; the
 //! others (Sentinel, Microsoft Defender, Splunk, Elastic, HarfangLab) retire from the deleted
 //! file alone, on the tenants its blocks reached, as the same blocks would
@@ -32,7 +33,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use opentide_compile::Json as CJson;
-use opentide_compile::git::ChangeState;
+use opentide_compile::git::{ChangeState, ChangedRule};
 use opentide_compile::plan::{self, Change};
 use opentide_compile::promotion::Settings;
 use opentide_compile::strategy::{DEPLOYABLE, StatusStrategy};
@@ -83,6 +84,9 @@ struct Orphan {
     /// then retired only where none selects the tenant (#4719); `None` when
     /// no file does.
     kept: Option<Vec<CJson>>,
+    /// The file of the repository that holds the rule at the diff's head, when
+    /// no file of the workspace does ([`held_at_head`]).
+    elsewhere: Option<String>,
     /// Its deployment state shard, when it is evidence of the rule: the
     /// shard of a file the diff deleted, or an orphan shard of an `--all`
     /// run. `None` for a rule found by its inflight id record alone, whose
@@ -445,11 +449,7 @@ pub fn find(search: &Search<'_>) -> Found {
         return found;
     }
     for orphan in &orphans {
-        let left_out = strays.left_out.get(&orphan.uuid);
-        let warning = left_out.map(|path| left_out_warning(&root, orphan, path));
-        let stray = strays.rules.get(&orphan.uuid);
-        let warning = warning.or_else(|| Some(stray_warning(&root, orphan, stray?)));
-        if let Some(warning) = warning {
+        if let Some(warning) = still_held(&root, &strays, orphan) {
             let mut left = Found::default();
             retire_orphan(search, (&enabled, change), orphan, &mut left);
             if !left.retirements.is_empty() {
@@ -518,6 +518,19 @@ fn named(root: &Path, paths: &[std::path::PathBuf]) -> String {
     format!(" ({}{more})", shown.join(", "))
 }
 
+/// Why *orphan* is not retired though deploy reads no file that holds it:
+/// another file of the repository does. `None` when none does.
+fn still_held(root: &Path, strays: &strays::Strays, orphan: &Orphan) -> Option<String> {
+    if let Some(path) = strays.left_out.get(&orphan.uuid) {
+        return Some(left_out_warning(root, orphan, path));
+    }
+    if let Some(path) = strays.rules.get(&orphan.uuid) {
+        return Some(stray_warning(root, orphan, path));
+    }
+    let path = orphan.elsewhere.as_ref()?;
+    Some(elsewhere_warning(orphan, path))
+}
+
 /// Why *orphan* is neither deployed nor retired: the file at *path* holds it,
 /// where deploy does not read it.
 fn stray_warning(root: &Path, orphan: &Orphan, path: &Path) -> String {
@@ -542,6 +555,17 @@ fn left_out_warning(root: &Path, orphan: &Orphan, path: &Path) -> String {
         orphan.name,
         orphan.uuid,
         opentide_workspace::index::shown_path(path, root)
+    )
+}
+
+/// Why *orphan* is not retired: the commit the run deploys holds it at *path*,
+/// from the git top level, which is no rule file of this workspace.
+fn elsewhere_warning(orphan: &Orphan, path: &str) -> String {
+    format!(
+        "rule {} ({}) was deployed earlier and is now in {path} of the repository, which is not in \
+         this workspace's rules folder, so it is not retired: another workspace may deploy it to \
+         the same tenant. If none does, remove the rule from the tenant by hand",
+        orphan.name, orphan.uuid,
     )
 }
 
@@ -663,6 +687,34 @@ fn configurations(files: &[&Document]) -> Vec<CJson> {
     files.iter().map(held).collect()
 }
 
+/// The canonical UUID a rule document names.
+fn uuid_of(data: &CJson) -> Option<String> {
+    let uuid = data.get("metadata")?.get("uuid")?.as_str()?;
+    deploy_state::canonical(uuid)
+}
+
+/// The rules that the head of the run's diff holds in the files of *changed*,
+/// each with its file. No file of the workspace may hold one all the same: the
+/// commits moved it to another workspace of the repository, or the diff is not
+/// of the workspace's own checkout (#5396). A file outside the workspace's rules
+/// folder (*own*) counts only for a rule it did not hold before: two workspaces
+/// may each keep a copy of a rule, and one deletes its own.
+fn held_at_head(changed: &[ChangedRule], own: &dyn Fn(&str) -> bool) -> HashMap<String, String> {
+    let uuid = |text: &Option<String>| {
+        let document = opentide_schema::node::load_bytes(text.as_ref()?.as_bytes()).ok()?;
+        uuid_of(&CJson::from_node(document.root_node()?))
+    };
+    let mut held = HashMap::new();
+    for file in changed {
+        if let Some(now) = uuid(&file.head)
+            && (own(&file.path) || uuid(&file.base).as_ref() != Some(&now))
+        {
+            held.entry(now).or_insert_with(|| file.path.clone());
+        }
+    }
+    held
+}
+
 /// Each rule of a file the run's diff deleted or changed, as the diff's base
 /// held it: its platforms and tenants there are compared with those of the
 /// file that holds the rule now, if one does ([`Orphan::kept`]). `None` when
@@ -674,16 +726,20 @@ fn deleted_orphans(
 ) -> Option<Vec<Orphan>> {
     let workspace = search.workspace;
     let root = workspace.root().to_path_buf();
-    let (_, folder) = opentide_compile::dry_run::rules_folder(workspace);
+    let (rules, spelled) = opentide_compile::dry_run::rules_folder(workspace);
     let lookup = |name: &str| search.env.get(name).map(str::to_owned);
+    let folder =
+        opentide_compile::git::folder_in_checkout(&root, search.cwd, &lookup, &rules, &spelled);
     let source = opentide_compile::git::diff_source(&lookup);
     let in_folder = |path: &str| {
         let (top, _) = opentide_compile::git::split_rule_paths(&[path.to_owned()], &folder);
         !top.is_empty() || strays::is_stray(path, &folder)
     };
     let changed =
-        opentide_compile::git::changed_rules(&root, search.cwd, &lookup, source, &in_folder);
-    let changed = match changed {
+        opentide_compile::git::changed_rules(&root, search.cwd, &lookup, source, &|path| {
+            in_folder(path) || strays::in_a_rules_folder(path, &spelled)
+        });
+    let mut changed = match changed {
         Ok((changed, _)) => changed,
         Err(error) => {
             warnings.push(format!(
@@ -693,6 +749,8 @@ fn deleted_orphans(
             return None;
         }
     };
+    let held = held_at_head(&changed, &in_folder);
+    changed.retain(|file| in_folder(&file.path));
     let paths: Vec<String> = changed.iter().map(|file| file.path.clone()).collect();
     let (top, _) = opentide_compile::git::split_rule_paths(&paths, &folder);
     // A rule of the rules folder itself is known by that file.
@@ -713,13 +771,7 @@ fn deleted_orphans(
         let data = opentide_schema::node::load_bytes(base.as_bytes())
             .ok()
             .and_then(|document| document.root_node().map(CJson::from_node));
-        let uuid = data
-            .as_ref()
-            .and_then(|data| data.get("metadata"))
-            .and_then(|metadata| metadata.get("uuid"))
-            .and_then(CJson::as_str)
-            .and_then(deploy_state::canonical);
-        let Some(uuid) = uuid else {
+        let Some(uuid) = data.as_ref().and_then(uuid_of) else {
             if stray || file.state != ChangeState::Deleted {
                 // Not known to be a rule's, or a base no run could deploy.
                 continue;
@@ -752,6 +804,7 @@ fn deleted_orphans(
         let record = record_of(fs, &root, &uuid, search.records)
             .filter(|record| kept.is_none() || record.is_ok());
         orphans.push(Orphan {
+            elsewhere: held.get(&uuid).filter(|_| kept.is_none()).cloned(),
             kept,
             name: text("name").unwrap_or_else(|| uuid.clone()),
             description: text("description").unwrap_or_default(),
@@ -790,6 +843,7 @@ fn state_orphans(
                 description: String::new(),
                 blocks: None,
                 stray: false,
+                elsewhere: None,
                 kept: files.map(|files| configurations(files)),
                 record: record_of(fs, root, &uuid, records)
                     .filter(|record| files.is_none() || record.is_ok()),
@@ -848,6 +902,7 @@ fn recorded_orphans(
                 description: String::new(),
                 blocks: None,
                 stray: false,
+                elsewhere: None,
                 kept: files.map(|files| configurations(files)),
                 uuid,
                 shard: None,
@@ -1699,6 +1754,7 @@ mod tests {
             description: description.into(),
             blocks: None,
             stray: false,
+            elsewhere: None,
             kept: None,
             shard: None,
             record: None,

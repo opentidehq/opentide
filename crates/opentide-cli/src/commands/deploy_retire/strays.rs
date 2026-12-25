@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use opentide_compile::git::CheckoutFolder;
 use opentide_schema::tree::Value;
 use opentide_workspace::discover::{
     DEBUG_SUFFIXES, MAX_DEPTH, OBJECT_SUFFIXES, is_object_file_name,
@@ -48,7 +49,7 @@ const MAX_ENTRIES: usize = 20_000;
 
 /// Whether *path*, from the git top level, names a file under the rules folder
 /// *folder* that deploy does not read ([`strays`]).
-pub(super) fn is_stray(path: &str, folder: &str) -> bool {
+pub(super) fn is_stray(path: &str, folder: &CheckoutFolder) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     if !named_yaml(name) {
         return false;
@@ -58,6 +59,13 @@ pub(super) fn is_stray(path: &str, folder: &str) -> bool {
     let (top, nested) =
         opentide_compile::git::split_rule_paths(&[format!("{beside}x.yaml")], folder);
     !nested.is_empty() || (!top.is_empty() && !is_object_file_name(name))
+}
+
+/// Whether *path*, from the git top level, names a YAML file in a folder
+/// spelled as the rules folder *spelled*, of any workspace of the repository.
+pub(super) fn in_a_rules_folder(path: &str, spelled: &str) -> bool {
+    let folder = format!("/{}/", spelled.trim_matches('/'));
+    named_yaml(path) && format!("/{path}").contains(&folder)
 }
 
 /// The strays of *workspace*. A file that names no UUID holds no rule; one
