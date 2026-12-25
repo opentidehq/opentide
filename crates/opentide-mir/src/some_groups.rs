@@ -15,6 +15,7 @@ use opentide_semantics::nodes::some_of;
 use opentide_semantics::value::Text;
 
 use crate::behind::{Behind, Union};
+use crate::budget::Budget;
 use crate::given::{Ended, Environment, Lacks};
 #[cfg(verus_keep_ghost)]
 use crate::given::{given_of, lacking};
@@ -283,9 +284,16 @@ pub(crate) fn some_rows(g: &Environment, rows: &Vec<usize>) -> Result<Vec<usize>
     requires
         are_rows(rows@, table@.len() as int),
     ensures
-        r.ids() == behind(those(lines_of(table@), ints_of(rows@))),
+        match r {
+            Ok(r) => r.ids() == behind(those(lines_of(table@), ints_of(rows@))),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
 )]
-pub(crate) fn events_behind(table: &Vec<Line>, rows: &Vec<usize>) -> Behind {
+pub(crate) fn events_behind(
+    table: &Vec<Line>,
+    rows: &Vec<usize>,
+    budget: &Budget,
+) -> Result<Behind, Ended> {
     let mut out = Union::none();
     let mut i: usize = 0;
     proof_decl! { let ghost all = those(lines_of(table@), ints_of(rows@)); }
@@ -310,5 +318,5 @@ pub(crate) fn events_behind(table: &Vec<Line>, rows: &Vec<usize>) -> Behind {
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }
-    out.all()
+    out.all(budget)
 }

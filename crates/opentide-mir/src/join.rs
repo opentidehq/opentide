@@ -541,29 +541,33 @@ fn all_renamed(right: &Vec<Line>, names: &Vec<(String, String)>) -> Vec<Line> {
 /// A left row with a right one.
 #[verus_spec(r =>
     ensures
-        line_of(r) == pair(line_of(*left), line_of(*other), clash),
+        match r {
+            Ok(r) => line_of(r) == pair(line_of(*left), line_of(*other), clash),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
 )]
-fn one_pair(left: &Line, other: &Line, clash: Clash) -> Line {
-    let mut behind = left.behind.again();
-    behind.add(&other.behind);
-    Line {
+fn one_pair(left: &Line, other: &Line, clash: Clash, budget: &Budget) -> Result<Line, Ended> {
+    Ok(Line {
         row: both(&left.row, &other.row, clash),
-        behind,
-    }
+        behind: left.behind.with(&other.behind, budget)?,
+    })
 }
 
 /// Puts a left row with each right one it matches behind the others.
 #[verus_verify(spinoff_prover)]
-#[verus_spec(
+#[verus_spec(r =>
     requires
         are_rows(found@, others@.len() as int),
     ensures
-        lines_of(final(out)@) == lines_of(old(out)@) + pairs_of(
-            line_of(*left),
-            lines_of(others@),
-            ints_of(found@),
-            clash,
-        ),
+        match r {
+            Ok(()) => lines_of(final(out)@) == lines_of(old(out)@) + pairs_of(
+                line_of(*left),
+                lines_of(others@),
+                ints_of(found@),
+                clash,
+            ),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
 )]
 fn add_pairs(
     out: &mut Vec<Line>,
@@ -571,7 +575,8 @@ fn add_pairs(
     others: &Vec<Line>,
     found: &Vec<usize>,
     clash: Clash,
-) {
+    budget: &Budget,
+) -> Result<(), Ended> {
     let mut k: usize = 0;
     proof_decl! {
         let ghost was = lines_of(out@);
@@ -588,7 +593,7 @@ fn add_pairs(
     ))]
     while k < found.len() {
         proof_decl! { let ghost before = lines_of(out@); }
-        let one = one_pair(left, &others[found[k]], clash);
+        let one = one_pair(left, &others[found[k]], clash, budget)?;
         proof! {
             assert(lines_of(others@)[found@[k as int] as int] == line_of(
                 others@[found@[k as int] as int]));
@@ -603,6 +608,7 @@ fn add_pairs(
         k += 1;
     }
     proof! { assert(all.take(k as int) =~= all); }
+    Ok(())
 }
 
 /// Each left row with each right one it matches.
@@ -612,19 +618,23 @@ fn add_pairs(
         found@.len() == left@.len(),
         all_rows_of(found@, others@.len() as int),
     ensures
-        lines_of(r@) == each_pair(
-            lines_of(left@),
-            lines_of(others@),
-            all_matches(found@),
-            clash,
-        ).flatten(),
+        match r {
+            Ok(r) => lines_of(r@) == each_pair(
+                lines_of(left@),
+                lines_of(others@),
+                all_matches(found@),
+                clash,
+            ).flatten(),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
 )]
 fn all_pairs(
     left: &Vec<Line>,
     others: &Vec<Line>,
     found: &Vec<Vec<usize>>,
     clash: Clash,
-) -> Vec<Line> {
+    budget: &Budget,
+) -> Result<Vec<Line>, Ended> {
     let mut out: Vec<Line> = Vec::new();
     let mut i: usize = 0;
     proof_decl! {
@@ -651,11 +661,11 @@ fn all_pairs(
             assert(all.take(i + 1) =~= all.take(i as int).push(all[i as int]));
             all.take(i as int).lemma_flatten_push(all[i as int]);
         }
-        add_pairs(&mut out, &left[i], others, &found[i], clash);
+        add_pairs(&mut out, &left[i], others, &found[i], clash, budget)?;
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }
-    out
+    Ok(out)
 }
 
 /// The rows of a table that are picked.
@@ -928,13 +938,16 @@ fn right_rows(of: &Pairing<'_>, found: &Vec<Vec<usize>>, others: &Vec<Line>) -> 
         found@.len() == of.left@.len(),
         all_rows_of(found@, of.right@.len() as int),
     ensures
-        lines_of(r@) == put_together(
-            kind,
-            both_of(*of),
-            named(renames_of(*names)),
-            clash,
-            all_matches(found@),
-        ),
+        match r {
+            Ok(r) => lines_of(r@) == put_together(
+                kind,
+                both_of(*of),
+                named(renames_of(*names)),
+                clash,
+                all_matches(found@),
+            ),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
 )]
 fn assembled(
     kind: JoinKind,
@@ -942,16 +955,17 @@ fn assembled(
     names: &Vec<(String, String)>,
     clash: Clash,
     found: &Vec<Vec<usize>>,
-) -> Vec<Line> {
+    budget: &Budget,
+) -> Result<Vec<Line>, Ended> {
     if matches!(kind, JoinKind::Semi) {
-        return left_rows(of, found, true);
+        return Ok(left_rows(of, found, true));
     }
     if matches!(kind, JoinKind::Anti) {
-        return left_rows(of, found, false);
+        return Ok(left_rows(of, found, false));
     }
     let others = all_renamed(of.right, names);
     proof! { assert(lines_of(others@).len() == of.right@.len()); }
-    let mut out = all_pairs(of.left, &others, found, clash);
+    let mut out = all_pairs(of.left, &others, found, clash, budget)?;
     if matches!(kind, JoinKind::Left | JoinKind::Full) {
         let mut more = left_rows(of, found, false);
         proof! { assert(lines_of(out@ + more@) =~= lines_of(out@) + lines_of(more@)); }
@@ -962,7 +976,7 @@ fn assembled(
         proof! { assert(lines_of(out@ + more@) =~= lines_of(out@) + lines_of(more@)); }
         out.append(&mut more);
     }
-    out
+    Ok(out)
 }
 
 /// The key options of a node.
@@ -1069,7 +1083,7 @@ fn join_made(
         Err(why) => Err(why),
         Ok(found) => match hold_found(w.budget, *kind, &of, &found) {
             Err(why) => Err(why),
-            Ok(()) => Ok(assembled(*kind, &of, names, clash, &found)),
+            Ok(()) => assembled(*kind, &of, names, clash, &found, w.budget),
         },
     };
     proof! {

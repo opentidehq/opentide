@@ -15,6 +15,10 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use crate::alike::key_if;
 use crate::behind::{Behind, Union};
+use crate::budget::Budget;
+use crate::given::Ended;
+#[cfg(verus_keep_ghost)]
+use crate::given::Lacks;
 use crate::keyed::same_keys;
 use crate::module::Dedup;
 use crate::past::{Found, Past};
@@ -35,9 +39,12 @@ use crate::view::dedup_of;
 /// The identities of the events behind some rows.
 #[verus_spec(r =>
     ensures
-        r.ids() == behind(lines_of(rows@)),
+        match r {
+            Ok(r) => r.ids() == behind(lines_of(rows@)),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
 )]
-pub(crate) fn all_behind(rows: &Vec<Line>) -> Behind {
+pub(crate) fn all_behind(rows: &Vec<Line>, budget: &Budget) -> Result<Behind, Ended> {
     let mut out = Union::none();
     let mut i: usize = 0;
     proof_decl! { let ghost all = lines_of(rows@); }
@@ -58,7 +65,7 @@ pub(crate) fn all_behind(rows: &Vec<Line>) -> Behind {
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }
-    out.all()
+    out.all(budget)
 }
 
 /// Whether an alert is the same for `dedup` as an earlier one.
@@ -73,9 +80,13 @@ pub(crate) fn all_behind(rows: &Vec<Line>) -> Behind {
 )]
 fn same(dedup: &Dedup, a: &Found, b: &Found) -> bool {
     if let Dedup::SameEvents(_) = dedup {
+        proof! {
+            use_type_invariant(a);
+            use_type_invariant(b);
+        }
         return match (&a.events, &b.events) {
             (Some(one), Some(other)) => one.is_same(other),
-            _ => all_behind(&a.rows).is_same(&all_behind(&b.rows)),
+            _ => false,
         };
     }
     match (&a.keys.dedup, &b.keys.dedup) {

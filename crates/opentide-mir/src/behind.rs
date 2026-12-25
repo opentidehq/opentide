@@ -19,9 +19,13 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 
+use crate::budget::Budget;
 use crate::digest::place;
 #[cfg(verus_keep_ghost)]
 use crate::digest::place_of;
+use crate::given::Ended;
+#[cfg(verus_keep_ghost)]
+use crate::given::Lacks;
 #[cfg(verus_keep_ghost)]
 use crate::table::ids_of;
 
@@ -69,8 +73,6 @@ enum Tree {
 pub struct Behind {
     /// They.
     tree: Tree,
-    /// The bytes that it holds and does not share.
-    held: u64,
 }
 
 verus! {
@@ -233,8 +235,6 @@ proof fn lemma_ids_pushed(of: Seq<String>, id: Text)
 pub(crate) struct Union {
     /// Those of each.
     trees: Vec<Tree>,
-    /// The bytes that these hold and do not share.
-    held: u64,
 }
 
 /// The same tree.
@@ -274,22 +274,34 @@ fn fork(low: Tree, high: Tree, made: &mut u64) -> Tree {
     }))
 }
 
-/// A tree with what it holds itself: these bytes, and the forks made for it,
-/// but no more than a tree of these identities takes. One has some three
-/// forks for two identities.
+/// Holds the forks that were made, and takes the steps of making them. Each is
+/// shared by all that is made of it, so they are counted here and once.
 #[verus_spec(r =>
-    requires
-        sound(tree, 0),
     ensures
-        r.ids() == leaves(tree),
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget),
 )]
-fn holding(tree: Tree, held: u64, made: u64) -> Behind {
-    let most = count(&tree).saturating_mul(3 * FORK / 2);
-    let held = held.saturating_add(made.saturating_mul(FORK));
-    Behind {
-        tree,
-        held: if held < most { held } else { most },
+fn hold_forks(budget: &Budget, made: u64) -> Result<(), Ended> {
+    budget.spend(made / 4)?;
+    budget.hold_to_the_end(made.saturating_mul(FORK))
+}
+
+/// How many identities those of the trees have that have more than one.
+#[verus_spec]
+fn several(of: &Vec<Tree>) -> u64 {
+    let mut sum: u64 = 0;
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        if let Tree::Two(both) = &of[i] {
+            sum = sum.saturating_add(both.many);
+        }
+        i += 1;
     }
+    sum
 }
 
 /// Whether a bit is set.
@@ -642,10 +654,7 @@ impl Behind {
             r.ids() == Set::<Text>::empty(),
     )]
     pub(crate) fn none() -> Self {
-        Self {
-            tree: Tree::None,
-            held: 0,
-        }
+        Self { tree: Tree::None }
     }
 
     /// The event with this identity.
@@ -658,7 +667,7 @@ impl Behind {
             at: place(id.as_str()),
             id: id.clone(),
         }));
-        Self { tree, held: 0 }
+        Self { tree }
     }
 
     /// The same events.
@@ -670,20 +679,25 @@ impl Behind {
         proof! { use_type_invariant(self); }
         Self {
             tree: same(&self.tree),
-            held: self.held,
         }
     }
 
-    /// The events of both, which holds these bytes and what is made here.
+    /// The events of both. The larger set is shared, so it takes the steps of
+    /// going through the smaller, and the bytes of the forks it makes.
     #[verus_spec(r =>
         ensures
-            r.ids() == self.ids().union(more.ids()),
+            match r {
+                Ok(r) => r.ids() == self.ids().union(more.ids()),
+                Err(why) => why == Ended::Lacks(Lacks::Budget),
+            },
     )]
-    fn with(&self, more: &Self, held: u64) -> Self {
+    pub(crate) fn with(&self, more: &Self, budget: &Budget) -> Result<Self, Ended> {
         proof! {
             use_type_invariant(self);
             use_type_invariant(more);
         }
+        let (own, others) = (self.many(), more.many());
+        budget.spend(if own < others { own } else { others } / 8)?;
         let mut made: u64 = 0;
         let tree = match (&self.tree, &more.tree) {
             (Tree::One(one), all) if holds(all, one.at, one.id.as_str(), 0) => {
@@ -696,25 +710,8 @@ impl Behind {
             }
             (a, b) => joined(a, b, 0, &mut made),
         };
-        holding(tree, held, made)
-    }
-
-    /// Adds the events of another.
-    #[verus_spec(
-        ensures
-            final(self).ids() == old(self).ids().union(more.ids()),
-    )]
-    pub(crate) fn add(&mut self, more: &Self) {
-        *self = self.with(more, self.held.saturating_add(more.held));
-    }
-
-    /// Adds the events of another that stays: its bytes are not counted here.
-    #[verus_spec(
-        ensures
-            final(self).ids() == old(self).ids().union(more.ids()),
-    )]
-    pub(crate) fn share(&mut self, more: &Self) {
-        *self = self.with(more, self.held);
+        hold_forks(budget, made)?;
+        Ok(Self { tree })
     }
 
     /// Whether there is none.
@@ -734,12 +731,6 @@ impl Behind {
         count(&self.tree)
     }
 
-    /// The bytes that it holds and does not share.
-    #[verus_spec]
-    pub(crate) fn bytes(&self) -> u64 {
-        self.held
-    }
-
     /// Whether the event with this identity is one of them.
     #[verus_spec(r =>
         ensures
@@ -752,6 +743,19 @@ impl Behind {
             return one.id.as_str() == id;
         }
         holds(&self.tree, place(id), id, 0)
+    }
+
+    /// Whether the events of another are all among them.
+    #[verus_spec(r =>
+        ensures
+            r == more.ids().subset_of(self.ids()),
+    )]
+    pub(crate) fn has_all(&self, more: &Self) -> bool {
+        proof! {
+            use_type_invariant(self);
+            use_type_invariant(more);
+        }
+        inside(&more.tree, &self.tree, 0)
     }
 
     /// Whether both are the same events.
@@ -795,10 +799,7 @@ impl Union {
             r.ids() == Set::<Text>::empty(),
     )]
     pub(crate) fn none() -> Self {
-        Self {
-            trees: Vec::new(),
-            held: 0,
-        }
+        Self { trees: Vec::new() }
     }
 
     /// These events and some more.
@@ -812,24 +813,29 @@ impl Union {
             use_type_invariant(more);
             lemma_leaves_pushed(self.trees@, &more.tree);
         }
-        let Self { mut trees, held } = self;
+        let Self { mut trees } = self;
         trees.push(same(&more.tree));
-        Self {
-            trees,
-            held: held.saturating_add(more.held),
-        }
+        Self { trees }
     }
 
-    /// All of them.
+    /// All of them. It takes the steps of going through each set, and the bytes
+    /// of the forks it makes.
     #[verus_spec(r =>
         ensures
-            r.ids() == self.ids(),
+            match r {
+                Ok(r) => r.ids() == self.ids(),
+                Err(why) => why == Ended::Lacks(Lacks::Budget),
+            },
     )]
-    pub(crate) fn all(self) -> Behind {
+    pub(crate) fn all(self, budget: &Budget) -> Result<Behind, Ended> {
         proof! { use_type_invariant(&self); }
-        let Self { trees, held } = self;
+        let Self { trees } = self;
+        if trees.len() > 1 {
+            budget.spend((trees.len() as u64 / 2).saturating_add(several(&trees) / 8))?;
+        }
         let mut made: u64 = 0;
         let tree = gathered(trees, 0, &mut made);
-        holding(tree, held, made)
+        hold_forks(budget, made)?;
+        Ok(Behind { tree })
     }
 }

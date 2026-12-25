@@ -401,7 +401,7 @@ pub(crate) fn search_rows(
         i += 1;
     }
     let rows = rows as u64;
-    let read = events.saturating_mul(rows) / 128;
+    let read = events.saturating_mul(rows) / 32;
     budget.spend((sum.saturating_mul(rows) / 1024).saturating_add(read))
 }
 
@@ -579,19 +579,6 @@ pub(crate) fn look_behind(budget: &Budget, of: &Vec<Line>) -> Result<(), Ended> 
     budget.spend(all_events(of) / 128)
 }
 
-/// Takes the steps of bringing together the events behind these rows: those of
-/// each are put among the others.
-#[verus_spec(r =>
-    ensures
-        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
-)]
-pub(crate) fn join_behind(budget: &Budget, of: &Vec<Line>) -> Result<(), Ended> {
-    if of.len() < 2 {
-        return Ok(());
-    }
-    budget.spend((of.len() as u64 / 2).saturating_add(all_events(of) / 8))
-}
-
 /// How many events stand behind these rows, each counted for every row it is
 /// behind.
 #[verus_spec]
@@ -626,12 +613,8 @@ pub(crate) fn look_among(budget: &Budget, of: &Vec<Known>, events: usize) -> Res
     ))]
     while i < of.len() {
         let rows = &of[i].found.rows;
-        if all_events(rows) > 1 {
-            join_behind(budget, rows)?;
-            budget.spend(events.saturating_mul(2))?;
-        } else {
-            budget.spend(events / 128 + 1)?;
-        }
+        let some = if all_events(rows) > 1 { 24 } else { 128 };
+        budget.spend(events / some + 1)?;
         i += 1;
     }
     Ok(())

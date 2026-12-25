@@ -160,6 +160,7 @@ fn keys_again(of: &Keys) -> Keys {
         forall|f: World, rule: means::Alert| #[trigger] is_known(*of, f, rule) ==> is_known(r, f, rule),
 )]
 pub(crate) fn found_again(of: &Found) -> Found {
+    proof! { use_type_invariant(of); }
     Found {
         rows: lines_again(&of.rows),
         keys: keys_again(&of.keys),
@@ -203,14 +204,19 @@ fn one_known(w: &Here<'_>, rule: &Alert, rows: &Vec<Line>) -> Result<Found, Ende
     let (keys, why) = known_by(w, rule, rows)?;
     match why {
         Some(why) => Err(why),
-        None => Ok(Found {
-            rows: lines_again(rows),
-            keys,
-            events: match rule.dedup {
-                Some(Dedup::SameEvents(_)) => Some(all_behind(rows)),
-                _ => None,
-            },
-        }),
+        None => {
+            let looks = matches!(rule.dedup, Some(Dedup::SameEvents(_))) || rule.consumes.is_some();
+            let events = if looks {
+                Some(all_behind(rows, w.budget)?)
+            } else {
+                None
+            };
+            Ok(Found {
+                rows: lines_again(rows),
+                keys,
+                events,
+            })
+        }
     }
 }
 

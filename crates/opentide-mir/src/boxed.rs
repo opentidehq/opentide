@@ -21,6 +21,7 @@ use opentide_semantics::value::{Record, Text, Value as Means, one as formal_one,
 use opentide_semantics::words::BoxRows;
 
 use crate::behind::{Behind, Union};
+use crate::budget::Budget;
 use crate::constant::set;
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
@@ -50,7 +51,6 @@ use crate::value::Value;
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
 use crate::view::{arguments_of, opaque_of, plan_of, plans_of};
-use crate::work::join_behind;
 
 verus! {
 
@@ -235,9 +235,12 @@ fn with_more(of: &Line, more: &Row) -> Line {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     ensures
-        r.ids() == behind(tables_of(of@).flatten()),
+        match r {
+            Ok(r) => r.ids() == behind(tables_of(of@).flatten()),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
 )]
-fn all_behind(of: &Vec<Vec<Line>>) -> Behind {
+fn all_behind(of: &Vec<Vec<Line>>, budget: &Budget) -> Result<Behind, Ended> {
     let mut out = Union::none();
     let mut i: usize = 0;
     proof_decl! { let ghost all = tables_of(of@); }
@@ -288,21 +291,24 @@ fn all_behind(of: &Vec<Vec<Line>>) -> Behind {
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }
-    out.all()
+    out.all(budget)
 }
 
 /// The rows of an answer to all inputs together.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     ensures
-        Ok::<Table, opentide_semantics::env::Stop>(lines_of(r@)) == said_of_all(
-            Reply::Gives(value_of(*v)),
-            tables_of(inputs@),
-        ),
+        match r {
+            Ok(r) => Ok::<Table, opentide_semantics::env::Stop>(lines_of(r@)) == said_of_all(
+                Reply::Gives(value_of(*v)),
+                tables_of(inputs@),
+            ),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
 )]
-fn answer_rows(v: &Value, inputs: &Vec<Vec<Line>>) -> Vec<Line> {
+fn answer_rows(v: &Value, inputs: &Vec<Vec<Line>>, budget: &Budget) -> Result<Vec<Line>, Ended> {
     let all = elements(v);
-    let behind_all = all_behind(inputs);
+    let behind_all = all_behind(inputs, budget)?;
     let none: Option<Vec<String>> = None;
     let mut out: Vec<Line> = Vec::with_capacity(all.len());
     let mut i: usize = 0;
@@ -358,7 +364,7 @@ fn answer_rows(v: &Value, inputs: &Vec<Vec<Line>>) -> Vec<Line> {
         assert(given.take(i as int) =~= given);
         assert(present_rows(value_of(*v)) == given.filter(is_row));
     }
-    out
+    Ok(out)
 }
 
 /// What an answer makes of a row.
@@ -500,18 +506,8 @@ fn answer_all(
         Err(why) => Err(why),
     };
     proof_decl! { let ghost known = said; }
-    let mut i: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= inputs@.len(),
-        decreases inputs@.len() - i,
-    ))]
-    while i < inputs.len() {
-        join_behind(w.budget, &inputs[i])?;
-        i += 1;
-    }
     let r = match said {
-        Ok(v) => Ok(answer_rows(&v, inputs)),
+        Ok(v) => answer_rows(&v, inputs, w.budget),
         Err(why) => Err(why),
     };
     proof! {

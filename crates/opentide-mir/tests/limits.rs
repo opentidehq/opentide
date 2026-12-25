@@ -1101,33 +1101,160 @@ fn rows_with_many_events_behind_them_are_evaluated() {
     }
 }
 
-/// What reads the events behind rows takes steps: rows share them, so they can
-/// be far more than the rows.
+/// The last `last` rows of a `scan` that counts the events of one half, which
+/// have nearly the same events behind them.
+fn running_rows(half: i64, count: i64, last: i64) -> Json {
+    let half = json!({"test": field("half"), "op": "eq", "values": [{"const": half}], "missing": "unknown"});
+    let own = json!({"node": "filter", "input": source(), "where": half});
+    let mut scan = state(
+        &json!({"const": 0}),
+        &call("add", &json!([field("n"), {"const": 1}])),
+    );
+    scan["input"] = json!({"node": "map", "input": own, "keep": ["u"], "set": []});
+    scan["emit"] = json!({"test": field("n"), "op": "gt",
+        "values": [{"const": count / 2 - last}], "missing": "unknown"});
+    scan
+}
+
+/// The events of two halves, one after the other in turn.
+fn halved(i: usize) -> Row {
+    let half = Value::Int(i64::try_from(i % 2).unwrap());
+    vec![("u".to_owned(), Value::Int(1)), ("half".to_owned(), half)]
+}
+
+/// What brings together, holds or compares the events behind rows takes steps:
+/// rows share them, so they can be far more than the rows. Each is evaluated
+/// with the steps it takes, and lacks some with a few less, so none of them is
+/// left out.
 #[test]
 fn events_behind_rows_take_steps() {
-    let count = call("add", &json!([field("n"), {"const": 1}]));
-    let scan = state(&json!({"const": 0}), &count);
-    let trace = events(3_000, user);
-    let few = 400_000;
-    assert!(given(&json!({"main": scan}), &trace, Some(few)).is_ok());
-    let schedule = json!({"every": "5m", "lookback": "10000h"});
-    let by_event = json!({"schedule": schedule, "unit": "event"});
-    let by_run = json!({"schedule": schedule, "unit": "run"});
-    let group = grouped(&scan);
-    let join = json!({"node": "join", "kind": "inner", "left": scan, "right": scan,
-        "on": [[field("$id"), field("$id")]], "missing_key": "drop"});
-    for (what, plan, alert) in [
-        ("a group of them", &group, &Json::Null),
-        ("a join of them", &join, &Json::Null),
-        ("an alert for each set of them", &scan, &by_event),
-        ("an alert with all of them", &scan, &by_run),
+    let trace = events(2_000, halved);
+    let mut twice = events(2_000, halved);
+    twice.times.push(twice.times[0] + 5 * MINUTE);
+    let mut tens = events(2_000, |i| {
+        vec![("u".to_owned(), Value::Int(i64::try_from(i).unwrap() % 10))]
+    });
+    let end = tens.times[0];
+    tens.times = (0..20).map(|run| end + run * 5 * MINUTE).collect();
+
+    let left = |last| running_rows(0, 2_000, last);
+    let right = |last| running_rows(1, 2_000, last);
+    let both = json!({"node": "union", "inputs": [left(100), right(100)]});
+    let join = json!({"node": "join", "kind": "inner", "left": left(20), "right": right(20),
+        "on": [[field("u"), field("u")]], "missing_key": "drop", "clash": "left"});
+    let apply = json!({"node": "apply", "input": left(1), "plan": right(300), "kind": "inner",
+        "params": []});
+    let step = |name: &str, input: Json| {
+        json!({"name": name, "input": input,
+        "by": [field("u")], "times": 1})
+    };
+    let steps = json!([step("a", left(100)), step("b", right(100))]);
+    let rule = |more: Json| {
+        let mut alert = json!({"schedule": {"every": "5m", "lookback": "10000h"}, "unit": "row"});
+        let more = more.as_object().unwrap().clone();
+        alert.as_object_mut().unwrap().extend(more);
+        alert
+    };
+    let same = rule(json!({"dedup": {"by": "events", "for": "24h"}}));
+    let all = state(
+        &json!({"const": 0}),
+        &call("add", &json!([field("n"), {"const": 1}])),
+    );
+    let none = Json::Null;
+    let mut wrong = Vec::new();
+    for (what, plan, alert, trace, takes) in [
+        ("join", &join, &none, &trace, 305_175),
+        ("apply", &apply, &none, &trace, 222_167),
+        ("group", &grouped(&both), &none, &trace, 68_969),
+        (
+            "sequence",
+            &sequence(&steps, "one"),
+            &none,
+            &trace,
+            1_269_531,
+        ),
+        (
+            "unit event",
+            &both,
+            &rule(json!({"unit": "event"})),
+            &trace,
+            1_230_468,
+        ),
+        (
+            "unit run",
+            &both,
+            &rule(json!({"unit": "run"})),
+            &trace,
+            45_774,
+        ),
+        ("all rows", &all, &none, &trace, 38_939),
+        (
+            "all rows in an alert",
+            &all,
+            &rule(json!({"unit": "run"})),
+            &trace,
+            43_944,
+        ),
+        ("dedup", &both, &same, &trace, 1_269_531),
+        ("dedup of two runs", &both, &same, &twice, 4_941_406),
+        (
+            "consumes",
+            &grouped(&source()),
+            &rule(json!({"consumes": {"per": [field("u")]}})),
+            &tens,
+            67_138,
+        ),
     ] {
         let plans = json!({"main": plan});
-        assert!(
-            matches!(raised(&plans, alert, &trace, Some(few)), Err(Lacks::Budget)),
-            "{what}"
-        );
+        let with = |steps| raised(&plans, alert, trace, Some(steps));
+        if with(takes + takes / 50).is_err() {
+            wrong.push(format!("{what} takes more"));
+        }
+        if !matches!(with(takes - takes / 10), Err(Lacks::Budget)) {
+            wrong.push(format!("{what} takes less"));
+        }
     }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// The events behind a joined row are a set of its own, made of what the sets of
+/// both rows share. Its bytes are counted, however many steps there are.
+#[test]
+fn joined_events_lack_memory() {
+    let trace = events(8_000, halved);
+    let apply = json!({"node": "apply", "input": running_rows(0, 8_000, 1),
+        "plan": running_rows(1, 8_000, 3_900), "kind": "inner", "params": []});
+    assert!(matches!(
+        given(&json!({"main": apply}), &trace, Some(u64::MAX)),
+        Err(Lacks::Budget)
+    ));
+}
+
+/// Each event with the count of its user: the rows share the events of a user.
+#[test]
+fn each_event_with_its_count_is_evaluated() {
+    let trace = events(3_000, |i| {
+        vec![("u".to_owned(), Value::Int(i64::try_from(i).unwrap() % 30))]
+    });
+    let join = json!({"node": "join", "kind": "inner", "left": source(),
+        "right": grouped(&source()), "on": [[field("u"), field("u")]],
+        "missing_key": "drop", "clash": "left"});
+    let got = given(&json!({"main": join}), &trace, Some(FEW)).map_or(0, |all| all[0].rows.len());
+    assert_eq!(got, 3_000);
+}
+
+/// A day of a rule that consumes what its alerts read.
+#[test]
+fn an_ordinary_rule_that_consumes_is_evaluated() {
+    let mut trace = events(1_700, |i| {
+        vec![("u".to_owned(), Value::Int(i64::try_from(i).unwrap() % 10))]
+    });
+    let end = trace.times[0];
+    trace.times = (0..48).rev().map(|run| end - run * 30 * MINUTE).collect();
+    let alert = json!({"schedule": {"every": "5m", "lookback": "5m"}, "unit": "row",
+        "consumes": {"per": [field("u")]}});
+    let plans = json!({"main": grouped(&source())});
+    assert!(raised(&plans, &alert, &trace, Some(4 * FEW)).is_ok());
 }
 
 /// What a run gives can go to another thread.

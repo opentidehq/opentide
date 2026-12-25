@@ -28,7 +28,7 @@ use crate::family::agrees;
 use crate::fresh::all_behind;
 use crate::given::Ended;
 #[cfg(verus_keep_ghost)]
-use crate::given::{ends, lacking};
+use crate::given::{Lacks, ends, lacking};
 use crate::keyed::same_keys;
 use crate::module::Term;
 use crate::past::{Known, Past};
@@ -252,11 +252,18 @@ pub open(crate) spec fn reaches(f: World, of: Known, time: int) -> bool {
     requires
         keys@.len() == w.events@.len(),
     ensures
-        forall|f: World, time: int| suits(*w, f) && keys_for(keys@, f, per) ==> #[trigger] reaches(
-            f, *of, time) == (r matches Some(at) && time <= at),
+        match r {
+            Ok(r) => forall|f: World, time: int| suits(*w, f) && keys_for(keys@, f, per)
+                ==> #[trigger] reaches(f, *of, time) == (r matches Some(at) && time <= at),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
 )]
-fn last_of(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Known) -> Option<i64> {
-    let ids = all_behind(&of.found.rows);
+fn last_of(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Known) -> Result<Option<i64>, Ended> {
+    proof! { use_type_invariant(&of.found); }
+    let ids = match &of.found.events {
+        Some(all) => all.again(),
+        None => all_behind(&of.found.rows, w.budget)?,
+    };
     let mut last: Option<i64> = None;
     let mut i: usize = 0;
     proof_decl! {
@@ -289,7 +296,7 @@ fn last_of(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Known) -> Option<i
         proof! {
             assert(all[i as int] == seen.means());
         }
-        if later && keys[i].is_some() && ids.has(v.id.as_str()) {
+        if later && keys[i].is_some() && ids.has_all(&seen.behind()) {
             last = Some(v.time);
             proof! {
                 assert(has(i as int, v.time as int));
@@ -321,7 +328,7 @@ fn last_of(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Known) -> Option<i
             }
         }
     }
-    last
+    Ok(last)
 }
 
 /// The same for each alert.
@@ -331,11 +338,18 @@ fn last_of(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Known) -> Option<i
     requires
         keys@.len() == w.events@.len(),
     ensures
-        r@.len() == of@.len(),
-        forall|f: World, i: int, time: int| suits(*w, f) && keys_for(keys@, f, per) && 0 <= i < of@.len()
-            ==> #[trigger] reaches(f, of@[i], time) == (r@[i] matches Some(at) && time <= at),
+        match r {
+            Ok(r) => r@.len() == of@.len() && forall|f: World, i: int, time: int|
+                suits(*w, f) && keys_for(keys@, f, per) && 0 <= i < of@.len() ==> #[trigger] reaches(
+                    f, of@[i], time) == (r@[i] matches Some(at) && time <= at),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
 )]
-fn all_last(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Vec<Known>) -> Vec<Option<i64>> {
+fn all_last(
+    w: &Here<'_>,
+    keys: &Vec<Option<Vec<Value>>>,
+    of: &Vec<Known>,
+) -> Result<Vec<Option<i64>>, Ended> {
     let mut out: Vec<Option<i64>> = Vec::with_capacity(of.len());
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -350,10 +364,10 @@ fn all_last(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Vec<Known>) -> Ve
     while i < of.len() {
         proof_with! { Ghost(per) }
         let last = last_of(w, keys, &of[i]);
-        out.push(last);
+        out.push(last?);
         i += 1;
     }
-    out
+    Ok(out)
 }
 
 verus! {
@@ -573,7 +587,7 @@ pub(crate) fn unconsumed<'a>(
         look_among(w.budget, &past.known, w.events.len())?;
         proof_with! { Ghost(terms) }
         let last = all_last(w, &keys, &past.known);
-        last
+        last?
     } else {
         Vec::new()
     };

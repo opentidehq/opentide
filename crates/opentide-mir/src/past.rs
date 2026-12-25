@@ -37,7 +37,8 @@ pub(crate) struct Found {
     pub(crate) rows: Vec<Line>,
     /// What it is known by.
     pub(crate) keys: Keys,
-    /// The events behind its rows, where the rule compares alerts by them.
+    /// The events behind its rows, where a later alert or
+    /// run looks for them.
     pub(crate) events: Option<Behind>,
 }
 
@@ -94,6 +95,14 @@ pub(crate) struct Past {
 
 verus! {
 
+impl Found {
+    /// The events are those of its rows.
+    #[verifier::type_invariant]
+    pub(crate) open(crate) spec fn wf(self) -> bool {
+        self.events matches Some(all) ==> all.ids() == behind(rows_in(self))
+    }
+}
+
 /// The rows of an alert, to the definition.
 pub open(crate) spec fn rows_in(of: Found) -> Table {
     lines_of(of.rows@)
@@ -104,10 +113,11 @@ pub open(crate) spec fn all_rows_in(of: Seq<Found>) -> Seq<Table> {
     of.map_values(|x: Found| rows_in(x))
 }
 
-/// Whether an alert's keys are those it has in a world, and its events its own.
+/// Whether an alert's keys are those it has in a world, with its events where
+/// `dedup` reads them.
 pub open(crate) spec fn is_known(of: Found, f: World, rule: means::Alert) -> bool {
     &&& keys_are(of.keys, f, rule, rows_in(of))
-    &&& of.events matches Some(all) ==> all.ids() == behind(rows_in(of))
+    &&& rule.dedup matches Some(means::Dedup::SameEvents(_)) ==> of.events is Some
 }
 
 /// Whether the keys of some are, in every world.

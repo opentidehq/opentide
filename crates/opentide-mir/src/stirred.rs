@@ -506,8 +506,7 @@ fn state_after(
         }
     }
     let made = made?;
-    let mut from = from.again();
-    from.add(&line.behind);
+    let from = from.with(&line.behind, w.budget)?;
     Ok((made, from))
 }
 
@@ -558,8 +557,7 @@ fn output(
     proof! { assert(lines_of(out@) =~= Seq::empty()); }
     match said {
         Ok(Truth::True) => {
-            let mut behind = line.behind.again();
-            behind.share(from);
+            let behind = line.behind.with(from, w.budget)?;
             out.push(Line { row, behind });
             proof! { assert(lines_of(out@) =~= seq![line_of(out@[0])]); }
             Ok(out)
@@ -585,12 +583,9 @@ fn stir(w: &Here<'_>, p: &Plan, line: &Line, was: Stirs, at: Scope<'_>) -> Resul
     proof! { reveal(stirred); }
     proof_decl! { let ghost before = stirs_of(was); }
     let before_it = w.budget.held();
-    let old = state_bytes(&was.state, &was.from)?;
-    // A row over the state, and the new state while the old one is there. Both
-    // states share the events behind them.
-    w.budget
-        .hold(old.saturating_sub(was.from.bytes()).saturating_mul(2))?;
-    w.budget.spend(line.behind.many() / 8)?;
+    let old = state_bytes(&was.state)?;
+    // A row over the state, and the new state while the old one is there.
+    w.budget.hold(old.saturating_mul(2))?;
     let row = row_over(&line.row, &was.state);
     let on = Scope { row: &row, ..at };
     let after = state_after(w, p, line, &was.state, &was.from, on);
@@ -628,7 +623,7 @@ fn stir(w: &Here<'_>, p: &Plan, line: &Line, was: Stirs, at: Scope<'_>) -> Resul
     let mut more = more?;
     proof! { assert(lines_of(out@ + more@) =~= lines_of(out@) + lines_of(more@)); }
     // The new state takes the place of the old one, and the rows stay.
-    let new = state_bytes(&state, &from)?;
+    let new = state_bytes(&state)?;
     let stays = before_it.saturating_sub(old).saturating_add(new);
     keep_lines(w.budget, stays, &more)?;
     out.append(&mut more);
@@ -709,7 +704,7 @@ pub(crate) fn scan_rows(
     start: &Row,
     at: Scope<'_>,
 ) -> Result<Vec<Line>, Ended> {
-    w.budget.hold(state_bytes(start, &Behind::none())?)?;
+    w.budget.hold(state_bytes(start)?)?;
     let mut stirs = Stirs {
         state: map_again(start),
         from: Behind::none(),

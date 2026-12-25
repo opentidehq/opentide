@@ -52,7 +52,7 @@ use crate::rows::to_table;
 use crate::scope::{Here, Scope};
 #[cfg(verus_keep_ghost)]
 use crate::sides::all_matches;
-use crate::size::{hold_behind, hold_line};
+use crate::size::hold_line;
 use crate::some_groups::events_behind;
 #[cfg(verus_keep_ghost)]
 use crate::stand::key_of;
@@ -571,10 +571,11 @@ fn all_links(
     ensures
         match r {
             Ok(r) => line_of(r) == chain_row(lines_of(rows@), names_in(*p), ints_of(chain@)),
-            Err(why) => why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Module),
+            Err(why) => why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Module) || why
+                == Ended::Lacks(Lacks::Budget),
         },
 )]
-fn row_of(p: &Plan, rows: &Vec<Line>, chain: &Vec<usize>) -> Result<Line, Ended> {
+fn row_of(p: &Plan, rows: &Vec<Line>, chain: &Vec<usize>, budget: &Budget) -> Result<Line, Ended> {
     let Plan::Path {
         first, last, hops, ..
     } = p
@@ -594,7 +595,7 @@ fn row_of(p: &Plan, rows: &Vec<Line>, chain: &Vec<usize>) -> Result<Line, Ended>
     set(&mut row, hops.clone(), how_many(chain.len())?);
     Ok(Line {
         row,
-        behind: events_behind(rows, chain),
+        behind: events_behind(rows, chain, budget)?,
     })
 }
 
@@ -674,11 +675,11 @@ fn told(
         if min <= chain.len() as u64 && links[last].ends {
             hold_line(budget, &rows[chain[0]], 1)?;
             hold_line(budget, &rows[last], 1)?;
-            hold_behind(budget, rows, chain)?;
+            budget.hold((chain.len() as u64).saturating_mul(16))?;
             let wide = (rows[chain[0]].row.len() as u64).saturating_add(4);
             let next = &rows[last].row;
             lay_columns(budget, wide, next.len() as u64, widths(next))?;
-            out.push(row_of(p, rows, chain)?);
+            out.push(row_of(p, rows, chain, budget)?);
             proof! { assert(lines_of(out@) =~= was.push(row(own))); }
         }
         i += 1;

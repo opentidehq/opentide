@@ -878,8 +878,11 @@ proof fn lemma_is_after(
         forall|f: World, s: Sees| #[trigger]
             is_here(w, at, f, s) ==> agrees(w, found, looked(f.env, search(h, p, f, s.part(3)), s)),
         match found {
-            Ok(found) => r matches Ok(r) && forall|f: World, s: Sees| #[trigger]
-                formal::rows_of(search(h, p, f, s), found, h.limits@.len()) == r,
+            Ok(found) => match r {
+                Ok(r) => forall|f: World, s: Sees| #[trigger]
+                    formal::rows_of(search(h, p, f, s), found, h.limits@.len()) == r,
+                Err(why) => why == Ended::Lacks(Lacks::Budget),
+            },
             Err(why) => r == Err::<Table, _>(why),
         },
     ensures
@@ -977,8 +980,8 @@ fn hunted(
     let r = match found {
         Ok(found) => {
             proof_with! { Ghost(*w) }
-            let rows = occurred::rows_of(h, p, &found);
-            Ok(rows)
+            let rows = occurred::rows_of(h, p, &found, w.budget);
+            rows
         }
         Err(why) => Err(why),
     };
