@@ -6,6 +6,8 @@
 //!
 //! A field this module does not know counts, so it can only make two blocks
 //! differ. #5148 compares the lowered plans in place of the queries' text.
+//!
+//! Verus: pending #5382
 
 use opentide_core::json::Json;
 use opentide_core::tree::{Node, Value};

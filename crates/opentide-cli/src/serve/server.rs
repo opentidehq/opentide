@@ -945,4 +945,121 @@ mod tests {
             "dca7015199a10e069c267f7485ce26dac9e49b1e989dedd6db2c5e58add16e5f"
         );
     }
+
+    use crate::serve::Plan;
+
+    /// Runs that print an empty document.
+    struct Quiet;
+
+    impl Runner for Quiet {
+        fn plan(&self, request: &RunRequest) -> Plan {
+            Plan {
+                words: request.argv.clone(),
+                ..Plan::default()
+            }
+        }
+
+        fn run(&self, _: &RunRequest, plan: &Plan, job: &Arc<Job>, _: EventSink) -> RunOutcome {
+            job.finish();
+            crate::serve::runner::document(&plan.words, "{}", 0)
+        }
+
+        fn interrupt(&self) {}
+
+        fn invalidate(&self, _: &[String]) {}
+    }
+
+    /// A server and the messages it wrote.
+    fn recorded() -> (Server, Arc<Mutex<Vec<Json>>>) {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let write: Writer = {
+            let written = Arc::clone(&written);
+            Box::new(move |message: &str| {
+                written
+                    .lock()
+                    .unwrap()
+                    .push(Json::parse(message).unwrap_or(Json::Null));
+                Ok(())
+            })
+        };
+        (Server::new(write, Arc::new(Quiet), "1.0.0"), written)
+    }
+
+    fn inline(text: &str) -> Box<dyn Read + Send> {
+        Box::new(std::io::Cursor::new(text.as_bytes().to_vec()))
+    }
+
+    /// The messages a read brought are all taken before the first run starts:
+    /// a cancellation that came with it stops it.
+    #[test]
+    fn a_server_reading_its_own_input_sees_a_cancel_before_the_run_it_names() {
+        let (server, written) = recorded();
+        server.read_inline(inline(concat!(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"run\",\"params\":{\"argv\":[\"info\"]}}\n",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"$/cancelRequest\",\"params\":{\"id\":1}}\n",
+        )));
+        assert!(server.serve(&|| false), "the input ended");
+        let written = written.lock().unwrap();
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0].get("id"), Some(&Json::Int(1)));
+        assert_eq!(
+            written[0]
+                .get("result")
+                .and_then(|result| result.get("exit_code")),
+            Some(&Json::Int(i64::from(INTERRUPTED_EXIT_CODE)))
+        );
+    }
+
+    #[test]
+    fn a_server_reads_nothing_itself_without_an_input_of_its_own_or_after_its_end() {
+        let (server, _written) = recorded();
+        assert!(!server.pump());
+        server.read_inline(inline("\n"));
+        assert!(server.pump(), "a line came");
+        assert!(!server.pump(), "the input ended");
+        assert!(!server.reads_inline());
+        assert!(
+            server.serve(&|| false),
+            "the end of input closes the server"
+        );
+    }
+
+    #[test]
+    fn an_answer_to_no_request_of_the_servers_is_an_invalid_request() {
+        let (server, written) = recorded();
+        server.receive(br#"{"jsonrpc":"2.0","id":"theirs-1","result":{}}"#);
+        let written = written.lock().unwrap();
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0].get("id"), Some(&Json::str("theirs-1")));
+        assert_eq!(
+            written[0].get("error").and_then(|error| error.get("code")),
+            Some(&Json::Int(INVALID_REQUEST))
+        );
+    }
+
+    #[test]
+    fn a_second_initialize_keeps_the_requests_still_waiting() {
+        let (server, written) = recorded();
+        server.enable_fetch();
+        let fetcher = server
+            .inner
+            .fetch
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(fetcher, _)| Arc::clone(fetcher))
+            .expect("fetch is on");
+        let (id, mut reply) = fetcher.ask(Json::Null);
+        server.enable_fetch();
+        server.receive(format!(r#"{{"jsonrpc":"2.0","id":"{id}","result":7}}"#).as_bytes());
+        assert_eq!(reply.try_recv().expect("answered"), Ok(Json::Int(7)));
+        assert_eq!(written.lock().unwrap().len(), 1, "only the request");
+    }
+
+    #[test]
+    fn a_document_that_is_no_object_is_digested_as_it_is() {
+        let digest = |text: &str| commands_digest(&Json::parse(text).unwrap());
+        assert_ne!(digest("[1]"), digest("[2]"));
+        assert_eq!(digest("[1]"), opentide_core::text::sha256_hex(b"[1]"));
+    }
 }

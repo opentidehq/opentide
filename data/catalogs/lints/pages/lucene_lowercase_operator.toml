@@ -1,7 +1,7 @@
 code = "lucene_lowercase_operator"
 title = 'A lower-case operator is a search word'
 why = 'The query searches for the word `and`, `or` or `not` instead of combining the terms. It then matches events that you did not want, or the opposite of what you meant.'
-how = 'A word `and`, `or` or `not` that is not all upper case stands between two clauses. Not reported: the word at the start or end of the query, or in quotes.'
+how = 'A word `and`, `or` or `not` that is not all upper case stands between two clauses, or a `not` starts the query before a field. Not reported: any other word at the start, a word at the end, or one in quotes.'
 fix = 'Write the operator in upper case: `AND`, `OR`, `NOT`.'
 ignore = 'You really search for that word. Then put it in quotes to make that clear.'
 platforms = ["elastic", "graylog", "carbon_black_cloud"]
@@ -12,6 +12,13 @@ language = "lucene"
 note = '`and` is a search term here.'
 text = '''
 process.name:cmd.exe and user.name:admin
+'''
+
+[[finds]]
+language = "lucene"
+note = 'The `not` is a search term, so nothing is left out.'
+text = '''
+not user.name:admin
 '''
 
 [[accepts]]

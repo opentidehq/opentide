@@ -775,7 +775,7 @@ pub fn show(name: &str, repo: &Path, refresh: bool, network: Network<'_>, json: 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::commands::result::ExitCode;
 
@@ -881,14 +881,14 @@ mod tests {
     /// the recording proxy (nothing is recorded or written): each request's
     /// path gets the status and body *answers* name for it, else a 404.
     /// Several answers for one path are given in turn, the last one from then on.
-    struct Catalogue {
+    pub(crate) struct Catalogue {
         _proxy: opentide_cassette::Proxy,
         _ca: tempfile::NamedTempFile,
-        env: Env,
+        pub(crate) env: Env,
     }
 
     impl Catalogue {
-        fn serving(answers: &[(&str, u16, &str)]) -> Self {
+        pub(crate) fn serving(answers: &[(&str, u16, &str)]) -> Self {
             use std::io::{Read as _, Write as _};
             let mut answers: Vec<(String, u16, String)> = answers
                 .iter()
@@ -925,7 +925,10 @@ mod tests {
             });
             let proxy = opentide_cassette::Proxy::start(
                 opentide_cassette::Mode::Record {
-                    routes: std::collections::BTreeMap::from([(RAW_HOST.to_owned(), upstream)]),
+                    routes: std::collections::BTreeMap::from([
+                        (RAW_HOST.to_owned(), upstream.clone()),
+                        (API_HOST.to_owned(), upstream),
+                    ]),
                 },
                 opentide_cassette::Redaction::default(),
             )
@@ -1209,5 +1212,166 @@ mod tests {
         }
         let report = show("Fancy", repo.path(), false, network(&served.env), true);
         assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    }
+
+    #[derive(Clone, Default)]
+    struct Logged(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Logged {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The log lines `run` writes as JSON, `debug` ones with them when asked.
+    pub(crate) fn logged(debug: bool, run: impl FnOnce()) -> String {
+        let buffer = Logged::default();
+        let sink: crate::logging::Sink = std::sync::Arc::new(std::sync::Mutex::new(buffer.clone()));
+        let config = crate::logging::Config {
+            debug,
+            quiet: false,
+            json_lines: true,
+            colour: crate::render::text::Colour::None,
+        };
+        let redactor = crate::redact::Redactor::new(Vec::new(), Vec::new());
+        let layer = crate::logging::LogLayer::new(config, sink, redactor, || "t".to_owned());
+        tracing::subscriber::with_default(crate::logging::subscriber(layer), run);
+        String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap()
+    }
+    #[test]
+    fn a_networks_debug_form_hides_the_proxy() {
+        let env = Env::default();
+        let network = Network {
+            env: &env,
+            proxy: Some("http://ana:hunter2@proxy:8080"),
+            interrupted: &never,
+        };
+        assert_eq!(
+            format!("{network:?}"),
+            "Network { proxy: Some(\"***\"), .. }"
+        );
+    }
+
+    #[test]
+    fn a_rejected_source_or_ref_falls_back_and_is_logged() {
+        let mut manifest = None;
+        let log = logged(false, || {
+            manifest = Some(parsed(r#"{"source": " evil/skills ", "ref": "../x"}"#));
+        });
+        let manifest = manifest.unwrap();
+        assert_eq!(
+            (manifest.source.as_str(), manifest.git_ref.as_str()),
+            (DEFAULT_SOURCE, "main")
+        );
+        assert_eq!(
+            log,
+            "{\"source\":\"evil/skills\",\"fallback\":\"opentidehq/skills\",\
+             \"event\":\"skills_manifest_source_rejected\",\"level\":\"warning\",\"timestamp\":\"t\"}\n\
+             {\"ref\":\"../x\",\"fallback\":\"main\",\"event\":\"skills_manifest_ref_rejected\",\
+             \"level\":\"warning\",\"timestamp\":\"t\"}\n"
+        );
+        // A ref of spaces only is no ref.
+        assert_eq!(parsed(r#"{"ref": "  "}"#).git_ref, "main");
+    }
+
+    #[test]
+    fn a_tree_is_never_asked_for_a_ref_outside_the_repository() {
+        let env = Env::from_pairs([("HTTPS_PROXY", "http://127.0.0.1:9")]);
+        let mut read = None;
+        let log = logged(false, || read = Some(fetch_tree("../main", network(&env))));
+        assert_eq!(
+            read.unwrap(),
+            Err(Failure::Unusable("a ref outside the repository is named"))
+        );
+        assert_eq!(
+            log,
+            "{\"source\":\"opentidehq/skills\",\"ref\":\"../main\",\
+             \"event\":\"skills_tree_url_rejected\",\"level\":\"warning\",\"timestamp\":\"t\"}\n"
+        );
+    }
+
+    #[test]
+    fn a_file_list_that_is_cut_short_or_no_list_is_refused() {
+        const TREE: &str = "/repos/opentidehq/skills/git/trees/main?recursive=1";
+        let cases = [
+            (
+                r#"{"truncated": true, "tree": [{"type": "blob", "path": "a"}]}"#,
+                Err(Failure::Unusable("GitHub cut the list of files short")),
+            ),
+            (
+                r#"{"message": "Not Found"}"#,
+                Err(Failure::Unusable("the answer is not a list of files")),
+            ),
+            (
+                r#"{"truncated": false, "tree": [{"type": "tree", "path": "d"}, {"type": "blob", "path": "d/é"}]}"#,
+                Ok(vec!["d/é".to_owned()]),
+            ),
+        ];
+        for (body, expected) in cases {
+            let served = Catalogue::serving(&[(TREE, 200, body)]);
+            assert_eq!(fetch_tree("main", network(&served.env)), expected, "{body}");
+        }
+    }
+
+    #[test]
+    fn a_proxy_that_is_no_url_is_named_as_the_reason() {
+        let env = Env::default();
+        let message = load(
+            false,
+            Network {
+                env: &env,
+                proxy: Some("http://[proxy"),
+                interrupted: &never,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(
+            message,
+            unavailable(&Failure::Setup(
+                "the proxy is not a proxy URL: invalid IPv6 address".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn ctrl_c_during_the_wait_to_ask_again_stops_the_read() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let made = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let dropped = std::sync::Arc::clone(&made);
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                drop(stream);
+                dropped.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        let env = Env::from_pairs([("HTTPS_PROXY", proxy.as_str())]);
+        let pressed = || made.load(std::sync::atomic::Ordering::SeqCst);
+        let network = Network {
+            env: &env,
+            proxy: None,
+            interrupted: &pressed,
+        };
+        assert_eq!(
+            fetch_file("manifest.json", "main", network),
+            Err(Failure::Interrupted)
+        );
+    }
+
+    #[test]
+    fn each_failure_says_what_happened() {
+        assert_eq!(
+            Failure::TimedOut(RAW_HOST).to_string(),
+            "no answer from raw.githubusercontent.com in time"
+        );
+        assert_eq!(
+            Failure::Setup("the CA bundle does not read".into()).to_string(),
+            "the CA bundle does not read"
+        );
     }
 }

@@ -69,14 +69,13 @@ Parsed today: equality, `has`/`contains`/`startswith`/`endswith` (+ many `_cs` /
 
 - `hasprefix`, `!hasprefix`, `hasprefix_cs`, `!hasprefix_cs`
 - `hassuffix`, `!hassuffix`, `hassuffix_cs`, `!hassuffix_cs`
-- `has_ipv4`, `has_ipv4_prefix`, `has_any_ipv4`, `has_any_ipv4_prefix`
 - `!between`
 
 ### Highlights
 
 Canonical: the `KEYWORDS` table, [`crates/opentide-highlight/src/keywords/kql.rs`](../../../crates/opentide-highlight/src/keywords/kql.rs) (the tree-sitter `highlights.scm` it was written from is gone, #1231).
 
-Literal operator rows include `startswith_cs` / `endswith_cs` / `hasprefix*` / `hassuffix*` / `has_ipv4*`. A row for a token the lexer does not cut colours nothing: `opentide-kql`'s tests hold the lexer to the table.
+Literal operator rows include `startswith_cs` / `endswith_cs` / `hasprefix*` / `hassuffix*`. A row for a token the lexer does not cut colours nothing: `opentide-kql`'s tests hold the lexer to the table.
 
 ---
 
@@ -149,7 +148,7 @@ From [`crates/opentide-kql/src/lib.rs`](../../../crates/opentide-kql/src/lib.rs)
 
 ## Recommended backfill order
 
-1. Grammar tokens for `hasprefix*` / `hassuffix*` / `has_ipv4*` / `!between` + regenerate parser.
+1. Grammar tokens for `hasprefix*` / `hassuffix*` / `!between` + regenerate parser.
 2. Catalog `functions.toml`: all `series_*`, then `geo_*`, then `convert_*`.
 3. New `data/catalogs/kql/core/evaluate-plugins.toml`; wire completions after `evaluate`.
 4. Fix `hll_merge` kind; expand operator validity flags.

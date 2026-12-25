@@ -976,6 +976,37 @@ fn a_change_detection_prune_retires_what_this_change_added_then_deleted() {
     assert!(!record.exists());
 }
 
+/// #5396: the change then moved the rule to another workspace, whose run may
+/// have adopted the copy the record binds: it is live, and not deleted.
+#[test]
+fn a_change_detection_prune_keeps_what_this_change_added_then_moved_to_another_workspace() {
+    let ws = workspace(
+        "strategies = [\"PREVIEW\"]",
+        &[("b.yaml", bystander(OTHER))],
+    );
+    let record = bind_in_record(ws.path(), UUID, &[41]);
+    let text = rule(UUID, "STAGING");
+    added_then_deleted(ws.path(), "a.yaml", &text);
+    let other = ws.path().join("other/objects/rules");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("a.yaml"), text).unwrap();
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "move"]);
+    git(
+        ws.path(),
+        &["update-ref", "refs/remotes/origin/feature", "feature"],
+    );
+    let run = deploy(ws, PR_41_DIFF, &pruning_changes("sentinel_one"));
+    assert_eq!(run.calls, 0, "{:?}", run.seen);
+    assert!(record.exists());
+    assert!(
+        (run.sent.result.warnings.iter())
+            .any(|warning| warning.contains("is now in other/objects/rules/a.yaml")),
+        "{:?}",
+        run.sent.result.warnings
+    );
+}
+
 /// A change-detection run whose diff does not read does not know which rules
 /// it deleted: what this change's record binds is left too, and the run says
 /// so.

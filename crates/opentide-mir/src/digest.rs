@@ -977,6 +977,27 @@ fn hexadecimal(s: &[u8]) -> String {
     out
 }
 
+verus! {
+
+/// Where an identity stands among others: the first 64 bits of its SHA-256
+/// digest, so that nobody can choose many that stand in one place.
+pub(crate) closed spec fn place_of(id: opentide_semantics::value::Text) -> u64 {
+    formal::wide(formal::sha256(vstd::utf8::encode_utf8(id)), 0)
+}
+
+} // verus!
+
+/// The same.
+#[verus_spec(r =>
+    ensures
+        r == place_of(id@),
+)]
+pub(crate) fn place(id: &str) -> u64 {
+    let made = sha256(id.as_bytes());
+    proof! { assert(made@.len() == 32); }
+    wide(made.as_slice(), 0)
+}
+
 /// "The digest of a text's UTF-8 bytes, in lower-case hexadecimal."
 #[verus_spec(r =>
     ensures

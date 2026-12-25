@@ -11,6 +11,7 @@
 mod output_schema;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use opentide_cli::commands::deploy_send::Lines;
@@ -41,6 +42,8 @@ struct Scripted {
     refused: Option<&'static str>,
     /// Every held rule has another query than the repository's.
     drifted: bool,
+    /// The rules read back.
+    audited: Arc<AtomicUsize>,
 }
 
 impl Auditor for Scripted {
@@ -49,6 +52,7 @@ impl Auditor for Scripted {
         _: TenantContext<'a>,
         request: &'a AuditRequest,
     ) -> BoxFuture<'a, Result<Audit, AuditError>> {
+        self.audited.fetch_add(1, Ordering::SeqCst);
         let audit = if self.missing == Some(request.rule_id.as_str()) {
             Ok(Audit::without_held(AuditState::Missing, Vec::new()))
         } else if self.drifted {
@@ -116,6 +120,7 @@ fn scripted() -> (Scripted, Sent) {
             missing: None,
             refused: None,
             drifted: false,
+            audited: Arc::default(),
         },
         sent,
     )
@@ -193,8 +198,16 @@ fn env() -> Env {
 fn hygiene(ws: &Path, args: &Args, platform: Scripted) -> opentide_cli::commands::Report {
     let mut registry = Registry::new();
     registry.register(Box::new(platform)).unwrap();
+    hygiene_over(ws, args, &registry, &|| false)
+}
+
+fn hygiene_over(
+    ws: &Path,
+    args: &Args,
+    registry: &Registry,
+    interrupted: &(dyn Fn() -> bool + Sync),
+) -> opentide_cli::commands::Report {
     let env = env();
-    let never = || false;
     let repo = ws.to_string_lossy().into_owned();
     let lines = Lines {
         sink: Arc::new(Mutex::new(std::io::sink())),
@@ -216,12 +229,12 @@ fn hygiene(ws: &Path, args: &Args, platform: Scripted) -> opentide_cli::commands
             cwd: ws,
             proxy: None,
             version: "9.9.9",
-            interrupted: &never,
+            interrupted,
             now: "2026-12-23T00:30:00Z".parse().unwrap(),
             lines,
             debug: false,
         },
-        &registry,
+        registry,
     ))
 }
 
@@ -661,4 +674,389 @@ fn drift_notes_an_exclusion_that_expired_on_the_runs_date() {
         drift_at(ws.path(), "2027-01-11T00:00:00Z"),
         found(&["exclusion_expired"])
     );
+}
+
+fn failure(report: &opentide_cli::commands::Report) -> (&str, &str) {
+    let failure = report.outcome.failure.as_ref().unwrap();
+    (failure.code.as_str(), failure.message.as_str())
+}
+
+fn edit_rule(ws: &Path, stem: &str, from: &str, to: &str) {
+    let path = ws.join(format!("objects/rules/{stem}.yaml"));
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains(from), "{from} is not in {text}");
+    std::fs::write(path, text.replace(from, to)).unwrap();
+}
+
+/// Writes `uuid`'s record of one entry applied on `platform`'s `tenant`.
+fn applied(ws: &Path, uuid: &str, platform: &str, tenant: &str, name: &str, expires: &str) {
+    use opentide_workspace::state::exclusions::{Applied, Source, write};
+    write(
+        &opentide_workspace::fs::OsFs,
+        ws,
+        uuid,
+        platform,
+        tenant,
+        vec![Applied {
+            digest: format!("sha256:{}", "0".repeat(64)),
+            expires: Some(expires.into()),
+            name: name.into(),
+            source: Source::Rule,
+        }],
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_run_that_cannot_judge_says_why_and_sends_nothing() {
+    type Break = fn(&Path);
+    let ws_file: Break = |ws| {
+        std::fs::write(
+            ws.join(".opentide/configurations/exclusions.toml"),
+            "[[exclusions]]\nname = \"nameless owner\"\n",
+        )
+        .unwrap();
+    };
+    let state_is_a_file: Break = |ws| {
+        std::fs::create_dir_all(ws.join(".opentide/states")).unwrap();
+        std::fs::write(ws.join(".opentide/states/exclusions"), "").unwrap();
+    };
+    let drift_policy: Break = |ws| {
+        std::fs::write(
+            ws.join(".opentide/configurations/drift.toml"),
+            "default = \"both\"\n",
+        )
+        .unwrap();
+    };
+    for (break_it, code, message) in [
+        (ws_file, "exclusion_invalid", "exclusions.toml: "),
+        (
+            state_is_a_file,
+            "exclusion_state_unreadable",
+            ".opentide/states/exclusions/ does not read: ",
+        ),
+        (
+            drift_policy,
+            "drift_policy_invalid",
+            ".opentide/configurations/drift.toml:1:11: default must be report, tenant or \
+             repository, not \"both\"",
+        ),
+    ] {
+        let ws = workspace();
+        break_it(ws.path());
+        let (platform, sent) = scripted();
+        let report = hygiene(ws.path(), &rearm(), platform);
+        assert_eq!(outcome(&report), status("error", ExitCode::Usage), "{code}");
+        assert_eq!(report.outcome.command, "exclusions hygiene", "{code}");
+        let (found, why) = failure(&report);
+        assert_eq!(found, code);
+        assert!(why.starts_with(message), "{why}");
+        assert!(sent.lock().unwrap().is_empty(), "{code}");
+    }
+}
+
+#[test]
+fn a_format_that_is_not_one_of_the_three_is_refused() {
+    let ws = workspace();
+    let args = Args {
+        format: Some("sarif".into()),
+        ..Args::default()
+    };
+    let report = hygiene(ws.path(), &args, scripted().0);
+    assert_eq!(outcome(&report), status("error", ExitCode::Usage));
+    assert_eq!(
+        failure(&report),
+        (
+            "usage_invalid_choice",
+            "--format must be one of text, markdown, json, not sarif"
+        )
+    );
+}
+
+#[test]
+fn outside_a_workspace_the_command_says_there_is_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let report = hygiene(dir.path(), &Args::default(), scripted().0);
+    assert_eq!(outcome(&report), status("error", ExitCode::Usage));
+    let (code, message) = failure(&report);
+    assert_eq!(code, "workspace_not_found");
+    assert!(message.starts_with("No workspace at "), "{message}");
+}
+
+/// Only `<uuid>.json` files are records; any other file beside them is passed
+/// over, wherever it sorts, and the records after it are still read.
+#[test]
+fn a_file_beside_the_records_is_not_read_as_one() {
+    let ws = workspace();
+    hygiene(ws.path(), &rearm(), scripted().0);
+    let folder = ws.path().join(".opentide/states/exclusions");
+    std::fs::write(folder.join(".gitkeep"), "").unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        let name = std::ffi::OsStr::from_bytes(b".\xff.json");
+        std::fs::write(folder.join(name), "{").unwrap();
+    }
+    let report = hygiene(ws.path(), &Args::default(), scripted().0);
+    assert_eq!(outcome(&report), status("passed", ExitCode::Success));
+    assert_eq!(targets(&report), Vec::new());
+}
+
+/// A record of a platform the workspace does not deploy to is not the job's,
+/// and a record with nothing expired leaves a rule that left production alone.
+#[test]
+fn a_record_no_deploy_reaches_is_listed_only_for_an_expired_entry() {
+    let ws = workspace();
+    let (platform, _) = scripted();
+    hygiene(ws.path(), &rearm(), platform);
+    applied(ws.path(), TWO, "splunk", "lab", "gone", "2026-01-01");
+    edit_rule(ws.path(), "one", "status: PRODUCTION", "status: STAGING");
+    edit_rule(ws.path(), "one", "2026-12-01", "2029-01-01");
+    let recorded = record(ws.path(), ONE);
+    std::fs::write(
+        ws.path()
+            .join(format!(".opentide/states/exclusions/{ONE}.json")),
+        recorded.replace("2026-12-01", "2029-01-01"),
+    )
+    .unwrap();
+    let (platform, sent) = scripted();
+    let report = hygiene(ws.path(), &rearm(), platform);
+    assert_eq!(outcome(&report), status("passed", ExitCode::Success));
+    assert_eq!(targets(&report), Vec::new());
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+#[test]
+fn entries_that_do_not_compile_are_a_stale_target_with_the_reason() {
+    let ws = workspace();
+    edit_rule(
+        ws.path(),
+        "two",
+        "match: [{field: Computer, is: backup.lab}]",
+        "match: [{field: Computer, near: backup.lab}]",
+    );
+    let report = hygiene(ws.path(), &Args::default(), scripted().0);
+    let two = data(&report, "targets").as_array().unwrap()[1].clone();
+    assert_eq!(two.get("rule").and_then(Json::as_str), Some("Two"));
+    assert_eq!(two.get("result").and_then(Json::as_str), Some("stale"));
+    assert_eq!(two.get("differences"), Some(&Json::Array(Vec::new())));
+    let error = two.get("error").and_then(Json::as_str).unwrap();
+    assert!(error.contains("near"), "{error}");
+}
+
+/// Its tenants cannot be worked out, so an expired entry it still holds is not
+/// one `--forget` may drop.
+#[test]
+fn a_rule_whose_status_is_unknown_is_warned_about_and_not_judged() {
+    let ws = workspace();
+    hygiene(ws.path(), &rearm(), scripted().0);
+    edit_rule(ws.path(), "one", "status: PRODUCTION", "status: SHIPPED");
+    std::fs::write(
+        ws.path()
+            .join(format!(".opentide/states/exclusions/{ONE}.json")),
+        record(ws.path(), ONE).replace("2027-01-10", "2026-12-20"),
+    )
+    .unwrap();
+    let report = hygiene(ws.path(), &Args::default(), scripted().0);
+    assert_eq!(
+        targets(&report),
+        vec![row("One", "left", &["scanner expired"])]
+    );
+    let error = data(&report, "targets").as_array().unwrap()[0]
+        .get("error")
+        .and_then(Json::as_str)
+        .unwrap()
+        .to_owned();
+    assert!(
+        error.ends_with("Remove the exclusion there by hand"),
+        "{error}"
+    );
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    assert!(
+        report.warnings[0].starts_with("One: its exclusions were not judged: ")
+            && report.warnings[0].contains("SHIPPED"),
+        "{:?}",
+        report.warnings
+    );
+}
+
+#[test]
+fn a_rule_that_cannot_be_read_back_is_failed_with_the_reason() {
+    struct Unreadable;
+    impl Auditor for Unreadable {
+        fn audit<'a>(
+            &'a self,
+            _: TenantContext<'a>,
+            _: &'a AuditRequest,
+        ) -> BoxFuture<'a, Result<Audit, AuditError>> {
+            use opentide_connectors::connector::AuditFailure;
+            Box::pin(async { Err(AuditError::new(AuditFailure::Refused)) })
+        }
+    }
+    impl Platform for Unreadable {
+        fn id(&self) -> &'static str {
+            "sentinel"
+        }
+        fn auditor(&self) -> Option<&dyn Auditor> {
+            Some(self)
+        }
+    }
+    let ws = workspace();
+    let mut registry = Registry::new();
+    registry.register(Box::new(Unreadable)).unwrap();
+    let report = hygiene_over(ws.path(), &rearm(), &registry, &|| false);
+    assert_eq!(outcome(&report), status("rearm_failed", ExitCode::Failure));
+    assert_eq!(
+        targets(&report),
+        vec![
+            row("One", "failed", &["scanner added"]),
+            row("Two", "failed", &["backup added"]),
+        ]
+    );
+    let error = data(&report, "targets").as_array().unwrap()[0]
+        .get("error")
+        .and_then(Json::as_str)
+        .unwrap()
+        .to_owned();
+    assert_eq!(error, "refused");
+}
+
+/// Ctrl-C between the read-back and the deploy: nothing is sent.
+#[test]
+fn an_interrupted_rearm_sends_nothing_and_says_so_on_each_target() {
+    let ws = workspace();
+    let (platform, sent) = scripted();
+    let audited = Arc::clone(&platform.audited);
+    let mut registry = Registry::new();
+    registry.register(Box::new(platform)).unwrap();
+    let report = hygiene_over(ws.path(), &rearm(), &registry, &|| {
+        audited.load(Ordering::SeqCst) == 2
+    });
+    assert_eq!(outcome(&report), status("rearm_failed", ExitCode::Failure));
+    for target in data(&report, "targets").as_array().unwrap() {
+        assert_eq!(target.get("result").and_then(Json::as_str), Some("failed"));
+        assert_eq!(
+            target.get("error").and_then(Json::as_str),
+            Some("the run was interrupted")
+        );
+    }
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_rule_file_keeps_its_byte_order_mark_when_expired_entries_are_removed() {
+    let ws = workspace();
+    let path = ws.path().join("objects/rules/one.yaml");
+    let before = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, format!("\u{feff}{before}")).unwrap();
+    let args = Args {
+        remove_expired: true,
+        ..Args::default()
+    };
+    let report = hygiene(ws.path(), &args, scripted().0);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        format!(
+            "\u{feff}{}",
+            before.replace(&entry("old", "net", "2026-12-01"), "")
+        )
+    );
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+}
+
+#[test]
+fn a_file_whose_expired_entries_cannot_be_cut_out_is_left_and_named() {
+    let ws = workspace();
+    let path = ws.path().join("objects/rules/one.yaml");
+    let before = std::fs::read_to_string(&path).unwrap();
+    let (head, _) = before.split_once("    exclusions:\n").unwrap();
+    let flow = format!(
+        "{head}    exclusions: [{{name: old, reason: r, owner: net, expires: 2026-12-01, \
+         match: [{{field: Computer, is: a}}]}}]\n"
+    );
+    std::fs::write(&path, &flow).unwrap();
+    let args = Args {
+        remove_expired: true,
+        ..Args::default()
+    };
+    let report = hygiene(ws.path(), &args, scripted().0);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), flow);
+    assert_eq!(data(&report, "removed"), &Json::Array(Vec::new()));
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    assert!(
+        report.warnings[0]
+            .starts_with("objects/rules/one.yaml: its expired exclusions were not removed: "),
+        "{:?}",
+        report.warnings
+    );
+}
+
+#[test]
+fn format_json_prints_the_report_alone_with_its_status() {
+    let ws = workspace();
+    let args = Args {
+        format: Some("json".into()),
+        ..Args::default()
+    };
+    let report = hygiene(ws.path(), &args, scripted().0);
+    let text = report.whole_stdout.clone().unwrap();
+    assert!(text.ends_with("}\n"), "{text}");
+    let document: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let mut keys: Vec<&String> = document.as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            "expired",
+            "expiring",
+            "open_issue",
+            "over_lifetime",
+            "rearm",
+            "status",
+            "targets"
+        ]
+    );
+    assert_eq!(document["status"], "stale");
+    assert_eq!(document["targets"][0]["rule"], "One");
+}
+
+#[test]
+fn an_output_that_cannot_be_written_is_a_usage_error() {
+    let ws = workspace();
+    std::fs::create_dir(ws.path().join("report.md")).unwrap();
+    let args = Args {
+        format: Some("markdown".into()),
+        output: Some("report.md".into()),
+        ..Args::default()
+    };
+    let report = hygiene(ws.path(), &args, scripted().0);
+    assert_eq!(outcome(&report), status("error", ExitCode::Usage));
+    let (code, message) = failure(&report);
+    assert_eq!(code, "output_not_written");
+    assert!(
+        message.starts_with("report.md could not be written: "),
+        "{message}"
+    );
+}
+
+/// With nothing written there is nothing to measure: no backtest runs.
+#[test]
+fn unused_of_a_workspace_without_exclusions_finds_none_and_measures_nothing() {
+    let ws = workspace();
+    for (stem, uuid) in [("one", ONE), ("two", TWO)] {
+        write_rule(ws.path(), stem, &rule(uuid, stem, "PRODUCTION", ""));
+    }
+    let args = Args {
+        unused: Some("30d".into()),
+        ..Args::default()
+    };
+    let (platform, sent) = scripted();
+    let report = hygiene(ws.path(), &args, platform);
+    assert_eq!(outcome(&report), status("passed", ExitCode::Success));
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    assert_eq!(
+        data(&report, "unused").to_compact(),
+        r#"{"window":"30d","owners":[],"not_judged":0}"#
+    );
+    assert!(sent.lock().unwrap().is_empty());
 }

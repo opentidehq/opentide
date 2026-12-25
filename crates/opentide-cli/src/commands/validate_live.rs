@@ -307,6 +307,8 @@ fn rule_scope(
                     | opentide_compile::git::GitError::Refused(message) => refused(&message, code),
                 }
             })?;
+        let folder =
+            opentide_compile::git::folder_in_checkout(&root, cx.cwd, &lookup, &rules_dir, &folder);
         let (top, _) = opentide_compile::git::split_rule_paths(&changed, &folder);
         let files: Vec<std::path::PathBuf> = top
             .iter()
@@ -438,7 +440,9 @@ fn promoted(
         return Ok(None);
     };
     let (rules_dir, folder) = opentide_compile::dry_run::rules_folder(workspace);
-    let (top, _) = opentide_compile::git::split_rule_paths(&changed, &folder);
+    let placed =
+        opentide_compile::git::folder_in_checkout(&root, cx.cwd, &lookup, &rules_dir, &folder);
+    let (top, _) = opentide_compile::git::split_rule_paths(&changed, &placed);
     let files: Vec<std::path::PathBuf> = top
         .iter()
         .filter_map(|path| Path::new(path).file_name().map(|name| rules_dir.join(name)))
@@ -4021,5 +4025,591 @@ mod in_order_tests {
         assert_eq!(trace.seen.most, 1);
         assert_eq!(trace.finished, Some(3));
         assert_eq!(trace.emitted[3], [0, 1, 2]);
+    }
+}
+
+#[cfg(test)]
+mod outcome_tests {
+    use std::sync::{Arc, Mutex};
+
+    use opentide_connectors::google_secops::RuleCheck as GoogleCheck;
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::logging::{Config, LogLayer, Sink, subscriber};
+    use crate::redact::Redactor;
+
+    /// The log of one test, each line an event.
+    #[derive(Clone, Default)]
+    struct Buffer(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Buffer {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// What `work` returns and the events it logs, without their times.
+    pub(super) fn logged<T>(work: impl FnOnce() -> T) -> (T, Vec<Value>) {
+        crate::logging::keep_callsites_enabled();
+        let buffer = Buffer::default();
+        let sink: Sink = Arc::new(Mutex::new(buffer.clone()));
+        let layer = LogLayer::new(
+            Config {
+                debug: true,
+                quiet: false,
+                json_lines: true,
+                colour: crate::render::text::Colour::None,
+            },
+            sink,
+            Redactor::new(Vec::new(), Vec::new()),
+            String::new,
+        );
+        let out = tracing::subscriber::with_default(subscriber(layer), work);
+        let text = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+        let events = text
+            .lines()
+            .map(|line| {
+                let mut event: Value = serde_json::from_str(line).unwrap();
+                event.as_object_mut().unwrap().remove("timestamp");
+                event
+            })
+            .collect();
+        (out, events)
+    }
+
+    /// The rule `R` of `yaml`'s blocks, in `rules/r.yaml`.
+    fn filed(configurations: &str) -> opentide_compile::Rule {
+        let yaml = format!("name: R\nmetadata:\n  uuid: u-1\nconfigurations:\n{configurations}");
+        let document = opentide_schema::node::load(&yaml).unwrap();
+        opentide_compile::Rule::new(document.root_node().unwrap(), Some("rules/r.yaml".into()))
+    }
+
+    /// Every field of the checks.
+    fn shown(report: &CheckReport) -> Vec<Value> {
+        report
+            .checks
+            .iter()
+            .map(|check| {
+                json!({
+                    "rule": check.rule, "name": check.name, "tenant": check.tenant,
+                    "label": check.label, "errors": check.errors, "warnings": check.warnings,
+                    "code": check.code, "file": check.place.file, "line": check.place.line,
+                })
+            })
+            .collect()
+    }
+
+    fn tenant_run<'a>(platform: &'static str, refusals: &'a Refusals) -> TenantRun<'a> {
+        TenantRun {
+            platform,
+            tenant: "lab",
+            host: "https://h.invalid",
+            timeout: 5.0,
+            refusals,
+            streak: Streak::new(platform, "lab", "https://h.invalid", 5.0),
+        }
+    }
+
+    /// Each refusal's tenant, host and message.
+    fn refused_of(refusals: &Refusals) -> Vec<(String, String, String)> {
+        refusals
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|refused| {
+                (
+                    refused.tenant.clone(),
+                    refused.host.clone(),
+                    refused.message.clone(),
+                )
+            })
+            .collect()
+    }
+
+    fn no_answer(platform: &str) -> ConnectorError {
+        ConnectorError::Timeout {
+            platform: platform.into(),
+            tenant: "lab".into(),
+            address: "https://h.invalid".into(),
+            seconds: 5,
+        }
+    }
+
+    const NO_ANSWER: &str = "no answer within the 5s check timeout (no complete answer from \
+                             https://h.invalid within 5s). Raise it with --check-timeout or \
+                             OPENTIDE_QUERY_CHECK_TIMEOUT, or make the query cheaper";
+
+    /// One rule's answer on a tenant of Google `SecOps` or Datadog.
+    fn answer(
+        platform: &str,
+        run: &mut TenantRun<'_>,
+        rule: &opentide_compile::Rule,
+        found: Result<(Vec<String>, Vec<String>), ConnectorError>,
+        report: &mut CheckReport,
+    ) -> Result<Next, Early> {
+        if platform == "datadog" {
+            let found = found.map(|(errors, warnings)| LiveCheck {
+                errors,
+                warnings,
+                ..LiveCheck::default()
+            });
+            datadog_outcome(run, rule, found, report)
+        } else {
+            let found = found.map(|(errors, warnings)| GoogleCheck { errors, warnings });
+            google_secops_outcome(run, rule, found, report)
+        }
+    }
+
+    const PLATFORMS: [&str; 2] = ["google_secops", "datadog"];
+
+    #[test]
+    fn a_verdict_is_recorded_for_the_rule_and_said_in_the_log() {
+        for platform in PLATFORMS {
+            let rule = filed(&format!("  {platform}:\n    query: q\n"));
+            let refusals = Refusals::default();
+            let mut run = tenant_run(platform, &refusals);
+            run.streak.count = 2;
+            let mut report = CheckReport::default();
+            let (next, events) = logged(|| {
+                let refused = answer(
+                    platform,
+                    &mut run,
+                    &rule,
+                    Ok((vec!["bad match".into()], vec!["slow".into()])),
+                    &mut report,
+                );
+                let passed = answer(
+                    platform,
+                    &mut run,
+                    &rule,
+                    Ok((Vec::new(), Vec::new())),
+                    &mut report,
+                );
+                (refused, passed)
+            });
+            assert!(matches!(next, (Ok(Next::Rule), Ok(Next::Rule))));
+            assert_eq!((run.streak.count, run.streak.ever_answered), (0, true));
+            let check = |errors: Value, warnings: Value| {
+                json!({
+                    "rule": "u-1", "name": "R", "tenant": "lab", "label": null,
+                    "errors": errors, "warnings": warnings, "code": null,
+                    "file": "rules/r.yaml", "line": 6,
+                })
+            };
+            assert_eq!(
+                shown(&report),
+                [
+                    check(json!(["bad match"]), json!(["slow"])),
+                    check(json!([]), json!([])),
+                ]
+            );
+            let mut expected = vec![json!({
+                "detail": format!("R (u-1) on {platform} tenant lab"),
+                "reason": "bad match", "event": "query_rejected", "level": "critical",
+            })];
+            // Datadog's validation answers no warnings, so none is logged.
+            if platform == "google_secops" {
+                expected.push(json!({
+                    "detail": "R (u-1) on lab", "warning": "slow",
+                    "event": "query_validation_warning", "level": "warning",
+                }));
+            }
+            expected.push(json!({
+                "rule_name": "R", "tenant": "lab", "event": "valid_query", "level": "info",
+            }));
+            assert_eq!(events, expected, "{platform}");
+            assert!(refused_of(&refusals).is_empty());
+        }
+    }
+
+    /// A refused key judges no rule: the tenant fails, once, in its own
+    /// event, and a streak of timeouts before it is forgotten.
+    #[test]
+    fn a_refused_key_fails_the_tenant_and_judges_no_rule() {
+        for platform in PLATFORMS {
+            let rule = filed(&format!("  {platform}:\n    query: q\n"));
+            let refusals = Refusals::default();
+            let mut run = tenant_run(platform, &refusals);
+            run.streak.count = 2;
+            let mut report = CheckReport::default();
+            let refused = ConnectorError::authentication(platform, "lab", Some(401), "key revoked");
+            let text = refused.text();
+            assert!(text.contains("key revoked"), "{text}");
+            let (next, events) =
+                logged(|| answer(platform, &mut run, &rule, Err(refused), &mut report));
+            assert!(matches!(next, Ok(Next::Tenant)));
+            assert!(report.checks.is_empty());
+            assert_eq!((run.streak.count, run.streak.ever_answered), (0, true));
+            assert_eq!(
+                refused_of(&refusals),
+                [(
+                    "lab".to_owned(),
+                    "https://h.invalid".to_owned(),
+                    format!("{platform} tenant 'lab': {text}"),
+                )]
+            );
+            assert_eq!(
+                events,
+                [json!({
+                    "tenant": "lab", "error": text, "level": "critical",
+                    "event": format!("{platform}_tenant_validation_failed"),
+                })]
+            );
+        }
+    }
+
+    #[test]
+    fn a_rule_with_no_answer_fails_and_the_third_in_a_row_is_the_tenants_failure() {
+        for platform in PLATFORMS {
+            let rule = filed(&format!("  {platform}:\n    query: q\n"));
+            let refusals = Refusals::default();
+            let mut run = tenant_run(platform, &refusals);
+            let mut report = CheckReport::default();
+            let mut ask = || {
+                answer(
+                    platform,
+                    &mut run,
+                    &rule,
+                    Err(no_answer(platform)),
+                    &mut report,
+                )
+            };
+            assert!(matches!(ask(), Ok(Next::Rule)));
+            assert!(matches!(ask(), Ok(Next::Rule)));
+            let Err(Early::Unreachable(unreachable)) = ask() else {
+                panic!("the third timeout stops the check")
+            };
+            assert_eq!(unreachable.timeouts, 3);
+            assert_eq!(unreachable.tenant, "lab");
+            let check = json!({
+                "rule": "u-1", "name": "R", "tenant": "lab", "label": null,
+                "errors": [NO_ANSWER], "warnings": [], "code": "query_check_timeout",
+                "file": "rules/r.yaml", "line": 6,
+            });
+            assert_eq!(shown(&report), [check.clone(), check]);
+            // A tenant whose only rule got no answer was never heard from.
+            let mut run = tenant_run(platform, &refusals);
+            let found = Err(no_answer(platform));
+            let next = answer(platform, &mut run, &rule, found, &mut report);
+            assert!(matches!(next, Ok(Next::Rule)));
+            let Err(unheard) = run.streak.finish() else {
+                panic!("{platform}: unreachable")
+            };
+            assert!(
+                unheard
+                    .message
+                    .contains(": it answered no request: 1 timed out after "),
+                "{}",
+                unheard.message
+            );
+        }
+    }
+
+    /// Any other failure judges nothing and stops the check.
+    #[test]
+    fn a_cancelled_check_records_no_verdict() {
+        for platform in PLATFORMS {
+            let rule = filed(&format!("  {platform}:\n    query: q\n"));
+            let refusals = Refusals::default();
+            let mut run = tenant_run(platform, &refusals);
+            let mut report = CheckReport::default();
+            let next = answer(
+                platform,
+                &mut run,
+                &rule,
+                Err(ConnectorError::Cancelled),
+                &mut report,
+            );
+            assert!(matches!(
+                next,
+                Err(Early::Failed(message, None)) if message == "interrupted"
+            ));
+            assert!(report.checks.is_empty());
+        }
+    }
+
+    /// Defender XDR's columns are named with the tables the query reads, each
+    /// once and in order, or `none`.
+    #[test]
+    fn a_refused_defender_query_names_the_xdr_tables_it_reads() {
+        let rule = filed("  microsoft_defender:\n    query: q\n");
+        for (query, tables) in [
+            (
+                "union EmailEvents, DeviceProcessEvents, EmailEvents",
+                "DeviceProcessEvents, EmailEvents",
+            ),
+            ("SecurityEvent | take 1", "none"),
+        ] {
+            let found = LiveCheck {
+                errors: vec!["no ReportId".into()],
+                ..LiveCheck::default()
+            };
+            let (check, events) =
+                logged(|| answered("microsoft_defender", &rule, "lab", None, query, found));
+            assert_eq!(check.errors, ["no ReportId"]);
+            assert_eq!(
+                events[0],
+                json!({
+                    "detail": format!(
+                        "R (u-1) | Detected Defender XDR tables: {tables} | \
+                         {DEFENDER_COLUMNS_DOCS}"
+                    ),
+                    "event": "defender_xdr_custom_detection_query_is_missing_required_columns",
+                    "level": "critical",
+                })
+            );
+            assert_eq!(events.len(), 2);
+        }
+    }
+
+    /// An Elastic advisory's line carries what the rule set, else Elastic's
+    /// own defaults (`interval` 5m, `lookback` 1m).
+    #[test]
+    fn each_elastic_advisory_is_logged_with_what_it_read() {
+        let zero = filed("  elastic:\n    scheduling:\n      lookback: 0m\n");
+        let long = filed("  elastic:\n    scheduling:\n      lookback: 2h\n");
+        let often = filed("  elastic:\n    scheduling:\n      interval: 30s\n");
+        let unset = filed("  elastic:\n    query: q\n");
+        let cases: [(&str, &opentide_compile::Rule, Value); 4] = [
+            (
+                "lookback_zero",
+                &zero,
+                json!({
+                    "lookback": "0m",
+                    "advice": "scheduling.lookback is 0m; Elastic recommends at least 1m overlap",
+                }),
+            ),
+            (
+                "lookback_long",
+                &long,
+                json!({
+                    "lookback": "2h", "interval": "5m",
+                    "advice": "scheduling.lookback exceeds 1h; in Elastic, lookback is \
+                               additional overlap added to interval (from = \
+                               now-(interval+lookback)), not the total query window",
+                }),
+            ),
+            (
+                "threshold_lookback",
+                &often,
+                json!({
+                    "lookback": "1m", "interval": "30s",
+                    "advice": "threshold rule has scheduling.lookback > scheduling.interval; \
+                               threshold rules count across interval + lookback and do not \
+                               deduplicate alerts across overlapping runs",
+                }),
+            ),
+            (
+                "esql_metadata_id",
+                &unset,
+                json!({
+                    "advice": "Non-aggregating ES|QL query lacks METADATA _id; alerts will not \
+                               be deduplicated",
+                }),
+            ),
+        ];
+        for (code, rule, fields) in cases {
+            let block = rule.block("elastic").unwrap();
+            let ((), events) = logged(|| log_advisory(code, "R", block, "lab", "u-1", "low"));
+            let mut expected = json!({
+                "code": code,
+                "legacy_event": opentide_connectors::elastic::legacy_event(code),
+                "rule": "R", "event": code, "level": "warning",
+            });
+            expected
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            assert_eq!(events, [expected], "{code}");
+        }
+    }
+
+    #[test]
+    fn a_risk_score_outside_its_band_is_logged_with_the_band() {
+        for (risk, severity, score, band) in [
+            ("80", "low", 80, "0-21"),
+            ("{score: 70}", "medium", 70, "22-47"),
+            ("{score: high}", "high", 0, "48-73"),
+            ("{}", "critical", 0, "74-100"),
+            ("null", "low", 0, "0-21"),
+            ("30", "unknown", 30, "0-0"),
+        ] {
+            let rule = filed(&format!("  elastic:\n    risk: {risk}\n"));
+            let block = rule.block("elastic").unwrap();
+            let ((), events) =
+                logged(|| log_advisory("risk_band", "R", block, "lab", "u-1", severity));
+            assert_eq!(
+                events,
+                [json!({
+                    "code": "risk_band", "legacy_event": "elastic_risk_score_band_warning",
+                    "rule": "R", "severity": severity, "risk_score": score,
+                    "expected_band": band,
+                    "advice": format!(
+                        "risk score {score} is outside the RFC 0007 band ({band}) for severity \
+                         '{severity}'"
+                    ),
+                    "event": "risk_band", "level": "warning",
+                })],
+                "{risk}"
+            );
+        }
+        let none = filed("  elastic:\n    query: q\n");
+        let block = none.block("elastic").unwrap();
+        let ((), events) = logged(|| log_advisory("risk_band", "R", block, "lab", "u-1", "low"));
+        assert_eq!(events[0]["risk_score"], 0);
+    }
+
+    #[test]
+    fn an_eql_sequences_maxspan_is_logged_against_the_window_it_outlives() {
+        let rule = filed(
+            "  elastic:\n    query: sequence with maxspan=2h [any where true] [any where true]\n    \
+             scheduling:\n      interval: 10m\n      lookback: 3m\n",
+        );
+        let block = rule.block("elastic").unwrap();
+        for (code, advice) in [
+            (
+                "eql_maxspan_window",
+                "EQL sequence maxspan (2h) exceeds the total search window interval + lookback \
+                 (10m + 3m); sequences spanning the full maxspan cannot match",
+            ),
+            (
+                "eql_maxspan_lookback",
+                "EQL sequence maxspan (2h) exceeds scheduling.lookback (3m); sequences \
+                 straddling two runs can be missed",
+            ),
+        ] {
+            let ((), events) = logged(|| log_advisory(code, "R", block, "lab", "u-1", "low"));
+            assert_eq!(
+                events,
+                [json!({
+                    "code": code, "legacy_event": "elastic_eql_maxspan_window_warning",
+                    "rule": "R", "maxspan": "2h", "interval": "10m", "lookback": "3m",
+                    "advice": advice, "event": code, "level": "warning",
+                })]
+            );
+        }
+    }
+
+    #[test]
+    fn an_omitted_suppression_is_logged_for_its_tenant_and_another_code_says_nothing() {
+        let rule = filed("  elastic:\n    query: q\n");
+        let block = rule.block("elastic").unwrap();
+        let ((), events) = logged(|| {
+            log_advisory(
+                "suppression_omitted_basic_license",
+                "R",
+                block,
+                "lab",
+                "u-1",
+                "low",
+            );
+            log_advisory("no_such_advisory", "R", block, "lab", "u-1", "low");
+        });
+        assert_eq!(
+            events,
+            [json!({
+                "rule": "R", "rule_id": "u-1", "tenant": "lab",
+                "advice": "Tenant setup.suppression is false; alert_suppression will be omitted",
+                "event": "suppression_omitted_basic_license", "level": "warning",
+            })]
+        );
+    }
+
+    #[test]
+    fn exabeam_is_checked_over_the_last_fifteen_minutes() {
+        let now: jiff::Timestamp = "2026-10-27T08:00:00Z".parse().unwrap();
+        let window = check_window("exabeam", now);
+        assert_eq!(window.start.to_string(), "2026-10-27T07:45:00Z");
+        assert_eq!(window.end, now);
+        assert_eq!(check_window("splunk", now), TimeWindow::check(now));
+    }
+
+    #[test]
+    fn a_splunk_tenant_with_no_port_is_reported_at_its_url() {
+        let tenant = Configured {
+            name: "lab".into(),
+            setup: [("url".to_owned(), CJson::Str("s.invalid".into()))]
+                .into_iter()
+                .collect(),
+        };
+        assert_eq!(tenant_host("splunk", &tenant), "s.invalid");
+    }
+
+    /// A workspace with a Splunk rule of each status in `rules`.
+    fn statuses_workspace(files: &[(&str, &str)]) -> (tempfile::TempDir, Workspace) {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, text) in files {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let env = Env::default();
+        let (_, options) = placement(Some(dir.path().to_str().unwrap()), &env, dir.path());
+        let workspace = super::super::open(options).unwrap();
+        (dir, workspace)
+    }
+
+    const RULE_FILE: &str = "name: R\nmetadata:\n  uuid: 00000000-0000-4000-8046-000000000901\n  \
+                             schema: rule::1.0\nconfigurations:\n  splunk:\n    status: NOPE\n    \
+                             query: q\n";
+
+    #[test]
+    fn a_rule_the_workspace_does_not_hold_is_refused_by_name() {
+        let (_dir, workspace) = statuses_workspace(&[]);
+        let owned = owned_of("splunk", &workspace).unwrap();
+        let cx = owned.context(workspace.index());
+        let missing = batches(
+            "splunk",
+            &["00000000-0000-4000-8046-000000000999".to_owned()],
+            &[],
+            &strategy::DEPLOYABLE,
+            false,
+            &workspace,
+            &cx,
+        );
+        assert_eq!(
+            missing.unwrap_err(),
+            "rule 00000000-0000-4000-8046-000000000999 is not in the workspace"
+        );
+    }
+
+    #[test]
+    fn a_status_with_no_strategy_is_refused_with_the_statuses_there_are() {
+        let (_dir, workspace) = statuses_workspace(&[("objects/rules/r.yaml", RULE_FILE)]);
+        let owned = owned_of("splunk", &workspace).unwrap();
+        let cx = owned.context(workspace.index());
+        let rule = rule_of(&workspace, "00000000-0000-4000-8046-000000000901").unwrap();
+        let message = block_strategy(&rule, "splunk", &cx).unwrap_err();
+        assert!(
+            message.starts_with(
+                "Status \"NOPE\" is not defined in deployment configuration. Available statuses: "
+            ),
+            "{message}"
+        );
+        assert!(message.ends_with('.'), "{message}");
+    }
+
+    #[test]
+    fn a_block_under_a_deployment_configuration_that_does_not_read_is_refused_with_why() {
+        let (_dir, workspace) = statuses_workspace(&[
+            ("objects/rules/r.yaml", RULE_FILE),
+            (
+                ".opentide/configurations/deployment.toml",
+                "[[statuses]]\nname = \"NOPE\"\nstrategy = \"PREVIEW\"\n",
+            ),
+        ]);
+        let owned = owned_of("splunk", &workspace).unwrap();
+        let cx = owned.context(workspace.index());
+        let rule = rule_of(&workspace, "00000000-0000-4000-8046-000000000901").unwrap();
+        assert_eq!(
+            block_strategy(&rule, "splunk", &cx).unwrap_err(),
+            "deployment.toml is invalid: statuses.0.description: required key is missing"
+        );
     }
 }

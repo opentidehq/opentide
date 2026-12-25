@@ -1987,4 +1987,168 @@ mod tests {
             assert_eq!(readme_with_platforms(edited, &["splunk".to_owned()]), None);
         }
     }
+
+    #[test]
+    fn only_text_members_of_a_result_are_read_as_text() {
+        let result = StepResult::new([
+            (
+                "files",
+                Json::Array(vec![Json::str("a"), Json::Int(1), Json::str("é")]),
+            ),
+            ("path", Json::Int(2)),
+        ]);
+        assert_eq!(result.strings("files"), ["a", "é"]);
+        assert_eq!(result.text("path"), None);
+    }
+
+    #[test]
+    fn a_platform_written_inline_or_oddly_is_enabled_too() {
+        let cases = [
+            (
+                "platform = { name = \"x\" }\n",
+                "platform = { enabled = true, name = \"x\" }\n",
+            ),
+            (
+                "platform = { name = \"x\", enabled = false }\n",
+                "platform = { name = \"x\", enabled = true }\n",
+            ),
+        ];
+        for (before, after) in cases {
+            assert_eq!(enable_platform_toml(before).unwrap(), after, "{before}");
+        }
+        // `enabled` written as a table becomes the switch.
+        let written =
+            enable_platform_toml("[platform]\nname = \"x\"\n[platform.enabled]\n").unwrap();
+        let value: toml::Table = written.parse().unwrap();
+        assert_eq!(
+            value["platform"]["enabled"].as_bool(),
+            Some(true),
+            "{written}"
+        );
+    }
+
+    #[test]
+    fn inline_tables_count_by_their_keys_and_tenant_lists_do_not() {
+        let template = "[a]\nb = 1\nc = 2\n";
+        assert_eq!(
+            platform_key_changes(
+                "p.toml",
+                "a = { b = 1, c = 2 }\n[[tenants]]\nx = 1\n",
+                template
+            ),
+            None
+        );
+        // An array of tables of the user's own is no key of the template's shape.
+        assert_eq!(
+            platform_key_changes("p.toml", "[a]\nb = 1\nc = 2\n[[a.mine]]\nx = 1\n", template),
+            None
+        );
+        assert_eq!(
+            platform_key_changes("p.toml", "a = { b = 1 }\n", template).unwrap(),
+            "p.toml was kept with your values: the new template adds a.c. Add or delete those keys by hand."
+        );
+    }
+
+    /// A repository holding `files`, given as raw bytes.
+    fn holding(files: &[(&str, &[u8])]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, bytes) in files {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn an_env_step_refuses_a_gitignore_that_is_not_utf8() {
+        let dir = holding(&[(GITIGNORE_PATH, b"\xff\n")]);
+        let error = env(&mut Stage::new(), dir.path()).unwrap_err();
+        assert_eq!(error, not_utf8(&dir.path().join(GITIGNORE_PATH)));
+    }
+
+    #[test]
+    fn a_scaffold_leaves_files_that_are_not_utf8_and_says_so() {
+        let dir = holding(&[(GITIGNORE_PATH, b"\xff\n"), (ORGANISATION_FILE, b"\xff\n")]);
+        let options = RepoOptions {
+            org: Some("Acme".into()),
+            ..RepoOptions::default()
+        };
+        let mut stage = Stage::new();
+        let result = repo(&mut stage, dir.path(), &options).unwrap();
+        let warnings = result.strings("warnings");
+        assert_eq!(
+            warnings,
+            [
+                format!(
+                    "Left .gitignore unchanged: it is not UTF-8. Add these lines to it: {}",
+                    OPENTIDE_IGNORES.join(", ")
+                ),
+                format!(
+                    "Left {ORGANISATION_FILE} unchanged: {ORGANISATION_FILE} is not UTF-8, so `opentide new` will not use --org"
+                ),
+            ]
+        );
+        assert!(
+            result
+                .strings("skipped")
+                .contains(&GITIGNORE_PATH.to_owned())
+        );
+        stage.commit().unwrap();
+        for file in [GITIGNORE_PATH, ORGANISATION_FILE] {
+            assert_eq!(
+                std::fs::read(dir.path().join(file)).unwrap(),
+                b"\xff\n",
+                "{file}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_generic_host_writes_its_own_file_and_says_to_copy_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut stage = Stage::new();
+        let result = mcp(&mut stage, dir.path(), &["generic".to_owned()], None);
+        assert_eq!(result.strings("files"), ["opentide.mcp.json"]);
+        assert_eq!(
+            result.text("advice"),
+            Some(
+                "Copy opentide.mcp.json into your editor MCP settings or run opentide setup mcp with a specific host flag."
+            )
+        );
+        let text = written(stage, &dir.path().join("opentide.mcp.json"));
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["mcpServers"]["opentide"]["type"], "stdio");
+        assert_eq!(
+            write_mcp_config(&mut Stage::new(), dir.path(), "nope"),
+            Err("unknown MCP host nope".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_claude_desktop_file_that_cannot_be_merged_is_left_and_named() {
+        let dir = holding(&[("Claude/claude_desktop_config.json", b"\xff")]);
+        let config = dir.path().join("Claude").join(desktop::CONFIG_FILE);
+        let server = McpServer {
+            desktop: desktop::Desktop {
+                config: Some(config.clone()),
+                launch: None,
+            },
+            ..McpServer::default()
+        };
+        let mut stage = Stage::new();
+        let hosts = ["claude-desktop".to_owned()];
+        let result = mcp(&mut stage, dir.path(), &hosts, Some(&server));
+        assert_eq!(result.strings("files"), Vec::<String>::new());
+        assert_eq!(result.strings("skipped"), [shown(&config)]);
+        let warning = result.strings("warnings").remove(0);
+        assert!(
+            warning.starts_with(&format!("{} is not valid JSON", shown(&config)))
+                && warning.ends_with("; left unchanged. Add the opentide server to it by hand."),
+            "{warning}"
+        );
+        assert_eq!(result.get("claude_desktop_config"), None);
+        stage.commit().unwrap();
+        assert_eq!(std::fs::read(&config).unwrap(), b"\xff");
+    }
 }

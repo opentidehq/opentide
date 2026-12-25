@@ -1388,6 +1388,12 @@ Severity: warning. Group: reliability. Platforms: Datadog Cloud SIEM.
 source:okta or source:auth0
 ```
 
+`not` is searched as text, so errors are not left out.
+
+```datadog
+not status:error
+```
+
 ### Not reported
 
 The operator is in capitals.
@@ -1402,7 +1408,7 @@ Write `AND`, `OR` or `NOT` in capitals.
 
 ### How it is found
 
-Reported for `and`, `or` or `not`, not in all capitals, between two clauses that are not free text, or anywhere in a value group. Not reported: the same word between plain search words, or before the first clause.
+Reported for `and`, `or` or `not`, not in all capitals, between two clauses that are not free text, or anywhere in a value group, and for a `not` that starts the query before such a clause. Not reported: the same word between plain search words.
 
 ### When to ignore it
 
@@ -6869,7 +6875,7 @@ process_cmdline:* AND process_name:cmd.exe
 
 ### How to fix
 
-Use `field:[11 TO *]` for a range and `field:*` to require a field.
+Write a range in brackets, such as `field:[10 TO *]` for `field:>=10`, and `field:*` to require a field.
 
 ### How it is found
 
@@ -7104,6 +7110,12 @@ Severity: warning. Group: reliability. Platforms: Elastic Security, Graylog, Car
 process.name:cmd.exe and user.name:admin
 ```
 
+The `not` is a search term, so nothing is left out.
+
+```lucene
+not user.name:admin
+```
+
 ### Not reported
 
 The operator is in upper case.
@@ -7118,7 +7130,7 @@ Write the operator in upper case: `AND`, `OR`, `NOT`.
 
 ### How it is found
 
-A word `and`, `or` or `not` that is not all upper case stands between two clauses. Not reported: the word at the start or end of the query, or in quotes.
+A word `and`, `or` or `not` that is not all upper case stands between two clauses, or a `not` starts the query before a field. Not reported: any other word at the start, a word at the end, or one in quotes.
 
 ### When to ignore it
 

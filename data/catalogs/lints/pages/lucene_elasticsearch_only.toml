@@ -2,7 +2,7 @@ code = "lucene_elasticsearch_only"
 title = 'Elasticsearch syntax on Carbon Black'
 why = 'Carbon Black Cloud reads this syntax as plain text, so the rule does not match what you meant.'
 how = 'A Carbon Black Cloud query uses a one-sided range such as `field:>10`, the `_exists_` field, or `\*` or `\?` in a field name. Not reported: Elastic and Graylog queries, where this syntax works.'
-fix = 'Use `field:[11 TO *]` for a range and `field:*` to require a field.'
+fix = 'Write a range in brackets, such as `field:[10 TO *]` for `field:>=10`, and `field:*` to require a field.'
 ignore = 'Never. Carbon Black does not support the syntax.'
 platforms = ["carbon_black_cloud"]
 sources = ["https://developer.carbonblack.com/reference/carbon-black-cloud/platform/latest/platform-search-fields/"]

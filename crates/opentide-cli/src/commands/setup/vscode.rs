@@ -935,4 +935,224 @@ mod tests {
         let untouched = "{\"yaml.schemas\": {\"mine.json\": \"x\"}}";
         assert_eq!(settings(untouched), (None, untouched.to_owned()));
     }
+
+    #[derive(Clone, Default)]
+    struct Printed(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Printed {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// `use_it` with a plain-mode context for `root`, and what it printed on
+    /// stderr.
+    fn in_context<T>(root: &Path, use_it: impl FnOnce(&Context<'_>) -> T) -> (T, String) {
+        let env = crate::env::Env::from_pairs([(
+            "GIT_CEILING_DIRECTORIES",
+            root.to_string_lossy().into_owned(),
+        )]);
+        let printed = Printed::default();
+        let cx = Context {
+            repo: None,
+            env: &env,
+            cwd: root,
+            mode: Mode::Plain,
+            version: "9.9.9",
+            quiet: false,
+            terminal: crate::commands::Terminal::plain(Mode::Plain),
+            interrupt: crate::app::Interrupt::default(),
+            stderr: std::sync::Arc::new(std::sync::Mutex::new(printed.clone())),
+            proxy: None,
+        };
+        let value = use_it(&cx);
+        let text = String::from_utf8(printed.0.lock().unwrap().clone()).unwrap();
+        (value, text)
+    }
+
+    #[test]
+    fn the_recommendation_is_a_note_on_stderr_for_a_person() {
+        let dir = tempfile::tempdir().unwrap();
+        let ((), printed) = in_context(dir.path(), recommendation);
+        assert_eq!(printed, format!("  note: {RECOMMENDATION}\n"));
+    }
+
+    /// The step, asked for `options`, on a repository holding `files`.
+    fn stepped(files: &[(&str, &str)], options: Options) -> (Done, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, text) in files {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let (done, _) = in_context(&root, |cx| run(&mut Stage::new(), &root, options, cx));
+        (done.unwrap(), dir)
+    }
+
+    #[test]
+    fn an_mcp_file_that_does_not_read_is_left_with_a_warning() {
+        let options = Options {
+            settings: false,
+            snippets: false,
+            generate: false,
+            merge: true,
+            mcp: true,
+        };
+        let (done, _dir) = stepped(&[(".vscode/mcp.json", "[1]")], options);
+        let warnings = done.result.strings("warnings");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with(".vscode/mcp.json ")
+                && warnings[0]
+                    .ends_with("; left unchanged. Add the opentide server to it by hand."),
+            "{warnings:?}"
+        );
+        assert_eq!(done.result.strings("files"), Vec::<String>::new());
+        assert!(!done.failed);
+    }
+
+    #[test]
+    fn templates_that_cannot_make_snippets_fail_the_step() {
+        let options = Options {
+            settings: false,
+            snippets: true,
+            generate: false,
+            merge: true,
+            mcp: false,
+        };
+        // A template that is none of the configured ones, and a lint setting
+        // no template can be generated with.
+        let other: &[(&str, &str)] = &[(".opentide/templates/mine.yaml", "a: 1\n")];
+        let bad_lint: &[(&str, &str)] = &[
+            (".opentide/templates/mine.yaml", "a: 1\n"),
+            (".opentide/configurations/lint.toml", "nonsense = 1\n"),
+        ];
+        for (files, reason) in [
+            (other, "Missing core threat template for snippets"),
+            (bad_lint, "unknown table \\\"nonsense\\\""),
+        ] {
+            let mut done = None;
+            let log = crate::commands::skills::tests::logged(false, || {
+                done = Some(stepped(files, options).0);
+            });
+            let done = done.unwrap();
+            assert!(done.failed);
+            assert_eq!(done.result.text("status"), Some("failed"));
+            // The reason in brackets is wrong here (#5414), so it is left out.
+            let message = done.result.text("message").unwrap();
+            assert!(
+                message.starts_with("VS Code snippets were not generated"),
+                "{message}"
+            );
+            assert_eq!(done.result.strings("files"), Vec::<String>::new());
+            let skipped = log
+                .lines()
+                .find(|line| line.contains("\"event\":\"vscode_snippets_skipped\""))
+                .unwrap_or_else(|| panic!("{log}"));
+            assert!(skipped.contains(reason), "{skipped}");
+        }
+    }
+
+    #[test]
+    fn a_file_without_recommendations_gets_them_beside_its_comments() {
+        let before = "{\n  // ours\n  \"unwantedRecommendations\": []\n}\n";
+        let (written, warnings, after) = extensions(Some(before), true);
+        assert_eq!(written.as_deref(), Some(EXTENSIONS));
+        assert_eq!(warnings, Vec::<String>::new());
+        let after = after.unwrap();
+        assert!(after.contains("// ours"), "{after}");
+        assert_eq!(
+            jsonc::parse(&after).unwrap(),
+            serde_json::json!({
+                "unwantedRecommendations": [],
+                "recommendations": ["opentide.opentide-vscode", "opentidehq.opentide"]
+            })
+        );
+    }
+
+    #[test]
+    fn a_rewritten_file_keeps_its_byte_order_mark_and_line_endings() {
+        let (written, _, after) = extensions(
+            Some("\u{feff}{\r\n  \"recommendations\": \"x\"\r\n}\r\n"),
+            true,
+        );
+        assert_eq!(written.as_deref(), Some(EXTENSIONS));
+        assert_eq!(
+            after.as_deref(),
+            Some(
+                "\u{feff}{\r\n  \"recommendations\": [\r\n    \"opentide.opentide-vscode\",\r\n    \"opentidehq.opentide\"\r\n  ]\r\n}\r\n"
+            )
+        );
+    }
+
+    #[test]
+    fn only_an_object_has_members() {
+        assert_eq!(members(&json("[1]")), Object::new());
+        assert_eq!(members(&json(r#"{"a": 1}"#)).len(), 1);
+    }
+
+    #[test]
+    fn settings_that_are_not_an_object_of_schemas_are_left_as_they_are() {
+        for untouched in ["[1]", "{\"yaml.schemas\": 3}", "{\"editor.tabSize\": 2}"] {
+            assert_eq!(
+                settings(untouched),
+                (None, untouched.to_owned()),
+                "{untouched}"
+            );
+        }
+    }
+
+    #[test]
+    fn settings_that_do_not_read_are_left_with_a_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".vscode")).unwrap();
+        std::fs::write(dir.path().join(SETTINGS), [0xff]).unwrap();
+        let config = opentide_schema::node::load("paths: {}\n")
+            .unwrap()
+            .root_ref()
+            .unwrap();
+        let mut stage = Stage::new();
+        let mut warnings = Vec::new();
+        let written = write_settings(&mut stage, dir.path(), config.node(), &mut warnings);
+        assert_eq!(written, None);
+        assert_eq!(
+            warnings,
+            [
+                "Could not read .vscode/settings.json; left it unchanged. Remove opentide's yaml.schemas entries from it by hand, if it has any."
+            ]
+        );
+        stage.commit().unwrap();
+        assert_eq!(std::fs::read(dir.path().join(SETTINGS)).unwrap(), [0xff]);
+    }
+
+    /// Only globs `setup vscode` generated are its own to remove.
+    #[test]
+    fn a_glob_that_is_not_text_is_the_users() {
+        let m = mappings();
+        let revision = ".opentide/schemas/rule.1.0.schema.json";
+        assert_eq!(
+            m.without_opentide(revision, &json(r#""objects/rules/*.yaml""#)),
+            None
+        );
+        for theirs in ["3", r#"["objects/rules/*.yaml", 3]"#] {
+            assert_eq!(
+                m.without_opentide(revision, &json(theirs)),
+                Some(json(theirs)),
+                "{theirs}"
+            );
+        }
+        assert_eq!(
+            m.without_opentide(
+                ".opentide/schemas/opentide.schema.json",
+                &json(r#"[3, "objects/**/*.yaml"]"#)
+            ),
+            Some(json("[3]"))
+        );
+    }
 }

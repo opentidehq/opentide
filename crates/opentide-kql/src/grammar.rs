@@ -4,9 +4,7 @@
 //! and with the words Kusto keeps for itself. It is compared with Microsoft's
 //! parser through the engine that is proved to read it, query by query
 //! (`scripts/engine/oracles/short.py`): what differs on purpose is in
-//! `crates/testdata/oracles/exceptions.toml`. Known to differ: a comparison of a
-//! comparison, and a `*` after a sign or under arithmetic
-//! ([#5346](https://github.com/opentidehq/opentide/issues/5346)).
+//! `crates/testdata/oracles/exceptions.toml`.
 //!
 //! It is read by a proof run alone. The rules read significant tokens: `tokens`
 //! of the source's `lexemes_of`. A rule goes on after another only where that
@@ -188,7 +186,7 @@ pub open spec fn table(t: Seq<Tok>, i: int) -> Option<int> {
 /// `expr: chain(OR)`.
 #[verifier::opaque]
 pub open spec fn expr(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 20nat,
+    decreases left(t, i), 22nat,
 {
     chain(t, i, OR as int)
 }
@@ -209,13 +207,13 @@ pub open spec fn operator(t: Seq<Tok>, i: int, level: int) -> bool {
 /// The rank of `level` in the rules that read no token between them.
 pub open spec fn rank(level: int) -> nat {
     if level == OR {
-        18
+        20
     } else if level == AND {
-        16
+        18
     } else if level == ADDITIVE {
-        12
+        13
     } else {
-        10
+        11
     }
 }
 
@@ -235,7 +233,7 @@ pub open spec fn chain(t: Seq<Tok>, i: int, level: int) -> Option<int>
 }
 
 /// `operand(OR): chain(AND)`, `operand(AND): comparison`,
-/// `operand(ADDITIVE): chain(MULTIPLICATIVE)`, `operand(MULTIPLICATIVE): signed`.
+/// `operand(ADDITIVE): chain(MULTIPLICATIVE)`, `operand(MULTIPLICATIVE): matched`.
 ///
 /// Kusto's `not` is a function: the `not` of `not a` is no expression.
 #[verifier::opaque]
@@ -253,7 +251,7 @@ pub open spec fn operand(t: Seq<Tok>, i: int, level: int) -> Option<int>
     } else if level == ADDITIVE {
         chain(t, i, MULTIPLICATIVE as int)
     } else {
-        signed(t, i)
+        matched(t, i)
     }
 }
 
@@ -268,19 +266,74 @@ pub open spec fn operand_after_not(t: Seq<Tok>, i: int) -> bool {
     ) || on(t, i, K::DYNAMIC_KW) || on(t, i, K::TOSCALAR_KW) || on(t, i, K::NOT_KW)
 }
 
-/// `==`, `!=`, `<>` and the orderings: the comparisons a search term goes with.
+/// `==`, `!=` and `<>`.
 pub open spec fn equality(op: Seq<char>) -> bool {
-    op == "=="@ || op == "!="@ || op == "<>"@ || op == "<"@ || op == "<="@ || op == ">"@ || op
-        == ">="@
+    op == "=="@ || op == "!="@ || op == "<>"@
 }
 
-/// `term: sum (":" sum)?`, a search term where `:` follows.
+/// The orderings.
+pub open spec fn ordering(op: Seq<char>) -> bool {
+    op == "<"@ || op == "<="@ || op == ">"@ || op == ">="@
+}
+
+/// Whether token `i` is an operator on strings (`has`, `=~`), which are the
+/// comparisons that are neither an equality nor an ordering.
+pub open spec fn string_operator(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::CMP_OP) && !equality(text(t, i)) && !ordering(text(t, i))
+}
+
+/// Whether the `*` at `i` is the left side of the `==` after it.
+pub open spec fn star_equals(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::STAR) && on(t, i + 1, K::CMP_OP) && text(t, i + 1) == "=="@
+}
+
+/// `comparison: ordered (equality ordered | ("in" | set_op) list
+///            | between range)? | "*" "==" ordered`.
+///
+/// Kusto has three levels of comparisons, each used once: `a has b == c` is
+/// `(a has b) == c`, and `a == b == c` is an error. The orderings come next, and
+/// the string operators bind tighter than arithmetic (`matched`).
 #[verifier::opaque]
-pub open spec fn term(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 14nat,
+pub open spec fn comparison(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 16nat,
+{
+    if star_equals(t, i) {
+        ordered(t, i + 2)
+    } else {
+        match ordered(t, i) {
+            Some(e) => if ahead(t, i, e) {
+                compared(t, e)
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+}
+
+/// What `comparison` reads after its left side, or nothing.
+#[verifier::opaque]
+pub open spec fn compared(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 0nat,
+{
+    if on(t, i, K::CMP_OP) && equality(text(t, i)) {
+        ordered(t, i + 1)
+    } else if on(t, i, K::SET_OP) || on(t, i, K::IN_KW) && on(t, i + 1, K::L_PAREN) {
+        list(t, i + 1)
+    } else if on(t, i, K::BETWEEN_OP) {
+        range(t, i + 1)
+    } else {
+        Some(i)
+    }
+}
+
+/// `ordered: chain(ADDITIVE) (ordering chain(ADDITIVE))?`.
+#[verifier::opaque]
+pub open spec fn ordered(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 15nat,
 {
     match chain(t, i, ADDITIVE as int) {
-        Some(e) => if ahead(t, i, e) && on(t, e, K::COLON) {
+        Some(e) => if ahead(t, i, e) && on(t, e, K::CMP_OP) && ordering(text(t, e)) {
             chain(t, e + 1, ADDITIVE as int)
         } else {
             Some(e)
@@ -289,57 +342,29 @@ pub open spec fn term(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// `comparison: term test?`: one operator, not a chain.
+/// `matched: signed ((string_operator | ":") signed | "matches" "regex" signed)?`.
+///
+/// Kusto's string operators bind tighter than its arithmetic: `a has b + c` is
+/// `(a has b) + c`.
 #[verifier::opaque]
-pub open spec fn comparison(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 15nat,
+pub open spec fn matched(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 10nat,
 {
-    match chain(t, i, ADDITIVE as int) {
+    match signed(t, i) {
         Some(e) => if !ahead(t, i, e) {
             None
-        } else if on(t, e, K::COLON) {
-            match chain(t, e + 1, ADDITIVE as int) {
-                Some(f) => if ahead(t, e, f) {
-                    test(t, f, true)
-                } else {
-                    None
-                },
-                None => None,
+        } else if on(t, e, K::COLON) || string_operator(t, e) {
+            signed(t, e + 1)
+        } else if on(t, e, K::MATCHES_KW) {
+            if on(t, e + 1, K::REGEX_KW) {
+                signed(t, e + 2)
+            } else {
+                None
             }
         } else {
-            test(t, e, false)
+            Some(e)
         },
         None => None,
-    }
-}
-
-/// `test: equality term | string_op sum | "matches" "regex" sum
-///      | ("in" | set_op) list | between range`, or nothing.
-///
-/// A search term (`searched`) stands where a string operator does: after one,
-/// only an equality or ordering, a set or a range test.
-#[verifier::opaque]
-pub open spec fn test(t: Seq<Tok>, i: int, searched: bool) -> Option<int>
-    decreases left(t, i), 0nat,
-{
-    if on(t, i, K::CMP_OP) && (!searched || equality(text(t, i))) {
-        if equality(text(t, i)) {
-            term(t, i + 1)
-        } else {
-            chain(t, i + 1, ADDITIVE as int)
-        }
-    } else if on(t, i, K::MATCHES_KW) && !searched {
-        if on(t, i + 1, K::REGEX_KW) {
-            chain(t, i + 2, ADDITIVE as int)
-        } else {
-            None
-        }
-    } else if on(t, i, K::SET_OP) || on(t, i, K::IN_KW) && on(t, i + 1, K::L_PAREN) {
-        list(t, i + 1)
-    } else if on(t, i, K::BETWEEN_OP) {
-        range(t, i + 1)
-    } else {
-        Some(i)
     }
 }
 
@@ -360,7 +385,7 @@ pub open spec fn list(t: Seq<Tok>, i: int) -> Option<int>
 /// `exprs: expr ("," expr)*`.
 #[verifier::opaque]
 pub open spec fn exprs(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 21nat,
+    decreases left(t, i), 23nat,
 {
     match expr(t, i) {
         Some(e) => if ahead(t, i, e) && on(t, e, K::COMMA) {
@@ -391,13 +416,17 @@ pub open spec fn range(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// `signed: ("-" | "+")? value`: a sign, once.
+/// `signed: ("-" | "+")? value`: a sign, once, and none before a `*`.
 #[verifier::opaque]
 pub open spec fn signed(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 9nat,
 {
     if on(t, i, K::MINUS) || on(t, i, K::PLUS) {
-        value(t, i + 1)
+        if on(t, i + 1, K::STAR) {
+            None
+        } else {
+            value(t, i + 1)
+        }
     } else {
         value(t, i)
     }
@@ -429,14 +458,14 @@ pub open spec fn strings(t: Seq<Tok>, i: int) -> int
     }
 }
 
-/// Whether the `*` at `i` is every column: on the left of a string operator, of
-/// `==` or of the search term's `:`.
+/// Whether the `*` at `i` is every column: on the left of a string operator or
+/// of the search term's `:`. Before `==` it is one too, where a comparison
+/// starts (`star_equals`).
 pub open spec fn star(t: Seq<Tok>, i: int) -> bool {
-    on(t, i, K::STAR) && (on(t, i + 1, K::MATCHES_KW) || on(t, i + 1, K::COLON) || on(
+    on(t, i, K::STAR) && (on(t, i + 1, K::MATCHES_KW) || on(t, i + 1, K::COLON) || string_operator(
         t,
         i + 1,
-        K::CMP_OP,
-    ) && (text(t, i + 1) == "=="@ || !equality(text(t, i + 1))))
+    ))
 }
 
 /// `primary: STRING+ | NUMBER | TIMESPAN | TYPED_LITERAL | BOOLEAN | "null"
@@ -569,7 +598,7 @@ pub open spec fn call(t: Seq<Tok>, i: int, typeof_: bool) -> Option<int>
 /// `(argument ("," argument)*)? ")"`.
 #[verifier::opaque]
 pub open spec fn arguments(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 24nat,
+    decreases left(t, i), 26nat,
 {
     if on(t, i, K::R_PAREN) {
         Some(i + 1)
@@ -581,7 +610,7 @@ pub open spec fn arguments(t: Seq<Tok>, i: int) -> Option<int>
 /// `argument ("," argument)*`.
 #[verifier::opaque]
 pub open spec fn argument_list(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 23nat,
+    decreases left(t, i), 25nat,
 {
     match argument(t, i) {
         Some(e) => if ahead(t, i, e) && on(t, e, K::COMMA) {
@@ -596,7 +625,7 @@ pub open spec fn argument_list(t: Seq<Tok>, i: int) -> Option<int>
 /// `argument: "*" | NAME "=" operand | table_literal | operand`, the `*` alone.
 #[verifier::opaque]
 pub open spec fn argument(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 22nat,
+    decreases left(t, i), 24nat,
 {
     if on(t, i, K::STAR) && (on(t, i + 1, K::COMMA) || on(t, i + 1, K::R_PAREN)) {
         Some(i + 1)
@@ -621,7 +650,7 @@ pub open spec fn argument(t: Seq<Tok>, i: int) -> Option<int>
 /// own.
 #[verifier::opaque]
 pub open spec fn argument_value(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 21nat,
+    decreases left(t, i), 23nat,
 {
     if on(t, i, K::L_PAREN) && query_group(t, i) {
         then(t, table(t, i + 1), K::R_PAREN)

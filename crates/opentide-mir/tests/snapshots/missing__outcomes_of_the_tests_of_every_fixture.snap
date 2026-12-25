@@ -52,6 +52,11 @@ ref-twice main[1, 1]: goes
 ref-twice xs[1]: goes
 reference-valid-in-an-interval main[0, 4, 0]: of no filter
 reference-valid-in-an-interval main[0, 4, 1]: of no filter
+regex-class-negated-case main[1]: goes
+regex-inline-case main[1]: goes
+regex-java-lines main[1]: goes
+regex-lucene main[1]: goes
+regex-whole main[1]: goes
 scalar main[1]: goes
 scan main[0, 5]: of no filter
 scan main[0, 9, 0]: of no filter
@@ -131,6 +136,7 @@ word-custom-tokenizer main[1]: goes
 word-open-any main[1]: goes
 word-pattern main[1]: goes
 word-prefix main[1]: goes
+word-tokenizer-empty-match main[1]: goes
 word-uax29 main[1, 0]: of no filter
 word-uax29 main[2, 0]: of no filter
 word-uax29 main[3, 0]: of no filter

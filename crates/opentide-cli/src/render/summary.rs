@@ -935,4 +935,59 @@ mod tests {
         assert_eq!(rows(&over), MAX_ROWS);
         assert!(over.ends_with("\n… and 1 more in the job log.\n"), "{over}");
     }
+
+    #[test]
+    fn quotes_are_escaped_only_inside_an_attribute() {
+        assert_eq!(
+            html_escape("\"a\" 'b'", true),
+            "&quot;a&quot; &#x27;b&#x27;"
+        );
+        assert_eq!(html_escape("\"a\" 'b'", false), "\"a\" 'b'");
+    }
+
+    #[test]
+    fn tenants_that_get_the_same_text_as_a_body_are_not_told_apart() {
+        let entry =
+            Json::parse(r#"{"bodies": {"prod": "rule", "dev": "rule", "lab": "other"}}"#).unwrap();
+        assert_eq!(
+            tenant_notes(&entry),
+            ["body differs by tenant: `prod`, `dev` | `lab`"]
+        );
+    }
+
+    #[test]
+    fn a_platform_with_more_rules_than_the_summary_lists_counts_the_rest() {
+        let uuids: Vec<String> = (0..MAX_ROWS + 3).map(|n| format!("\"u{n}\"")).collect();
+        let result = Json::parse(&format!(
+            r#"{{"dry_run": true, "plan": {{"splunk": [{}]}}}}"#,
+            uuids.join(",")
+        ))
+        .unwrap();
+        let summary = deploy_summary(&result, None, None);
+        let last = format!("- `u{}`\n- … and 3 more\n\n</details>\n", MAX_ROWS - 1);
+        assert!(summary.ends_with(&last), "{summary}");
+    }
+
+    #[test]
+    fn rejected_queries_name_their_file_and_no_line_when_it_is_unknown() {
+        let mut lines = Vec::new();
+        rejected_table(&Json::parse(r#"{"rejected": []}"#).unwrap(), &mut lines);
+        assert_eq!(lines, Vec::<String>::new());
+        let result = Json::parse(
+            r#"{"rejected": [{"file": "rules/a.yaml", "tenant": "prod", "message": "bad"}]}"#,
+        )
+        .unwrap();
+        rejected_table(&result, &mut lines);
+        assert_eq!(
+            lines,
+            [
+                "",
+                "**Rejected queries**",
+                "",
+                "| Rule | Tenant | Reason |",
+                "|---|---|---|",
+                "| rules/a.yaml | prod | bad |",
+            ]
+        );
+    }
 }

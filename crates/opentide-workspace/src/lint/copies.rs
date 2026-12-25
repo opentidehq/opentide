@@ -6,6 +6,8 @@
 //! the block's text without its comments and spacing (#5148 compares plans).
 //! This module puts the blocks together. Each block of a group of two or more
 //! is a place of one finding on the workspace ([`super::places`]).
+//!
+//! Verus: pending #5382
 
 use std::collections::BTreeSet;
 
