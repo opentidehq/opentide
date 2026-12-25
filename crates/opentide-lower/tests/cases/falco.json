@@ -5584,5 +5584,235 @@
    "a",
    "b"
   ]
+ },
+ {
+  "name": "in of another field asks every value of one that may be a list",
+  "query": "x.f in val(y.g)",
+  "with": {
+   "source": "mine"
+  },
+  "covers": [
+   "operator::in",
+   "transformer::val"
+  ],
+  "says": "documented",
+  "source": "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filtercheck.cpp",
+  "events": [
+   {
+    "source": "mine",
+    "fields": {
+     "x.f": "a",
+     "y.g": "a"
+    }
+   },
+   {
+    "source": "mine",
+    "fields": {
+     "x.f": [
+      "a",
+      "b"
+     ],
+     "y.g": "a"
+    }
+   },
+   {
+    "source": "mine",
+    "fields": {
+     "x.f": [
+      "a",
+      "b"
+     ],
+     "y.g": [
+      "b",
+      "a",
+      "c"
+     ]
+    }
+   },
+   {
+    "source": "mine",
+    "fields": {
+     "x.f": [
+      "a",
+      "z"
+     ],
+     "y.g": [
+      "a",
+      "b"
+     ]
+    }
+   },
+   {
+    "source": "mine",
+    "fields": {
+     "x.f": "b",
+     "y.g": "a"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "join of one part keeps a separator that is a field",
+  "query": "join(proc.pname, (proc.name)) = a",
+  "covers": [
+   "transformer::join"
+  ],
+  "says": "hand",
+  "source": "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filtercheck_multivalue_transformer.cpp: nothing says whether a separator that nothing needs has to be there, so the host is asked",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "a",
+     "proc.pname": "-"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "a"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "join": {
+     "cases": [
+      {
+       "args": [
+        {
+         "proc.name": "a",
+         "proc.pname": "-"
+        },
+        "join(proc.pname, (proc.name)) = a"
+       ],
+       "gives": true
+      },
+      {
+       "args": [
+        {
+         "proc.name": "a"
+        },
+        "join(proc.pname, (proc.name)) = a"
+       ],
+       "gives": false
+      }
+     ]
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "join of no parts keeps a separator that is a field",
+  "query": "join(proc.pname, ()) = \"\"",
+  "covers": [
+   "transformer::join"
+  ],
+  "says": "hand",
+  "source": "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filtercheck_multivalue_transformer.cpp: nothing says whether a separator that nothing needs has to be there, so the host is asked",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "a",
+     "proc.pname": "-"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "a"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "join": {
+     "cases": [
+      {
+       "args": [
+        {
+         "proc.name": "a",
+         "proc.pname": "-"
+        },
+        "join(proc.pname, ()) = \"\""
+       ],
+       "gives": true
+      },
+      {
+       "args": [
+        {
+         "proc.name": "a"
+        },
+        "join(proc.pname, ()) = \"\""
+       ],
+       "gives": false
+      }
+     ]
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a box over the event is answered for each event",
+  "query": "b64(proc.cmdline) = id",
+  "covers": [
+   "transformer::b64"
+  ],
+  "says": "hand",
+  "source": "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filter_transformers/sinsp_filter_transformer_base64.cpp: b64 decodes the value of the event, which no term does, so the host is asked about the event",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.cmdline": "aWQ="
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.cmdline": "bHM="
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "b64": {
+     "cases": [
+      {
+       "args": [
+        {
+         "proc.cmdline": "aWQ="
+        },
+        "b64(proc.cmdline) = id"
+       ],
+       "gives": true
+      },
+      {
+       "args": [
+        {
+         "proc.cmdline": "bHM="
+        },
+        "b64(proc.cmdline) = id"
+       ],
+       "gives": false
+      }
+     ]
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
  }
 ]
