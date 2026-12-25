@@ -192,6 +192,77 @@ spec fn parts(c: Civil, fraction: Text) -> Text {
         + last_digits(c.second % 60, 2) + fraction + "Z"@
 }
 
+/// Whether the parts of a time are those of one that is written with four digits
+/// of a year.
+spec fn sound(c: Civil) -> bool {
+    &&& 0 <= c.year < 10000
+    &&& 1 <= c.month <= 12
+    &&& 1 <= c.day <= month_days(c.year, c.month)
+    &&& 0 <= c.second < 86400
+    &&& 0 <= c.nano < 1_000_000_000
+}
+
+/// The parts of a time are, together, the time.
+proof fn lemma_civil(at: int)
+    requires
+        fits(at),
+    ensures
+        ({
+            let c = civil("UTC"@, at);
+            &&& sound(c)
+            &&& (day_number(c.year, c.month, c.day) * 86400 + (c.second / 3600) * 3600 + (c.second
+                / 60 % 60) * 60 + c.second % 60) * second() + c.nano == at
+        }),
+{
+    lemma_date(at / second() / 86400);
+}
+
+/// The digits before the fraction, and what stands between them.
+proof fn lemma_front(c: Civil, fraction: Text)
+    requires
+        sound(c),
+    ensures
+        ({
+            let s = parts(c, fraction);
+            &&& s.len() == 20 + fraction.len()
+            &&& digits_at(s, 0, 4) && number_at(s, 0, 4) == c.year
+            &&& digits_at(s, 5, 2) && number_at(s, 5, 2) == c.month
+            &&& digits_at(s, 8, 2) && number_at(s, 8, 2) == c.day
+            &&& digits_at(s, 11, 2) && number_at(s, 11, 2) == c.second / 3600
+            &&& digits_at(s, 14, 2) && number_at(s, 14, 2) == c.second / 60 % 60
+            &&& digits_at(s, 17, 2) && number_at(s, 17, 2) == c.second % 60
+            &&& s[4] == '-' && s[7] == '-' && s[10] == 'T' && s[13] == ':' && s[16] == ':'
+            &&& s.skip(19) == fraction + "Z"@
+        }),
+{
+    let s = parts(c, fraction);
+    let (hour, minute, sec) = (c.second / 3600, c.second / 60 % 60, c.second % 60);
+    reveal_with_fuel(ten_to, 5);
+    lemma_last_digits(c.year, 4);
+    lemma_last_digits(c.month, 2);
+    lemma_last_digits(c.day, 2);
+    lemma_last_digits(hour, 2);
+    lemma_last_digits(minute, 2);
+    lemma_last_digits(sec, 2);
+    reveal_strlit("-");
+    reveal_strlit("T");
+    reveal_strlit(":");
+    reveal_strlit("Z");
+    assert(s.subrange(0, 4) =~= last_digits(c.year, 4));
+    assert(s.subrange(5, 7) =~= last_digits(c.month, 2));
+    assert(s.subrange(8, 10) =~= last_digits(c.day, 2));
+    assert(s.subrange(11, 13) =~= last_digits(hour, 2));
+    assert(s.subrange(14, 16) =~= last_digits(minute, 2));
+    assert(s.subrange(17, 19) =~= last_digits(sec, 2));
+    assert(s.skip(19) =~= fraction + "Z"@);
+    lemma_at(s, 0, last_digits(c.year, 4));
+    lemma_at(s, 5, last_digits(c.month, 2));
+    lemma_at(s, 8, last_digits(c.day, 2));
+    lemma_at(s, 11, last_digits(hour, 2));
+    lemma_at(s, 14, last_digits(minute, 2));
+    lemma_at(s, 17, last_digits(sec, 2));
+}
+
 /// A time is read back from its text.
 pub proof fn lemma_time(at: int)
     requires
@@ -199,61 +270,49 @@ pub proof fn lemma_time(at: int)
     ensures
         read_time(time_text(at)) == Some(at),
 {
+    hide(day_number);
+    hide(month_days);
+    hide(civil);
+    hide(digits_value);
     let c = civil("UTC"@, at);
-    let days = at / second() / 86400;
-    lemma_date(days);
-    assert(c.nano == at % 1_000_000_000);
-    let (hour, minute, sec) = (c.second / 3600, c.second / 60 % 60, c.second % 60);
-    assert(0 <= hour < 24 && 0 <= minute < 60 && 0 <= sec < 60);
-    reveal_with_fuel(ten_to, 10);
-    lemma_last_digits(c.year, 4);
-    lemma_last_digits(c.month, 2);
-    lemma_last_digits(c.day, 2);
-    lemma_last_digits(hour, 2);
-    lemma_last_digits(minute, 2);
-    lemma_last_digits(sec, 2);
+    lemma_civil(at);
+    assert(ten_to(9) == 1_000_000_000) by {
+        reveal_with_fuel(ten_to, 10);
+    }
     lemma_last_digits(c.nano, 9);
     let nine = last_digits(c.nano, 9);
     let kept = no_trailing_zeros(nine);
-    let fraction = if kept.len() == 0 {
-        Seq::empty()
-    } else {
-        "."@ + kept
-    };
     if c.nano == 0 {
         lemma_no_fraction(nine);
     } else {
         lemma_fraction(nine);
     }
-    let s = time_text(at);
-    reveal_strlit("-");
-    reveal_strlit("T");
-    reveal_strlit(":");
+    let fraction = if kept.len() == 0 {
+        Seq::empty()
+    } else {
+        "."@ + kept
+    };
+    lemma_front(c, fraction);
+    let s = parts(c, fraction);
+    assert(time_text(at) == s);
     reveal_strlit(".");
     reveal_strlit("Z");
-    assert(s =~= parts(c, fraction));
-    assert(s.subrange(0, 4) =~= last_digits(c.year, 4));
-    assert(s.subrange(5, 7) =~= last_digits(c.month, 2));
-    assert(s.subrange(8, 10) =~= last_digits(c.day, 2));
-    assert(s.subrange(11, 13) =~= last_digits(hour, 2));
-    assert(s.subrange(14, 16) =~= last_digits(minute, 2));
-    assert(s.subrange(17, 19) =~= last_digits(sec, 2));
-    lemma_at(s, 0, last_digits(c.year, 4));
-    lemma_at(s, 5, last_digits(c.month, 2));
-    lemma_at(s, 8, last_digits(c.day, 2));
-    lemma_at(s, 11, last_digits(hour, 2));
-    lemma_at(s, 14, last_digits(minute, 2));
-    lemma_at(s, 17, last_digits(sec, 2));
-    if c.nano == 0 {
-        assert(s.skip(19) =~= "Z"@);
-        assert(read_zone(s.skip(19)) == Some(0int));
-    } else {
-        assert(s.skip(20) =~= kept + "Z"@);
-        lemma_leading(kept, "Z"@);
-        assert(s.skip(20 + kept.len() as int) =~= "Z"@);
-        assert(s.subrange(20, 20 + kept.len() as int) =~= kept);
-        assert(read_zone(s.skip(20 + kept.len() as int)) == Some(0int));
+    let rest = fraction + "Z"@;
+    assert(s[19] == rest[0]) by {
+        assert(s.skip(19)[0] == s[19]);
     }
+    if c.nano == 0 {
+        assert(rest =~= "Z"@);
+    } else {
+        assert(s.skip(20) =~= rest.skip(1));
+        assert(rest.skip(1) =~= kept + "Z"@);
+        lemma_leading(kept, "Z"@);
+        assert(s.skip(20 + kept.len() as int) =~= s.skip(20).skip(kept.len() as int));
+        assert((kept + "Z"@).skip(kept.len() as int) =~= "Z"@);
+        assert(s.subrange(20, 20 + kept.len() as int) =~= s.skip(20).take(kept.len() as int));
+        assert((kept + "Z"@).take(kept.len() as int) =~= kept);
+    }
+    assert(read_zone("Z"@) == Some(0int));
 }
 
 /// Digits at a place are the digits there.

@@ -1684,3 +1684,31 @@ proof fn lemma_beside(
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::{as_own, every_ipv4};
+
+    // The proof takes both as they are.
+
+    #[test]
+    fn an_address_is_written_as_its_own_kind() {
+        for (of, own) in [
+            ("::ffff:10.0.0.1", "10.0.0.1"),
+            ("10.0.0.1", "10.0.0.1"),
+            ("10.0.0.0/8", "10.0.0.0/8"),
+        ] {
+            assert_eq!(as_own(of), own, "{of}");
+        }
+    }
+
+    #[test]
+    fn a_wide_network_has_every_ipv4_address() {
+        for wide in ["::/0", "::ffff:0:0/96"] {
+            assert!(every_ipv4(wide), "{wide}");
+        }
+        for not in ["::ffff:0:0/97", "2001:db8::/32", "10.0.0.0/8"] {
+            assert!(!every_ipv4(not), "{not}");
+        }
+    }
+}

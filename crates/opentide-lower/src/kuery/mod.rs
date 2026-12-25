@@ -6,7 +6,7 @@
 //!
 //! What it all means is the profile, `data/catalogs/kuery/mir/`.
 //!
-//! What is proved: `Lower::clause` gives a predicate that is true for an event
+//! What is proved: `Lower::alerts` gives a plan that keeps an event of the indices
 //! exactly when the query holds for it, as `meaning` defines that, for every query,
 //! event and answer of the index. `docs/internal/proofs.md` lists what it trusts.
 
@@ -39,7 +39,7 @@ use crate::indexed::{Stands, all_stand, itself, sign_of, stands};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     call_json, dressed, each, each_says, lemma_dressed, opens, plainly, says, says_function,
-    says_term, terms_say,
+    says_plan, says_term, terms_say,
 };
 use crate::pattern;
 #[cfg(verus_keep_ghost)]
@@ -55,9 +55,9 @@ use crate::told::{
     lemma_settle_tells, lemma_settled_gives, lemma_some_tells, lemma_text_worth, lemma_truth_tells,
     one_of, second, tells, there, true_when, worth,
 };
-#[cfg(verus_keep_ghost)]
-use crate::words::Case;
 use crate::words::Truth;
+#[cfg(verus_keep_ghost)]
+use crate::words::{Case, Clock};
 
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
@@ -122,11 +122,7 @@ pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
         ecs: !context.indices.is_empty() && opentide_ecs::indices_are_ecs(context.indices),
         reader: context.reader,
     };
-    let plan = Plan::source(&names);
-    let plan = match &part {
-        Some(part) => plan.filter(lower.clause(part, None)),
-        None => plan,
-    };
+    let plan = lower.alerts(&names, part.as_ref());
     s.finish(plan)
 }
 
@@ -596,6 +592,13 @@ fn boxed(name: &str, args: Vec<Term>) -> Predicate {
 
 verus! {
 
+/// Whether a plan is every event of some indices.
+spec fn reads_all(p: means::Plan, names: Seq<String>) -> bool {
+    p matches means::Plan::Source { names: of, clock, window } && of == names.map_values(
+        |name: String| name@,
+    ) && clock == means::Choice::Set(Clock::Time) && window is Run
+}
+
 impl Lower<'_, '_> {
     /// Whether a query is asked in the world a module is read in, by who reads
     /// it here.
@@ -619,6 +622,18 @@ impl Lower<'_, '_> {
                 &&& at.elements.contains_key(one.element@)
                 &&& at.elements[one.element@] == q.of
             },
+        }
+    }
+
+    /// Whether a plan keeps the events of some indices that a query holds for.
+    spec fn keeps(self, p: means::Plan, names: Seq<String>, part: Option<&Part>) -> bool {
+        match part {
+            None => reads_all(p, names),
+            Some(part) => p matches means::Plan::Filter { input, condition } && reads_all(
+                *input,
+                names,
+            ) && forall|q: Asked, w: World, at: Scope| #[trigger]
+                self.fits(None, q, w, at) ==> tells(w, condition, at, holds(q, *part)),
         }
     }
 
@@ -949,6 +964,30 @@ impl Lower<'_, '_> {
                 out.push(one);
             }
         }
+    }
+
+    /// The events of some indices that a query holds for: all of them where it is
+    /// empty.
+    #[verus_spec(r =>
+        ensures
+            forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> self.keeps(p, names@, part),
+    )]
+    fn alerts(&self, names: &[String], part: Option<&Part>) -> Plan {
+        let all = Plan::source(names);
+        let Some(part) = part else {
+            return all;
+        };
+        let meets = self.clause(part, None);
+        let r = all.filter(meets);
+        proof! {
+            assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies self.keeps(p, names@, Some(part)) by {
+                let condition = p->Filter_condition;
+                assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(None, q, w, at) implies tells(w, condition, at, holds(q, *part)) by {
+                    assert(says(meets.formal(), condition));
+                }
+            }
+        }
+        r
     }
 
     /// `path:{ … }`: one element of the path meets all of it.
@@ -2337,7 +2376,7 @@ spec fn deep(of: Seq<Vec<String>>) -> Seq<Seq<Seq<char>>> {
 } // verus!
 #[cfg(test)]
 mod tests {
-    use super::chunks;
+    use super::{beyond, chunks, milliseconds, no_number, odd_network, whole};
 
     #[test]
     fn a_pattern_is_cut_at_its_spaces() {
@@ -2350,5 +2389,73 @@ mod tests {
         assert_eq!(cut(&["a", "b"]), "a*b");
         assert_eq!(cut(&["a  b c", " d"]), "a|b|c*|d");
         assert_eq!(cut(&[" ", " "]), "*");
+    }
+
+    // The proof takes what follows as it is.
+
+    #[test]
+    fn a_whole_number_of_five_digits_is_milliseconds() {
+        assert_eq!(milliseconds("12345"), Some(12345));
+        assert_eq!(milliseconds("-12345"), Some(-12345));
+        for not in [
+            "1234", "-1234", "012345", "+12345", "12345.0", "2024-01", "",
+        ] {
+            assert_eq!(milliseconds(not), None, "{not}");
+        }
+    }
+
+    #[test]
+    fn a_fraction_of_zeros_is_a_whole_number() {
+        assert_eq!(whole("9007199254740993.0"), Some(9_007_199_254_740_993));
+        assert_eq!(whole("-1.00"), Some(-1));
+        for not in ["1", "1.", "1.5", ".0", "a.0", "1.0.0"] {
+            assert_eq!(whole(not), None, "{not}");
+        }
+    }
+
+    #[test]
+    fn a_text_that_begins_with_a_letter_is_no_number() {
+        for not in ["abc", "Nan", "é1"] {
+            assert!(no_number(not), "{not}");
+        }
+        for may in ["NaN", "Infinity", "7d", ".5", "-a", ""] {
+            assert!(!no_number(may), "{may}");
+        }
+    }
+
+    #[test]
+    fn a_number_past_those_of_64_bits_is_beyond() {
+        for past in [
+            "9223372036854775808",
+            "-9223372036854775809",
+            "10000000000000000000",
+        ] {
+            assert!(beyond(past), "{past}");
+        }
+        for not in [
+            "9223372036854775807",
+            "-9223372036854775808",
+            "9223372036854775807.5",
+            "inf",
+            "abc",
+        ] {
+            assert!(!beyond(not), "{not}");
+        }
+    }
+
+    #[test]
+    fn a_network_is_odd_by_its_length_or_its_kind() {
+        for odd in [
+            "10.0.0.0/33",
+            "10.0.0.0/08",
+            "::/129",
+            "::ffff:10.0.0.0/104",
+            "a/b",
+        ] {
+            assert!(odd_network(odd), "{odd}");
+        }
+        for not in ["10.0.0.0/8", "::/0", "::1/128", "10.0.0.1"] {
+            assert!(!odd_network(not), "{not}");
+        }
     }
 }
