@@ -688,7 +688,7 @@ Per-platform deployment state for a rule. Vendor rule ids come from the rule's [
 
 ## list_exclusions
 
-Every [exclusion](../usage/concepts/platforms.md#exclusions) written in the rules and in `exclusions.toml`, as [`opentide exclusions list`](../cli/exclusions.md#list) answers it. It reads the workspace only.
+Every [exclusion](../usage/concepts/exclusions.md) written in the rules and in `exclusions.toml`, as [`opentide exclusions list`](../cli/exclusions.md#list) answers it. It reads the workspace only.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|

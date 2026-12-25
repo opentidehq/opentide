@@ -23,7 +23,7 @@ A value a dry run cannot know without a tenant (`<send-time:…>`, `<tenant-read
 
 ## Exclusions
 
-The expected body holds the [exclusions](../usage/concepts/platforms.md#exclusions) that apply on the day of the run (UTC, read once at its start). An exclusion that ended since the last deploy is therefore still on the tenant and missing from the expectation: the rule is `drifted`, with the note `exclusion_expired` when the [record of applied exclusions](./exclusions.md) says the tenant was sent an entry that no longer applies (expired, or since removed, disabled or out of the tenant's reach). The nightly [`opentide exclusions hygiene`](./exclusions.md) deploys it again; so does a [`drift fix`](#opentide-drift-fix) toward the tenant.
+The expected body holds the [exclusions](../usage/concepts/exclusions.md) that apply on the day of the run (UTC, read once at its start). An exclusion that ended since the last deploy is therefore still on the tenant and missing from the expectation: the rule is `drifted`, with the note `exclusion_expired` when the [record of applied exclusions](./exclusions.md) says the tenant was sent an entry that no longer applies (expired, or since removed, disabled or out of the tenant's reach). The nightly [`opentide exclusions hygiene`](./exclusions.md) deploys it again; so does a [`drift fix`](#opentide-drift-fix) toward the tenant.
 
 Where the tenant's query may hold a compiled exclusion (the rule's block or an `exclusions.toml` entry targeting it has one, or the record lists one for the tenant), the query is not `expressible`: writing it back would put the exclusion into the rule, so `drift fix --to repository` reports it `not_expressible`.
 
