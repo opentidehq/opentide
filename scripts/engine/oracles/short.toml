@@ -669,6 +669,13 @@ frames = ["print toscalar{}", "print x = toscalar({})"]
 tokens = ["(", ")", "T", "|", "take 1", "print", "1", ",", "a", "toscalar", "+"]
 length = 4
 
+# A group is a table or a value, whatever its depth and wherever its pipe is.
+[[kql]]
+name = "a function's table"
+frames = ["f({})", "T | where a in ({})"]
+tokens = ["(", ")", "a", "g(1)", "| count", ","]
+length = 7
+
 [[kql]]
 name = "star terms"
 frames = ["T | where {}", "search {}"]
