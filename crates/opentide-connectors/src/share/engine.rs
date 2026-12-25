@@ -666,6 +666,16 @@ fn split_local<'d>(
             ));
             continue;
         }
+        if let Some(reason) = &document.unshareable {
+            local.push(Record::failed(
+                uuid,
+                block,
+                "private_exclusions",
+                Kind::Other,
+                vec![reason.clone()],
+            ));
+            continue;
+        }
         shareable.push(*document);
     }
     (local, shareable)
@@ -1766,6 +1776,31 @@ mod tests {
         assert!(calls.contains(&"publish 100".to_owned()), "{calls:?}");
         let written = std::fs::read_to_string(super::super::ledger::path(dir.path())).unwrap();
         assert!(written.contains("\"published\":true"), "{written}");
+    }
+
+    /// A rule whose private exclusions cannot be taken out of its text is never sent, and the
+    /// record says why.
+    #[test]
+    fn a_rule_that_would_publish_a_tenant_s_exclusion_is_not_shared() {
+        let text = format!(
+            "{}configurations:\n  sentinel:\n    exclusions: &a\n      - {{name: a, tenants: [x]}}\n    query: T\n  splunk:\n    exclusions: *a\n    search: x\n",
+            rule("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "green")
+        );
+        let documents = documents_for_test(&[("a.yaml", &text)]);
+        assert_eq!(documents[0].parse_error, None);
+        assert_eq!(documents[0].text, "");
+        let mut block = block("t");
+        block.max_tlp = "green".into();
+        let (local, shareable) = split_local(&[&documents[0]], &block, None);
+        assert!(shareable.is_empty());
+        assert_eq!(local.len(), 1);
+        assert_eq!(local[0].action.as_str(), "failed");
+        assert_eq!(local[0].reason.as_deref(), Some("private_exclusions"));
+        assert!(
+            local[0].notes[0].contains("`tenants`"),
+            "{:?}",
+            local[0].notes
+        );
     }
 
     /// #2942: without a validator (the status and preview paths, an SDK or

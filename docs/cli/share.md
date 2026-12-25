@@ -64,6 +64,18 @@ At a terminal, each target lists one row per object, like a deploy plan: `+ crea
 
 `push` and `preview` validate each object that passes the type, status, and TLP filters. `sharing-config` runs as part of loading `sharing.toml`. A literal API key is a warning and is replaced with `[REDACTED]` if it would otherwise appear.
 
+### Exclusions in a shared rule
+
+A shared document is the file as it is written, comments included, with one exception: a rule's [exclusions](./exclusions.md).
+
+- An exclusion that names `tenants` is one organisation's own. It is taken out, with the comments above it.
+- An exclusion without `tenants` is part of the detection and is shared, without its `ticket`.
+- `exclusions.toml` is configuration. Sharing never exports an entry of it.
+
+The file on disk does not change. A rule whose exclusions cannot be taken out as it is written, for example a list that another block repeats through a YAML anchor, is `failed` with the reason `private_exclusions` and is not sent. Other comments are shared as they are, so do not name a customer in them.
+
+An event that an earlier opentide sent with these entries is replaced by the next `opentide share push`. `push --changed` replaces it only when the rule's file changed.
+
 ### Talking to MISP
 
 Every share command speaks MISP's REST API itself ([the implementation](./json-output.md#the-implementation)): the key in `Authorization`, JSON both ways, a 30 s timeout, TLS as `verify_ssl` says, the proxy and CA bundles the environment names, and an `opentide/<version>` User-Agent. A `push --changed` reads its diff without the `git` program, from the start the table above gives (a short SHA or `HEAD~1` names no commit there).

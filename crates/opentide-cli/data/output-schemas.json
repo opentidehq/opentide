@@ -898,6 +898,91 @@
       "title": "BacktestException",
       "type": "object"
     },
+    "BacktestExclusion": {
+      "additionalProperties": false,
+      "description": "One exclusion that applies to the rule on the tenant, and the alerts it removed.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "title": "Name"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "rule",
+            "workspace"
+          ],
+          "title": "Source"
+        },
+        "owner": {
+          "type": "string",
+          "title": "Owner"
+        },
+        "expires": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Expires"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "removes",
+            "removes_nothing",
+            "overlaps",
+            "unknown"
+          ],
+          "title": "Outcome"
+        },
+        "alerts_removed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Alerts Removed"
+        },
+        "at_least": {
+          "type": "boolean",
+          "title": "At Least"
+        },
+        "estimated": {
+          "type": "boolean",
+          "title": "Estimated"
+        },
+        "overlaps_with": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "title": "Overlaps With"
+        },
+        "cause": {
+          "type": "string",
+          "title": "Cause"
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "owner",
+        "expires",
+        "outcome",
+        "alerts_removed",
+        "at_least",
+        "estimated"
+      ],
+      "title": "BacktestExclusion",
+      "type": "object"
+    },
     "BacktestInfo": {
       "additionalProperties": true,
       "allOf": [
@@ -1285,6 +1370,14 @@
           "type": "string",
           "description": "Why a tenant was `unreachable`, and the variables to set",
           "title": "Cause"
+        },
+        "exclusions": {
+          "items": {
+            "$ref": "#/$defs/BacktestExclusion"
+          },
+          "type": "array",
+          "description": "Present with `--exclusions` on a measured rule",
+          "title": "Exclusions"
         }
       },
       "required": [

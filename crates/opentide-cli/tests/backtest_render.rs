@@ -124,6 +124,7 @@ fn over() -> BacktestResult {
         exception: None,
         samples: Vec::new(),
         cause: None,
+        exclusions: None,
     }
 }
 
@@ -1306,7 +1307,7 @@ fn json_document_validates_against_the_published_output_schema() {
     let mut unreachable = named("u", "t", Status::Unreachable, Level::Error, &[]);
     unreachable.measurement = unmeasured();
     unreachable.cause = Some("set the variables".into());
-    let results = vec![over(), sampled, skipped, unreachable];
+    let results = vec![over(), sampled, skipped, unreachable, with_exclusions()];
     for document in [json_of(&results), json_of(&[]), json_of(&results[..1])] {
         let errors: Vec<String> = validator
             .iter_errors(&document)
@@ -1546,3 +1547,82 @@ fn a_result_with_keys_or_nothing_measured_has_no_warning() {
     skipped.measurement = unmeasured();
     assert_eq!(samples_missing(5, &[skipped]), Vec::<String>::new());
 }
+
+// ---- `--exclusions` ------------------------------------------------------
+
+/// A result with an exclusion of each outcome.
+fn with_exclusions() -> BacktestResult {
+    use opentide_compile::backtest::exclusions::{Effect, Entry, Outcome};
+    let effect = |name: &str, outcome, alerts_removed| Effect {
+        entry: Entry {
+            name: name.into(),
+            source: "rule".into(),
+            owner: format!("{SECRET_OWNER}-team"),
+            expires: None,
+        },
+        outcome,
+        alerts_removed,
+        at_least: false,
+        estimated: false,
+        overlaps_with: Vec::new(),
+        cause: None,
+    };
+    let mut result = plain(Status::Within, Level::Info, &[1, 1, 1]);
+    result.exclusions = Some(vec![
+        effect("one", Outcome::Removes, Some(1)),
+        Effect {
+            at_least: true,
+            ..effect("cut", Outcome::Removes, Some(9))
+        },
+        Effect {
+            estimated: true,
+            ..effect("sampled", Outcome::Removes, Some(7))
+        },
+        effect("idle\nentry", Outcome::RemovesNothing, Some(0)),
+        Effect {
+            overlaps_with: vec!["b".into(), "c".into()],
+            ..effect("a", Outcome::Overlaps, Some(0))
+        },
+        Effect {
+            cause: Some("timed <out>".into()),
+            ..effect("lost", Outcome::Unknown, None)
+        },
+    ]);
+    result
+}
+
+/// What each exclusion removed prints in the table, the Markdown and the JSON,
+/// with the entry's texts masked, flat and escaped; SARIF is the budget's alone.
+#[test]
+fn what_each_exclusion_removed_prints_in_all_but_sarif() {
+    let mut report = report(vec![with_exclusions()]);
+    report.secrets = vec![SECRET_OWNER.into()];
+    let table = emit(Format::Table, &report);
+    for line in [
+        "  one: removed 1 alert\n",
+        "  cut: removed at least 9 alerts\n",
+        "  sampled: removed about 7 alerts\n",
+        "  idle entry: removed nothing: a candidate for removal\n",
+        "  a: removed nothing on its own, but overlaps with b, c: remove one, then measure again\n",
+        "  lost: not known: timed <out>\n",
+    ] {
+        assert!(table.contains(line), "{line}: {table}");
+    }
+    let markdown = emit(Format::Markdown, &report);
+    assert!(
+        markdown.contains("- Exclusion `one`: removed 1 alert\n"),
+        "{markdown}"
+    );
+    assert!(markdown.contains("overlaps with `b`, `c`"), "{markdown}");
+    assert!(
+        markdown.contains("not known: timed &lt;out&gt;"),
+        "{markdown}"
+    );
+    let json = emit(Format::Json, &report);
+    assert!(json.contains("\"outcome\": \"overlaps\""), "{json}");
+    assert!(json.contains("***-team"), "{json}");
+    assert!(!json.contains(SECRET_OWNER), "{json}");
+    assert!(!emit(Format::Sarif, &report).contains("overlaps with"));
+}
+
+const SECRET_OWNER: &str = "hunter2-value";

@@ -193,6 +193,7 @@ mod tests {
             exception: None,
             samples: Vec::new(),
             cause: None,
+            exclusions: None,
         }
     }
 

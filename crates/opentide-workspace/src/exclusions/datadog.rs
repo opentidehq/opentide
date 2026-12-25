@@ -9,6 +9,7 @@
 
 use opentide_core::Severity;
 use opentide_core::escape::{self, Escapes};
+use opentide_core::stitched::Stitched;
 use opentide_datadog::Context;
 use opentide_schema::objects::platform::exclusion::{Condition, Literal, Operator};
 
@@ -20,7 +21,7 @@ const QUOTED: Escapes = Escapes {
     named: &[('\\', '\\'), ('"', '"')],
 };
 
-pub(super) fn assemble(base: &str, terms: &[Term<'_>]) -> String {
+pub(super) fn assemble<'q>(base: &'q str, terms: &[Term<'_>]) -> Stitched<'q> {
     super::expression(base, "-(", terms)
 }
 

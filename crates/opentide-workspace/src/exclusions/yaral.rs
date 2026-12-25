@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 
 use opentide_core::Severity;
 use opentide_core::escape::{self, Escapes};
+use opentide_core::stitched::Stitched;
 use opentide_schema::objects::platform::exclusion::{Condition, Literal, Operator};
 use opentide_yaral::{Context, SyntaxKind, lexer};
 
@@ -22,14 +23,16 @@ const QUOTED: Escapes = Escapes {
     named: &[('\\', '\\'), ('"', '"')],
 };
 
-pub(super) fn assemble(base: &str, terms: &[Term<'_>]) -> String {
-    let mut events = base.trim_end().to_owned();
-    for term in terms {
-        match term {
-            Term::Matched(text) => events.push_str(&format!("\nnot {text}")),
-            Term::Raw(raw) => events.push_str(&format!("\nnot ({})", raw.trim())),
-            Term::Clause(_) => {}
-        }
+pub(super) fn assemble<'q>(base: &'q str, terms: &[Term<'_>]) -> Stitched<'q> {
+    let mut events = Stitched::around(base).query(0, base.trim_end().len());
+    for (at, term) in terms.iter().enumerate() {
+        events = match term {
+            Term::Matched(text) => events.glue("\n").entry(at, &format!("not {text}")),
+            Term::Raw(raw) => events
+                .glue("\n")
+                .entry(at, &format!("not ({})", raw.trim())),
+            Term::Clause(_) => events,
+        };
     }
     events
 }

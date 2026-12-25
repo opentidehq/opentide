@@ -875,6 +875,11 @@ pub struct BacktestArgs {
     )]
     pub as_deployed: bool,
     #[arg(
+        long = "exclusions",
+        help = "Count the alerts each exclusion removed: one more measurement for each"
+    )]
+    pub exclusions: bool,
+    #[arg(
         long = "plan",
         help = "Print what would be measured and how, with no tenant, credential or network"
     )]

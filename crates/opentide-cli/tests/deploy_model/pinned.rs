@@ -83,7 +83,7 @@ pub struct Fixed {
 /// - take no tuning's copy (`copied_tunings`, `deploy_send/tenant.rs`);
 /// - join a tuning to the policies like a rule (`finish`, `sysdig.rs`);
 /// - list no unfinished rename (`list_unfinished`, `state/fold.rs`).
-pub const FIXED: [Fixed; 60] = [
+pub const FIXED: [Fixed; 65] = [
     Fixed {
         bug: "The daily cleanup deleted a merged rule whose production job had failed (#4643).",
         platforms: &[&ELASTIC, &SPLUNK],
@@ -778,5 +778,70 @@ pub const FIXED: [Fixed; 60] = [
                   next job: request 1 refused
                   push 1: edit a
                   push 1: rename 3 a",
+    },
+    Fixed {
+        bug: "With production's state lost, a pull request renamed the rule another open one staged, and \
+              its close deleted it (#4943).",
+        platforms: &[&SYSDIG],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  merge 1
+                  lose the state
+                  push 3: rename 3 a
+                  push 2: rename 3 a
+                  push 2: rename 1 a
+                  close 2",
+    },
+    Fixed {
+        bug: "A pull request that took the former name back beside a merged change left the binding of \
+              the rule it deleted, and the job run again wrote again (#4942).",
+        platforms: &[&SYSDIG],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  merge 1
+                  push 2: rename 2 a
+                  push 2: edit live a
+                  push 2: rename 1 a
+                  run again",
+    },
+    Fixed {
+        bug: "The same after a first rename, once the pull request that uses the rule left the \
+              record's list (#4943).",
+        platforms: &[&SYSDIG],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  merge 1
+                  lose the state
+                  push 2: rename 3 a
+                  push 3: rename 2 a
+                  push 2: edit a
+                  push 3: rename 1 a
+                  close 3",
+    },
+    Fixed {
+        bug: "The same with no other rename: the job run again deleted both (#4943).",
+        platforms: &[&SYSDIG],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  merge 1
+                  lose the state
+                  push 2: rename 3 a
+                  push 1: rename 2 a
+                  push 2: edit a
+                  close 1
+                  run again",
+    },
+    Fixed {
+        bug: "A pull request took the former name back while production's rename was unfinished: its \
+              own rule stayed, and no state named it (#4942).",
+        platforms: &[&SYSDIG],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  merge 1
+                  push 1: rename 2 a
+                  next job: request 5 refused
+                  merge 1
+                  push 2: rename 3 a
+                  push 2: rename 2 a",
     },
 ];
