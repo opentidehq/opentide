@@ -172,3 +172,24 @@ cases:
   compiled: |-
     #event_simpleName=ProcessRollup2 CommandLine=/-EncodedCommand/i
     | !in(field="ComputerName", values=["scan-*"])
+- name: query-ends-with-a-pipe
+  base: |-
+    #event_simpleName=ProcessRollup2 |
+  exclusions:
+  - name: build-agent
+    match:
+    - field: ComputerName
+      is: BUILD-01
+  - name: scanner-range
+    match:
+    - field: RemoteAddressIP4
+      cidr: 10.20.0.0/24
+  compiled: |-
+    #event_simpleName=ProcessRollup2 |
+    !((ComputerName=/^BUILD-01$/i))
+    | !cidr(RemoteAddressIP4, subnet=["10.20.0.0/24"])
+- name: raw-not-a-filter-function
+  exclusions:
+  - name: one-in-a-hundred
+    raw: '| sample(percentage=1)'
+  refused: exclusion_not_a_filter

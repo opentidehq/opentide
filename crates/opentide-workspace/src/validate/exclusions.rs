@@ -706,8 +706,10 @@ pub struct CompiledBlock {
     pub entries: Vec<Entry>,
     /// The queries it is deployed as.
     pub variants: Vec<Variant>,
-    /// The line of the block's `query` key, from 0.
+    /// The line of the key at `query_path`, from 0.
     pub query_line: Option<usize>,
+    /// Where the block writes its query, or the list of its queries.
+    pub query_path: &'static [&'static str],
 }
 
 /// What [`compiled_block`] compiles in place of the block's own.
@@ -801,6 +803,7 @@ pub fn compiled_block(
         |tenant| vec![tenant.to_owned()],
     );
     let target = compiler::Target::of(platform, Some(&block), label(root, uuid));
+    let query_path = query_path(&block, platform);
     let variants = bases
         .iter()
         .map(|base| compiler::variants(base, &own, &shared, &target, &tenants, context.today))
@@ -811,19 +814,34 @@ pub fn compiled_block(
         variants,
         query_line: super::nearest_key_line(
             Some(root),
-            &["configurations", name, query_key(platform)].map(str::to_owned),
+            &["configurations", name]
+                .into_iter()
+                .chain(query_path.iter().copied())
+                .map(str::to_owned)
+                .collect::<Vec<_>>(),
         ),
+        query_path,
     })
 }
 
-/// The key a `platform` block writes its query, or queries, at.
-fn query_key(platform: PlatformId) -> &'static str {
+/// Where a `platform` block writes its query, or the list of its queries.
+fn query_path(block: &Json, platform: PlatformId) -> &'static [&'static str] {
     match platform {
-        PlatformId::Datadog => "queries",
-        PlatformId::Exabeam => "sequences",
-        PlatformId::GoogleSecops => "events",
-        PlatformId::Sysdig => "condition",
-        _ => "query",
+        PlatformId::Datadog => &["queries"],
+        PlatformId::Exabeam => &["sequences"],
+        PlatformId::GoogleSecops => &["events"],
+        PlatformId::SentinelOne => {
+            let kind = block
+                .get("condition")
+                .and_then(|condition| condition.get("type")?.as_str());
+            if kind == Some("Correlation") {
+                &["condition", "correlation", "sub_queries"]
+            } else {
+                &["condition", "single_event", "query"]
+            }
+        }
+        PlatformId::Sysdig => &["condition"],
+        _ => &["query"],
     }
 }
 
@@ -835,7 +853,10 @@ fn block_queries(block: &Json, platform: PlatformId) -> Vec<String> {
             .and_then(Json::as_str)
             .map(str::to_owned)
     };
-    match block.get(query_key(platform)) {
+    let written = query_path(block, platform)
+        .iter()
+        .try_fold(block, |holder, key| holder.get(key));
+    match written {
         Some(Json::Array(queries)) => queries.iter().filter_map(text).collect(),
         Some(Json::Str(written)) if !written.trim().is_empty() => vec![written.clone()],
         // A tuning may add exceptions only, and takes entries all the same.
@@ -928,7 +949,7 @@ fn query_faults(block: &CompiledBlock, platform: &str, written: Option<&Json>) -
                 Culprit::Together if reserved => field_path.push("exceptions".to_owned()),
                 Culprit::Together if own(variant) => field_path.push("exclusions".to_owned()),
                 Culprit::Workspace(_) | Culprit::Together => {
-                    field_path.push(query_key_of(platform).to_owned());
+                    field_path.extend(block.query_path.iter().map(|key| (*key).to_owned()));
                 }
             }
             faults
@@ -945,11 +966,6 @@ fn query_faults(block: &CompiledBlock, platform: &str, written: Option<&Json>) -
         }
     }
     faults.into_values().collect()
-}
-
-/// [`query_key`] of the platform named `platform`.
-fn query_key_of(platform: &str) -> &'static str {
-    PlatformId::parse(platform).map_or("query", query_key)
 }
 
 /// The key of entry `index` a finding about its filter is on: `match`, or

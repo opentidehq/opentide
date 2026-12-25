@@ -240,7 +240,7 @@ impl Session {
         })
     }
 
-    /// Where an `exclusion_query` on `path` comes from: for a rule's query
+    /// Where what only a compiled query shows on `path` comes from: for a rule's query
     /// that an entry of `exclusions.toml` breaks, the entry; for an entry, the
     /// query of the rule it breaks.
     pub(crate) fn exclusion_related(
@@ -293,10 +293,10 @@ impl Session {
     ) -> Option<lsp::DiagnosticRelatedInformation> {
         // On the block's query only an entry of the file, or the entries
         // together, are reported.
-        let [_, platform, key] = field else {
+        let [_, platform, key, ..] = field else {
             return None;
         };
-        if !matches!(key.as_str(), "query" | "queries" | "events") {
+        if key == "exclusions" {
             return None;
         }
         let name = d.message.strip_prefix("exclusion `")?.split('`').next()?;

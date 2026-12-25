@@ -267,6 +267,7 @@ fn only_a_platform_that_compiles_exclusions_shows_one_and_it_reads() {
             "sentinel",
             "microsoft_defender",
             "splunk",
+            "sentinel_one",
             "crowdstrike",
             "carbon_black_cloud",
             "elastic",

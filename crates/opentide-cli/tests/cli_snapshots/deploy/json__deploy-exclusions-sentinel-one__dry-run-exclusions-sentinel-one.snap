@@ -1,0 +1,137 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/json/deploy-exclusions-sentinel-one/dry-run-exclusions-sentinel-one
+---
+args: opentide --json deploy --dry-run --platform sentinel_one --strategy PREVIEW --strategy RELEASE --uuid 00000000-0000-4000-8047-000000000011
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "changes": [
+    {
+      "action": "adopt",
+      "exclusions": [
+        {
+          "expires": "2999-01-01",
+          "mode": "inline",
+          "name": "scanner",
+          "owner": "soc",
+          "reason": "r",
+          "source": "workspace",
+          "status": "applied"
+        }
+      ],
+      "name": "SentinelOne create rule",
+      "platform": "sentinel_one",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000011"
+    }
+  ],
+  "command": "deploy",
+  "deployed": [
+    "sentinel_one"
+  ],
+  "dry_run": true,
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Plan: 0 to create, 0 to update, 0 to disable, 0 to delete, 1 to create or adopt",
+  "next_actions": [],
+  "ok": true,
+  "payloads": {
+    "sentinel_one": [
+      {
+        "api_request": [
+          {
+            "body": {
+              "data": {
+                "description": "A rule the sentinel stand-in tenant receives in a deploy that sends.\nopentide: 00000000-0000-4000-8047-000000000011",
+                "expirationMode": "Permanent",
+                "name": "SentinelOne create rule",
+                "networkQuarantine": false,
+                "queryLang": "2.0",
+                "queryType": "events",
+                "s1ql": "(src.process.name = 'cmd.exe'\n) AND !((endpoint.name = * AND endpoint.name in:anycase ('scanner') AND dst.ip.address = * AND net_ipsubnet(dst.ip.address, '10.20.0.0/24')))",
+                "severity": "High",
+                "status": "Active",
+                "treatAsThreat": "Malicious"
+              },
+              "filter": {
+                "accountIds": [
+                  "1001"
+                ]
+              }
+            },
+            "method": "POST",
+            "url": "https://s1.invalid/web/api/v2.1/cloud-detection/rules"
+          }
+        ],
+        "bodies": {
+          "lab": [
+            {
+              "body": {
+                "data": {
+                  "description": "A rule the sentinel stand-in tenant receives in a deploy that sends.\nopentide: 00000000-0000-4000-8047-000000000011",
+                  "expirationMode": "Permanent",
+                  "name": "SentinelOne create rule",
+                  "networkQuarantine": false,
+                  "queryLang": "2.0",
+                  "queryType": "events",
+                  "s1ql": "(src.process.name = 'cmd.exe'\n) AND !((endpoint.name = * AND endpoint.name in:anycase ('scanner') AND dst.ip.address = * AND net_ipsubnet(dst.ip.address, '10.20.0.0/24')))",
+                  "severity": "High",
+                  "status": "Active",
+                  "treatAsThreat": "Malicious"
+                },
+                "filter": {
+                  "accountIds": [
+                    "1001"
+                  ]
+                }
+              },
+              "method": "POST",
+              "url": "https://s1.invalid/web/api/v2.1/cloud-detection/rules"
+            }
+          ]
+        },
+        "name": "SentinelOne create rule",
+        "tenant": "lab",
+        "uuid": "00000000-0000-4000-8047-000000000011"
+      }
+    ]
+  },
+  "plan": {
+    "sentinel_one": [
+      "00000000-0000-4000-8047-000000000011"
+    ]
+  },
+  "schema_version": 1,
+  "scope": "selected",
+  "status": "completed",
+  "strategies": [
+    "PREVIEW",
+    "RELEASE"
+  ],
+  "summary": {
+    "adopt": 1,
+    "create": 0,
+    "delete": 0,
+    "disable": 0,
+    "platforms": 1,
+    "tenants": 1,
+    "update": 0,
+    "upsert": 0
+  },
+  "tenants": {
+    "sentinel_one": {
+      "lab": [
+        "00000000-0000-4000-8047-000000000011"
+      ]
+    }
+  },
+  "warnings": [
+    "a real deploy would need $S1_API_TOKEN, which is unset"
+  ]
+}
+
+━━━ stderr · empty

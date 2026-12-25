@@ -15,7 +15,7 @@ opentide integrates with **fourteen detection platforms** through connectors bui
 | Microsoft Defender | `microsoft_defender` | yes | yes | yes | yes | KQL | available (replayed) | available (inline) |
 | Elastic Security | `elastic` | yes | yes | yes | yes | Kuery / Lucene / EQL / ES\|QL | available (native) | available (inline) |
 | Splunk Enterprise Security | `splunk` | yes | yes | yes | yes | SPL | available (replayed) | available (inline) |
-| SentinelOne | `sentinel_one` | yes | yes | yes (S1QL) | yes | PowerQuery | available (estimated) | no (target: inline) |
+| SentinelOne | `sentinel_one` | yes | yes | yes (S1QL) | yes | PowerQuery | available (estimated) | available (inline) |
 | Carbon Black Cloud | `carbon_black_cloud` | yes | yes | yes | yes | Lucene | available (estimated) | available (inline) |
 | CrowdStrike Falcon | `crowdstrike` | yes | no | yes | yes | correlation rule (CQL) | available (replayed) | available (inline) |
 | HarfangLab | `harfanglab` | yes | yes (Sigma rules) | YARA, Sigma | telemetry filters | Sigma or YARA | no | no (target: inline) |

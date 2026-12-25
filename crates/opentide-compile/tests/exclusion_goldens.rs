@@ -26,6 +26,7 @@ const GOOGLE_SECOPS: &str = include_str!("fixtures/exclusions/google_secops.yaml
 const SYSDIG: &str = include_str!("fixtures/exclusions/sysdig.yaml");
 
 const CROWDSTRIKE: &str = include_str!("fixtures/exclusions/crowdstrike.yaml");
+const SENTINEL_ONE: &str = include_str!("fixtures/exclusions/sentinel_one.yaml");
 const EXABEAM: &str = include_str!("fixtures/exclusions/exabeam.yaml");
 
 fn text<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
@@ -59,6 +60,7 @@ fn mismatches(file: &str, platform: PlatformId, cases: usize) -> Vec<String> {
     written
         .iter()
         .filter_map(|case| {
+            let base = text(case, "base").unwrap_or(base);
             let found = compiled(case, platform, base, &every(platform, None));
             let expected = match (text(case, "compiled"), text(case, "refused")) {
                 (Some(compiled), None) => Ok(compiled.to_owned()),
@@ -243,13 +245,19 @@ fn google_secops_goldens() {
 
 #[test]
 fn exabeam_goldens() {
-    let found = mismatches(EXABEAM, PlatformId::Exabeam, 15);
+    let found = mismatches(EXABEAM, PlatformId::Exabeam, 19);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+#[test]
+fn sentinel_one_goldens() {
+    let found = mismatches(SENTINEL_ONE, PlatformId::SentinelOne, 20);
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
 #[test]
 fn crowdstrike_goldens() {
-    let found = mismatches(CROWDSTRIKE, PlatformId::Crowdstrike, 17);
+    let found = mismatches(CROWDSTRIKE, PlatformId::Crowdstrike, 19);
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
@@ -275,7 +283,7 @@ fn every_compiled_yaral_golden_passes_its_check() {
 fn every_compiled_expression_golden_passes_its_check() {
     use opentide_lucene::Dialect;
     type Check = fn(&str) -> Vec<opentide_core::Diagnostic>;
-    let checks: [(&str, Check); 5] = [
+    let checks: [(&str, Check); 6] = [
         (GRAYLOG, |query| {
             opentide_lucene::analyze_with(query, Dialect::Graylog).diagnostics
         }),
@@ -287,6 +295,9 @@ fn every_compiled_expression_golden_passes_its_check() {
         }),
         (CROWDSTRIKE, |query| {
             opentide_cql::analyze_with(query, &opentide_cql::Profile::CORRELATION_RULE).diagnostics
+        }),
+        (SENTINEL_ONE, |query| {
+            opentide_s1ql::analyze_with(query, &opentide_s1ql::Context::SUB_QUERY).diagnostics
         }),
         (EXABEAM, |query| {
             opentide_exabeam::analyze_with(query, &opentide_exabeam::Context::RULE).diagnostics
