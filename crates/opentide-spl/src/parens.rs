@@ -105,10 +105,10 @@ fn unclosed(at: usize) -> (ByteSpan, &'static str) {
 /// Where the walk goes on after the quote at `start`: the lexer's string
 /// scan (the toolkit's quote kernel under `lexer::DOUBLE` or
 /// `lexer::SINGLE`, #2916), through the walk's memo (`scan::quote_scan`,
-/// proved). Closed, after its closing quote. A backslash before a line feed
-/// leaves it unclosed, and the lexer reads on after the quote, so the walk
+/// proved). Closed, after its closing quote. A backslash that ends
+/// the text leaves it unclosed, and the lexer reads on after the quote, so the walk
 /// does too; the memo then answers every quote of its kind the scan stepped
-/// over without reading, so a run of escaped quotes before the line feed is
+/// over without reading, so a run of escaped quotes before that backslash is
 /// read once, not once per quote. With no close before the end of the text,
 /// the rest is the string, as before.
 fn string_end(bytes: &[u8], start: usize, memo: &mut NoClose) -> usize {
@@ -205,9 +205,8 @@ mod tests {
             "index=a CASE(x | stats count",
             "index=a msg=don't (a)",
             "| eval x='(a' ",
-            // A backslash takes no line feed, as in the lexer: the string
-            // ends at the line, and the `)` after it closes the `(`.
-            "index=a (x=\"a\\\n)\" c",
+            // A backslash takes a line feed too, as in the lexer: the first `)` is text.
+            "index=a (x=\"a\\\n)\") c",
         ] {
             assert_eq!(found(src), None, "{src}");
         }
@@ -389,7 +388,7 @@ mod tests {
     }
 
     /// Where the walk goes on after a quote: after the closing quote, after the quote alone
-    /// when a `\` before a line feed leaves it unclosed, the end when nothing closes it. A
+    /// when a `\` that ends the text leaves it unclosed, the end when nothing closes it. A
     /// start inside a miss the memo holds is answered from it, without reading: a memo that
     /// lies shows it (the walk read each escaped quote's string again, #3180's review).
     #[test]
@@ -399,13 +398,14 @@ mod tests {
         };
         assert_eq!(end(b"\"a\\\"b\" x", 0), 6);
         assert_eq!(end(b"'a' x", 0), 3);
-        assert_eq!(end(b"\"a\\\nb\" x", 0), 1);
+        assert_eq!(end(b"\"a\\\nb\" x", 0), 6);
+        assert_eq!(end(b"\"ab\\", 0), 1);
         assert_eq!(end(b"\"ab x", 0), 5);
         let text = b"\"a\" x";
         let mut lying = NoClose::with_misses(text, text.len(), (0, 2), (0, 0));
         assert_eq!(super::string_end(text, 0, &mut lying), 1);
-        // One scan of `"` + `\"`... + `\`LF records every escaped quote as a miss.
-        let text = b"\"\\\"\\\"\\\n)";
+        // One scan of `"` + `\"`... + `\` records every escaped quote as a miss.
+        let text = b"\"\\\"\\\"\\";
         let mut memo = NoClose::new(text, text.len());
         assert_eq!(super::string_end(text, 0, &mut memo), 1);
         assert_eq!(memo.misses()[0], (0, 5));

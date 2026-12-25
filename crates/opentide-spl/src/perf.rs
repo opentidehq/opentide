@@ -844,13 +844,8 @@ mod tests {
         // An escaped quote does not close; the escape skips exactly one byte.
         assert!(!closes(b"\"ab\\\"", 0, 5));
         assert!(closes(b"\"ab\\x\"", 0, 6));
-        // A backslash takes no line feed (#2916): the string is unclosed there, as the lexer reads it.
-        assert!(!closes(b"\"a\\\n\" | x", 0, 9));
-        // A later quote of the kind past where that scan stopped is scanned again.
-        let text = b"\"a\\\n\"b\"";
-        let mut seen = NoClose::new(text, 7);
-        assert!(!quote_closes(text, 0, &mut seen));
-        assert!(quote_closes(text, 4, &mut seen));
+        // A backslash takes a line feed too, as the lexer and Splunk read it (#5018).
+        assert!(closes(b"\"a\\\n\" | x", 0, 9));
         // Single quotes are their own kind.
         assert!(closes(b"'ab'", 0, 4));
         assert!(!closes(b"'ab\"", 0, 4));
@@ -910,8 +905,8 @@ mod tests {
         let mut seen = NoClose::new(b"'ab", 3);
         assert!(!quote_closes(b"'ab", 0, &mut seen));
         assert_eq!(seen.misses(), [(0, 0), (0, 3)]);
-        // A string cut by a backslash before a line feed is remembered up to the backslash.
-        let text = b"\"a\\\n\" b";
+        // A string cut by a backslash that ends the text is remembered up to the backslash.
+        let text = b"\"a\\";
         let mut seen = NoClose::new(text, text.len());
         assert!(!quote_closes(text, 0, &mut seen));
         assert_eq!(seen.misses()[0], (0, 2));
