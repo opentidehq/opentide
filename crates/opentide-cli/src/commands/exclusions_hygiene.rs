@@ -8,7 +8,7 @@
 //! expired entries deleted from the rule files and `exclusions.toml`
 //! ([`opentide_schema::migration::expired`]); and **report**. Without the two
 //! flags nothing is written anywhere. `--unused` adds the entries that removed
-//! nothing, measured on the tenants ([`super::exclusions_unused`]).
+//! nothing, measured on the tenants (`exclusions_unused`).
 //!
 //! The command opens no issue and no pull request: the pipeline
 //! `opentide setup ci --exclusions` writes does, with the forge's own token, as
