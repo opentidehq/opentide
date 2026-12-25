@@ -19,6 +19,8 @@ use opentide_cli::commands::deploy_send::{Args, Context, Lines, Sent, run};
 use opentide_cli::commands::result::{ExitCode, Status};
 use opentide_cli::env::Env;
 use opentide_cli::json::Json;
+use opentide_cli::logging::{Config, LogLayer, subscriber};
+use opentide_cli::redact::Redactor;
 use opentide_cli::render::outcome::Console;
 use opentide_cli::render::text::Colour;
 use opentide_connectors::Registry;
@@ -174,6 +176,11 @@ fn release(platform: &str, prune: bool) -> Args {
 
 /// Runs `deploy` with `args` in `ws`.
 fn deploy(ws: &Path, args: &Args, registry: &Registry) -> (Sent, String) {
+    deploy_in(ws, args, registry, &env())
+}
+
+/// [`deploy`], the run's variables *env*.
+fn deploy_in(ws: &Path, args: &Args, registry: &Registry, env: &Env) -> (Sent, String) {
     let buffer = Buffer::default();
     let lines = Lines {
         sink: Arc::new(Mutex::new(buffer.clone())),
@@ -188,12 +195,11 @@ fn deploy(ws: &Path, args: &Args, registry: &Registry) -> (Sent, String) {
         live: None,
     };
     let never = || false;
-    let env = env();
     let sent = run(
         args,
         &Context {
             repo: Some(ws.to_str().unwrap()),
-            env: &env,
+            env,
             cwd: ws,
             proxy: None,
             interrupted: &never,
@@ -205,6 +211,25 @@ fn deploy(ws: &Path, args: &Args, registry: &Registry) -> (Sent, String) {
     );
     let text = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
     (sent, text)
+}
+
+/// *run*'s answer and the JSON log lines it wrote.
+fn logged<T>(run: impl FnOnce() -> T) -> (T, String) {
+    let buffer = Buffer::default();
+    let layer = LogLayer::new(
+        Config {
+            debug: false,
+            quiet: false,
+            json_lines: true,
+            colour: Colour::None,
+        },
+        Arc::new(Mutex::new(buffer.clone())),
+        Redactor::new(Vec::new(), Vec::new()),
+        || "12:00:00".to_owned(),
+    );
+    let answer = tracing::subscriber::with_default(subscriber(layer), run);
+    let text = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+    (answer, text)
 }
 
 /// The result's value at `key`.
@@ -2502,5 +2527,682 @@ fn a_tenant_that_fails_before_any_retirement_is_reported_as_unusable() {
         sent.result.message.as_deref(),
         Some("Deployment to sentinel failed on tenant lab: acme_key_refused: the key is refused")
     );
+    assert_eq!(sent.result.exit, ExitCode::Failure);
+}
+
+/// How a [`Scripted`] deployer answers a request.
+type Reply = dyn Fn(&DeployRequest) -> Result<DeployOutcome, DeployError> + Send + Sync;
+
+/// What a [`Scripted`] deployer was sent: the rule id, the operation, and why
+/// the ids other rules bind were not known.
+type Asked = Arc<Mutex<Vec<(String, Operation, Option<String>)>>>;
+
+/// A deployer of the platform `id` that answers each request with `reply`.
+struct Scripted {
+    id: &'static str,
+    reply: Box<Reply>,
+    asked: Asked,
+}
+
+impl Platform for Scripted {
+    fn id(&self) -> &'static str {
+        self.id
+    }
+
+    fn deployer(&self) -> Option<&dyn Deployer> {
+        Some(self)
+    }
+}
+
+impl Deployer for Scripted {
+    fn deploy<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+        request: &'a DeployRequest,
+    ) -> BoxFuture<'a, Result<DeployOutcome, DeployError>> {
+        self.asked.lock().unwrap().push((
+            request.rule_id.clone(),
+            request.operation,
+            request.bound_unknown.clone(),
+        ));
+        let answer = (self.reply)(request);
+        Box::pin(async move { answer })
+    }
+}
+
+/// A [`Scripted`] `platform` deployer, registered, and what it is sent.
+fn scripted(
+    platform: &'static str,
+    reply: impl Fn(&DeployRequest) -> Result<DeployOutcome, DeployError> + Send + Sync + 'static,
+) -> (Registry, Asked) {
+    let asked = Asked::default();
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(Scripted {
+            id: platform,
+            reply: Box::new(reply),
+            asked: Arc::clone(&asked),
+        }))
+        .unwrap();
+    (registry, asked)
+}
+
+/// The tenant's answer that it did what *request* asked.
+fn done(request: &DeployRequest) -> DeployOutcome {
+    let remote = (request.operation != Operation::Delete).then(|| "77".to_owned());
+    DeployOutcome::new(remote, request.operation)
+}
+
+/// The rule ids asked, with their operations.
+fn sent_ids(asked: &Asked) -> Vec<(String, Operation)> {
+    let asked = asked.lock().unwrap();
+    asked.iter().map(|seen| (seen.0.clone(), seen.1)).collect()
+}
+
+/// Leaves the tenant `lab` of *platform* taking PREVIEW runs only, so a pull
+/// request deletes through its binding.
+fn preview_only(ws: &Path, platform: &str) {
+    let config = ws.join(format!(
+        ".opentide/configurations/platforms/{platform}.toml"
+    ));
+    let text = std::fs::read_to_string(&config).unwrap();
+    let preview = text.replace("[\"PREVIEW\", \"RELEASE\"]", "[\"PREVIEW\"]");
+    assert_ne!(preview, text);
+    std::fs::write(&config, preview).unwrap();
+}
+
+/// The result row of the rule *uuid* on *tenant*: `(status, reason)`.
+fn outcome_of(sent: &Sent, tenant: &str, uuid: &str) -> (String, Option<String>) {
+    let row = row_of(sent, tenant, uuid);
+    let text = |key: &str| row.get(key).and_then(Json::as_str).map(str::to_owned);
+    (
+        text("status").unwrap(),
+        text("reason").or_else(|| text("error")),
+    )
+}
+
+fn row_of<'a>(sent: &'a Sent, tenant: &str, uuid: &str) -> &'a Json {
+    let Some(Json::Array(results)) = get(sent, "results") else {
+        panic!("no results in {:?}", sent.result)
+    };
+    results
+        .iter()
+        .find(|row| {
+            row.get("id").and_then(Json::as_str) == Some(uuid)
+                && row.get("tenant").and_then(Json::as_str) == Some(tenant)
+        })
+        .unwrap_or_else(|| panic!("no row of {uuid} on {tenant}: {results:?}"))
+}
+
+/// Removes the object git holds for *spec* (`HEAD~1:path`) from `ws`, as a
+/// partial clone lacks it.
+fn lose_object(ws: &Path, spec: &str) {
+    let output = isolate::command(&mut std::process::Command::new("git"))
+        .args(["rev-parse", spec])
+        .current_dir(ws)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let id = String::from_utf8(output.stdout).unwrap();
+    let (folder, file) = id.trim().split_at(2);
+    std::fs::remove_file(ws.join(".git/objects").join(folder).join(file)).unwrap();
+}
+
+/// A diff whose old version of a file does not read does not say which rules
+/// were deleted: nothing is retired, the rule whose file the same diff does
+/// show deleted included, and the run says why.
+#[test]
+fn a_diff_whose_old_files_do_not_read_retires_nothing() {
+    let ws = sentinel_push();
+    git(ws.path(), &["reset", "-q", "--hard", "HEAD~1"]);
+    std::fs::create_dir_all(ws.path().join("objects/rules/team")).unwrap();
+    std::fs::write(ws.path().join("objects/rules/team/notes.yaml"), "a: 1\n").unwrap();
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "notes"]);
+    git(
+        ws.path(),
+        &[
+            "rm",
+            "-q",
+            "objects/rules/gone.yaml",
+            "objects/rules/team/notes.yaml",
+        ],
+    );
+    git(ws.path(), &["commit", "-q", "-m", "delete"]);
+    // Only the search for deleted rules reads a file of a subfolder.
+    lose_object(ws.path(), "HEAD~1:objects/rules/team/notes.yaml");
+    let (registry, recorder) = recorder("sentinel", Vec::new());
+    let (sent, _) = deploy(ws.path(), &release("sentinel", true), &registry);
+    assert!(recorder.seen.lock().unwrap().is_empty());
+    assert!(get(&sent, "retirable").is_none());
+    let warned = warnings(&sent);
+    assert!(
+        warned.iter().any(|warning| warning
+            .starts_with("cannot tell which rule files the run deleted, so none is retired: ")),
+        "{warned:?}"
+    );
+}
+
+/// A deleted rule file whose last version names no UUID says which rule is to
+/// be removed to nobody: nothing is sent for it, and the run names the file.
+/// The other files the run deleted are still retired.
+#[test]
+fn a_deleted_file_naming_no_uuid_is_named_and_nothing_is_sent_for_it() {
+    let block = sentinel_block("PRODUCTION");
+    let nameless = rule("Nameless rule", KEPT, &block).replace(&format!("  uuid: {KEPT}\n"), "");
+    let files = [
+        ("anon.yaml", nameless),
+        ("gone.yaml", rule("Gone rule", GONE, &block)),
+    ];
+    let ws = workspace("sentinel", SENTINEL_SETUP, &files);
+    committed(ws.path());
+    for (file, _) in &files {
+        std::fs::remove_file(ws.path().join("objects/rules").join(file)).unwrap();
+    }
+    committed(ws.path());
+    let (registry, asked) = scripted("sentinel", |request| Ok(done(request)));
+    let (sent, _) = deploy(ws.path(), &release("sentinel", true), &registry);
+    assert_eq!(sent_ids(&asked), [(GONE.to_owned(), Operation::Delete)]);
+    let said = "objects/rules/anon.yaml was deleted, but its last version names no rule UUID, so \
+                its rule cannot be retired: remove it from the tenants by hand";
+    let warned = warnings(&sent);
+    assert!(warned.iter().any(|warning| warning == said), "{warned:?}");
+}
+
+/// Two deleted files that held one UUID are one rule: it is deleted once.
+#[test]
+fn two_deleted_files_of_one_rule_retire_it_once() {
+    let block = sentinel_block("PRODUCTION");
+    let files = [
+        ("copy.yaml", rule("Gone copy", GONE, &block)),
+        ("gone.yaml", rule("Gone rule", GONE, &block)),
+    ];
+    let ws = workspace("sentinel", SENTINEL_SETUP, &files);
+    committed(ws.path());
+    for (file, _) in &files {
+        std::fs::remove_file(ws.path().join("objects/rules").join(file)).unwrap();
+    }
+    committed(ws.path());
+    let (registry, recorder) = recorder("sentinel", Vec::new());
+    let (sent, _) = deploy(ws.path(), &release("sentinel", true), &registry);
+    assert_eq!(recorder.seen.lock().unwrap().len(), 1, "{:?}", sent.result);
+    assert_eq!(rows(&sent).len(), 1);
+}
+
+/// A file deploy does not read that is changed, not deleted, deletes no rule,
+/// though it no longer holds the UUID it held.
+#[test]
+fn a_file_changed_where_deploy_does_not_read_it_is_no_deletion() {
+    let block = "  sentinel_one:\n    status: PRODUCTION\n";
+    let ws = workspace("sentinel_one", S1_SETUP, &[]);
+    let path = ws.path().join("objects/rules/team/gone.yaml");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, rule("Gone rule", GONE, block)).unwrap();
+    record(ws.path(), "sentinel_one", GONE, "42");
+    committed(ws.path());
+    std::fs::write(&path, rule("Other rule", KEPT, block)).unwrap();
+    committed(ws.path());
+    let (registry, recorder) = recorder("sentinel_one", Vec::new());
+    let (sent, _) = deploy(ws.path(), &release("sentinel_one", true), &registry);
+    assert!(
+        recorder.seen.lock().unwrap().is_empty(),
+        "{:?}",
+        sent.result
+    );
+    let shard = format!(".opentide/states/deployment/{GONE}.json");
+    assert!(ws.path().join(shard).exists());
+}
+
+/// A copy of a rule in a subfolder, deleted while the rule's file is in the
+/// rules folder, says nothing of the rule: that file speaks for it.
+#[test]
+fn a_copy_deleted_where_deploy_does_not_read_it_speaks_for_nothing() {
+    let sentinel = rule("Kept rule", GONE, &sentinel_block("PRODUCTION"));
+    let ws = workspace("sentinel_one", S1_SETUP, &[("rule.yaml", sentinel)]);
+    let copy = ws.path().join("objects/rules/team/copy.yaml");
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    let block = "  sentinel_one:\n    status: PRODUCTION\n";
+    std::fs::write(&copy, rule("Copy", GONE, block)).unwrap();
+    record(ws.path(), "sentinel_one", GONE, "42");
+    committed(ws.path());
+    std::fs::remove_file(&copy).unwrap();
+    committed(ws.path());
+    let (registry, recorder) = recorder("sentinel_one", Vec::new());
+    let (sent, _) = deploy(ws.path(), &release("sentinel_one", true), &registry);
+    assert!(
+        recorder.seen.lock().unwrap().is_empty(),
+        "{:?}",
+        sent.result
+    );
+    let shard = format!(".opentide/states/deployment/{GONE}.json");
+    assert!(ws.path().join(shard).exists());
+}
+
+/// A deleted HarfangLab rule whose block is neither a Sigma nor a YARA rule
+/// does not say what to delete: nothing is sent, and its row says why.
+#[test]
+fn a_deleted_harfanglab_block_of_neither_kind_is_skipped_with_why() {
+    let setup = "url = \"hl.invalid\"\napi_token = \"$HARFANGLAB_API_TOKEN\"\n\
+                 yara_source_id = \"y\"\nsigma_source_id = \"s\"\n";
+    let block = "  harfanglab:\n    status: STAGING\n";
+    let file = ("gone.yaml", rule("Gone rule", GONE, block));
+    let ws = workspace("harfanglab", setup, &[file]);
+    deleted_in_last_commit(ws.path(), "gone.yaml");
+    let (registry, recorder) = recorder("harfanglab", Vec::new());
+    let (sent, _) = deploy(ws.path(), &release("harfanglab", true), &registry);
+    assert!(recorder.seen.lock().unwrap().is_empty());
+    assert_eq!(
+        outcome_of(&sent, "lab", GONE),
+        (
+            "skipped".to_owned(),
+            Some(
+                "the deleted rule's harfanglab block is neither a sigma nor a yara rule".to_owned()
+            )
+        )
+    );
+}
+
+/// Two rules whose files dropped a tenant are named in the plural, without
+/// `--prune` and beside a file that does not load; neither run sends a delete.
+#[test]
+fn two_rules_that_dropped_a_tenant_are_named_in_the_plural() {
+    let both = elastic_block("PRODUCTION", "");
+    let lab = elastic_block("PRODUCTION", "[lab]");
+    for (prune, broken, said) in [
+        (
+            false,
+            false,
+            "2 rules deployed earlier no longer select their tenant and are not retired from 1 \
+             tenant: ",
+        ),
+        (
+            true,
+            true,
+            "2 rules no longer select a tenant deployed to earlier, but 1 object file could not \
+             be read",
+        ),
+    ] {
+        let files = |block: &str| {
+            [
+                ("a.yaml", rule("A", GONE, block)),
+                ("b.yaml", rule("B", KEPT, block)),
+            ]
+        };
+        let ws = workspace("elastic", ELASTIC_SETUP, &files(&both));
+        other_tenant(ws.path(), "elastic", OTHER_ELASTIC, "");
+        committed(ws.path());
+        for (file, text) in files(&lab) {
+            std::fs::write(ws.path().join("objects/rules").join(file), text).unwrap();
+        }
+        committed(ws.path());
+        if broken {
+            std::fs::write(ws.path().join("objects/rules/broken.yaml"), "name: [\n").unwrap();
+        }
+        let (registry, recorder) = recorder("elastic", Vec::new());
+        let (sent, _) = deploy(ws.path(), &release("elastic", prune), &registry);
+        let seen = recorder.seen.lock().unwrap();
+        assert!(seen.iter().all(|seen| seen.operation != Operation::Delete));
+        let warned = warnings(&sent);
+        assert!(
+            warned.iter().any(|warning| warning.starts_with(said)),
+            "{warned:?}"
+        );
+    }
+}
+
+/// A tenant the configuration made manual, on a rule that never listed it, was
+/// not dropped by the rule: its recorded rule is left there.
+#[test]
+fn a_manual_tenant_the_rule_never_listed_is_not_retired() {
+    let block = "  sentinel_one:\n    status: DESIGN\n";
+    let file = ("kept.yaml", rule("Kept rule", KEPT, block));
+    let ws = workspace("sentinel_one", S1_SETUP, &[file]);
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/sentinel_one.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let manual = text.replace("name = \"lab\"\n", "name = \"lab\"\nmanual = true\n");
+    assert_ne!(manual, text);
+    std::fs::write(&config, manual).unwrap();
+    record(ws.path(), "sentinel_one", KEPT, "43");
+    let (registry, recorder) = recorder("sentinel_one", Vec::new());
+    let mut args = release("sentinel_one", true);
+    args.all = true;
+    let (sent, _) = deploy(ws.path(), &args, &registry);
+    assert!(
+        recorder.seen.lock().unwrap().is_empty(),
+        "{:?}",
+        sent.result
+    );
+    let shard = format!(".opentide/states/deployment/{KEPT}.json");
+    assert!(ws.path().join(shard).exists());
+}
+
+/// A workspace whose last commit deleted the Sentinel rules *uuids*, on the
+/// tenant `lab`.
+fn sentinel_deleted(uuids: &[String]) -> tempfile::TempDir {
+    let block = sentinel_block("PRODUCTION");
+    let names: Vec<String> = (0..uuids.len()).map(|n| format!("r{n}.yaml")).collect();
+    let files: Vec<(&str, String)> = (names.iter().zip(uuids).enumerate())
+        .map(|(n, (name, uuid))| (name.as_str(), rule(&format!("Rule {n}"), uuid, &block)))
+        .collect();
+    let ws = workspace("sentinel", SENTINEL_SETUP, &files);
+    committed(ws.path());
+    for name in &names {
+        std::fs::remove_file(ws.path().join("objects/rules").join(name)).unwrap();
+    }
+    committed(ws.path());
+    ws
+}
+
+/// A tenant that fails while a rule is retired, after it took another, is
+/// sent no further delete; the other tenant goes on.
+#[test]
+fn a_tenant_that_fails_a_retirement_is_sent_no_more_and_the_others_go_on() {
+    let uuids: Vec<String> = (1..=3)
+        .map(|n| format!("00000000-0000-4000-8113-00000000010{n}"))
+        .collect();
+    let ws = sentinel_deleted(&uuids);
+    let other = SENTINEL_SETUP.replace("\"soc\"", "\"other-soc\"");
+    other_tenant(ws.path(), "sentinel", &other, "");
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let (registry, asked) = scripted("sentinel", move |request| {
+        if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+            let failure = DeployFailure::new("acme_key_refused", "the key is refused");
+            return Err(DeployError::tenant(failure));
+        }
+        Ok(done(request))
+    });
+    let (sent, stderr) = deploy(ws.path(), &release("sentinel", true), &registry);
+    let asked: Vec<String> = sent_ids(&asked).into_iter().map(|seen| seen.0).collect();
+    // `lab`: the first, then the one that fails. `other`: all three.
+    let mut expected = uuids[..2].to_vec();
+    expected.extend(uuids.clone());
+    assert_eq!(asked, expected, "{stderr}");
+    assert_eq!(outcome_of(&sent, "lab", &uuids[0]).0, "deployed");
+    assert_eq!(outcome_of(&sent, "lab", &uuids[1]).0, "failed");
+    assert_eq!(
+        outcome_of(&sent, "lab", &uuids[2]),
+        (
+            "not_attempted".to_owned(),
+            Some("not attempted: tenant lab failed".to_owned())
+        )
+    );
+    for uuid in &uuids {
+        assert_eq!(outcome_of(&sent, "other", uuid).0, "deployed", "{uuid}");
+    }
+    assert_eq!(sent.result.exit, ExitCode::Failure);
+}
+
+/// A tenant that failed on the run's own rules is sent no retirement.
+#[test]
+fn a_tenant_the_rules_stopped_is_sent_no_retirement() {
+    let block = sentinel_block("PRODUCTION");
+    let ws = sentinel_push();
+    git(ws.path(), &["reset", "-q", "--hard", "HEAD~1"]);
+    std::fs::remove_file(ws.path().join("objects/rules/gone.yaml")).unwrap();
+    std::fs::write(
+        ws.path().join("objects/rules/kept.yaml"),
+        rule("Kept rule", KEPT, &block.replace("SecurityEvent", "Syslog")),
+    )
+    .unwrap();
+    committed(ws.path());
+    let (registry, asked) = scripted("sentinel", |_| {
+        let failure = DeployFailure::new("acme_key_refused", "the key is refused");
+        Err(DeployError::tenant(failure))
+    });
+    let (sent, stderr) = deploy(ws.path(), &release("sentinel", true), &registry);
+    assert_eq!(
+        sent_ids(&asked),
+        [(KEPT.to_owned(), Operation::Update)],
+        "{stderr}"
+    );
+    assert_eq!(
+        outcome_of(&sent, "lab", GONE).0,
+        "not_attempted",
+        "{stderr}"
+    );
+    assert_eq!(sent.result.exit, ExitCode::Failure);
+}
+
+/// A platform the run has no deployer for retires nothing, and each tenant's
+/// row fails saying so.
+#[test]
+fn a_platform_with_no_deployer_fails_each_retirement_unsent() {
+    let ws = sentinel_push();
+    let other = SENTINEL_SETUP.replace("\"soc\"", "\"other-soc\"");
+    other_tenant(ws.path(), "sentinel", &other, "");
+    let (registry, asked) = scripted("splunk", |request| Ok(done(request)));
+    let (sent, stderr) = deploy(ws.path(), &release("sentinel", true), &registry);
+    assert!(sent_ids(&asked).is_empty());
+    for tenant in ["lab", "other"] {
+        assert_eq!(
+            outcome_of(&sent, tenant, GONE),
+            (
+                "failed".to_owned(),
+                Some("Cannot find a deployment engine for sentinel".to_owned())
+            ),
+            "{stderr}"
+        );
+    }
+    assert_eq!(sent.result.exit, ExitCode::Failure);
+}
+
+/// The row of a retired Splunk rule names the saved search of its earlier name
+/// that the delete removed too.
+#[test]
+fn a_retirement_row_names_the_renamed_search_it_removed() {
+    let block = "  splunk:\n    status: PRODUCTION\n    query: index=main\n";
+    let file = ("gone.yaml", rule("Gone search", GONE, block));
+    let ws = workspace("splunk", SPLUNK_SETUP, &[file]);
+    deleted_in_last_commit(ws.path(), "gone.yaml");
+    let (registry, _) = scripted("splunk", |request| {
+        use opentide_connectors::connector::DeployWarning;
+        let renamed = DeployWarning::new(
+            opentide_connectors::splunk::RENAMED_DELETED,
+            "Old name - Rule",
+        );
+        Ok(done(request).with_warnings(vec![renamed]))
+    });
+    let (sent, stderr) = deploy(ws.path(), &release("splunk", true), &registry);
+    assert_eq!(
+        row_of(&sent, "lab", GONE).get("removed"),
+        Some(&Json::Array(vec![Json::str("Old name - Rule")])),
+        "{stderr}"
+    );
+}
+
+/// A delete the connector answers it kept (production's rule) is no delete:
+/// the row is skipped with why, and the shard still binds the rule.
+#[test]
+fn a_retirement_the_connector_kept_keeps_its_binding() {
+    let ws = s1_state();
+    let (registry, asked) = scripted("sentinel_one", |request| {
+        use opentide_connectors::connector::{DeployWarning, RULE_KEPT};
+        let why = DeployWarning::new(opentide_compile::state_plan::SHARD_KEPT, "kept: why");
+        Ok(done(request)
+            .with_warnings(vec![why])
+            .with_events(vec![DeployEvent::new(RULE_KEPT)]))
+    });
+    let mut args = release("sentinel_one", true);
+    args.all = true;
+    let (sent, stderr) = deploy(ws.path(), &args, &registry);
+    assert_eq!(sent_ids(&asked), [("42".to_owned(), Operation::Delete)]);
+    assert_eq!(
+        outcome_of(&sent, "lab", GONE),
+        ("skipped".to_owned(), Some("kept: why".to_owned())),
+        "{stderr}"
+    );
+    let shard = ws
+        .path()
+        .join(format!(".opentide/states/deployment/{GONE}.json"));
+    let text = std::fs::read_to_string(shard).unwrap_or_default();
+    assert!(text.contains("\"42\""), "{text}");
+}
+
+/// In a run that cannot persist state, a retirement says when the ids other
+/// rules bind cannot be read, so the connector can tell that from none.
+#[test]
+fn a_retirement_says_when_the_other_rules_ids_do_not_read() {
+    let ws = s1_state();
+    preview_only(ws.path(), "sentinel_one");
+    let states = ws.path().join(".opentide/states/deployment");
+    let broken = "00000000-0000-4000-8113-0000000000aa";
+    std::fs::write(states.join(format!("{broken}.json")), "{").unwrap();
+    let pull_request = Env::from_pairs([
+        ("S1_API_TOKEN".to_owned(), "secret".to_owned()),
+        ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+        ("GITHUB_EVENT_NAME".to_owned(), "pull_request".to_owned()),
+    ]);
+    let (registry, asked) = scripted("sentinel_one", |request| Ok(done(request)));
+    let mut args = release("sentinel_one", true);
+    args.all = true;
+    let (sent, stderr) = deploy_in(ws.path(), &args, &registry, &pull_request);
+    let asked = asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1, "{asked:?} {stderr} {:?}", sent.result);
+    let why = asked[0].2.as_deref().unwrap_or_default();
+    assert!(why.contains(broken), "{why:?}");
+}
+
+/// A HarfangLab YARA file looked for by its marker is not deleted when a
+/// shard that does not read may bind that file to another rule.
+#[test]
+fn a_yara_file_is_not_deleted_while_another_rules_shard_does_not_read() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = harfanglab_tenant(&rt, &[marked_file("42")]);
+    let ws = retired_yara(&server, "yara_source_id = \"yara-src\"");
+    let states = ws.path().join(".opentide/states/deployment");
+    std::fs::create_dir_all(&states).unwrap();
+    let broken = "00000000-0000-4000-8113-0000000000aa";
+    std::fs::write(states.join(format!("{broken}.json")), "{").unwrap();
+    let (sent, text) = deploy(
+        ws.path(),
+        &release("harfanglab", true),
+        &opentide_connectors::builtin(),
+    );
+    let got = received(&rt, &server);
+    assert!(
+        !got.iter().any(|request| request.starts_with("DELETE")),
+        "{got:?} {text}"
+    );
+    assert_eq!(sent.result.exit, ExitCode::Failure, "{text}");
+    assert!(text.contains(broken), "{text}");
+}
+
+/// A platform plugin, `acme`, for the runs that enable it.
+struct Plugins;
+
+struct Acme;
+
+impl Platform for Acme {
+    fn id(&self) -> &'static str {
+        "acme"
+    }
+
+    fn is_plugin(&self) -> bool {
+        true
+    }
+}
+
+impl opentide_connectors::plugin::PluginHost for Plugins {
+    fn platforms(
+        &self,
+    ) -> Vec<Result<Box<dyn Platform>, opentide_connectors::plugin::PluginError>> {
+        vec![Ok(Box::new(Acme))]
+    }
+}
+
+/// A plugin's `404` to a retirement says the rule is gone already: the row is
+/// skipped, and the binding forgotten.
+#[test]
+fn a_plugin_retirement_answered_404_is_already_gone() {
+    opentide_cli::plugins::set_host(Box::new(Plugins));
+    let block = "  sentinel:\n    status: DRAFT\n";
+    let file = ("kept.yaml", rule("Kept rule", KEPT, block));
+    let ws = workspace("acme", "url = \"https://acme.invalid\"\n", &[file]);
+    record(ws.path(), "acme", GONE, "acme-17");
+    let (registry, asked) = scripted("acme", |_| {
+        let gone = DeployFailure::new("tenant_refused", "no such rule").with_status(404);
+        Err(DeployError::rule(gone))
+    });
+    let mut args = release("acme", true);
+    args.all = true;
+    let (sent, stderr) = deploy(ws.path(), &args, &registry);
+    assert_eq!(
+        sent_ids(&asked),
+        [("acme-17".to_owned(), Operation::Delete)],
+        "{stderr}"
+    );
+    assert_eq!(
+        outcome_of(&sent, "lab", GONE),
+        (
+            "skipped".to_owned(),
+            Some("already gone from the tenant".to_owned())
+        ),
+        "{stderr}"
+    );
+    let shard = format!(".opentide/states/deployment/{GONE}.json");
+    assert!(!ws.path().join(shard).exists());
+}
+
+/// A retirement whose record binding cannot be forgotten once the rule is
+/// deleted fails: the row and the run say the record was not updated.
+#[test]
+fn a_record_that_cannot_forget_a_deleted_rule_fails_the_retirement() {
+    let block = "  sentinel_one:\n    status: DESIGN\n";
+    let ws = workspace(
+        "sentinel_one",
+        S1_SETUP,
+        &[("kept.yaml", rule("Kept rule", KEPT, block))],
+    );
+    preview_only(ws.path(), "sentinel_one");
+    let folder = ws.path().join(".opentide/inflight/deployment");
+    std::fs::create_dir_all(&folder).unwrap();
+    let record = folder.join(format!("{GONE}.json"));
+    std::fs::write(
+        &record,
+        format!(
+            "{{\"changes\": {{\"sentinel_one\": {{\"lab\": [{{\"number\": 41, \"platform\": \
+             \"github\", \"recorded_at\": \"2026-12-21T10:15:00+00:00\", \"url\": \
+             \"https://github.com/o/r/pull/41\", \"version\": 1}}]}}}}, \"object_uuid\": \
+             \"{GONE}\", \"platforms\": {{\"sentinel_one\": {{\"lab\": \"52\"}}}}, \"schema\": \
+             \"inflight.deployment::1.0\"}}\n"
+        ),
+    )
+    .unwrap();
+    let pull_request = Env::from_pairs(
+        [
+            ("S1_API_TOKEN", "secret"),
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_EVENT_NAME", "pull_request"),
+            (
+                "INFLIGHT_CHANGE_JSON",
+                r#"{"platform": "github", "number": 41, "url": "https://github.com/o/r/pull/41"}"#,
+            ),
+        ]
+        .map(|(name, value)| (name.to_owned(), value.to_owned())),
+    );
+    // While the tenant deletes the rule, the record stops reading.
+    let replaced = record.clone();
+    let (registry, asked) = scripted("sentinel_one", move |request| {
+        std::fs::write(&replaced, "{ not a record\n").unwrap();
+        Ok(done(request))
+    });
+    let mut args = release("sentinel_one", true);
+    args.all = true;
+    let ((sent, stderr), log) = logged(|| deploy_in(ws.path(), &args, &registry, &pull_request));
+    assert_eq!(
+        sent_ids(&asked),
+        [("52".to_owned(), Operation::Delete)],
+        "{stderr}"
+    );
+    let (status, reason) = outcome_of(&sent, "lab", GONE);
+    assert_eq!(status, "failed", "{stderr}");
+    let reason = reason.unwrap_or_default();
+    assert!(
+        reason.contains("but the inflight id record could not be updated"),
+        "{reason}"
+    );
+    assert!(log.contains("deployment_state_write_failed"), "{log}");
     assert_eq!(sent.result.exit, ExitCode::Failure);
 }

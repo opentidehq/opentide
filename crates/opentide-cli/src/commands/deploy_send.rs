@@ -3013,6 +3013,146 @@ mod tests {
             "Deploying to sentinel"
         );
     }
+
+    /// `Lines` and `Context` print what tells two runs apart, not the sink,
+    /// the environment or the registry.
+    #[test]
+    fn debug_shows_the_modes_and_places_and_nothing_else() {
+        let sink: crate::logging::Sink = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let env = Env::from_pairs([("TOKEN".to_owned(), "hidden".to_owned())]);
+        let registry = opentide_connectors::Registry::new();
+        let cwd = std::path::Path::new("/ws/here");
+        let cx = Context {
+            repo: Some("/ws"),
+            env: &env,
+            cwd,
+            proxy: None,
+            interrupted: &|| false,
+            now: jiff::Timestamp::UNIX_EPOCH,
+            registry: &registry,
+            lines: Lines {
+                sink,
+                console: Console {
+                    colour: crate::render::text::Colour::None,
+                    width: None,
+                },
+                silent: true,
+                quiet: false,
+                progress: false,
+                terminal: false,
+                live: None,
+            },
+            debug: false,
+        };
+        assert_eq!(
+            format!("{:?}", cx.lines),
+            "Lines { silent: true, quiet: false, .. }"
+        );
+        assert_eq!(
+            format!("{cx:?}"),
+            "Context { repo: Some(\"/ws\"), cwd: \"/ws/here\", .. }"
+        );
+    }
+
+    /// The finished steps are printed for a live display only, and not under
+    /// `--json` or `--quiet`.
+    #[test]
+    fn the_checklist_is_printed_for_a_live_display_alone() {
+        #[derive(Clone, Default)]
+        struct Out(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Out {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let printed = |live, silent, quiet| {
+            let out = Out::default();
+            let lines = Lines {
+                sink: std::sync::Arc::new(std::sync::Mutex::new(out.clone())),
+                console: Console {
+                    colour: crate::render::text::Colour::None,
+                    width: None,
+                },
+                silent,
+                quiet,
+                progress: false,
+                terminal: true,
+                live,
+            };
+            lines.checklist(&[Step::new("sentinel")]);
+            String::from_utf8(out.0.lock().unwrap().clone()).unwrap()
+        };
+        let shown = printed(Some(80), false, false);
+        assert!(shown.contains("sentinel"), "{shown:?}");
+        assert_eq!(printed(None, false, false), "");
+        assert_eq!(printed(Some(80), true, false), "");
+        assert_eq!(printed(Some(80), false, true), "");
+    }
+
+    /// A run that records reads production's binding on the other tenant of
+    /// a Sysdig backend as the tenant's own; one that persists state keeps
+    /// each tenant's.
+    #[test]
+    fn a_recording_run_reads_the_backends_binding_as_its_tenants_own() {
+        const UUID: &str = "00000000-0000-4000-8099-000000000001";
+        let fs = opentide_workspace::MemoryFs::new();
+        let tenant = |name: &str, strategies: &str| {
+            format!(
+                "[[tenants]]\nname = \"{name}\"\nstrategies = [{strategies}]\n[tenants.setup]\n\
+                 url = \"https://s.invalid\"\napi_token = \"$SYSDIG_TOKEN\"\n"
+            )
+        };
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+            format!(
+                "[platform]\nenabled = true\n\n{}\n{}",
+                tenant("prod", "\"RELEASE\""),
+                tenant("stage", "\"PREVIEW\"")
+            ),
+        );
+        fs.write(
+            format!("/ws/.opentide/states/deployment/{UUID}.json"),
+            format!(
+                "{{\"object_uuid\": \"{UUID}\", \"platforms\": {{\"sysdig\": {{\"prod\": \
+                 {{\"id\": \"42\", \"name\": \"R\", \"policies\": []}}}}}}, \
+                 \"schema\": \"deployment.state::1.0\"}}"
+            ),
+        );
+        let workspace = opentide_workspace::Workspace::open(
+            std::sync::Arc::new(fs),
+            opentide_workspace::Options {
+                roots: opentide_workspace::RootOptions {
+                    repo: Some("/ws".into()),
+                    cwd: "/ws".into(),
+                    ..Default::default()
+                },
+            },
+        )
+        .expect("the workspace opens");
+        let env = Env::from_pairs([("SYSDIG_TOKEN".to_owned(), "t".to_owned())]);
+        let config = &workspace.configuration().resolved;
+        let owned =
+            opentide_compile::Owned::new(&opentide_schema::vocab::Vocabularies::bundled(), config)
+                .expect("the configuration reads");
+        let bound = |records: bool| {
+            let shard = opentide_workspace::state::shard::Shard::load(
+                workspace.fs().as_ref(),
+                workspace.root(),
+                UUID,
+            )
+            .expect("the shard reads");
+            let at = ("sysdig", "stage");
+            reached_shard(shard, &workspace, (&owned.config, &env), at, records)
+                .get("sysdig", "stage")
+                .map(|id| id.to_string())
+        };
+        assert_eq!(bound(true).as_deref(), Some("42"));
+        assert_eq!(bound(false), None);
+    }
 }
 
 #[cfg(test)]

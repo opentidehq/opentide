@@ -3,8 +3,15 @@
 
 use super::reserved::{self, Place};
 use super::{P, expr, statement};
+#[cfg(verus_keep_ghost)]
+use super::{bad, reads, ready};
+#[cfg(verus_keep_ghost)]
+use crate::grammar as g;
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::CompletedMarker;
+#[cfg(verus_keep_ghost)]
+use opentide_parse::group_follows;
+use vstd::prelude::*;
 
 /// What a comma-separated list holds: a value, and not a function pointer, so
 /// that the proof knows which rule each item reads.
@@ -104,6 +111,14 @@ fn list_until(p: &mut P<'_>, close: K, of: Item) {
 }
 
 /// `source | operator | operator`
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::table(old(p)@.toks, old(p)@.pos)),
+)]
 pub(super) fn tabular_expression(p: &mut P<'_>) {
     let m = p.start();
     if p.enter() {
@@ -1127,6 +1142,14 @@ fn union_operator(p: &mut P<'_>) {
 }
 
 /// `(T | where x)`, at its `(`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::L_PAREN),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::then(old(p)@.toks, g::table(old(p)@.toks, old(p)@.pos + 1), K::R_PAREN)),
+)]
 pub(super) fn paren_tabular(p: &mut P<'_>) {
     let m = p.start();
     p.bump();
@@ -1517,6 +1540,14 @@ fn print_operator(p: &mut P<'_>) {
 
 /// `datatable (…) […]` or `externaldata (…) […]`, at its keyword: a
 /// function's argument ([`super::expr`]).
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::table_literal(old(p)@.toks, old(p)@.pos)),
+)]
 pub(super) fn tabular_literal(p: &mut P<'_>) {
     if p.at(K::DATATABLE_KW) {
         datatable(p);
@@ -2132,3 +2163,9 @@ fn graph_to_table_item(p: &mut P<'_>) {
     }
     p.done(m, K::GRAPH_TO_TABLE_ITEM);
 }
+
+verus! {
+
+broadcast use group_follows;
+
+} // verus!

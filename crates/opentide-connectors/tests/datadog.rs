@@ -13,8 +13,9 @@
 mod shared;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use opentide_compile::Json;
 use opentide_connectors::connector::{
@@ -4072,6 +4073,80 @@ async fn a_retried_create_is_found_by_the_next_lookup() {
         .unwrap();
     assert_eq!(second.remote_id.as_deref(), Some("new-id"));
     assert_eq!(event_names(&second)[0], "datadog_rule_adopted");
+}
+
+/// #5354: two creates at once, neither confirmed. The listing the quicker one asks
+/// for begins before Datadog has made the slower one's rule, so it is no
+/// evidence that the rule was not made: the slower one lists again, finds
+/// its rule and creates no second copy.
+#[tokio::test]
+async fn an_unconfirmed_create_is_not_judged_by_a_listing_begun_while_it_was_sent() {
+    const OTHER: &str = "7d1f0a52-3c5e-4b57-8a0e-0d9b8a1c2e3f";
+    const MADE_AFTER: Duration = Duration::from_millis(600);
+    let slow_sent: Arc<Mutex<Option<Instant>>> = Arc::default();
+    let stand = Stand::start().await;
+    stand.validation(204, 2).await;
+    let sent = Arc::clone(&slow_sent);
+    let quick_posts = AtomicUsize::new(0);
+    Mock::given(method("POST"))
+        .and(path(RULES))
+        .respond_with(move |request: &Request| {
+            if String::from_utf8_lossy(&request.body).contains(OTHER) {
+                if quick_posts.fetch_add(1, Ordering::SeqCst) == 0 {
+                    return ResponseTemplate::new(503);
+                }
+                let mut made = stored(1);
+                made["id"] = "quick-id".into();
+                return ResponseTemplate::new(200).set_body_json(made);
+            }
+            sent.lock().unwrap().get_or_insert_with(Instant::now);
+            ResponseTemplate::new(503).set_delay(MADE_AFTER + Duration::from_millis(200))
+        })
+        .mount(&stand.server)
+        .await;
+    let sent = Arc::clone(&slow_sent);
+    Mock::given(method("GET"))
+        .and(path(RULES))
+        .respond_with(move |_: &Request| {
+            let mut rules = other_rule();
+            if sent
+                .lock()
+                .unwrap()
+                .is_some_and(|sent| sent.elapsed() >= MADE_AFTER)
+            {
+                rules.push(listed("slow-id", &[UUID_TAG]));
+            }
+            let total = rules.len();
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": rules,
+                "meta": {"page": {"total_count": total}},
+            }))
+        })
+        .mount(&stand.server)
+        .await;
+    let datadog = Datadog::new();
+    let deployer = datadog.deployer().unwrap();
+    let body = String::from_utf8(golden_bytes())
+        .unwrap()
+        .replace(UUID, OTHER);
+    let quick = DeployRequest::new(OTHER, Operation::Create, body.into_bytes()).adopting();
+    let slow = adopting(Operation::Create);
+    let (slow, quick) = tokio::join!(deployer.deploy(stand.cx(), &slow), async {
+        while slow_sent.lock().unwrap().is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        deployer.deploy(stand.cx(), &quick).await
+    });
+    assert_eq!(quick.unwrap().remote_id.as_deref(), Some("quick-id"));
+    let of_slow = stand
+        .requests("POST", RULES)
+        .await
+        .into_iter()
+        .filter(|request| String::from_utf8_lossy(&request.body).contains(UUID))
+        .count();
+    assert_eq!(of_slow, 1, "the rule was created twice");
+    let slow = slow.unwrap();
+    assert_eq!(slow.remote_id.as_deref(), Some("slow-id"));
 }
 
 // Retiring a closed pull request (datadog-1.0): `retire_staged` reads the

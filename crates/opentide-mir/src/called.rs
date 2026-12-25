@@ -17,12 +17,14 @@ use opentide_semantics::unicode::unicode_space;
 use opentide_semantics::value::Text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Value as Means, one as formal_one};
+use opentide_semantics::words::{Case, Dialect, Kind, NoMatch, OnFail, TextSide};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{DateCount, DatePart, DateUnit};
-use opentide_semantics::words::{Kind, OnFail, TextSide};
 
 use crate::arithmetic::{Operation, arithmetic, divide, int};
 use crate::as_text::as_text;
+use crate::budget::{self, Budget};
+use crate::captures::{Sought, capture_all, capture_named, capture_one, replace_matches};
 use crate::cast::cast;
 use crate::constant::plain;
 use crate::converted::{decoding, formatted};
@@ -38,8 +40,8 @@ use crate::members::{
     coalesce, elements, entries, get, list_concat, list_zip, most, ones, some_list, to_json,
     type_name,
 };
-use crate::module::{Choice, Function};
-use crate::option::{amount, limit, name, word};
+use crate::module::{CaptureGroup, Choice, Function};
+use crate::option::{amount, limit, limit_if, name, word};
 use crate::printed::{Layout, format_number};
 use crate::read::read_text;
 use crate::remains::{bin, modulo};
@@ -54,8 +56,8 @@ use crate::well::arity;
 #[cfg(verus_keep_ghost)]
 use crate::wording::read_of;
 use crate::wording::{
-    change_case, join_texts, position_in_text, replace_text, reverse, split_text, substring,
-    text_length, trim, truncate,
+    change_case, join_texts, position_in_text, replace_text, reverse, split_text, string,
+    substring, text_in, text_length, trim, truncate,
 };
 #[cfg(verus_keep_ghost)]
 use crate::zone::is_clock;
@@ -92,6 +94,17 @@ pub open spec fn is_function(
             r,
             #[trigger] formal::function(e, function_of(f), args, inner),
         )
+}
+
+/// Whether a function is `replace` with these options.
+pub open(crate) spec fn is_replace(
+    f: Function,
+    dialect: Choice<Dialect>,
+    flags: String,
+    case: Choice<Case>,
+    first: Choice<bool>,
+) -> bool {
+    f == Function::Replace { dialect: Some((dialect, flags)), case, first }
 }
 
 /// What is behind a reference.
@@ -332,11 +345,91 @@ fn named(v: &Value) -> Value {
     Value::Str(name.to_owned())
 }
 
+/// `replace` with a regular expression.
+#[verus_verify(spinoff_prover, rlimit(20))]
+#[verus_spec(r =>
+    requires
+        args@.len() == 3,
+    ensures
+        forall|f: Function| #[trigger] is_replace(f, *dialect, *flags, *case, *first)
+            ==> is_function(*g, f, values_of(*args), None, r),
+)]
+fn replaced(
+    g: &Environment,
+    args: &Vec<Value>,
+    dialect: &Choice<Dialect>,
+    flags: &String,
+    case: &Choice<Case>,
+    first: &Choice<bool>,
+    budget: &Budget,
+) -> Result<Value, Ended> {
+    proof! {
+        reveal(formal::function);
+        assert(values_of(*args).len() == args@.len());
+        assert(values_of(*args)[0] == value_of(args@[0]));
+        assert(values_of(*args)[1] == value_of(args@[1]));
+        assert(values_of(*args)[2] == value_of(args@[2]));
+    }
+    let pattern = string(&text_in(&args[1]));
+    let sought = Sought {
+        dialect: word(g, dialect)?,
+        pattern: pattern.as_str(),
+        flags: flags.as_str(),
+        case: word(g, case)?,
+    };
+    replace_matches(&args[0], sought, &args[2], word(g, first)?, budget)
+}
+
+/// `capture`.
+#[verus_verify(spinoff_prover, rlimit(20))]
+#[verus_spec(r =>
+    requires
+        f is Capture,
+    ensures
+        forall|args: Seq<Means>| args.len() > 0 && args[0] == value_of(*v)
+            ==> #[trigger] is_function(*g, *f, args, None, r),
+)]
+fn captured(g: &Environment, f: &Function, v: &Value, budget: &Budget) -> Result<Value, Ended> {
+    let Function::Capture {
+        pattern,
+        dialect,
+        case,
+        flags,
+        group,
+        no_match,
+        all,
+        max,
+    } = f
+    else {
+        return Ok(Value::Missing);
+    };
+    proof! { reveal(formal::function); }
+    let sought = Sought {
+        dialect: word(g, dialect)?,
+        pattern: pattern.as_str(),
+        flags: flags.as_str(),
+        case: word(g, case)?,
+    };
+    let whole = CaptureGroup::Number(0);
+    let group = match group {
+        Some(CaptureGroup::Named) => return capture_named(v, sought, budget),
+        Some(group) => group,
+        None => &whole,
+    };
+    let empty = matches!(word(g, no_match)?, NoMatch::Empty);
+    if word(g, all)? {
+        capture_all(v, sought, group, empty, limit_if(g, max)?, budget)
+    } else {
+        capture_one(v, sought, group, empty, budget)
+    }
+}
+
 /// The functions of how a text is written, which take options.
 #[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
     requires
         is_wording(*f),
+        f matches Function::Replace { dialect, .. } ==> dialect is None,
         fits_arity(*f, args@.len()),
         args@.len() > 0,
     ensures
@@ -366,21 +459,16 @@ fn of_wording(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value,
         }
         Function::Trim { chars, side } => trimmed(g, v, chars.as_ref(), side),
         Function::Replace {
-            dialect,
+            dialect: None,
             case,
             first,
-        } => {
-            if dialect.is_some() {
-                return without(Kernel::Regex);
-            }
-            Ok(replace_text(
-                v,
-                &args[1],
-                &args[2],
-                word(g, case)?,
-                word(g, first)?,
-            ))
-        }
+        } => Ok(replace_text(
+            v,
+            &args[1],
+            &args[2],
+            word(g, case)?,
+            word(g, first)?,
+        )),
         _ => Ok(Value::Missing),
     }
 }
@@ -395,7 +483,12 @@ fn of_wording(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value,
     ensures
         is_function(*g, *f, values_of(*args), None, r),
 )]
-fn of_text(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
+fn of_text(
+    g: &Environment,
+    f: &Function,
+    args: &Vec<Value>,
+    budget: &Budget,
+) -> Result<Value, Ended> {
     let v = &args[0];
     proof! {
         reveal(formal::function);
@@ -408,7 +501,7 @@ fn of_text(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, En
     }
     match f {
         Function::Concat { .. } => Ok(join_texts(args, "")),
-        Function::Capture { .. } => without(Kernel::Regex),
+        Function::Capture { .. } => captured(g, f, v, budget),
         Function::Split => Ok(split_text(v, &args[1])),
         Function::Join => Ok(match as_text(&args[1]) {
             Some(by) => join_texts(&elements(v), by.as_str()),
@@ -826,8 +919,19 @@ fn function(
     f: &Function,
     args: &Vec<Value>,
     origin: Option<&Result<Value, Ended>>,
+    budget: &Budget,
 ) -> Result<Value, Ended> {
     match f {
+        Function::Replace {
+            dialect: Some((dialect, flags)),
+            case,
+            first,
+        } => {
+            proof! { assert(is_replace(*f, *dialect, *flags, *case, *first)); }
+            let r = replaced(g, args, dialect, flags, case, first, budget);
+            proof! { assert(is_function(*g, *f, values_of(*args), None, r)); }
+            r
+        }
         Function::Lower { .. }
         | Function::Upper { .. }
         | Function::Length { .. }
@@ -850,7 +954,7 @@ fn function(
         | Function::HexDecode { .. }
         | Function::Hash { .. }
         | Function::ParseJson { .. }
-        | Function::ToJson => of_text(g, f, args),
+        | Function::ToJson => of_text(g, f, args, budget),
         Function::Add
         | Function::Subtract
         | Function::Multiply
@@ -1344,6 +1448,7 @@ fn on_elements(
     f: &Function,
     args: &Vec<Value>,
     origin: Option<&Result<Value, Ended>>,
+    budget: &Budget,
 ) -> Result<Value, Ended> {
     let mut now = all_again(args);
     let items = match &args[0] {
@@ -1394,7 +1499,7 @@ fn on_elements(
             _ => {
                 now[0] = again(item);
                 proof! { assert(values_of(now) =~= whole.update(0, value_of(*item))); }
-                function(g, f, &now, origin)
+                function(g, f, &now, origin, budget)
             }
         };
         proof! {
@@ -1477,6 +1582,25 @@ pub fn call(
     each_element: bool,
     origin: Option<&Result<Value, Ended>>,
 ) -> Result<Value, Ended> {
+    call_within(g, f, args, each_element, origin, &budget::of(g))
+}
+
+/// The same, with the steps that are left.
+#[verus_spec(r =>
+    requires
+        !holds_terms(*f),
+        *f matches Function::Bin { origin: Some(_), .. } ==> origin is Some,
+    ensures
+        is_call(*g, *f, values_of(*args), each_element, option_ref(origin), r),
+)]
+pub(crate) fn call_within(
+    g: &Environment,
+    f: &Function,
+    args: &Vec<Value>,
+    each_element: bool,
+    origin: Option<&Result<Value, Ended>>,
+    budget: &Budget,
+) -> Result<Value, Ended> {
     if !takes(f, args.len()) {
         return Err(Ended::Lacks(Lacks::Module));
     }
@@ -1501,9 +1625,9 @@ pub fn call(
                 proof! { assert(is_function(*g, *f, values_of(args), option_ref(origin), r)); }
                 r
             } else {
-                function(g, f, &args, origin)
+                function(g, f, &args, origin, budget)
             }
         }
-        Ready::Each(args) => on_elements(g, f, &args, origin),
+        Ready::Each(args) => on_elements(g, f, &args, origin, budget),
     }
 }

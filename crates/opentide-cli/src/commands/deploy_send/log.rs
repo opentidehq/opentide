@@ -995,6 +995,61 @@ mod settle_tests {
         assert_eq!(events[1].get("tenant").and_then(Json::as_str), Some("lab"));
     }
 
+    /// Settling a platform that reports no rule adds that platform's planned
+    /// rules alone: another platform's are its own to report.
+    #[test]
+    fn settling_a_platform_adds_no_row_of_another() {
+        let sink = Sink::default();
+        let lines = lines(&sink);
+        let other = Change {
+            platform: "sentinel".into(),
+            ..change("b", "upsert")
+        };
+        let plan = LogPlan::new(&[change("a", "upsert"), other]);
+        let mut log = DeployLog::new(&lines, &plan);
+        log.settle("splunk");
+        let rows: Vec<(&str, &str)> = log
+            .results
+            .iter()
+            .map(|result| (result.platform.as_str(), result.id.as_str()))
+            .collect();
+        assert_eq!(rows, [("splunk", "a")]);
+    }
+
+    /// At a terminal a long error wraps under itself and is cut after its
+    /// last shown line; piped, it stays on one line.
+    #[test]
+    fn a_long_error_wraps_at_a_terminal_and_is_cut() {
+        let error: Vec<String> = (0..30).map(|n| format!("word{n}")).collect();
+        let shown = |terminal: bool| {
+            let sink = Sink::default();
+            let mut lines = lines(&sink);
+            lines.silent = false;
+            lines.progress = false;
+            lines.terminal = terminal;
+            lines.console.width = Some(60);
+            let plan = LogPlan::new(&[change("a", "upsert")]);
+            let mut log = DeployLog::new(&lines, &plan);
+            let mut result = RuleResult::new("splunk", Some("lab"), "a", "Rule a");
+            result.fail(&error.join(" "));
+            log.finished(result);
+            String::from_utf8(sink.0.lock().unwrap().clone()).unwrap()
+        };
+        let row = |text: &str| -> Vec<String> {
+            text.lines()
+                .skip_while(|line| !line.contains("word0"))
+                .map(str::to_owned)
+                .collect()
+        };
+        let wrapped = row(&shown(true));
+        assert_eq!(wrapped.len(), MAX_ERROR_LINES, "{wrapped:?}");
+        assert!(wrapped[MAX_ERROR_LINES - 1].ends_with('…'), "{wrapped:?}");
+        assert!(!wrapped.concat().contains("word29"), "{wrapped:?}");
+        let piped = row(&shown(false));
+        assert_eq!(piped.len(), 1, "{piped:?}");
+        assert!(piped[0].contains("word29"), "{piped:?}");
+    }
+
     /// A rule sent at once with one that failed its tenant (#3415): its row
     /// takes the place of the not-attempted row the failure wrote, in place.
     /// A row of the same rule on another platform or tenant, or of another

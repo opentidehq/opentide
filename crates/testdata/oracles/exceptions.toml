@@ -45,7 +45,7 @@ paths = [
 
 [[kql]]
 id = "kql-number-suffix"
-reason = "Kusto.Language lexes `42x` as a name and rejects it only in semantic analysis (KS142); our lexer rejects it as a malformed number."
+reason = "Kusto.Language lexes `42x` as a name and rejects it only in semantic analysis (KS142); our lexer rejects it as a malformed number. `print x = 1.b`, a member of a number, is the same: it parses and Kusto refuses to run it (#5347)."
 paths = ["crates/testdata/corpus/kql/number__invalid.kql"]
 
 [[kql]]

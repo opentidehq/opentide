@@ -8,9 +8,11 @@ use opentide_semantics::breaks::{
     self as formal, base, boundary, ends_line, has_letter_or_digit, indicators, is_letter, joined,
     kind, mid_letter, mid_number, next, no_break, passed_over, uax29, words_from,
 };
+use opentide_semantics::text::Asks;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
-    ascii_word, cut, has_word, inside, starts, stretch_end, stretches, uncrossed, words,
+    ascii_word, cut, has_word, inside, regex_matches, starts, stretch_end, stretches, uncrossed,
+    words,
 };
 use opentide_semantics::unicode::{Property, WordBreak};
 #[cfg(verus_keep_ghost)]
@@ -18,8 +20,19 @@ use opentide_semantics::unicode::{unicode_digit, unicode_letter, unicode_space};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 use opentide_semantics::words::WordPart;
+use opentide_semantics::words::{Case, Dialect};
 
+use crate::budget::Budget;
+use crate::given::Ended;
+#[cfg(verus_keep_ghost)]
+use crate::given::is_unanswered;
+use crate::matches::every;
+#[cfg(verus_keep_ghost)]
+use crate::matches::{Found, matched, stands_in};
 use crate::matching::starts_at;
+use crate::pattern::needed;
+#[cfg(verus_keep_ghost)]
+use crate::pattern::pattern_of;
 use crate::unicode::{has, word_break};
 
 /// How a text is cut into words.
@@ -38,6 +51,16 @@ pub enum Tokenizer {
     Uax29,
 }
 
+/// What says where the words of a text are.
+#[verus_verify]
+#[derive(Clone, Copy)]
+pub enum Cut<'a> {
+    /// A tokenizer the specification defines.
+    By(Tokenizer),
+    /// The pattern of one word, of a tokenizer the module defines.
+    Own(&'a str),
+}
+
 verus! {
 
 /// Whether it is the tokenizer of a name, beside those a module defines.
@@ -48,6 +71,14 @@ pub open spec fn is_tokenizer(of: Tokenizer, own: Map<Text, Text>, name: Text) -
         Tokenizer::LettersDigitsUnderscore => "letters_digits_underscore"@,
         Tokenizer::NotSpace => "not_space"@,
         Tokenizer::Uax29 => "uax29"@,
+    }
+}
+
+/// Whether it is what a module understands by a tokenizer's name.
+pub open spec fn is_cut(of: Cut<'_>, own: Map<Text, Text>, name: Text) -> bool {
+    match of {
+        Cut::By(of) => is_tokenizer(of, own, name),
+        Cut::Own(pattern) => own.contains_key(name) && own[name] == pattern@,
     }
 }
 
@@ -511,6 +542,166 @@ pub fn all_words(of: Tokenizer, s: &[char]) -> Vec<(usize, usize)> {
     match of {
         Tokenizer::Uax29 => by_boundaries(s),
         _ => all_runs(of, s),
+    }
+}
+
+verus! {
+
+/// Whether a match is a word: "successive matches that are not empty".
+pub open(crate) spec fn is_kept() -> spec_fn((nat, nat)) -> bool {
+    |w: (nat, nat)| w.0 < w.1
+}
+
+/// Where matches stand.
+pub open(crate) spec fn places(of: Seq<Found>) -> Seq<(nat, nat)> {
+    of.map_values(|x: Found| (x.start as nat, x.end.at as nat))
+}
+
+/// The words of a tokenizer that a module defines.
+proof fn lemma_own(of: Seq<Found>, own: Map<Text, Text>, name: Text, s: Text)
+    requires
+        own.contains_key(name),
+        regex_matches(
+            Dialect::Pcre,
+            own[name],
+            Seq::empty(),
+            Case::Exact,
+            Asks::Every,
+            s,
+        ) matches Some(m) && exists|names: Seq<(Text, nat)>| m == #[trigger] matched(of, s, names),
+    ensures
+        words(own, name, s) == places(of).filter(is_kept()),
+{
+    let m = regex_matches(Dialect::Pcre, own[name], Seq::empty(), Case::Exact, Asks::Every, s)->0;
+    let at = m.map_values(|m: opentide_semantics::text::Match| (m.start, m.end));
+    assert(at =~= places(of));
+    let keep = |w: (nat, nat)| w.0 < w.1;
+    assert(words(own, name, s) == at.filter(keep));
+    lemma_filter_same(at, keep, is_kept());
+}
+
+/// Two filters that let the same pass leave the same.
+proof fn lemma_filter_same(
+    of: Seq<(nat, nat)>,
+    a: spec_fn((nat, nat)) -> bool,
+    b: spec_fn((nat, nat)) -> bool,
+)
+    requires
+        forall|w: (nat, nat)| #[trigger] a(w) == b(w),
+    ensures
+        of.filter(a) == of.filter(b),
+    decreases of.len(),
+{
+    reveal(Seq::filter);
+    if of.len() > 0 {
+        lemma_filter_same(of.drop_last(), a, b);
+        assert(a(of.last()) == b(of.last()));
+    }
+}
+
+/// One more match.
+proof fn lemma_one_place(of: Seq<Found>, i: int)
+    requires
+        0 <= i < of.len(),
+    ensures
+        places(of.take(i + 1)).filter(is_kept()) == {
+            let w = (of[i].start as nat, of[i].end.at as nat);
+            let before = places(of.take(i)).filter(is_kept());
+            if w.0 < w.1 {
+                before.push(w)
+            } else {
+                before
+            }
+        },
+{
+    reveal(Seq::filter);
+    let all = places(of.take(i + 1));
+    assert(all.drop_last() =~= places(of.take(i)));
+    assert(all.last() == (of[i].start as nat, of[i].end.at as nat));
+}
+
+} // verus!
+
+/// The words of a pattern of one word.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(r) => in_line(r@, s@.len() as int) && forall|own: Map<Text, Text>, name: Text|
+                own.contains_key(name) && own[name] == pattern@ ==> spans_of(r@)
+                    == #[trigger] words(own, name, s@),
+            Err(why) => is_unanswered(why),
+        },
+)]
+fn own_words(pattern: &str, s: &[char], budget: &Budget) -> Result<Vec<(usize, usize)>, Ended> {
+    let of = needed(Dialect::Pcre, pattern, "", Case::Exact, Asks::Every, budget)?;
+    let found = every(Dialect::Pcre, &of, s, false, budget)?;
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    let mut i: usize = 0;
+    proof! {
+        reveal(Seq::filter);
+        assert(places(found@.take(0)) =~= Seq::empty());
+        assert(spans_of(out@) =~= Seq::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= found@.len(),
+            crate::matches::in_line(found@, s@, of.groups),
+            in_line(out@, s@.len() as int),
+            forall|k: int, j: int| 0 <= k < out@.len() && i <= j < found@.len()
+                ==> (#[trigger] out@[k]).1 <= (#[trigger] found@[j]).start,
+            spans_of(out@) == places(found@.take(i as int)).filter(is_kept()),
+        decreases found@.len() - i,
+    ))]
+    while i < found.len() {
+        let (start, end) = (found[i].start, found[i].end.at);
+        proof! {
+            assert(stands_in(found@[i as int], s@, of.groups));
+            lemma_one_place(found@, i as int);
+            lemma_span_push(out@, (start, end));
+        }
+        if start < end {
+            out.push((start, end));
+        }
+        i += 1;
+    }
+    proof! {
+        reveal_strlit("");
+        assert(""@ =~= Seq::empty());
+        assert(found@.take(i as int) =~= found@);
+        reveal(regex_matches);
+        let names = pattern_of(of).names;
+        assert forall|own: Map<Text, Text>, name: Text|
+            own.contains_key(name) && own[name] == pattern@ implies spans_of(out@)
+                == #[trigger] words(own, name, s@) by {
+            let m = regex_matches(Dialect::Pcre, own[name], Seq::empty(), Case::Exact, Asks::Every, s@);
+            assert(m->0 =~= matched(found@, s@, names));
+            lemma_own(found@, own, name, s@);
+        }
+    }
+    Ok(out)
+}
+
+/// Where the words of a text stand, however they are defined.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(r) => in_line(r@, s@.len() as int) && forall|own: Map<Text, Text>, name: Text|
+                #[trigger] is_cut(of, own, name) ==> spans_of(r@) == words(own, name, s@),
+            Err(why) => is_unanswered(why),
+        },
+)]
+fn words_of(of: Cut<'_>, s: &[char], budget: &Budget) -> Result<Vec<(usize, usize)>, Ended> {
+    match of {
+        Cut::By(by) => {
+            proof! {
+                assert forall|own: Map<Text, Text>, name: Text| #[trigger] is_cut(of, own, name)
+                    implies words(own, name, s@) == cut_by(by, s@) by {
+                    lemma_cut_by(by, own, name, s@);
+                }
+            }
+            Ok(all_words(by, s))
+        }
+        Cut::Own(pattern) => own_words(pattern, s, budget),
     }
 }
 
@@ -1123,21 +1314,28 @@ fn has_written(
 /// `tokenizer`."
 #[verus_spec(r =>
     ensures
-        forall|own: Map<Text, Text>, name: Text| #[trigger] is_tokenizer(of, own, name)
-            ==> r == has_word(own, name, part, s@, v@),
+        match r {
+            Ok(r) => forall|own: Map<Text, Text>, name: Text| #[trigger] is_cut(of, own, name)
+                ==> r == has_word(own, name, part, s@, v@),
+            Err(why) => is_unanswered(why),
+        },
 )]
-pub(crate) fn has_as_word(of: Tokenizer, part: WordPart, s: &[char], v: &[char]) -> bool {
-    let (have, want) = (all_words(of, s), all_words(of, v));
+pub(crate) fn has_as_word(
+    of: Cut<'_>,
+    part: WordPart,
+    s: &[char],
+    v: &[char],
+    budget: &Budget,
+) -> Result<bool, Ended> {
+    let (have, want) = (words_of(of, s, budget)?, words_of(of, v, budget)?);
     let r = match part {
         WordPart::Phrase => !want.is_empty() && has_phrase(s, &have, v, &want),
         WordPart::AllWords => !want.is_empty() && has_each(s, &have, v, &want),
         _ => !v.is_empty() && has_written(part, s, &have, v, &want),
     };
     proof! {
-        assert forall|own: Map<Text, Text>, name: Text| #[trigger] is_tokenizer(of, own, name)
+        assert forall|own: Map<Text, Text>, name: Text| #[trigger] is_cut(of, own, name)
             implies r == has_word(own, name, part, s@, v@) by {
-            lemma_cut_by(of, own, name, s@);
-            lemma_cut_by(of, own, name, v@);
             assert(spans_of(want@).len() == want@.len());
             assert(words(own, name, s@) == spans_of(have@));
             assert(words(own, name, v@) == spans_of(want@));
@@ -1157,7 +1355,7 @@ pub(crate) fn has_as_word(of: Tokenizer, part: WordPart, s: &[char], v: &[char])
             }
         }
     }
-    r
+    Ok(r)
 }
 
 verus! {

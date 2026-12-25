@@ -1672,3 +1672,30 @@ fn a_merged_binding_of_a_rule_production_does_not_have_stays_out_of_the_shard() 
     assert_eq!(states(&record), [(1, true), (2, false)]);
     assert!(record.duplicates.is_empty());
 }
+
+/// A state that is a number is refused as the number it is, negative and
+/// fraction too.
+#[test]
+fn a_change_state_that_is_a_number_is_refused_as_written() {
+    for state in ["-1", "1.5"] {
+        let error = ChangeStates::parse(&format!(r#"{{"github": {{"7": {state}}}}}"#)).unwrap_err();
+        assert_eq!(
+            error,
+            format!("`github.7` is {state}, not `merged`, `open` or `closed`")
+        );
+    }
+}
+
+/// The reader of unique keys says what it takes when handed what no JSON holds.
+#[test]
+fn a_value_no_json_holds_is_refused_by_what_is_expected() {
+    use serde::Deserialize as _;
+    use serde::de::value::{BytesDeserializer, Error};
+    let refused = Unique::deserialize(BytesDeserializer::<Error>::new(b"7"))
+        .err()
+        .expect("refused");
+    assert_eq!(
+        refused.to_string(),
+        "invalid type: byte array, expected a JSON value"
+    );
+}
