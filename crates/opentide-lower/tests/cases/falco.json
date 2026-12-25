@@ -5935,5 +5935,343 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "a list takes another's items once, as they are written",
+  "query": "proc.name in (L3)",
+  "with": {
+   "lists": [
+    [
+     "L1",
+     [
+      "cat"
+     ]
+    ],
+    [
+     "L2",
+     [
+      "L1",
+      "sh"
+     ]
+    ],
+    [
+     "L3",
+     [
+      "L2",
+      "bash"
+     ]
+    ]
+   ]
+  },
+  "covers": [
+   "name::list"
+  ],
+  "says": "measured",
+  "source": "https://github.com/falcosecurity/falco/blob/0.45.2/userspace/engine/rule_loader_compiler.cpp",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "cat"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "L1"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "sh"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "bash"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "a list defined after the one that names it is put there next",
+  "query": "proc.name in (P)",
+  "with": {
+   "lists": [
+    [
+     "P",
+     [
+      "Q",
+      "sh"
+     ]
+    ],
+    [
+     "Q",
+     [
+      "cat"
+     ]
+    ]
+   ]
+  },
+  "covers": [
+   "name::list"
+  ],
+  "says": "measured",
+  "source": "https://github.com/falcosecurity/falco/blob/0.45.2/userspace/engine/rule_loader_compiler.cpp",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "Q"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "cat"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "sh"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "a list defined again names those defined before that",
+  "query": "proc.name in (A)",
+  "with": {
+   "lists": [
+    [
+     "A",
+     [
+      "x"
+     ]
+    ],
+    [
+     "B",
+     [
+      "sh"
+     ]
+    ],
+    [
+     "A",
+     [
+      "B",
+      "cat"
+     ]
+    ]
+   ]
+  },
+  "covers": [
+   "name::list"
+  ],
+  "says": "measured",
+  "source": "https://github.com/falcosecurity/falco/blob/0.45.2/userspace/engine/rule_loader_compiler.cpp",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "x"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "B"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "sh"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "cat"
+    }
+   }
+  ],
+  "ids": [
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "a list's name in quotes is replaced too",
+  "query": "proc.cmdline contains \"a q b\"",
+  "with": {
+   "lists": [
+    [
+     "q",
+     [
+      "x",
+      "y"
+     ]
+    ]
+   ]
+  },
+  "covers": [
+   "name::list"
+  ],
+  "says": "measured",
+  "source": "https://github.com/falcosecurity/falco/blob/0.45.2/userspace/engine/rule_loader_compiler.cpp",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.cmdline": "a q b"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.cmdline": "a x, y b"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "an item with a comma is two values",
+  "query": "proc.name in (L)",
+  "with": {
+   "lists": [
+    [
+     "L",
+     [
+      "cat,sh"
+     ]
+    ]
+   ]
+  },
+  "covers": [
+   "name::list"
+  ],
+  "says": "measured",
+  "source": "https://github.com/falcosecurity/falco/blob/0.45.2/userspace/engine/rule_loader_compiler.cpp",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "cat"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "sh"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "cat,sh"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "an item in quotes has its escapes read",
+  "query": "proc.name in (e)",
+  "with": {
+   "lists": [
+    [
+     "e",
+     [
+      "\"c\\\"t\""
+     ]
+    ]
+   ]
+  },
+  "covers": [
+   "name::list"
+  ],
+  "says": "measured",
+  "source": "https://github.com/falcosecurity/falco/blob/0.45.2/userspace/engine/rule_loader_compiler.cpp",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "c\"t"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "c\\\"t"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "\"c\\\"t\""
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a list of a macro's name is put there before the macro is looked for",
+  "query": "m",
+  "with": {
+   "macros": {
+    "m": "proc.name = cat",
+    "sh_proc": "proc.name = sh"
+   },
+   "lists": [
+    [
+     "m",
+     [
+      "sh_proc"
+     ]
+    ]
+   ]
+  },
+  "covers": [
+   "name::list"
+  ],
+  "says": "measured",
+  "source": "https://github.com/falcosecurity/falco/blob/0.45.2/userspace/engine/rule_loader_compiler.cpp",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "cat"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "sh"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
  }
 ]

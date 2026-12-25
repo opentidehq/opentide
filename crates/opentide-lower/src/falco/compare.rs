@@ -28,9 +28,7 @@ use super::field::{beyond, cannot_be, is_operand, is_side, sort_of};
 use super::host::host;
 #[cfg(verus_keep_ghost)]
 use super::host::{all_argued, comes, lemma_comes_wider, lemma_true_comes};
-#[cfg(verus_keep_ghost)]
-use super::list::MAX_LISTS;
-use super::list::{MAX_ITEMS, Reader, Right};
+use super::list::{Right, right as right_side};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     self, Asked, Says, Sort, beside_constants, comparison, event, existence, host_says, may_say,
@@ -1020,7 +1018,7 @@ impl Around<'_> {
             self.whole@ == meaning::wording(page(text), at),
         ensures
             !r.cut ==> forall|q: Asked, w: World, here: Scope| #[trigger] speaks_of(q, w, here) && q.rule == *d ==>
-                told(w, r.of, here, q, comparison(q, page(text), *left, op@, *right, at, MAX_LISTS as nat)),
+                told(w, r.of, here, q, comparison(q, page(text), *left, op@, *right, at)),
     )]
     fn compared(
         self,
@@ -1029,7 +1027,6 @@ impl Around<'_> {
         op: &str,
         right: &Expr,
         text: Page<'_>,
-        used: &mut Vec<String>,
     ) -> Told {
         proof_decl! { let ghost e = *left; }
         let Some(operator) = Operator::read(op) else {
@@ -1039,32 +1036,15 @@ impl Around<'_> {
             Ok(left) => left,
             Err(cannot) => return self.no_side(&cannot),
         };
-        let mut reader = Reader {
-            definitions: d,
-            steps: MAX_ITEMS,
-            used: Vec::new(),
-        };
-        let of = reader.right(right, text, operator.listed());
-        *used = reader.used;
-        match of {
-            Err(Kind::Refused) => {
-                said(self.refused_for(&Cannot::new("list", Why::Closed, Kind::Refused)))
-            }
-            Err(_) => Told {
-                of: self.on_event(&Cannot::new("list", Why::Unsupported, Kind::TooDeep)),
-                cut: true,
-            },
-            Ok(of) => {
-                let r = self.beside_right(d, &left, operator, of);
-                proof! {
-                    assert forall|q: Asked, w: World, here: Scope| #[trigger] speaks_of(q, w, here) && q.rule == *d && !r.cut implies
-                        told(w, r.of, here, q, comparison(q, page(text), e, op@, *right, at, MAX_LISTS as nat)) by {
-                        lemma_side_worth(left, *d, e, w, q.row);
-                    }
-                }
-                r
+        let of = right_side(d, right, text, operator.listed());
+        let r = self.beside_right(d, &left, operator, of);
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope| #[trigger] speaks_of(q, w, here) && q.rule == *d && !r.cut implies
+                told(w, r.of, here, q, comparison(q, page(text), e, op@, *right, at)) by {
+                lemma_side_worth(left, *d, e, w, q.row);
             }
         }
+        r
     }
 
     /// The same once what stands on the right is known.
@@ -1219,12 +1199,11 @@ fn same_many(a: Many, b: Many) -> bool {
     )
 }
 
-/// `field op value` in a text, at a place. `used` gets the names of the lists it
-/// reads.
+/// `field op value` in a text, at a place.
 #[verus_spec(r =>
     ensures
         !r.cut ==> forall|q: Asked, w: World, here: Scope| #[trigger] speaks_of(q, w, here) && q.rule == *d ==>
-            told(w, r.of, here, q, comparison(q, page(text), *left, op@, *right, at, MAX_LISTS as nat)),
+            told(w, r.of, here, q, comparison(q, page(text), *left, op@, *right, at)),
 )]
 #[expect(clippy::let_and_return, reason = "a ghost argument needs a `let`")]
 pub(super) fn binary(
@@ -1233,7 +1212,6 @@ pub(super) fn binary(
     text: Page<'_>,
     at: Span,
     place: Place<'_>,
-    used: &mut Vec<String>,
 ) -> Told {
     let (name, _) = cut(op);
     let around = Around {
@@ -1242,7 +1220,7 @@ pub(super) fn binary(
         place,
     };
     proof_with! { Ghost(at) }
-    let r = around.compared(d, left, op, right, text, used);
+    let r = around.compared(d, left, op, right, text);
     r
 }
 

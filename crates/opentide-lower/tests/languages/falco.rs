@@ -7,6 +7,7 @@
 use opentide_falco::exceptions::{Exception, Item, Strs};
 use opentide_falco::expr::{LIST_OPERATORS, MODIFIERS, OPERATORS, TRANSFORMERS};
 use opentide_lower::falco::{Definitions, lower, profile};
+use opentide_lower::session::Refused;
 use serde_json::{Value, json};
 
 use crate::common::{cases, census, corpus, root};
@@ -50,14 +51,20 @@ fn definitions(with: &Value) -> Definitions {
     {
         of.macros.insert(name.clone(), text(condition));
     }
-    for (name, items) in with
-        .get("lists")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-    {
+    // Lists as an object, or as pairs of a name and items where the order of
+    // definition matters or a name comes again.
+    let pairs: Vec<(String, &Value)> = match with.get("lists") {
+        Some(Value::Array(all)) => all.iter().map(|one| (text(&one[0]), &one[1])).collect(),
+        other => other
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .map(|(name, items)| (name.clone(), items))
+            .collect(),
+    };
+    for (name, items) in pairs {
         let items = items.as_array().expect("items").iter().map(text).collect();
-        of.lists.insert(name.clone(), items);
+        of.lists.push((name, items));
     }
     for one in with
         .get("exceptions")
@@ -207,7 +214,7 @@ fn a_deep_or_wide_condition_fits_a_small_stack() {
         with.macros
             .insert("again".to_owned(), "a = 1 and again".to_owned());
         with.lists
-            .insert("round".to_owned(), vec!["round".to_owned(), "x".to_owned()]);
+            .push(("round".to_owned(), vec!["round".to_owned(), "x".to_owned()]));
         let mut nested = "proc.name = a".to_owned();
         for n in 0..18 {
             let join = if n % 2 == 0 { "and" } else { "or" };
@@ -348,13 +355,17 @@ fn no_condition_makes_the_lowering_give_up() {
 /// What Falco refuses, or what is not known, is a box that says so.
 #[test]
 fn what_falco_refuses_is_a_box() {
-    let lists = json!({"lists": {"two": ["a", "b"], "none": []}});
+    // A list in a macro's condition, where the text it leaves there is none.
+    let lists = json!({
+        "lists": {"two": ["a", "b"], "none": []},
+        "macros": {"m": "proc.name in two", "n": "proc.name = two", "o": "proc.name in none"},
+    });
     let exception = |of: Value| json!({"exceptions": [of]});
     let none = json!({});
     for (query, with, why) in [
-        ("proc.name in two", &lists, "closed"),
-        ("proc.name = two", &lists, "closed"),
-        ("proc.name in none", &lists, "closed"),
+        ("m", &lists, "closed"),
+        ("n", &lists, "closed"),
+        ("o", &lists, "closed"),
         ("proc.name in three", &none, "unresolved"),
         ("proc.pid in (three)", &none, "unresolved"),
         ("proc.pid in (three)", &json!({"complete": true}), "closed"),
@@ -428,6 +439,47 @@ fn what_falco_refuses_is_a_box() {
             .collect();
         assert_eq!(whys, [why], "{query}: {module}");
     }
+}
+
+/// A condition that the items of its lists leave no condition is refused, as
+/// Falco refuses the rule. A list that names a later list twice doubles the
+/// text at each such list, and is refused past a limit.
+#[test]
+fn a_condition_that_its_lists_break_is_refused() {
+    let lists = json!({"lists": {"two": ["a", "b"], "none": [], "odd": ["a)b"]}});
+    for query in [
+        "proc.name in two",
+        "proc.name = two",
+        "proc.name in none",
+        "proc.name in (odd)",
+    ] {
+        let refused = lower(query, &definitions(&lists));
+        assert!(matches!(refused, Err(Refused::Syntax(..))), "{query}");
+    }
+    let doubling: Vec<Value> = (0..60)
+        .map(|n| {
+            let next = format!("l{}", n + 1);
+            json!([format!("l{n}"), [next.clone(), next]])
+        })
+        .collect();
+    let refused = lower("proc.name in (l0)", &definitions(&json!({"lists": doubling})));
+    assert!(matches!(refused, Err(Refused::Syntax(..))));
+}
+
+/// The module says which lists were read: those of the condition and of each
+/// macro's, with those whose items they take.
+#[test]
+fn the_lists_of_a_condition_and_its_macros_are_said_to_be_read() {
+    let with = json!({
+        "lists": [["inner", ["a"]], ["outer", ["inner"]], ["other", ["b"]], ["unused", ["c"]]],
+        "macros": {"m": "fd.name in (other)"},
+    });
+    let lowered = lower("proc.name in (outer) and m", &definitions(&with)).expect("a module");
+    let module = lowered.module.write();
+    for name in ["list::outer", "list::inner", "list::other"] {
+        assert!(module.contains(name), "{name}: {module}");
+    }
+    assert!(!module.contains("list::unused"), "{module}");
 }
 
 /// Every box of a module, wherever it stands.

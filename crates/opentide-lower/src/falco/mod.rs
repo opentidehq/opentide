@@ -1,7 +1,8 @@
 //! Falco's rule condition, the language of Falco and Sysdig Secure rules, as a
 //! module of the detection MIR.
 //!
-//! The tree is libsinsp's own AST ([`opentide_falco::condition`]), so what is
+//! The tree is libsinsp's own AST of the condition with the items of its lists
+//! in the places of their names ([`opentide_falco::condition_with`]), so what is
 //! lowered is what Falco would compile. A condition asks something of one event:
 //! the module is a filter over the event source. [`Definitions`] holds what the
 //! rule gives beside its condition.
@@ -80,8 +81,6 @@ use field::{Cannot, Kind};
 #[cfg(verus_keep_ghost)]
 use host::{all_argued, comes, lemma_comes_wider, out};
 #[cfg(verus_keep_ghost)]
-use list::MAX_LISTS;
-#[cfg(verus_keep_ghost)]
 use meaning::{
     Asked, Room, by_anything, comparison, condition_in, event, exception_text, existence,
     host_says, macro_text, may, may_alert, may_except, may_meet, may_pass, may_say, source_of,
@@ -116,8 +115,12 @@ pub struct Definitions {
     pub source: String,
     /// The macros by name: the text of each one's condition.
     pub macros: BTreeMap<String, String>,
-    /// The lists by name: their items, which may name other lists.
-    pub lists: BTreeMap<String, Vec<String>>,
+    /// The lists, in the order they are defined, with their items as they are
+    /// written, which may name other lists. A name that comes again replaces
+    /// the list's items and keeps its place, as Falco's loader reads it: an
+    /// appended list is given once more with all its items. The default rules'
+    /// lists are loaded before them.
+    pub lists: Vec<(String, Vec<String>)>,
     /// The rule's exceptions.
     pub exceptions: Vec<Exception>,
     /// The condition a fragment is appended to: a text that starts with `and`
@@ -137,7 +140,7 @@ impl Default for Definitions {
         Self {
             source: "syscall".to_owned(),
             macros: BTreeMap::new(),
-            lists: BTreeMap::new(),
+            lists: Vec::new(),
             exceptions: Vec::new(),
             appends_to: None,
             default_rules: true,
@@ -172,19 +175,21 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
     if query.trim().is_empty() {
         return Err(Refused::Empty);
     }
-    let (ast, shift) = opentide_falco::condition(query).map_err(|error| {
+    let lists = listed(definitions);
+    let (ast, shift, read) = opentide_falco::condition_and_lists(query, &lists.lists).map_err(|error| {
         let at = query.floor_char_boundary(error.offset);
         Refused::Syntax(Some(ByteSpan::new(at, at)), error.message)
     })?;
     let session = Session::new(profile, query);
-    alerting(session, definitions, query, &ast, shift).map(|(made, _)| made)
+    alerting(session, definitions, lists, query, (&ast, shift, read)).map(|(made, _)| made)
 }
 
 /// The module of a rule whose condition is read, and whether a part of the rule is
 /// past a limit of this lowering.
 #[verus_spec(r =>
     requires
-        condition_in(query@) == Some((*ast, shift as nat)),
+        lists_of(lists) == *definitions,
+        condition_in(*definitions, query@) == Some((*ast, shift as nat)),
         session.named().len() == 0,
     ensures
         r matches Ok((it, cut)) ==> !cut && it.gave_up is None && it.unread@.len() == 0 ==> {
@@ -195,11 +200,11 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
 fn alerting(
     session: Session<'_>,
     definitions: &Definitions,
+    lists: Listed,
     query: &str,
-    ast: &Expr,
-    shift: usize,
+    (ast, shift, read): (&Expr, usize, Vec<String>),
 ) -> Result<(Lowered, bool), Refused> {
-    let mut work = Work::new(session, definitions);
+    let mut work = Work::new(session, definitions, lists);
     proof_decl! { let ghost (new, d) = (work, *definitions); }
     let text = Text { text: query, shift };
     let all = ByteSpan {
@@ -235,6 +240,7 @@ fn alerting(
                 lemma_more(r, d, 0, had, 0, of_condition(query@));
             }
         }
+        work.read_lists(read);
         r
     };
     proof_decl! { let ghost first = condition; }
@@ -301,7 +307,7 @@ pub(crate) fn excepted(
     definitions: &Definitions,
 ) -> Result<Vec<Option<Predicate>>, String> {
     let profile = profile().map_err(|wrong| wrong.0.clone())?;
-    let mut work = Work::new(Session::new(profile, ""), definitions);
+    let mut work = Work::new(Session::new(profile, ""), definitions, listed(definitions));
     let nowhere = ByteSpan::new(0, 0);
     let mut one =
         |exception: &&Exception| work.exception(exception, nowhere).map(Predicate::settle);
@@ -376,6 +382,8 @@ impl<'t> Text<'t> {
 struct Work<'q> {
     session: Session<'q>,
     definitions: &'q Definitions,
+    /// The lists of those definitions, loaded.
+    lists: Listed,
     /// The macros it is in.
     expanding: Vec<String>,
     expansions: usize,
@@ -385,14 +393,18 @@ struct Work<'q> {
 
 verus! {
 
+/// The definitions whose lists these are.
+#[cfg(verus_keep_ghost)]
+uninterp spec fn lists_of(lists: Listed) -> Definitions;
+
 /// What a part of a condition may come to: true, false, or either.
 #[cfg(verus_keep_ghost)]
 type Part = spec_fn(Asked, Room, bool) -> bool;
 
-/// How deep the macros and the lists of a rule may nest for this lowering, from
+/// How deep the macros of a rule may nest for this lowering, from
 /// a part that is this deep in the module on.
 spec fn fits(room: Room, depth: nat) -> bool {
-    room.macros + depth >= MAX_NEST && room.lists == MAX_LISTS
+    room.macros + depth >= MAX_NEST
 }
 
 /// Whether a predicate comes for every event to what a part of a rule's
@@ -428,14 +440,14 @@ spec fn of_name(name: Word, within: Seq<Word>) -> Part {
     |q: Asked, room: Room, b: bool|
         match macro_text(q.rule, name) {
             None => host_says(q, by_anything(name), seq![event(q)], b),
-            Some(text) => within.contains(name) || match condition_in(text) {
+            Some(text) => within.contains(name) || match condition_in(q.rule, text) {
                 Some((of, shift)) if shift == 0 => room.macros > 0 && may(
                     q,
                     meaning::Page { text, shift: 0 },
                     of,
                     b,
                     within.push(name),
-                    Room { macros: (room.macros - 1) as nat, ..room },
+                    Room { macros: (room.macros - 1) as nat },
                 ),
                 _ => true,
             },
@@ -784,7 +796,7 @@ proof fn lemma_expanded(
         part.is(e),
         on.shift == 0,
         macro_text(d, name) == Some(on.text),
-        condition_in(on.text) == Some((e, 0nat)),
+        condition_in(d, on.text) == Some((e, 0nat)),
         comes_so(r, d, depth + 1, of_tree(on, *part.of, part.nots@.len(), within.push(name))),
     ensures
         comes_so(r, d, depth, of_name(name, within)),
@@ -801,7 +813,7 @@ proof fn lemma_expanded(
         at,
         |b: bool| whole(q, room, b),
     ) by {
-        let less = Room { macros: (room.macros - 1) as nat, ..room };
+        let less = Room { macros: (room.macros - 1) as nat };
         assert(fits(less, depth + 1));
         assert forall|b: bool| #[trigger] inner(q, less, b) implies whole(q, room, b) by {
             lemma_may_part(q, on, part, e, b, within.push(name), less);
@@ -883,9 +895,9 @@ spec fn are_exceptions(of: Seq<Predicate>, which: Seq<int>, d: Definitions, n: n
         0 <= i < n && !which.contains(i) ==> exception_text(#[trigger] d.exceptions@[i]) is Nothing
 }
 
-/// How deep the macros and the lists of a rule may nest.
+/// How deep the macros of a rule may nest.
 spec fn enough() -> Room {
-    Room { macros: MAX_NEST as nat, lists: MAX_LISTS as nat }
+    Room { macros: MAX_NEST as nat }
 }
 
 /// Whether a rule may alert on an event of a run, or may not.
@@ -1027,6 +1039,11 @@ proof fn lemma_heard(w: World, of: Predicate, p: means::Predicate, d: Definition
 }
 
 impl Work<'_> {
+    #[verifier::type_invariant]
+    spec fn loaded(self) -> bool {
+        lists_of(self.lists) == *self.definitions
+    }
+
     /// Whether it is where another was, with more made.
     spec fn follows(self, before: Self) -> bool {
         &&& self.session.keeps(before.session)
@@ -1041,22 +1058,42 @@ impl Work<'_> {
 #[verus_verify]
 impl<'q> Work<'q> {
     #[verus_spec(r =>
+        requires
+            lists_of(lists) == *definitions,
         ensures
             r.session == session,
             *r.definitions == *definitions,
             views(r.expanding@) == Seq::<Word>::empty(),
             !r.cut,
     )]
-    fn new(session: Session<'q>, definitions: &'q Definitions) -> Self {
+    fn new(session: Session<'q>, definitions: &'q Definitions, lists: Listed) -> Self {
         let r = Self {
             session,
             definitions,
+            lists,
             expanding: Vec::new(),
             expansions: 0,
             cut: false,
         };
         proof! { assert(views(r.expanding@) =~= Seq::<Word>::empty()); }
         r
+    }
+
+    /// Says to the session which lists were read.
+    #[verus_spec(
+        ensures
+            final(self).follows(*old(self)),
+            final(self).cut == old(self).cut,
+    )]
+    fn read_lists(&mut self, names: Vec<String>) {
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                self.follows(*old(self)),
+                self.cut == old(self).cut,
+        ))]
+        for name in names {
+            self.session.used(as_used("list", &name));
+        }
     }
 
     /// Says to the session which connectives the query writes.
@@ -1272,27 +1309,17 @@ impl<'q> Work<'q> {
                 span,
                 ..
             } => {
-                let mut used = Vec::new();
                 let sides = (&**left, op.as_str(), &**right);
                 let place = self.here(at);
-                let made = compare::binary(self.definitions, sides, text, *span, place, &mut used);
+                let made = compare::binary(self.definitions, sides, text, *span, place);
                 self.cut = self.cut || made.cut;
-                proof_decl! { let ghost cut = self.cut; }
-                #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
-                    invariant
-                        self.follows(*old(self)),
-                        self.cut == cut,
-                ))]
-                for name in used {
-                    self.session.used(as_used("list", &name));
-                }
                 proof! {
                     if !self.cut {
                         assert forall|q: Asked, w: World, here: Scope, room: Room|
                             #![trigger speaks_of(q, w, here), fits(room, depth as nat)]
                             speaks_of(q, w, here) && q.rule == d && fits(room, depth as nat) implies
                             comes(w, made.of, here, |b: bool| whole(q, room, b)) by {
-                            let says = comparison(q, on, **left, op@, **right, *span, MAX_LISTS as nat);
+                            let says = comparison(q, on, **left, op@, **right, *span);
                             assert(told(w, made.of, here, q, says));
                             lemma_comes_wider(w, made.of, here, |b: bool| may_say(q, says, b), |b: bool| whole(q, room, b));
                         }
@@ -1372,7 +1399,8 @@ impl<'q> Work<'q> {
             self.cut = true;
             return self.of_row(name, Why::Unsupported, at);
         }
-        let Some(ast) = alone(condition) else {
+        proof! { use_type_invariant(&*self); }
+        let Some((ast, read)) = alone(&self.lists, condition) else {
             let r = self.of_row(name, Why::Closed, at);
             proof! {
                 assert(comes_so(r, d, depth as nat, of_any()));
@@ -1391,6 +1419,7 @@ impl<'q> Work<'q> {
         };
         let part = Written::of(&ast, text, 0);
         let made = self.predicate(&part, text, depth + 1);
+        self.read_lists(read);
         proof! {
             if !self.cut {
                 lemma_expanded(made, d, depth as nat, part, ast, page(text), name@, within);
@@ -1506,7 +1535,8 @@ impl<'q> Work<'q> {
                 return Some(r);
             }
         };
-        let Some(ast) = alone(&text) else {
+        proof! { use_type_invariant(&*self); }
+        let Some((ast, read)) = alone(&self.lists, &text) else {
             // Falco refuses the rule.
             let r = self.closed(&text, all);
             proof! {
@@ -1534,6 +1564,7 @@ impl<'q> Work<'q> {
                 lemma_more(r, d, 3, had, 0, whole);
             }
         }
+        self.read_lists(read);
         Some(r)
     }
 
@@ -1592,19 +1623,38 @@ fn macro_of<'d>(d: &'d Definitions, name: &str) -> Option<(&'d str, &'d str)> {
         .map(|m| (m.condition.as_str(), m.origin.as_str()))
 }
 
-/// The tree of a condition that is one by itself, no fragment of another.
+/// The lists of a rule as Falco loads them, made once for its conditions.
+#[verus_verify(external_body)]
+struct Listed {
+    lists: opentide_falco::Lists,
+}
+
+// unproved(library): `opentide-falco` loads them
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        lists_of(r) == *d,
+)]
+fn listed(d: &Definitions) -> Listed {
+    Listed {
+        lists: opentide_falco::Lists::new(d.default_rules, &d.lists),
+    }
+}
+
+/// The tree of a condition that is one by itself, no fragment of another, and
+/// the names of the lists that were read for it.
 // unproved(library): `opentide-falco` reads it
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
-        match condition_in(text@) {
-            Some((of, shift)) if shift == 0 => r == Some(of),
+        match condition_in(lists_of(*lists), text@) {
+            Some((of, shift)) if shift == 0 => r matches Some((it, _)) && it == of,
             _ => r is None,
         },
 )]
-fn alone(text: &str) -> Option<Expr> {
-    match opentide_falco::condition(text) {
-        Ok((ast, 0)) => Some(ast),
+fn alone(lists: &Listed, text: &str) -> Option<(Expr, Vec<String>)> {
+    match opentide_falco::condition_and_lists(text, &lists.lists) {
+        Ok((ast, 0, read)) => Some((ast, read)),
         _ => None,
     }
 }
@@ -1623,8 +1673,9 @@ fn stands_alone(d: &Definitions, fragment: &str) -> bool {
         return true;
     }
     d.appends_to.as_deref().is_some_and(|condition| {
+        let lists = opentide_falco::Lists::new(d.default_rules, &d.lists);
         matches!(
-            opentide_falco::condition(condition),
+            opentide_falco::condition_with(condition, &lists),
             Ok((ref ast, 0)) if !matches!(ast, Expr::Or(..))
         )
     })
