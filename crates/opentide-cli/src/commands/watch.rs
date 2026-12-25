@@ -367,4 +367,189 @@ mod tests {
         assert_eq!(shown(&[], cwd), "nothing: no object folder exists");
         assert_eq!(shown(&[PathBuf::from("/x/r")], cwd), "/x/r");
     }
+
+    #[test]
+    fn a_strict_run_over_no_object_says_why_it_failed() {
+        let mut run = pass(Vec::new(), false);
+        (run.objects, run.errors, run.files) = (0, 0, 0);
+        run.elapsed = Duration::from_millis(2340);
+        assert_eq!(
+            describe(&run),
+            "Validation failed: no detection objects were found, and --strict requires at \
+             least one · 2.3s"
+        );
+        // Without the failure, an empty workspace passes.
+        run.failed = false;
+        assert_eq!(describe(&run), "Validation passed · 2.3s");
+        assert!(matches!(kind(&run), OutcomeKind::Ok));
+    }
+
+    #[test]
+    fn folders_that_share_no_parent_are_named_by_the_first_ones_root() {
+        let roots = [PathBuf::from("/w/objects"), PathBuf::from("ailleurs")];
+        assert_eq!(shown(&roots, Path::new("/w")), "/");
+    }
+
+    /// A repository with one threat that does not parse.
+    fn broken_workspace() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".opentide")).unwrap();
+        std::fs::create_dir_all(dir.path().join("objects/threats")).unwrap();
+        std::fs::write(dir.path().join("objects/threats/menace.yaml"), "name: [\n").unwrap();
+        dir
+    }
+
+    /// `run` in `mode` over `root`, stopped after its first pass.
+    fn watched(root: &Path, mode: Mode, out: &mut dyn Write) -> (std::io::Result<i32>, String) {
+        let env = crate::env::Env::from_pairs([(
+            "GIT_CEILING_DIRECTORIES",
+            root.to_string_lossy().into_owned(),
+        )]);
+        let terminal = crate::commands::Terminal::plain(mode);
+        let cwd = dunce::canonicalize(root).unwrap();
+        let cx = Context {
+            repo: None,
+            env: &env,
+            cwd: &cwd,
+            version: "9.9.9",
+            terminal: &terminal,
+            proxy: None,
+        };
+        let mut err = Vec::new();
+        let code = run(&Args::default(), &cx, out, &mut err, &|| true);
+        (code, String::from_utf8(err).unwrap())
+    }
+
+    #[test]
+    fn a_plain_watch_prints_each_passs_findings_and_one_outcome_line() {
+        let dir = broken_workspace();
+        let mut out = Vec::new();
+        let (code, err) = watched(dir.path(), Mode::Plain, &mut out);
+        assert_eq!((code.unwrap(), err.as_str()), (0, ""));
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.starts_with("error["), "{out}");
+        assert!(out.contains("objects/threats/menace.yaml"), "{out}");
+        let last = out.lines().last().unwrap();
+        assert!(last.contains("1 error in 1 file · "), "{out}");
+        // No live view: nothing is hidden, moved or footed.
+        assert!(!out.contains('\x1b'), "{out:?}");
+        assert!(!out.contains("Ctrl-C to stop"), "{out}");
+    }
+
+    #[test]
+    fn a_live_watch_hides_the_cursor_and_foots_the_view_with_how_to_stop() {
+        let dir = broken_workspace();
+        let mut out = Vec::new();
+        let (code, err) = watched(dir.path(), Mode::Human, &mut out);
+        assert_eq!((code.unwrap(), err.as_str()), (0, ""));
+        let out = String::from_utf8(out).unwrap();
+        let view = out
+            .strip_prefix("\x1b[?25l")
+            .and_then(|rest| rest.strip_suffix("\x1b[?25h"))
+            .unwrap_or_else(|| panic!("the cursor is not hidden and shown again: {out:?}"));
+        let lines: Vec<&str> = view.lines().collect();
+        assert!(view.contains("objects/threats/menace.yaml"), "{view}");
+        let outcome = lines[lines.len() - 2];
+        assert!(outcome.contains("1 error in 1 file · "), "{view}");
+        // A blank line parts the finding from the outcome.
+        assert_eq!(lines[lines.len() - 3], "", "{view}");
+        let footer = lines[lines.len() - 1];
+        assert!(
+            footer.starts_with("watching objects/threats · "),
+            "{footer}"
+        );
+        assert!(footer.ends_with(" · Ctrl-C to stop"), "{footer}");
+    }
+
+    #[test]
+    fn a_live_view_is_redrawn_over_the_rows_it_drew_and_quiet_keeps_errors_only() {
+        let env = crate::env::Env::default();
+        let mut terminal = crate::commands::Terminal::plain(Mode::Human);
+        let frames = terminal.frames(Path::new("/w"), &env);
+        let run = pass(Vec::new(), false);
+        let mut drawn = 0;
+        let first = pass_text(&run, "objects", &terminal, &frames, &mut drawn);
+        assert!(!first.contains('\x1b'), "nothing to move over: {first:?}");
+        assert_eq!((first.lines().count(), drawn), (2, 2), "{first}");
+        let second = pass_text(&run, "objects", &terminal, &frames, &mut drawn);
+        assert!(second.starts_with("\x1b[2A\r\x1b[J"), "{second:?}");
+        assert_eq!(drawn, 2);
+
+        let dir = broken_workspace();
+        let (_, options) = placement(None, &env, dir.path());
+        let workspace = crate::commands::open_for("validate", options).unwrap();
+        let cx = Context {
+            repo: None,
+            env: &env,
+            cwd: dir.path(),
+            version: "9.9.9",
+            terminal: &terminal,
+            proxy: None,
+        };
+        let (mut watcher, _) = build_watcher(workspace, &Args::default(), &cx);
+        let mut found = watcher.start();
+        let mut warning = found.diagnostics[0].clone();
+        warning.severity = opentide_workspace::diagnostic::Severity::Warning;
+        warning.message = "seulement un avis".to_owned();
+        found.diagnostics.push(warning);
+        let frames = terminal.frames(dir.path(), &env);
+        let all = pass_text(&found, "objects", &terminal, &frames, &mut 0);
+        assert!(all.contains("seulement un avis"), "{all}");
+        terminal.quiet = true;
+        let quiet = pass_text(&found, "objects", &terminal, &frames, &mut 0);
+        assert!(!quiet.contains("seulement un avis"), "{quiet}");
+        assert!(quiet.contains("menace.yaml"), "{quiet}");
+    }
+
+    #[test]
+    fn a_watch_over_a_broken_configuration_says_where_and_exits_1() {
+        let dir = broken_workspace();
+        let platforms = dir.path().join(".opentide/configurations/platforms");
+        std::fs::create_dir_all(&platforms).unwrap();
+        std::fs::write(platforms.join("splunk.toml"), "[platform\n").unwrap();
+        let mut out = Vec::new();
+        let (code, err) = watched(dir.path(), Mode::Plain, &mut out);
+        assert_eq!(code.unwrap(), 1);
+        assert_eq!(out, b"");
+        assert!(err.starts_with("error"), "{err}");
+        assert!(err.contains("splunk.toml:1:"), "{err}");
+    }
+
+    /// Takes `room` writes, then the reader is gone.
+    struct Closing {
+        room: usize,
+        written: Vec<u8>,
+    }
+
+    impl Write for Closing {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if self.room == 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "reader gone",
+                ));
+            }
+            self.room -= 1;
+            self.written.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_watch_whose_pass_cannot_be_written_ends_with_that_error() {
+        let dir = broken_workspace();
+        // The pass fails; showing the cursor again still succeeds after it.
+        let mut out = Closing {
+            room: 0,
+            written: Vec::new(),
+        };
+        let (code, _) = watched(dir.path(), Mode::Plain, &mut out);
+        let error = code.unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+        assert_eq!(error.to_string(), "reader gone");
+    }
 }

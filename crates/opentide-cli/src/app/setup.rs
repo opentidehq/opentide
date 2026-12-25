@@ -461,3 +461,142 @@ fn skills_usage_error(path: &str, message: String) -> crate::commands::Report {
     failure.argument = None;
     crate::commands::Report::failed(path, ExitCode::Usage, failure)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use crate::env::Env;
+
+    /// `opentide <args>` in `cwd` with no network: the exit code, stdout and
+    /// stderr.
+    fn opentide(cwd: &Path, args: &[&str]) -> (i32, String, String) {
+        let env = Env::from_pairs([
+            ("HTTPS_PROXY", "http://[proxy"),
+            ("HTTP_PROXY", "http://[proxy"),
+        ]);
+        let typed: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+        let ran = crate::embed::run_captured(&typed, &env, cwd, "0.0.0", false);
+        (
+            ran.exit_code,
+            String::from_utf8(ran.stdout).unwrap(),
+            String::from_utf8(ran.stderr).unwrap(),
+        )
+    }
+
+    /// The usage error of `opentide --json <args>`: its message.
+    fn refused(args: &[&str]) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let args: Vec<&str> = std::iter::once("--json")
+            .chain(args.iter().copied())
+            .collect();
+        let (code, stdout, stderr) = opentide(dir.path(), &args);
+        assert_eq!(code, 2, "{args:?}: {stdout}{stderr}");
+        let document: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(
+            document["failure"]["code"], "usage_invalid_value",
+            "{document}"
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        document["message"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn options_a_subcommand_would_ignore_are_refused_by_name() {
+        let cases: [(&[&str], &str); 4] = [
+            (
+                &["setup", "--no-staging", "--lint-all", "env"],
+                "--staging/--no-staging, --lint-changed/--lint-all configure `opentide setup` itself and would be ignored by `opentide setup env`.",
+            ),
+            (
+                &["setup", "--env", "skills", "discover"],
+                "--env configures `opentide setup` itself and would be ignored by `opentide setup skills`.",
+            ),
+            (
+                &["setup", "skills", "--cursor", "discover"],
+                "--cursor configures `opentide setup skills` itself and would be ignored by `opentide setup skills discover`.",
+            ),
+            (
+                &["setup", "skills", "--cursor", "--all", "show", "x"],
+                "--cursor, --all configure `opentide setup skills` itself and would be ignored by `opentide setup skills show`.",
+            ),
+        ];
+        for (args, message) in cases {
+            assert_eq!(refused(args), message, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn a_catalogue_command_takes_one_repository_path() {
+        assert_eq!(
+            refused(&["setup", "--path", "a", "skills", "discover", "--path", "b"]),
+            "Pass the repository path once: a and b name different targets."
+        );
+        // The positional PATH counts as one too.
+        assert_eq!(
+            refused(&["setup", "--path", "a", "skills", "discover", "b"]),
+            "Pass the repository path once: a and b name different targets."
+        );
+        assert_eq!(
+            refused(&["setup", "skills", "discover", "a", "--path", "a"]),
+            "Pass the repository path once: use --path/-C or the positional PATH, not both."
+        );
+    }
+
+    #[test]
+    fn a_positional_path_is_where_a_step_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("ws")).unwrap();
+        let (code, stdout, stderr) =
+            opentide(dir.path(), &["--json", "setup", "env", "ws", "--yes"]);
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        assert!(dir.path().join("ws/.env.example").is_file());
+        assert!(!dir.path().join(".env.example").exists());
+    }
+
+    /// The positional path of `skills discover` still works and says what
+    /// replaces it: on stderr, or in the log under `--json`.
+    #[test]
+    fn a_positional_catalogue_path_is_deprecated() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, _, stderr) = opentide(dir.path(), &["setup", "skills", "discover", "."]);
+        assert!(
+            stderr.contains(
+                "positional PATH (opentide setup skills discover .) is deprecated; use --path/-C"
+            ),
+            "{stderr}"
+        );
+        let (_, stdout, stderr) =
+            opentide(dir.path(), &["--json", "setup", "skills", "discover", "."]);
+        assert!(!stdout.contains("is deprecated"), "{stdout}");
+        let logged: serde_json::Value = stderr
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find(|line| line["event"] == "cli_command_deprecated")
+            .unwrap_or_else(|| panic!("{stderr}"));
+        assert_eq!(
+            logged["legacy"],
+            "positional PATH (opentide setup skills discover .)"
+        );
+        assert_eq!(logged["use_instead"], "--path/-C");
+    }
+
+    /// `--repo` stands in for the default `.`, so naming the same folder
+    /// again is one target.
+    #[test]
+    fn the_repo_flag_stands_in_for_a_default_catalogue_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, stdout, stderr) = opentide(
+            dir.path(),
+            &[
+                "--json", "--repo", "other", "setup", "--path", ".", "skills", "discover",
+                "--path", "other",
+            ],
+        );
+        assert!(
+            !format!("{stdout}{stderr}").contains("name different targets"),
+            "{stdout}{stderr}"
+        );
+        assert!(!stdout.contains("usage_invalid_value"), "{stdout}");
+    }
+}
