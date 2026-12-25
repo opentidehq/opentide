@@ -2792,7 +2792,7 @@ fn the_index_lists_the_files_it_did_not_take() {
     )
     .unwrap();
     let index = read(&server(&ws), "opentide://index");
-    let ends = |value: &Value, end: &str| value.as_str().unwrap().ends_with(end);
+    let ends = |value: &Value, end: &str| Path::new(value.as_str().unwrap()).ends_with(end);
 
     let parse = &index["parse_errors"][0];
     assert!(ends(&parse["path"], "objects/rules/broken.yaml"), "{parse}");
@@ -2851,7 +2851,10 @@ fn configured_schema_files_and_platform_templates_are_served() {
     assert!(systems["sentinel"].is_string(), "{systems}");
     assert!(systems.get("datadog").is_none(), "{systems}");
     let exports = read(&server, "opentide://index")["paths"]["tide"]["exports"].clone();
-    assert!(exports.as_str().unwrap().ends_with("ws/out"), "{exports}");
+    assert!(
+        Path::new(exports.as_str().unwrap()).ends_with("ws/out"),
+        "{exports}"
+    );
 }
 
 /// The object vocabularies hold each named object, with its values as they
@@ -3161,17 +3164,17 @@ fn run_query_without_live_keeps_every_choice_in_the_call_it_shows() {
     let refused = failed_call(
         &server(&ws),
         "run_query",
-        json!({"query": "host.name: pc", "platform": "elastic", "rule": "r-1",
+        json!({"query": "", "platform": "elastic", "rule": "r-1",
                "language": "kuery", "index": "logs-a, logs-b"}),
     );
     let step = &refused["next_actions"][0];
     assert_eq!(
         step["arguments"],
-        json!({"query": "host.name: pc", "platform": "elastic", "live": true,
+        json!({"query": "", "platform": "elastic", "live": true,
                "rule": "r-1", "language": "kuery", "index": "logs-a, logs-b"}),
         "{refused}"
     );
-    // A rule's query is the call's query: no text is added after the options.
+    // The rule names the query: no text is added after the options.
     assert_eq!(
         step["command"],
         "opentide --json query --platform elastic --rule r-1 --language kuery \

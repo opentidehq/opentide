@@ -749,11 +749,10 @@ fn an_exclusion_that_the_rule_cannot_take_stops_the_explanation() {
     write(&ws, rule, &format!("{head}{block}"));
     let (document, code) = document(&ws, &["--file", rule]);
     assert_eq!(code, 1, "{document}");
-    let why = document["queries"][0]["reason"].as_str().unwrap();
-    assert!(why.contains("`lab`"), "{why}");
-    assert!(
-        why.ends_with('.') || !why.ends_with("on tenant "),
-        "{why:?}"
+    assert_eq!(
+        document["queries"][0]["reason"],
+        "a machine_learning rule of elastic cannot take exclusions, so `lab` would not apply",
+        "{document}"
     );
 }
 

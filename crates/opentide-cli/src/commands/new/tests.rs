@@ -839,6 +839,8 @@ fn an_existing_file_is_never_overwritten_and_the_option_that_named_it_is_said() 
     assert_eq!(std::fs::read_to_string(&kept).unwrap(), "mine\n");
 }
 
+// The reasons are Unix's words.
+#[cfg(unix)]
 #[test]
 fn a_file_that_cannot_be_written_is_named_with_why() {
     let dir = stubbed_workspace();

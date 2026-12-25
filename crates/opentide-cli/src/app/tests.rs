@@ -2577,6 +2577,7 @@ fn migrate_carbon_black_report_is_the_report_command() {
         &[],
         false,
     );
+    assert_eq!(report.code, 0, "{}{}", report.stdout, report.stderr);
     assert!(
         report
             .stdout

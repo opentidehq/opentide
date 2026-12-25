@@ -812,10 +812,38 @@ fn deploy_reports_an_unreachable_token_endpoint_as_unreachable() {
     );
 }
 
+/// `tracing` caches in each callsite whether any subscriber wants it, and the
+/// tests of this file run in one process under `cargo test`: a callsite first
+/// hit with no subscriber can be cached as "never", and the capturing test then
+/// misses that event. A global subscriber that takes everything and discards it
+/// prevents that.
+fn keep_callsites_enabled() {
+    use opentide_cli::logging::{Config, LogLayer, Sink, subscriber};
+    use opentide_cli::redact::Redactor;
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let sink: Sink = Arc::new(Mutex::new(std::io::sink()));
+        let layer = LogLayer::new(
+            Config {
+                debug: false,
+                quiet: true,
+                json_lines: true,
+                colour: Colour::None,
+            },
+            sink,
+            Redactor::new(Vec::new(), Vec::new()),
+            String::new,
+        );
+        // An `Err` means a global subscriber is already installed.
+        tracing::subscriber::set_global_default(subscriber(layer)).ok();
+    });
+}
+
 /// What `work` returns, and the events it logs.
 fn logged<T>(work: impl FnOnce() -> T) -> (T, Vec<serde_json::Value>) {
     use opentide_cli::logging::{Config, LogLayer, Sink, subscriber};
     use opentide_cli::redact::Redactor;
+    keep_callsites_enabled();
     let buffer = Buffer::default();
     let sink: Sink = Arc::new(Mutex::new(buffer.clone()));
     let layer = LogLayer::new(

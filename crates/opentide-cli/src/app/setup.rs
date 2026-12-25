@@ -586,17 +586,21 @@ mod tests {
     #[test]
     fn the_repo_flag_stands_in_for_a_default_catalogue_path() {
         let dir = tempfile::tempdir().unwrap();
-        let (_, stdout, stderr) = opentide(
+        let (code, stdout, stderr) = opentide(
             dir.path(),
             &[
                 "--json", "--repo", "other", "setup", "--path", ".", "skills", "discover",
                 "--path", "other",
             ],
         );
+        // Not a usage error: the command runs, and fails only for want of a
+        // network.
+        assert_eq!(code, 1, "{stdout}{stderr}");
+        let document: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(document["command"], "setup skills discover", "{document}");
         assert!(
             !format!("{stdout}{stderr}").contains("name different targets"),
             "{stdout}{stderr}"
         );
-        assert!(!stdout.contains("usage_invalid_value"), "{stdout}");
     }
 }

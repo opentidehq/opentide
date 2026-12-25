@@ -236,14 +236,15 @@ mod tests {
             .iter()
             .map(|issue| (issue.code, issue.message.as_str()))
             .collect();
-        let said = format!(
-            "{} is not a sharing configuration. Use a single sharing.toml file.",
-            workspace
-                .root()
-                .join(".opentide/configurations/sharing")
-                .display()
-        );
-        assert_eq!(errors, [("sharing_directory", said.as_str())]);
+        let [("sharing_directory", message)] = errors.as_slice() else {
+            panic!("{errors:?}");
+        };
+        let named = message
+            .strip_suffix(" is not a sharing configuration. Use a single sharing.toml file.")
+            .unwrap_or_else(|| panic!("{message}"));
+        let folder = workspace.root().join(".opentide/configurations/sharing");
+        // Compared as paths: Windows writes the separators its own way.
+        assert_eq!(std::path::Path::new(named), folder);
         assert!(sharing.blocks.is_empty());
     }
 }

@@ -1414,7 +1414,7 @@ fn a_backtest_toml_that_is_a_link_to_itself_is_exit_two() {
 #[test]
 fn a_parent_backtest_toml_that_is_wrong_is_named_by_its_whole_path() {
     let parent = tempfile::tempdir().unwrap();
-    let parent = std::fs::canonicalize(parent.path())
+    let parent = dunce::canonicalize(parent.path())
         .map(|path| (parent, path))
         .unwrap();
     let ws = parent.1.join("ws");
@@ -1453,7 +1453,7 @@ fn a_parent_backtest_toml_that_is_wrong_is_named_by_its_whole_path() {
 #[test]
 fn a_rule_of_a_folder_outside_the_repository_is_named_by_its_whole_path() {
     let parent = tempfile::tempdir().unwrap();
-    let parent_path = std::fs::canonicalize(parent.path()).unwrap();
+    let parent_path = dunce::canonicalize(parent.path()).unwrap();
     let ws = parent_path.join("ws");
     write(
         &ws,

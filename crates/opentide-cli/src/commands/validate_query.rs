@@ -2036,13 +2036,15 @@ mod tests {
     #[test]
     fn a_changed_run_in_ci_with_no_commit_fails_with_gits_reason() {
         let dir = workspace(&[("objects/rules/r.yaml", SPLUNK_RULE)]);
+        // macOS links the temp folder; git names the folder the link leads to.
+        let root = dunce::canonicalize(dir.path()).unwrap();
         let init = std::process::Command::new("git")
             .args(["init", "-q"])
-            .arg(dir.path())
+            .arg(&root)
             .status()
             .unwrap();
         assert!(init.success());
-        let checkout = dir.path().to_str().unwrap().to_owned();
+        let checkout = root.to_str().unwrap().to_owned();
         let env = Env::from_pairs([
             ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
             ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
@@ -2052,13 +2054,13 @@ mod tests {
             changed: true,
             ..splunk()
         };
-        let report = run_from(&args, dir.path(), dir.path(), &env);
+        let report = run_from(&args, &root, &root, &env);
         assert_eq!(report.outcome.exit_code, ExitCode::Failure);
         assert_eq!(
             report.outcome.message,
             format!(
                 "The git repository at {} has no commits yet",
-                dir.path().canonicalize().unwrap().display()
+                root.display()
             )
         );
     }
@@ -2082,6 +2084,7 @@ mod tests {
         let env = Env::default();
         let (_, options) = placement(Some(root.to_str().unwrap()), &env, root);
         let ws = super::super::open(options).unwrap();
+        crate::logging::keep_callsites_enabled();
         let buffer = Buffer::default();
         let sink: crate::logging::Sink = Arc::new(Mutex::new(buffer.clone()));
         let layer = crate::logging::LogLayer::new(

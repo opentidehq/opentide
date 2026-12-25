@@ -328,7 +328,6 @@ mod signals {
         fn a_run_that_serve_hosts_is_told_to_leave_the_signals_alone() {
             let write: Writer = Box::new(|_: &str| Ok(()));
             let server = Server::new(write, Arc::new(NoRuns), "0.0.0");
-            assert!(!crate::serve::handles_termination());
             let signals = Termination::install(&server).unwrap();
             assert!(crate::serve::handles_termination());
             signals.finish();

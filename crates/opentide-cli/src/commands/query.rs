@@ -2581,7 +2581,7 @@ mod tests {
             ..Args::default()
         };
         let asked = std::sync::atomic::AtomicUsize::new(0);
-        let pressed_after_one = || asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1;
+        let pressed_after_one = || asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0;
         let outcomes = with_context(&pressed_after_one, |cx| {
             run_tenants(&args, cx, &[&tenants[0], &tenants[1]], &queries, window())
         });

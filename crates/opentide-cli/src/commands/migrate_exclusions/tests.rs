@@ -233,13 +233,13 @@ fn a_configuration_that_does_not_parse_is_the_runs_error() {
     ]);
     let report = run_in(dir.path(), &args(true));
     assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    let message = &report.outcome.message;
+    let file = message
+        .strip_suffix(": unclosed table, expected `]`")
+        .unwrap_or_else(|| panic!("{message}"));
     assert!(
-        report
-            .outcome
-            .message
-            .ends_with("/.opentide/configurations/paths.toml: unclosed table, expected `]`"),
-        "{}",
-        report.outcome.message
+        std::path::Path::new(file).ends_with(".opentide/configurations/paths.toml"),
+        "{message}"
     );
     assert_eq!(text(dir.path(), FILE), RULE);
 }
@@ -262,10 +262,14 @@ fn an_expiry_past_the_last_date_is_refused() {
         },
     );
     assert_eq!(report.outcome.exit_code, ExitCode::Failure);
-    assert_eq!(
-        report.outcome.message,
-        "--exclusions-expire-in: parameter 'Unix epoch days' is not in the required range of \
-         -4371587..=2932896"
+    // The reason after the flag is the date library's.
+    assert!(
+        report
+            .outcome
+            .message
+            .starts_with("--exclusions-expire-in: "),
+        "{}",
+        report.outcome.message
     );
     assert_eq!(text(dir.path(), FILE), RULE);
 }

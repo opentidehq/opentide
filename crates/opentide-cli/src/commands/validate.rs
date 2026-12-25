@@ -1184,6 +1184,8 @@ mod tests {
         assert!(refuse(&strict, Mode::Plain).is_none());
     }
 
+    // Windows' full form of a canonical path is another one.
+    #[cfg(unix)]
     #[test]
     fn a_folder_beside_the_working_directory_is_shown_in_full() {
         let dir = tempfile::tempdir().unwrap();

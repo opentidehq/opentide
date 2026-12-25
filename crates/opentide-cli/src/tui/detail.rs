@@ -1080,8 +1080,9 @@ mod tests {
         assert_eq!(view.marked_row, None);
     }
 
-    /// Only a finding with a column inside the file is underlined; each
-    /// keeps its mark and its annotation, on an empty line too.
+    /// No column, a column past its line's end and a line past the file
+    /// underline nothing. The first two keep their mark and annotation, on an
+    /// empty line too; the last is not shown.
     #[test]
     fn a_finding_outside_the_text_underlines_nothing() {
         let dir = tempfile::tempdir().unwrap();

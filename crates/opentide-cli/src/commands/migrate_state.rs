@@ -639,6 +639,7 @@ mod tests {
                 Ok(())
             }
         }
+        crate::logging::keep_callsites_enabled();
         let written = Written::default();
         let layer = crate::logging::LogLayer::new(
             crate::logging::Config {

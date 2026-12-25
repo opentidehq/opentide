@@ -3946,6 +3946,7 @@ mod outcome_tests {
 
     /// What `work` returns and the events it logs, without their times.
     pub(super) fn logged<T>(work: impl FnOnce() -> T) -> (T, Vec<Value>) {
+        crate::logging::keep_callsites_enabled();
         let buffer = Buffer::default();
         let sink: Sink = Arc::new(Mutex::new(buffer.clone()));
         let layer = LogLayer::new(
@@ -4261,22 +4262,24 @@ mod outcome_tests {
     /// own defaults (`interval` 5m, `lookback` 1m).
     #[test]
     fn each_elastic_advisory_is_logged_with_what_it_read() {
-        let set = filed("  elastic:\n    scheduling:\n      interval: 10m\n      lookback: 2h\n");
+        let zero = filed("  elastic:\n    scheduling:\n      lookback: 0m\n");
+        let long = filed("  elastic:\n    scheduling:\n      lookback: 2h\n");
+        let often = filed("  elastic:\n    scheduling:\n      interval: 30s\n");
         let unset = filed("  elastic:\n    query: q\n");
         let cases: [(&str, &opentide_compile::Rule, Value); 4] = [
             (
                 "lookback_zero",
-                &unset,
+                &zero,
                 json!({
-                    "lookback": "1m",
+                    "lookback": "0m",
                     "advice": "scheduling.lookback is 0m; Elastic recommends at least 1m overlap",
                 }),
             ),
             (
                 "lookback_long",
-                &set,
+                &long,
                 json!({
-                    "lookback": "2h", "interval": "10m",
+                    "lookback": "2h", "interval": "5m",
                     "advice": "scheduling.lookback exceeds 1h; in Elastic, lookback is \
                                additional overlap added to interval (from = \
                                now-(interval+lookback)), not the total query window",
@@ -4284,9 +4287,9 @@ mod outcome_tests {
             ),
             (
                 "threshold_lookback",
-                &unset,
+                &often,
                 json!({
-                    "lookback": "1m", "interval": "5m",
+                    "lookback": "1m", "interval": "30s",
                     "advice": "threshold rule has scheduling.lookback > scheduling.interval; \
                                threshold rules count across interval + lookback and do not \
                                deduplicate alerts across overlapping runs",

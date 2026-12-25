@@ -86,13 +86,10 @@ fn spawn_command(
     command.env("PATH", std::env::var("PATH").unwrap_or_default());
     command.env("HOME", home);
     command.env("TERM", "xterm-256color");
-    // Where a run that measures the binary writes what it ran.
-    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
-        command.env("LLVM_PROFILE_FILE", profile);
-    }
     for (name, value) in isolate::env() {
         command.env(name, value);
     }
+    // Where a run that measures the binary writes what it ran.
     if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
         command.env("LLVM_PROFILE_FILE", profile);
     }

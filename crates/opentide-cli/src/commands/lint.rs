@@ -344,6 +344,8 @@ mod tests {
         );
     }
 
+    // The reason is Unix's words.
+    #[cfg(unix)]
     #[test]
     fn a_report_that_cannot_be_written_names_the_path() {
         let dir = tempfile::tempdir().unwrap();

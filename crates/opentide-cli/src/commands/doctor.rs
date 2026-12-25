@@ -3882,8 +3882,10 @@ mod tests {
     #[test]
     fn a_workspace_that_is_not_a_folder_fails_naming_why() {
         let dir = tempfile::tempdir().unwrap();
-        put(dir.path(), ".opentide/keep", "");
-        put(dir.path(), "file", "");
+        // macOS links the temp folder; the messages name paths below it.
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        put(&root, ".opentide/keep", "");
+        put(&root, "file", "");
         let fix = Some("set --repo or OPENTIDE_REPO_ROOT to your detection repository");
         for (repo, message) in [
             (
@@ -3895,13 +3897,13 @@ mod tests {
                 "Workspace gone/there does not exist (set by --repo or OPENTIDE_REPO_ROOT)",
             ),
         ] {
-            let check = workspace_of(dir.path(), Some(repo), &Env::default());
+            let check = workspace_of(&root, Some(repo), &Env::default());
             assert_eq!(said(&check), ("fail", message, fix), "{repo}");
         }
         // `OPENTIDE_TIDE_WORKSPACE` that names a file.
         let env = Env::from_pairs([("OPENTIDE_TIDE_WORKSPACE", "file")]);
         assert_eq!(
-            said(&workspace_of(dir.path(), None, &env)),
+            said(&workspace_of(&root, None, &env)),
             (
                 "fail",
                 "OPENTIDE_TIDE_WORKSPACE=file is not a directory",

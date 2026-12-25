@@ -2664,6 +2664,8 @@ name: mine
         values.iter().map(|value| (*value).to_owned()).collect()
     }
 
+    // `/r` is not an absolute path on Windows.
+    #[cfg(unix)]
     #[test]
     fn a_relative_path_under_an_absolute_base_is_shown_as_given() {
         assert_eq!(shown_relative(Path::new("a/b"), Path::new("/r")), "a/b");

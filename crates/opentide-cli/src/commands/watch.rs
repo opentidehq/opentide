@@ -386,7 +386,7 @@ mod tests {
 
     #[test]
     fn folders_that_share_no_parent_are_named_by_the_first_ones_root() {
-        let roots = [PathBuf::from("/w/objects"), PathBuf::from("ailleurs")];
+        let roots = [PathBuf::from("/w/objects"), PathBuf::from("/srv/objects")];
         assert_eq!(shown(&roots, Path::new("/w")), "/");
     }
 
@@ -436,8 +436,37 @@ mod tests {
         assert!(!out.contains("Ctrl-C to stop"), "{out}");
     }
 
+    /// The live view crops to the terminal's size, and `cargo test` leaves the
+    /// standard streams on the terminal it runs in. Runs the test `name` again
+    /// with none of them on one, so that it takes 80 by 24. `false` in that
+    /// second run, where the test goes on.
+    fn ran_without_a_terminal(name: &str) -> bool {
+        const CHILD: &str = "OPENTIDE_WATCH_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            return false;
+        }
+        // `output` gives the child pipes and no stdin.
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("commands::watch::tests::{name}")])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{stderr}"
+        );
+        true
+    }
+
     #[test]
     fn a_live_watch_hides_the_cursor_and_foots_the_view_with_how_to_stop() {
+        if ran_without_a_terminal(
+            "a_live_watch_hides_the_cursor_and_foots_the_view_with_how_to_stop",
+        ) {
+            return;
+        }
         let dir = broken_workspace();
         let mut out = Vec::new();
         let (code, err) = watched(dir.path(), Mode::Human, &mut out);
@@ -463,6 +492,11 @@ mod tests {
 
     #[test]
     fn a_live_view_is_redrawn_over_the_rows_it_drew_and_quiet_keeps_errors_only() {
+        if ran_without_a_terminal(
+            "a_live_view_is_redrawn_over_the_rows_it_drew_and_quiet_keeps_errors_only",
+        ) {
+            return;
+        }
         let env = crate::env::Env::default();
         let mut terminal = crate::commands::Terminal::plain(Mode::Human);
         let frames = terminal.frames(Path::new("/w"), &env);
@@ -542,7 +576,7 @@ mod tests {
     #[test]
     fn a_watch_whose_pass_cannot_be_written_ends_with_that_error() {
         let dir = broken_workspace();
-        // The pass fails; showing the cursor again still succeeds after it.
+        // Plain mode writes only the pass, and that write fails.
         let mut out = Closing {
             room: 0,
             written: Vec::new(),
