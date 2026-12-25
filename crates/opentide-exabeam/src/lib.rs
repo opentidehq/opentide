@@ -23,11 +23,16 @@ pub mod assist;
 pub mod catalog;
 mod catalog_model;
 pub mod check;
+#[cfg(verus_keep_ghost)]
+#[doc(hidden)]
+pub mod grammar;
 mod highlight;
 mod lexer;
 mod parser;
+mod scan;
 mod syntax;
 mod tiling;
+mod tree;
 
 /// The typed AST `cargo xtask codegen` writes from `exabeam.ungram`: what the
 /// analysis reads the tree through. Public but hidden, for the crate's
