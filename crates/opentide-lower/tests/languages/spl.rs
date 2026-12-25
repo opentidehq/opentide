@@ -120,6 +120,22 @@ fn a_macro_is_its_definition() {
     assert!(unknown.contains("\"unresolved\""), "{unknown}");
 }
 
+/// A zone is a name of the IANA database. Another text says nothing, so the
+/// zone is open, as without one: `PST` is no name, and `GMT-8` is 8 hours ahead
+/// of UTC to a POSIX system.
+#[test]
+fn a_zone_with_no_name_is_open() {
+    let written = |zone| {
+        let context = Context { macros: None, zone };
+        let search = "index=main | eval d=strftime(_time, \"%F\")";
+        lower(search, &context).unwrap().module.write()
+    };
+    assert!(written(Some("Asia/Kolkata")).contains("Asia/Kolkata"));
+    for other in ["PST", "GMT-8", "-8", ""] {
+        assert_eq!(written(Some(other)), written(None), "{other}");
+    }
+}
+
 /// `eval "a{f}"=1` sets the field that `a` and the value of `f` name, so
 /// which one is not known (measured).
 #[test]

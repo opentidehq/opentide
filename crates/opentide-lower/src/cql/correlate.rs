@@ -388,7 +388,7 @@ impl Lowerer<'_> {
             for (l, ((j, field), link)) in ends.enumerate() {
                 if *j == i {
                     let column = aggregation::linked_column(a, l);
-                    let value = self.read(field, &own.cols, link.at).0;
+                    let value = self.text_key(field, &own.cols, link.at);
                     aggregated.push((column, value));
                 }
             }
@@ -406,7 +406,7 @@ impl Lowerer<'_> {
             let column = format!("$link{l}");
             for (j, field) in [later, earlier] {
                 if *j == i {
-                    set.push((column.clone(), self.read(field, &own.cols, *at).0));
+                    set.push((column.clone(), self.text_key(field, &own.cols, *at)));
                 }
             }
             if later.0 == i {
@@ -417,7 +417,7 @@ impl Lowerer<'_> {
         let mut by = Vec::new();
         for (k, field) in of.shared.iter().enumerate() {
             let column = format!("$key{k}");
-            set.push((column.clone(), self.read(field, &own.cols, query.at).0));
+            set.push((column.clone(), self.text_key(field, &own.cols, query.at)));
             by.push(self.at(Term::field(&column, None), query.at));
         }
         set.extend(aggregated);

@@ -8328,5 +8328,169 @@
         "owner": "x"
       }
     ]
+  },
+  {
+    "name": "lookup-wildcard-number-matched-by-nothing",
+    "query": "| lookup t from w by h =:wildcard port | columns t",
+    "covers": [
+      "command::lookup"
+    ],
+    "says": "hand",
+    "source": "No page says whether a number of an event is matched by the digits of a text (https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/commands-reference.md)",
+    "events": [
+      {
+        "fields": {
+          "port": 80
+        }
+      },
+      {
+        "fields": {
+          "port": "80"
+        }
+      }
+    ],
+    "environment": {
+      "references": {
+        "w": [
+          {
+            "h": "8%",
+            "t": "http"
+          }
+        ]
+      },
+      "open": {
+        "powerquery:lookup-key-type": 0
+      }
+    },
+    "rows": [
+      {},
+      {
+        "t": "http"
+      }
+    ]
+  },
+  {
+    "name": "lookup-anycase-number-matched-by-nothing",
+    "query": "| lookup t from w by h =:anycase port | columns t",
+    "covers": [
+      "command::lookup"
+    ],
+    "says": "hand",
+    "source": "No page says whether a number of an event is matched by the digits of a text (https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/commands-reference.md)",
+    "events": [
+      {
+        "fields": {
+          "port": 80
+        }
+      },
+      {
+        "fields": {
+          "port": "80"
+        }
+      }
+    ],
+    "environment": {
+      "references": {
+        "w": [
+          {
+            "h": "80",
+            "t": "http"
+          }
+        ]
+      },
+      "open": {
+        "powerquery:lookup-key-type": 0
+      }
+    },
+    "rows": [
+      {},
+      {
+        "t": "http"
+      }
+    ]
+  },
+  {
+    "name": "lookup-wildcard-number-matched-by-its-digits",
+    "query": "| lookup t from w by h =:wildcard port | columns t",
+    "covers": [
+      "command::lookup"
+    ],
+    "says": "hand",
+    "source": "No page says whether a number of an event is matched by the digits of a text (https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/commands-reference.md)",
+    "events": [
+      {
+        "fields": {
+          "port": 80
+        }
+      },
+      {
+        "fields": {
+          "port": "80"
+        }
+      }
+    ],
+    "environment": {
+      "references": {
+        "w": [
+          {
+            "h": "8%",
+            "t": "http"
+          }
+        ]
+      },
+      "open": {
+        "powerquery:lookup-key-type": 1
+      }
+    },
+    "rows": [
+      {
+        "t": "http"
+      },
+      {
+        "t": "http"
+      }
+    ]
+  },
+  {
+    "name": "lookup-anycase-number-matched-by-its-digits",
+    "query": "| lookup t from w by h =:anycase port | columns t",
+    "covers": [
+      "command::lookup"
+    ],
+    "says": "hand",
+    "source": "No page says whether a number of an event is matched by the digits of a text (https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/commands-reference.md)",
+    "events": [
+      {
+        "fields": {
+          "port": 80
+        }
+      },
+      {
+        "fields": {
+          "port": "80"
+        }
+      }
+    ],
+    "environment": {
+      "references": {
+        "w": [
+          {
+            "h": "80",
+            "t": "http"
+          }
+        ]
+      },
+      "open": {
+        "powerquery:lookup-key-type": 1
+      }
+    },
+    "rows": [
+      {
+        "t": "http"
+      },
+      {
+        "t": "http"
+      }
+    ]
   }
 ]

@@ -487,11 +487,12 @@ impl Lowerer<'_> {
             None => return None,
             Some(field) => {
                 let field = field.literal(self.query)?;
-                let of = self.read(&field, from.cols, call.at).0;
                 if distinct {
+                    let of = self.key(&field, from.cols, call.at);
                     // An estimate, within a small relative error.
                     Aggregate::new(&name, Agg::Distinct(of)).estimate(Some(("typical", int(2))))
                 } else {
+                    let of = self.read(&field, from.cols, call.at).0;
                     Aggregate::new(&name, Agg::Count(of))
                 }
             }
@@ -652,7 +653,7 @@ impl Lowerer<'_> {
                 None => Limit::by(From::Default, COLLECTED),
                 Some(limit) => Limit::stated(limit.literal(self.query)?.parse().ok()?),
             };
-            let of = self.read(&field, from.cols, call.at).0;
+            let of = self.key(&field, from.cols, call.at);
             let values = self.name("values");
             let aggregate = Aggregate::new(&values, Agg::Set(of))
                 .with("max", limit)
@@ -755,7 +756,12 @@ impl Lowerer<'_> {
         let pairs: Vec<(String, Term)> = keys
             .iter()
             .map(|name| {
-                let mut value = self.read(name, &flow.cols, at).0;
+                // The start of a span is a time until its rows are made.
+                let mut value = if folds.spans.is_some() && name == "_bucket" {
+                    self.read(name, &flow.cols, at).0
+                } else {
+                    self.key(name, &flow.cols, at)
+                };
                 if folds.named_by_default.contains(name) {
                     let other = Term::any(&self.profile.unknown("parameter_value"));
                     let other = self.at(other, at);
@@ -895,7 +901,7 @@ impl Lowerer<'_> {
         folds.counts = true;
         let pairs: Vec<(String, Term)> = keys
             .iter()
-            .map(|name| (name.clone(), self.read(name, &flow.cols, at).0))
+            .map(|name| (name.clone(), self.key(name, &flow.cols, at)))
             .collect();
         let aggs = folds.aggs;
         self.node(flow, at, |plan| {
