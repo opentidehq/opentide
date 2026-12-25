@@ -575,7 +575,7 @@ impl Driver {
                 function: true,
                 assign: true,
             },
-            Mode::Value | Mode::PName => Flags {
+            Mode::Value | Mode::PName | Mode::ArgName => Flags {
                 value: true,
                 ..none
             },
@@ -584,7 +584,7 @@ impl Driver {
                 assign: elem,
                 ..none
             },
-            Mode::Cmp | Mode::Link | Mode::After | Mode::ArgName => none,
+            Mode::Cmp | Mode::Link | Mode::After => none,
         }
     }
 
@@ -4758,7 +4758,7 @@ proof fn lemma_fronts_forward(b: Seq<u8>, p: int, q: int)
 
 /// The modes where the scanner reads a pattern (`Flags::free` or `value`).
 spec fn pattern_mode(m: Mode) -> bool {
-    m is Step || m is Guard || m is Value || m is PName
+    m is Step || m is Guard || m is Value || m is PName || m is ArgName
 }
 
 impl Driver {
