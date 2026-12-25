@@ -1619,6 +1619,44 @@ mod tests {
         );
     }
 
+    /// #5137: lint gets each enabled block with what it finds and the finding
+    /// it has when another rule's is the same, at the block's query.
+    #[test]
+    fn lint_gets_what_each_block_finds() {
+        use opentide_workspace::lint::LintQueryCheck as _;
+        let fs = opentide_workspace::MemoryFs::new();
+        let check = EngineLintQueries::install(&fs, Path::new("/ws"));
+        let blocks = |query: &str| {
+            let text = format!(
+                "metadata:\n  schema: rule::1.0\nconfigurations:\n  splunk:\n    enabled: true\n    query: |\n      {query}\n"
+            );
+            let document = opentide_core::node::load(&text).unwrap();
+            check.same_queries(
+                Path::new("/ws/r.yaml"),
+                "r.yaml",
+                Some("u-1"),
+                &text,
+                &document,
+            )
+        };
+        let found = blocks("index=a x=1");
+        let [block] = found.as_slice() else {
+            panic!("{found:?}")
+        };
+        assert_eq!(block.platform, "splunk");
+        assert_eq!(
+            (
+                block.finding.code(),
+                block.finding.severity(),
+                block.finding.path()
+            ),
+            ("query_copied", "warning", "r.yaml")
+        );
+        let same = |query: &str| blocks(query)[0].runs == block.runs;
+        assert!(same("index=a   x=1"));
+        assert!(!same("index=a x=2"));
+    }
+
     /// #3416: lint's check of a query file keeps the search's warnings, as
     /// warnings, at their place, under the path shown; its errors are
     /// validate's, and a file of no query language gets nothing.
