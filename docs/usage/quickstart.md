@@ -28,7 +28,10 @@ pip install opentide
 Your detections are files in a folder, usually a Git repository.
 
 ```bash
-opentide setup --yes --name "My detections" --platform sentinel --path my-detections
+opentide setup --yes \
+  --name "My detections" \
+  --platform sentinel \
+  --path my-detections
 cd my-detections
 ```
 
