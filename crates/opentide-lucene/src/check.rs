@@ -18,6 +18,7 @@ use vstd::string::StringSliceAdditionalSpecFns;
     clippy::expect_used,
     reason = "loads the HighlightSpec compiled in (highlights/spec.toml): a bad spec fails the tests, never a user's document"
 )]
+// unproved(pending #5283)
 pub(crate) fn analyze_with(source: &str, dialect: Dialect) -> AnalyzeResult {
     let spec = HighlightSpec::shared().expect("highlight spec");
     // Carbon Black deploy collapses newlines to spaces; same byte offsets.
@@ -69,7 +70,7 @@ pub(crate) fn analyze_with(source: &str, dialect: Dialect) -> AnalyzeResult {
         K::BooleanQuery => {
             lowercase_operators(node, cx, &mut diagnostics);
             mixed_operators(node, cx, &mut diagnostics);
-            kuery_ranges(node, cx, &mut diagnostics);
+            kuery_ranges(node, cx, dialect, &mut diagnostics);
             bare_terms(node, cx, dialect, &mut diagnostics);
             glued_regexps(node, cx, &mut diagnostics);
         }
@@ -254,12 +255,18 @@ fn unclosed_at(tree: &Tree, source: &str, at: usize) -> Option<(String, ByteSpan
     Some((message, span))
 }
 
-/// A bare `and`, `or`, or `not` term between two clauses.
+/// A bare `and`, `or`, or `not` term between two clauses, or a `not` before the first field.
+// unproved(pending #5283)
 fn lowercase_operators(node: &Node, cx: Cx<'_>, out: &mut Vec<Diagnostic>) {
     let source = cx.source;
     let items = node.children();
     for (i, item) in items.iter().enumerate() {
-        if i == 0 || i + 1 == items.len() || item.kind() != K::TermQuery {
+        if i + 1 == items.len() || item.kind() != K::TermQuery {
+            continue;
+        }
+        // A word that starts the clauses is meant only as the `not` of a field: `not found` and
+        // `or x:1` are words.
+        if i == 0 && (items[1].kind() != K::FieldQuery || !item.is_word(source, "not")) {
             continue;
         }
         let word = item.text(source);
@@ -295,27 +302,49 @@ fn mixed_operators(node: &Node, cx: Cx<'_>, out: &mut Vec<Diagnostic>) {
     }
 }
 
-/// `field >= 10` is KQL. In Lucene it is three terms; write `field:>=10`.
-fn kuery_ranges(node: &Node, cx: Cx<'_>, out: &mut Vec<Diagnostic>) {
+/// `field >= 10` is KQL. In Lucene it is three terms; write `field:>=10`, or `field:[10 TO *]`
+/// on Carbon Black, which has no one-sided range.
+// unproved(pending #5283)
+fn kuery_ranges(node: &Node, cx: Cx<'_>, dialect: Dialect, out: &mut Vec<Diagnostic>) {
     let source = cx.source;
     let items = node.children();
-    for pair in items.windows(2) {
+    for (i, pair) in items.windows(2).enumerate() {
         // The kinds first: the text trims the node's range (ADR 0014 §4).
         if pair[0].kind() != K::TermQuery || pair[1].kind() != K::TermQuery {
             continue;
         }
         let op = pair[1].text(source);
         if matches!(op, "<" | "<=" | ">" | ">=") {
+            let field = pair[0].text(source);
+            let range = if dialect == Dialect::CarbonBlack {
+                let value = items
+                    .get(i + 2)
+                    .filter(|n| n.kind() == K::TermQuery)
+                    .map_or("value", |n| n.text(source));
+                bracket_range(op, value)
+            } else {
+                format!("{op}value")
+            };
             out.push(Diagnostic::warning(
                 codes::LUCENE_KUERY_SYNTAX,
                 format!(
-                    "`{} {op}` is KQL; Lucene searches `{op}` as a term. Write `{}:{op}value`",
-                    pair[0].text(source),
-                    pair[0].text(source)
+                    "`{field} {op}` is KQL; Lucene searches `{op}` as a term. Write `{field}:{range}`"
                 ),
                 cx.range(pair[1].span()),
             ));
         }
+    }
+}
+
+/// The range `op` and `value` mean, in the brackets every Lucene reads: `>=` and 5 are
+/// `[5 TO *]`, `<` and 5 are `{* TO 5}`.
+// unproved(pending #5283)
+fn bracket_range(op: &str, value: &str) -> String {
+    match op {
+        ">=" => format!("[{value} TO *]"),
+        ">" => format!("{{{value} TO *}}"),
+        "<=" => format!("[* TO {value}]"),
+        _ => format!("{{* TO {value}}}"),
     }
 }
 
@@ -818,6 +847,7 @@ fn glued_regexps(node: &Node, cx: Cx<'_>, out: &mut Vec<Diagnostic>) {
 /// `f:> 10`: Elasticsearch's one-sided range needs the value right after
 /// the operator. With a space, `f` is searched for the text `>` (and `>=`
 /// becomes a range from `=`), and `10` is searched in every field.
+// unproved(pending #5283)
 fn range_operator(node: &Node, cx: Cx<'_>, dialect: Dialect, out: &mut Vec<Diagnostic>) {
     let source = cx.source;
     let Some(query) = node.query() else {
@@ -829,10 +859,13 @@ fn range_operator(node: &Node, cx: Cx<'_>, dialect: Dialect, out: &mut Vec<Diagn
     }
     if dialect == Dialect::CarbonBlack {
         if op.len() > 1 && op.starts_with(['<', '>']) {
+            let value = op.trim_start_matches(['<', '>', '=']);
+            let sign = op.strip_suffix(value).unwrap_or(op);
+            let range = bracket_range(sign, if value.is_empty() { "value" } else { value });
             out.push(Diagnostic::warning(
                 codes::LUCENE_ELASTICSEARCH_ONLY,
                 format!(
-                    "`{}` is Elasticsearch's one-sided range; Carbon Black searches `{op}` as text. Use `[a TO *]`",
+                    "`{}` is Elasticsearch's one-sided range; Carbon Black searches `{op}` as text. Use `{range}`",
                     node.text(source)
                 ),
                 cx.range(query.span()),
@@ -1235,6 +1268,7 @@ fn regexp_pcre_habits(
 
 /// Lucene text that reads like Kibana KQL. One sign can be a coincidence; two
 /// different kinds of KQL syntax are a rule written for `language: kuery`.
+// unproved(pending #5283)
 fn looks_like_kuery(
     tree: &Tree,
     cx: Cx<'_>,
@@ -1244,13 +1278,6 @@ fn looks_like_kuery(
     let source = cx.source;
     let root = tree.root();
     let mut signals: Vec<&str> = Vec::new();
-    let has = |code: &str| found.iter().any(|d| d.code == code);
-    if has(codes::LUCENE_LOWERCASE_OPERATOR) {
-        signals.push("lower-case `and`/`or`/`not` operators");
-    }
-    if has(codes::LUCENE_KUERY_SYNTAX) {
-        signals.push("`field >= value` ranges");
-    }
     // A leading lower-case `not` is a term to Lucene, an operator to KQL.
     let top = root.first_child();
     let first = top.clone().map(|n| {
@@ -1260,9 +1287,23 @@ fn looks_like_kuery(
             n
         }
     });
-    if first.is_some_and(|n| n.kind() == K::TermQuery && n.text(source).eq_ignore_ascii_case("not"))
-        && top.is_some_and(|n| n.kind() == K::BooleanQuery)
+    let leading_not = first.filter(|n| {
+        n.kind() == K::TermQuery
+            && n.text(source).eq_ignore_ascii_case("not")
+            && top.is_some_and(|n| n.kind() == K::BooleanQuery)
+    });
+    // One word is one signal: the finding on the leading `not` is not a second one.
+    let leading_at = leading_not.as_ref().map(|n| cx.range(n.span()));
+    if found
+        .iter()
+        .any(|d| d.code == codes::LUCENE_LOWERCASE_OPERATOR && Some(d.range) != leading_at)
     {
+        signals.push("lower-case `and`/`or`/`not` operators");
+    }
+    if found.iter().any(|d| d.code == codes::LUCENE_KUERY_SYNTAX) {
+        signals.push("`field >= value` ranges");
+    }
+    if leading_not.is_some() {
         signals.push("a leading `not`");
     }
     // Lucene rejects the text, and Kibana's KQL grammar accepts it.

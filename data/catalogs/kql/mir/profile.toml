@@ -93,7 +93,7 @@ source = "Asked; https://learn.microsoft.com/kusto/query/datatypes-string-operat
 
 [[row]]
 of = "operator"
-names = ["contains", "!contains", "contains_cs", "!contains_cs", "startswith", "!startswith", "startswith_cs", "!startswith_cs", "endswith", "!endswith", "endswith_cs", "!endswith_cs", "containscs", "notcontains", "notcontainscs"]
+names = ["contains", "!contains", "contains_cs", "!contains_cs", "startswith", "!startswith", "startswith_cs", "!startswith_cs", "endswith", "!endswith", "endswith_cs", "!endswith_cs", "containscs", "notcontains", "notcontainscs", "like", "notlike", "likecs", "notlikecs"]
 code = "`contains`, `prefix` and `suffix`"
 status = "measured"
 source = "Asked; https://learn.microsoft.com/kusto/query/datatypes-string-operators"
@@ -125,13 +125,6 @@ names = ["+", "/", "%", "-", "*"]
 code = "the rows of kind `arithmetic`"
 status = "measured"
 source = "Asked for whole numbers, real ones, times and lengths of time"
-
-[[row]]
-of = "operator"
-names = ["has_ipv4", "has_ipv4_prefix", "has_any_ipv4", "has_any_ipv4_prefix"]
-code = "the function of the same name"
-status = "documented"
-source = "https://learn.microsoft.com/kusto/query/datatypes-string-operators"
 
 [[row]]
 of = "stage"

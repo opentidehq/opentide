@@ -41,6 +41,8 @@ macro_rules! letters {
 
 mod dressed;
 #[cfg(verus_keep_ghost)]
+pub mod nodes;
+#[cfg(verus_keep_ghost)]
 pub use dressed::{
     dressed, lemma_dress, lemma_dressed, lemma_dressed_plainly, lemma_dressed_plan,
     lemma_dressed_term,
@@ -78,7 +80,7 @@ pub open spec fn one(key: Seq<char>, v: formal::Json) -> formal::Json {
 }
 
 /// What is under its name, and under any other.
-proof fn lemma_one(key: Seq<char>, v: formal::Json)
+pub proof fn lemma_one(key: Seq<char>, v: formal::Json)
     ensures
         get(one(key, v), key) == Some(v),
         forall|k: Seq<char>| k != key ==> #[trigger] get(one(key, v), k) is None,
@@ -873,6 +875,33 @@ pub proof fn lemma_usual(
     lemma_own_options(op, "both_missing"@);
 }
 
+/// What is not said of a test is not in it.
+pub proof fn lemma_plain_options(
+    j: formal::Json,
+    of: formal::Json,
+    op: Op,
+    values: formal::Json,
+    missing: formal::Json,
+)
+    requires
+        compares(j, of, op, values, missing),
+    ensures
+        get(j, "match"@) is None,
+        get(j, "as"@) is None,
+        get(j, "elements"@) is None,
+        get(j, "negated"@) is None,
+        get(j, "both_missing"@) is None,
+{
+    letters!["match" "as" "elements" "negated" "both_missing" "test" "op" "values" "missing" "case"
+        "wildcards" "dialect" "flags" "span" "tokenizer" "part"];
+    lemma_compares(j, of, op, values, missing);
+    lemma_own_options(op, "match"@);
+    lemma_own_options(op, "as"@);
+    lemma_own_options(op, "elements"@);
+    lemma_own_options(op, "negated"@);
+    lemma_own_options(op, "both_missing"@);
+}
+
 /// An operator has no options but its own.
 proof fn lemma_own_options(op: Op, k: Seq<char>)
     requires
@@ -1137,11 +1166,27 @@ pub proof fn lemma_boxed(of: Boxed, x: means::Term)
         x matches means::Term::Opaque(call) && box_says(of, call),
 {
     letters!["field" "const" "call" "choose" "bool" "scalar" "run" "param" "element" "row"
-        "box" "args" "why" "reads" "same_answer" "on_failure" "holds"
-        "args" "group" "table" "outside" "always" "never" "missing" "drop" "fail"];
+        "box" "args" "why" "reads" "same_answer" "on_failure" "holds"];
     let all = of.says();
     let j = formal::Json::Object(all);
     let deep = lemma_read_term(j, x);
+    lemma_absent(all);
+    lemma_there(all, 0);
+    reveal(form::term_form);
+    lemma_called(of, readers(deep), form::opaque(readers(deep), j)->0);
+}
+
+/// So is the call by itself, of a term and of a plan.
+pub proof fn lemma_called(of: Boxed, r: form::Readers, call: means::Opaque)
+    requires
+        form::opaque(r, formal::Json::Object(of.says())) == Some(call),
+        exists|deep: nat| r == readers(deep),
+    ensures
+        box_says(of, call),
+{
+    letters!["box" "args" "why" "reads" "same_answer" "on_failure" "holds"
+        "args" "group" "table" "outside" "always" "never" "missing" "drop" "fail"];
+    let all = of.says();
     lemma_absent(all);
     lemma_there(all, 0);
     lemma_there(all, 1);
@@ -1155,12 +1200,7 @@ pub proof fn lemma_boxed(of: Boxed, x: means::Term)
     if all.len() > 5 {
         lemma_there(all, 5);
     }
-    reveal(form::term_form);
     reveal(form::opaque);
-    reveal(says_term);
-    let r = readers(deep);
-    let call = form::opaque(r, j)->0;
-    assert(x == means::Term::Opaque(call));
     let args = each_argument(of.args@);
     assert(form::arguments(r, args) == Some(call.args));
     assert forall|i: int| 0 <= i < of.args@.len() implies argument_says(

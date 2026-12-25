@@ -1102,4 +1102,22 @@ pub(crate) mod tests {
         assert!(narrow.contains("▐"), "{narrow}");
         assert!(!narrow.contains("38;5"), "{narrow:?}");
     }
+
+    /// Ctrl-C and Escape stop the run; anything else the terminal reports is
+    /// the wizard's error.
+    #[cfg(feature = "terminal")]
+    #[test]
+    fn a_terminal_error_is_told_apart_from_a_cancel() {
+        use inquire::InquireError;
+        for cancel in [
+            InquireError::OperationInterrupted,
+            InquireError::OperationCanceled,
+        ] {
+            assert_eq!(answer::<()>(Err(cancel)), Err(Stop::Interrupted));
+        }
+        assert_eq!(
+            answer::<()>(Err(InquireError::NotTTY)),
+            Err(Stop::Failed(InquireError::NotTTY.to_string()))
+        );
+    }
 }

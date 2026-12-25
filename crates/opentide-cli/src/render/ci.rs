@@ -505,4 +505,34 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn gitlab_has_no_warning_annotation() {
+        assert_eq!(
+            warning_line(Some(Provider::Gitlab), "late", Some("t")),
+            None
+        );
+        assert_eq!(
+            warning_line(Some(Provider::Github), "late", None),
+            Some("::warning::late".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_summary_that_cannot_be_written_is_skipped() {
+        // The summary file is a directory.
+        let dir = std::env::temp_dir();
+        let written = append_summary(
+            "# x",
+            "validate",
+            Mode::Plain,
+            &env(&[
+                ("GITHUB_ACTIONS", "1"),
+                ("GITHUB_STEP_SUMMARY", &dir.to_string_lossy()),
+            ]),
+            &dir,
+        );
+        assert_eq!(written.path, None);
+        assert_eq!(written.stdout, Vec::<String>::new());
+    }
 }

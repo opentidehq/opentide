@@ -533,4 +533,95 @@ mod tests {
         assert!(modified(&other) > past);
         assert_eq!(std::fs::read_to_string(&other).unwrap(), "{}\r\n");
     }
+
+    /// The stage answers for a file it removed as for one that is not there.
+    #[test]
+    fn a_removed_file_reads_as_gone_and_leaves_the_listing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("sub")).unwrap();
+        for file in ["gone", "sub/a", "sub/b", "kept"] {
+            std::fs::write(root.join(file), "x").unwrap();
+        }
+        let mut stage = Stage::new();
+        stage.remove(&root.join("gone"));
+        stage.remove(&root.join("sub/a"));
+        assert_eq!(stage.read(&root.join("gone")).unwrap(), None);
+        assert!(!stage.is_executable(&root.join("gone")));
+        // Removing one file of a folder keeps the folder's name.
+        assert_eq!(stage.entries(root), ["kept", "sub"]);
+        stage.mkdir(&root.join("made"));
+        assert_eq!(stage.entries(root), ["kept", "made", "sub"]);
+        // A file is no folder to list.
+        stage.write(&root.join("new"), "n");
+        assert_eq!(stage.entries(&root.join("new")), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_removal_already_done_is_fine_and_one_that_cannot_be_done_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a");
+        std::fs::write(&file, "x").unwrap();
+        let mut stage = Stage::new();
+        stage.remove(&file);
+        std::fs::remove_file(&file).unwrap();
+        stage.commit().unwrap();
+
+        std::fs::write(&file, "x").unwrap();
+        stage.remove(&file);
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        let error = stage.commit().unwrap_err();
+        assert!(
+            error.starts_with(&format!("{}: ", file.display())),
+            "{error}"
+        );
+    }
+
+    /// An emptied folder is removed; one that gained a file, or is gone
+    /// already, is no error.
+    #[test]
+    fn a_folder_is_removed_only_when_it_is_left_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let [empty, held, gone] = ["empty", "held", "gone"].map(|name| dir.path().join(name));
+        let mut stage = Stage::new();
+        for folder in [&empty, &held, &gone] {
+            std::fs::create_dir(folder).unwrap();
+            stage.remove_dir(folder);
+        }
+        std::fs::write(held.join("new"), "x").unwrap();
+        std::fs::remove_dir(&gone).unwrap();
+        stage.commit().unwrap();
+        assert!(!empty.exists() && !gone.exists());
+        assert!(held.join("new").is_file());
+
+        // Something else now stands where the folder was.
+        std::fs::create_dir(&empty).unwrap();
+        stage.remove_dir(&empty);
+        std::fs::remove_dir(&empty).unwrap();
+        std::fs::write(&empty, "x").unwrap();
+        let error = stage.commit().unwrap_err();
+        assert!(
+            error.starts_with(&format!("{}: ", empty.display())),
+            "{error}"
+        );
+    }
+
+    /// Only a link is unlinked, and one replaced since is left alone.
+    #[cfg(unix)]
+    #[test]
+    fn unlinking_touches_links_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let [file, link] = ["file", "link"].map(|name| dir.path().join(name));
+        std::fs::write(&file, "x").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        let mut stage = Stage::new();
+        stage.unlink(&file);
+        assert!(stage.step().is_empty());
+        stage.unlink(&link);
+        std::fs::remove_file(&link).unwrap();
+        std::fs::write(&link, "mine").unwrap();
+        remove_link(&link).unwrap();
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "mine");
+    }
 }

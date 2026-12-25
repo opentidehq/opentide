@@ -6,6 +6,8 @@
 //! The run judges each place on its own block, takes out the ones a comment
 //! allows, and `fold` makes one finding of the places that are left. Which of
 //! them gives it its level is [`level::highest`]'s, which is proved.
+//!
+//! Verus: pending #5360
 
 use std::collections::HashSet;
 

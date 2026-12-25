@@ -434,15 +434,18 @@ impl Walker<'_> {
     }
 
     /// `and`, `or`, `not` in a lower-case spelling where an operator was meant: between two
-    /// clauses that are not free text, or anywhere in a value group (`value`). `node` is the AND,
+    /// clauses that are not free text, a `not` that starts the clauses before one (`not
+    /// status:error`), or anywhere in a value group (`value`). `node` is the AND,
     /// whose operands are the children of a kind `is_operand` takes: read off the green tree, as
     /// [`Walker::range`] says why, and nothing is kept of the ones before.
+    // unproved(pending #5283)
     fn lowercase_operators(&mut self, node: &SyntaxNode, is_operand: fn(K) -> bool, value: bool) {
         let green = node.green();
         // Whether the operand before is one that is not free text.
         let mut after_field = false;
         // A word after such an operand: a finding if the next operand is not free text either.
         let mut waiting: Option<(TextRange, &str)> = None;
+        let mut first = true;
         for (kind, range, operand) in operands(green, node.text_range().start()) {
             if !is_operand(kind) {
                 continue;
@@ -456,10 +459,11 @@ impl Walker<'_> {
             {
                 if value {
                     self.lowercase_operator(range, word);
-                } else if after_field {
+                } else if after_field || (first && word.eq_ignore_ascii_case("not")) {
                     waiting = Some((range, word));
                 }
             }
+            first = false;
             after_field = !free_text;
         }
     }
