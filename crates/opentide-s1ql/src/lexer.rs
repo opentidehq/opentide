@@ -21,7 +21,7 @@ use logos::Logos;
 use opentide_parse::rowan;
 #[cfg(verus_keep_ghost)]
 use opentide_parse::tiled;
-use opentide_parse::{ByteSet, Escape, Grammar, Input, Lexeme, QuoteRule, Skip, quote_end};
+use opentide_parse::{ByteSet, Escape, Lexeme, QuoteRule, Skip, quote_end};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -491,13 +491,6 @@ fn blank() -> rowan::SyntaxKind {
 )]
 pub(crate) fn lex(source: &str) -> Vec<Lexeme> {
     opentide_parse::lex_bom::<Piece>(source, blank(), |piece, _text| piece_kind(piece))
-}
-
-/// The parser's input: `source`'s lexemes, which tile it, so `Input::new`'s precondition is
-/// proved here and not only checked in debug builds.
-#[verus_verify]
-pub(crate) fn input(source: &str, grammar: Grammar) -> Input<'_> {
-    Input::new(source, lex(source), grammar)
 }
 
 #[cfg(verus_keep_ghost)]

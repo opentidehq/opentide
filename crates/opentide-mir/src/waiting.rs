@@ -1035,6 +1035,7 @@ pub(crate) fn pending<'a>(
         decreases rows@.len() - i,
     ))]
     while i < rows.len() {
+        w.budget.compare(waiting.len())?;
         proof! {
             assert(all.take(i + 1).drop_last() =~= all.take(i as int));
             assert(all.take(i + 1).last() == met_of(rows@[i as int]));

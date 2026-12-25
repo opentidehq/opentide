@@ -30,6 +30,7 @@ use crate::asked::has_name;
 #[cfg(verus_keep_ghost)]
 use crate::asked::lists;
 use crate::boxed::boxed;
+use crate::budget::deeper;
 use crate::constant::set;
 #[cfg(verus_keep_ghost)]
 use crate::family::{
@@ -161,7 +162,8 @@ pub(crate) proof fn lemma_tables(f: World, xs: Seq<means::Plan>, s: Sees)
     decreases w.left, *p, 2 * usize::MAX as nat + 20,
 )]
 pub(crate) fn table(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
-    match p {
+    let at = deeper(w, at)?;
+    let rows = match p {
         Plan::Source { .. } | Plan::Alerts { .. } => events(w, p, at),
         Plan::Reference { .. } => reference(w, p, at),
         Plan::Values { .. } => values(w, p, at),
@@ -183,7 +185,9 @@ pub(crate) fn table(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, 
         Plan::Path { .. } => path(w, p, at),
         Plan::Sequence { .. } => sequence(w, p, at),
         Plan::Opaque { .. } => boxed(w, p, at),
-    }
+    }?;
+    w.budget.spend(rows.len() as u64)?;
+    Ok(rows)
 }
 
 verus! {
@@ -753,6 +757,7 @@ fn referred(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
                 of: &Sides::Nothing,
                 params: &Bound::Nothing,
                 elements: &Bound::Nothing,
+                deep: at.deep,
             },
         )
     } else {
@@ -1235,7 +1240,7 @@ fn hop_rows(
         let found = term(w, time, on);
         proof_decl! { let ghost given = to_value(found); }
         let made = match found {
-            Ok(v) => hop_row(&rows[i], &v, grid, w.times, names),
+            Ok(v) => hop_row(&rows[i], &v, grid, w.times, names, w.budget),
             Err(why) => Err(why),
         };
         proof! {

@@ -10,14 +10,19 @@
 //! flat. What a stage parses before its first expression is out of line, so that the frames that
 //! wait on the machine's stack stay small.
 //!
-//! Verus: out of scope (rule 5): grammar productions of the vendor's language
+//! Not proved: a rule body reaches none of its grammar. What `parser.rs` calls is trusted to end, to
+//! keep a parser it can go on with, to consume tokens where an operand stood, and to leave the
+//! calls that wait on the stack and the profile as they were (docs/internal/proofs.md).
 
 use super::{
     ADD, Chain, Ctx, EXPECTED_ARGUMENT, EXPECTED_EXPRESSION, K, LITERALS, MISSING_PAREN, NO_PIPE,
-    OR, PIPE_IN_GROUP, Stack, TERM_START, binary, call, close_paren, expr, fail, field, field_set,
-    kind, paren_expr, query, starts_operand, touches, touches_previous, word_name,
+    OR, PIPE_IN_GROUP, STRINGS, Stack, TERM_START, binary, call, close_paren, expr, fail, field,
+    field_set, kind, on_any, paren_expr, query, starts_operand, word_name,
 };
+#[cfg(verus_keep_ghost)]
+use super::{kept, ready, settled};
 use opentide_parse::{CompletedMarker, Marker, Parser, TokenSet};
+use vstd::prelude::*;
 
 pub(crate) const EXPECTED_COMMAND: &str = "expected a command after `|`";
 pub(crate) const EXPECTED_VALUE: &str = "expected a value or `name = value`";
@@ -29,10 +34,13 @@ pub(crate) const EXPECTED_SOURCE: &str = "expected a name";
 pub(crate) const EXPECTED_STRING: &str = "expected a quoted name";
 pub(crate) const EXPECTED_BRANCH: &str = "expected a query in parentheses";
 pub(crate) const EXPECTED_COUNT: &str = "expected the number of rows";
+#[verus_verify]
 pub(crate) const SUBQUERY_FIELD: &str =
     "a subquery stands after one field name: `field in (filter | group 1 by field)`";
 
 /// The words that end an expression in a stage: which of them, by the stage.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Words {
     /// No word ends one.
@@ -48,8 +56,10 @@ pub(super) enum Words {
     Transpose,
 }
 
+#[verus_verify]
 impl Words {
     /// The words of the set, as written in the stage.
+    #[verus_verify(external)]
     const fn spelled(self) -> &'static [&'static str] {
         match self {
             Self::Nothing => &[],
@@ -61,6 +71,8 @@ impl Words {
     }
 
     /// Whether the word the parser is at is one of the set.
+    #[verus_verify(external_body)]
+    #[verus_spec(r => requires ready(*p), ensures self is Nothing ==> !r)]
     pub(super) fn holds(self, p: &Parser<'_>) -> bool {
         kind(p, 0) == K::IDENT
             && self
@@ -70,11 +82,8 @@ impl Words {
     }
 }
 
-/// The quoted strings a name or a format can be.
-const QUOTED: TokenSet = K::set(&[K::STRING, K::RAW_STRING, K::TRIPLE_STRING]);
-
 /// The tokens a column of a table is named by.
-const COLUMN: TokenSet = QUOTED.union(K::set(&[K::IDENT, K::BACKTICK_NAME]));
+const COLUMN: TokenSet = STRINGS.union(K::set(&[K::IDENT, K::BACKTICK_NAME]));
 
 /// The keywords that are a name on the left of a `name = value`.
 const KEYWORDS: TokenSet = K::set(&[
@@ -113,6 +122,16 @@ fn eat_word(p: &mut Parser<'_>, word: &str, token: K) -> bool {
 /// Every expression of a stage is parsed from this frame: what stands around it is [`Body`]'s, which
 /// has returned by then. So a level of nesting (a subquery in a `let`, in a `group`) waits in this
 /// frame and the expression's, whatever the stage.
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(stack).ctx.search,
+    ensures
+        ready(*final(p)),
+        kept(*final(stack), *old(stack)),
+        final(p)@.follows(old(p)@),
+)]
 pub(super) fn stages(p: &mut Parser<'_>, stack: &mut Stack) -> bool {
     let mut any = false;
     while kind(p, 0) == K::PIPE {
@@ -528,7 +547,7 @@ fn assignment_name(p: &mut Parser<'_>) -> Marker {
 }
 
 fn eat_format(p: &mut Parser<'_>) -> bool {
-    let found = QUOTED.contains(p.nth(0));
+    let found = STRINGS.contains(p.nth(0));
     if found {
         super::single(p, K::LITERAL);
     }
@@ -573,7 +592,7 @@ fn lookup_operator(p: &mut Parser<'_>, ctx: Ctx) -> bool {
     if !matches!(kind(p, 0), K::EQ | K::EQ_EQ | K::EQ_ANYCASE) {
         return false;
     }
-    let modified = touches(p, 0) && p.nth_text(1).starts_with(':');
+    let modified = p.touches(0) && p.nth_text(1).starts_with(':');
     p.bump();
     if modified && kind(p, 0) == K::IDENT {
         p.bump_as(K::LOOKUP_MODIFIER.raw());
@@ -588,7 +607,7 @@ fn source(p: &mut Parser<'_>, ctx: Ctx) -> bool {
     }
     let m = p.start();
     p.bump();
-    while BARE.contains(p.nth(0)) && touches_previous(p) {
+    while BARE.contains(p.nth(0)) && p.touches_previous() {
         p.bump();
     }
     m.complete(p, K::SOURCE_NAME.raw());
@@ -601,7 +620,7 @@ fn quoted_source(p: &mut Parser<'_>, ctx: Ctx) -> bool {
 }
 
 fn quoted(p: &mut Parser<'_>, ctx: Ctx, message: &'static str) -> bool {
-    let found = QUOTED.contains(p.nth(0));
+    let found = STRINGS.contains(p.nth(0));
     if found {
         super::single(p, K::SOURCE_NAME);
     } else {
@@ -650,6 +669,16 @@ fn nested(p: &mut Parser<'_>, stack: &mut Stack, m: Marker, node: K) -> Option<C
 }
 
 /// The subquery on the right of `in`, at its `(`.
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(stack).ctx.search,
+    ensures
+        ready(*final(p)),
+        kept(*final(stack), *old(stack)),
+        final(p)@.follows(old(p)@),
+)]
 pub(super) fn subquery(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
     let m = p.start();
     nested(p, stack, m, K::SUBQUERY)
@@ -658,6 +687,8 @@ pub(super) fn subquery(p: &mut Parser<'_>, stack: &mut Stack) -> Option<Complete
 /// Whether the `(` after `in` opens a subquery and not a list of literals. Three tokens tell: a
 /// list is a literal and then `,` or `)`, and a query is anything a filter can start with that is
 /// not that.
+#[verus_verify(external_body)]
+#[verus_spec(requires ready(*p))]
 pub(super) fn opens_subquery(p: &Parser<'_>) -> bool {
     const AFTER_LITERAL: TokenSet = K::set(&[
         K::PIPE,
@@ -687,6 +718,16 @@ pub(super) fn opens_subquery(p: &Parser<'_>) -> bool {
 /// The stages of a pipeline in a group, which is no place for one: `let` and `columns` have a check
 /// that says why ([`Ctx::names`]); anywhere else it is a syntax error. The node the group is.
 #[inline(never)]
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(stack).ctx.search,
+    ensures
+        ready(*final(p)),
+        kept(*final(stack), *old(stack)),
+        final(p)@.follows(old(p)@),
+)]
 pub(super) fn group_tail(p: &mut Parser<'_>, stack: &mut Stack) -> K {
     if kind(p, 0) != K::PIPE {
         return K::PAREN_EXPR;
@@ -707,12 +748,24 @@ pub(super) fn group_tail(p: &mut Parser<'_>, stack: &mut Stack) -> K {
 
 /// An operand of a hunt with no prefix: a rule body's, a lambda, `$name`, and what a hunt can put
 /// after one (`(a + b).len()`).
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(stack).ctx.search,
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        kept(*final(stack), *old(stack)),
+        final(p)@.follows(old(p)@),
+        final(p)@.left() < old(p)@.left(),
+)]
 pub(super) fn primary(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
     let stops = stack.ctx.stops;
     let done = match shape(p, stack) {
         Shape::Group => paren_expr(p, stack),
         Shape::Lambda => lambda(p, stack),
-        Shape::FieldSet => field_set(p, stack.ctx),
+        Shape::FieldSet => Some(field_set(p, stack.ctx)),
         Shape::Call => call(p, stack),
         Shape::Simple => simple(p, stack.ctx),
     };
@@ -744,7 +797,7 @@ fn shape(p: &Parser<'_>, stack: &mut Stack) -> Shape {
         return Shape::Group;
     }
     let computes = stack.ctx.computes;
-    if kind(p, 0) != K::IDENT || kind(p, 1) != K::L_PAREN || !(touches(p, 0) || computes) {
+    if kind(p, 0) != K::IDENT || kind(p, 1) != K::L_PAREN || !(p.touches(0) || computes) {
         Shape::Simple
     } else if opens_lambda(p) {
         Shape::Lambda
@@ -761,7 +814,7 @@ fn simple(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
     if kind(p, 0) == K::ERROR_TOKEN
         && p.current_text() == "$"
         && kind(p, 1) == K::IDENT
-        && touches(p, 0)
+        && p.touches(0)
     {
         return Some(field(p, ctx));
     }
@@ -770,7 +823,7 @@ fn simple(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
         p.bump_as(K::IDENT.raw());
         return Some(m.complete(p, K::FIELD.raw()));
     }
-    super::simple(p, ctx)
+    Some(super::simple(p, ctx))
 }
 
 /// The methods and paths after an operand that is no plain name: `(a + b).len()`,
@@ -829,6 +882,7 @@ fn lambda(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
 }
 
 /// What ends the expression in a call's arguments: an aggregate's `where`.
+#[verus_spec(r => ensures !ctx.computes ==> r is Nothing)]
 pub(super) fn argument_stops(ctx: Ctx) -> Words {
     if ctx.computes {
         Words::Where
@@ -839,6 +893,16 @@ pub(super) fn argument_stops(ctx: Ctx) -> Words {
 
 /// The `where` after an argument of an aggregate, left open for its expression.
 #[inline(never)]
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+        ctx.search,
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        r is Some ==> final(p)@.live(),
+)]
 pub(super) fn where_clause(p: &mut Parser<'_>, ctx: Ctx) -> Option<Marker> {
     if !(ctx.computes && at_word(p, "where")) {
         return None;
@@ -853,8 +917,25 @@ pub(super) fn where_clause(p: &mut Parser<'_>, ctx: Ctx) -> Option<Marker> {
 }
 
 /// Whether the current token is a key in quotes after a path that ends in a dot: `field."key"`.
-pub(super) fn at_quoted_key(p: &Parser<'_>, dotted: bool) -> bool {
-    dotted && QUOTED.contains(p.nth(0)) && touches_previous(p)
+#[verus_verify(external_body)]
+#[verus_spec(r => requires ready(*p), ensures r ==> p@.live())]
+pub(super) fn at_quoted_key(p: &Parser<'_>) -> bool {
+    on_any(p, 0, STRINGS) && p.touches_previous()
+}
+
+/// Whether the name the parser is at ends in a dot, which a quoted key can follow.
+#[verus_verify(external_body)]
+#[verus_spec(requires ready(*p))]
+pub(super) fn ends_in_dot(p: &Parser<'_>) -> bool {
+    p.current_text().ends_with('.')
+}
+
+/// Whether the operator word the parser is at is a name: it has no modifier, and what follows it is
+/// no value.
+#[verus_verify(external_body)]
+#[verus_spec(requires ready(*p))]
+pub(super) fn names(p: &Parser<'_>) -> bool {
+    !p.current_text().contains(':') && !starts_value(p, 1)
 }
 
 /// Whether the current token can start a value: what tells a word operator from a name.

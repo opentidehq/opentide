@@ -17,56 +17,103 @@
 //! `parser/pipeline.rs`'s. In a hunt a stage's words (`by`, `from`, `where`, …) end an expression
 //! only where the stage reads them ([`Ctx::stops`]), and are names everywhere else.
 //!
-//! Verus: out of scope (rule 5): grammar productions of the vendor's language
+//! Proved (docs/internal/proofs.md): the parser reports no error on a rule body exactly where
+//! `crate::grammar`, the grammar as a specification, accepts it, but for a parse that hits a limit
+//! and says so ([`read`]). Each function's contract names the rule it reads. Of a hunt it is
+//! proved that the parse ends; what its pipeline reads (`parser/pipeline.rs`) is trusted to
+//! consume tokens and to put back what it finds on [`Stack`].
 
 mod pipeline;
 
-use std::ops::ControlFlow;
-
-use crate::lexer;
+#[cfg(verus_keep_ghost)]
+use crate::grammar as g;
+use crate::lexer::lex;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use crate::unreadable::Reason;
-use opentide_parse::{CompletedMarker, Grammar, Marker, Parse, Parser, TokenSet, build};
+use opentide_parse::{
+    CompletedMarker, Grammar, Input, Lexeme, Marker, Parse, Parser, TokenSet, build,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_parse::{
+    Cursor, Tok, eof_of, group_follows, kinds_of, lemma_tokens_in, limited, tiled, tokens_in,
+    tokens_of, unread,
+};
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 
 /// Nesting deeper than this is one error: the floor every new language keeps
 /// (`deep_queries`' `NESTING_CEILING`).
+#[verus_verify]
 pub(crate) const MAX_DEPTH: u32 = 1_000;
 
+#[verus_verify]
 pub(crate) const UNEXPECTED: &str = "unexpected";
+#[verus_verify]
 pub(crate) const UNREADABLE: &str = "a token that cannot be read";
+#[verus_verify]
 pub(crate) const PIPE: &str = "a rule body is one filter expression: `|` starts a PowerQuery pipeline, which a rule does not take";
+#[verus_verify]
 pub(crate) const LAMBDA: &str = "a lambda (`->`) is not part of a rule body";
+#[verus_verify]
 pub(crate) const UNTERMINATED: &str = "the string is never closed: a backslash escapes the character after it, so a string that ends in one backslash escapes its own closing quote";
+#[verus_verify]
 pub(crate) const UNTERMINATED_TRIPLE: &str = "the triple-quoted string is never closed: it ends at the next three quotes of the same kind, and has no escapes";
+#[verus_verify]
 pub(crate) const UNTERMINATED_RAW: &str = "the raw string is never closed: it has no escapes, so it ends at the next quote of the same kind";
+#[verus_verify]
 pub(crate) const UNTERMINATED_REGEX: &str =
     "the regex shorthand `$\"…\"` is never closed: it ends at the next `\"`";
+#[verus_verify]
 pub(crate) const STRAY_BACKSLASH: &str =
     "a `\\` escapes the character after it, and this one has none";
+#[verus_verify]
 pub(crate) const BAD_CHARACTER: &str = "a character no S1QL token holds";
+#[verus_verify]
 pub(crate) const STRAY_DOLLAR: &str = "a `$` stands only before the quote of a regex shorthand, `$\"…\"`, or in a hunt before a field name, with no space";
+#[verus_verify]
 pub(crate) const BAD_NUMBER: &str = "a word that starts with a digit must be a number: digits, `_` separators, an optional fraction";
+#[verus_verify]
 pub(crate) const BAD_MODIFIER: &str = "this operator does not take that modifier: `contains` takes `:matchcase` and `:anycase`; `matches`, `starts_with` and `ends_with` take `:matchcase`; `in` takes `:anycase`";
+#[verus_verify]
 pub(crate) const MISSING_PAREN: &str = "missing `)`";
+#[verus_verify]
 pub(crate) const MISSING_BRACKET: &str = "missing `]`";
+#[verus_verify]
 pub(crate) const EMPTY_GROUP: &str = "an empty group: put an expression between the parentheses";
+#[verus_verify]
 pub(crate) const EMPTY_LIST: &str = "an empty list: a list holds one literal or more";
+#[verus_verify]
 pub(crate) const EXPECTED_EXPRESSION: &str = "expected an expression";
+#[verus_verify]
 pub(crate) const EXPECTED_TERM: &str = "expected a term after the operator";
+#[verus_verify]
 pub(crate) const EXPECTED_OPERAND: &str = "expected a value after the operator";
+#[verus_verify]
 pub(crate) const EXPECTED_LITERAL: &str =
     "a list holds literals only: strings, numbers, `true` and `false`";
+#[verus_verify]
 pub(crate) const EXPECTED_FIELD: &str = "expected a field name";
+#[verus_verify]
 pub(crate) const EXPECTED_ARGUMENT: &str = "expected an argument";
+#[verus_verify]
 pub(crate) const EXPECTED_ACCESSOR: &str = "expected `*`, a number or a string between `[` and `]`";
+#[verus_verify]
 pub(crate) const EXPECTED_COLON: &str = "expected ` : ` (with spaces around it) in the ternary";
 
+#[verus_verify]
 pub(crate) const PIPE_IN_GROUP: &str =
     "a pipeline in parentheses stands only after `in` and in a branch of `join` or `union`";
+#[verus_verify]
 pub(crate) const NO_PIPE: &str = "a subquery is a query with a pipe that ends in the column to match: `field in (filter | group 1 by field)`";
+#[verus_verify]
 pub(crate) const STRAY_ARROW: &str = "a lambda is written `func(x) -> expression`";
 
 /// The toolkit's kinds for S1QL.
+#[verus_spec(ensures
+    GRAMMAR.eof.0 == K::EOF.code(),
+    unread(GRAMMAR) == g::unread(),
+)]
 pub(crate) const GRAMMAR: Grammar = Grammar {
     eof: K::EOF.raw(),
     error: K::ERROR.raw(),
@@ -76,6 +123,7 @@ pub(crate) const GRAMMAR: Grammar = Grammar {
 
 /// The tokens a term can start with, after an operand has ended: `-` is then a subtraction and
 /// `*` a multiplication, so neither starts a new term (the grammar's note on `-` and `*`).
+#[verus_spec(ensures TERM_START@ =~= g::terms())]
 const TERM_START: TokenSet = K::set(&[
     K::IDENT,
     K::BACKTICK_NAME,
@@ -96,9 +144,11 @@ const TERM_START: TokenSet = K::set(&[
 ]);
 
 /// The tokens an operand can start with: a term's, and `-` and `*`.
+#[verus_spec(ensures OPERAND_START@ =~= g::operands())]
 const OPERAND_START: TokenSet = TERM_START.union(K::set(&[K::MINUS, K::STAR]));
 
 /// The comparison operators that are symbols.
+#[verus_spec(ensures SYMBOL_OPERATORS@ =~= g::symbols())]
 const SYMBOL_OPERATORS: TokenSet = K::set(&[
     K::EQ,
     K::EQ_EQ,
@@ -111,6 +161,7 @@ const SYMBOL_OPERATORS: TokenSet = K::set(&[
 ]);
 
 /// The tokens a list item is made of.
+#[verus_spec(ensures LITERALS@ =~= g::literals())]
 const LITERALS: TokenSet = K::set(&[
     K::STRING,
     K::RAW_STRING,
@@ -120,7 +171,54 @@ const LITERALS: TokenSet = K::set(&[
     K::FALSE_KW,
 ]);
 
+/// The operators that are words ([`K::is_word_operator`]).
+#[verus_spec(ensures WORD_OPERATORS@ =~= g::words())]
+const WORD_OPERATORS: TokenSet = K::set(&[
+    K::IN_KW,
+    K::CONTAINS_KW,
+    K::MATCHES_KW,
+    K::STARTS_WITH_KW,
+    K::ENDS_WITH_KW,
+]);
+
+/// The operators that take a list: the words, and those of S1QL 1.0.
+#[verus_spec(ensures LIST_OPERATORS@ =~= g::words().insert(K::LEGACY_OPERATOR.code()))]
+const LIST_OPERATORS: TokenSet = WORD_OPERATORS.union(K::set(&[K::LEGACY_OPERATOR]));
+
+/// Every token that is a comparison operator by itself: all but the `not` of `not in`.
+#[verus_spec(ensures
+    COMPARISON_OPERATORS@ =~= g::symbols().union(g::words()).insert(K::LEGACY_OPERATOR.code()).insert(
+        K::BAD_MODIFIER.code(),
+    ),
+)]
+const COMPARISON_OPERATORS: TokenSet = SYMBOL_OPERATORS
+    .union(LIST_OPERATORS)
+    .union(K::set(&[K::BAD_MODIFIER]));
+
+/// What ends the error of a pipe in a rule body: nothing but the end of the text.
+#[verus_spec(ensures NOTHING@ =~= ISet::empty())]
+const NOTHING: TokenSet = K::set(&[]);
+
+/// The strings.
+#[verus_spec(ensures STRINGS@ =~= g::strings())]
+const STRINGS: TokenSet = K::set(&[K::STRING, K::RAW_STRING, K::TRIPLE_STRING]);
+
+/// The operands of one token.
+#[verus_spec(ensures SINGLES@ =~= g::singles())]
+const SINGLES: TokenSet =
+    LITERALS.union(K::set(&[K::NULL_KW, K::SHORTCUT, K::REGEX_STRING, K::STAR]));
+
+/// The prefix operators of a rule body.
+#[verus_spec(ensures PREFIXES@ =~= g::prefixes())]
+const PREFIXES: TokenSet = K::set(&[K::BANG, K::NOT_KW, K::MINUS]);
+
+/// What stands between the brackets of an accessor.
+#[verus_spec(ensures KEYS@ =~= g::keys())]
+const KEYS: TokenSet = STRINGS.union(K::set(&[K::STAR, K::NUMBER]));
+
 /// Where an expression stands: the profile, and the words of the stage around it.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, Copy, Debug, Default)]
 struct Ctx {
     /// The profile is `search`: a hunt. Every other field is only ever set in one.
@@ -135,8 +233,10 @@ struct Ctx {
     names: bool,
 }
 
+#[verus_verify]
 impl Ctx {
     /// The initial expression of a pipeline, or of a rule body.
+    #[verus_spec(r => ensures r.search == search, settled(r))]
     const fn initial(search: bool) -> Self {
         Self {
             search,
@@ -154,25 +254,89 @@ pub(crate) fn parse(source: &str) -> (SyntaxNode, Parse) {
 
 /// Parses `source`: as a hunt when `search` is set, else as a rule body.
 pub(crate) fn parse_as(source: &str, search: bool) -> (SyntaxNode, Parse) {
-    let input = lexer::input(source, GRAMMAR);
-    let mut p = Parser::new(&input);
+    let parse = read(source, search);
+    (SyntaxNode::new_root(parse.green.clone()), parse)
+}
+
+/// `source`'s lexemes. Trusted to be a function of the text (`lexemes_of`); that they tile it is
+/// what `lex` proves.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r@ == lexemes_of(source@),
+        tiled(r@, source.spec_bytes()),
+)]
+fn lexemes(source: &str) -> Vec<Lexeme> {
+    lex(source)
+}
+
+/// Reads `source`: a rule body's errors say whether the grammar accepts the tokens of its lexemes.
+#[verus_spec(r =>
+    ensures
+        !search ==> verdict(r, tokens_in(source@, lexemes_of(source@), g::unread())),
+)]
+fn read(source: &str, search: bool) -> Parse {
+    let grammar = GRAMMAR;
+    let input = Input::new(source, lexemes(source), grammar);
+    proof! {
+        lemma_tokens_in(source@, lexemes_of(source@), g::unread());
+    }
+    whole(&input, search)
+}
+
+/// Reads `input`: a rule body's errors say whether the grammar accepts its tokens.
+#[verus_spec(r =>
+    requires
+        eof_of(*input).0 == K::EOF.code(),
+        lexed(tokens_of(*input)),
+    ensures
+        !search ==> verdict(r, tokens_of(*input)),
+)]
+fn whole(input: &Input<'_>, search: bool) -> Parse {
+    let mut p = Parser::new(input);
     let root = p.start();
     let mut stack = Stack::new(search);
-    let ctx = stack.ctx;
     query(&mut p, &mut stack);
     // What no term takes (`)`, `,`, a stray operator, a rule body's `|`): an error, and the terms
     // after it parse again for the highlight. Only the first error is reported.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(p),
+            settled(stack.ctx),
+            stack.ctx.search == search,
+            p@.toks == tokens_of(*input),
+            !search ==> p@.cut() || g::accepts(p@.toks) == (p@.errors.len() == 0 && p@.pos
+                == p@.toks.len()),
+        decreases p@.left(),
+    ))]
     while !p.at_eof() {
-        unexpected(&mut p, ctx);
+        unexpected(&mut p, stack.ctx);
         query(&mut p, &mut stack);
     }
     root.complete(&mut p, K::QUERY.raw());
-    let parse = build(&input, p.finish());
-    (SyntaxNode::new_root(parse.green.clone()), parse)
+    build(input, p.finish())
 }
 
 /// `[ expr ] { stage }`; a rule body has no stage. The caller opens the node, and closes it.
 /// Whether there was a stage.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        settled(old(stack).ctx),
+    ensures
+        ready(*final(p)),
+        kept(*final(stack), *old(stack)),
+        final(p)@.follows(old(p)@),
+        !old(stack).ctx.search ==> final(p)@.reads(
+            old(p)@,
+            if g::on_any(old(p)@.toks, old(p)@.pos, g::operands()) {
+                g::expr(old(p)@.toks, old(p)@.pos)
+            } else {
+                Some(old(p)@.pos)
+            },
+        ),
+    decreases old(p)@.left(), 7nat,
+)]
 fn query(p: &mut Parser<'_>, stack: &mut Stack) -> bool {
     if starts_operand(p, stack.ctx) {
         expr(p, stack);
@@ -182,62 +346,130 @@ fn query(p: &mut Parser<'_>, stack: &mut Stack) -> bool {
 
 // ---- Helpers -------------------------------------------------------------------------------
 
+/// The kind of the `n`th token ahead.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+        n < 0xffff,
+    ensures
+        forall|k: K|
+            k.code() < K::EOF.code() ==> p@.cut() || #[trigger] g::on(p@.toks, p@.pos + n, k) == (r
+                == k),
+        r.code() < K::EOF.code() ==> p@.live() && g::on(p@.toks, p@.pos + n, r),
+)]
 fn kind(p: &Parser<'_>, n: usize) -> K {
-    K::from_raw(p.nth(n))
-}
-
-/// Whether the `n`th significant token ends where the one after it starts.
-fn touches(p: &Parser<'_>, n: usize) -> bool {
-    match (p.nth_range(n), p.nth_range(n + 1)) {
-        (Some(a), Some(b)) => a.end() == b.start(),
-        _ => false,
+    let kind = K::from_raw(p.nth(n));
+    proof! {
+        lemma_kinds();
     }
+    kind
 }
 
-/// Whether the current token touches the token consumed before it.
-fn touches_previous(p: &Parser<'_>) -> bool {
-    let Some(here) = p.nth_range(0) else {
-        return false;
-    };
-    let at = usize::from(here.start());
-    // A byte-order mark is whitespace only at the start of the text (the lexer's rule).
-    let bom = at == '\u{feff}'.len_utf8() && p.source().starts_with('\u{feff}');
-    at > 0
-        && !bom
-        && !matches!(
-            p.source().as_bytes().get(at - 1),
-            Some(b' ' | b'\t' | b'\r' | b'\n')
-        )
+/// Whether the `n`th token ahead is a `kind`.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+        n < 0xffff,
+        kind.code() < K::EOF.code(),
+    ensures
+        r ==> p@.live() && g::on(p@.toks, p@.pos + n, kind),
+        !r ==> p@.cut() || !g::on(p@.toks, p@.pos + n, kind),
+)]
+fn on(p: &Parser<'_>, n: usize, kind: K) -> bool {
+    p.nth(n).0 == kind.raw().0
+}
+
+/// Whether the kind of the `n`th token ahead is in `set`.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+        n < 0xffff,
+        !set@.contains(K::EOF.code()),
+    ensures
+        r ==> p@.live() && g::on_any(p@.toks, p@.pos + n, set@),
+        !r ==> p@.cut() || !g::on_any(p@.toks, p@.pos + n, set@),
+)]
+fn on_any(p: &Parser<'_>, n: usize, set: TokenSet) -> bool {
+    set.contains(p.nth(n))
+}
+
+/// Whether `text` is `word`, in any case. Trusted: Verus has no contract for the comparison.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == g::is(text@, word@))]
+fn is(text: &str, word: &str) -> bool {
+    text.eq_ignore_ascii_case(word)
+}
+
+/// `text` up to its first colon. Trusted: Verus has no contract for the split.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r@ == g::stem(text@))]
+fn stem(text: &str) -> &str {
+    text.split(':').next().unwrap_or(text)
+}
+
+/// Whether `text` starts with a dot. Trusted: Verus has no contract for the test.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == (text@.len() > 0 && text@[0] == '.'))]
+fn dotted(text: &str) -> bool {
+    text.starts_with('.')
+}
+
+/// Whether a segment that goes on from the token before it is next (`.name`).
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::segment(p@.toks, p@.pos),
+)]
+fn segment(p: &Parser<'_>) -> bool {
+    on(p, 0, K::IDENT) && dotted(p.nth_text(0)) && p.touches_previous()
 }
 
 /// Whether an operand can start at the current token: a term, `-` or `*`; in a hunt, a `+` and an
 /// operator word that is a name ([`word_name`]) too.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        !ctx.search ==> p@.cut() || r == g::on_any(p@.toks, p@.pos, g::operands()),
+)]
 fn starts_operand(p: &Parser<'_>, ctx: Ctx) -> bool {
-    OPERAND_START.contains(p.nth(0)) || (ctx.search && (kind(p, 0) == K::PLUS || word_name(p)))
+    on_any(p, 0, OPERAND_START) || (ctx.search && (on(p, 0, K::PLUS) || word_name(p)))
 }
 
 /// Whether the operator word an operand would start at (`contains`, `matches`, …) is a name: a
 /// column of a hunt can be called so (`let matches = …`), and what follows it is no value.
+#[verus_spec(r => requires ready(*p), ensures r ==> p@.live())]
 fn word_name(p: &Parser<'_>) -> bool {
-    kind(p, 0).is_word_operator()
-        && !p.current_text().contains(':')
-        && !pipeline::starts_value(p, 1)
+    on_any(p, 0, WORD_OPERATORS) && pipeline::names(p)
 }
 
-/// Whether a new term can start at the current token, after an operand has ended.
-fn starts_term(p: &Parser<'_>) -> bool {
-    TERM_START.contains(p.nth(0))
-}
-
+/// Whether the current token is a written AND.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::and_at(p@.toks, p@.pos),
+)]
 fn at_and(p: &Parser<'_>) -> bool {
-    matches!(kind(p, 0), K::AND_KW | K::AMP_AMP)
+    on(p, 0, K::AND_KW) || on(p, 0, K::AMP_AMP)
 }
 
 /// Records `message` without consuming; at a pipe of a rule body the error is the pipe's, and the
 /// rest of the text goes into one error node.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.fails(old(p)@),
+)]
 fn fail(p: &mut Parser<'_>, ctx: Ctx, message: &'static str) {
-    if kind(p, 0) == K::PIPE && !ctx.search {
-        p.err_until(PIPE, TokenSet::EMPTY);
+    if !ctx.search && on(p, 0, K::PIPE) {
+        p.err_until(PIPE, NOTHING);
     } else {
         p.error(message);
     }
@@ -245,6 +477,7 @@ fn fail(p: &mut Parser<'_>, ctx: Ctx, message: &'static str) {
 
 /// The message of an error the lexer or a stray token stands for. A token the lexer could not
 /// read gets [`UNREADABLE`]: the crate's `parse_error` asks why for the one error it reports.
+#[verus_spec(requires ready(*p))]
 fn describe(p: &Parser<'_>, ctx: Ctx) -> &'static str {
     match kind(p, 0) {
         K::ARROW if ctx.search => STRAY_ARROW,
@@ -273,9 +506,17 @@ pub(crate) fn unreadable(reason: Reason) -> &'static str {
 
 /// A token no term, operator or closer takes: one error, the token in an error node (a rule body's
 /// pipe takes the rest of the text with it).
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.fails(old(p)@),
+        old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
+)]
 fn unexpected(p: &mut Parser<'_>, ctx: Ctx) {
-    if kind(p, 0) == K::PIPE && !ctx.search {
-        p.err_until(PIPE, TokenSet::EMPTY);
+    if !ctx.search && on(p, 0, K::PIPE) {
+        p.err_until(PIPE, NOTHING);
     } else {
         let message = describe(p, ctx);
         p.err_and_bump(message);
@@ -283,28 +524,52 @@ fn unexpected(p: &mut Parser<'_>, ctx: Ctx) {
 }
 
 /// A token that starts an operand and is none: an error node of that one token.
-fn bad_token(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
-    let message = describe(p, ctx);
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.fails(old(p)@),
+        old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
+)]
+fn bad_token(p: &mut Parser<'_>, message: &'static str) -> CompletedMarker {
     let m = p.start();
     p.error(message);
     p.bump();
-    Some(m.complete(p, K::ERROR.raw()))
+    m.complete(p, K::ERROR.raw())
 }
 
 // ---- Expressions ---------------------------------------------------------------------------
 
 /// The binary levels, loosest first. A level's run is one flat node, so a 20,000-term chain is
 /// not 20,000 levels deep; comparisons do not chain.
+#[verus_verify]
 const OR: u8 = 1;
+#[verus_verify]
 const AND: u8 = 2;
+#[verus_verify]
 const CMP: u8 = 3;
+#[verus_verify]
 const ADD: u8 = 4;
+#[verus_verify]
 const MUL: u8 = 5;
 
 /// `binary(OR) [ "?" expr ":" expr ]`.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        settled(old(stack).ctx),
+    ensures
+        ready(*final(p)),
+        !old(stack).ctx.search && r is None ==> final(p)@.cut(),
+        kept(*final(stack), *old(stack)),
+        takes(final(p)@, old(p)@, old(stack).ctx.search, g::expr(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 6nat,
+)]
 fn expr(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
     let cond = binary(p, stack, OR)?;
-    if kind(p, 0) != K::QUESTION {
+    if !on(p, 0, K::QUESTION) {
         return Some(cond);
     }
     Some(ternary(p, stack, cond))
@@ -314,6 +579,18 @@ fn expr(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
 /// stack at every level of nesting, keeps a small frame (#4123: a debug build on Windows
 /// overflowed a 1 MB stack at the nesting floor).
 #[inline(never)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        settled(old(stack).ctx),
+        old(p)@.cut() || g::on(old(p)@.toks, old(p)@.pos, K::QUESTION),
+    ensures
+        ready(*final(p)),
+        kept(*final(stack), *old(stack)),
+        takes(final(p)@, old(p)@, old(stack).ctx.search, g::branches(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 0nat,
+)]
 fn ternary(p: &mut Parser<'_>, stack: &mut Stack, cond: CompletedMarker) -> CompletedMarker {
     if !p.enter() {
         return cond;
@@ -325,7 +602,7 @@ fn ternary(p: &mut Parser<'_>, stack: &mut Stack, cond: CompletedMarker) -> Comp
     } else {
         fail(p, stack.ctx, EXPECTED_EXPRESSION);
     }
-    if kind(p, 0) == K::COLON {
+    if on(p, 0, K::COLON) {
         p.bump();
         if starts_operand(p, stack.ctx) {
             expr(p, stack);
@@ -341,29 +618,55 @@ fn ternary(p: &mut Parser<'_>, stack: &mut Stack, cond: CompletedMarker) -> Comp
 
 /// The level of the operator the parser is at, or of the term that follows an operand (the
 /// juxtaposition that is AND); `0` where neither stands.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+        settled(ctx),
+    ensures
+        r <= MUL,
+        r > 0 ==> p@.live(),
+        !ctx.search ==> p@.cut() || r == g::level(p@.toks, p@.pos),
+)]
 fn level(p: &Parser<'_>, ctx: Ctx) -> u8 {
-    match kind(p, 0) {
+    let at = kind(p, 0);
+    proof! {
+        // Which operator token stands here, as the grammar asks it.
+        let (t, i) = (p@.toks, p@.pos);
+        assert(p@.cut() || g::on(t, i, K::OR_KW) == (at == K::OR_KW));
+        assert(p@.cut() || g::on(t, i, K::PIPE_PIPE) == (at == K::PIPE_PIPE));
+        assert(p@.cut() || g::on(t, i, K::AND_KW) == (at == K::AND_KW));
+        assert(p@.cut() || g::on(t, i, K::AMP_AMP) == (at == K::AMP_AMP));
+        assert(p@.cut() || g::on(t, i, K::PLUS) == (at == K::PLUS));
+        assert(p@.cut() || g::on(t, i, K::MINUS) == (at == K::MINUS));
+        assert(p@.cut() || g::on(t, i, K::STAR) == (at == K::STAR));
+        assert(p@.cut() || g::on(t, i, K::SLASH) == (at == K::SLASH));
+        assert(p@.cut() || g::on(t, i, K::PERCENT) == (at == K::PERCENT));
+    }
+    match at {
         K::OR_KW | K::PIPE_PIPE => OR,
         K::AND_KW | K::AMP_AMP => AND,
         K::PLUS | K::MINUS => ADD,
         K::STAR if starts_search(p) => AND,
         K::STAR | K::SLASH | K::PERCENT => MUL,
         _ if comparison_operator(p) => CMP,
-        _ if starts_term(p) && !ctx.stops.holds(p) => AND,
+        _ if on_any(p, 0, TERM_START) && !ctx.stops.holds(p) => AND,
         _ => 0,
     }
 }
 
 /// A binary call that is waiting: its left side so far, and what it is waiting for.
+#[verus_verify]
 struct Level {
     min: u8,
-    /// Whether this call has parsed its (one) comparison.
-    compared: bool,
+    /// Only an operator looser than this one goes on after `lhs`: the last one read, so that a
+    /// comparison never follows another, nor the AND or OR that holds one.
+    below: u8,
     lhs: CompletedMarker,
     pending: Option<Pending>,
 }
 
 /// The operand a [`Level`] has asked for, and the node it is in.
+#[verus_verify]
 enum Pending {
     /// The right side of a comparison.
     Comparison(Marker),
@@ -372,6 +675,7 @@ enum Pending {
 }
 
 /// What the loop of [`binary`] does next.
+#[verus_verify]
 enum Next {
     /// Call `binary` at this level.
     Call(u8),
@@ -389,6 +693,7 @@ enum Next {
 /// down the rules that recurse instead of living in a frame of `binary`, so a group costs the
 /// machine's stack the same few small frames wherever it stands (`a or b c = d + e * (` is no
 /// deeper than `(`).
+#[verus_verify]
 struct Stack {
     levels: Vec<Level>,
     /// The calls whose arguments are being parsed, innermost last.
@@ -397,7 +702,9 @@ struct Stack {
     ctx: Ctx,
 }
 
+#[verus_verify]
 impl Stack {
+    #[verus_spec(r => ensures r.ctx.search == search, settled(r.ctx))]
     fn new(search: bool) -> Self {
         Self {
             // The calls of one binary level hold six at most: room for them, in one allocation.
@@ -411,13 +718,19 @@ impl Stack {
 /// Whether the `*` the parser is at starts an all-fields search (`* contains 'x'`, `* matches 'x'`,
 /// with or without a modifier): after an operand it is a term of its own, never a multiplication
 /// (`dataSource.name = 'a' * contains 'evil.com'`, a form SentinelOne documents).
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        p@.cut() || r == g::searches(p@.toks, p@.pos + 1),
+)]
 fn starts_search(p: &Parser<'_>) -> bool {
+    proof! { reveal(g::searches); }
     match kind(p, 1) {
         K::CONTAINS_KW | K::MATCHES_KW => true,
         K::BAD_MODIFIER => {
-            let word = p.nth_text(1);
-            let word = word.split(':').next().unwrap_or(word);
-            word.eq_ignore_ascii_case("contains") || word.eq_ignore_ascii_case("matches")
+            let word = stem(p.nth_text(1));
+            is(word, "contains") || is(word, "matches")
         }
         _ => false,
     }
@@ -427,112 +740,269 @@ fn starts_search(p: &Parser<'_>) -> bool {
 ///
 /// This is one loop with its calls on `stack` (above where it found it): the recursion the
 /// grammar of the binary levels would be does not touch the machine's stack.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        settled(old(stack).ctx),
+        OR <= min <= MUL,
+    ensures
+        ready(*final(p)),
+        !old(stack).ctx.search && r is None ==> final(p)@.cut(),
+        kept(*final(stack), *old(stack)),
+        takes(
+            final(p)@,
+            old(p)@,
+            old(stack).ctx.search,
+            g::binary(old(p)@.toks, old(p)@.pos, min as int),
+        ),
+    decreases old(p)@.left(), 5nat,
+)]
 fn binary(p: &mut Parser<'_>, stack: &mut Stack, min: u8) -> Option<CompletedMarker> {
     let base = stack.levels.len();
     let mut next = Next::Call(min);
+    proof! {
+        assert(run(*stack, base as int) =~= seq![]);
+        assert(stack.levels@.take(base as int) =~= old(stack).levels@);
+    }
     // Only the call of an operand recurses, and this frame is the one that waits: everything else
-    // is `advance`, which has returned before the operand is parsed (a frame of a group is a few
-    // hundred bytes, on a debug build's 1 MB).
+    // is `returned` and `operators`, which are back before the operand is parsed (a frame of a
+    // group is a few hundred bytes, on a debug build's 1 MB).
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            old(p)@.live(),
+            settled(old(stack).ctx),
+            OR <= min <= MUL,
+            p@.follows(old(p)@),
+            held(*stack, *old(stack), base as int),
+            old(stack).levels@.len() == base,
+            orderly(next, run(*stack, base as int), p@),
+            next is Subquery ==> stack.ctx.search,
+            !stack.ctx.search ==> (next matches Next::Return(None)) ==> p@.cut(),
+            next is Call && p@.left() == old(p)@.left() || p@.left() < old(p)@.left(),
+            !stack.ctx.search ==> p@.level(old(p)@) && stands(
+                p@,
+                old(p)@,
+                g::binary(old(p)@.toks, old(p)@.pos, min as int),
+                state(p@, next, run(*stack, base as int)),
+            ),
+        decreases p@.left(), stack.levels@.len(), rank(next), looser(run(*stack, base as int)),
+    ))]
     loop {
-        next = if let Next::Subquery = next {
-            Next::Return(pipeline::subquery(p, stack))
+        if let Next::Return(value) = next {
+            if stack.levels.len() == base {
+                proof! {
+                    assert(stack.levels@.take(base as int) =~= stack.levels@);
+                    assert(old(stack).levels@.take(base as int) =~= old(stack).levels@);
+                }
+                return value;
+            }
+            proof_with! { Ghost(base as int) }
+            let after = returned(p, stack);
+            next = after;
+        } else if let Next::Operators = next {
+            proof_with! { Ghost(base as int) }
+            let after = operators(p, stack);
+            next = after;
         } else if let Next::Call(min) = next {
-            match prefix(p, stack) {
+            proof_decl! {
+                let ghost waited = run(*stack, base as int);
+                let ghost below = stack.levels@.take(base as int);
+            }
+            proof! {
+                g::lemma_climb(p@.toks, p@.pos, g::MUL + 1, min as int);
+            }
+            next = match prefix(p, stack) {
                 Some(lhs) => {
                     stack.levels.push(Level {
                         min,
-                        compared: false,
+                        below: MUL + 1,
                         lhs,
                         pending: None,
                     });
+                    proof! {
+                        assert(run(*stack, base as int).drop_last() =~= waited);
+                        assert(stack.levels@.take(base as int) =~= below);
+                    }
                     Next::Operators
                 }
                 None => Next::Return(None),
-            }
+            };
         } else {
-            match advance(p, stack, base, next) {
-                ControlFlow::Continue(next) => next,
-                ControlFlow::Break(done) => return done,
-            }
-        };
+            next = Next::Return(pipeline::subquery(p, stack));
+        }
     }
 }
 
-/// One step of [`binary`] that is not an operand's parse: the finished call's value delivered to
-/// the one waiting for it, or the operator after the top call's left side.
-fn advance(
-    p: &mut Parser<'_>,
-    stack: &mut Stack,
-    base: usize,
-    next: Next,
-) -> ControlFlow<Option<CompletedMarker>, Next> {
-    let live = stack.levels.len() > base;
+/// A step of [`binary`]: a call has returned, to the level that waits for it on top of `stack`.
+#[verus_spec(r =>
+    with
+        Ghost(base): Ghost<int>,
+    requires
+        ready(*old(p)),
+        settled(old(stack).ctx),
+        0 <= base < old(stack).levels@.len(),
+        waits(run(*old(stack), base)),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        held(*final(stack), *old(stack), base),
+        final(stack).levels@.len() == old(stack).levels@.len(),
+        orderly(r, run(*final(stack), base), final(p)@),
+        r is Operators || r is Call,
+        !old(stack).ctx.search ==> final(p)@.level(old(p)@) && stands(
+            final(p)@,
+            old(p)@,
+            fin(old(p)@.toks, run(*old(stack), base), Some(old(p)@.pos)),
+            state(final(p)@, r, run(*final(stack), base)),
+        ),
+)]
+fn returned(p: &mut Parser<'_>, stack: &mut Stack) -> Next {
     let ctx = stack.ctx;
-    let top = stack.levels.last_mut().filter(|_| live);
-    match next {
-        Next::Call(_) | Next::Subquery => ControlFlow::Continue(next),
-        Next::Return(value) => {
-            let Some(top) = top else {
-                return ControlFlow::Break(value);
-            };
-            match top.pending.take() {
-                Some(Pending::Comparison(m)) => {
-                    top.lhs = m.complete(p, K::COMPARISON.raw());
-                }
-                Some(Pending::Chain(at, m)) => {
-                    if level(p, ctx) == at && chain_head(p, ctx, at) {
-                        top.pending = Some(Pending::Chain(at, m));
-                        return ControlFlow::Continue(Next::Call(at + 1));
-                    }
-                    top.lhs = m.complete(p, chain_node(at).raw());
-                }
-                None => {}
-            }
-            ControlFlow::Continue(Next::Operators)
-        }
-        Next::Operators => {
-            let Some(top) = top else {
-                return ControlFlow::Break(None);
-            };
-            let at = level(p, ctx);
-            if at == 0 || at < top.min || (at == CMP && top.compared) {
-                let done = stack.levels.pop().map(|level| level.lhs);
-                ControlFlow::Continue(Next::Return(done))
-            } else if at == CMP {
-                top.compared = true;
-                let m = top.lhs.precede(p);
-                match comparison_head(p, ctx) {
-                    Rhs::Operand => {
-                        top.pending = Some(Pending::Comparison(m));
-                        ControlFlow::Continue(Next::Call(ADD))
-                    }
-                    Rhs::Subquery => {
-                        if top.lhs.kind() != K::FIELD.raw() {
-                            p.error(pipeline::SUBQUERY_FIELD);
-                        }
-                        top.pending = Some(Pending::Comparison(m));
-                        ControlFlow::Continue(Next::Subquery)
-                    }
-                    Rhs::Done => {
-                        top.lhs = m.complete(p, K::COMPARISON.raw());
-                        ControlFlow::Continue(Next::Operators)
-                    }
-                }
+    proof! {
+        let was = run(*stack, base);
+        lemma_waits(was);
+        assert(was.last() == stack.levels@.last());
+        if let Some(Pending::Chain(at, _)) = was.last().pending {
+            let min = was.last().min as int;
+            if g::level(p@.toks, p@.pos) == at {
+                g::lemma_run(p@.toks, p@.pos, at as int, min);
             } else {
-                let m = top.lhs.precede(p);
-                if chain_head(p, ctx, at) {
-                    top.pending = Some(Pending::Chain(at, m));
-                    ControlFlow::Continue(Next::Call(at + 1))
-                } else {
-                    top.lhs = m.complete(p, chain_node(at).raw());
-                    ControlFlow::Continue(Next::Operators)
-                }
+                g::lemma_idle(p@.toks, p@.pos, at as int, at - 1, min);
             }
         }
     }
+    // In place: a level popped and pushed again is moved field by field, twice a step.
+    let last = stack.levels.len() - 1;
+    let Some(top) = stack.levels.get_mut(last) else {
+        return Next::Operators;
+    };
+    let next = match top.pending.take() {
+        Some(Pending::Comparison(m)) => {
+            top.lhs = m.complete(p, K::COMPARISON.raw());
+            Next::Operators
+        }
+        Some(Pending::Chain(at, m)) => {
+            if level(p, ctx) == at && chain_head(p, ctx, at) {
+                top.pending = Some(Pending::Chain(at, m));
+                Next::Call(at + 1)
+            } else {
+                top.below = at;
+                top.lhs = m.complete(p, chain_node(at).raw());
+                Next::Operators
+            }
+        }
+        None => Next::Operators,
+    };
+    proof! {
+        assert(stack.levels@.drop_last() =~= old(stack).levels@.drop_last());
+        lemma_run_ends(*old(stack), *stack, base);
+        let now = run(*stack, base);
+        lemma_waits(now);
+        // An operand with no reading leaves the levels below it none.
+        assert(fin(p@.toks, now.drop_last(), None) is None);
+    }
+    next
+}
+
+/// A step of [`binary`]: the operator after the left side of the level on top of `stack`.
+#[verus_spec(r =>
+    with
+        Ghost(base): Ghost<int>,
+    requires
+        ready(*old(p)),
+        settled(old(stack).ctx),
+        0 <= base < old(stack).levels@.len(),
+        orderly(Next::Operators, run(*old(stack), base), old(p)@),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        held(*final(stack), *old(stack), base),
+        orderly(r, run(*final(stack), base), final(p)@),
+        r is Subquery ==> old(stack).ctx.search,
+        !(r matches Next::Return(None)),
+        less(final(p)@, *final(stack), r, old(p)@, *old(stack), base),
+        !old(stack).ctx.search ==> final(p)@.level(old(p)@) && stands(
+            final(p)@,
+            old(p)@,
+            state(old(p)@, Next::Operators, run(*old(stack), base)),
+            state(final(p)@, r, run(*final(stack), base)),
+        ),
+)]
+fn operators(p: &mut Parser<'_>, stack: &mut Stack) -> Next {
+    let ctx = stack.ctx;
+    let at = level(p, ctx);
+    proof! {
+        let was = run(*stack, base);
+        assert(was.last() == stack.levels@.last());
+        let (min, below) = (was.last().min as int, was.last().below as int);
+        let now = g::level(p@.toks, p@.pos);
+        if min <= now < below {
+            g::lemma_idle(p@.toks, p@.pos, below - 1, now, min);
+            if now != g::CMP {
+                g::lemma_run(p@.toks, p@.pos, now, min);
+            } else {
+                g::lemma_compared(p@.toks, p@.pos, min);
+            }
+        } else if min <= below {
+            g::lemma_idle(p@.toks, p@.pos, below - 1, min - 1, min);
+        }
+    }
+    let last = stack.levels.len() - 1;
+    let Some(top) = stack.levels.get_mut(last) else {
+        return Next::Return(None);
+    };
+    if at == 0 || at < top.min || at >= top.below {
+        let lhs = top.lhs;
+        stack.levels.pop();
+        proof! {
+            assert(stack.levels@ =~= old(stack).levels@.drop_last());
+            lemma_run_ends(*old(stack), *stack, base);
+        }
+        return Next::Return(Some(lhs));
+    }
+    let m = top.lhs.precede(p);
+    let next = if at == CMP {
+        top.below = CMP;
+        match comparison_head(p, ctx) {
+            Rhs::Operand => {
+                top.pending = Some(Pending::Comparison(m));
+                Next::Call(ADD)
+            }
+            Rhs::Subquery => {
+                if top.lhs.kind().0 != K::FIELD.raw().0 {
+                    p.error(pipeline::SUBQUERY_FIELD);
+                }
+                top.pending = Some(Pending::Comparison(m));
+                Next::Subquery
+            }
+            Rhs::Done => {
+                top.lhs = m.complete(p, K::COMPARISON.raw());
+                Next::Operators
+            }
+        }
+    } else if chain_head(p, ctx, at) {
+        top.pending = Some(Pending::Chain(at, m));
+        Next::Call(at + 1)
+    } else {
+        top.below = at;
+        top.lhs = m.complete(p, chain_node(at).raw());
+        Next::Operators
+    };
+    proof! {
+        assert(stack.levels@.drop_last() =~= old(stack).levels@.drop_last());
+        lemma_run_ends(*old(stack), *stack, base);
+        let now = run(*stack, base);
+        lemma_waits(now);
+        // An operand with no reading leaves the levels below it none.
+        assert(fin(p@.toks, now.drop_last(), None) is None);
+    }
+    next
 }
 
 /// The node of a chain of level `at`.
+#[verus_verify]
 fn chain_node(at: u8) -> K {
     match at {
         OR => K::OR_EXPR,
@@ -544,36 +1014,61 @@ fn chain_node(at: u8) -> K {
 
 /// The start of one step of a chain of level `at`: its operator, at the operator (or, for AND, at
 /// the juxtaposed term, which has none to take). Whether an operand follows, to parse.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+        !ctx.search ==> old(p)@.cut() || g::level(old(p)@.toks, old(p)@.pos) == at,
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        r ==> final(p)@.live(),
+        !ctx.search ==> final(p)@.level(old(p)@) && (final(p)@.cut() || {
+            let next = g::operand_at(old(p)@.toks, old(p)@.pos, at as int);
+            if r {
+                &&& final(p)@.pos == next
+                &&& final(p)@.errors == old(p)@.errors
+                &&& g::on_any(old(p)@.toks, next, g::operands())
+            } else {
+                &&& final(p)@.errors.len() > old(p)@.errors.len()
+                &&& !g::on_any(old(p)@.toks, next, g::operands())
+            }
+        }),
+)]
 fn chain_head(p: &mut Parser<'_>, ctx: Ctx, at: u8) -> bool {
     if at != AND || at_and(p) {
         p.bump();
-        if !starts_operand(p, ctx) {
-            fail(
-                p,
-                ctx,
-                if at <= AND {
-                    EXPECTED_TERM
-                } else {
-                    EXPECTED_OPERAND
-                },
-            );
-            return false;
-        }
     }
-    true
+    if starts_operand(p, ctx) {
+        return true;
+    }
+    fail(
+        p,
+        ctx,
+        if at <= AND {
+            EXPECTED_TERM
+        } else {
+            EXPECTED_OPERAND
+        },
+    );
+    false
 }
 
 /// Whether the current token is a comparison operator, a negated word operator (`not in`)
 /// included.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::compares(p@.toks, p@.pos),
+)]
 fn comparison_operator(p: &Parser<'_>) -> bool {
-    let k = kind(p, 0);
-    SYMBOL_OPERATORS.contains(k.raw())
-        || k.is_word_operator()
-        || matches!(k, K::LEGACY_OPERATOR | K::BAD_MODIFIER)
-        || (k == K::NOT_KW && kind(p, 1).is_word_operator())
+    proof! { reveal(g::compares); }
+    on_any(p, 0, COMPARISON_OPERATORS) || (on(p, 0, K::NOT_KW) && on_any(p, 1, WORD_OPERATORS))
 }
 
 /// What [`comparison_head`] leaves to parse of a comparison's right side.
+#[verus_verify]
 enum Rhs {
     /// A value, by `binary` at ADD.
     Operand,
@@ -583,20 +1078,63 @@ enum Rhs {
     Done,
 }
 
-/// The operator of a comparison, and its right side when that is a list: what is still to be
-/// parsed.
-fn comparison_head(p: &mut Parser<'_>, ctx: Ctx) -> Rhs {
-    if kind(p, 0) == K::NOT_KW {
-        p.bump();
-    }
-    let operator = kind(p, 0);
-    if operator == K::BAD_MODIFIER {
+/// The operator of a comparison, after its `not`. Whether it takes a list.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        final(p)@.level(old(p)@),
+        old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
+        final(p)@.cut() || {
+            let (t, i) = (old(p)@.toks, old(p)@.pos);
+            &&& i < t.len() ==> final(p)@.pos == i + 1
+            &&& (final(p)@.errors.len() > old(p)@.errors.len()) == g::on(t, i, K::BAD_MODIFIER)
+            &&& r == g::listed(t, i)
+        },
+)]
+fn operator(p: &mut Parser<'_>) -> bool {
+    if on(p, 0, K::BAD_MODIFIER) {
         p.error(BAD_MODIFIER);
     }
+    let list = on_any(p, 0, LIST_OPERATORS);
     p.bump();
-    let list = operator.is_word_operator() || operator == K::LEGACY_OPERATOR;
-    if list && kind(p, 0) == K::L_PAREN {
-        if ctx.search && operator == K::IN_KW && pipeline::opens_subquery(p) {
+    list
+}
+
+/// The operator of a comparison, and its right side when that is a list: what is still to be
+/// parsed.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+        !ctx.search ==> old(p)@.cut() || g::level(old(p)@.toks, old(p)@.pos) == CMP,
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
+        !(r is Done) ==> final(p)@.live(),
+        r is Subquery ==> ctx.search,
+        !ctx.search ==> final(p)@.level(old(p)@) && stands(
+            final(p)@,
+            old(p)@,
+            g::comparison(old(p)@.toks, old(p)@.pos),
+            if r is Operand {
+                g::binary(final(p)@.toks, final(p)@.pos, g::ADD as int)
+            } else {
+                Some(final(p)@.pos)
+            },
+        ),
+)]
+fn comparison_head(p: &mut Parser<'_>, ctx: Ctx) -> Rhs {
+    proof! { reveal(g::compares); }
+    if on(p, 0, K::NOT_KW) {
+        p.bump();
+    }
+    let subquery = ctx.search && on(p, 0, K::IN_KW);
+    let list = operator(p);
+    if list && on(p, 0, K::L_PAREN) {
+        if subquery && pipeline::opens_subquery(p) {
             return Rhs::Subquery;
         }
         list_operand(p, ctx);
@@ -609,26 +1147,53 @@ fn comparison_head(p: &mut Parser<'_>, ctx: Ctx) -> Rhs {
 }
 
 /// `( literal { , literal } )`, the operand of a word operator.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        old(p)@.cut() || g::on(old(p)@.toks, old(p)@.pos, K::L_PAREN),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, g::items(old(p)@.toks, old(p)@.pos + 1)),
+)]
 fn list_operand(p: &mut Parser<'_>, ctx: Ctx) {
     let m = p.start();
     p.bump();
-    if kind(p, 0) == K::R_PAREN {
+    if on(p, 0, K::R_PAREN) {
         p.error(EMPTY_LIST);
     } else {
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                ready(*p),
+                p@.level(old(p)@),
+            invariant_except_break
+                stands(
+                    p@,
+                    old(p)@,
+                    g::items(old(p)@.toks, old(p)@.pos + 1),
+                    g::items(p@.toks, p@.pos),
+                ),
+            ensures
+                stands(
+                    p@,
+                    old(p)@,
+                    g::items(old(p)@.toks, old(p)@.pos + 1),
+                    g::closed(p@.toks, p@.pos),
+                ),
+            decreases p@.left(),
+        ))]
         loop {
-            if LITERALS.contains(p.nth(0)) || (kind(p, 0) == K::MINUS && kind(p, 1) == K::NUMBER) {
+            if on_any(p, 0, LITERALS) || (on(p, 0, K::MINUS) && on(p, 1, K::NUMBER)) {
                 signed_literal(p);
             } else {
-                p.err_until(
-                    if kind(p, 0) == K::PIPE && !ctx.search {
-                        PIPE
-                    } else {
-                        EXPECTED_LITERAL
-                    },
-                    K::set(&[K::COMMA, K::R_PAREN]),
-                );
+                let message = if !ctx.search && on(p, 0, K::PIPE) {
+                    PIPE
+                } else {
+                    EXPECTED_LITERAL
+                };
+                p.err_until(message, K::set(&[K::COMMA, K::R_PAREN]));
             }
-            if kind(p, 0) == K::COMMA {
+            if on(p, 0, K::COMMA) {
                 p.bump();
             } else {
                 break;
@@ -640,9 +1205,24 @@ fn list_operand(p: &mut Parser<'_>, ctx: Ctx) {
 }
 
 /// A literal of a list, which may carry a sign.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.cut() || old(p)@.pos + if g::on(old(p)@.toks, old(p)@.pos, K::MINUS) {
+            1int
+        } else {
+            0
+        } < old(p)@.toks.len(),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(
+            old(p)@,
+            Some(old(p)@.pos + if g::on(old(p)@.toks, old(p)@.pos, K::MINUS) { 2int } else { 1 }),
+        ),
+)]
 fn signed_literal(p: &mut Parser<'_>) {
     let m = p.start();
-    if kind(p, 0) == K::MINUS {
+    if on(p, 0, K::MINUS) {
         p.bump();
     }
     p.bump();
@@ -650,10 +1230,20 @@ fn signed_literal(p: &mut Parser<'_>) {
 }
 
 /// `("!" | "not" | "-") prefix | primary`. Called only where an operand starts.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        settled(old(stack).ctx),
+    ensures
+        ready(*final(p)),
+        !old(stack).ctx.search && r is None ==> final(p)@.cut(),
+        kept(*final(stack), *old(stack)),
+        takes(final(p)@, old(p)@, old(stack).ctx.search, g::prefix(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 3nat,
+)]
 fn prefix(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
-    if !(matches!(kind(p, 0), K::BANG | K::NOT_KW | K::MINUS)
-        || (kind(p, 0) == K::PLUS && stack.ctx.search))
-    {
+    if !(on_any(p, 0, PREFIXES) || (stack.ctx.search && on(p, 0, K::PLUS))) {
         return if stack.ctx.search {
             pipeline::primary(p, stack)
         } else {
@@ -675,43 +1265,78 @@ fn prefix(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
 }
 
 /// A group, a field set, a call, `*`, a shortcut, a regex shorthand, a field or a literal.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        settled(old(stack).ctx),
+        old(p)@.cut() || !g::on_any(old(p)@.toks, old(p)@.pos, g::prefixes()),
+    ensures
+        ready(*final(p)),
+        !old(stack).ctx.search && r is None ==> final(p)@.cut(),
+        kept(*final(stack), *old(stack)),
+        takes(final(p)@, old(p)@, old(stack).ctx.search, g::prefix(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 2nat,
+)]
 fn primary(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
-    match kind(p, 0) {
-        K::L_PAREN => paren_expr(p, stack),
-        K::IDENT if touches(p, 0) && kind(p, 1) == K::L_PAREN => {
-            if is_field_set_name(p.current_text()) {
-                field_set(p, stack.ctx)
-            } else {
-                call(p, stack)
-            }
+    if on(p, 0, K::L_PAREN) {
+        paren_expr(p, stack)
+    } else if on(p, 0, K::IDENT) && on(p, 1, K::L_PAREN) && p.touches(0) {
+        if is_field_set_name(p.nth_text(0)) {
+            Some(field_set(p, stack.ctx))
+        } else {
+            call(p, stack)
         }
-        _ => simple(p, stack.ctx),
+    } else {
+        Some(simple(p, stack.ctx))
     }
 }
 
 /// An operand of [`primary`] that holds no expression.
-fn simple(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
-    match kind(p, 0) {
-        K::IDENT | K::BACKTICK_NAME => Some(field(p, ctx)),
-        K::SHORTCUT => Some(single(p, K::SHORTCUT_FIELD)),
-        K::REGEX_STRING => Some(single(p, K::REGEX_SHORTHAND)),
-        K::STAR => Some(single(p, K::ALL_FIELDS)),
-        K::STRING
-        | K::RAW_STRING
-        | K::TRIPLE_STRING
-        | K::NUMBER
-        | K::TRUE_KW
-        | K::FALSE_KW
-        | K::NULL_KW => Some(single(p, K::LITERAL)),
-        K::BAD_NUMBER | K::ERROR_TOKEN => bad_token(p, ctx),
-        _ => {
-            fail(p, ctx, EXPECTED_OPERAND);
-            None
-        }
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        !ctx.search && !g::on_any(old(p)@.toks, old(p)@.pos, g::prefixes()) && !g::on(
+            old(p)@.toks,
+            old(p)@.pos,
+            K::L_PAREN,
+        ) && !g::calls(old(p)@.toks, old(p)@.pos) ==> final(p)@.reads(
+            old(p)@,
+            g::prefix(old(p)@.toks, old(p)@.pos),
+        ),
+        final(p)@.follows(old(p)@),
+        final(p)@.left() < old(p)@.left(),
+)]
+fn simple(p: &mut Parser<'_>, ctx: Ctx) -> CompletedMarker {
+    if on(p, 0, K::IDENT) || on(p, 0, K::BACKTICK_NAME) {
+        return field(p, ctx);
     }
+    if on_any(p, 0, SINGLES) {
+        let node = match kind(p, 0) {
+            K::SHORTCUT => K::SHORTCUT_FIELD,
+            K::REGEX_STRING => K::REGEX_SHORTHAND,
+            K::STAR => K::ALL_FIELDS,
+            _ => K::LITERAL,
+        };
+        return single(p, node);
+    }
+    let message = describe(p, ctx);
+    bad_token(p, message)
 }
 
 /// A node of one token.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        old(p)@.live() ==> final(p)@.reads(old(p)@, Some(old(p)@.pos + 1)),
+        final(p)@.follows(old(p)@),
+        old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
+)]
 fn single(p: &mut Parser<'_>, node: K) -> CompletedMarker {
     let m = p.start();
     p.bump();
@@ -719,18 +1344,42 @@ fn single(p: &mut Parser<'_>, node: K) -> CompletedMarker {
 }
 
 /// Whether `name` is `any` or `all`, in any case.
+#[verus_spec(r => ensures r == (g::is(name@, "any"@) || g::is(name@, "all"@)))]
 fn is_field_set_name(name: &str) -> bool {
-    name.eq_ignore_ascii_case("any") || name.eq_ignore_ascii_case("all")
+    is(name, "any") || is(name, "all")
 }
 
 /// `( expr )`.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        settled(old(stack).ctx),
+        old(p)@.cut() || g::on(old(p)@.toks, old(p)@.pos, K::L_PAREN),
+    ensures
+        ready(*final(p)),
+        !old(stack).ctx.search && r is None ==> final(p)@.cut(),
+        kept(*final(stack), *old(stack)),
+        takes(final(p)@, old(p)@, old(stack).ctx.search, g::prefix(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 1nat,
+)]
 fn paren_expr(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
+    proof! {
+        assert(!g::operands().contains(K::R_PAREN.code()));
+        assert(!g::prefixes().contains(K::L_PAREN.code()));
+        let (t, next) = (p@.toks, p@.pos + 1);
+        assert(g::expr_at(t, next) == if g::on_any(t, next, g::operands()) {
+            g::expr(t, next)
+        } else {
+            None
+        });
+    }
     if !p.enter() {
         return None;
     }
     let m = p.start();
     p.bump();
-    if kind(p, 0) == K::R_PAREN {
+    if on(p, 0, K::R_PAREN) {
         p.error(EMPTY_GROUP);
     } else if starts_operand(p, stack.ctx) {
         expr(p, stack);
@@ -749,6 +1398,13 @@ fn paren_expr(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> 
 
 /// The `)` of a group, a list or a call. Where it is not, the token there says which fault it is:
 /// the end of the text is a missing `)`; anything else is a token that does not fit.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, g::closed(old(p)@.toks, old(p)@.pos)),
+)]
 fn close_paren(p: &mut Parser<'_>, ctx: Ctx) {
     if p.eat(K::R_PAREN.raw()) {
         return;
@@ -763,29 +1419,55 @@ fn close_paren(p: &mut Parser<'_>, ctx: Ctx) {
 /// `name accessors`: a field path, with its `[*]` accessors and the segments after them. In a hunt
 /// a key can be quoted (`field."key"`), a `$` can stand before the name, and a segment before a
 /// `(` is a method ([`pipeline::primary`] reads it).
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        final(p)@.left() < old(p)@.left(),
+        !ctx.search && !g::on(old(p)@.toks, old(p)@.pos, K::ERROR_TOKEN) ==> final(p)@.reads(
+            old(p)@,
+            g::accessors(old(p)@.toks, old(p)@.pos + 1),
+        ),
+)]
 fn field(p: &mut Parser<'_>, ctx: Ctx) -> CompletedMarker {
     let m = p.start();
-    if kind(p, 0) == K::ERROR_TOKEN {
+    if on(p, 0, K::ERROR_TOKEN) {
         p.bump_as(K::DOLLAR.raw());
     }
-    let mut dotted = ctx.search && p.current_text().ends_with('.');
+    let mut open = ctx.search && pipeline::ends_in_dot(p);
     p.bump();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            p@.follows(old(p)@),
+            p@.left() < old(p)@.left(),
+            !ctx.search ==> !open,
+            !ctx.search && !g::on(old(p)@.toks, old(p)@.pos, K::ERROR_TOKEN) ==> p@.level(old(p)@)
+                && stands(
+                p@,
+                old(p)@,
+                g::accessors(old(p)@.toks, old(p)@.pos + 1),
+                g::accessors(p@.toks, p@.pos),
+            ),
+        ensures
+            !ctx.search ==> p@.cut() || !g::on(p@.toks, p@.pos, K::L_BRACK),
+        decreases p@.left(),
+    ))]
     loop {
-        if kind(p, 0) == K::L_BRACK {
+        if on(p, 0, K::L_BRACK) {
             accessor(p, ctx);
-        } else if pipeline::at_quoted_key(p, dotted) {
+        } else if open && pipeline::at_quoted_key(p) {
             single(p, K::QUOTED_KEY);
         } else {
             break;
         }
-        dotted = false;
+        open = false;
         // `resources[*].name`: the next segment touches the bracket.
-        if kind(p, 0) == K::IDENT
-            && p.current_text().starts_with('.')
-            && touches_previous(p)
-            && !(ctx.search && kind(p, 1) == K::L_PAREN && touches(p, 0))
-        {
-            dotted = ctx.search && p.current_text().ends_with('.');
+        if segment(p) && !(ctx.search && on(p, 1, K::L_PAREN) && p.touches(0)) {
+            open = ctx.search && pipeline::ends_in_dot(p);
             p.bump();
         }
     }
@@ -793,23 +1475,38 @@ fn field(p: &mut Parser<'_>, ctx: Ctx) -> CompletedMarker {
 }
 
 /// `[ * ]`, `[ digits ]`, `[ string ]`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        final(p)@.left() < old(p)@.left(),
+        final(p)@.reads(
+            old(p)@,
+            if g::on_any(old(p)@.toks, old(p)@.pos + 1, g::keys()) && g::on(
+                old(p)@.toks,
+                old(p)@.pos + 2,
+                K::R_BRACK,
+            ) {
+                Some(old(p)@.pos + 3)
+            } else {
+                None
+            },
+        ),
+)]
 fn accessor(p: &mut Parser<'_>, ctx: Ctx) {
     let m = p.start();
     p.bump();
-    if matches!(
-        kind(p, 0),
-        K::STAR | K::NUMBER | K::STRING | K::RAW_STRING | K::TRIPLE_STRING
-    ) {
+    if on_any(p, 0, KEYS) {
         p.bump();
     } else {
-        p.err_until(
-            if kind(p, 0) == K::PIPE && !ctx.search {
-                PIPE
-            } else {
-                EXPECTED_ACCESSOR
-            },
-            K::set(&[K::R_BRACK]),
-        );
+        let message = if !ctx.search && on(p, 0, K::PIPE) {
+            PIPE
+        } else {
+            EXPECTED_ACCESSOR
+        };
+        p.err_until(message, K::set(&[K::R_BRACK]));
     }
     if !p.eat(K::R_BRACK.raw()) {
         if p.at_eof() {
@@ -823,43 +1520,127 @@ fn accessor(p: &mut Parser<'_>, ctx: Ctx) {
 
 /// `any(f, …)` and `all(f, …)`: bare field names; a string is the parser's to read and the
 /// checks' to refuse.
-fn field_set(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        old(p)@.cut() || g::on(old(p)@.toks, old(p)@.pos + 1, K::L_PAREN),
+    ensures
+        ready(*final(p)),
+        takes(
+            final(p)@,
+            old(p)@,
+            ctx.search,
+            g::fields(old(p)@.toks, old(p)@.pos + 2),
+        ),
+)]
+fn field_set(p: &mut Parser<'_>, ctx: Ctx) -> CompletedMarker {
     let m = p.start();
-    let name = if p.current_text().eq_ignore_ascii_case("any") {
+    let name = if is(p.nth_text(0), "any") {
         K::ANY_KW
     } else {
         K::ALL_KW
     };
     p.bump_as(name.raw());
     p.bump();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            p@.follows(old(p)@),
+            p@.left() < old(p)@.left(),
+            !ctx.search ==> p@.level(old(p)@),
+        invariant_except_break
+            !ctx.search ==> stands(
+                p@,
+                old(p)@,
+                g::fields(old(p)@.toks, old(p)@.pos + 2),
+                g::fields(p@.toks, p@.pos),
+            ),
+        ensures
+            !ctx.search ==> stands(
+                p@,
+                old(p)@,
+                g::fields(old(p)@.toks, old(p)@.pos + 2),
+                g::closed(p@.toks, p@.pos),
+            ),
+        decreases p@.left(),
+    ))]
     loop {
-        match kind(p, 0) {
-            K::IDENT | K::BACKTICK_NAME => {
-                field(p, ctx);
-            }
-            K::STRING | K::RAW_STRING | K::TRIPLE_STRING => {
-                single(p, K::LITERAL);
-            }
-            _ => {
-                fail(p, ctx, EXPECTED_FIELD);
-                break;
-            }
+        if on(p, 0, K::IDENT) || on(p, 0, K::BACKTICK_NAME) {
+            field(p, ctx);
+        } else if on_any(p, 0, STRINGS) {
+            single(p, K::LITERAL);
+        } else {
+            fail(p, ctx, EXPECTED_FIELD);
+            break;
         }
-        if kind(p, 0) == K::COMMA {
+        if on(p, 0, K::COMMA) {
             p.bump();
         } else {
             break;
         }
     }
     close_paren(p, ctx);
-    Some(m.complete(p, K::FIELD_SET.raw()))
+    m.complete(p, K::FIELD_SET.raw())
 }
 
 /// `name ( [ expr { , expr } ] )`, and the method calls chained after it (`s.substr(1).len()`).
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        settled(old(stack).ctx),
+        old(p)@.cut() || g::on(old(p)@.toks, old(p)@.pos + 1, K::L_PAREN),
+    ensures
+        ready(*final(p)),
+        !old(stack).ctx.search && r is None ==> final(p)@.cut(),
+        kept(*final(stack), *old(stack)),
+        !old(stack).ctx.search && g::calls(old(p)@.toks, old(p)@.pos) ==> final(p)@.reads(
+            old(p)@,
+            g::call(old(p)@.toks, old(p)@.pos),
+        ),
+        final(p)@.follows(old(p)@),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 1nat,
+)]
 fn call(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
     if !Chain::call(p, stack) {
         return None;
     }
+    proof! {
+        assert(old(p).wf());
+        g::lemma_more(p@.toks, old(p)@.pos + 2);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            0 <= old(p)@.depth,
+            settled(stack.ctx),
+            settled(old(stack).ctx),
+            calling(*stack, *old(stack)),
+            p@.follows(old(p)@),
+            p@.left() < old(p)@.left(),
+        invariant_except_break
+            stack.chains@.last().sound(stack.ctx.search),
+            !stack.ctx.search && g::calls(old(p)@.toks, old(p)@.pos) ==> stands(
+                p@,
+                old(p)@,
+                g::call(old(p)@.toks, old(p)@.pos),
+                stack.chains@.last().rest(p@.toks, p@.pos),
+            ),
+            !stack.ctx.search ==> p@.cut() || p@.depth == old(p)@.depth
+                + stack.chains@.last().levels(),
+        ensures
+            stack.chains@.last().done is Some,
+            !stack.ctx.search && g::calls(old(p)@.toks, old(p)@.pos) ==> stands(
+                p@,
+                old(p)@,
+                g::call(old(p)@.toks, old(p)@.pos),
+                Some(p@.pos),
+            ),
+            !stack.ctx.search ==> p@.level(old(p)@),
+        decreases p@.left(),
+    ))]
     while Chain::step(p, stack) {
         expr(p, stack);
     }
@@ -872,6 +1653,7 @@ fn call(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
 /// machine's stack one small frame a level, wherever in a chain it stands (#4123: with a frame for
 /// the chain and one for the arguments, `f(a).g(` nested a thousand times overflowed 1 MB in a
 /// debug build on Windows).
+#[verus_verify]
 struct Chain {
     /// The node of the last finished call, or the operand.
     done: Option<CompletedMarker>,
@@ -886,6 +1668,7 @@ struct Chain {
 }
 
 /// A call whose `(` is read.
+#[verus_verify]
 struct Arguments {
     /// The call's node, and its list's.
     call: Marker,
@@ -896,9 +1679,22 @@ struct Arguments {
     clause: Option<Marker>,
 }
 
+#[verus_verify]
 impl Arguments {
     /// The arguments of the call `call`, at their `(`. In a hunt the words that end an argument are
     /// not those of the stage, which `pipeline::primary` puts back.
+    #[verus_spec(r =>
+        requires
+            ready(*old(p)),
+            settled(old(stack).ctx),
+        ensures
+            ready(*final(p)),
+            kept(*final(stack), *old(stack)),
+            r.first,
+            r.clause is None,
+            final(p)@.follows(old(p)@),
+            final(p)@.steps(old(p)@),
+    )]
     fn open(p: &mut Parser<'_>, stack: &mut Stack, call: Marker) -> Self {
         let list = p.start();
         p.bump();
@@ -910,11 +1706,94 @@ impl Arguments {
             clause: None,
         }
     }
+
+    /// Whether an expression stands next in the arguments: the first, after a `,`, or, in a hunt,
+    /// after the `where` that ends an aggregate's argument, whose clause is then open.
+    #[inline(never)]
+    #[verus_spec(r =>
+        requires
+            ready(*old(p)),
+            settled(ctx),
+            !ctx.search ==> old(self).clause is None,
+        ensures
+            ready(*final(p)),
+            !final(self).first,
+            !ctx.search ==> final(self).clause is None,
+            final(p)@.follows(old(p)@),
+            r ==> final(p)@.live(),
+            !ctx.search ==> final(p)@.level(old(p)@) && stands(
+                final(p)@,
+                old(p)@,
+                old(self).rest(old(p)@.toks, old(p)@.pos),
+                if r {
+                    g::arguments(final(p)@.toks, final(p)@.pos)
+                } else {
+                    g::closed(final(p)@.toks, final(p)@.pos)
+                },
+            ),
+            !ctx.search && r ==> final(p)@.cut() || g::on_any(
+                final(p)@.toks,
+                final(p)@.pos,
+                g::operands(),
+            ),
+    )]
+    fn next(&mut self, p: &mut Parser<'_>, ctx: Ctx) -> bool {
+        if self.first {
+            self.first = false;
+            if on(p, 0, K::R_PAREN) {
+                return false;
+            }
+        } else {
+            if let Some(open) = self.clause.take() {
+                open.complete(p, K::WHERE_CLAUSE.raw());
+            } else if ctx.search {
+                self.clause = pipeline::where_clause(p, ctx);
+                if self.clause.is_some() {
+                    return true;
+                }
+            }
+            // Asked by kind, not `eat`: what a missing `)` says it expected is the `)`.
+            if !on(p, 0, K::COMMA) {
+                return false;
+            }
+            p.bump();
+        }
+        let found = starts_operand(p, ctx);
+        if !found {
+            fail(p, ctx, EXPECTED_ARGUMENT);
+        }
+        found
+    }
 }
 
+#[verus_verify]
 impl Chain {
     /// Opens the call the parser is at. Whether the limit has room for it.
     #[inline(never)]
+    #[verus_spec(r =>
+        requires
+            ready(*old(p)),
+            old(p)@.live(),
+            settled(old(stack).ctx),
+        ensures
+            ready(*final(p)),
+            settled(final(stack).ctx),
+            final(p)@.follows(old(p)@),
+            final(p)@.left() < old(p)@.left(),
+            !r ==> final(p)@.cut() && kept(*final(stack), *old(stack)),
+            r ==> {
+                &&& calling(*final(stack), *old(stack))
+                &&& final(stack).chains@.last().sound(old(stack).ctx.search)
+                &&& final(stack).chains@.last().open is Some
+                &&& final(stack).chains@.last().open->0.first
+                &&& final(stack).chains@.last().links == 0
+                &&& final(p)@.cut() || {
+                    &&& final(p)@.depth == old(p)@.depth + 1
+                    &&& final(p)@.errors == old(p)@.errors
+                    &&& final(p)@.pos == old(p)@.pos + 2 || old(p)@.pos + 1 >= old(p)@.toks.len()
+                }
+            },
+    )]
     fn call(p: &mut Parser<'_>, stack: &mut Stack) -> bool {
         if !p.enter() {
             return false;
@@ -928,6 +1807,7 @@ impl Chain {
             links: 0,
             postfix: false,
         });
+        proof! { assert(stack.chains@.drop_last() =~= old(stack).chains@); }
         true
     }
 
@@ -944,31 +1824,96 @@ impl Chain {
 
     /// The node of the innermost chain, which is over.
     #[inline(never)]
+    #[verus_spec(r =>
+        ensures
+            final(stack).levels == old(stack).levels,
+            final(stack).ctx == old(stack).ctx,
+            old(stack).chains@.len() > 0 ==> final(stack).chains@ == old(stack).chains@.drop_last()
+                && r == old(stack).chains@.last().done,
+    )]
     fn finish(stack: &mut Stack) -> Option<CompletedMarker> {
-        stack.chains.pop().and_then(|chain| chain.done)
+        match stack.chains.pop() {
+            Some(chain) => chain.done,
+            None => None,
+        }
     }
 
     /// Reads the innermost chain up to its next argument, over the ends of calls and the links after
     /// them. Whether an expression stands next; where none does, the chain is over.
     #[inline(never)]
+    #[verus_spec(r =>
+        requires
+            ready(*old(p)),
+            settled(old(stack).ctx),
+            old(stack).chains@.len() > 0,
+            old(stack).chains@.last().sound(old(stack).ctx.search),
+            !old(stack).ctx.search ==> old(p)@.cut() || old(p)@.depth
+                >= old(stack).chains@.last().levels(),
+        ensures
+            ready(*final(p)),
+            settled(final(stack).ctx),
+            final(p)@.follows(old(p)@),
+            final(stack).levels@ == old(stack).levels@,
+            same(final(stack).ctx, old(stack).ctx),
+            final(stack).chains@.len() == old(stack).chains@.len(),
+            final(stack).chains@.drop_last() == old(stack).chains@.drop_last(),
+            old(stack).chains@.last().steps(
+                old(p)@,
+                final(stack).chains@.last(),
+                final(p)@,
+                r,
+                old(stack).ctx.search,
+            ),
+    )]
     fn step(p: &mut Parser<'_>, stack: &mut Stack) -> bool {
         let Some(mut chain) = stack.chains.pop() else {
             return false;
         };
         let found = chain.advance(p, stack);
         stack.chains.push(chain);
+        proof! { assert(stack.chains@.drop_last() =~= old(stack).chains@.drop_last()); }
         found
     }
 
     /// [`Chain::step`], on the chain itself.
+    #[verus_spec(r =>
+        requires
+            ready(*old(p)),
+            settled(old(stack).ctx),
+            old(self).sound(old(stack).ctx.search),
+            !old(stack).ctx.search ==> old(p)@.cut() || old(p)@.depth >= old(self).levels(),
+        ensures
+            ready(*final(p)),
+            kept(*final(stack), *old(stack)),
+            final(p)@.follows(old(p)@),
+            old(self).steps(old(p)@, *final(self), final(p)@, r, old(stack).ctx.search),
+    )]
     fn advance(&mut self, p: &mut Parser<'_>, stack: &mut Stack) -> bool {
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                ready(*p),
+                settled(old(stack).ctx),
+                kept(*stack, *old(stack)),
+                p@.follows(old(p)@),
+                self.sound(old(stack).ctx.search),
+                !stack.ctx.search ==> {
+                    &&& stands(
+                        p@,
+                        old(p)@,
+                        old(self).rest(old(p)@.toks, old(p)@.pos),
+                        self.rest(p@.toks, p@.pos),
+                    )
+                    &&& p@.cut() || p@.depth - self.levels() == old(p)@.depth - old(self).levels()
+                    &&& p@.cut() || p@.depth >= self.levels()
+                },
+            decreases p@.left(),
+        ))]
         loop {
-            if let Some(open) = &mut self.open
-                && next_argument(p, stack, &mut open.first, &mut open.clause)
-            {
-                return true;
-            }
-            if let Some(open) = self.open.take() {
+            if let Some(mut open) = self.open.take() {
+                if open.next(p, stack.ctx) {
+                    self.open = Some(open);
+                    return true;
+                }
                 close_paren(p, stack.ctx);
                 open.list.complete(p, K::ARG_LIST.raw());
                 // The first call's level ends with it; a link's, with the chain.
@@ -978,15 +1923,14 @@ impl Chain {
                 self.done = Some(open.call.complete(p, self.node().raw()));
             }
             if !self.link(p, stack) {
-                for _ in 0..self.links {
-                    p.exit();
-                }
+                leave(p, self.links);
                 return false;
             }
         }
     }
 
     /// The node of a link.
+    #[verus_verify]
     fn node(&self) -> K {
         if self.postfix {
             K::METHOD_CALL
@@ -997,18 +1941,53 @@ impl Chain {
 
     /// Opens the next link: `.name(`, or in a postfix chain a path too (`.name`), which is done at
     /// once. Each touches what it follows. Whether there was one, within the limit.
+    #[verus_spec(r =>
+        requires
+            ready(*old(p)),
+            settled(old(stack).ctx),
+            old(self).sound(old(stack).ctx.search),
+            old(self).open is None,
+        ensures
+            ready(*final(p)),
+            kept(*final(stack), *old(stack)),
+            final(self).sound(old(stack).ctx.search),
+            final(p)@.follows(old(p)@),
+            r ==> final(p)@.left() < old(p)@.left(),
+            !r ==> final(self).links == old(self).links && final(self).open is None,
+            !old(stack).ctx.search && !old(self).postfix ==> {
+                &&& stands(
+                    final(p)@,
+                    old(p)@,
+                    g::methods(old(p)@.toks, old(p)@.pos),
+                    if r {
+                        final(self).rest(final(p)@.toks, final(p)@.pos)
+                    } else {
+                        Some(final(p)@.pos)
+                    },
+                )
+                &&& final(p)@.cut() || if r {
+                    &&& final(p)@.depth == old(p)@.depth + 1
+                    &&& final(self).open is Some
+                    &&& old(p)@.depth >= old(self).links ==> final(self).links == old(self).links
+                        + 1
+                } else {
+                    final(p)@.depth == old(p)@.depth
+                }
+            },
+    )]
     fn link(&mut self, p: &mut Parser<'_>, stack: &mut Stack) -> bool {
-        let Some(done) = self.done.take_if(|_| {
-            kind(p, 0) == K::IDENT && p.current_text().starts_with('.') && touches_previous(p)
-        }) else {
-            return false;
-        };
-        let method = kind(p, 1) == K::L_PAREN && touches(p, 0);
-        if !(method || self.postfix) || !p.enter() {
-            self.done = Some(done);
+        if !segment(p) {
             return false;
         }
-        self.links += 1;
+        let method = on(p, 1, K::L_PAREN) && p.touches(0);
+        proof! { g::lemma_more(p@.toks, p@.pos + 2); }
+        if !(method || self.postfix) || !p.enter() {
+            return false;
+        }
+        let Some(done) = self.done.take() else {
+            return false;
+        };
+        self.links = self.links.saturating_add(1);
         let call = done.precede(p);
         // A full tree budget (`TREE_BUDGET`) takes the rest of the text here, a link's `(` with it.
         let method = method && !(self.postfix && p.at_eof());
@@ -1022,37 +2001,336 @@ impl Chain {
     }
 }
 
-/// Whether an expression stands next in a call's arguments: the `first`, after a `,`, or, in a
-/// hunt, after the `where` that ends an aggregate's argument, whose clause is open in `clause`.
-#[inline(never)]
-fn next_argument(
-    p: &mut Parser<'_>,
-    stack: &mut Stack,
-    first: &mut bool,
-    clause: &mut Option<Marker>,
-) -> bool {
-    if std::mem::take(first) {
-        if kind(p, 0) == K::R_PAREN {
-            return false;
-        }
-    } else {
-        if let Some(open) = clause.take() {
-            open.complete(p, K::WHERE_CLAUSE.raw());
-        } else {
-            *clause = pipeline::where_clause(p, stack.ctx);
-            if clause.is_some() {
-                return true;
-            }
-        }
-        // Asked by kind, not `eat`: what a missing `)` says it expected is the `)`.
-        if kind(p, 0) != K::COMMA {
-            return false;
-        }
-        p.bump();
+/// Leaves the levels that `links` links entered.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        final(p)@.pos == old(p)@.pos,
+        final(p)@.errors == old(p)@.errors,
+        final(p)@.halted == old(p)@.halted,
+        old(p)@.depth >= links ==> final(p)@.depth == old(p)@.depth - links,
+)]
+fn leave(p: &mut Parser<'_>, links: u32) {
+    let mut left = links;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            left <= links,
+            p@.follows(old(p)@),
+            p@.pos == old(p)@.pos,
+            p@.errors == old(p)@.errors,
+            p@.halted == old(p)@.halted,
+            old(p)@.depth >= links ==> p@.depth == old(p)@.depth - (links - left),
+        decreases left,
+    ))]
+    while left > 0 {
+        p.exit();
+        left -= 1;
     }
-    let found = starts_operand(p, stack.ctx);
-    if !found {
-        fail(p, stack.ctx, EXPECTED_ARGUMENT);
-    }
-    found
 }
+
+// The contract: what the code above is proved against, with `crate::grammar`. Ghost only, erased
+// from a normal build.
+verus! {
+
+broadcast use {group_follows, crate::grammar::lemma_errors};
+
+/// The lexemes of `source`: what `lexemes` returns.
+pub uninterp spec fn lexemes_of(source: Seq<char>) -> Seq<Lexeme>;
+
+/// What the errors of `parse` say of the tokens `t`.
+spec fn verdict(parse: Parse, t: Seq<Tok>) -> bool {
+    if parse.errors@.len() == 0 {
+        // No error: the grammar accepts, whatever the limits did.
+        g::accepts(t)
+    } else {
+        // An error: the grammar refuses, or an error says which limit was hit.
+        !g::accepts(t) || limited(kinds_of(parse.errors@))
+    }
+}
+
+/// No token has the kind that stands for the end.
+spec fn lexed(t: Seq<Tok>) -> bool {
+    forall|i: int| 0 <= i < t.len() ==> (#[trigger] t[i]).kind.0 != K::EOF.code()
+}
+
+/// What every rule needs, and keeps.
+spec fn ready(p: Parser<'_>) -> bool {
+    p.wf() && p@.eof.0 == K::EOF.code() && lexed(p@.toks)
+}
+
+/// A rule body has no stage, so no word of one.
+spec fn settled(ctx: Ctx) -> bool {
+    !ctx.search ==> ctx.stops is Nothing && !ctx.computes
+}
+
+/// A rule leaves on the stack what it finds there.
+spec fn kept(new: Stack, old: Stack) -> bool {
+    &&& new.levels@ == old.levels@
+    &&& new.chains@ == old.chains@
+    &&& same(new.ctx, old.ctx)
+}
+
+/// The profile does not change; what stands around an expression only does in a
+/// hunt, whose `pipeline::primary` puts it back.
+spec fn same(new: Ctx, old: Ctx) -> bool {
+    new.search == old.search && settled(new)
+}
+
+/// `new` is where the parser goes on after `old`, for a rule whose reading from
+/// `old` is `goal`: it is `now` if no error was recorded, and an error says that
+/// there is none.
+spec fn stands(new: Cursor, old: Cursor, goal: Option<int>, now: Option<int>) -> bool {
+    new.follows(old) && (new.cut() || if new.errors.len() == old.errors.len() {
+        goal == now
+    } else {
+        goal is None
+    })
+}
+
+/// `new` is what the parser is after reading a rule from `old`, which in a rule
+/// body ends at `end`, and it has consumed a token.
+spec fn takes(new: Cursor, old: Cursor, search: bool, end: Option<int>) -> bool {
+    &&& new.follows(old)
+    &&& new.left() < old.left()
+    &&& !search ==> new.reads(old, end)
+}
+
+/// Two kinds with one number are one kind.
+proof fn lemma_kinds()
+    ensures
+        forall|a: K, b: K| #[trigger] a.code() == #[trigger] b.code() ==> a == b,
+{
+}
+
+// ---- The machine of `binary`
+/// The levels a call of `binary` has put on the stack, which had `base`.
+spec fn run(stack: Stack, base: int) -> Seq<Level> {
+    stack.levels@.subrange(base, stack.levels@.len() as int)
+}
+
+/// The levels wait when the topmost and those below it do.
+proof fn lemma_waits(run: Seq<Level>)
+    requires
+        run.len() > 0,
+    ensures
+        waits(run) == (waits(run.drop_last()) && waiting(run.last())),
+{
+    let below = run.drop_last();
+    if waits(run) {
+        assert forall|i: int| 0 <= i < below.len() implies waiting(#[trigger] below[i]) by {
+            assert(waiting(run[i]));
+        }
+    }
+    if waits(below) && waiting(run.last()) {
+        assert forall|i: int| 0 <= i < run.len() implies waiting(#[trigger] run[i]) by {
+            assert(i < below.len() ==> waiting(below[i]));
+        }
+    }
+}
+
+/// A step takes the topmost level, and puts one back or none.
+proof fn lemma_run_ends(old: Stack, new: Stack, base: int)
+    requires
+        0 <= base < old.levels@.len(),
+        ({
+            ||| new.levels@ == old.levels@.drop_last()
+            ||| new.levels@.len() == old.levels@.len() && new.levels@.drop_last()
+                == old.levels@.drop_last()
+        }),
+    ensures
+        new.levels@.take(base) == old.levels@.take(base),
+        run(old, base).drop_last() == if new.levels@.len() < old.levels@.len() {
+            run(new, base)
+        } else {
+            run(new, base).drop_last()
+        },
+        new.levels@.len() == old.levels@.len() ==> run(new, base).last() == new.levels@.last(),
+{
+    let waiting = old.levels@.drop_last();
+    assert(old.levels@.take(base) =~= waiting.take(base));
+    assert(new.levels@.take(base) =~= waiting.take(base));
+    assert(run(old, base).drop_last() =~= waiting.subrange(base, waiting.len() as int));
+    if new.levels@.len() == old.levels@.len() {
+        assert(run(new, base).drop_last() =~= waiting.subrange(base, waiting.len() as int));
+    }
+}
+
+/// What a call of `binary` leaves alone: all but its own levels.
+spec fn held(new: Stack, old: Stack, base: int) -> bool {
+    &&& base <= new.levels@.len()
+    &&& new.levels@.take(base) == old.levels@.take(base)
+    &&& new.chains@ == old.chains@
+    &&& same(new.ctx, old.ctx)
+}
+
+/// A level waits for the operand of an operator it may read.
+spec fn waiting(level: Level) -> bool {
+    &&& g::OR <= level.min <= g::MUL + 1
+    &&& match level.pending {
+        Some(Pending::Chain(at, _)) => level.min <= at <= g::MUL && at != g::CMP,
+        Some(Pending::Comparison(_)) => level.below == g::CMP,
+        None => false,
+    }
+}
+
+spec fn waits(run: Seq<Level>) -> bool {
+    forall|i: int| 0 <= i < run.len() ==> waiting(#[trigger] run[i])
+}
+
+/// What holds of the levels, by what is next.
+spec fn orderly(next: Next, run: Seq<Level>, at: Cursor) -> bool {
+    match next {
+        Next::Operators => {
+            &&& run.len() > 0
+            &&& waits(run.drop_last())
+            &&& run.last().pending is None
+            &&& g::OR <= run.last().min <= g::MUL + 1
+            &&& g::OR <= run.last().below <= g::MUL + 1
+        },
+        Next::Return(_) => waits(run),
+        Next::Call(min) => waits(run) && at.live() && g::OR <= min <= g::MUL + 1,
+        Next::Subquery => waits(run),
+    }
+}
+
+/// The tightest level that a waiting level still reads after its operand.
+spec fn from(level: Level) -> int {
+    match level.pending {
+        Some(Pending::Chain(at, _)) => at as int,
+        _ => level.below - 1,
+    }
+}
+
+/// Where the waiting levels end, the topmost first, when an operand ends at `end`.
+spec fn fin(t: Seq<Tok>, run: Seq<Level>, end: Option<int>) -> Option<int>
+    decreases run.len(),
+{
+    match end {
+        Some(e) => if run.len() == 0 {
+            Some(e)
+        } else {
+            fin(t, run.drop_last(), g::climb(t, e, from(run.last()), run.last().min as int))
+        },
+        None => None,
+    }
+}
+
+/// Where the call of `binary` ends, by what is next.
+spec fn state(at: Cursor, next: Next, run: Seq<Level>) -> Option<int> {
+    match next {
+        Next::Call(min) => fin(at.toks, run, g::binary(at.toks, at.pos, min as int)),
+        Next::Return(_) | Next::Operators => fin(at.toks, run, Some(at.pos)),
+        Next::Subquery => None,
+    }
+}
+
+/// How near the machine is to its next operand.
+spec fn rank(next: Next) -> int {
+    match next {
+        Next::Call(_) => 0,
+        Next::Operators => 1,
+        Next::Return(_) => 2,
+        Next::Subquery => 3,
+    }
+}
+
+/// How loose the next operator must be.
+spec fn looser(run: Seq<Level>) -> int {
+    if run.len() > 0 {
+        run.last().below as int
+    } else {
+        0
+    }
+}
+
+/// A step after which `binary` is nearer its end.
+spec fn less(new: Cursor, on: Stack, next: Next, old: Cursor, was: Stack, base: int) -> bool {
+    ||| new.left() < old.left()
+    ||| on.levels@.len() < was.levels@.len()
+    ||| on.levels@.len() == was.levels@.len() && (rank(next) < 1 || next is Operators && looser(
+        run(on, base),
+    ) < looser(run(was, base)))
+}
+
+// ---- The chain of calls
+/// While a chain of calls is read, it is one more on the stack.
+spec fn calling(new: Stack, old: Stack) -> bool {
+    &&& new.levels@ == old.levels@
+    &&& new.chains@.len() == old.chains@.len() + 1
+    &&& new.chains@.drop_last() == old.chains@
+    &&& same(new.ctx, old.ctx)
+}
+
+impl Arguments {
+    /// The rule that reads what is left of the arguments.
+    spec fn rest(self, t: Seq<Tok>, i: int) -> Option<int> {
+        if self.first {
+            g::argument_list(t, i)
+        } else {
+            g::more(t, i)
+        }
+    }
+}
+
+impl Chain {
+    /// What holds of a chain between two steps.
+    spec fn sound(self, search: bool) -> bool {
+        &&& self.open is Some || self.done is Some
+        &&& !search ==> !self.postfix && (self.open is Some ==> self.open->0.clause is None)
+    }
+
+    /// How many levels of nesting the chain is in.
+    spec fn levels(self) -> int {
+        self.links + if self.open is Some && self.links == 0 {
+            1int
+        } else {
+            0
+        }
+    }
+
+    /// The rule that reads what is left of the chain.
+    spec fn rest(self, t: Seq<Tok>, i: int) -> Option<int> {
+        match self.open {
+            Some(open) => Self::goes_on(t, open.rest(t, i)),
+            None => g::methods(t, i),
+        }
+    }
+
+    /// One [`Chain::step`], from `self` at `old` to `new` at `at`: an argument is
+    /// next when it `found` one, else the chain is over.
+    spec fn steps(self, old: Cursor, new: Self, at: Cursor, found: bool, search: bool) -> bool {
+        &&& new.sound(search)
+        &&& found ==> at.live() && new.open is Some && !new.open->0.first
+        &&& !found ==> new.done is Some
+        &&& !search ==> stands(
+            at,
+            old,
+            self.rest(old.toks, old.pos),
+            if found {
+                Self::goes_on(at.toks, g::arguments(at.toks, at.pos))
+            } else {
+                Some(at.pos)
+            },
+        )
+        &&& !search ==> at.cut() || if found {
+            &&& at.depth - new.levels() == old.depth - self.levels()
+            &&& g::on_any(at.toks, at.pos, g::operands())
+        } else {
+            at.depth == old.depth - self.levels()
+        }
+    }
+
+    /// Where a chain ends, whose call or link so far ends at `end`.
+    spec fn goes_on(t: Seq<Tok>, end: Option<int>) -> Option<int> {
+        match end {
+            Some(e) => g::methods(t, e),
+            None => None,
+        }
+    }
+}
+
+} // verus!

@@ -650,6 +650,7 @@ fn matches_of(
     i: usize,
     at: Scope<'_>,
 ) -> Result<Vec<usize>, Ended> {
+    w.budget.compare(of.right.len())?;
     let mut out: Vec<usize> = Vec::new();
     let mut j: usize = 0;
     proof_decl! {
@@ -721,6 +722,7 @@ fn matches_of(
         }
         j += 1;
     }
+    w.budget.make(out.len())?;
     Ok(out)
 }
 

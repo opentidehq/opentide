@@ -113,6 +113,7 @@ fn environment(of: &Json, open: &Json, pick: Picks) -> Environment {
         open: answers,
         pick: Some(pick),
         exact: true,
+        budget: None,
     }
 }
 
@@ -231,6 +232,7 @@ fn lacks(of: &Lacks) -> String {
             }
         },
         Lacks::Depth => "depth".to_owned(),
+        Lacks::Budget => "budget".to_owned(),
         Lacks::Range => "range".to_owned(),
         Lacks::Module => "module".to_owned(),
     }

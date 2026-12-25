@@ -710,6 +710,71 @@ fn the_source_map_is_bounded_monotone_and_agrees_with_the_pieces() {
     }
 }
 
+/// The macros over a range, and where the search writes it, are those of the
+/// pieces around it, whatever the range.
+#[test]
+fn a_range_is_where_the_pieces_around_it_say() {
+    let ws = workspace(vec![
+        mac("grow", &["x"], "[$x$ $x$ `shrink(z)` $x$]"),
+        mac("shrink", &["y"], ""),
+        mac("two", &[], "`grow(ab)`:`grow(c)`"),
+    ]);
+    let prod = tenant("prod", "search");
+    for search in [
+        "a `grow(qq)` b `two` c `shrink(1)` d",
+        "`two``two`",
+        "`shrink(1)``grow(1)`e`two`f",
+        "plain",
+        "",
+    ] {
+        let out = expand(search, &ws, &prod, &none);
+        let len = out.text.len();
+        for (start, end) in (0..=len).flat_map(|s| (s..=len).map(move |e| (s, e))) {
+            let around: Vec<&Piece> = out
+                .pieces
+                .iter()
+                .filter(|p| p.range.contains(&start) && end <= p.range.end)
+                .collect();
+            let names: Vec<&String> = around.iter().filter_map(|p| p.chain.last()).collect();
+            let over = out.piece_over(start, end);
+            let chain: Vec<&String> = over.iter().flat_map(|p| &p.chain).collect();
+            assert_eq!(chain, names, "{search:?} {start}..{end}");
+
+            let (from, to) = out.source_range(start, end);
+            assert!(
+                from <= to && to <= search.len(),
+                "{search:?} {start}..{end}"
+            );
+            if let Some(piece) = around.first() {
+                assert_eq!(from..to, piece.call, "{search:?} {start}..{end}");
+            } else if !out
+                .outermost()
+                .any(|p| p.range.start < end && start < p.range.end.max(p.range.start + 1))
+            {
+                // It touches no piece, so it is written as it is.
+                assert_eq!(
+                    search.as_bytes()[from..to],
+                    out.text.as_bytes()[start..end],
+                    "{search:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_range_ends_before_a_macro_that_writes_nothing() {
+    let ws = workspace(vec![mac("nothing", &[], ""), mac("some", &[], "u=b")]);
+    let prod = tenant("prod", "search");
+    let out = expand("u=a`nothing` `some`", &ws, &prod, &none);
+    assert_eq!(out.text, "u=a u=b");
+    assert_eq!(out.source_range(0, 3), (0, 3));
+    assert_eq!(out.source_range(4, 7), (13, 19));
+    assert_eq!(out.source_range(5, 6), (13, 19));
+    assert_eq!(out.source_range(0, 5), (0, 19));
+    assert!(out.piece_over(0, 5).is_none());
+}
+
 /// Whether some node of the graph reaches itself in one step or more: the
 /// plain definition, by the transitive closure.
 fn has_cycle(edges: &[Vec<usize>]) -> bool {
