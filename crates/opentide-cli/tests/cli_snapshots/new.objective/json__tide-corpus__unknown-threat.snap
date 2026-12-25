@@ -3335,6 +3335,16 @@ objective:
     #- 
   #contributors:
     #- 
+  #exclusions:
+    #- name: vulnerability-scanner
+      #reason: Sign-ins of the authorised scanner are expected.
+      #owner: detection-engineering
+      #expires: 2027-01-31
+      #tenants:
+        #- tenant-name
+      #match:
+        #- field: ComputerName
+          #is: scanner-01
   details:
     trigger: 
     outcome: 
@@ -4302,6 +4312,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: ComputerName
+            #is: scanner-01
     #details:
       #trigger: 
       #outcome: 
@@ -5247,6 +5267,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: ComputerName
+            #is: scanner-01
     #details:
       #trigger: 
       #outcome: 

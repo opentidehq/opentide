@@ -24,6 +24,7 @@ const DATADOG: &str = include_str!("fixtures/exclusions/datadog.yaml");
 const ELASTIC: &str = include_str!("fixtures/exclusions/elastic.yaml");
 const GOOGLE_SECOPS: &str = include_str!("fixtures/exclusions/google_secops.yaml");
 
+const CROWDSTRIKE: &str = include_str!("fixtures/exclusions/crowdstrike.yaml");
 const EXABEAM: &str = include_str!("fixtures/exclusions/exabeam.yaml");
 
 fn text<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
@@ -208,6 +209,12 @@ fn exabeam_goldens() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
+#[test]
+fn crowdstrike_goldens() {
+    let found = mismatches(CROWDSTRIKE, PlatformId::Crowdstrike, 17);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
 /// Each compiled `events` section passes the YARA-L check (#4462).
 #[test]
 fn every_compiled_yaral_golden_passes_its_check() {
@@ -230,7 +237,7 @@ fn every_compiled_yaral_golden_passes_its_check() {
 fn every_compiled_expression_golden_passes_its_check() {
     use opentide_lucene::Dialect;
     type Check = fn(&str) -> Vec<opentide_core::Diagnostic>;
-    let checks: [(&str, Check); 4] = [
+    let checks: [(&str, Check); 5] = [
         (GRAYLOG, |query| {
             opentide_lucene::analyze_with(query, Dialect::Graylog).diagnostics
         }),
@@ -239,6 +246,9 @@ fn every_compiled_expression_golden_passes_its_check() {
         }),
         (DATADOG, |query| {
             opentide_datadog::analyze_with(query, &opentide_datadog::Context::RULE).diagnostics
+        }),
+        (CROWDSTRIKE, |query| {
+            opentide_cql::analyze_with(query, &opentide_cql::Profile::CORRELATION_RULE).diagnostics
         }),
         (EXABEAM, |query| {
             opentide_exabeam::analyze_with(query, &opentide_exabeam::Context::RULE).diagnostics

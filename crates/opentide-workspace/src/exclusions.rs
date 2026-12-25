@@ -27,6 +27,7 @@ pub use reach::{Reach, Row, Unsafe, rule_label};
 
 pub mod reach;
 
+mod cql;
 mod datadog;
 mod elastic;
 mod esql;
@@ -609,6 +610,8 @@ fn culprit(index: Option<usize>, entry: &Exclusion) -> Culprit {
 enum Term<'e> {
     /// Its `match`, one bracketed conjunction.
     Matched(String),
+    /// Its `match`, a stage of its own, without its `|`: a CQL network.
+    Stage(String),
     /// Its `raw`, as written.
     Raw(&'e str),
     /// Its `match`, one clause of an Elastic filter.
@@ -642,6 +645,7 @@ enum Language {
     ElasticFilters,
     Yaral,
     Exabeam,
+    Cql,
 }
 
 impl Language {
@@ -658,6 +662,7 @@ impl Language {
             PlatformId::Datadog => Some(Self::Datadog),
             PlatformId::GoogleSecops => Some(Self::Yaral),
             PlatformId::Exabeam => Some(Self::Exabeam),
+            PlatformId::Crowdstrike => Some(Self::Cql),
             _ => None,
         }
     }
@@ -672,6 +677,7 @@ impl Language {
             Self::ElasticFilters => "Elastic filter",
             Self::Yaral => "YARA-L",
             Self::Exabeam => "Exabeam Query Language",
+            Self::Cql => "CQL",
         }
     }
 
@@ -686,6 +692,11 @@ impl Language {
                 .collect::<Result<Vec<_>, _>>()?;
             return Ok(Some(Term::Clause(elastic::entry(clauses))));
         }
+        if let (Self::Cql, Some(stage)) =
+            (self, entry.r#match.as_deref().and_then(cql::network_stage))
+        {
+            return Ok(Some(Term::Stage(stage)));
+        }
         if let Some(conditions) = entry.r#match.as_deref() {
             let written = conditions
                 .iter()
@@ -693,7 +704,7 @@ impl Language {
                 .map(|(at, condition)| self.predicate(condition).map_err(|why| (at, why)))
                 .collect::<Result<Vec<_>, _>>()?;
             let and = match self {
-                Self::Kql(_) | Self::Yaral => " and ",
+                Self::Kql(_) | Self::Yaral | Self::Cql => " and ",
                 Self::Spl
                 | Self::Lucene(_)
                 | Self::Datadog
@@ -714,6 +725,7 @@ impl Language {
             Self::Datadog => datadog::predicate(condition),
             Self::Yaral => yaral::predicate(condition),
             Self::Exabeam => exabeam::predicate(condition),
+            Self::Cql => cql::predicate(condition),
             Self::Esql => esql::predicate(condition),
             // `term` builds its clauses itself.
             Self::ElasticFilters => Ok(String::new()),
@@ -753,6 +765,7 @@ impl Language {
             Self::Datadog => datadog::assemble(base, terms),
             Self::Yaral => yaral::assemble(base, terms),
             Self::Exabeam => exabeam::assemble(base, terms),
+            Self::Cql => cql::assemble(base, terms),
             Self::Esql => esql::assemble(base, terms),
             Self::ElasticFilters => elastic::assemble(base, terms),
         }
@@ -769,6 +782,7 @@ impl Language {
             Self::Datadog => datadog::raw_fault(raw),
             Self::Yaral => yaral::raw_fault(raw),
             Self::Exabeam => exabeam::raw_fault(raw),
+            Self::Cql => cql::raw_fault(raw),
             Self::Esql => esql::raw_fault(raw),
             Self::ElasticFilters => Some((
                 codes::EXCLUSION_OPERATOR_UNSUPPORTED,
@@ -787,6 +801,7 @@ impl Language {
             Self::Datadog => datadog::errors(query),
             Self::Yaral => yaral::errors(query),
             Self::Exabeam => exabeam::errors(query),
+            Self::Cql => cql::errors(query),
             Self::Esql => esql::errors(query),
             // Built as a structure, which has no query text to check.
             Self::ElasticFilters => Vec::new(),
@@ -808,7 +823,7 @@ fn stages<'q>(
         .enumerate()
         .filter_map(|(at, term)| match term {
             Term::Matched(text) => Some((at, text)),
-            Term::Raw(_) | Term::Clause(_) => None,
+            Term::Stage(_) | Term::Raw(_) | Term::Clause(_) => None,
         });
     let mut joined = false;
     for (at, text) in matched {
@@ -844,7 +859,7 @@ fn expression<'q>(base: &'q str, negation: &str, terms: &[Term<'_>]) -> Stitched
             query = query.glue(" OR ");
         }
         query = match term {
-            Term::Matched(text) => query.entry(at, text),
+            Term::Matched(text) | Term::Stage(text) => query.entry(at, text),
             Term::Raw(raw) => query.entry(at, &format!("({})", raw.trim())),
             Term::Clause(clause) => query.entry(at, &clause.to_compact()),
         };

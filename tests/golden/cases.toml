@@ -221,7 +221,7 @@ edits = [{ path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "    sched
 kind = "tide-corpus"
 source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus with an `exclusions.toml` whose entries validate reports against the workspace: one expired, one naming a tenant no platform has, one on CrowdStrike, which compiles none, and one whose name the rule already uses, and one that targets no rule (exclusions 1.0)"
-edits = [{ path = ".opentide/configurations/exclusions.toml", find = "", replace = "[settings]\nmax_lifetime = \"400000d\"\n\n[[exclusions]]\nname = \"applies\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8003-000000000001\"]\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"lab\"\n\n[[exclusions]]\nname = \"gone\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2020-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8003-000000000001\"]\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"lab\"\n\n[[exclusions]]\nname = \"nowhere\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8003-000000000001\"]\ntenants = [\"nowhere\"]\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"lab\"\n\n[[exclusions]]\nname = \"on-crowdstrike\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8003-000000000006\"]\n[[exclusions.match.crowdstrike]]\nfield = \"host\"\nis = \"lab\"\n\n[[exclusions]]\nname = \"unused\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8000-0000000000ff\"]\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"lab\"\n" }, { path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "    scheduling:\n      frequency: PT1H\n", replace = "    exclusions:\n      - name: applies\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n    scheduling:\n      frequency: PT1H\n" }]
+edits = [{ path = ".opentide/configurations/exclusions.toml", find = "", replace = "[settings]\nmax_lifetime = \"400000d\"\n\n[[exclusions]]\nname = \"applies\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8003-000000000001\"]\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"lab\"\n\n[[exclusions]]\nname = \"gone\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2020-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8003-000000000001\"]\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"lab\"\n\n[[exclusions]]\nname = \"nowhere\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8003-000000000001\"]\ntenants = [\"nowhere\"]\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"lab\"\n\n[[exclusions]]\nname = \"on-harfanglab\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8003-000000000007\"]\n[[exclusions.match.harfanglab]]\nfield = \"Image\"\nis = \"lab\"\n\n[[exclusions]]\nname = \"unused\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8000-0000000000ff\"]\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"lab\"\n" }, { path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "    scheduling:\n      frequency: PT1H\n", replace = "    exclusions:\n      - name: applies\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n    scheduling:\n      frequency: PT1H\n" }]
 
 [fixtures.tide-corpus-exclusions-file-invalid]
 kind = "tide-corpus"
@@ -444,8 +444,14 @@ edits = [{ path = "objects/rules/microsoft-defender-a-create.yaml", find = "    
 [fixtures.deploy-exclusions-unsupported]
 kind = "copy"
 source = "tests/golden/fixtures/deploy-tenants"
-about = "`deploy-tenants` whose `exclusions.toml` targets a CrowdStrike rule, which compiles no exclusion (exclusions 1.0)"
-edits = [{ path = ".opentide/configurations/exclusions.toml", find = "", replace = "[[exclusions]]\nname = \"scanner\"\nreason = \"r\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8047-000000000021\"]\n[[exclusions.match.crowdstrike]]\nfield = \"host\"\nis = \"scanner\"\n" }]
+about = "`deploy-tenants` whose `exclusions.toml` targets a HarfangLab rule, which compiles no exclusion (exclusions 1.0)"
+edits = [{ path = ".opentide/configurations/exclusions.toml", find = "", replace = "[[exclusions]]\nname = \"scanner\"\nreason = \"r\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8047-000000000051\"]\n[[exclusions.match.harfanglab]]\nfield = \"Image\"\nis = \"scanner\"\n" }]
+
+[fixtures.deploy-exclusions-crowdstrike]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` whose `exclusions.toml` targets a CrowdStrike rule: a filter stage, then the network's own (crowdstrike-1.0, \"Exclusions\")"
+edits = [{ path = ".opentide/configurations/exclusions.toml", find = "", replace = "[[exclusions]]\nname = \"scanner\"\nreason = \"r\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8047-000000000021\"]\n[[exclusions.match.crowdstrike]]\nfield = \"ComputerName\"\nis = \"scanner\"\n\n[[exclusions]]\nname = \"scanner-range\"\nreason = \"r\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8047-000000000021\"]\n[[exclusions.match.crowdstrike]]\nfield = \"RemoteAddressIP4\"\ncidr = \"10.20.0.0/24\"\n" }]
 
 [fixtures.deploy-exclusions-push]
 kind = "copy"
@@ -3075,9 +3081,15 @@ cassette = "golden/deploy-defender-exclusions"
 [[case]]
 command = "deploy"
 variant = "send-exclusions-unsupported"
-args = ["deploy", "--no-verify", "--platform", "crowdstrike", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-000000000021"]
+args = ["deploy", "--no-verify", "--platform", "harfanglab", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-000000000051"]
 fixtures = ["deploy-exclusions-unsupported"]
-env = { CROWDSTRIKE_CLIENT_SECRET = "golden-stand-in-credential" }
+env = { HARFANGLAB_API_TOKEN = "golden-stand-in-credential" }
+
+[[case]]
+command = "deploy"
+variant = "dry-run-exclusions-crowdstrike"
+args = ["deploy", "--dry-run", "--platform", "crowdstrike", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-000000000021"]
+fixtures = ["deploy-exclusions-crowdstrike"]
 
 # Exclusions 1.0, change selection: the push changed `exclusions.toml` alone,
 # and the run plans the rule the entry targets.
@@ -5163,7 +5175,7 @@ fixtures = ["deploy-exclusions-released"]
 [[case]]
 command = "exclusions explain"
 variant = "unsupported"
-args = ["exclusions", "explain", "00000000-0000-4000-8047-000000000021", "--tenant", "lab"]
+args = ["exclusions", "explain", "00000000-0000-4000-8047-000000000051", "--tenant", "lab"]
 fixtures = ["deploy-exclusions-unsupported"]
 
 [[case]]

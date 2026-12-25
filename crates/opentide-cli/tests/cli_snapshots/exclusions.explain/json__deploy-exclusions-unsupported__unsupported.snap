@@ -2,23 +2,23 @@
 source: crates/opentide-cli/tests/common/snapshot.rs
 description: exclusions.explain/json/deploy-exclusions-unsupported/unsupported
 ---
-args: opentide --json exclusions explain 00000000-0000-4000-8047-000000000021 --tenant lab
+args: opentide --json exclusions explain 00000000-0000-4000-8047-000000000051 --tenant lab
 exit: 1
 
 ━━━ stdout · json, 1 lines
 {
   "command": "exclusions explain",
   "duration_ms": 0,
-  "error": "crowdstrike: exclusion_unsupported: this opentide does not compile the exclusions of crowdstrike yet, so exclusion `scanner` would not apply on tenant lab",
+  "error": "harfanglab: exclusion_unsupported: this opentide does not compile the exclusions of harfanglab yet, so an exclusion that applies on tenant lab would not",
   "exit_code": 1,
   "failure": {
     "argument": null,
     "code": "issues_found",
     "crash_log": null,
-    "message": "crowdstrike: exclusion_unsupported: this opentide does not compile the exclusions of crowdstrike yet, so exclusion `scanner` would not apply on tenant lab",
+    "message": "harfanglab: exclusion_unsupported: this opentide does not compile the exclusions of harfanglab yet, so an exclusion that applies on tenant lab would not",
     "suggestion": null
   },
-  "message": "crowdstrike: exclusion_unsupported: this opentide does not compile the exclusions of crowdstrike yet, so exclusion `scanner` would not apply on tenant lab",
+  "message": "harfanglab: exclusion_unsupported: this opentide does not compile the exclusions of harfanglab yet, so an exclusion that applies on tenant lab would not",
   "next_actions": [],
   "ok": true,
   "platforms": [
@@ -30,7 +30,7 @@ exit: 1
           "filter": {
             "match": [
               {
-                "field": "host",
+                "field": "Image",
                 "is": "scanner"
               }
             ]
@@ -42,25 +42,19 @@ exit: 1
           "status": "applied"
         }
       ],
-      "error": "exclusion_unsupported: this opentide does not compile the exclusions of crowdstrike yet, so exclusion `scanner` would not apply on tenant lab",
+      "error": "exclusion_unsupported: this opentide does not compile the exclusions of harfanglab yet, so an exclusion that applies on tenant lab would not",
       "mode": "inline",
-      "note": null,
-      "platform": "crowdstrike",
-      "queries": [
-        {
-          "base": "#event_simpleName=ProcessRollup2",
-          "compiled": null,
-          "label": null
-        }
-      ]
+      "note": "a harfanglab rule holds no query to show",
+      "platform": "harfanglab",
+      "queries": []
     }
   ],
-  "rule": "CrowdStrike create rule",
+  "rule": "HarfangLab Sigma rule",
   "schema_version": 1,
   "status": "issues",
   "summary": {},
   "tenant": "lab",
-  "uuid": "00000000-0000-4000-8047-000000000021"
+  "uuid": "00000000-0000-4000-8047-000000000051"
 }
 
 ━━━ stderr · empty

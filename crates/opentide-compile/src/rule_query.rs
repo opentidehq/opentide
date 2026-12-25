@@ -584,7 +584,8 @@ mod tests {
              [\"00000000-0000-4000-8000-00000000000a\"]\n\
              [[exclusions.match.microsoft_defender]]\nfield = \"DeviceName\"\nis = \"a\"\n\
              [[exclusions.match.splunk]]\nfield = \"host\"\nis = \"a\"\n\
-             [[exclusions.match.crowdstrike]]\nfield = \"aid\"\nis = \"a\"\n",
+             [[exclusions.match.crowdstrike]]\nfield = \"aid\"\nis = \"a\"\n\
+             [[exclusions.match.carbon_black_cloud]]\nfield = \"device_name\"\nis = \"a\"\n",
         )]);
         let day = jiff::civil::date(2026, 1, 1);
         let shared = |platform: &str| {
@@ -601,9 +602,10 @@ mod tests {
             "T\n| where not((DeviceName =~ \"a\"))"
         );
         assert_eq!(shared("splunk").unwrap(), "T\n| search NOT ((host=\"a\"))");
+        assert_eq!(shared("crowdstrike").unwrap(), "T\n| !((aid=/^a$/i))");
         assert_eq!(
-            shared("crowdstrike").unwrap_err()[0].code,
-            opentide_core::codes::EXCLUSION_UNSUPPORTED
+            shared("carbon_black_cloud").unwrap_err()[0].code,
+            opentide_core::codes::EXCLUSION_OPERATOR_UNSUPPORTED
         );
     }
 

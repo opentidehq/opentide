@@ -239,7 +239,7 @@ Deploy keeps Graylog's event definition id in [deployment state](deployment-stat
 
 ## Exclusions
 
-A Microsoft Sentinel, Defender, Splunk, Graylog, Carbon Black Cloud, Elastic, Google SecOps, Exabeam or Datadog block takes `exclusions`: matches the query leaves out, for a stated reason, on some tenants or all, until a date.
+A Microsoft Sentinel, Defender, Splunk, CrowdStrike, Graylog, Carbon Black Cloud, Elastic, Google SecOps, Exabeam or Datadog block takes `exclusions`: matches the query leaves out, for a stated reason, on some tenants or all, until a date.
 
 ```yaml
 configurations:
@@ -287,7 +287,7 @@ An exclusion only removes events or rows. On a rule that alerts because somethin
 
 | Platform | Takes an entry |
 |----------|----------------|
-| `microsoft_defender`, `carbon_black_cloud` | every rule |
+| `microsoft_defender`, `crowdstrike`, `carbon_black_cloud` | every rule |
 | `sentinel` | no `trigger`, an NRT rule, or `trigger.operator: GreaterThan` |
 | `splunk` | a trigger on every result, or on a number that is `greater than`; no custom condition |
 | `elastic` | `query`, `threshold`, `threat_match` and `esql`; `eql` with no missing event, no `until` and no pipe. A `new_terms` rule, and an `eql` sequence with a missing event or `until`, take an entry only on their keys |
@@ -305,13 +305,14 @@ The message names the entry and the rule, quotes what in the rule makes it unsaf
 | `sentinel`, `microsoft_defender` | The `let` statements, the query, `\| where not((E1) or (E2))`, then each `raw` text. Number, boolean and `cidr` comparisons are wrapped in `coalesce(..., false)` | KQL stages: `where`, `filter`, `search`, `join kind=leftanti` | nothing |
 | `splunk` | The query, `\| search NOT ((E1) OR (E2))`, then each `raw` text, in the saved search's `search`. No other setting changes | SPL stages: `search`, `where`, `regex` | IPv6 `cidr`; a value with `*` or a backtick, which `search` cannot escape |
 | `graylog` | `(<query>) AND NOT ((E1) OR (E2))`, a `raw` expression one more bracketed term. A string is a regular expression with both cases of each letter | a Lucene expression | `cidr`; `message` and `full_message`; a value whose expression is longer than 1,000 characters |
+| `crowdstrike` | `\| !((E1) or (E2))` after the query, then one `\| !cidr(field, subnet=[…])` for each network. A string is a case-insensitive regular expression (`field=/^v$/i`) | stages of filters and filter functions (`\| !in(field="ComputerName", values=["scan-*"])`), which keep the events that match | `cidr` beside another condition: CQL joins no function to a filter |
 | `carbon_black_cloud` | `(<query>) AND NOT ((E1) OR (E2))` in the report's query | a Lucene expression, which is how a string is excluded | every string comparison; `cidr` on a field that is no netconn address field, or of the other IP version. Numbers and booleans compile, and `cidr` on `netconn_ipv4`, `netconn_local_ipv4`, `netconn_remote_ipv4`, `netconn_proxy_ipv4` and the four `_ipv6` fields (`netconn_ipv4:10.20.0.0/24`, `netconn_ipv6:"2001:db8::/127"`) |
 | `elastic` | On an `esql` rule, the query, then `\| WHERE NOT COALESCE((E1) OR (E2), false)`. On every other rule, one negated filter after the block's `filters`, named `opentide exclusions`, a `bool` with one clause per entry; strings are `term` or `wildcard` with `case_insensitive`. No exception item is written | on `esql` rules, `\| WHERE` stages; on the others, none | on the others, a field ECS types as `text` or `match_only_text`. A `machine_learning` rule takes no exclusion |
 | `google_secops` | One line `not (E1)` per entry after the last line of `events`; strings compare without case (`nocase`, `strings.to_lower`), `cidr` is `net.ip_in_range_cidr` | a boolean expression | `is: 0` and `is: false`, which a missing field equals. A `field` starts with an event variable of `events` (`$e.principal.hostname`), `any` before a repeated one, and one entry reads one variable (`exclusion_field`). An enum field takes no string (`exclusion_query`) |
 | `exabeam` | `(<query>) AND NOT ((E1) OR (E2))` in every sequence of the rule. A string is a case-insensitive regular expression (`RGXi`), `cidr` is `field:[10.20.0.0/24]` | a filter expression (`src_ip IN "Scanners"`). One that reads a context table is a negated group of its own, and counts toward Exabeam's two for a query | IPv6 `cidr`, and `cidr` on a field that holds no address; a number or a boolean without quotes on a text field, which Exabeam matches as one word of the value (write `is: "4625"`); a string on a number, boolean or time field. A field Exabeam's Common Information Model does not list is compared as you write it |
 | `datadog` | `(<query>) -((E1) OR (E2))` in every query of the rule | a search expression, with the case you write | a string that has a letter; `cidr` on a tag (it needs an `@` attribute) |
 
-After `stats` or `table`, only the columns the search returns can be excluded on.
+After `stats` or `table` (on CrowdStrike, `groupBy()` or `table()`), only the columns the search returns can be excluded on.
 
 An exclusion that is not one rule's goes in [`exclusions.toml`](../configuration.md#exclusions), which targets rules by uuid or flag.
 
@@ -319,8 +320,8 @@ Each platform has one mode, which [`opentide info --json`](../../cli/info.md) pr
 
 | Platform | Mode | Compiled by this opentide |
 |----------|------|---------------------------|
-| `sentinel`, `microsoft_defender`, `splunk`, `graylog`, `carbon_black_cloud`, `elastic`, `google_secops`, `exabeam`, `datadog` | `inline` | yes (`state: available`); Elastic's `machine_learning` rules take none |
-| `sentinel_one`, `crowdstrike` | `inline` | not yet (`pending`) |
+| `sentinel`, `microsoft_defender`, `splunk`, `crowdstrike`, `graylog`, `carbon_black_cloud`, `elastic`, `google_secops`, `exabeam`, `datadog` | `inline` | yes (`state: available`); Elastic's `machine_learning` rules take none |
+| `sentinel_one` | `inline` | not yet (`pending`) |
 | `harfanglab` | `inline` for Sigma rules; YARA rules take none | not yet (`pending`) |
 | `sysdig` | `native` (Falco `exceptions`) | not yet (`pending`) |
 | `bitdefender` | `unsupported` | never |

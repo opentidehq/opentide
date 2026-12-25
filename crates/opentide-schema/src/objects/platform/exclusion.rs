@@ -757,6 +757,7 @@ pub(crate) fn field_fault(platform: &str, condition: &Condition) -> Option<Strin
             }
             ("a Datadog", is_datadog_field(field))
         }
+        "crowdstrike" => ("a CQL", is_cql_field(field)),
         "exabeam" => ("an Exabeam", is_exabeam_field(field)),
         "google_secops" => ("a YARA-L event", is_udm_field(field)),
         _ => return None,
@@ -800,6 +801,24 @@ fn is_datadog_field(field: &str) -> bool {
                 && part
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        })
+}
+
+/// `#?[A-Za-z_@][\w.@]*(\[\d+\][\w.@]*)*`: a name, a tag (`#repo`), or an
+/// element of an array (`users[0].name`).
+fn is_cql_field(field: &str) -> bool {
+    let named = |text: &str| {
+        text.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '@'))
+    };
+    let mut parts = field.strip_prefix('#').unwrap_or(field).split('[');
+    let first = parts.next().unwrap_or_default();
+    first.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '_' | '@'))
+        && named(first)
+        && parts.all(|part| {
+            part.split_once(']').is_some_and(|(index, rest)| {
+                !index.is_empty() && index.chars().all(|c| c.is_ascii_digit()) && named(rest)
+            })
         })
 }
 
