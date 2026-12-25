@@ -225,3 +225,42 @@ fn a_filter_alone_is_no_query() {
         }
     }
 }
+
+/// What pySigma refuses, where opentide's checks report it or a modifier cannot take what the one
+/// before it made, is a question to the product, a box, and never a test that one reading of it
+/// would make (#5441).
+#[test]
+fn what_is_refused_is_a_question() {
+    // Some that pySigma 2.5.0 refuses are tests all the same, and are not asked here: opentide's
+    // checks report nothing for them, so the meaning reads each modifier over what the one before
+    // it made.
+    // - `re|cased`: a regular expression that has its letter case, as each has without `cased`.
+    // - `cidr|cased`: the network, which has no letter case.
+    // - `gt|hour`: the hour is more than the number, as of `hour|gt`, which pySigma loads.
+    // - `neq|exists: true`: the field is not there, as of `exists|neq`, which pySigma loads.
+    // - the keyword `true`: the text `true`. pySigma loads it, and only its matcher refuses it.
+    for entry in [
+        "f|contains|re: a",
+        "f|all|re:\n      - a\n      - b",
+        "f|neq|re: a",
+        "f|cased|re: a",
+        "f|gt|lt: 5",
+        "f|cased: 5",
+        "f|contains: true",
+        "f|windash|cidr: 10.0.0.0/8",
+        // The checks report nothing here: `windash` takes a text, and `cidr` made a network.
+        "f|cidr|windash: 10.0.0.0/8",
+    ] {
+        let rule = format!(
+            "title: r\nlogsource:\n  product: t\ndetection:\n  s:\n    {entry}\n  condition: s\n"
+        );
+        let lowered = alone(&rule).unwrap();
+        assert_eq!(lowered.gave_up, None, "{entry}");
+        let module: serde_json::Value = serde_json::from_str(&lowered.module.write()).unwrap();
+        let entry_says = &module["plans"]["main"]["where"];
+        assert!(
+            entry_says["truth"]["box"].is_string(),
+            "{entry}: {entry_says}"
+        );
+    }
+}

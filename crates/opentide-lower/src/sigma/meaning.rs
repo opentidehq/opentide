@@ -58,8 +58,8 @@ pub ghost enum Sym {
     One,
 }
 
-/// Whether a backslash before a character says that it is a plain one: "if you want to express a
-/// plain wildcard `*` or `?`", and "backslashes before a wildcard".
+/// Whether a backslash before a character says that it is a plain one: it is "used for escaping of
+/// wildcards `*` and `?` as well as the backslash character itself".
 pub open spec fn escapable(c: char) -> bool {
     c == '*' || c == '?' || c == '\\'
 }
@@ -220,7 +220,8 @@ pub open spec fn char_bytes(c: char, high_first: bool) -> Seq<u8> {
     }
 }
 
-/// "Encodes UTF16, e.g. `cmd` > `63 00 6d 00 64 00`".
+/// UTF-16: it "Transforms value to UTF16-LE encoding, e.g. `cmd` > `63 00 6d 00 64 00`", and
+/// with `high_first` to the big-endian one.
 pub open spec fn wide_bytes(text: Text, high_first: bool) -> Seq<u8>
     decreases text.len(),
 {
@@ -335,8 +336,8 @@ pub open spec fn base64(of: Seq<u8>) -> Text {
     )
 }
 
-/// "They have a static part in the middle that can be recognized": the digits all of whose bits
-/// are the value's, when so many bytes stand before it in its group of three.
+/// "the encoded values have a static part in the middle that can be recognized": the digits all of
+/// whose bits are the value's, when so many bytes stand before it in its group of three.
 pub open spec fn base64_offset(of: Seq<u8>, before: int) -> Text {
     let from = digits(before);
     let to = 8 * (before + of.len()) / 6;
@@ -417,8 +418,8 @@ pub ghost enum What {
     Network(Text),
 }
 
-/// A value before any modifier: "all values are treated as strings", but a number stays one, for
-/// the comparisons of size. `None` where it has no reading.
+/// A value before any modifier: "All values are treated as case-insensitive strings", but a number
+/// stays one, for the comparisons of size. `None` where it has no reading.
 pub open spec fn first(of: Scalar) -> Option<What> {
     match of {
         Scalar::Null => Some(What::Null),
@@ -501,7 +502,9 @@ pub open spec fn bare(pattern: Text) -> Regex {
 }
 
 /// A regular expression that has to match at the start of the field, or up to its end. A comment
-/// (`x`) ends with its line.
+/// (`x`) ends with its line. With `startswith` "The value is expected at the beginning of the
+/// field's content", and with `endswith` at its end. The specification wins here over pySigma,
+/// which only adds `.*` on the open side and leaves the other to the product's search.
 pub open spec fn anchored(of: Regex, start: bool) -> Regex {
     let close = if of.spaced {
         "\n)"@
@@ -1119,7 +1122,10 @@ pub open spec fn as_other(
     }
 }
 
-/// Whether a field is there: with a value, or with an empty text.
+/// Whether a field is there: with a value, or with an empty text. This differs from the
+/// specification, whose check "only verifies the presence of a field, not its value, be it empty or
+/// null", so counts a field that is there and null as existing. The MIR has one value for null and
+/// absent, so it cannot be told here (#5454).
 pub open spec fn is_there(v: Value) -> bool {
     !(v is Missing) && v != Value::List(Seq::empty())
 }
@@ -1148,8 +1154,8 @@ pub open spec fn is_null(q: Asked, v: Value) -> Truth {
     }
 }
 
-/// What a comparison with the things of one kind says, one of which is enough: "lists of values:
-/// linked with a logical OR".
+/// What a comparison with the things of one kind says, one of which is enough: "lists of values
+/// are linked with *OR*".
 pub open spec fn compared(q: Asked, v: Value, all: Several, sort: Sort, exact: bool) -> Truth {
     let of = of_sort(all, sort);
     match sort {
@@ -1421,18 +1427,18 @@ pub open spec fn entry(q: Asked, name: Text, f: Field) -> Truth {
     let ms = modifiers(f.modifiers@);
     let (v, how, n) = (field_of(q, name), reading(q, f), f.values@.len());
     let of = if has(ms, Modifier::Exists) {
-        // "Checks if a field exists."
+        // `exists`: "a certain field has to exist or must not exist in a log event".
         said(is_there(v) == (f.values@[0].of == Scalar::Bool(true)))
     } else if n == 0 {
         // An empty list says what `null` does, with no modifier but `neq`.
         is_null(q, v)
     } else if has(ms, Modifier::All) {
-        // "The values are linked with a logical AND."
+        // `all`, where a list is else an OR: "This modifier changes this to *AND*."
         all(Seq::new(n, |i: int| some_values(q, v, f, how, i, i + 1)))
     } else {
         some_values(q, v, f, how, 0, n as int)
     };
-    // "The field does not have the value": "the condition is negated".
+    // `neq`: "The field is different from the specified values."
     turned_if(has(ms, Modifier::Neq), of)
 }
 
@@ -1491,7 +1497,8 @@ pub open spec fn undefined(q: Asked, of: Value, values: Seq<Given>, ms: Seq<Word
     somebody_says(q, seq![of] + all_given(values) + ms.map_values(|m: Word| Value::Str(m.text@)))
 }
 
-/// "Every value of the event", without the columns that are no part of it.
+/// Every value of the event, without the columns that are no part of it: keywords are searched
+/// "across an entire event".
 pub open spec fn event_values(q: Asked) -> Seq<Value> {
     leaves(Value::Map(q.row.filter(|c: (Text, Value)| !own(c.0))))
 }
@@ -1590,9 +1597,9 @@ pub open spec fn product_finds(q: Asked, name: Text, of: Several) -> May {
             about_keywords(q, of, about) && product_says(q, name, about)(f)
 }
 
-/// Whether the event has one of some keywords: "Sigma searches for a keyword in the whole event
-/// and does not say whether it may be a part of a word, nor whether the event is the values of
-/// its fields or the text of the log" (`keywords`). A keyword with a wildcard is no word that a
+/// Whether the event has one of some keywords: "Sigma applies a keyword to the full log message
+/// and does not say what a product does that has an event's fields and not that text, nor whether a
+/// keyword may be a part of a word" (`keywords`). A keyword with a wildcard is no word that a
 /// definition finds.
 pub open spec fn one_keyword(q: Asked, of: Several, contains: bool, exact: bool) -> May {
     let n = answer(q, "keywords"@, 3);
@@ -1651,18 +1658,21 @@ pub open spec fn list_says(q: Asked, values: Seq<Given>) -> May {
     }
 }
 
-/// How deep the lists of a search may nest here. No rule comes near it.
+/// How deep the lists of a search may nest here. No rule comes near it. It is a limit of the
+/// lowering and no part of Sigma: past it any answer is allowed, so the theorem says less there,
+/// never something wrong.
 pub open spec fn deepest_list() -> nat {
     4
 }
 
-/// How deep the operators of a condition may.
+/// How deep the operators of a condition may: a limit of the lowering and no part of Sigma. Past it
+/// any answer is allowed, so the theorem says less there, never something wrong.
 pub open spec fn deepest_operator() -> nat {
     12
 }
 
-/// What a search looks for: "maps: joined with a logical AND", "lists of maps: linked with a
-/// logical OR".
+/// What a search looks for: "All elements of a map are joined with a logical 'AND'", and "All map
+/// items of a list are logically linked with 'OR'".
 pub open spec fn search(q: Asked, of: Of, deep: nat) -> May
     decreases of,
 {
@@ -1694,7 +1704,9 @@ pub open spec fn search(q: Asked, of: Of, deep: nat) -> May
 }
 
 /// Whether a pattern reaches a search identifier: `*` is any run of characters, `them` is every
-/// one, and one that starts with `_` is only reached by a pattern that does too.
+/// one, and one that starts with `_` is only reached by a pattern that does too. So `them` is all
+/// "search identifiers not starting with an underscore `_`", within a filter too: there the
+/// specification wins over pySigma, which takes those that do as well.
 pub open spec fn reaches(pattern: Option<Text>, name: Text) -> bool {
     match pattern {
         None => !(name.len() > 0 && name[0] == '_'),
@@ -1837,7 +1849,8 @@ pub open spec fn sum_of(of: Seq<nat>) -> nat
 }
 
 /// How many searches the conditions of a rule and of the filters for it may stand for here,
-/// together. No rule comes near it.
+/// together. No rule comes near it. It is a limit of the lowering and no part of Sigma: past it any
+/// answer is allowed, so the theorem says less there, never something wrong.
 pub open spec fn most_searches() -> nat {
     2_000
 }
@@ -1949,7 +1962,8 @@ pub open spec fn calls(word: Word, rule: Document) -> bool {
     ||| text_of(rule.name) == Some(word.text@)
 }
 
-/// Whether a filter is for a rule: "the rules that the filter applies to", or `any`.
+/// Whether a filter is for a rule: its `rules` "refers to one or multiple Sigma rules where to add
+/// the filter", or is `any`.
 pub open spec fn is_for(filter: Filter, rule: Document, source: Logsource) -> bool {
     covers(filter.logsource, source) && (filter.rules matches Some(rules) ==> exists|i: int|
         0 <= i < rules@.len() && calls(#[trigger] rules@[i], rule))
@@ -1969,9 +1983,10 @@ pub open spec fn filter_condition(q: Asked, f: Filter, i: int) -> May {
     }
 }
 
-/// What a filter says of an event: its condition, "added with a logical AND" to that of the rule.
-/// No source says how a list of conditions of a filter joins, and pySigma refuses one: that, like
-/// none, is a question to the product.
+/// What a filter says of an event: its condition. The specification says only that `rules` are
+/// those "where to add the filter"; pySigma writes `(rule) and (filter)`. No source says how a list
+/// of conditions of a filter joins, and pySigma refuses one: that, like none, is a question to the
+/// product.
 pub open spec fn filter_says(q: Asked, f: Filter) -> May {
     if f.conditions.of@.len() == 1 {
         filter_condition(q, f, 0)
@@ -2033,7 +2048,8 @@ pub open spec fn sources(of: Logsource) -> Option<Seq<Text>> {
 /// What makes an event one that a condition of a rule finds: the condition itself, then each
 /// filter, all of which have to be so. Where nobody can say which events the log source is, that
 /// is one more thing to ask. Of a rule that is too large to be lowered with its filters, one
-/// question stands for the condition and all of them.
+/// question stands for the condition and all of them. An aggregation of the condition is not in
+/// this: `detection::is_found` has it, over the events that this finds.
 pub open spec fn finds(q: Asked, of: Detection, filters: Seq<Filter>, i: int) -> May {
     let all = of.conditions.of@;
     let many = too_many(of, filters);
