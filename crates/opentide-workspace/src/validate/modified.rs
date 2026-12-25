@@ -155,6 +155,126 @@ fn named(platform: &PlatformModifiers, held: &[usize], tenants: &[&str]) -> Stri
     )
 }
 
+/// `exclusion_adds_alerts` of each entry the block takes as written, and no
+/// more as `tenants` receive it (`sent`), after the modifiers `held`: a
+/// modifier can change the form a rule's exclusions are held to.
+fn adds_alerts(
+    (subject, root): (&Subject<'_>, Node<'_>),
+    platform: &PlatformModifiers,
+    blocks: (&Object, &Object),
+    (held, tenants): (&[usize], &[&str]),
+    exclusions: &super::exclusions::Context,
+) -> Vec<Diagnostic> {
+    let found = super::exclusions::modified_adds_alerts(
+        root,
+        subject.uuid,
+        &platform.platform,
+        blocks,
+        tenants,
+        exclusions,
+    );
+    let named = named(platform, held, tenants);
+    let diagnostic = |unsent: super::exclusions::Unsent| {
+        let (file, field) = match unsent.file {
+            Some(file) => (file, unsent.path),
+            None => {
+                let mut field = vec!["configurations".to_owned(), platform.platform.clone()];
+                field.extend(unsent.path);
+                (subject.path.to_path_buf(), field)
+            }
+        };
+        Diagnostic::error(
+            opentide_core::codes::EXCLUSION_ADDS_ALERTS,
+            format!("{} ({named})", unsent.message),
+        )
+        .object(subject.uuid, subject.family)
+        .file(file)
+        .at(field)
+    };
+    found.into_iter().map(diagnostic).collect()
+}
+
+/// The tenants of `platform` that receive `block` modified, grouped by the
+/// modifiers they receive: those that receive one set receive one block.
+fn receivers<'p>(
+    platform: &'p PlatformModifiers,
+    block: &Object,
+) -> BTreeMap<Vec<usize>, Vec<&'p str>> {
+    let status = block
+        .get("status")
+        .and_then(Json::as_str)
+        .unwrap_or_default();
+    let flags = strings(block, "flags");
+    let listed = strings(block, "tenants");
+    let mut groups: BTreeMap<Vec<usize>, Vec<&str>> = BTreeMap::new();
+    for (tenant, manual) in &platform.tenants {
+        if *manual && !listed.contains(tenant) {
+            continue;
+        }
+        let held: Vec<usize> = platform
+            .modifiers
+            .iter()
+            .enumerate()
+            .filter(|(_, modifier)| modifier.guard.holds(status, tenant, &flags))
+            .map(|(at, _)| at)
+            .collect();
+        if !held.is_empty() {
+            groups.entry(held).or_default().push(tenant);
+        }
+    }
+    groups
+}
+
+/// `block` as the modifiers `held` of `platform` leave it, and the paths they
+/// could not apply to.
+fn received(
+    platform: &PlatformModifiers,
+    block: &Object,
+    held: &[usize],
+) -> (Object, Vec<Vec<String>>) {
+    let mut sent = block.clone();
+    let mut refused = Vec::new();
+    for &modifier in held {
+        refused.extend(modifiers::apply(
+            &mut sent,
+            &platform.modifiers[modifier].edits,
+        ));
+    }
+    (sent, refused)
+}
+
+/// The findings [`issues`] puts on an entry of `exclusions.toml` for one rule:
+/// what an editor shows on that file.
+pub(super) fn file_adds_alerts(
+    subject: &Subject<'_>,
+    root: Node<'_>,
+    platforms: &[PlatformModifiers],
+    exclusions: &super::exclusions::Context,
+) -> Vec<Diagnostic> {
+    let Some(configurations) = root.get("configurations") else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for platform in platforms {
+        let Some(Json::Object(block)) = configurations.get(&platform.platform).map(Json::from_node)
+        else {
+            continue;
+        };
+        for (held, tenants) in receivers(platform, &block) {
+            let (sent, _) = received(platform, &block, &held);
+            found.extend(adds_alerts(
+                (subject, root),
+                platform,
+                (&block, &sent),
+                (&held, &tenants),
+                exclusions,
+            ));
+        }
+    }
+    found.retain(|finding| finding.file_path.as_deref() != Some(subject.path));
+    found
+}
+
 /// The findings on rule `subject`, whose document's root is `root`: each
 /// error the model reads in a block as a tenant receives it that it does not
 /// read in the block as written.
@@ -162,6 +282,7 @@ pub fn issues(
     subject: &Subject<'_>,
     root: Node<'_>,
     platforms: &[PlatformModifiers],
+    exclusions: &super::exclusions::Context,
 ) -> Vec<Diagnostic> {
     let Some(configurations) = root.get("configurations") else {
         return Vec::new();
@@ -174,43 +295,13 @@ pub fn issues(
         else {
             continue;
         };
-        let status = block
-            .get("status")
-            .and_then(Json::as_str)
-            .unwrap_or_default();
-        let flags = strings(&block, "flags");
-        let listed = strings(&block, "tenants");
-        // The tenants that receive one set of modifiers receive one block.
-        let mut groups: BTreeMap<Vec<usize>, Vec<&str>> = BTreeMap::new();
-        for (tenant, manual) in &platform.tenants {
-            if *manual && !listed.contains(tenant) {
-                continue;
-            }
-            let held: Vec<usize> = platform
-                .modifiers
-                .iter()
-                .enumerate()
-                .filter(|(_, modifier)| modifier.guard.holds(status, tenant, &flags))
-                .map(|(at, _)| at)
-                .collect();
-            if !held.is_empty() {
-                groups.entry(held).or_default().push(tenant);
-            }
-        }
-        for (held, tenants) in groups {
+        for (held, tenants) in receivers(platform, &block) {
             let at = |path: &[String]| {
                 let mut field = vec!["configurations".to_owned(), platform.platform.clone()];
                 field.extend(path.iter().cloned());
                 field
             };
-            let mut sent = block.clone();
-            let mut refused = Vec::new();
-            for &modifier in &held {
-                refused.extend(modifiers::apply(
-                    &mut sent,
-                    &platform.modifiers[modifier].edits,
-                ));
-            }
+            let (sent, refused) = received(platform, &block, &held);
             for path in refused {
                 found.push(
                     Diagnostic::error(
@@ -227,6 +318,13 @@ pub fn issues(
                     .at(at(&path)),
                 );
             }
+            found.extend(adds_alerts(
+                (subject, root),
+                platform,
+                (&block, &sent),
+                (&held, &tenants),
+                exclusions,
+            ));
             let Some(after) = model_errors(&with_block(&rule, &platform.platform, sent)) else {
                 continue;
             };
@@ -277,12 +375,32 @@ mod tests {
         status: &str,
         block: &str,
     ) -> Vec<(String, Vec<String>, String)> {
+        every_finding(sentinel_toml, status, block)
+            .into_iter()
+            .filter(|(code, ..)| code.starts_with("modifier_"))
+            .collect()
+    }
+
+    /// The workspace of that rule, with `exclusions.toml` when `exclusions`
+    /// holds its text.
+    fn opened(
+        sentinel_toml: &str,
+        status: &str,
+        block: &str,
+        exclusions: Option<&str>,
+    ) -> Workspace {
         let fs = Arc::new(MemoryFs::new());
         fs.create_dir("/ws/.opentide/configurations/platforms");
         fs.write(
             "/ws/.opentide/configurations/platforms/sentinel.toml",
             sentinel_toml.to_owned(),
         );
+        if let Some(file) = exclusions {
+            fs.write(
+                "/ws/.opentide/configurations/exclusions.toml",
+                file.to_owned(),
+            );
+        }
         fs.create_dir("/ws/objects/rules");
         fs.write(
             "/ws/objects/rules/r.yaml",
@@ -293,7 +411,7 @@ mod tests {
                  lookback: 1h\n{block}"
             ),
         );
-        let ws = Workspace::open(
+        Workspace::open(
             Arc::clone(&fs) as Arc<dyn FileSystem>,
             WorkspaceOptions {
                 roots: RootOptions {
@@ -303,12 +421,20 @@ mod tests {
                 },
             },
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    /// Every finding of the rule [`findings_of`] writes.
+    fn every_finding(
+        sentinel_toml: &str,
+        status: &str,
+        block: &str,
+    ) -> Vec<(String, Vec<String>, String)> {
+        let ws = opened(sentinel_toml, status, block, None);
         validate(&ws, &Options::default())
             .report
             .issues
             .into_iter()
-            .filter(|issue| issue.code.starts_with("modifier_"))
             .map(|issue| (issue.code, issue.field_path, issue.message))
             .collect()
     }
@@ -316,6 +442,70 @@ mod tests {
     const TENANTS: &str = "[platform]\nenabled = true\n\n[[tenants]]\nname = \"lab\"\n\n\
                            [[tenants]]\nname = \"prod\"\n\n[[tenants]]\nname = \"manual\"\n\
                            manual = true\n";
+
+    #[test]
+    fn a_modifier_that_makes_an_exclusion_unsafe_on_a_tenant_is_found_there() {
+        // The written block takes the entry; the block `lab` receives alerts
+        // on fewer results, which an entry can cause.
+        let toml = format!(
+            "{TENANTS}\n[[modifiers]]\nname = \"quiet lab\"\n[modifiers.conditions]\n\
+             tenants = [\"lab\"]\n[modifiers.set]\ntrigger.operator = \"LessThan\"\n\
+             trigger.threshold = 5\n"
+        );
+        let entry = "    exclusions:\n      - name: scanner\n        reason: r\n        \
+                     owner: o\n        match: [{field: Account, is: a}]\n";
+        let found: Vec<_> = every_finding(&toml, "STAGING", entry)
+            .into_iter()
+            .filter(|(code, ..)| code == "exclusion_adds_alerts")
+            .collect();
+        assert_eq!(found.len(), 1, "{found:?}");
+        let (_, path, message) = &found[0];
+        assert_eq!(path.join("."), "configurations.sentinel.exclusions.0.match");
+        assert!(
+            message.contains("`trigger.operator: LessThan`")
+                && message.ends_with(r#"(on tenant "lab", after modifier "quiet lab")"#),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_modifier_that_makes_a_file_entry_unsafe_is_found_on_the_entry_in_the_file() {
+        // The block has no `exclusions` key to put the finding on: the entry
+        // is in exclusions.toml.
+        let toml = format!(
+            "{TENANTS}\n[[modifiers]]\nname = \"quiet lab\"\n[modifiers.conditions]\n\
+             tenants = [\"lab\"]\n[modifiers.set]\ntrigger.operator = \"LessThan\"\n\
+             trigger.threshold = 5\n"
+        );
+        let file = "[[exclusions]]\nname = \"scanner\"\nreason = \"r\"\nowner = \"o\"\n\
+                    expires = 2999-01-01\n[exclusions.conditions]\n\
+                    rules = [\"00000000-0000-4000-8000-000000000001\"]\n\
+                    [[exclusions.match.sentinel]]\nfield = \"Account\"\nis = \"a\"\n";
+        let ws = opened(&toml, "STAGING", "", Some(file));
+        let entry_file = "/ws/.opentide/configurations/exclusions.toml";
+        let checked = validate(&ws, &Options::default()).report.issues;
+        let editor = ws.exclusion_file_report().0;
+        for found in [checked, editor] {
+            let found: Vec<_> = found
+                .into_iter()
+                .filter(|finding| finding.code == "exclusion_adds_alerts")
+                .collect();
+            assert_eq!(found.len(), 1, "{found:?}");
+            let finding = &found[0];
+            assert_eq!(finding.field_path.join("."), "exclusions.0.match.sentinel");
+            assert_eq!(
+                finding.file_path.as_deref(),
+                Some(std::path::Path::new(entry_file))
+            );
+            assert!(
+                finding
+                    .message
+                    .ends_with(r#"(on tenant "lab", after modifier "quiet lab")"#),
+                "{}",
+                finding.message
+            );
+        }
+    }
 
     #[test]
     fn a_modifier_that_breaks_the_block_on_a_tenant_is_found_there() {

@@ -1,0 +1,643 @@
+platform: elastic
+cases:
+- name: is
+  base: []
+  exclusions:
+  - name: build-agent
+    match:
+    - field: host.name
+      is: BUILD-01
+  compiled:
+  - meta:
+      alias: opentide exclusions
+      disabled: false
+      negate: true
+      type: custom
+    query:
+      bool:
+        should:
+        - bool:
+            filter:
+            - term:
+                host.name:
+                  value: BUILD-01
+                  case_insensitive: true
+        minimum_should_match: 1
+- name: is-list
+  base: []
+  exclusions:
+  - name: build-agents
+    match:
+    - field: host.name
+      is:
+      - BUILD-01
+      - build-02
+  compiled:
+  - meta:
+      alias: opentide exclusions
+      disabled: false
+      negate: true
+      type: custom
+    query:
+      bool:
+        should:
+        - bool:
+            filter:
+            - bool:
+                should:
+                - term:
+                    host.name:
+                      value: BUILD-01
+                      case_insensitive: true
+                - term:
+                    host.name:
+                      value: build-02
+                      case_insensitive: true
+                minimum_should_match: 1
+        minimum_should_match: 1
+- name: is-number
+  base: []
+  exclusions:
+  - name: tls-port
+    match:
+    - field: destination.port
+      is: 443
+  compiled:
+  - meta:
+      alias: opentide exclusions
+      disabled: false
+      negate: true
+      type: custom
+    query:
+      bool:
+        should:
+        - bool:
+            filter:
+            - term:
+                destination.port:
+                  value: 443
+        minimum_should_match: 1
+- name: contains
+  base: []
+  exclusions:
+  - name: qualys-agent
+    match:
+    - field: process.command_line
+      contains: Qualys
+  compiled:
+  - meta:
+      alias: opentide exclusions
+      disabled: false
+      negate: true
+      type: custom
+    query:
+      bool:
+        should:
+        - bool:
+            filter:
+            - wildcard:
+                process.command_line:
+                  value: '*Qualys*'
+                  case_insensitive: true
+        minimum_should_match: 1
+- name: starts-with
+  base: []
+  exclusions:
+  - name: service-accounts
+    match:
+    - field: host.name
+      starts_with: svc_
+  compiled:
+  - meta:
+      alias: opentide exclusions
+      disabled: false
+      negate: true
+      type: custom
+    query:
+      bool:
+        should:
+        - bool:
+            filter:
+            - wildcard:
+                host.name:
+                  value: svc_*
+                  case_insensitive: true
+        minimum_should_match: 1
+- name: ends-with
+  base: []
+  exclusions:
+  - name: lab-hosts
+    match:
+    - field: host.name
+      ends_with: .lab.example
+  compiled:
+  - meta:
+      alias: opentide exclusions
+      disabled: false
+      negate: true
+      type: custom
+    query:
+      bool:
+        should:
+        - bool:
+            filter:
+            - wildcard:
+                host.name:
+                  value: '*.lab.example'
+                  case_insensitive: true
+        minimum_should_match: 1
+- name: cidr
+  base: []
+  exclusions:
+  - name: scanner-range
+    match:
+    - field: source.ip
+      cidr: 10.20.0.0/24
+  compiled:
+  - meta:
+      alias: opentide exclusions
+      disabled: false
+      negate: true
+      type: custom
+    query:
+      bool:
+        should:
+        - bool:
+            filter:
+            - term:
+                source.ip:
+                  value: 10.20.0.0/24
+        minimum_should_match: 1
+- name: cidr-list
+  base: []
+  exclusions:
+  - name: scanner-ranges
+    match:
+    - field: source.ip
+      cidr:
+      - 10.20.0.0/24
+      - 192.0.2.16/28
+  compiled:
+  - meta:
+      alias: opentide exclusions
+      disabled: false
+      negate: true
+      type: custom
+    query:
+      bool:
+        should:
+        - bool:
+            filter:
+            - bool:
+                should:
+                - term:
+                    source.ip:
+                      value: 10.20.0.0/24
+                - term:
+                    source.ip:
+                      value: 192.0.2.16/28
+                minimum_should_match: 1
+        minimum_should_match: 1
+- name: cidr-ipv6
+  base: []
+  exclusions:
+  - name: scanner-v6
+    match:
+    - field: source.ip
+      cidr: 2001:db8::/32
+  compiled:
+  - meta:
+      alias: opentide exclusions
+      disabled: false
+      negate: true
+      type: custom
+    query:
+      bool:
+        should:
+        - bool:
+            filter:
+            - term:
+                source.ip:
+                  value: 2001:db8::/32
+        minimum_should_match: 1
+- name: three-conditions
+  base: []
+  exclusions:
+  - name: build-agents-encoded-ps
+    match:
+    - field: host.name
+      is:
+      - BUILD-01
+      - build-02
+    - field: process.command_line
+      contains: -EncodedCommand
+    - field: destination.port
+      is: 443
+  compiled:
+  - meta:
+      alias: opentide exclusions
+      disabled: false
+      negate: true
+      type: custom
+    query:
+      bool:
+        should:
+        - bool:
+            filter:
+            - bool:
+                should:
+                - term:
+                    host.name:
+                      value: BUILD-01
+                      case_insensitive: true
+                - term:
+                    host.name:
+                      value: build-02
+                      case_insensitive: true
+                minimum_should_match: 1
+            - wildcard:
+                process.command_line:
+                  value: '*-EncodedCommand*'
+                  case_insensitive: true
+            - term:
+                destination.port:
+                  value: 443
+        minimum_should_match: 1
+- name: two-exclusions
+  base:
+  - meta:
+      negate: false
+    query:
+      exists:
+        field: process.name
+  exclusions:
+  - name: build-agent
+    match:
+    - field: host.name
+      is: BUILD-01
+  - name: qualys-agent
+    match:
+    - field: process.command_line
+      contains: Qualys
+    - field: host.name
+      starts_with: scan-
+  compiled:
+  - meta:
+      negate: false
+    query:
+      exists:
+        field: process.name
+  - meta:
+      alias: opentide exclusions
+      disabled: false
+      negate: true
+      type: custom
+    query:
+      bool:
+        should:
+        - bool:
+            filter:
+            - term:
+                host.name:
+                  value: BUILD-01
+                  case_insensitive: true
+        - bool:
+            filter:
+            - wildcard:
+                process.command_line:
+                  value: '*Qualys*'
+                  case_insensitive: true
+            - wildcard:
+                host.name:
+                  value: scan-*
+                  case_insensitive: true
+        minimum_should_match: 1
+- name: escaping
+  base: []
+  exclusions:
+  - name: odd-path
+    match:
+    - field: process.command_line
+      is: C:\Tools\"scan" (x64)/a+b.exe
+  compiled:
+  - meta:
+      alias: opentide exclusions
+      disabled: false
+      negate: true
+      type: custom
+    query:
+      bool:
+        should:
+        - bool:
+            filter:
+            - term:
+                process.command_line:
+                  value: C:\Tools\"scan" (x64)/a+b.exe
+                  case_insensitive: true
+        minimum_should_match: 1
+- name: literal-wildcards
+  base: []
+  exclusions:
+  - name: stars
+    match:
+    - field: process.command_line
+      contains: 50%*?
+  compiled:
+  - meta:
+      alias: opentide exclusions
+      disabled: false
+      negate: true
+      type: custom
+    query:
+      bool:
+        should:
+        - bool:
+            filter:
+            - wildcard:
+                process.command_line:
+                  value: '*50%\*\?*'
+                  case_insensitive: true
+        minimum_should_match: 1
+- name: field-not-a-name
+  base: []
+  exclusions:
+  - name: injected
+    match:
+    - field: host.name) or (1==1
+      is: x
+  refused: exclusion_field
+- name: raw
+  base: []
+  exclusions:
+  - name: r
+    raw: 'NOT host.name: "x"'
+  refused: exclusion_operator_unsupported
+- name: esql-is
+  part: esql
+  base: |
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+  exclusions:
+  - name: build-agent
+    match:
+    - field: host.name
+      is: BUILD-01
+  compiled: |-
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+    | WHERE NOT COALESCE((TO_LOWER(TO_STRING(host.name)) == "build-01"), false)
+- name: esql-is-list
+  part: esql
+  base: |
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+  exclusions:
+  - name: build-agents
+    match:
+    - field: host.name
+      is:
+      - BUILD-01
+      - build-02
+  compiled: |-
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+    | WHERE NOT COALESCE((TO_LOWER(TO_STRING(host.name)) IN ("build-01", "build-02")), false)
+- name: esql-is-number
+  part: esql
+  base: |
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+  exclusions:
+  - name: tls-port
+    match:
+    - field: destination.port
+      is: 443
+  compiled: |-
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+    | WHERE NOT COALESCE((destination.port == 443), false)
+- name: esql-contains
+  part: esql
+  base: |
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+  exclusions:
+  - name: qualys-agent
+    match:
+    - field: process.command_line
+      contains: Qualys
+  compiled: |-
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+    | WHERE NOT COALESCE((LOCATE(TO_LOWER(TO_STRING(process.command_line)), "qualys") > 0), false)
+- name: esql-starts-with
+  part: esql
+  base: |
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+  exclusions:
+  - name: service-accounts
+    match:
+    - field: host.name
+      starts_with: svc_
+  compiled: |-
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+    | WHERE NOT COALESCE((STARTS_WITH(TO_LOWER(TO_STRING(host.name)), "svc_")), false)
+- name: esql-ends-with
+  part: esql
+  base: |
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+  exclusions:
+  - name: lab-hosts
+    match:
+    - field: host.name
+      ends_with: .lab.example
+  compiled: |-
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+    | WHERE NOT COALESCE((ENDS_WITH(TO_LOWER(TO_STRING(host.name)), ".lab.example")), false)
+- name: esql-cidr
+  part: esql
+  base: |
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+  exclusions:
+  - name: scanner-range
+    match:
+    - field: source.ip
+      cidr: 10.20.0.0/24
+  compiled: |-
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+    | WHERE NOT COALESCE((CIDR_MATCH(source.ip, "10.20.0.0/24")), false)
+- name: esql-cidr-list
+  part: esql
+  base: |
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+  exclusions:
+  - name: scanner-ranges
+    match:
+    - field: source.ip
+      cidr:
+      - 10.20.0.0/24
+      - 192.0.2.16/28
+  compiled: |-
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+    | WHERE NOT COALESCE((CIDR_MATCH(source.ip, "10.20.0.0/24", "192.0.2.16/28")), false)
+- name: esql-cidr-ipv6
+  part: esql
+  base: |
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+  exclusions:
+  - name: scanner-v6
+    match:
+    - field: source.ip
+      cidr: 2001:db8::/32
+  compiled: |-
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+    | WHERE NOT COALESCE((CIDR_MATCH(source.ip, "2001:db8::/32")), false)
+- name: esql-three-conditions
+  part: esql
+  base: |
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+  exclusions:
+  - name: build-agents-encoded-ps
+    match:
+    - field: host.name
+      is:
+      - BUILD-01
+      - build-02
+    - field: process.command_line
+      contains: -EncodedCommand
+    - field: destination.port
+      is: 443
+  compiled: |-
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+    | WHERE NOT COALESCE((TO_LOWER(TO_STRING(host.name)) IN ("build-01", "build-02") AND LOCATE(TO_LOWER(TO_STRING(process.command_line)), "-encodedcommand") > 0 AND destination.port == 443), false)
+- name: esql-two-exclusions
+  part: esql
+  base: |
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+  exclusions:
+  - name: build-agent
+    match:
+    - field: host.name
+      is: BUILD-01
+  - name: qualys-agent
+    match:
+    - field: process.command_line
+      contains: Qualys
+    - field: host.name
+      starts_with: scan-
+  compiled: |-
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+    | WHERE NOT COALESCE((TO_LOWER(TO_STRING(host.name)) == "build-01") OR (LOCATE(TO_LOWER(TO_STRING(process.command_line)), "qualys") > 0 AND STARTS_WITH(TO_LOWER(TO_STRING(host.name)), "scan-")), false)
+- name: esql-escaping
+  part: esql
+  base: |
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+  exclusions:
+  - name: odd-path
+    match:
+    - field: process.command_line
+      is: C:\Tools\"scan" (x64)/a+b.exe
+  compiled: |-
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+    | WHERE NOT COALESCE((TO_LOWER(TO_STRING(process.command_line)) == "c:\\tools\\\"scan\" (x64)/a+b.exe"), false)
+- name: esql-literal-wildcards
+  part: esql
+  base: |
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+  exclusions:
+  - name: stars
+    match:
+    - field: process.command_line
+      contains: 50%*?
+  compiled: |-
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+    | WHERE NOT COALESCE((LOCATE(TO_LOWER(TO_STRING(process.command_line)), "50%*?") > 0), false)
+- name: esql-field-not-a-name
+  part: esql
+  base: |
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+  exclusions:
+  - name: injected
+    match:
+    - field: host.name) or (1==1
+      is: x
+  refused: exclusion_field
+- name: esql-raw
+  part: esql
+  base: |
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+  exclusions:
+  - name: r
+    raw: '| WHERE NOT host.name RLIKE "tmp[0-9]+"'
+  compiled: |-
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+    | WHERE NOT host.name RLIKE "tmp[0-9]+"
+- name: esql-raw-reshapes
+  part: esql
+  base: |
+    FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+    | WHERE process.command_line LIKE "*-EncodedCommand*"
+    | KEEP _id, _version, _index, host.name, process.command_line, source.ip, destination.port
+  exclusions:
+  - name: r
+    raw: '| LIMIT 0'
+  refused: exclusion_not_a_filter
+- name: machine-learning
+  part: machine_learning
+  base: ''
+  exclusions:
+  - name: x
+    match:
+    - field: host.name
+      is: a
+  refused: exclusion_unsupported

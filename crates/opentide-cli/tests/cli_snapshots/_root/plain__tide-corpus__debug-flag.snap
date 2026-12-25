@@ -7,20 +7,20 @@ exit: 0
 
 ━━━ stdout
   version  0.28.1
-platforms  Microsoft Sentinel          enabled · deploy, validate, query
-           Microsoft Defender          enabled · deploy, validate, query
-           Splunk Enterprise Security  enabled · deploy, validate, query
+platforms  Microsoft Sentinel          enabled · deploy, validate, query, exclusions
+           Microsoft Defender          enabled · deploy, validate, query, exclusions
+           Splunk Enterprise Security  enabled · deploy, validate, query, exclusions
            SentinelOne                 enabled · deploy, validate, query
            CrowdStrike Falcon          enabled · deploy, query
            HarfangLab                  enabled · deploy, validate, query
-           Carbon Black Cloud          enabled · deploy, validate, query
-           Elastic Security            enabled · deploy, validate, query
+           Carbon Black Cloud          enabled · deploy, validate, query, exclusions
+           Elastic Security            enabled · deploy, validate, query, exclusions
            Sysdig Secure               enabled · deploy
            Bitdefender GravityZone     disabled · deploy
-           Graylog                     disabled · deploy, validate, query
+           Graylog                     disabled · deploy, validate, query, exclusions
            Exabeam New-Scale SIEM      disabled · deploy, validate, query
-           Google Security Operations  disabled · deploy, validate, query
-           Datadog Cloud SIEM          disabled · deploy, validate, query
+           Google Security Operations  disabled · deploy, validate, query, exclusions
+           Datadog Cloud SIEM          disabled · deploy, validate, query, exclusions
 ✓ 10 rules · 1 threat · 1 objective · 0 load errors
 
 ━━━ stderr · empty

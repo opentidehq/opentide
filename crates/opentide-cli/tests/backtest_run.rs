@@ -307,6 +307,7 @@ impl Backtester for Scripted {
     fn retention<'a>(
         &'a self,
         _cx: TenantContext<'a>,
+        _now: jiff::Timestamp,
         sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
         Box::pin(async move {
@@ -2301,6 +2302,7 @@ fn the_command_sends_the_query_plan_rule_plans_for_a_rule_with_a_modifier() {
         tenant: "prod",
         setup: &CompileJson::Null,
         modifiers: modifiers::of_platform(&owned.config, &key),
+        exclusions: &owned.config.exclusions,
         compiled: &CompileJson::Null,
         window: &window,
         now,

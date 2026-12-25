@@ -1037,3 +1037,56 @@ fn recorded_ids_read_the_named_rules_shards() {
         )]
     );
 }
+
+/// datadog-1.0, "Exclusions": every query sent holds the entries, a
+/// third-party rule's `rootQueries` too, and a rule to delete is not held back
+/// by an entry it cannot compile.
+#[test]
+fn exclusions_are_in_every_query_a_rule_sends() {
+    let entry = |operator: &str| {
+        format!(
+            "    exclusions:\n      - name: a\n        reason: r\n        owner: o\n        \
+             match: [{{field: '@http.status_code', {operator}}}]\n"
+        )
+    };
+    let queries = "    queries:\n      - query: source:a\n      - query: source:b\n    \
+                   cases:\n      - condition: a > 0 && b > 0\n";
+    let sent = |block: &str, strategy| {
+        with_rule(&block_rule(block, ""), |cx, rule| {
+            datadog::compile_rule(cx, rule, strategy, None).map(|compiled| json(&compiled.body))
+        })
+    };
+    let body = sent(
+        &format!("{queries}{}", entry("is: 204")),
+        StatusStrategy::Release,
+    )
+    .unwrap();
+    assert_eq!(
+        body["queries"][0]["query"],
+        "(source:a) -((@http.status_code:204))"
+    );
+    assert_eq!(
+        body["queries"][1]["query"],
+        "(source:b) -((@http.status_code:204))"
+    );
+    let third_party = "    detection:\n      method: third_party\n    queries:\n      - query: \
+                       source:a\n    cases:\n      - query: '@severity:high'\n        \
+                       severity: high\n";
+    let body = sent(
+        &format!("{third_party}{}", entry("is: 204")),
+        StatusStrategy::Release,
+    )
+    .unwrap();
+    assert_eq!(
+        body["options"]["thirdPartyRuleOptions"]["rootQueries"][0]["query"],
+        "(source:a) -((@http.status_code:204))"
+    );
+    let refused = format!("{queries}{}", entry("is: ok"));
+    let error = sent(&refused, StatusStrategy::Release).unwrap_err();
+    assert!(
+        error.reason.contains("exclusion_operator_unsupported"),
+        "{error:?}"
+    );
+    let body = sent(&refused, StatusStrategy::Deletion).unwrap();
+    assert_eq!(body["queries"][0]["query"], "source:a");
+}

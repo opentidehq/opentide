@@ -12,7 +12,7 @@ use opentide_workspace::coverage::{
 };
 use opentide_workspace::fields::{get, platforms as object_platforms};
 use opentide_workspace::index::holds_name;
-use opentide_workspace::info::{self as data, PlatformInfo};
+use opentide_workspace::info::{self as data, ExclusionState, PlatformInfo};
 use opentide_workspace::{Index, RootOptions, Workspace};
 
 use super::{
@@ -454,6 +454,9 @@ fn summary_lines(version: &str, platforms: &[PlatformInfo]) -> Vec<Text> {
         }
         if platform.can_query {
             caps.push("query");
+        }
+        if platform.exclusions.state == ExclusionState::Available {
+            caps.push("exclusions");
         }
         let mut detail = Text::default();
         if platform.enabled {

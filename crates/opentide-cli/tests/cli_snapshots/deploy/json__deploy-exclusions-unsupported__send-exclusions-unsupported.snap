@@ -1,0 +1,93 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/json/deploy-exclusions-unsupported/send-exclusions-unsupported
+---
+args: opentide --json deploy --no-verify --platform crowdstrike --strategy PREVIEW --strategy RELEASE --uuid 00000000-0000-4000-8047-000000000021
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "changes": [
+    {
+      "action": "adopt",
+      "name": "CrowdStrike create rule",
+      "platform": "crowdstrike",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000021"
+    }
+  ],
+  "command": "deploy",
+  "deployed": [
+    "crowdstrike"
+  ],
+  "dry_run": false,
+  "duration_ms": 0,
+  "error": "Deployment to crowdstrike failed on CrowdStrike create rule: exclusion_unsupported: this opentide does not compile the exclusions of crowdstrike yet, so `scanner` would not apply on tenant lab",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "issues_found",
+    "crash_log": null,
+    "message": "Deployment to crowdstrike failed on CrowdStrike create rule: exclusion_unsupported: this opentide does not compile the exclusions of crowdstrike yet, so `scanner` would not apply on tenant lab",
+    "suggestion": null
+  },
+  "failures": [
+    {
+      "error": "exclusion_unsupported: this opentide does not compile the exclusions of crowdstrike yet, so `scanner` would not apply on tenant lab",
+      "id": "00000000-0000-4000-8047-000000000021",
+      "name": "CrowdStrike create rule",
+      "platform": "crowdstrike",
+      "tenant": "lab"
+    }
+  ],
+  "message": "Deployment failed · 1 failed, 0 not attempted · <SECONDS>",
+  "next_actions": [],
+  "ok": false,
+  "plan": {
+    "crowdstrike": [
+      "00000000-0000-4000-8047-000000000021"
+    ]
+  },
+  "results": [
+    {
+      "action": "adopt",
+      "error": "exclusion_unsupported: this opentide does not compile the exclusions of crowdstrike yet, so `scanner` would not apply on tenant lab",
+      "id": "00000000-0000-4000-8047-000000000021",
+      "name": "CrowdStrike create rule",
+      "platform": "crowdstrike",
+      "reason": null,
+      "seconds": 0.0,
+      "status": "failed",
+      "tenant": "lab",
+      "verified": null
+    }
+  ],
+  "schema_version": 1,
+  "scope": "selected",
+  "status": "failed",
+  "strategies": [
+    "PREVIEW",
+    "RELEASE"
+  ],
+  "summary": {
+    "create": 0,
+    "delete": 0,
+    "disable": 0,
+    "failed": 1,
+    "not_attempted": 0,
+    "platforms": 1,
+    "seconds": 0.0,
+    "skipped": 0,
+    "tenants": 1,
+    "unchanged": 0,
+    "update": 0,
+    "upsert": 0
+  }
+}
+
+━━━ stderr · empty
+
+━━━ ws/.opentide/cache/ · created 0755
+
+━━━ ws/.opentide/cache/deploy.lock · created 0644

@@ -142,6 +142,7 @@ fn drift(ws: &Path) -> opentide_cli::commands::Report {
             proxy: None,
             version: "9.9.9",
             interrupted: &never,
+            now: jiff::Timestamp::now(),
         },
         &opentide_connectors::builtin(),
     )

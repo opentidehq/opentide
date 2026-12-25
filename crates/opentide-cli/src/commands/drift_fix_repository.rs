@@ -747,6 +747,7 @@ mod tests {
             info: Vec::new(),
             inflight: None,
             held: None,
+            compiled_exclusions: false,
         }
     }
 

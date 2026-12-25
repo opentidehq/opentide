@@ -581,7 +581,6 @@ baseline = [
   "crates/opentide-compile/src/google_secops.rs",
   "crates/opentide-compile/src/harfanglab.rs",
   "crates/opentide-compile/src/json.rs",
-  "crates/opentide-compile/src/kql.rs",
   "crates/opentide-compile/src/lib.rs",
   "crates/opentide-compile/src/modifiers.rs",
   "crates/opentide-compile/src/preview.rs",

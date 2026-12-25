@@ -168,12 +168,23 @@ impl Value for From {
 }
 
 /// Why a value is open, and the name that all values with the same answer
-/// share. Only a profile makes one ([`crate::profile::Profile::unknown`]): the `id` of an
-/// open value is the name of a row.
+/// share. A query's come from its profile ([`crate::profile::Profile::unknown`]), so
+/// that the `id` is the name of a row; a rule's, from who reads its block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unknown {
     pub(crate) id: String,
     pub(crate) reason: String,
+}
+
+impl Unknown {
+    /// One that a platform's documentation leaves open: `sentinel::alert_cap`.
+    #[must_use]
+    pub fn new(id: &str, reason: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            reason: reason.to_owned(),
+        }
+    }
 }
 
 fn open(why: &Unknown, candidates: Option<Vec<Json>>) -> Json {

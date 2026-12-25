@@ -392,7 +392,11 @@ async fn the_servers_wait_is_ten_minutes() {
 async fn retention_is_not_known_and_rows_and_bins_are_not_this_platforms() {
     let stand = Stand::new().await;
     assert_eq!(
-        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
+        stand
+            .backtester()
+            .retention(stand.cx(), Timestamp::now(), &[])
+            .await
+            .unwrap(),
         None
     );
     let rows = RowsRequest {

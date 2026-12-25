@@ -1,0 +1,893 @@
+{
+  "block_test_mode_overrides_the_tenant": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "default",
+          "value": "7m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "case_outcome_counts": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "default",
+          "value": "7m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "count_threshold_per_group": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "default",
+          "value": "7m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "count_threshold_without_group_by_is_per_run": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "default",
+          "value": "7m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "defaults_run_every_four_minutes_with_a_seven_minute_delay": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "default",
+          "value": "7m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "delay_above_the_range_is_taken_as_written": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "3h1m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "delay_at_the_longest": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "3h"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "delay_at_the_shortest": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "7m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "delay_below_the_range_is_taken_as_written": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "6m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "outcome_none_is_not_counted": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "default",
+          "value": "7m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "overnight_recurrence_is_noted": {
+    "alert": {
+      "active": [
+        {
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "from": "22:00",
+          "to": "06:00",
+          "zone": "UTC"
+        }
+      ],
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "default",
+          "value": "7m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "unit": "event"
+    },
+    "missing": [
+      "Exabeam does not say whether a recurrence's `to` is one of its times",
+      "Exabeam does not say what a recurrence is whose `from` is later than its `to`"
+    ]
+  },
+  "recurrence_day_masks_the_runs": {
+    "alert": {
+      "active": [
+        {
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "from": "08:00",
+          "to": "17:00",
+          "zone": "UTC"
+        }
+      ],
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "default",
+          "value": "7m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "unit": "event"
+    },
+    "missing": [
+      "Exabeam does not say whether a recurrence's `to` is one of its times"
+    ]
+  },
+  "recurrence_days_range_masks_the_runs": {
+    "alert": {
+      "active": [
+        {
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "from": "22:00",
+          "to": "23:00",
+          "zone": "UTC"
+        }
+      ],
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "default",
+          "value": "7m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "unit": "event"
+    },
+    "missing": [
+      "Exabeam does not say whether a recurrence's `to` is one of its times"
+    ]
+  },
+  "recurrence_month_last_day_masks_the_runs": {
+    "alert": {
+      "active": [
+        {
+          "dates": [
+            28,
+            "last"
+          ],
+          "from": "00:00",
+          "to": "06:00",
+          "zone": "UTC"
+        }
+      ],
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "default",
+          "value": "7m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "unit": "event"
+    },
+    "missing": [
+      "Exabeam does not say whether a recurrence's `to` is one of its times"
+    ]
+  },
+  "recurrence_month_masks_the_runs": {
+    "alert": {
+      "active": [
+        {
+          "dates": [
+            1,
+            15
+          ],
+          "from": "00:00",
+          "to": "06:00",
+          "zone": "UTC"
+        }
+      ],
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "default",
+          "value": "7m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "unit": "event"
+    },
+    "missing": [
+      "Exabeam does not say whether a recurrence's `to` is one of its times"
+    ]
+  },
+  "recurrence_week_masks_the_runs": {
+    "alert": {
+      "active": [
+        {
+          "days": [
+            6,
+            7
+          ],
+          "from": "08:00",
+          "to": "18:00",
+          "zone": "UTC"
+        }
+      ],
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "default",
+          "value": "7m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "unit": "event"
+    },
+    "missing": [
+      "Exabeam does not say whether a recurrence's `to` is one of its times"
+    ]
+  },
+  "recurrences_are_kept_in_the_order_written": {
+    "alert": {
+      "active": [
+        {
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "from": "22:00",
+          "to": "23:00",
+          "zone": "UTC"
+        },
+        {
+          "days": [
+            1
+          ],
+          "from": "08:00",
+          "to": "09:00",
+          "zone": "UTC"
+        }
+      ],
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "default",
+          "value": "7m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "unit": "event"
+    },
+    "missing": [
+      "Exabeam does not say whether a recurrence's `to` is one of its times"
+    ]
+  },
+  "suppression_of_the_whole_rule": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "default",
+          "value": "7m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "suppression": {
+        "by": [],
+        "for": {
+          "from": "rule",
+          "value": "7d"
+        },
+        "what": "alert"
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "suppression_per_group": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "default",
+          "value": "7m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "suppression": {
+        "by": [
+          {
+            "field": "user"
+          }
+        ],
+        "for": {
+          "from": "rule",
+          "value": "2h"
+        },
+        "missing_key": {
+          "id": "exabeam::suppression_missing_key",
+          "open": "any",
+          "reason": "Exabeam does not say whether alerts without a value in a suppression's fields are suppressed together."
+        },
+        "what": "alert"
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "tenant_test_mode_off_counts": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "default",
+          "value": "7m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "test_mode_defaults_to_the_tenants": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "default",
+          "value": "7m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "two_sequences_correlate_in_order": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "example": 50,
+            "id": "exabeam::triggers",
+            "open": "any",
+            "reason": "The number of triggers past which Exabeam stops a rule is not confirmed."
+          },
+          "per": {
+            "from": "engine",
+            "value": "5m"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "default",
+          "value": "7m"
+        },
+        "every": {
+          "from": "engine",
+          "value": "4m"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  }
+}

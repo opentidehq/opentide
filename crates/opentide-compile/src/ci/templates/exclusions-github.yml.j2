@@ -1,0 +1,147 @@
+{#- GitHub Actions: `.github/workflows/opentide-exclusions.yml`, the nightly
+    exclusions job (`setup ci github --exclusions`). A workflow of its own:
+    its schedule never starts the deploy pipeline's jobs. -#}
+{% import "scripts.sh.j2" as sh %}
+[[ exclusions_header ]]name: opentide exclusions
+
+# Every night, and by hand: what expired stops applying, and what needs a
+# person is listed.
+on:
+  schedule:
+    - cron: "[[ ex.cron ]]"
+  workflow_dispatch:
+
+permissions:
+  contents: [[ 'write' if ex.rearm or ex.pr else 'read' ]]
+{% if ex.issue %}
+  issues: write
+{% endif %}
+  pull-requests: [[ 'write' if ex.pr else 'read' ]]
+
+concurrency:
+  group: opentide-exclusions
+  cancel-in-progress: false
+
+env:
+  OPENTIDE_REPO_ROOT: ${{ github.workspace }}
+  OPENTIDE_DEFAULT_BRANCH: [[ branch | scalar(2) ]]
+  [[ version_entry ]]
+
+jobs:
+  exclusions:
+    name: Exclusions
+    # The default branch only: a manual run of another ref would deploy it.
+    if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: ubuntu-latest
+{% if ex.rearm %}
+    environment: production
+    # The production deploy's group: the two never write a tenant at once.
+    concurrency:
+      group: opentide-deploy-production
+      cancel-in-progress: false
+      queue: max
+{% endif %}
+    steps:
+{% if app_token %}
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.OPENTIDE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.OPENTIDE_APP_PRIVATE_KEY }}
+          permission-contents: write
+{% endif %}
+      - uses: actions/checkout@v7
+        with:
+          ref: [[ branch | scalar(10) ]]
+          fetch-depth: 0
+{% if app_token %}
+          token: ${{ steps.app-token.outputs.token }}
+{% endif %}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "[[ python ]]"
+      - run: [[ pip ]]
+{% if ex.rearm %}
+      - name: Use the default branch's deployment state
+        run: |
+          [[ identity | indent(10) ]]
+          [[ sh.overlay("git fetch origin " ~ branch) | indent(10) ]]
+{% endif %}
+      - name: Check the exclusions
+        id: hygiene
+{% if ex.rearm %}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+{% for name in credentials %}
+          [[ name | scalar(10) ]]: ${{ secrets.[[ name ]] }}
+{% endfor %}
+{% endif %}
+        run: |
+{% if ex.rearm %}
+          [[ sh.ask_forge(reader="release") | indent(10) ]]
+{% endif %}
+          [[ ex.run | indent(10) ]]
+          if [ -f "[[ ex.markdown ]]" ]; then cat "[[ ex.markdown ]]" >> "$GITHUB_STEP_SUMMARY"; fi
+          # 2 and above: the run could not judge. Exit 1 is a finished run with
+          # its report: a re-arm failed, or something is stale.
+          if [ "$code" -ge 2 ]; then exit "$code"; fi
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          echo "open_issue=$(jq -r '.open_issue' opentide-reports/exclusions.json)" >> "$GITHUB_OUTPUT"
+{% if ex.rearm %}
+      - name: Commit deployment write-backs
+        if: ${{ always() && steps.hygiene.outcome != 'skipped' }}
+        run: |
+          [[ identity | indent(10) ]]
+          [[ sh.writeback(rules, 'git push origin "HEAD:' ~ branch ~ '"', "git fetch origin " ~ branch, 'git push origin "$state_commit:refs/opentide/deployment-state/$state_commit"') | indent(10) ]]
+{% endif %}
+      - name: Keep the reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: opentide-exclusions
+          path: opentide-reports/exclusions*
+          if-no-files-found: ignore
+{% if ex.issue %}
+      - name: Open, update or close the exclusions issue
+        if: ${{ !cancelled() && steps.hygiene.outputs.exit_code != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPEN_ISSUE: ${{ steps.hygiene.outputs.open_issue }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          label="[[ ex.label ]]"
+          body="[[ ex.markdown ]]"
+          # An issue body holds at most 65536 characters.
+          if [ "$(wc -c < "$body")" -gt 60000 ]; then
+            head -c 60000 "$body" > "$body.cut"
+            printf '\n\n_The report is cut here: the whole of it is in the run'"'"'s artifacts, %s_\n' "$RUN_URL" >> "$body.cut"
+            body="$body.cut"
+          fi
+          gh label create "$label" --color 5319E7 --description "Exclusions to renew or remove (opentide)" 2>/dev/null || true
+          issue="$([[ ex.github_issue ]])"
+          if [ "$OPEN_ISSUE" = true ]; then
+            if [ -n "$issue" ]; then
+              gh issue edit "$issue" --body-file "$body"
+            else
+              gh issue create --title "[[ ex.title ]]" --label "$label" --body-file "$body"
+            fi
+          elif [ -n "$issue" ]; then
+            gh issue close "$issue" --comment "Nothing is left: $RUN_URL"
+          fi
+{% endif %}
+{% if ex.pr %}
+      # The expired entries are removed on a branch, never on the default one.
+      # In Settings, Actions, General, allow GitHub Actions to create pull
+      # requests; one opened with GITHUB_TOKEN starts no workflow.
+      - name: Open, update or close the clean-up pull request
+        if: ${{ !cancelled() && steps.hygiene.outputs.exit_code != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [[ ex.github_pr | indent(10) ]]
+{% endif %}
+      - name: Fail when a target is stale or was not re-armed
+        if: ${{ !cancelled() && steps.hygiene.outputs.exit_code == '1' }}
+        run: exit 1

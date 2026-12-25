@@ -1,0 +1,303 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ExclusionsConfiguration",
+  "description": "One `exclusions.toml` file.",
+  "type": "object",
+  "properties": {
+    "exclusions": {
+      "description": "The exclusions.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/EntryTable"
+      }
+    },
+    "schema": {
+      "description": "The contract, `exclusions.policy::1.0`, when named.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "settings": {
+      "description": "The durations.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SettingsTable"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "ConditionsTable": {
+      "description": "`[exclusions.conditions]`: which rules, tenants and statuses an entry\nreaches. All given conditions hold; `rules` or `flags` is required.",
+      "type": "object",
+      "properties": {
+        "flags": {
+          "description": "The block's `flags` share an item with the list.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "rules": {
+          "description": "The rule's `metadata.uuid` is listed.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          }
+        },
+        "status": {
+          "description": "The block's `status` is listed.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "tenants": {
+          "description": "The tenant is listed.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "EntryTable": {
+      "description": "One `[[exclusions]]` entry.",
+      "type": "object",
+      "properties": {
+        "conditions": {
+          "description": "Which rules, tenants and statuses it reaches.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConditionsTable"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "enabled": {
+          "description": "`false` keeps the entry without applying it.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "expires": {
+          "description": "The last day it applies, inclusive, in UTC. Required.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExclusionLastDay"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "match": {
+          "description": "Per platform id, the conditions that must all hold. The entry applies\nto exactly these platforms.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ExclusionCondition"
+            }
+          }
+        },
+        "name": {
+          "description": "Unique in the file, and across the file and a rule it targets.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        },
+        "owner": {
+          "description": "The team or person accountable.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "reason": {
+          "description": "Why the matches are expected. Never sent to a platform.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "ticket": {
+          "description": "A URL or key of the decision.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "reason",
+        "owner",
+        "match"
+      ]
+    },
+    "ExclusionCondition": {
+      "type": "object",
+      "properties": {
+        "cidr": {
+          "description": "An IP address within one of the ranges.",
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        "contains": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ends_with": {
+          "type": "string",
+          "minLength": 1
+        },
+        "field": {
+          "description": "The field, as the block's language names it.",
+          "type": "string"
+        },
+        "is": {
+          "description": "Equals the value, or one of them.",
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        "starts_with": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "is"
+          ]
+        },
+        {
+          "required": [
+            "contains"
+          ]
+        },
+        {
+          "required": [
+            "starts_with"
+          ]
+        },
+        {
+          "required": [
+            "ends_with"
+          ]
+        },
+        {
+          "required": [
+            "cidr"
+          ]
+        }
+      ],
+      "required": [
+        "field"
+      ]
+    },
+    "ExclusionDays": {
+      "type": "string",
+      "pattern": "^0*[1-9][0-9]*d$"
+    },
+    "ExclusionLastDay": {
+      "type": "string",
+      "format": "date"
+    },
+    "SettingsTable": {
+      "description": "`[settings]`.",
+      "type": "object",
+      "properties": {
+        "max_lifetime": {
+          "description": "The longest `expires` of an entry may lie ahead; `365d` when unset.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExclusionDays"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "warn_before": {
+          "description": "When an entry starts to be listed as expiring; `14d` when unset.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExclusionDays"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

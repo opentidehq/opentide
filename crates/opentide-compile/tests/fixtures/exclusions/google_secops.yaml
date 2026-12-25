@@ -1,0 +1,203 @@
+platform: google_secops
+base: |
+  $e.metadata.event_type = "PROCESS_LAUNCH"
+  $e.target.process.command_line = /-EncodedCommand/ nocase
+  $e.principal.hostname = $host
+cases:
+- name: is
+  exclusions:
+  - name: build-agent
+    match:
+    - field: $e.principal.hostname
+      is: BUILD-01
+  compiled: |-
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.target.process.command_line = /-EncodedCommand/ nocase
+    $e.principal.hostname = $host
+    not ($e.principal.hostname = "BUILD-01" nocase)
+- name: is-list
+  exclusions:
+  - name: build-agents
+    match:
+    - field: $e.principal.hostname
+      is:
+      - BUILD-01
+      - build-02
+  compiled: |-
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.target.process.command_line = /-EncodedCommand/ nocase
+    $e.principal.hostname = $host
+    not (($e.principal.hostname = "BUILD-01" nocase or $e.principal.hostname = "build-02" nocase))
+- name: is-number
+  exclusions:
+  - name: tls-port
+    match:
+    - field: $e.target.port
+      is: 443
+  compiled: |-
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.target.process.command_line = /-EncodedCommand/ nocase
+    $e.principal.hostname = $host
+    not ($e.target.port = 443)
+- name: contains
+  exclusions:
+  - name: qualys-agent
+    match:
+    - field: $e.target.process.command_line
+      contains: Qualys
+  compiled: |-
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.target.process.command_line = /-EncodedCommand/ nocase
+    $e.principal.hostname = $host
+    not (strings.contains(strings.to_lower($e.target.process.command_line), "qualys"))
+- name: starts-with
+  exclusions:
+  - name: service-accounts
+    match:
+    - field: $e.principal.hostname
+      starts_with: svc_
+  compiled: |-
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.target.process.command_line = /-EncodedCommand/ nocase
+    $e.principal.hostname = $host
+    not (strings.starts_with(strings.to_lower($e.principal.hostname), "svc_"))
+- name: ends-with
+  exclusions:
+  - name: lab-hosts
+    match:
+    - field: $e.principal.hostname
+      ends_with: .lab.example
+  compiled: |-
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.target.process.command_line = /-EncodedCommand/ nocase
+    $e.principal.hostname = $host
+    not (strings.ends_with(strings.to_lower($e.principal.hostname), ".lab.example"))
+- name: cidr
+  exclusions:
+  - name: scanner-range
+    match:
+    - field: any $e.principal.ip
+      cidr: 10.20.0.0/24
+  compiled: |-
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.target.process.command_line = /-EncodedCommand/ nocase
+    $e.principal.hostname = $host
+    not (net.ip_in_range_cidr(any $e.principal.ip, "10.20.0.0/24"))
+- name: cidr-list
+  exclusions:
+  - name: scanner-ranges
+    match:
+    - field: any $e.principal.ip
+      cidr:
+      - 10.20.0.0/24
+      - 192.0.2.16/28
+  compiled: |-
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.target.process.command_line = /-EncodedCommand/ nocase
+    $e.principal.hostname = $host
+    not ((net.ip_in_range_cidr(any $e.principal.ip, "10.20.0.0/24") or net.ip_in_range_cidr(any $e.principal.ip, "192.0.2.16/28")))
+- name: cidr-ipv6
+  exclusions:
+  - name: scanner-v6
+    match:
+    - field: any $e.principal.ip
+      cidr: 2001:db8::/32
+  compiled: |-
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.target.process.command_line = /-EncodedCommand/ nocase
+    $e.principal.hostname = $host
+    not (net.ip_in_range_cidr(any $e.principal.ip, "2001:db8::/32"))
+- name: three-conditions
+  exclusions:
+  - name: build-agents-encoded-ps
+    match:
+    - field: $e.principal.hostname
+      is:
+      - BUILD-01
+      - build-02
+    - field: $e.target.process.command_line
+      contains: -EncodedCommand
+    - field: $e.target.port
+      is: 443
+  compiled: |-
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.target.process.command_line = /-EncodedCommand/ nocase
+    $e.principal.hostname = $host
+    not (($e.principal.hostname = "BUILD-01" nocase or $e.principal.hostname = "build-02" nocase) and strings.contains(strings.to_lower($e.target.process.command_line), "-encodedcommand") and $e.target.port = 443)
+- name: two-exclusions
+  exclusions:
+  - name: build-agent
+    match:
+    - field: $e.principal.hostname
+      is: BUILD-01
+  - name: qualys-agent
+    match:
+    - field: $e.target.process.command_line
+      contains: Qualys
+    - field: $e.principal.hostname
+      starts_with: scan-
+  compiled: |-
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.target.process.command_line = /-EncodedCommand/ nocase
+    $e.principal.hostname = $host
+    not ($e.principal.hostname = "BUILD-01" nocase)
+    not (strings.contains(strings.to_lower($e.target.process.command_line), "qualys") and strings.starts_with(strings.to_lower($e.principal.hostname), "scan-"))
+- name: escaping
+  exclusions:
+  - name: odd-path
+    match:
+    - field: $e.target.process.command_line
+      is: C:\Tools\"scan" (x64)/a+b.exe
+  compiled: |-
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.target.process.command_line = /-EncodedCommand/ nocase
+    $e.principal.hostname = $host
+    not ($e.target.process.command_line = "C:\\Tools\\\"scan\" (x64)/a+b.exe" nocase)
+- name: literal-wildcards
+  exclusions:
+  - name: stars
+    match:
+    - field: $e.target.process.command_line
+      contains: 50%*?
+  compiled: |-
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.target.process.command_line = /-EncodedCommand/ nocase
+    $e.principal.hostname = $host
+    not (strings.contains(strings.to_lower($e.target.process.command_line), "50%*?"))
+- name: field-not-a-name
+  exclusions:
+  - name: injected
+    match:
+    - field: $e.principal.hostname) or (1==1
+      is: x
+  refused: exclusion_field
+- name: unknown-event-variable
+  exclusions:
+  - name: x
+    match:
+    - field: $other.principal.hostname
+      is: a
+  refused: exclusion_field
+- name: zero
+  exclusions:
+  - name: x
+    match:
+    - field: $e.target.port
+      is: 0
+  refused: exclusion_operator_unsupported
+- name: no-event-variable
+  exclusions:
+  - name: x
+    match:
+    - field: principal.hostname
+      is: a
+  refused: exclusion_field
+- name: raw
+  exclusions:
+  - name: scanner-list
+    raw: $e.principal.hostname in %scanners
+  compiled: |-
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.target.process.command_line = /-EncodedCommand/ nocase
+    $e.principal.hostname = $host
+    not ($e.principal.hostname in %scanners)

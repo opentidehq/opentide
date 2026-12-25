@@ -19,13 +19,21 @@
 use std::time::Duration;
 
 use opentide_core::duration::{Iso8601Error, SENTINEL};
-
-use super::{Extracted, Unsupported};
-use crate::Json;
-use crate::backtest::alert_model::{
-    AlertModel, Cap, Comparator, Dedup, Past, Suppression, Trigger, Unit,
+use opentide_lower::alert::{
+    Alert, Cap as Most, Count, Schedule as Timing, Setting, Stops, Suppression as Quiet,
+    Unit as Of, When,
 };
-use crate::backtest::schedule::{Clock, Schedule};
+use opentide_lower::words::{MissingKey, PastCap, TriggerOp};
+
+use super::{Extracted, Read, Unsupported};
+use crate::Json;
+use crate::backtest::level::Level;
+use crate::backtest::schedule::Clock;
+#[cfg(test)]
+use crate::backtest::{
+    alert_model::{Cap, Comparator, Dedup, Past, Suppression, Trigger, Unit},
+    schedule::Schedule,
+};
 
 /// The delay Sentinel puts between a scheduled run and the data it reads
 /// (RFC 0023 A.1; unverified).
@@ -42,7 +50,7 @@ const NRT_RESULT_CAP: u32 = 30;
 /// The schedule and alert model of `block`, a Microsoft Sentinel rule's block as
 /// `modifiers::rule_for_tenant` returns it for a tenant, with that tenant's
 /// `setup` (not read: Sentinel's schedule is the block's).
-pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
+pub(super) fn read(block: &Json, tenant_setup: &Json) -> Result<Read, Unsupported> {
     let _ = tenant_setup;
     let scheduling = block.get("scheduling");
     let nrt = scheduling
@@ -50,38 +58,43 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         .and_then(Json::as_bool)
         == Some(true);
 
-    let schedule = if nrt {
-        Schedule::interval(NRT_EVERY, NRT_EVERY, NRT_DELAY, Clock::Ingest)
+    let (every, lookback, delay, clock) = if nrt {
+        let minute = Setting::engine(NRT_EVERY);
+        (minute.clone(), minute, NRT_DELAY, Clock::Ingest)
     } else {
         let every = required_duration(scheduling, "frequency")?;
         let lookback = required_duration(scheduling, "lookback")?;
-        Schedule::interval(every, lookback, SCHEDULED_DELAY, Clock::Event)
+        (
+            Setting::rule(every),
+            Setting::rule(lookback),
+            SCHEDULED_DELAY,
+            Clock::Event,
+        )
     };
+    let mut timing = Timing::new(When::Every(every), Some(lookback));
+    timing.delay = Some(Setting::engine(delay));
 
     let unit = match grouping_event(block)? {
-        "SingleAlert" => Unit::PerRun,
-        "AlertPerResult" => Unit::PerResult,
+        "SingleAlert" => Of::Run,
+        "AlertPerResult" => Of::Row,
         other => {
             return Err(Unsupported::Kind(format!(
                 "grouping.event {other:?} is neither SingleAlert nor AlertPerResult"
             )));
         }
     };
-    let cap = (unit == Unit::PerResult).then_some(Cap {
-        n: if nrt { NRT_RESULT_CAP } else { RESULT_CAP },
-        past: Past::Summary,
+    // The last of the alerts a run may raise is the summary, which a module
+    // does not count.
+    let cap = (unit == Of::Row).then_some(if nrt { NRT_RESULT_CAP } else { RESULT_CAP });
+    let mut alert = Alert::new(timing, unit);
+    alert.cap = cap.map(|n| Most {
+        n: Setting::engine(n - 1),
+        past: PastCap::All,
     });
-    let model = AlertModel {
-        unit,
-        group_by: Vec::new(),
-        // NRT rules have no threshold: the block's `trigger` is ignored.
-        trigger: if nrt { None } else { trigger(block)? },
-        cap,
-        dedup: Dedup::None,
-        suppression: suppression(block)?,
-        guardrail: None,
-        correlation: None,
-    };
+    // NRT rules have no threshold: the block's `trigger` is ignored.
+    alert.trigger = if nrt { None } else { trigger(block)? };
+    alert.suppression = suppression(block)?;
+    let level = Level::new(alert, clock);
 
     let mut unverified = Vec::new();
     if !nrt {
@@ -93,22 +106,24 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     }
     if let Some(cap) = cap {
         unverified.push(format!(
-            "an AlertPerResult run is modelled as capped at {} alerts, the last a summary, as \
-             stated, not observed",
-            cap.n
+            "an AlertPerResult run is modelled as capped at {cap} alerts, the last a summary, as \
+             stated, not observed"
         ));
     }
 
-    Ok(Extracted {
-        schedule,
-        model,
-        retention: None,
-        source_note: source_note(block),
-        unverified,
-        not_counted: None,
-        append_search: None,
-        scope: Vec::new(),
-        reads_tenant_default: false,
+    Ok(Read {
+        extracted: Extracted {
+            schedule: level.schedule(),
+            model: level.model(),
+            retention: None,
+            source_note: source_note(block),
+            unverified,
+            not_counted: None,
+            append_search: None,
+            scope: Vec::new(),
+            reads_tenant_default: false,
+        },
+        level,
     })
 }
 
@@ -150,7 +165,7 @@ fn grouping_event(block: &Json) -> Result<&str, Unsupported> {
 }
 
 /// `trigger.operator` and `threshold`, when the block has a `trigger`.
-fn trigger(block: &Json) -> Result<Option<Trigger>, Unsupported> {
+fn trigger(block: &Json) -> Result<Option<(TriggerOp, Setting<Count>)>, Unsupported> {
     let Some(trigger) = block.get("trigger").filter(|trigger| !trigger.is_null()) else {
         return Ok(None);
     };
@@ -159,10 +174,10 @@ fn trigger(block: &Json) -> Result<Option<Trigger>, Unsupported> {
         .and_then(Json::as_str)
         .ok_or_else(|| Unsupported::Kind("trigger.operator is required".to_owned()))?;
     let comparator = match operator {
-        "GreaterThan" => Comparator::Gt,
-        "LessThan" => Comparator::Lt,
-        "Equal" => Comparator::Eq,
-        "NotEqual" => Comparator::Ne,
+        "GreaterThan" => TriggerOp::Gt,
+        "LessThan" => TriggerOp::Lt,
+        "Equal" => TriggerOp::Eq,
+        "NotEqual" => TriggerOp::Ne,
         other => {
             return Err(Unsupported::Kind(format!(
                 "trigger.operator {other:?} is not GreaterThan, LessThan, Equal or NotEqual"
@@ -175,23 +190,22 @@ fn trigger(block: &Json) -> Result<Option<Trigger>, Unsupported> {
         .ok_or_else(|| Unsupported::Kind("trigger.threshold is required".to_owned()))?;
     let threshold = u64::try_from(threshold)
         .map_err(|_| Unsupported::Kind(format!("trigger.threshold {threshold} is below zero")))?;
-    Ok(Some(Trigger {
-        comparator,
-        threshold,
-    }))
+    Ok(Some((comparator, Setting::rule(Count(threshold)))))
 }
 
 /// `alert.suppression`: a duration suppresses the whole rule for it after an
 /// alert; `false` (the default) does not. `true` fails deploy.
-fn suppression(block: &Json) -> Result<Option<Suppression>, Unsupported> {
+fn suppression(block: &Json) -> Result<Option<Quiet>, Unsupported> {
     match block
         .get("alert")
         .and_then(|alert| alert.get("suppression"))
     {
         None | Some(Json::Null | Json::Bool(false)) => Ok(None),
-        Some(Json::Str(text)) => Ok(Some(Suppression {
-            duration: duration(text.trim(), "alert.suppression")?,
-            group_by: Vec::new(),
+        Some(Json::Str(text)) => Ok(Some(Quiet {
+            lasts: Setting::rule(duration(text.trim(), "alert.suppression")?),
+            by: Vec::new(),
+            missing_key: Ok(MissingKey::Same),
+            stops: Stops::Alert,
         })),
         Some(other) => Err(Unsupported::Kind(format!(
             "alert.suppression {} is neither a duration nor false",
@@ -216,6 +230,10 @@ fn source_note(block: &Json) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
+        read(block, tenant_setup).map(|read| read.extracted)
+    }
 
     const MINUTE: Duration = Duration::from_mins(1);
     const HOUR: Duration = Duration::from_hours(1);

@@ -543,8 +543,3 @@ impl<'i> P<'i> {
         }
     }
 }
-
-/// Whether Kusto refuses `name` as the bare name of a `let`.
-pub(crate) fn reserved_let_name(name: &str) -> bool {
-    reserved::at(Place::Listed, name)
-}

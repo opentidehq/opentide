@@ -209,6 +209,16 @@ secrets = ["DEFENDER_CLIENT_SECRET"]
 cwd = "repo"
 
 [[scenario]]
+name = "golden/drift-exclusion-expired"
+description = "opentide drift on Sentinel's stand-in, the golden cases' cassette: sign in, then the one rule, which the stand-in holds as a deploy made before its exclusion ended sent it (that deploy not recorded)."
+client = ["{oracle}/opentide", "--repo", "tests/golden/fixtures/drift-exclusion", "--json", "drift"]
+tenant = ["{python}", "tests/cassettes/sentinel/tenant.py"]
+routes = ["login.microsoftonline.com", "management.azure.com", "api.loganalytics.io"]
+secrets = ["AZURE_CLIENT_SECRET"]
+cwd = "repo"
+exit = 1
+
+[[scenario]]
 name = "golden/query-sentinel-one"
 description = "opentide query on SentinelOne's stand-in, the golden cases' cassette: a PowerQuery that finishes at once."
 client = ["{oracle}/opentide", "--repo", "tests/golden/fixtures/tenants", "--json", "query", "--platform", "sentinel_one", "--from", "2099-01-01T00:00:00Z", "--to", "2099-01-01T01:00:00Z", "src.process.name = 'cmd.exe'"]
@@ -459,6 +469,15 @@ routes = ["login.microsoftonline.com", "graph.microsoft.com"]
 secrets = ["DEFENDER_CLIENT_SECRET"]
 cwd = "repo"
 exit = 1
+
+[[scenario]]
+name = "golden/deploy-defender-exclusions"
+description = "deploy on Microsoft Defender's stand-in of one rule with an applied, an expired and a disabled exclusion (exclusions 1.0), recorded with the Rust CLI: sign in, GET 404, then a POST whose query excludes what the applied entry matches and nothing else."
+client = ["/bin/sh", "-c", "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && sed -i 's/^      title: Defender create rule$/&\\n    exclusions:\\n      - name: lab-scanner\\n        reason: The vulnerability scanner\\n        owner: soc\\n        tenants: [lab]\\n        expires: 2999-01-01\\n        match: [{field: DeviceName, is: scanner.lab}]\\n      - name: old-migration\\n        reason: A migration that ended\\n        owner: soc\\n        match: [{field: DeviceName, is: migrated.lab}]\\n        expires: 2020-01-01\\n      - name: switched-off\\n        reason: Kept for later\\n        owner: soc\\n        match: [{field: DeviceName, is: build.lab}]\\n        enabled: false/' \"$HOME/ws/objects/rules/microsoft-defender-a-create.yaml\" && exec opentide --repo \"$HOME/ws\" --json deploy --no-verify --platform microsoft_defender --strategy PREVIEW --strategy RELEASE --uuid 00000000-0000-4000-8047-0000000000d1"]
+tenant = ["{python}", "tests/cassettes/defender/tenant.py"]
+routes = ["login.microsoftonline.com", "graph.microsoft.com"]
+secrets = ["DEFENDER_CLIENT_SECRET"]
+cwd = "repo"
 
 [[scenario]]
 name = "golden/dry-run-defender-read"

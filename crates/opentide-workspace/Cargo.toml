@@ -17,6 +17,16 @@ workspace = true
 [dependencies]
 opentide-core = { workspace = true, features = ["shell"] }
 opentide-schema.workspace = true
+opentide-yaral.workspace = true
+# `filters` and `kql_string`: what an exclusion's `let` must be (RFC 0025).
+opentide-kql.workspace = true
+# The checks of an exclusion's compiled query, per platform language.
+opentide-spl.workspace = true
+opentide-lucene.workspace = true
+opentide-datadog.workspace = true
+opentide-ecs.workspace = true
+opentide-eql.workspace = true
+opentide-esql.workspace = true
 # The ghost specs and lemmas the Verus proofs share (#2587): erased from a
 # normal build.
 opentide-spec.workspace = true

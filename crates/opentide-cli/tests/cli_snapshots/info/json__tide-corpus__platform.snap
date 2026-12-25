@@ -30,6 +30,10 @@ exit: 0
       "can_query": true,
       "can_validate": true,
       "enabled": true,
+      "exclusions": {
+        "mode": "inline",
+        "state": "available"
+      },
       "name": "sentinel",
       "tenants": []
     }

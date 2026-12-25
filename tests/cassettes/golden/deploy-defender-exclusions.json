@@ -1,0 +1,101 @@
+{
+  "format": 1,
+  "scenario": "golden/deploy-defender-exclusions",
+  "recorded_from": [
+    "/bin/sh",
+    "-c",
+    "cp -R tests/golden/fixtures/deploy-tenants \"$HOME/ws\" && sed -i 's/^      title: Defender create rule$/&\\n    exclusions:\\n      - name: lab-scanner\\n        reason: The vulnerability scanner\\n        owner: soc\\n        tenants: [lab]\\n        expires: 2999-01-01\\n        match: [{field: DeviceName, is: scanner.lab}]\\n      - name: old-migration\\n        reason: A migration that ended\\n        owner: soc\\n        match: [{field: DeviceName, is: migrated.lab}]\\n        expires: 2020-01-01\\n      - name: switched-off\\n        reason: Kept for later\\n        owner: soc\\n        match: [{field: DeviceName, is: build.lab}]\\n        enabled: false/' \"$HOME/ws/objects/rules/microsoft-defender-a-create.yaml\" && exec opentide --repo \"$HOME/ws\" --json deploy --no-verify --platform microsoft_defender --strategy PREVIEW --strategy RELEASE --uuid 00000000-0000-4000-8047-0000000000d1"
+  ],
+  "digest": "sha256:a57c417ca15635951de54d7b69c2a51a2c462f8e587cf4ecbd42f33909240f82",
+  "interactions": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://login.microsoftonline.com/00000000-0000-4000-8000-00000000de1d/oauth2/v2.0/token",
+        "headers": [
+          [
+            "content-type",
+            "application/x-www-form-urlencoded"
+          ]
+        ],
+        "body": "grant_type=client_credentials&client_id=00000000-0000-4000-8000-00000000c11d&client_secret=REDACTED&scope=https%3A%2F%2Fgraph.microsoft.com%2F.default"
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "server",
+            "defender-tenant"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"token_type\": \"REDACTED\", \"expires_in\": 3599, \"ext_expires_in\": 3599, \"access_token\": \"REDACTED\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d1",
+        "headers": [
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": ""
+      },
+      "response": {
+        "status": 404,
+        "headers": [
+          [
+            "server",
+            "defender-tenant"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"error\": {\"code\": \"REDACTED\", \"message\": \"Detection rule opentide-00000000-0000-4000-8047-0000000000d1 was not found.\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://graph.microsoft.com/beta/security/rules/detectionRules",
+        "headers": [
+          [
+            "authorization",
+            "Bearer REDACTED"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"id\":\"opentide-00000000-0000-4000-8047-0000000000d1\",\"displayName\":\"Defender create rule\",\"description\":\"A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant does not hold it yet: GET answers 404, then POST creates it with its rule id as id.\\n\",\"status\":\"enabled\",\"queryCondition\":{\"queryText\":\"DeviceProcessEvents\\n| take 1\\n| where not((DeviceName =~ \\\"scanner.lab\\\"))\"},\"schedule\":{\"frequency\":\"PT1H\"},\"detectionAction\":{\"alertTemplate\":{\"title\":\"Defender create rule\",\"description\":\"A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant does not hold it yet: GET answers 404, then POST creates it with its rule id as id.\\n\",\"severity\":\"high\",\"entityMappings\":{\"hosts\":[{\"deviceIdColumn\":\"DeviceId\"}]},\"eventGroupingKind\":\"alertPerEvent\"},\"incidentConfiguration\":{\"isExcludedFromIncidentCorrelation\":false}}}"
+      },
+      "response": {
+        "status": 201,
+        "headers": [
+          [
+            "server",
+            "defender-tenant"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "body": "{\"id\": \"opentide-00000000-0000-4000-8047-0000000000d1\", \"displayName\": \"Defender create rule\", \"description\": \"A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant does not hold it yet: GET answers 404, then POST creates it with its rule id as id.\\n\", \"status\": \"enabled\", \"queryCondition\": {\"queryText\": \"DeviceProcessEvents\\n| take 1\\n| where not((DeviceName =~ \\\"scanner.lab\\\"))\"}, \"schedule\": {\"frequency\": \"PT1H\"}, \"detectionAction\": {\"alertTemplate\": {\"title\": \"Defender create rule\", \"description\": \"A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant does not hold it yet: GET answers 404, then POST creates it with its rule id as id.\\n\", \"severity\": \"high\", \"entityMappings\": {\"hosts\": [{\"deviceIdColumn\": \"DeviceId\"}]}, \"eventGroupingKind\": \"alertPerEvent\"}, \"incidentConfiguration\": {\"isExcludedFromIncidentCorrelation\": false}}}"
+      }
+    }
+  ]
+}

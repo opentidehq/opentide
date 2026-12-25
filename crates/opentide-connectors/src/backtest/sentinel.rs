@@ -719,10 +719,10 @@ impl Backtester for SentinelBacktest {
     fn retention<'a>(
         &'a self,
         cx: TenantContext<'a>,
+        now: Timestamp,
         _sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
         Box::pin(async move {
-            let now = Timestamp::now();
             let reply = self.query(cx, OLDEST, Some(retention_span(now))).await?;
             // A partial or cut answer holds the oldest record of the tables
             // that finished: a shorter retention, and a silent clip. It is

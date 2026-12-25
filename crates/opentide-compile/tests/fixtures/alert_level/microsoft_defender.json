@@ -1,0 +1,299 @@
+{
+  "alert_per_event": {
+    "alert": {
+      "cap": {
+        "n": {
+          "id": "microsoft_defender::alerts_per_run",
+          "open": "any",
+          "reason": "Microsoft documents a cap of 150 alerts for a run, and what becomes of the results past it is not confirmed on a tenant."
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4h"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "another_frequency_reads_one_frequency_back": {
+    "alert": {
+      "cap": {
+        "n": {
+          "id": "microsoft_defender::alerts_per_run",
+          "open": "any",
+          "reason": "Microsoft documents a cap of 150 alerts for a run, and what becomes of the results past it is not confirmed on a tenant."
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "2h"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "2h"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "lookback_shorter_than_the_frequency_as_written": {
+    "alert": {
+      "cap": {
+        "n": {
+          "id": "microsoft_defender::alerts_per_run",
+          "open": "any",
+          "reason": "Microsoft documents a cap of 150 alerts for a run, and what becomes of the results past it is not confirmed on a tenant."
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "12h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "1h"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "nrt_is_streaming": {
+    "alert": {
+      "cap": {
+        "n": {
+          "id": "microsoft_defender::alerts_per_run",
+          "open": "any",
+          "reason": "Microsoft documents a cap of 150 alerts for a run, and what becomes of the results past it is not confirmed on a tenant."
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "stream": true
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "sentinel_data_only_reads_one_frequency_back": {
+    "alert": {
+      "cap": {
+        "n": {
+          "id": "microsoft_defender::alerts_per_run",
+          "open": "any",
+          "reason": "Microsoft documents a cap of 150 alerts for a run, and what becomes of the results past it is not confirmed on a tenant."
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "3h"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "3h"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "single_alert": {
+    "alert": {
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4h"
+        }
+      },
+      "unit": "run"
+    },
+    "missing": []
+  },
+  "stated_lookback_wins": {
+    "alert": {
+      "cap": {
+        "n": {
+          "id": "microsoft_defender::alerts_per_run",
+          "open": "any",
+          "reason": "Microsoft documents a cap of 150 alerts for a run, and what becomes of the results past it is not confirmed on a tenant."
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "2d"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "unreadable_query_reads_one_frequency_back": {
+    "alert": {
+      "cap": {
+        "n": {
+          "id": "microsoft_defender::alerts_per_run",
+          "open": "any",
+          "reason": "Microsoft documents a cap of 150 alerts for a run, and what becomes of the results past it is not confirmed on a tenant."
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "default",
+          "value": "1h"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "xdr_12h_fixed_lookback_48h": {
+    "alert": {
+      "cap": {
+        "n": {
+          "id": "microsoft_defender::alerts_per_run",
+          "open": "any",
+          "reason": "Microsoft documents a cap of 150 alerts for a run, and what becomes of the results past it is not confirmed on a tenant."
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "12h"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "2d"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "xdr_1d_is_24h": {
+    "alert": {
+      "cap": {
+        "n": {
+          "id": "microsoft_defender::alerts_per_run",
+          "open": "any",
+          "reason": "Microsoft documents a cap of 150 alerts for a run, and what becomes of the results past it is not confirmed on a tenant."
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "1d"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "30d"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "xdr_1h_fixed_lookback_4h": {
+    "alert": {
+      "cap": {
+        "n": {
+          "id": "microsoft_defender::alerts_per_run",
+          "open": "any",
+          "reason": "Microsoft documents a cap of 150 alerts for a run, and what becomes of the results past it is not confirmed on a tenant."
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "4h"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "xdr_24h_fixed_lookback_30d": {
+    "alert": {
+      "cap": {
+        "n": {
+          "id": "microsoft_defender::alerts_per_run",
+          "open": "any",
+          "reason": "Microsoft documents a cap of 150 alerts for a run, and what becomes of the results past it is not confirmed on a tenant."
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "1d"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "30d"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "xdr_3h_fixed_lookback_12h": {
+    "alert": {
+      "cap": {
+        "n": {
+          "id": "microsoft_defender::alerts_per_run",
+          "open": "any",
+          "reason": "Microsoft documents a cap of 150 alerts for a run, and what becomes of the results past it is not confirmed on a tenant."
+        },
+        "past": "drop"
+      },
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "3h"
+        },
+        "lookback": {
+          "from": "engine",
+          "value": "12h"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  }
+}

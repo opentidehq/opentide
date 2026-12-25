@@ -1,0 +1,255 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/json/deploy-exclusions/dry-run-exclusions
+---
+args: opentide --json deploy --dry-run --platform microsoft_defender --strategy PREVIEW --strategy RELEASE --uuid 00000000-0000-4000-8047-0000000000d1
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "changes": [
+    {
+      "action": "upsert",
+      "exclusions": [
+        {
+          "expires": "2999-01-01",
+          "mode": "inline",
+          "name": "lab-scanner",
+          "owner": "soc",
+          "reason": "The vulnerability scanner",
+          "source": "rule",
+          "status": "applied"
+        },
+        {
+          "expires": "2020-01-01",
+          "mode": "inline",
+          "name": "old-migration",
+          "owner": "soc",
+          "reason": "A migration that ended",
+          "source": "rule",
+          "status": "expired"
+        },
+        {
+          "expires": null,
+          "mode": "inline",
+          "name": "switched-off",
+          "owner": "soc",
+          "reason": "Kept for later",
+          "source": "rule",
+          "status": "disabled"
+        }
+      ],
+      "name": "Defender create rule",
+      "platform": "microsoft_defender",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000d1"
+    }
+  ],
+  "command": "deploy",
+  "deployed": [
+    "microsoft_defender"
+  ],
+  "dry_run": true,
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Plan: 0 to create, 0 to update, 1 to create or update, 0 to disable, 0 to delete",
+  "next_actions": [],
+  "ok": true,
+  "payloads": {
+    "microsoft_defender": [
+      {
+        "api_request": [
+          {
+            "body": {
+              "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant does not hold it yet: GET answers 404, then POST creates it with its rule id as id.\n",
+              "detectionAction": {
+                "alertTemplate": {
+                  "customDetails": {},
+                  "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant does not hold it yet: GET answers 404, then POST creates it with its rule id as id.\n",
+                  "entityMappings": {
+                    "accounts": [],
+                    "amazonResources": [],
+                    "azureResources": [],
+                    "cloudApplications": [],
+                    "dns": [],
+                    "files": [],
+                    "googleCloudResources": [],
+                    "hosts": [
+                      {
+                        "deviceIdColumn": "DeviceId"
+                      }
+                    ],
+                    "ips": [],
+                    "mailClusters": [],
+                    "mailMessages": [],
+                    "mailboxes": [],
+                    "oAuthApplications": [],
+                    "processes": [],
+                    "registryValues": [],
+                    "securityGroups": [],
+                    "urls": []
+                  },
+                  "eventGroupingKind": "alertPerEvent",
+                  "recommendedActions": "",
+                  "severity": "high",
+                  "title": "Defender create rule"
+                },
+                "automatedActions": {
+                  "allowFiles": [],
+                  "blockFiles": [],
+                  "collectInvestigationPackages": [],
+                  "disableUsers": [],
+                  "forceUserPasswordResets": [],
+                  "hardDeleteEmails": [],
+                  "initiateInvestigations": [],
+                  "isolateDevices": [],
+                  "markUsersAsCompromised": [],
+                  "moveEmailsToDeletedItems": [],
+                  "moveEmailsToInbox": [],
+                  "moveEmailsToJunk": [],
+                  "restrictAppExecutions": [],
+                  "runAntivirusScans": [],
+                  "softDeleteEmails": [],
+                  "stopAndQuarantineFiles": []
+                },
+                "incidentConfiguration": {
+                  "isExcludedFromIncidentCorrelation": false
+                },
+                "organizationalScope": {
+                  "deviceGroups": []
+                }
+              },
+              "displayName": "Defender create rule",
+              "queryCondition": {
+                "queryText": "DeviceProcessEvents\n| take 1\n| where not((DeviceName =~ \"scanner.lab\"))"
+              },
+              "schedule": {
+                "frequency": "PT1H",
+                "lookback": "PT4H"
+              },
+              "status": "enabled"
+            },
+            "method": "PATCH",
+            "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d1"
+          }
+        ],
+        "bodies": {
+          "lab": [
+            {
+              "body": {
+                "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant does not hold it yet: GET answers 404, then POST creates it with its rule id as id.\n",
+                "detectionAction": {
+                  "alertTemplate": {
+                    "customDetails": {},
+                    "description": "A rule the Microsoft Defender stand-in tenant receives in a deploy that sends; the tenant does not hold it yet: GET answers 404, then POST creates it with its rule id as id.\n",
+                    "entityMappings": {
+                      "accounts": [],
+                      "amazonResources": [],
+                      "azureResources": [],
+                      "cloudApplications": [],
+                      "dns": [],
+                      "files": [],
+                      "googleCloudResources": [],
+                      "hosts": [
+                        {
+                          "deviceIdColumn": "DeviceId"
+                        }
+                      ],
+                      "ips": [],
+                      "mailClusters": [],
+                      "mailMessages": [],
+                      "mailboxes": [],
+                      "oAuthApplications": [],
+                      "processes": [],
+                      "registryValues": [],
+                      "securityGroups": [],
+                      "urls": []
+                    },
+                    "eventGroupingKind": "alertPerEvent",
+                    "recommendedActions": "",
+                    "severity": "high",
+                    "title": "Defender create rule"
+                  },
+                  "automatedActions": {
+                    "allowFiles": [],
+                    "blockFiles": [],
+                    "collectInvestigationPackages": [],
+                    "disableUsers": [],
+                    "forceUserPasswordResets": [],
+                    "hardDeleteEmails": [],
+                    "initiateInvestigations": [],
+                    "isolateDevices": [],
+                    "markUsersAsCompromised": [],
+                    "moveEmailsToDeletedItems": [],
+                    "moveEmailsToInbox": [],
+                    "moveEmailsToJunk": [],
+                    "restrictAppExecutions": [],
+                    "runAntivirusScans": [],
+                    "softDeleteEmails": [],
+                    "stopAndQuarantineFiles": []
+                  },
+                  "incidentConfiguration": {
+                    "isExcludedFromIncidentCorrelation": false
+                  },
+                  "organizationalScope": {
+                    "deviceGroups": []
+                  }
+                },
+                "displayName": "Defender create rule",
+                "queryCondition": {
+                  "queryText": "DeviceProcessEvents\n| take 1\n| where not((DeviceName =~ \"scanner.lab\"))"
+                },
+                "schedule": {
+                  "frequency": "PT1H",
+                  "lookback": "PT4H"
+                },
+                "status": "enabled"
+              },
+              "method": "PATCH",
+              "url": "https://graph.microsoft.com/beta/security/rules/detectionRules/opentide-00000000-0000-4000-8047-0000000000d1"
+            }
+          ]
+        },
+        "name": "Defender create rule",
+        "tenant": "lab",
+        "uuid": "00000000-0000-4000-8047-0000000000d1"
+      }
+    ]
+  },
+  "plan": {
+    "microsoft_defender": [
+      "00000000-0000-4000-8047-0000000000d1"
+    ]
+  },
+  "schema_version": 1,
+  "scope": "selected",
+  "status": "completed",
+  "strategies": [
+    "PREVIEW",
+    "RELEASE"
+  ],
+  "summary": {
+    "adopt": 0,
+    "create": 0,
+    "delete": 0,
+    "disable": 0,
+    "platforms": 1,
+    "tenants": 1,
+    "update": 0,
+    "upsert": 1
+  },
+  "tenants": {
+    "microsoft_defender": {
+      "lab": [
+        "00000000-0000-4000-8047-0000000000d1"
+      ]
+    }
+  },
+  "warnings": [
+    "a real deploy would need $DEFENDER_CLIENT_SECRET, which is unset"
+  ]
+}
+
+━━━ stderr · empty

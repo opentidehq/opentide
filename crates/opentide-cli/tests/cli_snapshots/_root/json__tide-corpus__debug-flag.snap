@@ -30,6 +30,10 @@ exit: 0
       "can_query": true,
       "can_validate": true,
       "enabled": true,
+      "exclusions": {
+        "mode": "inline",
+        "state": "available"
+      },
       "name": "sentinel",
       "tenants": []
     },
@@ -42,6 +46,10 @@ exit: 0
       "can_query": true,
       "can_validate": true,
       "enabled": true,
+      "exclusions": {
+        "mode": "inline",
+        "state": "available"
+      },
       "name": "microsoft_defender",
       "tenants": []
     },
@@ -54,6 +62,10 @@ exit: 0
       "can_query": true,
       "can_validate": true,
       "enabled": true,
+      "exclusions": {
+        "mode": "inline",
+        "state": "available"
+      },
       "name": "splunk",
       "tenants": []
     },
@@ -66,6 +78,10 @@ exit: 0
       "can_query": true,
       "can_validate": true,
       "enabled": true,
+      "exclusions": {
+        "mode": "inline",
+        "state": "pending"
+      },
       "name": "sentinel_one",
       "tenants": []
     },
@@ -78,6 +94,10 @@ exit: 0
       "can_query": true,
       "can_validate": false,
       "enabled": true,
+      "exclusions": {
+        "mode": "inline",
+        "state": "pending"
+      },
       "name": "crowdstrike",
       "tenants": []
     },
@@ -90,6 +110,10 @@ exit: 0
       "can_query": true,
       "can_validate": true,
       "enabled": true,
+      "exclusions": {
+        "mode": "inline",
+        "state": "pending"
+      },
       "name": "harfanglab",
       "tenants": []
     },
@@ -102,6 +126,10 @@ exit: 0
       "can_query": true,
       "can_validate": true,
       "enabled": true,
+      "exclusions": {
+        "mode": "inline",
+        "state": "available"
+      },
       "name": "carbon_black_cloud",
       "tenants": []
     },
@@ -114,6 +142,10 @@ exit: 0
       "can_query": true,
       "can_validate": true,
       "enabled": true,
+      "exclusions": {
+        "mode": "inline",
+        "state": "available"
+      },
       "name": "elastic",
       "tenants": [
         {
@@ -141,6 +173,10 @@ exit: 0
       "can_query": false,
       "can_validate": false,
       "enabled": true,
+      "exclusions": {
+        "mode": "native",
+        "state": "pending"
+      },
       "name": "sysdig",
       "tenants": [
         {
@@ -168,6 +204,10 @@ exit: 0
       "can_query": false,
       "can_validate": false,
       "enabled": false,
+      "exclusions": {
+        "mode": "unsupported",
+        "state": "unsupported"
+      },
       "name": "bitdefender",
       "tenants": []
     },
@@ -180,6 +220,10 @@ exit: 0
       "can_query": true,
       "can_validate": true,
       "enabled": false,
+      "exclusions": {
+        "mode": "inline",
+        "state": "available"
+      },
       "name": "graylog",
       "tenants": []
     },
@@ -192,6 +236,10 @@ exit: 0
       "can_query": true,
       "can_validate": true,
       "enabled": false,
+      "exclusions": {
+        "mode": "inline",
+        "state": "pending"
+      },
       "name": "exabeam",
       "tenants": []
     },
@@ -204,6 +252,10 @@ exit: 0
       "can_query": true,
       "can_validate": true,
       "enabled": false,
+      "exclusions": {
+        "mode": "inline",
+        "state": "available"
+      },
       "name": "google_secops",
       "tenants": []
     },
@@ -216,6 +268,10 @@ exit: 0
       "can_query": true,
       "can_validate": true,
       "enabled": false,
+      "exclusions": {
+        "mode": "inline",
+        "state": "available"
+      },
       "name": "datadog",
       "tenants": []
     }

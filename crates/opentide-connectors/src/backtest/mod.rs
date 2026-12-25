@@ -373,10 +373,12 @@ pub trait Backtester: Send + Sync {
     /// those, so a rule that reads only a long-retention source is not
     /// `clipped` by a short one; every other ignores `sources`, and
     /// [`retention_reads_sources`](Backtester::retention_reads_sources) says
-    /// `false`.
+    /// `false`. `now` is the instant the answer is counted back from: a
+    /// platform that reads its oldest record answers that record's age at `now`.
     fn retention<'a>(
         &'a self,
         cx: TenantContext<'a>,
+        now: Timestamp,
         sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>>;
 
@@ -581,6 +583,7 @@ mod tests {
         fn retention<'a>(
             &'a self,
             _cx: TenantContext<'a>,
+            _now: Timestamp,
             _sources: &'a [String],
         ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
             Box::pin(async { Ok(Some(Duration::from_hours(720))) })

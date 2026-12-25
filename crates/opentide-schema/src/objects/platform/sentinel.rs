@@ -5,7 +5,6 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use garde::Validate;
-use indexmap::IndexMap;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +14,6 @@ use crate::FromNode;
 use crate::configuration::repr;
 use crate::error::ValueRule;
 use crate::from_node::{Context, Shape};
-use crate::objects::any::Any;
 use crate::objects::checks::Violation;
 use crate::objects::platform::platform_block;
 use crate::pins::Pins;
@@ -689,29 +687,6 @@ pub struct SentinelEntityMapping {
     pub mappings: Vec<SentinelMappingEntry>,
 }
 
-/// A per-tenant KQL fragment (`SentinelExclusion`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
-#[serde(deny_unknown_fields)]
-#[garde(context(Pins))]
-#[garde(allow_unvalidated)]
-#[schemars(rename = "SentinelExclusion", description = "")]
-#[from_node(model = "SentinelExclusion")]
-pub struct SentinelExclusion {
-    /// KQL fragment appended after the base query. The key is required. An empty string is accepted
-    /// (this field is not the non-blank rule `query`).
-    #[schemars(extend("tide.template.multiline" = true))]
-    pub query: String,
-    /// Why the exclusion exists. Not sent to Sentinel.
-    pub reason: String,
-    /// Limit the exclusion to one tenant name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tenant: Option<String>,
-    /// KQL `let` bindings prepended to the query. Values may be string, number, or boolean. Other
-    /// types are skipped. The last definition of a name wins.
-    #[serde(rename = "let", default, skip_serializing_if = "Option::is_none")]
-    pub r#let: Option<IndexMap<String, Any>>,
-}
-
 platform_block! {
     /// Microsoft Sentinel analytics rule (`SentinelConfig`).
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Validate, FromNode)]
@@ -721,7 +696,7 @@ platform_block! {
     #[schemars(rename = "SentinelConfig", description = "")]
     #[from_node(model = "SentinelConfig")]
     pub struct SentinelConfig ["platform::sentinel::1.0"] {
-        /// KQL. Multiline. Compiled with matching `exclusions` before deploy.
+        /// KQL. Multiline. Compiled with the applicable `exclusions` before deploy.
         #[schemars(extend("tide.template.multiline" = true, "tide.template.spacer" = true))]
         #[from_node(with = "crate::objects::platform::query_text")]
         #[garde(custom(crate::objects::platform::garde_query_text))]
@@ -732,9 +707,6 @@ platform_block! {
         /// Alert and incident presentation.
         #[garde(dive)]
         pub alert: SentinelAlert,
-        /// Per-tenant KQL fragments appended to `query`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub exclusions: Option<Vec<SentinelExclusion>>,
         /// Analytics-rule template this rule was built from.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub template: Option<SentinelTemplate>,

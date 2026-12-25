@@ -112,7 +112,7 @@ fn compile_text(text: &str) -> Compiled {
         .and_then(Json::as_str)
         .unwrap()
         .to_owned();
-    let assembled = google_secops::assemble(&cx, &rule).unwrap();
+    let assembled = google_secops::assemble(&cx, &rule, "soc").unwrap();
     let writes = |known| {
         google_secops::compile(&cx, &rule, &tenant(), known)
             .unwrap()
@@ -122,8 +122,8 @@ fn compile_text(text: &str) -> Compiled {
     };
     Compiled {
         text: assembled.text,
-        offline: google_secops::compile_offline(&cx, &rule).unwrap(),
-        deployment: google_secops::compile_deployment(&cx, &rule).unwrap(),
+        offline: google_secops::compile_offline(&cx, &rule, "soc").unwrap(),
+        deployment: google_secops::compile_deployment(&cx, &rule, "soc").unwrap(),
         sections: assembled.sections.iter().map(|place| place.key).collect(),
         block,
         status,
@@ -231,7 +231,7 @@ fn a_block_the_model_refuses_fails_at_its_field() {
             .chain(field.split('.'))
             .collect();
         for error in [
-            google_secops::compile_deployment(&cx, &rule).unwrap_err(),
+            google_secops::compile_deployment(&cx, &rule, "soc").unwrap_err(),
             google_secops::compile(&cx, &rule, &tenant(), None).unwrap_err(),
         ] {
             assert_eq!(
@@ -471,4 +471,53 @@ fn a_removed_rule_is_deleted_or_archived_as_the_tenant_says() {
     );
     assert_eq!(methods(None, Some(RULE_ID)), archived);
     assert!(methods(Some("delete"), None).is_empty());
+}
+
+/// #4462: each tenant is sent its own exclusions, a line each at the end of
+/// `events`; a rule to delete is not held back by one.
+#[test]
+fn each_tenants_exclusions_end_its_events() {
+    let fixture =
+        std::fs::read_to_string(fixtures().join("rule-google-secops-process-1.0.yaml")).unwrap();
+    let with = |filter: &str| {
+        fixture.replace(
+            "    run_frequency: LIVE\n",
+            &format!(
+                "    run_frequency: LIVE\n    exclusions:\n      - name: lab\n        \
+                 reason: r\n        owner: o\n        tenants: [lab]\n        \
+                 expires: 2027-12-31\n        match: [{filter}]\n"
+            ),
+        )
+    };
+    let uuid = "00000000-0000-4000-8003-000000000061";
+    let run = |text: &str, check: &dyn Fn(&opentide_compile::Context<'_>, &Rule)| {
+        let workspace = workspace(text);
+        let owned = Owned::new(
+            &Vocabularies::bundled(),
+            &workspace.configuration().resolved,
+        )
+        .unwrap();
+        let index = workspace.index().clone();
+        let cx = owned.context(&index);
+        let object = index.get("rule", uuid).unwrap();
+        check(&cx, &Rule::new(object.root().unwrap(), None));
+    };
+    run(
+        &with("{field: $e.principal.hostname, is: build-01}"),
+        &|cx, rule| {
+            let lab = google_secops::assemble(cx, rule, "lab").unwrap().text;
+            let soc = google_secops::assemble(cx, rule, "soc").unwrap().text;
+            let line = "    not ($e.principal.hostname = \"build-01\" nocase)\n";
+            assert!(lab.contains(line), "{lab}");
+            assert_eq!(lab.replace(line, ""), soc);
+        },
+    );
+    run(&with("{field: $e.target.port, is: 0}"), &|cx, rule| {
+        let error = google_secops::compile_deployment(cx, rule, "lab").unwrap_err();
+        assert!(
+            error.reason.contains("exclusion_operator_unsupported"),
+            "{error:?}"
+        );
+        assert!(google_secops::compile_deployment(cx, rule, "soc").is_ok());
+    });
 }

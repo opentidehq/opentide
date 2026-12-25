@@ -15,13 +15,15 @@ readme = "../COMPONENT.md"
 workspace = true
 
 [dependencies]
-opentide-core = { workspace = true, features = ["shell"] }
+opentide-core = { workspace = true, features = ["digest", "shell"] }
 # `requests_document_id`: whether the backtest knows an ES|QL alert's document (#4688).
 opentide-esql.workspace = true
 # `kql_string`, the one KQL string literal writer (#2920).
 opentide-kql.workspace = true
 # `syntax_tree`: the Splunk risk-index read of the backtest's unsupported kinds (#3716).
 opentide-spl.workspace = true
+# The alert level of the detection MIR, which every platform's block is read into (#4523).
+opentide-lower.workspace = true
 opentide-schema.workspace = true
 # generate docs: the catalogue checks each object against its model's constraints.
 garde.workspace = true
@@ -119,6 +121,11 @@ name = "modifiers"
 harness = false
 
 [dev-dependencies]
+# The exclusion goldens pass their language's check.
+opentide-lucene.workspace = true
+opentide-datadog.workspace = true
+opentide-esql.workspace = true
+opentide-yaral.workspace = true
 # The pages' escapers, held against a Markdown parser (#2800-#2802).
 proptest.workspace = true
 pulldown-cmark.workspace = true

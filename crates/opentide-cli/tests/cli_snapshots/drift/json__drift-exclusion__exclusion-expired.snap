@@ -1,0 +1,85 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: drift/json/drift-exclusion/exclusion-expired
+---
+args: opentide --json drift
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "command": "drift",
+  "duration_ms": 0,
+  "error": "1 object out of step with the repository",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "drift_found",
+    "crash_log": null,
+    "message": "1 object out of step with the repository",
+    "suggestion": null
+  },
+  "findings": [
+    {
+      "differences": [
+        {
+          "direction": null,
+          "expected": "SecurityEvent\n| where EventID == 4688\n",
+          "expressible": false,
+          "kind": "changed",
+          "observed": "SecurityEvent\n| where EventID == 4688\n| where not((Computer =~ \"build-01\"))",
+          "path": "properties.query"
+        }
+      ],
+      "expect": "enabled",
+      "inflight": null,
+      "kind": "rule",
+      "name": "Encoded PowerShell",
+      "notes": [
+        "exclusion_expired"
+      ],
+      "platform": "sentinel",
+      "reason": null,
+      "remote_id": "00000000-0000-4000-8047-0000000000e1",
+      "state": "drifted",
+      "status": "PRODUCTION",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000e1"
+    }
+  ],
+  "message": "1 object out of step with the repository",
+  "next_actions": [
+    {
+      "command": "opentide --json deploy --strategy RELEASE --all --dry-run",
+      "reason": "preview what a deploy would put back on the drifted tenants"
+    }
+  ],
+  "ok": true,
+  "platforms": [
+    {
+      "kinds": [
+        "rule"
+      ],
+      "platform": "sentinel",
+      "supported": true,
+      "tenants": [
+        "lab"
+      ]
+    }
+  ],
+  "schema_version": 1,
+  "status": "issues",
+  "summary": {
+    "drifted": 1,
+    "in_sync": 0,
+    "inflight": 0,
+    "lingering": 0,
+    "missing": 0,
+    "not_deployed": 0,
+    "not_reached": 0,
+    "objects": 1,
+    "unreadable": 0,
+    "unsupported": 0
+  }
+}
+
+━━━ stderr · empty

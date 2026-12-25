@@ -96,7 +96,8 @@ Masking is a trade-off. `***` appears exactly where the client's input held a se
     "can_deploy": true,
     "can_validate": true,
     "can_query": true,
-    "backtest": { "state": "available", "fidelity": "replayed" }
+    "backtest": { "state": "available", "fidelity": "replayed" },
+    "exclusions": { "mode": "inline", "state": "available" }
   }
 ]
 ```

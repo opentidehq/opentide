@@ -23,7 +23,7 @@
 //!   the simulator, budgets and the gate (epic #3632).
 //! - [`derived`]: the address a deploy derives for a rule on the platforms that
 //!   keep no id in deployment state.
-//! - [`duration`], [`kql`], [`attack`]: what the compilers share.
+//! - [`duration`], [`attack`]: what the compilers share.
 //!
 //! The crate does no I/O: the workspace (`opentide-workspace`) is loaded by
 //! the caller.
@@ -52,13 +52,13 @@ pub mod dry_run;
 pub mod duration;
 pub mod elastic;
 pub mod exabeam;
+pub mod exclusions;
 pub mod generate;
 pub mod git;
 pub mod google_secops;
 pub mod graylog;
 pub mod harfanglab;
 pub mod json;
-pub mod kql;
 pub mod marker;
 pub mod microsoft_defender;
 pub mod modifiers;
@@ -105,6 +105,9 @@ pub struct Context<'a> {
     /// (`sysdig_policy_required`); empty where the caller reads none, and the
     /// check is then silent.
     pub sysdig_policy_types: &'a opentide_core::sysdig::PolicyTypes,
+    /// The run's date (UTC), which an exclusion's `expires` is compared with:
+    /// read once, the same for every rule and tenant of the run.
+    pub today: jiff::civil::Date,
 }
 
 /// Everything a [`Context`] borrows, owned.
@@ -118,6 +121,8 @@ pub struct Owned {
     /// The Sysdig tenants' policy types ([`Context::sysdig_policy_types`]);
     /// none until [`Owned::with_sysdig_policy_types`].
     pub sysdig_policy_types: opentide_core::sysdig::PolicyTypes,
+    /// [`Context::today`]: today, until [`Owned::with_today`].
+    pub today: jiff::civil::Date,
 }
 
 impl Owned {
@@ -137,6 +142,7 @@ impl Owned {
             statuses: strategy::Statuses::from_resolved(resolved),
             config: config::Config::from_resolved(resolved)?,
             sysdig_policy_types: opentide_core::sysdig::PolicyTypes::new(),
+            today: opentide_schema::configuration::backtest::today_utc(),
         })
     }
 
@@ -148,6 +154,13 @@ impl Owned {
         self
     }
 
+    /// The same, compiling for `date`.
+    #[must_use]
+    pub fn with_today(mut self, date: jiff::civil::Date) -> Self {
+        self.today = date;
+        self
+    }
+
     /// The context over `index`.
     pub fn context<'a>(&'a self, index: &'a Index) -> Context<'a> {
         Context {
@@ -156,6 +169,7 @@ impl Owned {
             statuses: &self.statuses,
             config: &self.config,
             sysdig_policy_types: &self.sysdig_policy_types,
+            today: self.today,
         }
     }
 }

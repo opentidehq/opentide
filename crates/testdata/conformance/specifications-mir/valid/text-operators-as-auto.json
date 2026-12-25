@@ -1,0 +1,104 @@
+{
+  "about": "under \"auto\" an operator on texts reads both sides as text, also where both read as numbers",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "source",
+          "name": "events"
+        },
+        "keep": [],
+        "set": [
+          [
+            "holds",
+            {
+              "bool": {
+                "test": {
+                  "field": "x"
+                },
+                "op": "contains",
+                "values": [
+                  {
+                    "const": "00"
+                  }
+                ],
+                "case": "exact",
+                "as": "auto",
+                "missing": "unknown"
+              }
+            }
+          ],
+          [
+            "equal",
+            {
+              "bool": {
+                "test": {
+                  "field": "x"
+                },
+                "op": "eq",
+                "values": [
+                  {
+                    "const": "7"
+                  }
+                ],
+                "case": "exact",
+                "as": "auto",
+                "missing": "unknown"
+              }
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": "007"
+        }
+      },
+      {
+        "id": "b",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": 7
+        }
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "a"
+          ],
+          "columns": {
+            "holds": true,
+            "equal": true
+          }
+        },
+        {
+          "events": [
+            "b"
+          ],
+          "columns": {
+            "holds": false,
+            "equal": true
+          }
+        }
+      ]
+    }
+  ]
+}

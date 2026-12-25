@@ -88,6 +88,21 @@ pub open spec fn as_number(v: Value) -> Option<Value> {
     }
 }
 
+/// Whether an operator is one on values, and not on texts.
+pub open spec fn on_values(op: Op) -> bool {
+    op is Eq || op is Lt || op is Le || op is Gt || op is Ge
+}
+
+/// The conversion an operator asks for: "under `auto` these operators read
+/// both sides as text, also where both read as numbers".
+pub open spec fn conversion(op: Op, to: Option<As>) -> Option<As> {
+    if to == Some(As::Auto) && !on_values(op) {
+        Some(As::Str)
+    } else {
+        to
+    }
+}
+
 /// The value with a text's letter case folded.
 pub open spec fn folded(case: Case, v: Value) -> Value {
     match one(v) {
@@ -140,7 +155,7 @@ pub open spec fn compare(e: Env, own: Map<Text, Text>, p: Test, a: Value, b: Val
     } else if p.op is Cidr {
         in_network(a, b)
     } else {
-        match converted(taken_if(e, p.convert), a, b) {
+        match converted(conversion(p.op, taken_if(e, p.convert)), a, b) {
             None => Truth::Unknown,
             Some((a, b)) => match p.op {
                 Op::Eq => said(key(folded(case, a)) == key(folded(case, b))),
@@ -160,9 +175,11 @@ pub open spec fn compare(e: Env, own: Map<Text, Text>, p: Test, a: Value, b: Val
                         )
                     }
                 },
-                _ => match (as_text(a), as_text(b)) {
-                    (Some(s), Some(v)) => on_texts(e, own, p.op, case, s, v),
-                    _ => Truth::Unknown,
+                // "Without `as`, a value of another type never matches: the
+                // comparison is false, not undecided."
+                _ => match (a, b) {
+                    (Value::Str(s), Value::Str(v)) => on_texts(e, own, p.op, case, s, v),
+                    _ => Truth::False,
                 },
             },
         }

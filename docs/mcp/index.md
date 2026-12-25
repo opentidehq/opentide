@@ -44,6 +44,7 @@ Transport: **stdio** (standard MCP over stdin/stdout).
 | Run a read-only query, get rows | `run_query` with `live: true` |
 | Deploy (dry-run default) | `deploy_rule` |
 | Deployment state | `deployment_status` |
+| Exclusions: what is written, and the compiled query | `list_exclusions`, `explain_exclusions` |
 | Read schemas, templates, vocab | `opentide://*` resources |
 
 ## Server instructions

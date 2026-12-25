@@ -1,0 +1,43 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: migrate/json/vscode-legacy-exclusions/exclusions-no-owner
+---
+args: opentide --json migrate --apply
+exit: 2
+
+━━━ stdout · json, 1 lines
+{
+  "applied": false,
+  "changed_files": [],
+  "command": "migrate",
+  "duration_ms": 0,
+  "entries": 2,
+  "error": "Old exclusion entries in 1 file need --exclusions-owner. Nothing was written: an owner or an end is never invented.",
+  "exit_code": 2,
+  "failed_files": {},
+  "failure": {
+    "argument": null,
+    "code": "needs_human_decision",
+    "crash_log": null,
+    "message": "Old exclusion entries in 1 file need --exclusions-owner. Nothing was written: an owner or an end is never invented.",
+    "suggestion": null
+  },
+  "message": "Old exclusion entries in 1 file need --exclusions-owner. Nothing was written: an owner or an end is never invented.",
+  "missing_options": [
+    "--exclusions-owner"
+  ],
+  "next_actions": [],
+  "ok": true,
+  "scanned": 2,
+  "schema_version": 1,
+  "status": "issues",
+  "summary": {
+    "files": 0,
+    "scanned": 2
+  },
+  "waiting_files": [
+    "detections/rules/custom-folder-rule.yaml"
+  ]
+}
+
+━━━ stderr · empty

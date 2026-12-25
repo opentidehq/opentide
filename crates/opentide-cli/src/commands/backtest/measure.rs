@@ -753,6 +753,7 @@ async fn measure_rule(
             tenant: &entry.tenant,
             setup: &setup,
             modifiers: modifiers::of_platform(&shared.owned.config, &key),
+            exclusions: &shared.owned.config.exclusions,
             compiled: &compiled,
             window: shared.window,
             now: shared.now,
@@ -776,6 +777,7 @@ async fn measure_rule(
     let exec_input = |extracted, budget| ExecInput {
         extracted,
         window: shared.window,
+        now: shared.now,
         budget,
         cache: &scoped,
         samples,
@@ -879,7 +881,7 @@ async fn retention_of(
             let budget = shared
                 .deadline
                 .map(|deadline| deadline.saturating_duration_since(Instant::now()));
-            read_retention(backtester, cx, budget, &key)
+            read_retention(backtester, cx, shared.now, budget, &key)
                 .await
                 .unwrap_or(None)
         })

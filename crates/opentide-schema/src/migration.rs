@@ -695,6 +695,8 @@ fn schema_entry(builder: &mut Builder, schema_id: &str) {
         .scalar(Scalar::Str(schema_id));
 }
 
+pub mod exclusions;
+pub mod expired;
 pub mod vocab_scope;
 
 #[cfg(test)]

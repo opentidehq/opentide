@@ -1,0 +1,377 @@
+{
+  "alerting_off_is_not_counted": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "from": "engine",
+            "value": 10000
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "1d"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "4h"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "alerting_on_counts": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "from": "engine",
+            "value": 10000
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "1d"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "4h"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "daily_ignores_the_late_data_settings": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "from": "engine",
+            "value": 10000
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "1d"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "4h"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "daily_runs_every_24_hours": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "from": "engine",
+            "value": 10000
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "1d"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "4h"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "guardrail_is_10000_detections_a_day": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "from": "engine",
+            "value": 10000
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "stream": true
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "hourly_customizable_reads_the_match_window": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "from": "engine",
+            "value": 10000
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "2h"
+        },
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "4h"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": [
+      "Google does not say whether late_arriving_data_adjustment delays a run or reads its window again"
+    ]
+  },
+  "hourly_window_under_an_hour_leaves_a_gap": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "from": "engine",
+            "value": 10000
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "30m"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "live_customizable_delays_by_late_data": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "from": "engine",
+            "value": 10000
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "delay": {
+          "from": "rule",
+          "value": "30m"
+        },
+        "stream": true
+      },
+      "unit": "event"
+    },
+    "missing": [
+      "Google does not say whether late_arriving_data_adjustment delays a run or reads its window again"
+    ]
+  },
+  "live_is_streaming": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "from": "engine",
+            "value": 10000
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "stream": true
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "suppression_window_per_match_group": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "from": "engine",
+            "value": 10000
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "every": {
+          "from": "rule",
+          "value": "1h"
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "4h"
+        }
+      },
+      "suppression": {
+        "by": [
+          {
+            "field": "$user"
+          },
+          {
+            "field": "$host"
+          }
+        ],
+        "for": {
+          "from": "rule",
+          "value": "3h"
+        },
+        "missing_key": {
+          "id": "google_secops::suppression_missing_key",
+          "open": "any",
+          "reason": "Google does not say whether alerts without a value in a suppression's fields are suppressed together."
+        },
+        "what": "alert"
+      },
+      "unit": "row"
+    },
+    "missing": []
+  },
+  "suppression_window_without_match_is_whole_rule": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "from": "engine",
+            "value": 10000
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "stream": true
+      },
+      "suppression": {
+        "by": [],
+        "for": {
+          "from": "rule",
+          "value": "10m"
+        },
+        "what": "alert"
+      },
+      "unit": "event"
+    },
+    "missing": []
+  },
+  "unset_frequency_with_match_is_hourly": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "from": "engine",
+            "value": 10000
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "every": {
+          "example": "1h",
+          "id": "google_secops::run_frequency",
+          "open": "any",
+          "reason": "Google does not say how often a rule runs that sets no run frequency."
+        },
+        "lookback": {
+          "from": "rule",
+          "value": "4h"
+        }
+      },
+      "unit": "row"
+    },
+    "missing": [
+      "run_frequency is not set, and Google does not say which one a rule then has"
+    ]
+  },
+  "unset_frequency_without_match_is_realtime": {
+    "alert": {
+      "guardrails": [
+        {
+          "n": {
+            "from": "engine",
+            "value": 10000
+          },
+          "per": {
+            "from": "engine",
+            "value": "1d"
+          }
+        }
+      ],
+      "schedule": {
+        "stream": true
+      },
+      "unit": "event"
+    },
+    "missing": [
+      "run_frequency is not set, and Google does not say which one a rule then has"
+    ]
+  }
+}

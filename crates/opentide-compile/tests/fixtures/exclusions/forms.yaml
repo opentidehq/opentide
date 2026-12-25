@@ -1,0 +1,47 @@
+# What `exclusion_adds_alerts` takes and refuses (specs/exclusions.md#what-an-exclusion-reaches).
+# `names`: the text of the rule a refusal's message has to name. `instead`: the row of
+# "What the finding says" whose advice it gives. A form with neither is taken.
+forms:
+  - {name: a sequence, platform: elastic, field: source.ip, block: {type: eql, query: 'sequence by user.name [any where true] [any where true]'}}
+  - {name: a word in a string, platform: elastic, field: source.ip, block: {type: eql, query: 'any where message == "until ![ |"'}}
+  - {name: a missing event, platform: elastic, field: source.ip, block: {type: eql, query: 'sequence by user.name with maxspan=1h [any where true] ![any where true]'}, names: '![any where true]', instead: missing}
+  - {name: until, platform: elastic, field: source.ip, block: {type: eql, query: 'sequence by user.name [any where true] [any where true] until [any where true]'}, names: 'until [any where true]', instead: missing}
+  - {name: a pipe, platform: elastic, field: source.ip, block: {type: eql, query: 'any where true | tail 1'}, names: '| tail 1', instead: pipe}
+  - {name: a missing event and an entry on the key, platform: elastic, field: user.name, block: {type: eql, query: 'sequence by user.name with maxspan=1h [any where true] ![any where true]'}}
+  - {name: a key of one step only, platform: elastic, field: user.name, block: {type: eql, query: 'sequence [any where true] by user.name ![any where true] by user.id'}, names: '![any where true]', instead: missing}
+  - {name: a key ECS does not define, platform: elastic, field: okta.target.id, block: {type: eql, query: 'sequence by okta.target.id [any where true] ![any where true]'}, names: '![any where true]', instead: missing}
+  - {name: new terms and another field, platform: elastic, field: source.ip, block: {type: new_terms, query: '*', new_terms: {fields: [host.name]}}, names: 'type: new_terms', instead: new_terms}
+  - {name: new terms and its own field, platform: elastic, field: host.name, block: {type: new_terms, query: '*', new_terms: {fields: [host.name, user.name]}}}
+  - {name: new terms and a list, platform: elastic, field: host.ip, block: {type: new_terms, query: '*', new_terms: {fields: [host.ip]}}, names: 'type: new_terms', instead: new_terms}
+  - {name: a threshold, platform: elastic, field: source.ip, block: {type: threshold, query: '*', threshold: {field: [user.name], value: 5}}}
+  - {name: more results than, platform: sentinel, field: Account, block: {query: T, trigger: {operator: GreaterThan, threshold: 5}}}
+  - {name: no trigger, platform: sentinel, field: Account, block: {query: T}}
+  - {name: exactly so many results, platform: sentinel, field: Account, block: {query: T, trigger: {operator: Equal, threshold: 0}}, names: 'operator: Equal', instead: trigger}
+  - {name: nrt ignores its trigger, platform: sentinel, field: Account, block: {query: T, scheduling: {nrt: true}, trigger: {operator: LessThan, threshold: 1}}}
+  - {name: always, platform: splunk, field: user, block: {query: index=a}}
+  - {name: more events than, platform: splunk, field: user, block: {query: index=a, trigger: {when: number of events, comparator: greater than, threshold: 5}}}
+  - {name: fewer events than, platform: splunk, field: user, block: {query: index=a, trigger: {when: number of events, comparator: less than, threshold: 5}}, names: 'comparator: less than', instead: trigger}
+  - {name: a condition of its own, platform: splunk, field: user, block: {query: index=a, trigger: {when: custom, condition: 'search count > 5'}}, names: 'when: custom', instead: trigger}
+  - {name: a negated event, platform: google_secops, field: $b.principal.ip, block: {events: '$a.x = "1" $b.x = "2"', condition: $a and not $b}, names: not $b, instead: missing}
+  - {name: another event than the negated, platform: google_secops, field: $a.principal.ip, block: {events: '$a.x = "1" $b.x = "2"', condition: $a and not $b}}
+  - {name: a negated group, platform: google_secops, field: $a.principal.ip, block: {events: '$a.x = "1" $b.x = "2"', condition: '!($a and $b)'}, names: '!(', instead: unjudged}
+  - {name: at least so many, platform: google_secops, field: $a.principal.ip, block: {events: '$a.x = "1"', match: {u: 1h}, condition: '#a >= 5'}}
+  - {name: at most so many, platform: google_secops, field: $a.principal.ip, block: {events: '$a.x = "1"', match: {u: 1h}, condition: '$a and #a <= 5'}, names: '#a <= 5', instead: missing}
+  - {name: a counted outcome, platform: google_secops, field: $a.principal.ip, block: {events: '$a.x = "1"', match: {u: 1h}, outcome: '$n = count_distinct($a.target.ip)', condition: '$a and $n > 5'}}
+  - {name: a summed outcome, platform: google_secops, field: $a.principal.ip, block: {events: '$a.x = "1"', match: {u: 1h}, outcome: '$n = sum($a.network.sent_bytes)', condition: '$a and $n > 5'}, names: '$n > 5', instead: statistic}
+  - {name: any match, platform: exabeam, field: user, block: {sequences: [{query: a}]}}
+  - {name: more than, platform: exabeam, field: user, block: {sequences: [{query: a, threshold: {function: count, operator: more_than, value: 5}}]}}
+  - {name: less than, platform: exabeam, field: user, block: {sequences: [{query: a}, {query: b, threshold: {function: count, operator: less_than, value: 1}}]}, names: 'operator: less_than', instead: too_few}
+  - {name: an average, platform: exabeam, field: user, block: {sequences: [{query: a, threshold: {function: average, field: bytes, operator: more_than, value: 5}}]}, names: 'function: average', instead: statistic}
+  - {name: more than and an order, platform: datadog, field: '@usr.id', block: {queries: [{name: a}, {name: b}], cases: [{condition: 'a > 5 THEN (b >= 1)'}]}}
+  - {name: fewer than, platform: datadog, field: '@usr.id', block: {queries: [{name: a}], cases: [{condition: a < 5}]}, names: 'a < 5', instead: too_few}
+  - {name: two queries, platform: datadog, field: '@usr.id', block: {queries: [{name: a}, {name: b}], cases: [{condition: a > b}]}, names: 'a > b', instead: too_few}
+  - {name: a sum, platform: datadog, field: '@usr.id', block: {queries: [{name: a, sum: '@bytes'}], cases: [{condition: a > 5}]}, names: 'sum: @bytes', instead: statistic}
+  - {name: a step that counts down, platform: datadog, field: '@usr.id', block: {queries: [{name: a}], detection: {method: sequence, steps: [{name: s, condition: a < 5}]}, cases: [{condition: s > 0}]}, names: 'a < 5', instead: too_few}
+  - {name: a new value, platform: datadog, field: '@usr.id', block: {queries: [{new_value: ['@usr.id']}], detection: {method: new_value}, cases: [{severity: low}]}, names: 'method: new_value', instead: learned}
+  - {name: impossible travel, platform: datadog, field: '@usr.id', block: {queries: [{query: a}], detection: {method: impossible_travel}, cases: [{severity: low}]}, names: 'method: impossible_travel', instead: learned}
+  - {name: no aggregation, platform: graylog, field: user, block: {query: a}}
+  - {name: counts and a maximum, platform: graylog, field: user, block: {query: a, aggregation: {condition: 'count() > 5 AND (card(src) >= 3 OR max(bytes) > 1.5)'}}}
+  - {name: an average, platform: graylog, field: user, block: {query: a, aggregation: {condition: 'avg(bytes) > 5'}}, names: 'avg(bytes) > 5', instead: statistic}
+  - {name: no such message, platform: graylog, field: user, block: {query: a, aggregation: {condition: 'count() == 0'}}, names: 'count() == 0', instead: too_few}
+  - {name: a negation, platform: graylog, field: user, block: {query: a, aggregation: {condition: 'NOT count() > 5'}}, names: 'NOT count() > 5', instead: too_few}

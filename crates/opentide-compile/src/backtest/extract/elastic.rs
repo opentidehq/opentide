@@ -17,13 +17,22 @@
 use std::time::Duration;
 
 use opentide_core::duration::{DurationError, elastic_seconds};
-
-use super::{Extracted, Unsupported};
-use crate::Json;
-use crate::backtest::alert_model::{
-    AlertModel, Cap, Comparator, Dedup, Past, Suppression, Trigger, Unit,
+use opentide_lower::alert::{
+    Alert, Cap as Most, Count, Dedup as Same, Schedule as Timing, Setting, Stops,
+    Suppression as Quiet, Unit as Of, When,
 };
-use crate::backtest::schedule::{Clock, Schedule};
+use opentide_lower::form::From;
+use opentide_lower::words::{Edges, MissingKey, PastCap, TriggerOp};
+
+use super::{Extracted, Read, Unsupported};
+use crate::Json;
+use crate::backtest::level::Level;
+use crate::backtest::schedule::Clock;
+#[cfg(test)]
+use crate::backtest::{
+    alert_model::{Cap, Comparator, Dedup, Past, Suppression, Trigger, Unit},
+    schedule::Schedule,
+};
 
 /// How often a rule runs when the block says nothing (`ElasticScheduling`).
 const DEFAULT_INTERVAL: &str = "5m";
@@ -35,7 +44,7 @@ const DEFAULT_MAX_ALERTS: u32 = 100;
 /// The schedule and alert model of `block`, an Elastic rule's block as
 /// `modifiers::rule_for_tenant` returns it for a tenant, with that tenant's
 /// `setup` (its `index` names the source of a rule that sets none).
-pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
+pub(super) fn read(block: &Json, tenant_setup: &Json) -> Result<Read, Unsupported> {
     let kind = block
         .get("type")
         .and_then(Json::as_str)
@@ -47,7 +56,15 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     let lookback = seconds(scheduling, "lookback", DEFAULT_LOOKBACK, true)?;
     // Kibana reads `interval + lookback` back from the run. Each is at most
     // `i64::MAX` seconds, so the sum is exact in a `Duration`.
-    let window = interval.saturating_add(lookback);
+    let window = match (&interval, lookback) {
+        (Setting::Is(interval, From::Default), Setting::Is(lookback, From::Default)) => {
+            Setting::default(interval.saturating_add(lookback))
+        }
+        (interval, lookback) => {
+            let of = |setting: &Setting<Duration>| setting.value().copied().unwrap_or_default();
+            Setting::rule(of(interval).saturating_add(of(&lookback)))
+        }
+    };
 
     let override_clock = block
         .get("overrides")
@@ -63,12 +80,21 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         Clock::Event
     };
     // Kibana's range filter is `lte`: a run reads its end instant too (spec 1.11).
-    let schedule = Schedule::interval(interval, window, Duration::ZERO, clock).with_end_inclusive();
+    let mut timing = Timing::new(When::Every(interval), Some(window));
+    timing.edges = Some(Edges::Closed);
 
     // A tenant whose `setup.suppression` is `false` deploys no
     // `alert_suppression` (`elastic::Setup::from_tenant`).
     let suppression_on = !matches!(tenant_setup.get("suppression"), Some(Json::Bool(false)));
-    let model = alert_model(block, kind, scheduling, suppression_on, &mut unverified)?;
+    let mut level = Level::new(Alert::new(timing, Of::Row), clock);
+    alert_level(
+        block,
+        kind,
+        scheduling,
+        suppression_on,
+        &mut level,
+        &mut unverified,
+    )?;
     // Only a `building_block` rule is `not_counted`. The building-block alerts of
     // an EQL sequence are a per-alert exclusion the simulator makes.
     let building_block = block
@@ -80,9 +106,10 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
     // An ES|QL rule names its sources in its `FROM`; any other falls back on the
     // tenant's `index` list when the block names none (and no data view).
     let default = scope.is_empty() && kind != "esql";
-    Ok(Extracted {
-        schedule,
-        model,
+    Ok(Read {
+        extracted: Extracted {
+        schedule: level.schedule(),
+        model: level.model(),
         retention: None,
         source_note: source_note(block, kind, tenant_setup),
         unverified,
@@ -94,6 +121,8 @@ pub(super) fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Un
         append_search: None,
         scope,
         reads_tenant_default: default,
+        },
+        level,
     })
 }
 
@@ -142,13 +171,18 @@ fn seconds(
     key: &str,
     default: &str,
     allow_zero: bool,
-) -> Result<Duration, Unsupported> {
-    let text = scheduling
+) -> Result<Setting<Duration>, Unsupported> {
+    let path = format!("scheduling.{key}");
+    let Some(written) = scheduling
         .and_then(|scheduling| scheduling.get(key))
         .filter(|value| !value.is_null())
-        .map_or(Some(default), Json::as_str)
-        .ok_or_else(|| Unsupported::Kind(format!("scheduling.{key} is not a duration")))?;
-    duration(&format!("scheduling.{key}"), text, allow_zero)
+    else {
+        return duration(&path, default, allow_zero).map(Setting::default);
+    };
+    let text = written
+        .as_str()
+        .ok_or_else(|| Unsupported::Kind(format!("{path} is not a duration")))?;
+    duration(&path, text, allow_zero).map(Setting::rule)
 }
 
 /// `text`, `path`'s value, as an Elastic duration.
@@ -170,57 +204,51 @@ fn duration(path: &str, text: &str, allow_zero: bool) -> Result<Duration, Unsupp
 }
 
 /// How a run's results become alerts.
-fn alert_model(
+fn alert_level(
     block: &Json,
     kind: &str,
     scheduling: Option<&Json>,
     suppression_on: bool,
+    level: &mut Level,
     unverified: &mut Vec<String>,
-) -> Result<AlertModel, Unsupported> {
-    let mut model = AlertModel::new(Unit::PerResult);
-    model.cap = Some(Cap {
+) -> Result<(), Unsupported> {
+    level.alert.cap = Some(Most {
         n: max_alerts(scheduling)?,
-        past: Past::Drop,
+        past: PastCap::Drop,
     });
 
     if kind == "threshold" {
-        threshold(block, &mut model, unverified)?;
+        threshold(block, level, unverified)?;
     } else {
         // A document raises one alert however many runs read it, where it has
         // an `_id` to be known by.
-        model.dedup = if kind == "esql" {
-            let keeps_id = block
+        let known = kind != "esql"
+            || block
                 .get("query")
                 .and_then(Json::as_str)
                 .is_some_and(opentide_esql::requests_document_id);
-            if keeps_id {
-                Dedup::ByDocument
-            } else {
-                Dedup::None
-            }
-        } else {
-            Dedup::ByDocument
-        };
+        level.alert.dedup = known.then_some(Same::Events);
     }
 
     if suppression_on {
-        suppression(block, kind, &mut model, unverified)?;
+        suppression(block, kind, &mut level.alert, unverified)?;
     }
-    Ok(model)
+    Ok(())
 }
 
 /// `scheduling.max_alerts`, or the default of 100.
-fn max_alerts(scheduling: Option<&Json>) -> Result<u32, Unsupported> {
+fn max_alerts(scheduling: Option<&Json>) -> Result<Setting<u32>, Unsupported> {
     let Some(value) = scheduling
         .and_then(|scheduling| scheduling.get("max_alerts"))
         .filter(|value| !value.is_null())
     else {
-        return Ok(DEFAULT_MAX_ALERTS);
+        return Ok(Setting::default(DEFAULT_MAX_ALERTS));
     };
     value
         .as_i64()
         .and_then(|max| u32::try_from(max).ok())
         .filter(|max| *max > 0)
+        .map(Setting::rule)
         .ok_or_else(|| {
             Unsupported::Kind(format!(
                 "scheduling.max_alerts {} is not a positive number",
@@ -233,7 +261,7 @@ fn max_alerts(scheduling: Option<&Json>) -> Result<u32, Unsupported> {
 /// none), when the count reaches `threshold.value`.
 fn threshold(
     block: &Json,
-    model: &mut AlertModel,
+    level: &mut Level,
     unverified: &mut Vec<String>,
 ) -> Result<(), Unsupported> {
     let threshold = block
@@ -249,27 +277,30 @@ fn threshold(
         .ok_or_else(|| {
             Unsupported::Kind("threshold.value is required and is not below zero".to_owned())
         })?;
-    model.trigger = Some(Trigger {
-        comparator: Comparator::Ge,
-        threshold: value,
-    });
-    // One alert for the run, unless the rule groups.
-    model.unit = Unit::PerRun;
+    level.alert.trigger = Some((TriggerOp::Ge, Setting::rule(Count(value))));
     let fields = names(threshold.get("field"), "threshold.field")?;
-    if !fields.is_empty() {
-        model.unit = Unit::PerGroup;
-        model.group_by = fields;
-    }
+    // One alert for the run, unless the rule groups.
+    level.alert.unit = if fields.is_empty() {
+        Of::Run
+    } else {
+        Of::Group(fields)
+    };
     if threshold
         .get("cardinality")
         .is_some_and(|cardinality| !cardinality.is_null())
     {
+        level
+            .missing
+            .push("threshold.cardinality, the distinct values a group has to have".to_owned());
         unverified.push(
             "threshold.cardinality is not modelled: a group is taken to meet the threshold on its \
              count alone"
                 .to_owned(),
         );
     }
+    level
+        .missing
+        .push("how a threshold rule's group repeats when its runs overlap".to_owned());
     unverified.push(
         "how a threshold rule's group repeats across overlapping runs is Elastic's own and is not \
          modelled"
@@ -283,7 +314,7 @@ fn threshold(
 fn suppression(
     block: &Json,
     kind: &str,
-    model: &mut AlertModel,
+    alert: &mut Alert,
     unverified: &mut Vec<String>,
 ) -> Result<(), Unsupported> {
     let Some(suppression) = block
@@ -296,7 +327,10 @@ fn suppression(
     // takes only a `duration`: deploy sends no `group_by` for it.
     let threshold = kind == "threshold";
     let group_by = if threshold {
-        model.group_by.clone()
+        match &alert.unit {
+            Of::Group(by) => by.clone(),
+            Of::Run | Of::Row | Of::Event => Vec::new(),
+        }
     } else {
         names(suppression.get("group_by"), "suppression.group_by")?
     };
@@ -317,19 +351,27 @@ fn suppression(
         )?),
     };
     // One alert a group within a run, whether or not it lasts across runs.
-    if !threshold {
-        model.unit = Unit::PerGroup;
-        model.group_by.clone_from(&group_by);
-    }
-    if let Some(duration) = duration {
-        model.suppression = Some(Suppression { duration, group_by });
-    }
     // `missing_fields_strategy` is not sent for a threshold rule.
     let do_not_suppress = kind != "threshold"
         && suppression
             .get("missing_fields_strategy")
             .and_then(Json::as_str)
             == Some("doNotSuppress");
+    if !threshold {
+        alert.unit = Of::Group(group_by.clone());
+    }
+    if let Some(duration) = duration {
+        alert.suppression = Some(Quiet {
+            lasts: Setting::rule(duration),
+            by: group_by,
+            missing_key: Ok(if do_not_suppress {
+                MissingKey::Alone
+            } else {
+                MissingKey::Same
+            }),
+            stops: Stops::Alert,
+        });
+    }
     if do_not_suppress {
         unverified.push(
             "suppression.missing_fields_strategy is doNotSuppress: documents missing a group \
@@ -382,6 +424,10 @@ fn source_note(block: &Json, kind: &str, tenant_setup: &Json) -> Option<String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn extract(block: &Json, tenant_setup: &Json) -> Result<Extracted, Unsupported> {
+        read(block, tenant_setup).map(|read| read.extracted)
+    }
 
     const MINUTE: Duration = Duration::from_mins(1);
     const HOUR: Duration = Duration::from_hours(1);

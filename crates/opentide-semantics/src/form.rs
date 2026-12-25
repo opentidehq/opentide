@@ -427,6 +427,11 @@ pub open spec fn name_option(j: Json) -> Option<Choice<Text>> {
     choice(j, |v: Json| a_name(v))
 }
 
+/// An option that is any text.
+pub open spec fn text_option(j: Json) -> Option<Choice<Text>> {
+    choice(j, |v: Json| a_text(v))
+}
+
 /// "A **limit** […] is the bare value when the query's text states it, and
 /// otherwise says who set it."
 pub open spec fn limit<T>(j: Json, read: spec_fn(Json) -> Option<T>) -> Option<Choice<T>> {
@@ -2707,16 +2712,8 @@ pub open spec fn concat_form(r: Readers, j: Json) -> Option<Function> {
     if !only(j, call_keys(seq!["missing"@])) {
         None
     } else {
-        match maybe(j, "missing"@, |j: Json| a_text(j)) {
-            Some(missing) => Some(
-                Function::Concat {
-                    missing: if missing == Some("spread"@) {
-                        None
-                    } else {
-                        missing
-                    },
-                },
-            ),
+        match unless(j, "missing"@, |j: Json| text_option(j), Choice::Set("spread"@)) {
+            Some(missing) => Some(Function::Concat { missing }),
             None => None,
         }
     }

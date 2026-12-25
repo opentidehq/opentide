@@ -4686,4 +4686,571 @@ configurations:
             "{found:?}"
         );
     }
+
+    /// A rule whose `platform` block holds `entries`, on a workspace whose
+    /// Sentinel file configures the tenant `prod`.
+    fn excluding(platform: &str, entries: &str) -> Arc<MemoryFs> {
+        let fs = workspace();
+        fs.write(
+            format!("/ws/.opentide/configurations/platforms/{platform}.toml"),
+            "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod\"\n",
+        );
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            format!(
+                "{}configurations:\n  {platform}:\n    status: X\n    query: T\n    \
+                 exclusions:\n{entries}",
+                rule(U1, "A")
+            ),
+        );
+        fs
+    }
+
+    /// One entry, `name`, with `extra` keys beside the required ones.
+    fn entry(name: &str, extra: &str) -> String {
+        format!(
+            "      - name: {name}\n        reason: r\n        owner: o\n        \
+             match: [{{field: A, is: b}}]\n{extra}"
+        )
+    }
+
+    /// Strict validation on a pinned day.
+    fn on_pinned_day(fs: &Arc<MemoryFs>) -> Validation {
+        run(
+            fs,
+            &Options {
+                strict: true,
+                today: Some(jiff::civil::date(2026, 6, 1)),
+                ..Options::default()
+            },
+        )
+    }
+
+    fn exclusion_codes(validation: &Validation) -> Vec<(&str, Severity, String)> {
+        all(validation)
+            .into_iter()
+            .filter(|d| d.code.starts_with("exclusion_"))
+            .map(|d| (d.code.as_str(), d.severity, d.field_path.join(".")))
+            .collect()
+    }
+
+    /// RFC 0025: what the block, the configuration and the date show of an
+    /// entry, each at its key.
+    #[test]
+    fn exclusion_findings_name_their_entry_and_key() {
+        const AT: &str = "configurations.sentinel.exclusions";
+        for (entries, code, key) in [
+            (
+                [entry("a", ""), entry("a", "")].concat(),
+                "exclusion_duplicate",
+                "1.name",
+            ),
+            (
+                entry(
+                    "a",
+                    "        tenants: [prdo]\n        expires: 2026-12-01\n",
+                ),
+                "exclusion_unknown_tenant",
+                "0.tenants",
+            ),
+            (
+                entry("a", "        tenant: prdo\n        expires: 2026-12-01\n"),
+                "exclusion_invalid",
+                "0.tenant",
+            ),
+            (
+                entry("a", "        tenants: [prod]\n"),
+                "exclusion_missing_expiry",
+                "0",
+            ),
+            (
+                entry("a", "        expires: 2027-06-02\n"),
+                "exclusion_lifetime",
+                "0.expires",
+            ),
+            (
+                "      - name: a\n        reason: r\n        owner: o\n        \
+                 raw: \"| where A\"\n        let: {L: [1]}\n"
+                    .to_owned(),
+                "exclusion_let",
+                "0.let",
+            ),
+        ] {
+            let validation = on_pinned_day(&excluding("sentinel", &entries));
+            assert_eq!(
+                exclusion_codes(&validation),
+                [(code, Severity::Error, format!("{AT}.{key}"))],
+                "{entries}"
+            );
+        }
+        // 365 days after the reference date is the last that is allowed.
+        let last = entry("a", "        expires: 2027-06-01\n");
+        assert_eq!(
+            exclusion_codes(&on_pinned_day(&excluding("sentinel", &last))),
+            []
+        );
+    }
+
+    /// RFC 0025: a date only ever warns, and `--strict` does not fail on the
+    /// warning.
+    #[test]
+    fn an_expiring_or_expired_exclusion_warns_without_failing_strict() {
+        for (expires, code) in [
+            ("2026-05-31", Some("exclusion_expired")),
+            ("2026-06-01", Some("exclusion_expiring")),
+            ("2026-06-15", Some("exclusion_expiring")),
+            ("2026-06-16", None),
+        ] {
+            let entries = entry("a", &format!("        expires: {expires}\n"));
+            let validation = on_pinned_day(&excluding("sentinel", &entries));
+            let want: Vec<_> = code
+                .into_iter()
+                .map(|code| {
+                    let path = "configurations.sentinel.exclusions.0.expires";
+                    (code, Severity::Warning, path.to_owned())
+                })
+                .collect();
+            assert_eq!(exclusion_codes(&validation), want, "{expires}");
+            for diagnostic in &validation.report.warnings {
+                if diagnostic.code.starts_with("exclusion_") {
+                    assert!(
+                        opentide_workspace::validate::STRICT_EXEMPT_WARNINGS
+                            .contains(&diagnostic.code.as_str())
+                    );
+                }
+            }
+        }
+    }
+
+    /// An entry on a platform that compiles none would be dropped at deploy,
+    /// unless it is off or past.
+    #[test]
+    fn a_live_exclusion_on_a_platform_without_a_compiler_is_refused() {
+        let live = on_pinned_day(&excluding("bitdefender", &entry("a", "")));
+        assert_eq!(
+            exclusion_codes(&live),
+            [(
+                "exclusion_unsupported",
+                Severity::Error,
+                "configurations.bitdefender.exclusions.0".to_owned()
+            )]
+        );
+        for extra in ["        enabled: false\n", "        expires: 2026-05-31\n"] {
+            let validation = on_pinned_day(&excluding("bitdefender", &entry("a", extra)));
+            assert!(
+                all(&validation)
+                    .iter()
+                    .all(|d| d.code != "exclusion_unsupported"),
+                "{extra}"
+            );
+        }
+    }
+
+    /// exclusions 1.0: what a platform cannot write fails `validate`, on the
+    /// condition or the `raw`, for an entry that applies.
+    #[test]
+    fn what_splunk_cannot_compile_is_found_where_it_is_written() {
+        const AT: &str = "configurations.splunk.exclusions.0";
+        let listed = |filter: &str, extra: &str| {
+            format!(
+                "      - name: a\n        reason: r\n        owner: o\n        {filter}\n{extra}"
+            )
+        };
+        for (filter, code, key) in [
+            (
+                "match: [{field: dest, is: b}, {field: dest, contains: 'x*'}]",
+                "exclusion_operator_unsupported",
+                "match.1",
+            ),
+            (
+                "match: [{field: src_ip, cidr: '2001:db8::/32'}]",
+                "exclusion_operator_unsupported",
+                "match.0",
+            ),
+            (
+                "match: [{field: 'dest) OR (1=1', is: b}]",
+                "exclusion_field",
+                "match.0.field",
+            ),
+            (
+                "raw: '| stats count by dest'",
+                "exclusion_not_a_filter",
+                "raw",
+            ),
+            ("raw: 'dest=b'", "exclusion_not_a_filter", "raw"),
+            ("raw: '| where ('", "exclusion_query", "raw"),
+        ] {
+            let validation = on_pinned_day(&excluding("splunk", &listed(filter, "")));
+            assert_eq!(
+                exclusion_codes(&validation),
+                [(code, Severity::Error, format!("{AT}.{key}"))],
+                "{filter}"
+            );
+        }
+        for filter in [
+            "match: [{field: dest, is: b}]",
+            "raw: '| regex dest=\"^b\"'",
+            "raw: '| search NOT dest=b | where isnotnull(dest)'",
+        ] {
+            let validation = on_pinned_day(&excluding("splunk", &listed(filter, "")));
+            assert_eq!(exclusion_codes(&validation), [], "{filter}");
+        }
+        let off = listed(
+            "match: [{field: dest, contains: 'x*'}]",
+            "        enabled: false\n",
+        );
+        let validation = on_pinned_day(&excluding("splunk", &off));
+        assert_eq!(exclusion_codes(&validation), []);
+    }
+
+    /// elastic-1.0, "Exclusions": what an Elastic rule cannot take depends
+    /// on whether it is `esql`, and each fault is on the entry.
+    #[test]
+    fn what_elastic_cannot_compile_is_found_where_it_is_written() {
+        const AT: &str = "configurations.elastic.exclusions.0";
+        let excluding = |block: &str, filter: &str| {
+            let fs = excluding(
+                "elastic",
+                &format!(
+                    "      - name: a\n        reason: r\n        owner: o\n        {filter}\n"
+                ),
+            );
+            fs.write(
+                "/ws/objects/rules/a.yaml",
+                format!(
+                    "{}configurations:\n  elastic:\n    status: X\n{block}    exclusions:\n      \
+                     - name: a\n        reason: r\n        owner: o\n        {filter}\n",
+                    rule(U1, "A")
+                ),
+            );
+            fs
+        };
+        let kuery = "    type: query\n    query: 'a: b'\n";
+        let esql = "    type: esql\n    query: FROM logs-*\n";
+        for (block, filter, code, key) in [
+            (
+                kuery,
+                "raw: '| where host.name == \"x\"'",
+                "exclusion_operator_unsupported",
+                "raw",
+            ),
+            (
+                kuery,
+                "match: [{field: host.name, is: b}, {field: message, contains: b}]",
+                "exclusion_operator_unsupported",
+                "match.1",
+            ),
+            (
+                kuery,
+                "match: [{field: 'a b', is: b}]",
+                "exclusion_field",
+                "match.0.field",
+            ),
+            (esql, "raw: '| LIMIT 1'", "exclusion_not_a_filter", "raw"),
+            (
+                esql,
+                "raw: 'host.name == \"x\"'",
+                "exclusion_not_a_filter",
+                "raw",
+            ),
+            (esql, "raw: '| WHERE ('", "exclusion_query", "raw"),
+        ] {
+            let validation = on_pinned_day(&excluding(block, filter));
+            assert_eq!(
+                exclusion_codes(&validation),
+                [(code, Severity::Error, format!("{AT}.{key}"))],
+                "{filter}"
+            );
+        }
+        for (block, filter) in [
+            (kuery, "match: [{field: host.name, is: b}]"),
+            // ES|QL compares the whole value of a text field.
+            (esql, "match: [{field: host.name, is: b}]"),
+            (esql, "raw: '| WHERE host.name != \"x\" | where true'"),
+        ] {
+            let validation = on_pinned_day(&excluding(block, filter));
+            assert_eq!(exclusion_codes(&validation), [], "{filter}");
+        }
+        let ml = "    type: machine_learning\n";
+        let validation = on_pinned_day(&excluding(ml, "match: [{field: host.name, is: b}]"));
+        assert_eq!(
+            exclusion_codes(&validation),
+            [("exclusion_unsupported", Severity::Error, AT.to_owned())]
+        );
+    }
+
+    /// google-secops-1.0, "Exclusions": an entry is a line of `events`, so it
+    /// reads one of its event variables, and the compiled section passes the
+    /// YARA-L check.
+    #[test]
+    fn what_yaral_cannot_compile_is_found_where_it_is_written() {
+        const AT: &str = "configurations.google_secops.exclusions.0";
+        let written = |filter: &str| {
+            let fs = excluding(
+                "google_secops",
+                &format!(
+                    "      - name: a\n        reason: r\n        owner: o\n        {filter}\n"
+                ),
+            );
+            fs.write(
+                "/ws/objects/rules/a.yaml",
+                format!(
+                    "{}configurations:\n  google_secops:\n    status: X\n    events: |\n      \
+                     $e.metadata.event_type = \"USER_LOGIN\"\n    condition: $e\n    \
+                     exclusions:\n      - name: a\n        reason: r\n        owner: o\n        \
+                     {filter}\n",
+                    rule(U1, "A")
+                ),
+            );
+            fs
+        };
+        for (filter, code, key) in [
+            (
+                "match: [{field: principal.hostname, is: b}]",
+                "exclusion_field",
+                "match.0.field",
+            ),
+            (
+                "match: [{field: $other.principal.hostname, is: b}]",
+                "exclusion_field",
+                "match",
+            ),
+            (
+                "raw: '$e.principal.hostname = $f.target.hostname'",
+                "exclusion_field",
+                "raw",
+            ),
+            (
+                "match: [{field: $e.target.port, is: 0}]",
+                "exclusion_operator_unsupported",
+                "match.0",
+            ),
+            (
+                "match: [{field: $e.metadata.event_type, is: USER_LOGIN}]",
+                "exclusion_query",
+                "match",
+            ),
+            ("raw: '| where true'", "exclusion_not_a_filter", "raw"),
+            (
+                "raw: '$e.principal.port = 1) or ($e.principal.port = 2'",
+                "exclusion_query",
+                "raw",
+            ),
+        ] {
+            let validation = on_pinned_day(&written(filter));
+            assert_eq!(
+                exclusion_codes(&validation),
+                [(code, Severity::Error, format!("{AT}.{key}"))],
+                "{filter}"
+            );
+        }
+        for filter in [
+            "match: [{field: $e.principal.hostname, is: b}]",
+            "match: [{field: any $e.principal.ip, cidr: 10.0.0.0/8}]",
+            "raw: '$e.principal.hostname in %scanners'",
+            // A variable in a string is text.
+            "match: [{field: $e.principal.hostname, contains: $f.x}]",
+        ] {
+            let validation = on_pinned_day(&written(filter));
+            assert_eq!(exclusion_codes(&validation), [], "{filter}");
+        }
+    }
+
+    /// exclusions 1.0: the same for the two Lucene dialects.
+    #[test]
+    fn what_lucene_cannot_compile_is_found_where_it_is_written() {
+        for (platform, filter, code, key) in [
+            (
+                "graylog",
+                "match: [{field: src, cidr: 10.0.0.0/8}]",
+                "exclusion_operator_unsupported",
+                "match.0",
+            ),
+            (
+                "graylog",
+                "match: [{field: message, contains: b}]",
+                "exclusion_operator_unsupported",
+                "match.0",
+            ),
+            (
+                "carbon_black_cloud",
+                "match: [{field: netconn_port, is: 1}, {field: device_name, is: b}]",
+                "exclusion_operator_unsupported",
+                "match.1",
+            ),
+            (
+                "graylog",
+                "match: [{field: 'a) OR (b', is: b}]",
+                "exclusion_field",
+                "match.0.field",
+            ),
+            (
+                "carbon_black_cloud",
+                "raw: '| stats'",
+                "exclusion_not_a_filter",
+                "raw",
+            ),
+            ("graylog", "raw: 'a:b) OR (c:d'", "exclusion_query", "raw"),
+        ] {
+            let listed =
+                format!("      - name: a\n        reason: r\n        owner: o\n        {filter}\n");
+            let validation = on_pinned_day(&excluding(platform, &listed));
+            assert_eq!(
+                exclusion_codes(&validation),
+                [(
+                    code,
+                    Severity::Error,
+                    format!("configurations.{platform}.exclusions.0.{key}")
+                )],
+                "{platform} {filter}"
+            );
+        }
+    }
+
+    /// datadog-1.0, "Exclusions": each of `queries` is compiled, and a fault
+    /// is reported once.
+    #[test]
+    fn what_datadog_cannot_compile_is_found_once_across_its_queries() {
+        for (filter, expected) in [
+            (
+                "match: [{field: '@usr.name', is: bob}]",
+                Some(("exclusion_operator_unsupported", "match.0")),
+            ),
+            (
+                "match: [{field: host, cidr: 10.0.0.0/8}]",
+                Some(("exclusion_field", "match.0.field")),
+            ),
+            ("raw: 'service:('", Some(("exclusion_query", "raw"))),
+            (
+                "match: [{field: '@network.client.ip', cidr: 10.0.0.0/8}]",
+                None,
+            ),
+            ("raw: '@usr.name:svc_scanner'", None),
+        ] {
+            let fs = workspace();
+            fs.write(
+                "/ws/.opentide/configurations/platforms/datadog.toml",
+                "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod\"\n",
+            );
+            fs.write(
+                "/ws/objects/rules/a.yaml",
+                format!(
+                    "{}configurations:\n  datadog:\n    status: X\n    queries:\n      \
+                     - query: 'source:a'\n      - query: 'source:b'\n    cases:\n      \
+                     - condition: 'a > 0 || b > 0'\n    exclusions:\n      \
+                     - name: a\n        reason: r\n        owner: o\n        {filter}\n",
+                    rule(U1, "A")
+                ),
+            );
+            let validation = on_pinned_day(&fs);
+            let expected: Vec<(&str, Severity, String)> = expected
+                .into_iter()
+                .map(|(code, key)| {
+                    (
+                        code,
+                        Severity::Error,
+                        format!("configurations.datadog.exclusions.0.{key}"),
+                    )
+                })
+                .collect();
+            assert_eq!(exclusion_codes(&validation), expected, "{filter}");
+        }
+    }
+
+    /// The `exclusion_query` findings of a Sentinel block whose query is
+    /// `query`, by field path and message.
+    fn query_faults(
+        query: &str,
+        entries: &str,
+        file: Option<&str>,
+        enabled: bool,
+    ) -> Vec<(String, String)> {
+        let fs = workspace();
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sentinel.toml",
+            format!(
+                "[platform]\nenabled = {enabled}\n\n[[tenants]]\nname = \"prod\"\n\n\
+                 [[tenants]]\nname = \"dr\"\n"
+            ),
+        );
+        if let Some(file) = file {
+            fs.write("/ws/.opentide/configurations/exclusions.toml", file);
+        }
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            format!(
+                "{}configurations:\n  sentinel:\n    status: X\n    query: '{query}'\n{entries}",
+                rule(U1, "A")
+            ),
+        );
+        all(&on_pinned_day(&fs))
+            .into_iter()
+            .filter(|d| d.code == "exclusion_query")
+            .map(|d| (d.field_path.join("."), d.message.clone()))
+            .collect()
+    }
+
+    /// Exclusions 1.0, "Findings land on the exclusion": on the entry's
+    /// `match` or `raw`, the block's query for an entry of the file, naming
+    /// the tenants of the variant.
+    #[test]
+    fn a_fault_of_a_variant_is_on_the_exclusion_that_causes_it() {
+        const AT: &str = "configurations.sentinel";
+        let listed = |entry: String| format!("    exclusions:\n{entry}");
+        let scoped = entry("a", "        tenants: [dr]\n        expires: 2026-12-01\n");
+        // The `;` ends the statement, so any filter after it is at fault.
+        let found = query_faults("T;", &listed(scoped), None, true);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, format!("{AT}.exclusions.0.match"));
+        assert!(found[0].1.ends_with("(tenant dr)"), "{found:?}");
+        // Not enabled: the tenants the entries name, and one none names.
+        let off = query_faults("T;", &listed(entry("a", "")), None, false);
+        assert_eq!(off.len(), 1, "{off:?}");
+        assert!(!off[0].1.contains("(tenant"), "{off:?}");
+
+        let file = format!(
+            "[[exclusions]]\nname = \"shared\"\nreason = \"r\"\nowner = \"o\"\n\
+             expires = 2027-01-01\n[exclusions.conditions]\nrules = [\"{U1}\"]\n\
+             [[exclusions.match.sentinel]]\nfield = \"A\"\nis = \"b\"\n"
+        );
+        let found = query_faults("T;", "", Some(&file), true);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, format!("{AT}.query"));
+        assert!(found[0].1.contains("exclusion `shared`"), "{found:?}");
+        assert!(found[0].1.ends_with("(tenant prod, dr)"), "{found:?}");
+    }
+
+    /// The findings an editor shows on `exclusions.toml`, and what each entry
+    /// reaches.
+    #[test]
+    fn the_exclusion_file_is_checked_against_what_it_reaches() {
+        let fs = excluding("sentinel", &entry("own", ""));
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            format!(
+                "{}configurations:\n  sentinel:\n    status: X\n    query: 'T;'\n",
+                rule(U1, "A")
+            ),
+        );
+        fs.write(
+            "/ws/.opentide/configurations/exclusions.toml",
+            format!(
+                "[[exclusions]]\nname = \"shared\"\nreason = \"r\"\nowner = \"o\"\n\
+                 expires = 2999-01-01\n[exclusions.conditions]\nrules = [\"{U1}\"]\n\
+                 [[exclusions.match.sentinel]]\nfield = \"A\"\nis = \"b\"\n"
+            ),
+        );
+        let (findings, reach) = open(&fs).exclusion_file_report();
+        let found: Vec<(&str, String)> = findings
+            .iter()
+            .filter(|d| d.code != "exclusion_lifetime")
+            .map(|d| (d.code.as_str(), d.field_path.join(".")))
+            .collect();
+        assert_eq!(
+            found,
+            [("exclusion_query", "exclusions.0.match.sentinel".to_owned())]
+        );
+        assert_eq!(findings.last().unwrap().object_uuid, U1);
+        assert_eq!((reach.len(), reach[0].rules, reach[0].tenants), (1, 1, 1));
+    }
 }

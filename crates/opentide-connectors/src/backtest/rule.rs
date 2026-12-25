@@ -52,6 +52,9 @@ pub struct RuleInput<'a> {
     pub setup: &'a Json,
     /// The platform's `[[modifiers]]`.
     pub modifiers: &'a Modifiers,
+    /// `exclusions.toml`: its entries that target the rule are compiled into
+    /// the queries, as a deploy compiles them.
+    pub exclusions: &'a opentide_schema::configuration::exclusions::WorkspaceExclusions,
     /// The compiled rule as a deploy sends it to this tenant, for a native
     /// plan; `Json::Null` where the caller has none (the plan then never
     /// reaches a native call that needs it).
@@ -257,13 +260,23 @@ pub fn plan_rule(input: &RuleInput<'_>) -> Result<RulePlan, PlanRuleError> {
                 .first()
                 .and_then(|query| language_of(platform, query.language.as_deref()))
                 .ok_or_else(no_language)?;
+            let today = opentide_compile::exclusions::day(input.now);
             let texts = found
                 .iter()
-                .map(|query| LabeledText {
-                    label: query.label.clone(),
-                    text: query.text_for(input.tenant),
+                .map(|query| {
+                    let mut query = query.clone();
+                    query.share(input.exclusions, &sent, input.platform);
+                    let text = query.text_for(input.tenant, today).map_err(|findings| {
+                        PlanRuleError::Unsupported(opentide_compile::exclusions::described(
+                            &findings,
+                        ))
+                    })?;
+                    Ok(LabeledText {
+                        label: query.label,
+                        text,
+                    })
                 })
-                .collect();
+                .collect::<Result<_, PlanRuleError>>()?;
             (texts, language)
         }
         Err(RuleQueryError::DetectionRule { .. }) => {
@@ -440,6 +453,7 @@ mod tests {
             tenant: "lab",
             setup: &Json::Null,
             modifiers: &Modifiers::default(),
+            exclusions: &opentide_schema::configuration::exclusions::WorkspaceExclusions::default(),
             compiled: &Json::Null,
             window: &window,
             now: "2026-12-04T01:00:00Z".parse().unwrap(),
@@ -609,6 +623,7 @@ mod tests {
             tenant: "lab",
             setup: &Json::Null,
             modifiers: &Modifiers::default(),
+            exclusions: &opentide_schema::configuration::exclusions::WorkspaceExclusions::default(),
             compiled: &Json::Null,
             window: &window,
             now: "2026-11-01T00:00:00Z".parse().unwrap(),
@@ -689,6 +704,7 @@ mod tests {
             tenant,
             setup: &Json::Null,
             modifiers,
+            exclusions: &opentide_schema::configuration::exclusions::WorkspaceExclusions::default(),
             compiled: &Json::Null,
             window: &window,
             now: "2026-12-04T01:00:00Z".parse().unwrap(),
@@ -842,6 +858,8 @@ mod tests {
                 tenant: "lab",
                 setup: &Json::Null,
                 modifiers: &Modifiers::default(),
+                exclusions:
+                    &opentide_schema::configuration::exclusions::WorkspaceExclusions::default(),
                 compiled,
                 window: &window,
                 now: "2026-12-04T01:00:00Z".parse().unwrap(),
@@ -889,6 +907,8 @@ mod tests {
                 tenant: "lab",
                 setup: &Json::Null,
                 modifiers: &Modifiers::default(),
+                exclusions:
+                    &opentide_schema::configuration::exclusions::WorkspaceExclusions::default(),
                 compiled: &Json::Null,
                 window: &window,
                 now: "2026-12-04T01:00:00Z".parse().unwrap(),

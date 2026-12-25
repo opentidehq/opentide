@@ -270,6 +270,7 @@ fn run_failing(ws: &Path, held: &[(&str, &str)], args: &Args, second_fails: Opti
             proxy: None,
             version: "9.9.9",
             interrupted: &never,
+            now: jiff::Timestamp::now(),
         },
         &registry,
     );
@@ -525,6 +526,7 @@ fn inflight_max_age_decides_which_shard_is_stale_by_whole_days() {
         rewrite(ws.path(), &written(days, hours));
         let args = Args {
             inflight_max_age: max_age,
+            only: Vec::new(),
             ..Args::default()
         };
         let found = run(ws.path(), &held, &args);
@@ -820,6 +822,7 @@ fn the_policys_inflight_max_age_decides_which_shard_is_stale() {
         }
         let args = Args {
             inflight_max_age: args_max,
+            only: Vec::new(),
             ..Args::default()
         };
         let found = run(ws.path(), &held, &args);
@@ -863,6 +866,7 @@ fn findings_of(ws: &Path, held: &[(&str, &str)]) -> Vec<opentide_cli::commands::
             proxy: None,
             version: "9.9.9",
             interrupted: &never,
+            now: jiff::Timestamp::now(),
         },
         &registry,
     )

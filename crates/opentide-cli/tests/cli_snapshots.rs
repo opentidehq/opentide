@@ -40,10 +40,10 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
             "rules",
             "sync",
         ],
-        30,
+        33,
     ),
     ("explain", &["explain"], 7),
-    ("validate", &["validate"], 81),
+    ("validate", &["validate"], 87),
     // The read-only reports, and the protocol commands' help and refusals.
     (
         "reports_and_protocols",
@@ -110,10 +110,11 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
             "setup.skills.show",
             "setup.vscode",
         ],
-        97,
+        103,
     ),
     // Dry runs, and sends to tenants served from cassettes; `drift` and
-    // `backtest`, whose cases all stop before a tenant answers (#3477, #3647).
+    // `backtest`, whose cases all stop before a tenant answers (#3477, #3647) but
+    // one `drift` case, served from a cassette (#4458).
     (
         "deploy",
         &[
@@ -124,8 +125,11 @@ const GROUPS: &[(&str, &[&str], usize)] = &[
             "drift",
             "drift.fix",
             "backtest",
+            "exclusions.hygiene",
+            "exclusions.list",
+            "exclusions.explain",
         ],
-        136,
+        162,
     ),
     // Offline, and against tenants served from cassettes.
     // The commands that read a tenant: `query`, `validate query --live` and
@@ -287,8 +291,8 @@ fn a_date_the_inputs_hold_is_not_the_clock() {
 #[test]
 fn the_git_version_keeps_the_vendors_suffix() {
     assert_eq!(
-        snapshot::git_version_in("git version 2.54.0 (Apple Git-157)\n").as_deref(),
-        Some("2.54.0 (Apple Git-157)")
+        snapshot::git_version_in("git version 2.54.0 (Apple Git-160)\n").as_deref(),
+        Some("2.54.0 (Apple Git-160)")
     );
     assert_eq!(
         snapshot::git_version_in("git version 2.43.0\n").as_deref(),
