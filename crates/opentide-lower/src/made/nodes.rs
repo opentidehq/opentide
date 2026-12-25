@@ -12,18 +12,26 @@ use opentide_semantics::json as formal;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{
-    Clash, Clock, Dir, DropKeep, Edge, JoinKind, KeepTies, ListKey, Maps, MissingKey, OnEmpty,
-    PastApply, PastGroups, PastKeep, PickKind, Place, StepTies, Word,
+    BoxRows, Clash, Clock, Dir, DropKeep, Edge, JoinKind, KeepTies, ListKey, Maps, Method,
+    MissingKey, OnEmpty, PastApply, PastGroups, PastKeep, PickKind, Place, StepTies, Word,
 };
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::{
-    Reads, each, each_pair, lemma_read_plan, lemma_there, put_in, says, says_plan, says_term,
-    terms_say,
+    Reads, box_says, each, each_pair, lemma_absent, lemma_called, lemma_read_plan, lemma_there,
+    put_in, says, says_plan, says_term, terms_say,
 };
 #[cfg(verus_keep_ghost)]
-use crate::form::{Agg, Choice, From, Order, Predicate, Term, Value};
+use crate::clock::lemma_length;
+#[cfg(verus_keep_ghost)]
+use crate::form::{
+    Agg, Boxed, Choice, Duration, Frame, From, Order, Predicate, Reach, Term, Value,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_mir::json;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value as Means;
 
 verus! {
 
@@ -1192,6 +1200,319 @@ pub proof fn lemma_write_says(j: formal::Json, p: means::Plan)
     reveal(form::plan_form);
     reveal(form::write_form);
     lemma_parts(readers(deep), deep);
+}
+
+/// A member with another name says nothing of this one.
+proof fn lemma_inserted(
+    of: Seq<(Seq<char>, formal::Json)>,
+    i: int,
+    x: (Seq<char>, formal::Json),
+    k: Seq<char>,
+)
+    requires
+        0 <= i <= of.len(),
+        x.0 != k,
+    ensures
+        member(of.insert(i, x), k) == member(of, k),
+    decreases of.len(),
+{
+    let r = of.insert(i, x);
+    if i == of.len() {
+        assert(r.drop_last() =~= of);
+    } else {
+        assert(r.drop_last() =~= of.drop_last().insert(i, x));
+        assert(r.last() == of.last());
+        lemma_inserted(of.drop_last(), i, x, k);
+    }
+}
+
+/// What a box over tables is read as.
+pub open spec fn box_node_says(of: Boxed, j: formal::Json, p: means::Plan) -> bool {
+    match p {
+        means::Plan::Opaque { call, inputs, rows, sets } => {
+            &&& box_says(of, call)
+            &&& get(j, "inputs"@) matches Some(v) && plans_say(v, inputs)
+            &&& get(j, "rows"@) matches Some(v) && form::word_of::<BoxRows>(v) == Some(rows)
+            &&& match (get(j, "sets"@), sets) {
+                (Some(v), Some(of)) => form::names(v) == Some(of),
+                (None, None) => true,
+                _ => false,
+            }
+        },
+        _ => false,
+    }
+}
+
+/// A box over tables is read as its call, its inputs and what its rows are.
+/// `sets` is the member [`Plan::sets`](crate::form::Plan::sets) adds, where it did.
+pub proof fn lemma_box_says(
+    of: Boxed,
+    inputs: formal::Json,
+    rows: formal::Json,
+    sets: Option<formal::Json>,
+    j: formal::Json,
+    p: means::Plan,
+)
+    requires
+        says_plan(j, p),
+        is_node(
+            j,
+            "box"@,
+            of.says().insert(1, ("inputs"@, inputs)).push(("rows"@, rows)) + match sets {
+                Some(v) => seq![("sets"@, v)],
+                None => Seq::empty(),
+            },
+        ),
+    ensures
+        box_node_says(of, j, p),
+{
+    letters!["node" "inputs" "rows" "sets" "box" "args" "why" "reads" "same_answer" "on_failure" "holds"
+        "source" "reference" "alerts" "values" "ref" "filter" "map" "expand" "hop" "union" "group" "window" "session"
+        "scan" "fill" "keep" "join" "sequence" "path" "apply"];
+    let own = of.says();
+    let more = own.insert(1, ("inputs"@, inputs));
+    let most = more.push(("rows"@, rows));
+    let kind = ("node"@, formal::Json::Str("box"@));
+    let last = match sets {
+        Some(v) => most.push(("sets"@, v)),
+        None => most,
+    };
+    assert(last =~= most + match sets {
+        Some(v) => seq![("sets"@, v)],
+        None => Seq::empty(),
+    });
+    assert(seq![kind] + last =~= last.insert(0, kind));
+    let named = |k: Seq<char>| k != "node"@ && k != "inputs"@ && k != "rows"@ && k != "sets"@;
+    assert forall|k: Seq<char>| #[trigger] named(k) implies get(j, k) == member(own, k) by {
+        lemma_inserted(last, 0, kind, k);
+        if let Some(v) = sets {
+            lemma_inserted(most, most.len() as int, ("sets"@, v), k);
+            assert(most.insert(most.len() as int, ("sets"@, v)) =~= last);
+        }
+        lemma_inserted(more, more.len() as int, ("rows"@, rows), k);
+        assert(more.insert(more.len() as int, ("rows"@, rows)) =~= most);
+        lemma_inserted(own, 1, ("inputs"@, inputs), k);
+    }
+    assert(named("box"@) && named("args"@) && named("why"@) && named("reads"@) && named(
+        "same_answer"@,
+    ) && named("on_failure"@) && named("holds"@));
+    assert(get(j, "node"@) == Some(kind.1)) by {
+        assert forall|i: int| 0 <= i < last.len() implies (#[trigger] last[i]).0 != "node"@ by {
+            if i != 1 && i < own.len() + 1 {
+                assert(last[i] == own[if i == 0 {
+                    0
+                } else {
+                    i - 1
+                }]);
+            }
+        }
+        super::lemma_under(last.insert(0, kind), "node"@, 0);
+    }
+    let all = last.insert(0, kind);
+    assert(forall|i: int| 0 <= i < own.len() ==> named((#[trigger] own[i]).0));
+    assert forall|i: int| 3 <= i < own.len() + 2 implies named((#[trigger] all[i]).0) by {
+        assert(all[i] == own[i - 2]);
+    }
+    assert(get(j, "inputs"@) == Some(inputs)) by {
+        super::lemma_under(all, "inputs"@, 2);
+    }
+    assert(get(j, "rows"@) == Some(rows)) by {
+        super::lemma_under(all, "rows"@, own.len() as int + 2);
+    }
+    assert(get(j, "sets"@) == sets) by {
+        if sets is Some {
+            super::lemma_under(all, "sets"@, own.len() as int + 3);
+        } else {
+            super::lemma_under(all, "sets"@, -1);
+        }
+    }
+    let deep = lemma_read_plan(j, p);
+    let r = readers(deep);
+    reveal(form::plan_form);
+    reveal(form::box_form);
+    let call = form::opaque(r, j)->0;
+    assert(form::opaque(r, formal::Json::Object(own)) == Some(call)) by {
+        reveal(form::opaque);
+    }
+    lemma_called(of, r, call);
+    lemma_parts(r, deep);
+}
+
+/// Whether an aggregate's word and options are read as these.
+pub open spec fn agg_says(of: Agg, a: means::Agg) -> bool {
+    match of {
+        Agg::Rows | Agg::Count(_) => a is Count,
+        Agg::Distinct(_) => a is Distinct,
+        Agg::Sum(_) => a is Sum,
+        Agg::Avg(_) => a is Avg,
+        Agg::Min(_) => a is Min,
+        Agg::Max(_) => a is Max,
+        Agg::Stdev(_, over, one) => a == means::Agg::Stdev(
+            means::Choice::Set(over),
+            means::Choice::Set(one),
+        ),
+        Agg::Variance(_, over, one) => a == means::Agg::Variance(
+            means::Choice::Set(over),
+            means::Choice::Set(one),
+        ),
+        Agg::Percentile(_, p, method) => a matches means::Agg::Percentile(n, m) && form::a_number(
+            json(p),
+        ) == Some(n) && form::option::<Method>(method.formal()) == Some(m),
+        Agg::First(..) => a is First,
+        Agg::Last(..) => a is Last,
+        Agg::Any(_) => a is Any,
+        Agg::List(_) => a is List,
+        Agg::Set(_) => a is Distincts,
+        Agg::RowNumber => a is RowNumber,
+        Agg::Rank => a is Rank,
+        Agg::Lag(_, n) => a == means::Agg::Lag(n as nat),
+        Agg::Lead(_, n) => a == means::Agg::Lead(n as nat),
+    }
+}
+
+/// An aggregate is read as the one it was made of, also with a filter or an
+/// estimate put in it since.
+pub proof fn lemma_agg(name: Seq<char>, of: Agg, j: formal::Json, a: means::Agg)
+    requires
+        form::agg(j) == Some(a),
+        forall|k: Seq<char>|
+            k != "where"@ && k != "estimate"@ ==> #[trigger] get(j, k) == get(
+                aggregate_json(name, of),
+                k,
+            ),
+    ensures
+        agg_says(of, a),
+{
+    letters!["name" "agg" "of" "where" "estimate" "over" "one" "p" "method" "offset" "order"
+        "count" "distinct" "sum" "avg" "min" "max" "stdev" "variance" "percentile" "first" "last" "any" "list" "set"
+        "row_number" "rank" "lag" "lead"];
+    reveal(form::agg);
+    let all = aggregate_json(name, of)->Object_0;
+    lemma_there(all, 1);
+    if all.len() > 3 {
+        lemma_there(all, 3);
+    }
+    if all.len() > 4 {
+        lemma_there(all, 4);
+    }
+    match of {
+        Agg::Stdev(_, over, one) | Agg::Variance(_, over, one) => {
+            over.lemma_reads();
+            one.lemma_reads();
+        },
+        _ => {},
+    }
+}
+
+/// A frame is read as the one it was made of.
+pub proof fn lemma_frame(of: Frame, f: means::Frame)
+    requires
+        says_frame(of.formal(), f),
+    ensures
+        match of {
+            Frame::All => f is All,
+            Frame::Rows(a, b) => f == means::Frame::Rows(
+                match a {
+                    Some(n) => Some(n as int),
+                    None => None,
+                },
+                match b {
+                    Some(n) => Some(n as int),
+                    None => None,
+                },
+            ),
+        },
+{
+    letters!["rows" "span" "of" "edges"];
+    reveal(says_frame);
+    let deep = choose|deep: nat| #[trigger] form::frame(readers(deep), of.formal()) == Some(f);
+    reveal(form::frame);
+    if let Frame::Rows(a, b) = of {
+        let all = of.formal()->Object_0;
+        lemma_absent(all);
+        lemma_there(all, 0);
+        let ends = all[0].1;
+        assert(ends->List_0[0] == edge(a) && ends->List_0[1] == edge(b));
+    }
+}
+
+/// The window of a source is read as the one it was made of.
+pub proof fn lemma_reach(of: Reach, r: means::Reach)
+    requires
+        says_reach(of.says(), r),
+    ensures
+        match (of, r) {
+            (Reach::All, means::Reach::All) => true,
+            (Reach::Between(a, b), means::Reach::Between(x, y)) => says_term(a.formal(), x)
+                && says_term(b.formal(), y),
+            _ => false,
+        },
+{
+    letters!["from" "to" "run" "all"];
+    reveal(says_reach);
+    let deep = choose|deep: nat| #[trigger] form::reach(readers(deep), of.says()) == Some(r);
+    reveal(form::reach);
+    lemma_parts(readers(deep), deep);
+    if let Reach::Between(a, b) = of {
+        let all = of.says()->Object_0;
+        lemma_there(all, 0);
+        lemma_there(all, 1);
+    }
+}
+
+/// A step of a `scan` is read as the one it was made of.
+pub proof fn lemma_update(
+    of: (Predicate, Vec<(String, Term)>),
+    s: (means::Predicate, Seq<(Seq<char>, means::Term)>),
+)
+    requires
+        says_scan_step(update(of), s),
+    ensures
+        says(of.0.formal(), s.0),
+        pairs_say(each_pair(of.1@), s.1),
+{
+    letters!["when" "set"];
+    reveal(says_scan_step);
+    let j = update(of);
+    let deep = choose|deep: nat| #[trigger] form::scan_step(readers(deep), j) == Some(s);
+    reveal(form::scan_step);
+    lemma_parts(readers(deep), deep);
+    lemma_there(j->Object_0, 0);
+    lemma_there(j->Object_0, 1);
+}
+
+/// A length of time that something states is read as that length, whoever states it.
+pub proof fn lemma_lasting(d: Duration, c: means::Choice<int>)
+    ensures
+        form::lasting(d.formal()) == Some(c) ==> c == means::Choice::Set(d.0 as int),
+        forall|who: From|
+            form::lasting(#[trigger] by_whom(d.formal(), who)) == Some(c) ==> c
+                == means::Choice::Set(d.0 as int),
+{
+    letters!["value" "from" "open"];
+    reveal(form::lasting);
+    reveal(form::a_duration);
+    lemma_length(d.0 as int);
+    assert forall|who: From| form::lasting(#[trigger] by_whom(d.formal(), who)) == Some(c) implies c
+        == means::Choice::Set(d.0 as int) by {
+        let of = by_whom(d.formal(), who)->Object_0;
+        lemma_there(of, 0);
+        lemma_there(of, 1);
+    }
+}
+
+/// And so is the step of a `fill`.
+pub proof fn lemma_amount(d: Duration, c: means::Choice<Means>)
+    ensures
+        form::amount(d.formal()) == Some(c) ==> c == means::Choice::Set(
+            Means::Duration(d.0 as int),
+        ),
+{
+    letters!["from" "open"];
+    reveal(form::amount);
+    reveal(form::a_duration);
+    reveal(form::number_or_duration);
+    lemma_length(d.0 as int);
 }
 
 } // verus!

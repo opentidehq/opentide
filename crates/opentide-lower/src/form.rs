@@ -7,9 +7,9 @@
 //!
 //! What is proved: if the definition reads the JSON of a constructor at all, it
 //! reads what the constructor's name says, in the words of [`crate::made`]: a test
-//! compares what it was given, a filter keeps what its predicate says. The constructors in an `impl` block without
-//! `verus_verify` are not proved yet (#5238); `opentide_mir::check`, which is
-//! proved, refuses what is not well formed.
+//! compares what it was given, a filter keeps what its predicate says. Not proved:
+//! `Choice`'s `From`, and `Term::as_constant`, which reads one back.
+//! `opentide_mir::check`, which is proved, refuses what is not well formed.
 
 use std::marker::PhantomData;
 
@@ -2364,6 +2364,11 @@ impl Plan {
                 p matches means::Plan::Source { names: of, clock, window }
                     && of == names@.map_values(|n: String| n@)
                     && clock == means::Choice::Set(Clock::Time) && window is Run),
+            is_node(
+                r.formal(),
+                "source"@,
+                seq![("name"@, if names@.len() == 1 { formal::Json::Str(names@[0]@) } else { each(names@) })],
+            ),
     )]
     pub fn source(names: &[String]) -> Self {
         let name = if names.len() == 1 {
@@ -2405,6 +2410,7 @@ impl Plan {
             forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> (
                 p matches means::Plan::Filter { input, condition }
                     && says_plan(self.formal(), *input) && says(meets.formal(), condition)),
+            is_node(r.formal(), "filter"@, seq![("input"@, self.formal()), ("where"@, meets.formal())]),
     )]
     pub fn filter(self, meets: Predicate) -> Self {
         let members = vec![("input", self.0), ("where", meets.0)];
@@ -2999,10 +3005,10 @@ impl Plan {
     #[must_use]
     #[verus_spec(r =>
         ensures
-            r.formal() is Object,
-            forall|k: Seq<char>| #[trigger] get(r.formal(), k) == member(
-                of.says().insert(0, ("node"@, formal::Json::Str("box"@))).insert(2, ("inputs"@, each(inputs@))).push(("rows"@, rows.formal())),
-                k,
+            is_node(
+                r.formal(),
+                "box"@,
+                of.says().insert(1, ("inputs"@, each(inputs@))).push(("rows"@, rows.formal())),
             ),
     )]
     pub fn boxed(of: Boxed, inputs: Vec<Self>, rows: BoxRows) -> Self {
@@ -3011,17 +3017,15 @@ impl Plan {
         // `explain` prints them in this order: the box, and then what is in it.
         members.insert(0, ("node", text("box")));
         members.insert(2, ("inputs", plans(inputs)));
+        proof_decl! { let ghost inner = says.insert(1, ("inputs"@, each(inputs@))); }
         proof! {
-            assert(written(members@) =~= says.insert(0, ("node"@, formal::Json::Str("box"@))).insert(2, ("inputs"@, each(inputs@))));
+            assert(written(members@) =~= seq![("node"@, formal::Json::Str("box"@))] + inner);
         }
-        proof_decl! { let ghost (all, last) = (written(members@), rows.formal()); }
         let own = Self(object(members));
+        proof! { assert(is_node(own.formal(), "box"@, inner)); }
+        proof_decl! { let ghost last = ("rows"@, rows.formal()); }
         let r = own.with("rows", rows);
-        proof! {
-            assert forall|k: Seq<char>| #[trigger] get(r.formal(), k) == member(all.push(("rows"@, last)), k) by {
-                assert(all.push(("rows"@, last)).drop_last() =~= all);
-            }
-        }
+        proof! { assert(inner + seq![last] =~= inner.push(last)); }
         r
     }
 
