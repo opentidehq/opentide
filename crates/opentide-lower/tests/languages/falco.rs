@@ -518,6 +518,57 @@ fn every_written_not_counts_to_the_depth() {
     assert_eq!(all[0]["box"], "condition");
 }
 
+/// Where released versions of Falco answer in a way that a later one may
+/// change, or that the order of a hash table picks, only the host says.
+#[test]
+fn what_falco_answers_its_own_way_is_a_box() {
+    for (query, name) in [
+        ("tolower(fd.types) in (file)", "in"),
+        ("toupper(fd.types) intersects (FILE)", "intersects"),
+        ("basename(fd.types) intersects (file)", "intersects"),
+        ("proc.name in basename(proc.exepath)", "in"),
+        ("proc.name intersects toupper(proc.pname)", "intersects"),
+        ("tolower(proc.name) in tolower(proc.pname)", "in"),
+        ("fd.cnet = anyof (\"10.0.0.0/8\")", "="),
+        ("fd.snet == anyof (\"10.0.0.0/8\")", "=="),
+        ("fd.lnet != allof (\"10.0.0.0/8\")", "!="),
+        ("fd.rnet = anyof (\"10.0.0.0/8\", \"1.0.0.0/8\")", "="),
+        ("join(toupper(\"-\"), (\"a\", proc.name)) = a", "join"),
+        ("join(tolower(proc.name), fd.types) = a", "join"),
+        (
+            "concat(join(basename(proc.exe), (\"a\", \"b\")), \"c\") = a",
+            "concat",
+        ),
+        ("proc.exepath pmatch (/l*/x, \"/?ib\")", "pmatch"),
+        ("proc.name glob a\\", "glob"),
+    ] {
+        let all = boxes_of(query, &json!({}));
+        assert_eq!(all.len(), 1, "{query}: {all:?}");
+        assert_eq!(all[0]["box"], name, "{query}");
+    }
+    // Beside those, each is compared.
+    for query in [
+        "fd.types intersects (file)",
+        "len(tolower(fd.types)) > 0",
+        "tolower(proc.name) in (a, b)",
+        "tolower(proc.name) intersects (a)",
+        "tolower(proc.name) = tolower(proc.pname)",
+        "proc.name = toupper(proc.pname)",
+        "proc.name in val(proc.pname)",
+        "tolower(proc.name) in val(proc.pname)",
+        "fd.cnet = oneof (\"10.0.0.0/8\")",
+        "fd.cnet = allof (\"10.0.0.0/8\")",
+        "fd.cnet != anyof (\"10.0.0.0/8\")",
+        "fd.cnet in (\"10.0.0.0/8\")",
+        "fd.net = anyof (\"10.0.0.0/8\")",
+        "join(\"-\", (\"a\", toupper(proc.name))) = a",
+        "proc.exepath pmatch (\"/l*/x\", /usr)",
+        "proc.aname[-1] = a",
+    ] {
+        assert_eq!(boxes_of(query, &json!({})), [] as [Value; 0], "{query}");
+    }
+}
+
 /// Every box of a module, wherever it stands.
 fn boxes(of: &Value, into: &mut Vec<Value>) {
     match of {

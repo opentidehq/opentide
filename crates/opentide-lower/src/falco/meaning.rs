@@ -7,6 +7,17 @@
 //! may hold, and `may(q, e, false)` that it may not. For any other condition just
 //! one of the two is true. Of a condition that Falco refuses nothing is said.
 //!
+//! Falco does not load every condition that has a value here. It refuses an
+//! `evt.type` constant that is no event type, a transformer on `evt.type` or
+//! `syscall.type` and a field on their right, a constant of 256 bytes or more, a
+//! NUL in a constant of a field that is no byte buffer, a field on either side of
+//! a comparison where `tolower`, `toupper` or `basename` made it of a field that
+//! takes none on the other side, `val` inside a transformer, a macro that names a
+//! macro defined after it, and the network `::/0`. No alert of a rule that loads
+//! is wrong for this. The other way round, a prefix length past 255 or with a
+//! blank before it (`/264`, `/ 8`), which Falco reads in 8 bits, and `concat` of
+//! a `len`, count here as refused, and the host answers for them.
+//!
 //! Nothing here speaks of a module, and the lowering is proved to say the same.
 //!
 //! Only ghost code: a normal build has none of it.
@@ -155,8 +166,8 @@ pub ghost struct Row {
 /// Falco's table of fields: libsinsp's and the plugins'.
 pub uninterp spec fn table_of_fields(source: Text, name: Text, arg: Option<Text>) -> Found;
 
-/// The type a libsinsp type name says: "a value is read by the type of its
-/// field". Every name that is not here is of texts.
+/// The type a libsinsp type name says, which is how a value is read. Every name
+/// that is not here is of texts.
 pub open spec fn type_of(name: Text) -> Ty {
     if name == "BOOL"@ {
         Ty::Bool
@@ -165,7 +176,7 @@ pub open spec fn type_of(name: Text) -> Ty {
     } else if name == "INT16"@ {
         Ty::Number { signed: true, bits: 16 }
     } else if name == "INT32"@ || name == "DOUBLE"@ {
-        // "A real field takes a whole number of 32 bits."
+        // A real field takes a whole number of 32 bits.
         Ty::Number { signed: true, bits: 32 }
     } else if name == "INT64"@ || name == "FD"@ || name == "PID"@ || name == "ERRNO"@ {
         Ty::Number { signed: true, bits: 64 }
@@ -200,12 +211,16 @@ pub ghost struct Sort {
     /// libsinsp's name for the type, which two fields have to share.
     pub declared: Text,
     pub many: Many,
-    /// "`fd.types` can be an empty list, which exists and is in every set."
+    /// `fd.types` can be an empty list, which exists and is in every set.
     pub may_be_empty: bool,
     pub no_rhs: bool,
     pub no_transformer: bool,
     /// Its name as it is written, where it is a field.
     pub field: Option<Text>,
+    /// Whether `tolower`, `toupper` or `basename` made it.
+    pub changed: bool,
+    /// Whether it is a list, or may be one: nobody listed its field.
+    pub may_list: bool,
 }
 
 /// What a side of a comparison is.
@@ -243,16 +258,27 @@ pub open spec fn written_field(name: Text, arg: Option<Text>) -> Text {
     }
 }
 
-/// The fields of a process's ancestors: "`proc.aname` and the other ancestor
-/// fields without an index ask of any ancestor".
+/// The fields of a process's ancestors: without an index they ask of any
+/// ancestor.
 pub open spec fn is_ancestor(base: Text) -> bool {
     base == "proc.aname"@ || base == "proc.apid"@ || base == "proc.aexe"@ || base
         == "proc.aexepath"@ || base == "proc.acmdline"@ || base == "proc.aenv"@
 }
 
-/// How many values a field has: "`fd.ip`, `fd.port`, `fd.proto` and `fd.net` are
-/// lists of both ends", and "the other ancestor fields without an index are lists
-/// of the ancestors".
+/// The argument of a field as libsinsp keeps it. It reads the index of an
+/// ancestor field with `sscanf` into 32 bits and takes -1 as no index, so that
+/// `proc.aname[-1]` is `proc.aname`.
+pub open spec fn index_of(name: Text, arg: Option<Text>) -> Option<Text> {
+    match arg {
+        Some(of) if is_ancestor(name) && name != "proc.aenv"@ && (whole(of) matches Some(n)
+            && wrapped(in_64_bits(n, true), true, 32) == -1) => None,
+        _ => arg,
+    }
+}
+
+/// How many values a field has: `fd.ip`, `fd.port`, `fd.proto` and `fd.net` are
+/// lists of both ends, and the ancestor fields without an index are lists of the
+/// ancestors.
 pub open spec fn many_of(row: Row, indexed: bool) -> Many {
     if row.base == "fd.ip"@ || row.base == "fd.port"@ || row.base == "fd.proto"@ {
         Many::Ends
@@ -269,7 +295,8 @@ pub open spec fn many_of(row: Row, indexed: bool) -> Many {
 
 /// A field of the event.
 pub open spec fn field_side(d: Definitions, name: Text, arg: Option<Text>) -> Side {
-    let written = written_field(name, arg);
+    let kept = index_of(name, arg);
+    let written = written_field(name, kept);
     match table_of_fields(source_of(d), name, arg) {
         Found::NoTable => Side::Known(
             Sort {
@@ -280,6 +307,8 @@ pub open spec fn field_side(d: Definitions, name: Text, arg: Option<Text>) -> Si
                 no_rhs: false,
                 no_transformer: false,
                 field: Some(written),
+                changed: false,
+                may_list: true,
             },
         ),
         Found::Nowhere => Side::Beyond(by_anything(written)),
@@ -290,7 +319,7 @@ pub open spec fn field_side(d: Definitions, name: Text, arg: Option<Text>) -> Si
         } else if row.base == "evt.rawarg"@ {
             // Its type is the argument's, which the event says.
             Side::Beyond(by_event(row.base))
-        } else if row.base == "proc.aenv"@ && arg is Some {
+        } else if row.base == "proc.aenv"@ && kept is Some {
             // Which ancestors an argument picks is not documented.
             Side::Beyond(by_event(written))
         } else {
@@ -298,11 +327,13 @@ pub open spec fn field_side(d: Definitions, name: Text, arg: Option<Text>) -> Si
                 Sort {
                     ty: type_of(row.declared),
                     declared: row.declared,
-                    many: many_of(row, arg is Some),
-                    may_be_empty: row.base == "fd.types"@ && arg is None,
+                    many: many_of(row, kept is Some),
+                    may_be_empty: row.base == "fd.types"@ && kept is None,
                     no_rhs: row.no_rhs,
                     no_transformer: row.no_transformer,
                     field: Some(written),
+                    changed: false,
+                    may_list: many_of(row, kept is Some) is List,
                 },
             )
         },
@@ -319,6 +350,8 @@ pub open spec fn plain_sort(ty: Ty, declared: Text) -> Sort {
         no_rhs: false,
         no_transformer: false,
         field: None,
+        changed: false,
+        may_list: false,
     }
 }
 
@@ -359,6 +392,8 @@ pub open spec fn changed(of: Side) -> Side {
                     no_rhs: false,
                     no_transformer: false,
                     field: None,
+                    changed: true,
+                    may_list: sort.may_list,
                 },
             )
         } else {
@@ -398,6 +433,17 @@ pub open spec fn part(within: Text, of: Side) -> Side {
             Side::Refused
         },
         other => other,
+    }
+}
+
+/// The separator of `join`, which is a part of `concat`. `tolower`, `toupper`
+/// and `basename` end a text with a NUL, `join` keeps it between the parts, and a
+/// comparison reads such a result up to the NUL or past it, as its operator
+/// reads texts. The host answers.
+pub open spec fn separator(of: Side) -> Side {
+    match (part("concat"@, of), of) {
+        (Side::Known(_), Side::Known(sort)) if sort.changed => Side::Beyond(by_anything("join"@)),
+        (other, _) => other,
     }
 }
 
@@ -487,7 +533,7 @@ pub open spec fn side(d: Definitions, e: Expr) -> Side
             } else {
                 match values@[1] {
                     Expr::TransformerList(items, _) => {
-                        let by = part("concat"@, side(d, values@[0]));
+                        let by = separator(side(d, values@[0]));
                         if by is Refused || exists|i: int|
                             0 <= i < items@.len() && part(
                                 "join"@,
@@ -507,10 +553,7 @@ pub open spec fn side(d: Definitions, e: Expr) -> Side
                             a_text()
                         }
                     },
-                    _ => join_of(
-                        part("concat"@, side(d, values@[0])),
-                        argument(side(d, values@[1])),
-                    ),
+                    _ => join_of(separator(side(d, values@[0])), argument(side(d, values@[1]))),
                 }
             },
         },
@@ -548,7 +591,7 @@ pub open spec fn changing(how: Transformer, s: Text) -> Value {
         match how {
             Transformer::Lower => in_case(s, false),
             Transformer::Upper => in_case(s, true),
-            // "The part after the last /."
+            // The part after the last `/`.
             _ => after_last(s, '/'),
         },
     )
@@ -563,7 +606,7 @@ pub open spec fn change_of(how: Transformer, list: bool, v: Value) -> Value {
     }
 }
 
-/// "Length in bytes of a text, size of a list."
+/// The length in bytes of a text, or the size of a list.
 pub open spec fn length_of(list: bool, v: Value) -> Value {
     if list {
         how_many(v)
@@ -582,14 +625,14 @@ pub open spec fn with_a_separator(values: Seq<Value>, by: Value) -> Value {
     per_text(by, |by: Text| together(values, by))
 }
 
-/// The value of a side that is known, for an event. "Fields are columns named as
-/// written, with their argument."
+/// The value of a side that is known, for an event. Fields are columns named as
+/// written, with the argument that libsinsp keeps.
 pub open spec fn value(d: Definitions, row: Record, e: Expr) -> Value
     decreases e, 0nat,
 {
     match e {
         Expr::Field { name, arg, .. } => one(
-            column(Value::Map(row), written_field(name@, text_in(arg))),
+            column(Value::Map(row), written_field(name@, index_of(name@, text_in(arg)))),
         ),
         Expr::Value(text, _) => Value::Str(text@),
         Expr::Transformer { name, values, .. } => match transformer_in(name@) {
@@ -664,8 +707,8 @@ pub open spec fn unblanked(s: Text) -> Text
     }
 }
 
-/// A whole number as C reads it (`sscanf`): "blanks and a sign may stand before
-/// it". `None` where it is none.
+/// A whole number as C reads it (`sscanf`): blanks and a sign may stand before
+/// it. `None` where it is none.
 pub open spec fn whole(s: Text) -> Option<int> {
     let s = unblanked(s);
     let signed = s.len() > 0 && (s[0] == '-' || s[0] == '+');
@@ -704,7 +747,7 @@ pub open spec fn in_64_bits(n: int, signed: bool) -> int {
     }
 }
 
-/// "A number that does not fit the bits of its field wraps round."
+/// A number that does not fit the bits of its field wraps round.
 pub open spec fn wrapped(n: int, signed: bool, bits: u8) -> int {
     let all = vstd::arithmetic::power2::pow2(bits as nat) as int;
     let kept = n % all;
@@ -717,7 +760,7 @@ pub open spec fn wrapped(n: int, signed: bool, bits: u8) -> int {
 
 /// What a constant is for a field.
 pub ghost enum Reading {
-    /// "Any other value that does not fit refuses the rule."
+    /// Any other value that does not fit refuses the rule.
     Refused,
     /// A number that a module has no room for.
     TooGreat,
@@ -730,7 +773,7 @@ pub ghost enum Reading {
 pub uninterp spec fn is_address(s: Text) -> bool;
 
 /// A network in its written form, with its length as a number; `None` where a
-/// text is none. "A network needs `/`."
+/// text is none. A network needs `/`.
 pub uninterp spec fn network_in(s: Text) -> Option<Text>;
 
 /// Whether a letter is one of `a` to `z`, in either case.
@@ -753,7 +796,7 @@ pub open spec fn is_service(s: Text) -> bool {
     &&& forall|i: int| 0 <= i < s.len() ==> '!' <= #[trigger] s[i] <= '~'
 }
 
-/// The port of a service: "the host that runs Falco looks it up".
+/// The port of a service, which the host that runs Falco looks up.
 pub open spec fn port_of(e: Env, service: Text) -> Value {
     (e.opened)(a_port(service)).value
 }
@@ -1046,7 +1089,7 @@ pub open spec fn allowed(op: Operator, sort: Sort) -> bool {
         op.sign,
         sort.ty,
     )
-    // "A list field takes `exists`, `in` and `intersects`."
+    // A list field "only supports operators 'exists', 'in' and 'intersects'".
     &&& sort.many is List ==> op.sign is In || op.sign is Intersects
     &&& sort.many is Ends ==> op.sign is Eq || op.sign is Ne || op.sign is In || is_order(op.sign)
         && sort.ty is Port
@@ -1061,13 +1104,54 @@ pub open spec fn allowed(op: Operator, sort: Sort) -> bool {
 /// which is one byte for Falco.
 pub uninterp spec fn beyond_glob(pattern: Text) -> bool;
 
+/// Whether a glob has a `\` that a module's globs and `fnmatch` read two ways.
+/// Both read one before `\`, `*` or `?` as that character. Before any other
+/// character `fnmatch` reads the character alone and a module's globs keep the
+/// `\`, and with one at the very end `fnmatch` matches nothing.
+pub open spec fn odd_escape(p: Text) -> bool
+    decreases p.len(),
+{
+    if p.len() == 0 {
+        false
+    } else if p[0] != '\\' {
+        odd_escape(p.skip(1))
+    } else if p.len() > 1 && (p[1] == '\\' || p[1] == '*' || p[1] == '?') {
+        odd_escape(p.skip(2))
+    } else {
+        true
+    }
+}
+
+/// Whether a glob is written for a module as a regular expression.
+pub open spec fn needs_a_regex(pattern: Text) -> bool {
+    beyond_glob(pattern) || odd_escape(pattern)
+}
+
+/// Whether a path of `pmatch` has a glob character.
+pub open spec fn is_globbed(path: Text) -> bool {
+    exists|i: int|
+        0 <= i < path.len() && (#[trigger] path[i] == '*' || path[i] == '?' || path[i] == '[')
+}
+
+/// Whether two of the paths of a `pmatch` have a glob. libsinsp keeps such
+/// components of the paths in a hash table, and once one of them fits, compares
+/// the next one of the table with the component after it
+/// (`match_components_glob`), so that which paths it finds depends on the order
+/// of the table. The host answers.
+pub open spec fn two_globbed(paths: Seq<Text>) -> bool {
+    exists|i: int, j: int|
+        0 <= i < j < paths.len() && is_globbed(#[trigger] paths[i]) && is_globbed(
+            #[trigger] paths[j],
+        )
+}
+
 /// A glob as a regular expression over the whole text (`fnmatch` in the C locale).
 pub uninterp spec fn glob_regex(pattern: Text) -> Option<Text>;
 
 /// A POSIX regular expression as RE2 writes it; `None` where RE2 refuses it.
 pub uninterp spec fn posix_regex(pattern: Text) -> Option<Text>;
 
-/// What matches the paths under one: "component by component".
+/// What matches the paths under one, component by component.
 pub uninterp spec fn under_regex(path: Text) -> Option<Text>;
 
 /// Whether a path has no component, so that every path is under it.
@@ -1082,7 +1166,7 @@ pub ghost enum Bytes {
     Text(Text),
 }
 
-/// "The digits are the bytes."
+/// The digits are the bytes.
 pub uninterp spec fn bytes_in(digits: Text) -> Bytes;
 
 /// How one value is compared with one constant.
@@ -1122,7 +1206,7 @@ pub open spec fn how(of: Sign, ty: Ty, texts: Seq<Text>) -> How {
     let each = |read: spec_fn(Text) -> Option<Text>| texts.map_values(|s: Text| read(s)->0);
     match of {
         Sign::Eq | Sign::Ne | Sign::In | Sign::Intersects => if ty is Network {
-            // "On networks cidr."
+            // On networks `=` is `cidr`.
             How::Test(means::Op::Cidr, Case::Exact, texts)
         } else {
             How::Test(means::Op::Eq, Case::Exact, texts)
@@ -1150,7 +1234,7 @@ pub open spec fn how(of: Sign, ty: Ty, texts: Seq<Text>) -> How {
             }
         },
         Sign::Glob(folds) => if forall|i: int|
-            0 <= i < texts.len() ==> !beyond_glob(#[trigger] texts[i]) {
+            0 <= i < texts.len() ==> !needs_a_regex(#[trigger] texts[i]) {
             How::Test(
                 means::Op::Glob(means::Choice::Set(Wildcards::StarMark)),
                 case_of(folds),
@@ -1161,7 +1245,7 @@ pub open spec fn how(of: Sign, ty: Ty, texts: Seq<Text>) -> How {
         } else {
             How::Test(regex("s"@), case_of(folds), each(|s: Text| glob_regex(s)))
         },
-        // "^ and $ also match at line breaks."
+        // `^` and `$` also match at line breaks.
         Sign::Regex => if exists|i: int|
             0 <= i < texts.len() && posix_regex(#[trigger] texts[i]) is None {
             How::Refused
@@ -1170,7 +1254,8 @@ pub open spec fn how(of: Sign, ty: Ty, texts: Seq<Text>) -> How {
         },
         Sign::Under => if exists|i: int| 0 <= i < texts.len() && is_root(#[trigger] texts[i]) {
             How::Always
-        } else if exists|i: int| 0 <= i < texts.len() && under_regex(#[trigger] texts[i]) is None {
+        } else if two_globbed(texts) || exists|i: int|
+            0 <= i < texts.len() && under_regex(#[trigger] texts[i]) is None {
             How::Beyond
         } else {
             How::Test(regex("s"@), Case::Exact, each(|s: Text| under_regex(s)))
@@ -1178,9 +1263,9 @@ pub open spec fn how(of: Sign, ty: Ty, texts: Seq<Text>) -> How {
     }
 }
 
-/// What the values of a field and the constants are read as for a test. "Falco
+/// What the values of a field and the constants are read as for a test. Falco
 /// refuses a rule that asks an operator on texts of a field of numbers, so a
-/// field of no known type holds texts where one is asked."
+/// field of no known type holds texts where one is asked.
 pub open spec fn read_as(ty: Ty, op: means::Op) -> Option<As> {
     match ty {
         Ty::Number { .. } | Ty::Port => Some(As::Number),
@@ -1212,8 +1297,8 @@ pub open spec fn holds_beside(q: Asked, t: Test, not: bool, a: Value, c: Value) 
 }
 
 /// Whether the values of a side stand so beside those of the other: every one or
-/// one of the side's, each beside every one or one of the others. "A comparison
-/// on a field the event does not have is false, also for `!=`."
+/// one of the side's, each beside every one or one of the others. A comparison
+/// on a field the event does not have is false, also for `!=`.
 pub open spec fn stands(
     q: Asked,
     t: Test,
@@ -1233,9 +1318,9 @@ pub open spec fn stands(
 }
 
 /// Whether an operator asks every value of a side, and not one of them: `in` of
-/// a list, "every value of the field is in the set"; and `!=`, "holds when
-/// neither end is equal", but for the ancestors, where it "asks whether some
-/// ancestor differs". A field of no known type may be a list.
+/// a list asks that each is in the set, and `!=` that neither end is equal, but
+/// for the ancestors, where it asks whether some ancestor differs. A field of no
+/// known type may be a list.
 pub open spec fn asks_every(sort: Sort, sign: Sign) -> bool {
     if sign is In {
         sort.many is List || sort.many is One && sort.ty is Unknown
@@ -1275,7 +1360,7 @@ pub open spec fn compared(
         None => beside(against(cs), not),
         Some(Join::Any) => beside(against(cs), false),
         Some(Join::All) => beside(against(cs), true),
-        // "The number of values that hold is one."
+        // The number of values that hold is one.
         Some(Join::One) => just_one(cs, |c: Value| beside(against(seq![c]), not)),
     }
 }
@@ -1355,9 +1440,9 @@ pub open spec fn long() -> Ty {
     Ty::Number { signed: true, bits: 64 }
 }
 
-/// "The type of the field is not known: its values compare as texts, or as the
-/// numbers, booleans, addresses or networks they are written as." The first type
-/// that all of the constants are of; `None` where they are texts.
+/// Where the type of a field is not known, its values compare as texts, or as
+/// the numbers, booleans, addresses or networks that the constants are written
+/// as: the first type that all of them are of; `None` where they are texts.
 pub open spec fn as_written(e: Env, t: Test, of: Seq<Text>) -> Option<(Test, Seq<Value>)> {
     let ordered = t.op is Lt || t.op is Le || t.op is Gt || t.op is Ge;
     if of.len() == 0 || !(ordered || t.op is Eq) {
@@ -1385,11 +1470,34 @@ pub open spec fn type_open(field: Option<Text>) -> Text {
     }
 }
 
-/// "`fd.ip in` and `proc.apid in` hold of no event in Falco 0.45.2, which
-/// compares the length of the value too and takes it to be 0."
+/// `fd.ip in` and `proc.apid in` hold of no event in Falco 0.45.2, which
+/// compares the length of the value too and takes it to be 0.
 pub open spec fn never_in(sort: Sort, sign: Sign) -> bool {
     ||| sort.many is Ends && sort.ty is Address && sign is In
     ||| sort.many is Ancestors && sort.ty is Number && (sign is In || sign is Intersects)
+}
+
+/// libsinsp's `tolower`, `toupper` and `basename` end each text with a NUL and
+/// count it in the length (`string_transformer`). `in` and `intersects` strip it
+/// from one value on the left, and neither from the values of a list nor from
+/// those of a field on the right, so that they find none of them. A later
+/// version may strip it there too, so the host answers.
+pub open spec fn keeps_a_nul(left: Sort, sign: Sign, right: Option<Sort>) -> bool {
+    (sign is In || sign is Intersects) && (left.changed && left.may_list || (right matches Some(of)
+        && of.changed))
+}
+
+/// Whether libsinsp searches the bytes of a value among the bytes of the
+/// constants and not among their networks: for `= anyof` and `!= allof` on
+/// `fd.cnet`, `fd.snet`, `fd.lnet` and `fd.rnet` it looks an address up in a set
+/// of networks, so that the one never holds and the other always does. A later
+/// version may compare them, so the host answers.
+pub open spec fn searches_bytes(sort: Sort, op: Operator) -> bool {
+    sort.ty is Network && sort.many is One && match op.modifier {
+        Some(Join::Any) => op.sign is Eq,
+        Some(Join::All) => op.sign is Ne,
+        _ => false,
+    }
 }
 
 /// What a test of the event says.
@@ -1409,8 +1517,8 @@ pub open spec fn base_of(op: Text) -> Text {
     }
 }
 
-/// "These read only the first value after a modifier, and `fd.net in` reads only
-/// the first too."
+/// The fields of both ends and the ancestor fields read only the first value
+/// after a modifier, and `fd.net in` reads only the first too.
 pub open spec fn reads_the_first(sort: Sort, op: Operator) -> bool {
     sort.many is Nets || (sort.many is Ends || sort.many is Ancestors) && op.modifier is Some
 }
@@ -1446,7 +1554,7 @@ pub open spec fn with_constants(
     if !allowed(op, sort) || !takes_list(op) && texts.len() != 1 {
         Says::Refused
     } else if op.modifier is Some && texts.len() == 0 {
-        // "No values is false", also after `allof`.
+        // No values is false, also after `allof`.
         Says::Is(false)
     } else if is_dns(sort) {
         // Without the name in the event, the addresses the constant has in DNS
@@ -1454,6 +1562,8 @@ pub open spec fn with_constants(
         host("fd.sip.name"@)
     } else if sort.many is Nets && op.sign is Intersects {
         // It is asked of a listening socket, and of no other.
+        host(name)
+    } else if keeps_a_nul(sort, op.sign, None) || searches_bytes(sort, op) {
         host(name)
     } else {
         match how(op.sign, sort.ty, texts) {
@@ -1518,8 +1628,8 @@ pub open spec fn allowed_beside(op: Operator, left: Sort, right: Sort) -> bool {
     &&& op.sign is In || op.sign is Intersects || left.many is One && right.many is One
 }
 
-/// A comparison of two sides that are known, with these values: "false when
-/// either side is missing".
+/// A comparison of two sides that are known, with these values: it is false when
+/// either side is missing.
 pub open spec fn with_a_field(
     q: Asked,
     left: Sort,
@@ -1534,11 +1644,12 @@ pub open spec fn with_a_field(
         Says::Refused
     } else {
         match how(op.sign, left.ty, Seq::empty()) {
-            // A pattern, or digits, that only the event has.
-            _ if op.sign is Glob || op.sign is HexContains || op.sign is HexStarts => Says::Host(
-                by_anything(name),
-                seq![v, other, Value::Str(whole)],
-            ),
+            // A pattern, or digits, that only the event has, and a NUL that stays.
+            _ if op.sign is Glob || op.sign is HexContains || op.sign is HexStarts || keeps_a_nul(
+                left,
+                op.sign,
+                Some(right),
+            ) => Says::Host(by_anything(name), seq![v, other, Value::Str(whole)]),
             How::Test(asks, case, _) => {
                 let t = Test { op: asks, case, to: read_as(left.ty, asks) };
                 let not = op.sign is Ne;
@@ -1618,7 +1729,7 @@ pub open spec fn existence(q: Asked, page: Page, left: Expr, at: Span) -> Says {
         Side::Beyond(of) => of_event(q, of, wording(page, at)),
         Side::Known(sort) => Says::Is(
             if sort.many is Ends || sort.many is Nets || is_dns(sort) {
-                // "That the event has a file descriptor."
+                // That the event has a file descriptor.
                 there(one(column(Value::Map(q.row), "fd.type"@)))
             } else if sort.may_be_empty {
                 !(value(q.rule, q.row, left) is Missing)
@@ -1645,9 +1756,9 @@ pub ghost struct Room {
     pub lists: nat,
 }
 
-/// What a condition may come to for an event. "`not` is two-valued."
+/// What a condition may come to for an event. `not` is two-valued.
 ///
-/// `within` has the macros it is in: "Falco refuses a macro that calls itself".
+/// `within` has the macros it is in: Falco refuses a macro that calls itself.
 pub open spec fn may(q: Asked, page: Page, e: Expr, b: bool, within: Seq<Text>, room: Room) -> bool
     decreases room.macros, e,
 {
@@ -1704,7 +1815,7 @@ pub open spec fn may(q: Asked, page: Page, e: Expr, b: bool, within: Seq<Text>, 
 pub ghost enum Wrote {
     /// It says nothing, and adds nothing to the condition.
     Nothing,
-    /// "An exception that Falco refuses" refuses the rule.
+    /// An exception that Falco refuses refuses the rule.
     Refused,
     /// It adds values to an exception that nobody gave.
     NotGiven,
@@ -1776,7 +1887,8 @@ pub open spec fn is_list_operator(op: Text) -> bool {
     op == "intersects"@ || op == "in"@ || op == "pmatch"@
 }
 
-/// "Only string comparison operators support oneof/anyof/allof".
+/// The string operators (`s_binary_str_ops`), the ones that take `oneof`,
+/// `anyof` or `allof`.
 pub open spec fn takes_modifier(op: Text) -> bool {
     op == "="@ || op == "=="@ || op == "!="@ || op == "contains"@ || op == "icontains"@ || op
         == "bcontains"@ || op == "startswith"@ || op == "bstartswith"@ || op == "endswith"@ || op
@@ -2072,8 +2184,8 @@ pub open spec fn may_pass(q: Asked, n: nat, b: bool, room: Room) -> bool {
     }
 }
 
-/// Whether a rule may alert on an event, or may not: "the condition and not (the
-/// exception as Falco writes it), one for each exception".
+/// Whether a rule may alert on an event, or may not: the condition and not (the
+/// exception as Falco writes it), one for each exception.
 pub open spec fn may_alert(q: Asked, text: Text, b: bool, room: Room) -> bool {
     let all = q.rule.exceptions@.len();
     if b {

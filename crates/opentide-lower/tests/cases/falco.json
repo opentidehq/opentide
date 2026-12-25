@@ -3338,7 +3338,7 @@
   ]
  },
  {
-  "name": "a transformer over a list field",
+  "name": "intersects of a transformed list is the host's",
   "query": "toupper(ka.user.groups) intersects (DEV)",
   "with": {
    "source": "k8s_audit"
@@ -3346,8 +3346,8 @@
   "covers": [
    "transformer::toupper"
   ],
-  "says": "documented",
-  "source": "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filter_transformers/sinsp_filter_transformer_toupper.cpp",
+  "says": "hand",
+  "source": "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filter_transformers/sinsp_filter_transformer_toupper.cpp: the transformer keeps a NUL in each value, which intersects does not strip from a list, so the host is asked",
   "events": [
    {
     "source": "k8s_audit",
@@ -3371,6 +3371,40 @@
     "fields": {}
    }
   ],
+  "environment": {
+   "boxes": {
+    "intersects": {
+     "cases": [
+      {
+       "args": [
+        [
+         "DEV",
+         "X"
+        ],
+        "toupper(ka.user.groups) intersects (DEV)"
+       ],
+       "gives": true
+      },
+      {
+       "args": [
+        [
+         "Y"
+        ],
+        "toupper(ka.user.groups) intersects (DEV)"
+       ],
+       "gives": false
+      },
+      {
+       "args": [
+        null,
+        "toupper(ka.user.groups) intersects (DEV)"
+       ],
+       "gives": false
+      }
+     ]
+    }
+   }
+  },
   "ids": [
    "a"
   ]
@@ -5981,6 +6015,138 @@
     }
    }
   },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "proc.aname[-1] is proc.aname",
+  "query": "proc.aname[-1] = bash",
+  "covers": [
+   "field::proc.aname",
+   "operator::="
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.aname": [
+      "sh",
+      "bash"
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.aname": [
+      "sh"
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "an index that is -1 in 32 bits is none",
+  "query": "proc.apid[4294967295] != 1",
+  "covers": [
+   "field::proc.apid",
+   "operator::!="
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.apid": [
+      7,
+      1
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.apid": [
+      1
+     ]
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "fnmatch reads a backslash before a letter as the letter",
+  "query": "proc.name glob s\\ystem?",
+  "covers": [
+   "operator::glob"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "system1"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "s\\ystem1"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "iglob reads a backslash before a letter as the letter",
+  "query": "proc.name iglob S\\YSTEMD",
+  "covers": [
+   "operator::iglob"
+  ],
+  "says": "measured",
+  "source": "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "systemd"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "s\\ystemd"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {}
+   }
+  ],
   "ids": [
    "a"
   ]

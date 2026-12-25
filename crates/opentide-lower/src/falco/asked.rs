@@ -20,9 +20,10 @@ use super::constant::{is_read, is_sized};
 use super::field::Ty;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    self, Bytes, Constants, How, beyond_glob, bytes_in, constants, glob_regex, how, is_complete,
-    is_root, posix_regex, under_regex,
+    self, Bytes, Constants, How, bytes_in, constants, glob_regex, how, is_complete, is_globbed,
+    is_root, needs_a_regex, odd_escape, posix_regex, two_globbed, under_regex,
 };
+use super::number::letters;
 use super::operator::Sign;
 use super::pattern;
 use super::stand::Asks;
@@ -198,7 +199,7 @@ pub(super) fn made(sign: Sign, ty: Ty, texts: Vec<String>) -> Made {
         Sign::HexContains => return unhexed(Asks::Contains(false), &texts),
         Sign::HexStarts => return unhexed(Asks::Prefix, &texts),
         Sign::Glob(folds) => {
-            if any_beyond(&texts) {
+            if any_needs_a_regex(&texts) {
                 return match Writes::Glob.each(&texts) {
                     Some(made) => {
                         proof! { assert(views(made@) =~= how(sign, ty, views(texts@))->Test_2); }
@@ -224,6 +225,10 @@ pub(super) fn made(sign: Sign, ty: Ty, texts: Vec<String>) -> Made {
             if any_root(&texts) {
                 return Made::Always;
             }
+            // Which paths two globs find is not said.
+            if has_two_globs(&texts) {
+                return Made::Beyond;
+            }
             return match Writes::Under.each(&texts) {
                 Some(made) => {
                     proof! { assert(views(made@) =~= how(sign, ty, views(texts@))->Test_2); }
@@ -239,20 +244,113 @@ pub(super) fn made(sign: Sign, ty: Ty, texts: Vec<String>) -> Made {
 /// Whether one of some globs is read another way by a module.
 #[verus_spec(r =>
     ensures
-        r == exists|i: int| 0 <= i < of@.len() && beyond_glob(#[trigger] views(of@)[i]),
+        r == exists|i: int| 0 <= i < of@.len() && needs_a_regex(#[trigger] views(of@)[i]),
 )]
-fn any_beyond(of: &[String]) -> bool {
+fn any_needs_a_regex(of: &[String]) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= of@.len(),
-            forall|k: int| 0 <= k < i ==> !beyond_glob(#[trigger] views(of@)[k]),
+            forall|k: int| 0 <= k < i ==> !needs_a_regex(#[trigger] views(of@)[k]),
         decreases of@.len() - i
     ))]
     while i < of.len() {
         proof! { assert(views(of@)[i as int] == of@[i as int]@); }
-        if pattern::beyond_glob(&of[i]) {
+        if pattern::beyond_glob(&of[i]) || has_odd_escape(&of[i]) {
             return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a glob has a `\` that a module's globs and `fnmatch` read two ways.
+#[verus_spec(r =>
+    ensures
+        r == odd_escape(glob@),
+)]
+fn has_odd_escape(glob: &str) -> bool {
+    let all = letters(glob);
+    let mut i = 0;
+    proof! { assert(all@.skip(0) =~= all@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            all@ == glob@,
+            i <= all@.len(),
+            odd_escape(all@) == odd_escape(all@.skip(i as int)),
+        decreases all@.len() - i
+    ))]
+    while i < all.len() {
+        proof! {
+            assert(all@.skip(i as int)[0] == all@[i as int]);
+            if i + 1 < all.len() {
+                assert(all@.skip(i as int)[1] == all@[i + 1]);
+            }
+        }
+        if all[i] != '\\' {
+            proof! { assert(all@.skip(i as int).skip(1) =~= all@.skip(i + 1)); }
+            i += 1;
+        } else if i + 1 < all.len() && matches!(all[i + 1], '\\' | '*' | '?') {
+            proof! { assert(all@.skip(i as int).skip(2) =~= all@.skip(i + 2)); }
+            i += 2;
+        } else {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a path has a glob character.
+#[verus_spec(r =>
+    ensures
+        r == is_globbed(path@),
+)]
+fn has_a_glob(path: &str) -> bool {
+    let all = letters(path);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            all@ == path@,
+            i <= all@.len(),
+            forall|k: int| 0 <= k < i ==> !(#[trigger] all@[k] == '*' || all@[k] == '?' || all@[k] == '['),
+        decreases all@.len() - i
+    ))]
+    while i < all.len() {
+        if matches!(all[i], '*' | '?' | '[') {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether two of some paths have a glob.
+#[verus_spec(r =>
+    ensures
+        r == two_globbed(views(of@)),
+)]
+fn has_two_globs(of: &[String]) -> bool {
+    let mut one = false;
+    let mut i = 0;
+    proof_decl! { let ghost mut first = 0int; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            one ==> 0 <= first < i && is_globbed(views(of@)[first]),
+            !one ==> forall|k: int| 0 <= k < i ==> !is_globbed(#[trigger] views(of@)[k]),
+            forall|k: int, l: int| 0 <= k < l < i ==>
+                !(is_globbed(#[trigger] views(of@)[k]) && is_globbed(#[trigger] views(of@)[l])),
+        decreases of@.len() - i
+    ))]
+    while i < of.len() {
+        proof! { assert(views(of@)[i as int] == of@[i as int]@); }
+        if has_a_glob(&of[i]) {
+            if one {
+                proof! { assert(is_globbed(views(of@)[first]) && is_globbed(views(of@)[i as int])); }
+                return true;
+            }
+            one = true;
+            proof! { first = i as int; }
         }
         i += 1;
     }

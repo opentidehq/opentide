@@ -39,7 +39,7 @@ use super::meaning::{
     self, Asked, Says, Sort, beside_constants, comparison, event, existence, host_says, may_say,
     never_in, type_open, with_a_field, with_a_right, with_a_test, with_constants,
 };
-use super::operator::{Operator, Sign, cut};
+use super::operator::{Join, Operator, Sign, cut};
 #[cfg(verus_keep_ghost)]
 use super::page;
 #[cfg(verus_keep_ghost)]
@@ -412,6 +412,38 @@ fn finds_none(of: &Operand, sign: Sign) -> bool {
         (Many::Ancestors, Ty::Number { .. }) => matches!(sign, Sign::In | Sign::Intersects),
         _ => false,
     }
+}
+
+/// Whether `in` or `intersects` finds none of the values that a transformer
+/// made, as released versions do.
+#[verus_spec(r =>
+    ensures
+        r == meaning::keeps_a_nul(
+            sort_of(*left),
+            sign,
+            match right {
+                Some(of) => Some(sort_of(*of)),
+                None => None,
+            },
+        ),
+)]
+fn keeps_a_nul(left: &Operand, sign: Sign, right: Option<&Operand>) -> bool {
+    matches!(sign, Sign::In | Sign::Intersects)
+        && (left.changed && left.may_list || matches!(right, Some(of) if of.changed))
+}
+
+/// Whether libsinsp searches the bytes of an address among those of networks.
+#[verus_spec(r =>
+    ensures
+        r == meaning::searches_bytes(sort_of(*left), op),
+)]
+fn searches_bytes(left: &Operand, op: Operator) -> bool {
+    matches!(left.ty, Ty::Network)
+        && matches!(left.many, Many::One)
+        && matches!(
+            (op.sign, op.modifier),
+            (Sign::Eq, Some(Join::Any)) | (Sign::Ne, Some(Join::All))
+        )
 }
 
 /// The choice of the type of a field that nobody listed.
@@ -933,6 +965,11 @@ impl Around<'_> {
             let of = Cannot::new(self.name, Why::Unsupported, Kind::ByAnything);
             return self.on_value(&of, &left.term);
         }
+        // A NUL that is not stripped, and bytes that are not compared.
+        if keeps_a_nul(left, op.sign, None) || searches_bytes(left, op) {
+            let of = Cannot::new(self.name, Why::Unsupported, Kind::ByAnything);
+            return self.on_value(&of, &left.term);
+        }
         match made(op.sign, left.ty, texts) {
             Made::Refused => self.refused(),
             Made::Beyond => {
@@ -972,8 +1009,10 @@ impl Around<'_> {
         if !allowed_beside(op, left, right) {
             return self.refused();
         }
-        // A pattern, or digits, that only the event has.
-        if matches!(op.sign, Sign::Glob(_) | Sign::HexContains | Sign::HexStarts) {
+        // A pattern, or digits, that only the event has, and a NUL that stays.
+        if matches!(op.sign, Sign::Glob(_) | Sign::HexContains | Sign::HexStarts)
+            || keeps_a_nul(left, op.sign, Some(right))
+        {
             let of = Cannot::new(self.name, Why::Unsupported, Kind::ByAnything);
             return self.on_two(&of, &left.term, &right.term);
         }
