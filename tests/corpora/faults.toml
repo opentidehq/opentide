@@ -1247,6 +1247,9 @@ codes = ["kql_table_not_declared"]
 severity = "warning"
 command = ["lint"]
 target = { family = "rule", platform = "sentinel" }
+per_target = false
+counts = { kql_table_not_declared = 1 }
+note = "judged for the workspace: one finding for the name, with every rule that reads it"
 ops = [
     { op = "set", path = "configurations.sentinel.query", value = "AuditLogs\n| where OperationName == \"Add member to role\"\n" },
 ]
@@ -1431,6 +1434,9 @@ codes = ["spl_dataset_not_declared"]
 severity = "warning"
 command = ["lint"]
 target = { family = "rule", platform = "splunk" }
+per_target = false
+counts = { spl_dataset_not_declared = 1 }
+note = "judged for the workspace: one finding for the name, with every rule that reads it"
 ops = [
     { op = "set", path = "configurations.splunk.query", value = "sourcetype=linux_secure | head 1\n" },
 ]
@@ -1995,6 +2001,9 @@ codes = ["elastic_dataset_not_declared"]
 severity = "warning"
 command = ["lint"]
 target = { family = "rule", platform = "elastic", tags = ["elastic:kuery"] }
+per_target = false
+counts = { elastic_dataset_not_declared = 1 }
+note = "judged for the workspace: one finding for the name, with every rule that reads it"
 ops = [
     { op = "set", path = "configurations.elastic.index", value = ["winlogbeat-*"] },
 ]
