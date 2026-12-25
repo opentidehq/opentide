@@ -1211,6 +1211,7 @@ impl Modes<'_> {
     }
 
     /// Updates the stage tracker after a significant token.
+    // unproved(pending #5394)
     fn observe(&mut self, kind: K, start: usize, end: usize) {
         let text = self.source.get(start..end).unwrap_or_default();
         let rest = tail(self.source, end);
@@ -1407,6 +1408,7 @@ impl Frame {
 
     /// Opens a parenthesis at `start`; returns whether the next token is a
     /// directive's raw text.
+    // unproved(pending #5394)
     fn open_paren(&mut self, start: usize) -> bool {
         let f = self;
         let name = f.prev.is_some_and(|(k, _)| k == K::IDENT);

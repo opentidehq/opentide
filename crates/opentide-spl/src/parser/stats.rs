@@ -157,6 +157,7 @@ fn name_kind(kind: rowan::SyntaxKind) -> rowan::SyntaxKind {
 }
 
 /// `PREFIX(dst=)`.
+// unproved(pending #5186)
 pub(super) fn prefix_clause(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump_as(K::PREFIX_KW.raw());

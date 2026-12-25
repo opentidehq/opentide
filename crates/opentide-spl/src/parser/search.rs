@@ -242,6 +242,7 @@ pub(super) fn more_terms_after_macro(p: &Parser<'_>) -> bool {
 /// Whether a subsearch body that starts here is search terms, not a command:
 /// anything but a bare name or a macro (`[ foo ... ]` runs `foo`; `[ a=1 ]`
 /// searches).
+// unproved(pending #5186)
 pub(super) fn starts_bare_head(p: &Parser<'_>) -> bool {
     match kind(p, 0) {
         // A macro followed by more terms starts a search; alone it is a command.
@@ -262,6 +263,7 @@ pub(super) fn starts_bare_head(p: &Parser<'_>) -> bool {
 }
 
 /// `search [expression]`.
+// unproved(pending #5186)
 pub(super) fn search_command(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump_as(K::SEARCH_KW.raw());

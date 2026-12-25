@@ -398,6 +398,7 @@ fn reads_another_source(root: &SyntaxNode) -> bool {
 /// report `no_data` for a rule whose other source has events), when the search has no such term, names
 /// two of the same field (one count cannot sum two conjunctions), tests one with `TERM()` or `CASE()`, or ORs at its top level (`OR` binds tighter than the implicit
 /// `AND`, and the query cannot say which terms it joins).
+// unproved(pending #5394)
 pub(super) fn source_filter(text: &str) -> Option<SourceFilter> {
     let root = tree(text)?;
     if reads_another_source(&root) {
@@ -525,6 +526,7 @@ fn group_piece(group: &SyntaxNode) -> Option<Piece> {
 
 /// Whether `node` tests a source field with `TERM(x)` or `CASE(x)`: Splunk reads the source it names,
 /// which is not read here.
+// unproved(pending #5394)
 fn holds_directive(node: &SyntaxNode) -> bool {
     matches!(node.kind(), K::FIELD_VALUE | K::IN_CLAUSE)
         && node
@@ -537,6 +539,7 @@ fn holds_directive(node: &SyntaxNode) -> bool {
 }
 
 /// The source field `node` tests for equality, and the value, when it is a useful one.
+// unproved(pending #5394)
 fn source_term(node: &SyntaxNode) -> Option<(&'static str, String)> {
     if node.kind() != K::FIELD_VALUE {
         return None;

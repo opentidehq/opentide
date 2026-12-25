@@ -181,6 +181,7 @@ fn matches_stash(value: &str) -> bool {
 
 /// Whether the search names a risk-event field or reads `sourcetype=stash`
 /// (a glob or an `IN` list that matches it too).
+// unproved(pending #5394)
 fn mentions_risk_events(root: &SyntaxNode) -> bool {
     root.descendants().any(|node| match node.kind() {
         K::IDENTIFIER | K::SEARCH_WORD | K::FIELD_REF => {

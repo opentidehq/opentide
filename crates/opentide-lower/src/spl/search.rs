@@ -23,6 +23,7 @@ const MAJOR: &str = r#"\s\[\]<>(){}|!;,'"*&?+"#;
 const MINOR: &str = r"/:=@.$#%\\_-";
 
 /// Whether a character is a major breaker, but for the two wildcards.
+// unproved(pending #5237)
 fn breaks(c: char) -> bool {
     c.is_whitespace() || r#"[]<>(){}|!;,'"&+"#.contains(c)
 }
@@ -182,6 +183,7 @@ impl Lowering<'_> {
         }
     }
 
+    // unproved(pending #5237)
     pub(super) fn search_test(&mut self, of: &Node, table: &Table) -> Predicate {
         match of.kind() {
             K::FIELD_VALUE => self.compared(of, table),
@@ -207,6 +209,7 @@ impl Lowering<'_> {
     }
 
     /// `TERM(x)` and `CASE(x)`.
+    // unproved(pending #5237)
     fn directive(&mut self, of: &Node, table: &Table) -> Predicate {
         let whole = of.kind() == K::TERM_CLAUSE;
         match Self::inside(of) {
@@ -222,6 +225,7 @@ impl Lowering<'_> {
     }
 
     /// A test this lowering does not know, with every search nested in it.
+    // unproved(pending #5237)
     fn unread(&mut self, of: &Node) -> Predicate {
         let args = vec![Argument::Of(Term::text(&text(of))), Argument::Row];
         let (span, via) = self.place(of);
@@ -231,6 +235,7 @@ impl Lowering<'_> {
 
     /// The text of a directive, without the quotes around it; `None` where a macro, a search, a
     /// quoted part or a backslash, which Splunk drops, makes it one that is not known here.
+    // unproved(pending #5237)
     fn inside(of: &Node) -> Option<String> {
         let mut parts = of.children();
         let Some(first) = parts.next() else {
@@ -309,6 +314,7 @@ impl Lowering<'_> {
         Some(self.field(&name, table).plain())
     }
 
+    // unproved(pending #5237)
     fn compared(&mut self, of: &Node, table: &Table) -> Predicate {
         let refused = |this: &Self| {
             this.unsure(Boxed::new(
@@ -366,6 +372,7 @@ impl Lowering<'_> {
     }
 
     /// `field IN (a, b*)`.
+    // unproved(pending #5237)
     fn among(&mut self, of: &Node, table: &Table) -> Predicate {
         let list = child(of, K::VALUE_LIST);
         let (Some(field), Some(list)) = (self.compared_field(of, table), list) else {

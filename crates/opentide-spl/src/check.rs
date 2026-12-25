@@ -52,6 +52,7 @@ pub(crate) fn shown(range: TextRange) -> ByteSpan {
     clippy::expect_used,
     reason = "loads the HighlightSpec compiled in (highlights/spec.toml): a bad spec fails the tests, never a user's document"
 )]
+// unproved(pending #5394)
 pub fn analyze(source: &str) -> AnalyzeResult {
     let catalog = Catalog::cached();
     let spec = HighlightSpec::shared().expect("spec");
@@ -828,6 +829,7 @@ fn subsearch_without_command(
 
 /// `a='x',b='y'`: a single quote is a character like another to Splunk's search, so that the comma is
 /// in the value, as in `a=x,b=y`.
+// unproved(pending #5394)
 fn quoted_list(value: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
     let compared = |node: &SyntaxNode| matches!(node.kind(), K::FIELD_VALUE | K::IN_CLAUSE);
     // Read off the green tree: a cursor allocates, and most strings have double quotes.
@@ -866,6 +868,7 @@ fn quoted_list(value: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagnost
 
 /// `TERM([ search b IN (c) ])`: Splunk ends a directive at the first `)`, one of a nested search too,
 /// and what is after it is unbalanced.
+// unproved(pending #5394)
 fn closed_early(directive: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
     let nested = directive.children().filter(|n| n.kind() == K::SUBSEARCH);
     let closing = nested
@@ -884,6 +887,7 @@ fn closed_early(directive: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Dia
 /// Forms the grammar shares with valid ones that Splunk's parser rejects:
 /// a loose comparison in `tstats ... where`, and `geostats by` with no
 /// aggregate.
+// unproved(pending #5394)
 fn rejects(index: &TreeIndex, sound: bool, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
     for node in &index.nodes {
         if node.kind() == K::TSTATS_COMMAND

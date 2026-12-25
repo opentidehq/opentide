@@ -147,6 +147,7 @@ fn is_word_byte(b: u8) -> bool {
 /// The raw contents of a directive, as the grammar's `term_text`: up to the
 /// closing `)` (consumed), or to a `|` when it is left open. It
 /// starts at the directive's own `(`, which it steps over like any other byte.
+// unproved(pending #5394)
 fn end_of_directive(bytes: &[u8], mut i: usize, memo: &mut NoClose) -> usize {
     while i < bytes.len() {
         match bytes[i] {
