@@ -556,6 +556,7 @@ fn named(of: &[String]) -> Vec<String> {
 }
 
 /// An address or a network as it is written of its own kind.
+// unproved(pending #5358)
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures

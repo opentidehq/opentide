@@ -98,6 +98,7 @@ pub struct Context<'c> {
 /// # Errors
 ///
 /// When it does not parse.
+// unproved(pending #5238)
 pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
     let part = reading::read(source, context.reader)
         .map_err(|unread| Refused::Syntax(Some(unread.at), unread.says))?;
@@ -1930,6 +1931,7 @@ pub(crate) fn literal(text: &str, quoted: bool, ty: Ty) -> (Literal, Vec<Reading
 }
 
 /// The milliseconds a text is: a whole number of five digits or more.
+// unproved(pending #5358)
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -1944,6 +1946,7 @@ fn milliseconds(text: &str) -> Option<i64> {
 }
 
 /// A whole number with its fraction, all zeros: as a real it may be another.
+// unproved(pending #5358)
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -1977,6 +1980,7 @@ fn never(text: &str, ty: Ty) -> bool {
 
 /// Whether a text begins as no number does. Java reads more as one than digits:
 /// `7d`, `.5` and `NaN`.
+// unproved(pending #5358)
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures

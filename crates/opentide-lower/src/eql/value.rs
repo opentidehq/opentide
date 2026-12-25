@@ -418,6 +418,7 @@ enum Number {
 }
 
 /// The number that Java reads in a text.
+// unproved(pending #5358)
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -445,6 +446,7 @@ fn numbered(says: &str) -> Option<Number> {
 }
 
 /// Whether a text is an address or a network of them.
+// unproved(pending #5358)
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -455,6 +457,7 @@ fn addressed(says: &str) -> bool {
 }
 
 /// Whether a text could be a version with more than one part.
+// unproved(pending #5358)
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -516,6 +519,7 @@ enum Date {
 
 /// The times a text stands for: a date is all of its day, a month its first, and
 /// a minute all of its seconds. A fraction is cut to its milliseconds.
+// unproved(pending #5358)
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -548,6 +552,7 @@ fn date(says: &str) -> Option<Date> {
 }
 
 /// A date of a year that a module can write no time of.
+// unproved(pending #5358)
 fn beyond(says: &str) -> Option<bool> {
     let (year, rest) = says.split_at_checked(4)?;
     let year: i64 = year.parse().ok()?;
@@ -714,6 +719,7 @@ enum Moves {
 /// What moves the time of the run in `now-5m-30s`, whether each is added and its
 /// length. `None` for a text that does not begin so. Months, years and rounding
 /// (`now/d`) follow a calendar and are not read.
+// unproved(pending #5358)
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -730,6 +736,7 @@ fn moves(says: &str) -> Moves {
 }
 
 /// The same after its `now`.
+// unproved(pending #5358)
 fn moves_after(says: &str) -> Option<Vec<(bool, i64)>> {
     let mut by = Vec::new();
     let mut rest = says;

@@ -282,6 +282,7 @@ impl<'q> Session<'q> {
 impl Session<'_> {
     /// Where a part is, for its `at`: where the query writes it, or, inside a
     /// definition that the query's text does not hold, where the query calls it.
+    // unproved(pending #5238)
     #[must_use]
     #[verus_spec]
     pub fn place(&self, at: ByteSpan) -> ByteSpan {
@@ -298,6 +299,7 @@ impl Session<'_> {
         &self.via
     }
 
+    // unproved(pending #5238)
     #[verus_spec]
     fn outside(&self) -> Option<ByteSpan> {
         match self.outside.last() {

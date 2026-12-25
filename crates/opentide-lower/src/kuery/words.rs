@@ -327,6 +327,7 @@ fn matches(of: &Term, pattern: &str) -> Predicate {
 
 /// Whether a character of a pattern is one that no word has. `None` where one is
 /// not followed.
+// unproved(pending #5358)
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
