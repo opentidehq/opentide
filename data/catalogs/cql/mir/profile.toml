@@ -196,3 +196,71 @@ reason = "The samples show the time of the first event, which is there the root'
 [[open]]
 name = "correlate_event"
 reason = "correlate() gives an `@id` and an `@ingesttimestamp` of its own, and no page says of which event."
+
+[[open]]
+name = "top_rest_key"
+reason = "top() names the row of the values past its limit with the text of `rest`, and no page says which field has it when top() counts several."
+
+[[open]]
+name = "sankey_missing"
+reason = "No page says whether sankey() counts an event without the source or the target field."
+
+[[open]]
+name = "entropy_unit"
+reason = "shannonEntropy() counts the characters of a text, and no page says what a character is beyond ASCII."
+
+[[open]]
+name = "entropy_empty"
+reason = "No page says what shannonEntropy() gives for an empty text."
+
+[[open]]
+name = "csv_zero"
+reason = "The page says that parseCsv() gives no event or one for each, and not which events give none."
+
+[[open]]
+name = "csv_quote"
+reason = "No page says what parseCsv() gives for a quote that is not closed, or text beside a value in quotes."
+
+[[open]]
+name = "csv_quoted"
+reason = "The page of parseCsv() shows a value that stands in quotes with its quotes, and does not say whether the column holds them."
+
+[[open]]
+name = "json_at"
+reason = "No page says whether a key that starts with `@` replaces the field of the event of that name."
+
+[[open]]
+name = "jitter_pairs"
+reason = "jitterTolerance lets events of a sequence be out of order by up to that long, and no page says whether that holds between every two of them or only between neighbours."
+
+[[open]]
+name = "once_root"
+reason = "The page does not say whether the `maxPerRoot` of includeMatchesOnceOnly counts every match of a root, or only those that keep to events not used before."
+
+[[open]]
+name = "eval_target"
+reason = "The page of array:sort() says that other array functions leave the elements past those they write too; that of array:eval() says that the array does not exist where no element passes, and nothing of an array the event has already."
+
+[[open]]
+name = "intersection_missing"
+reason = "No page says whether an event without the array counts for array:intersection()."
+
+[[open]]
+name = "once_scope"
+reason = "includeMatchesOnceOnly keeps an event to one match, and the page says it both for each query and of the event wherever it matched."
+
+[[open]]
+name = "kv_zero"
+reason = "The page says that kvParse() gives no event or one for each, and not which events give none."
+
+[[open]]
+name = "kv_form"
+reason = "No page says where a key and a value of kvParse() end for a text with a space on one side of an `=`, an `=` that has no key, a quote inside a value, a backslash, a bracket, a semicolon or `&` in a pair, a bar in a key, or a mark such as `.` at the end of a value."
+
+[[open]]
+name = "fixed_width_unit"
+reason = "No page says whether a width of parseFixedWidth() counts characters or UTF-16 units."
+
+[[open]]
+name = "percentage_of_none"
+reason = "No page says what percentage() gives when there is no event to take a share of."

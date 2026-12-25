@@ -59,6 +59,7 @@ impl Lowerer<'_> {
         let written = super::text::span(negated.syntax());
         match call.name.as_str() {
             "match" => return self.match_table(&call, flow, at, Some(written)),
+            "matchAsArray" => return self.match_array(&call, flow, at, Some(written)),
             "selfJoinFilter" => {
                 return self.self_join_filter(&call, flow, at, Some(written));
             }
@@ -101,13 +102,29 @@ impl Lowerer<'_> {
             let of = self.signature_box(call, Why::Unresolved, &flow.cols);
             return self.boxed_step(flow, at, of, BoxRows::Any);
         }
+        if self.writes_element(call, &flow.cols) {
+            let of = self.signature_box(call, Why::Unsupported, &flow.cols);
+            return self.boxed_step(flow, at, of, BoxRows::Any);
+        }
         match call.name.as_str() {
             "count" | "sum" | "avg" | "min" | "max" | "range" | "stdDev" | "percentile"
-            | "collect" | "selectLast" | "selectFromMax" | "selectFromMin" | "stats" => {
+            | "collect" | "selectLast" | "selectFromMax" | "selectFromMin" | "stats"
+            | "percentage" | "array:union" => {
                 self.stats_step(call, flow, at);
             }
             "groupBy" => self.group_by(call, flow, at),
             "top" => self.top(call, flow, at),
+            "sankey" => self.sankey(call, flow, at),
+            "parseCsv" => {
+                if !self.parse_csv(call, flow, at) {
+                    self.box_call(call, flow, at);
+                }
+            }
+            "kvParse" => {
+                if !self.kv_parse(call, flow, at) {
+                    self.box_call(call, flow, at);
+                }
+            }
             "bucket" | "timeChart" => self.bucket(call, flow, at),
             "head" | "tail" => self.ends(call, flow, at),
             "accumulate" | "neighbor" | "partition" | "session" | "slidingTimeWindow"
@@ -120,8 +137,12 @@ impl Lowerer<'_> {
             "default" => self.default_value(call, flow, at),
             "split" => self.split(call, flow, at),
             "splitString" if call.get("index").is_none() => self.split_list(call, flow, at),
-            "array:filter" | "array:append" => self.array_step(call, flow, at),
+            "array:filter" | "array:eval" | "array:append" => self.array_step(call, flow, at),
+            "array:sort" => self.sort_array(call, flow, at),
+            "array:reduceColumn" => self.reduce_column(call, flow, at),
             "array:reduceAll" => self.reduce_all(call, flow, at),
+            "array:intersection" => self.array_intersection(call, flow, at),
+            "appendAggregation" => self.append_aggregation(call, flow, at),
             "correlate" => self.correlate(call, flow, at),
             "createEvents" => self.create_events(call, flow, at),
             "dropEvent" => self.drop_event(call, flow, at),
@@ -132,7 +153,9 @@ impl Lowerer<'_> {
             "selfJoin" => self.self_join(call, flow, at),
             "selfJoinFilter" => self.self_join_filter(call, flow, at, None),
             "match" => self.match_table(call, flow, at, None),
+            "matchAsArray" => self.match_array(call, flow, at, None),
             "defineTable" => self.define_table(call, flow, at),
+            _ if self.field_step(call, flow, at) => {}
             _ => {
                 if let Some(cond) = self.call_test(call, &flow.cols) {
                     self.node(flow, at, |plan| plan.filter(cond.test));
@@ -142,6 +165,33 @@ impl Lowerer<'_> {
                 }
             }
         }
+    }
+
+    /// Whether a call writes or takes away one element of an array that is one
+    /// column, which leaves a gap in it or puts something past its end.
+    fn writes_element(&self, call: &Call, cols: &Columns) -> bool {
+        let parameters: &[&str] = match call.name.as_str() {
+            "drop" => &["fields"],
+            "rename" => &["field", "as"],
+            "parseCsv" => &["columns"],
+            "default" | "lowercase" => &["field"],
+            _ if call.get("as").is_some() => &["as"],
+            // Without `as` and a default for it, they write to what they read.
+            _ if call.output(self.query).is_none()
+                && call
+                    .function
+                    .is_some_and(|f| f.parameters.iter().any(|p| p.name == "as")) =>
+            {
+                &["field"]
+            }
+            _ => return false,
+        };
+        let named = |arg: &Arg| arg.literal(self.query).is_some_and(|n| cols.in_list(&n));
+        !cols.lists.is_empty()
+            && parameters
+                .iter()
+                .flat_map(|p| call.all(p))
+                .any(|a| named(&a) || a.elements().iter().any(named))
     }
 
     /// A function that adds a column to each row. Whether it is one that is
@@ -165,9 +215,12 @@ impl Lowerer<'_> {
         let Some(column) = call.output(self.query).or_else(|| input.clone()) else {
             return false;
         };
-        let written = call.get("as").is_some();
+        // A text that is no time makes no field, so the one there was stays:
+        // the event's `@timestamp`, also where that is the field it reads.
+        let time = call.name == "parseTimestamp";
+        let written = call.get("as").is_some() || time;
         let keeps = (written || flow.cols.made.contains(&column))
-            && input.as_ref() != Some(&column)
+            && (input.as_ref() != Some(&column) || time)
             && value.as_constant().is_none();
         let value = if keeps {
             let old = self.read(&column, &flow.cols, at).0;
