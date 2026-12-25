@@ -1,0 +1,80 @@
+---
+source: crates/opentide-kql/src/parser/tests.rs
+expression: "show(\"T | where a has b < c == d =~ e and * == a >= b + c has -d * e\")"
+---
+SOURCE_FILE@0..62
+  QUERY@0..62
+    TABULAR_EXPRESSION@0..62
+      TABULAR_SOURCE@0..1
+        TABLE_REF@0..1
+          IDENT@0..1 "T"
+      WHITESPACE@1..2 " "
+      PIPE@2..3 "|"
+      WHITESPACE@3..4 " "
+      WHERE_OPERATOR@4..62
+        WHERE_KW@4..9 "where"
+        WHITESPACE@9..10 " "
+        AND_EXPR@10..62
+          COMPARISON_EXPR@10..31
+            COMPARISON_EXPR@10..21
+              COMPARISON_EXPR@10..17
+                NAME_REF@10..11
+                  IDENT@10..11 "a"
+                WHITESPACE@11..12 " "
+                CMP_OP@12..15 "has"
+                WHITESPACE@15..16 " "
+                NAME_REF@16..17
+                  IDENT@16..17 "b"
+              WHITESPACE@17..18 " "
+              CMP_OP@18..19 "<"
+              WHITESPACE@19..20 " "
+              NAME_REF@20..21
+                IDENT@20..21 "c"
+            WHITESPACE@21..22 " "
+            CMP_OP@22..24 "=="
+            WHITESPACE@24..25 " "
+            COMPARISON_EXPR@25..31
+              NAME_REF@25..26
+                IDENT@25..26 "d"
+              WHITESPACE@26..27 " "
+              CMP_OP@27..29 "=~"
+              WHITESPACE@29..30 " "
+              NAME_REF@30..31
+                IDENT@30..31 "e"
+          WHITESPACE@31..32 " "
+          AND_KW@32..35 "and"
+          WHITESPACE@35..36 " "
+          COMPARISON_EXPR@36..62
+            STAR_EXPR@36..37
+              STAR@36..37 "*"
+            WHITESPACE@37..38 " "
+            CMP_OP@38..40 "=="
+            WHITESPACE@40..41 " "
+            COMPARISON_EXPR@41..62
+              NAME_REF@41..42
+                IDENT@41..42 "a"
+              WHITESPACE@42..43 " "
+              CMP_OP@43..45 ">="
+              WHITESPACE@45..46 " "
+              ADDITIVE_EXPR@46..62
+                NAME_REF@46..47
+                  IDENT@46..47 "b"
+                WHITESPACE@47..48 " "
+                PLUS@48..49 "+"
+                WHITESPACE@49..50 " "
+                MULTIPLICATIVE_EXPR@50..62
+                  COMPARISON_EXPR@50..58
+                    NAME_REF@50..51
+                      IDENT@50..51 "c"
+                    WHITESPACE@51..52 " "
+                    CMP_OP@52..55 "has"
+                    WHITESPACE@55..56 " "
+                    UNARY_EXPR@56..58
+                      MINUS@56..57 "-"
+                      NAME_REF@57..58
+                        IDENT@57..58 "d"
+                  WHITESPACE@58..59 " "
+                  STAR@59..60 "*"
+                  WHITESPACE@60..61 " "
+                  NAME_REF@61..62
+                    IDENT@61..62 "e"
