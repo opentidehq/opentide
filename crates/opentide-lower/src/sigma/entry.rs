@@ -139,7 +139,14 @@ pub(super) proof fn lemma_known_as(r: Predicate, dialect: Dialect, a: Tells, b: 
 }
 
 /// A field of the event is what the term that names it has.
-proof fn lemma_subject(q: Asked, w: World, at: Scope, dialect: Dialect, subject: Term, name: Text)
+pub(super) proof fn lemma_subject(
+    q: Asked,
+    w: World,
+    at: Scope,
+    dialect: Dialect,
+    subject: Term,
+    name: Text,
+)
     requires
         fits(q, w, at, dialect),
         forall|x: means::Term| #[trigger]
