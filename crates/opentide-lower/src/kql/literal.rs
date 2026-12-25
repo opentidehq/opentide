@@ -261,6 +261,7 @@ fn json(of: &JsonValue) -> Option<Json> {
                     .collect(),
             )
         }
+        JsonValue::DynamicLiteral(inner) => json(&inner.json_value()?)?,
         JsonValue::JsonScalar(one) => {
             let value: SyntaxToken = one.value()?;
             let minus = one.minus_token().is_some();
@@ -274,6 +275,8 @@ fn json(of: &JsonValue) -> Option<Json> {
                     },
                     _ => return None,
                 },
+                // `datetime(2024-01-01)`, `1d`: no value JSON has.
+                SyntaxKind::TYPED_LITERAL | SyntaxKind::TIMESPAN => return None,
                 _ => match value.text().to_ascii_lowercase().as_str() {
                     "true" => boolean(true),
                     "false" => boolean(false),

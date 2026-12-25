@@ -157,7 +157,8 @@ fn is_tabular(p: &P<'_>) -> bool {
         K::BOOLEAN | K::NULL_KW => false,
         _ if p.any_name_at(0) => {
             let end = if p.nth(1) == K::L_PAREN {
-                p.after_group(1)
+                // `database("d").T` is a table, `f(1).b` a member of a value.
+                tabular::after_qualified_table(p).unwrap_or_else(|| p.after_group(1))
             } else {
                 1
             };
