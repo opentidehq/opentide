@@ -326,7 +326,7 @@ impl<'ast> Visit<'ast> for Ghost<'_> {
             Stmt::Macro(stmt) => ["proof", "proof_decl", "proof_with"]
                 .iter()
                 .any(|name| stmt.mac.path.is_ident(name)),
-            _ => false,
+            Stmt::Item(_) => false,
         };
         if ghost {
             self.found.push(self.source.range(stmt));
