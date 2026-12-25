@@ -71,6 +71,7 @@ use crate::view::{ordering_of, plan_of, step_of, steps_of, until_of};
 #[cfg(verus_keep_ghost)]
 use crate::waiting::output_of;
 use crate::waiting::pending;
+use crate::work::search_rows;
 
 verus! {
 
@@ -1040,6 +1041,7 @@ fn from_rows(
     proof_decl! { let ghost options = t; }
     let slots = slots(p, steps, &t.times, w.budget)?;
     let wanted = wanted(&slots);
+    search_rows(w.budget, tables, until)?;
     let one = broken(w.env, ways, tables, until)?;
     proof_with! { Ghost(ways@.len()) }
     let met = all_with_turns(&one, tables);

@@ -49,9 +49,11 @@ use crate::picks::numbers_of;
 use crate::picks::order;
 use crate::scope::{Here, Scope};
 use crate::size::keep;
+#[cfg(verus_keep_ghost)]
+use crate::sorting::first;
 use crate::standing::{Way, in_order};
 #[cfg(verus_keep_ghost)]
-use crate::standing::{by_place, first, lemma_sorted, lemma_stands, places_of, runs};
+use crate::standing::{by_place, lemma_sorted, lemma_stands, places_of, runs};
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::{lines_of, paired};
@@ -161,7 +163,7 @@ fn values_in_order(ways: &Vec<Way>, of: &Vec<Taken>) -> Vec<Value> {
         invariant
             k <= found@.len(),
             out@.len() == k,
-            crate::standing::below(ints_of(found@), of@.len() as int),
+            crate::sorting::below(ints_of(found@), of@.len() as int),
             forall|j: int| 0 <= j < k ==> value_of(#[trigger] out@[j]) == value_of(
                 of@[found@[j] as int].value,
             ),

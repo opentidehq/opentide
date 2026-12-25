@@ -18,7 +18,10 @@ use crate::double::ordering;
 #[cfg(verus_keep_ghost)]
 use crate::grouping::ints_of;
 #[cfg(verus_keep_ghost)]
-use crate::keyed::lists_of;
+use crate::key_order::{chained, lemma_chain, lemma_turn};
+use crate::sorting::{Stands, numbers_in_order};
+#[cfg(verus_keep_ghost)]
+use crate::sorting::{below, first};
 #[cfg(verus_keep_ghost)]
 use crate::stand::key_of;
 use crate::stand::stand;
@@ -95,14 +98,56 @@ pub open(crate) spec fn places_of(of: Seq<Vec<Value>>) -> Seq<Seq<Key>> {
     of.map_values(|v: Vec<Value>| as_keys(values_of(v)))
 }
 
-/// The first `n` numbers.
-pub open(crate) spec fn first(n: nat) -> Seq<int> {
-    Seq::new(n, |i: int| i)
+/// Places in their order.
+pub(crate) struct Placed<'a> {
+    /// How each part runs.
+    ways: &'a Vec<Way>,
+    /// Their values.
+    all: &'a Vec<Vec<Value>>,
 }
 
-/// Whether every number is below `n`.
-pub open(crate) spec fn below(of: Seq<int>, n: int) -> bool {
-    forall|k: int| 0 <= k < of.len() ==> 0 <= #[trigger] of[k] < n
+impl Stands for Placed<'_> {
+    closed spec fn by(&self) -> spec_fn(int, int) -> Order {
+        by_place(self.ways@, places_of(self.all@))
+    }
+
+    closed spec fn many(&self) -> nat {
+        self.all@.len()
+    }
+
+    closed spec fn whole(&self) -> bool {
+        forall|i: int|
+            0 <= i < self.all@.len() ==> (#[trigger] self.all@[i])@.len() == self.ways@.len()
+    }
+
+    proof fn lemma_order(&self, i: int, j: int, k: int) {
+        let (ways, all) = (self.ways@, places_of(self.all@));
+        lemma_places_order(ways, all[i], all[j], all[k], ways.len());
+    }
+
+    fn stands(&self, i: usize, j: usize) -> (r: Ordering) {
+        stand_places(self.ways, &self.all[i], &self.all[j])
+    }
+}
+
+/// How places stand is an order.
+proof fn lemma_places_order(ways: Seq<Way>, a: Seq<Key>, b: Seq<Key>, c: Seq<Key>, n: nat)
+    ensures
+        chained(stands(ways, a, b, n), stands(ways, b, c, n), stands(ways, a, c, n)),
+        stands(ways, b, a, n) == formal_turned(stands(ways, a, b, n)),
+    decreases n,
+{
+    hide(keys);
+    if 0 < n <= ways.len() {
+        let m = (n - 1) as nat;
+        lemma_places_order(ways, a, b, c, m);
+        let (x, y, z) = (a[m as int], b[m as int], c[m as int]);
+        lemma_chain(x, y, z);
+        lemma_turn(x, y);
+        lemma_turn(y, z);
+        lemma_turn(x, z);
+        lemma_chain(z, y, x);
+    }
 }
 
 /// What stands at numbers goes where these go.
@@ -281,71 +326,6 @@ proof fn lemma_settled(ways: Seq<Way>, a: Seq<Key>, b: Seq<Key>, k: nat, n: nat)
 
 } // verus!
 
-/// Puts one more number in its place among some already in order.
-#[verus_spec(
-    requires
-        below(ints_of(old(of)@), all@.len() as int),
-        x < all@.len(),
-        forall|i: int| 0 <= i < all@.len() ==> (#[trigger] all@[i])@.len() == ways@.len(),
-    ensures
-        ints_of(final(of)@) == placed(ints_of(old(of)@), x as int, by_place(ways@, places_of(all@))),
-        below(ints_of(final(of)@), all@.len() as int),
-)]
-fn place(ways: &Vec<Way>, all: &Vec<Vec<Value>>, of: &mut Vec<usize>, x: usize) {
-    let mut at = of.len();
-    proof_decl! {
-        let ghost was = ints_of(of@);
-        let ghost by = by_place(ways@, places_of(all@));
-        let ghost put = x as int;
-    }
-    proof! {
-        assert(was.take(at as int) =~= was);
-        assert(placed(was, put, by) + was.skip(at as int) =~= placed(was, put, by));
-    }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            at <= of@.len(),
-            was == ints_of(of@),
-            of@ == old(of)@,
-            by == by_place(ways@, places_of(all@)),
-            put == x,
-            x < all@.len(),
-            below(was, all@.len() as int),
-            forall|i: int| 0 <= i < all@.len() ==> (#[trigger] all@[i])@.len() == ways@.len(),
-            placed(was.take(at as int), put, by) + was.skip(at as int) == placed(was, put, by),
-        ensures
-            at == 0 || !(by(was[at - 1], put) is After),
-        decreases at,
-    ))]
-    while at > 0 {
-        proof! { assert(was[at - 1] == of@[at - 1]); }
-        if !matches!(
-            stand_places(ways, &all[of[at - 1]], &all[x]),
-            Ordering::Greater
-        ) {
-            break;
-        }
-        proof! {
-            let some = was.take(at as int);
-            assert(some.drop_last() =~= was.take(at - 1));
-            let less = placed(was.take(at - 1), put, by);
-            assert(less.push(was[at - 1]) + was.skip(at as int) =~= less + was.skip(at - 1));
-        }
-        at -= 1;
-    }
-    of.insert(at, x);
-    proof! {
-        assert(ints_of(of@) =~= was.take(at as int).push(put) + was.skip(at as int));
-        assert forall|k: int| 0 <= k < of@.len() implies 0 <= #[trigger] ints_of(of@)[k] < all@.len() by {
-            if k < at {
-                assert(ints_of(of@)[k] == was[k]);
-            } else if k > at {
-                assert(ints_of(of@)[k] == was[k - 1]);
-            }
-        }
-    }
-}
-
 /// The numbers of some places in order, those tied as they stood.
 #[verus_spec(r =>
     requires
@@ -355,26 +335,5 @@ fn place(ways: &Vec<Way>, all: &Vec<Vec<Value>>, of: &mut Vec<usize>, x: usize) 
         below(ints_of(r@), all@.len() as int),
 )]
 pub(crate) fn in_order(ways: &Vec<Way>, all: &Vec<Vec<Value>>) -> Vec<usize> {
-    let mut out: Vec<usize> = Vec::with_capacity(all.len());
-    let mut i: usize = 0;
-    proof_decl! { let ghost by = by_place(ways@, places_of(all@)); }
-    proof! { assert(ints_of(out@) =~= sorted(first(0), by)); }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= all@.len(),
-            by == by_place(ways@, places_of(all@)),
-            forall|i: int| 0 <= i < all@.len() ==> (#[trigger] all@[i])@.len() == ways@.len(),
-            ints_of(out@) == sorted(first(i as nat), by),
-            below(ints_of(out@), all@.len() as int),
-        decreases all@.len() - i,
-    ))]
-    while i < all.len() {
-        proof! {
-            assert(first((i + 1) as nat).drop_last() =~= first(i as nat));
-            assert(first((i + 1) as nat).last() == i);
-        }
-        place(ways, all, &mut out, i);
-        i += 1;
-    }
-    out
+    numbers_in_order(&Placed { ways, all }, all.len())
 }

@@ -11,6 +11,11 @@ use opentide_semantics::keys::{
 use opentide_semantics::value::{Value as Means, key};
 use opentide_semantics::words::{ListKey, MissingKey};
 
+#[cfg(verus_keep_ghost)]
+use crate::key_order::{lemma_whole, whole};
+use crate::sorted_keys::place_of;
+#[cfg(verus_keep_ghost)]
+use crate::sorted_keys::{Keys, lemma_alone, lemma_more_sorted, sorts};
 use crate::stand::same_key;
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
@@ -335,31 +340,6 @@ pub(crate) fn same_keys(a: &Vec<Value>, b: &Vec<Value>) -> bool {
     true
 }
 
-/// Whether one of some keys is the same as another.
-#[verus_spec(r =>
-    ensures
-        r == exists|i: int| 0 <= i < all@.len() && as_keys(#[trigger] lists_of(all@)[i])
-            == as_keys(values_of(*one)),
-)]
-fn has_key(all: &Vec<Vec<Value>>, one: &Vec<Value>) -> bool {
-    let mut i: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= all@.len(),
-            forall|k: int| 0 <= k < i ==> as_keys(#[trigger] lists_of(all@)[k])
-                != as_keys(values_of(*one)),
-        decreases all@.len() - i,
-    ))]
-    while i < all.len() {
-        proof! { assert(lists_of(all@)[i as int] == values_of(all@[i as int])); }
-        if same_keys(&all[i], one) {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
 /// The keys once each.
 #[verus_spec(r =>
     ensures
@@ -367,12 +347,14 @@ fn has_key(all: &Vec<Vec<Value>>, one: &Vec<Value>) -> bool {
 )]
 pub(crate) fn once_each(of: &Vec<Vec<Value>>) -> Vec<Vec<Value>> {
     let mut all: Vec<Vec<Value>> = Vec::new();
+    let mut sorted: Vec<usize> = Vec::new();
     let mut i: usize = 0;
     proof! { assert(lists_of(all@) =~= different_keys(lists_of(of@).take(0))); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= of@.len(),
             lists_of(all@) == different_keys(lists_of(of@).take(i as int)),
+            sorts(sorted@, all.keys()),
         decreases of@.len() - i,
     ))]
     while i < of.len() {
@@ -382,9 +364,34 @@ pub(crate) fn once_each(of: &Vec<Vec<Value>>) -> Vec<Vec<Value>> {
             assert(some.drop_last() =~= lists_of(of@).take(i as int));
             assert(some.last() == values_of(of@[i as int]));
         }
-        if !has_key(&all, &of[i]) {
-            all.push(all_again(&of[i]));
-            proof! { assert(lists_of(all@) =~= was.push(values_of(of@[i as int]))); }
+        let count = all.len();
+        let (place, found) = place_of(&sorted, &all, &of[i]);
+        proof! {
+            let one = of@[i as int];
+            assert forall|g: int| 0 <= g < was.len() && (found ==> g != sorted@[place as int])
+                implies as_keys(#[trigger] was[g]) != as_keys(values_of(one)) by {
+                lemma_alone(sorted@, all.keys(), whole(one), place as int, found, g);
+                lemma_whole(all@[g], one);
+            }
+            if found {
+                let g = sorted@[place as int] as int;
+                lemma_whole(all@[g], one);
+                assert(was[g] == values_of(all@[g]));
+            }
+        }
+        if !found {
+            proof_decl! { let ghost before = all.keys(); }
+            let one = all_again(&of[i]);
+            proof! {
+                lemma_whole(one, of@[i as int]);
+                lemma_more_sorted(sorted@, before, whole(one), place as int);
+            }
+            sorted.insert(place, count);
+            all.push(one);
+            proof! {
+                assert(lists_of(all@) =~= was.push(values_of(of@[i as int])));
+                assert(all.keys() =~= before.push(whole(one)));
+            }
         }
         i += 1;
     }
