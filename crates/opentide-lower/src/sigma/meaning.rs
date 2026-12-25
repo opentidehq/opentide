@@ -6,11 +6,15 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::Env;
+use opentide_core::datasets::{glob_tokens, wild};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Ask, Env, Fate, Table};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{date_part, present};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::visible;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::cast;
 #[cfg(verus_keep_ghost)]
@@ -26,10 +30,18 @@ use opentide_semantics::value::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{As, Case, DatePart, Dialect, Fraction, Kind, WordPart};
 #[cfg(verus_keep_ghost)]
-use opentide_sigma::rule::{Field, Scalar};
+use opentide_sigma::rule::{
+    Condition, Detection, Document, Expr, Field, Filter, Logsource, Of, Scalar, Search,
+    Value as Given, Word,
+};
 #[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::encode_utf8;
+
+#[cfg(verus_keep_ghost)]
+use crate::told::exact::{May, all_of, answered, any_of, not_of, only};
 
 #[cfg(verus_keep_ghost)]
 use super::modifier::{Modifier, Reading, Size, modifiers};
@@ -259,7 +271,8 @@ pub open spec fn wide(of: Seq<Sym>, high_first: bool) -> Seq<Sym>
 
 /// Whether a value has characters of ASCII alone.
 pub open spec fn of_ascii(of: Seq<Sym>) -> bool {
-    forall|i: int| 0 <= i < of.len() ==> ((#[trigger] of[i]) matches Sym::Is(c) ==> (c as u32) < 128)
+    forall|i: int|
+        0 <= i < of.len() ==> ((#[trigger] of[i]) matches Sym::Is(c) ==> (c as u32) < 128)
 }
 
 /// A digit of Base64 (RFC 4648, table 1).
@@ -365,7 +378,6 @@ pub proof fn lemma_static(of: Seq<u8>, before: Seq<u8>, behind: Seq<u8>)
     }
     assert(whole.subrange(from, from + part.len()) =~= part);
 }
-
 
 /// A regular expression, and how it is read.
 pub ghost struct Regex {
@@ -481,14 +493,7 @@ pub open spec fn flagged(of: Regex) -> Regex
 
 /// A regular expression with no flags of its own.
 pub open spec fn bare(pattern: Text) -> Regex {
-    Regex {
-        pattern,
-        any_case: false,
-        lines: false,
-        dots: false,
-        spaced: false,
-        anchored: false,
-    }
+    Regex { pattern, any_case: false, lines: false, dots: false, spaced: false, anchored: false }
 }
 
 /// A regular expression that has to match at the start of the field, or up to its end. A comment
@@ -1050,25 +1055,40 @@ pub open spec fn beside(a: Text, b: Text, before: bool, after: bool) -> bool {
 
 /// The values that some other fields have.
 pub open spec fn theirs(q: Asked, of: Several) -> spec_fn(Value) -> bool {
-    |b: Value| exists|w: What| #[trigger] of(w) && (w matches What::Other(name, ..) && values_of(
-        q,
-        name,
-    ).contains(b))
+    |b: Value|
+        exists|w: What| #[trigger]
+            of(w) && (w matches What::Other(name, ..) && values_of(q, name).contains(b))
 }
 
 /// Whether one value is one of another field.
-pub open spec fn is_theirs(case: Case, before: bool, after: bool, a: Value) -> spec_fn(Value) -> Truth {
-    |b: Value| both_texts(a, b, |a: Text, b: Text| beside(fold(case, a), fold(case, b), before, after))
+pub open spec fn is_theirs(case: Case, before: bool, after: bool, a: Value) -> spec_fn(
+    Value,
+) -> Truth {
+    |b: Value|
+        both_texts(a, b, |a: Text, b: Text| beside(fold(case, a), fold(case, b), before, after))
 }
 
 /// Whether one value is one of those of some fields.
-pub open spec fn one_of_theirs(q: Asked, of: Several, case: Case, before: bool, after: bool) -> spec_fn(Value) -> Truth {
+pub open spec fn one_of_theirs(
+    q: Asked,
+    of: Several,
+    case: Case,
+    before: bool,
+    after: bool,
+) -> spec_fn(Value) -> Truth {
     |a: Value| some(theirs(q, of), is_theirs(case, before, after, a))
 }
 
 /// Whether a field is another one. "Sigma does not say whether two fields that are both absent are
 /// equal" (`fieldref`).
-pub open spec fn as_other(q: Asked, v: Value, of: Several, before: bool, after: bool, exact: bool) -> Truth {
+pub open spec fn as_other(
+    q: Asked,
+    v: Value,
+    of: Several,
+    before: bool,
+    after: bool,
+    exact: bool,
+) -> Truth {
     let case = if exact {
         Case::Exact
     } else {
@@ -1300,8 +1320,8 @@ pub open spec fn all_readable(f: Field, how: Reading) -> bool {
     let ms = modifiers(f.modifiers@);
     &&& forall|i: int| 0 <= i < f.values@.len() ==> readable((#[trigger] f.values@[i]).of, ms, how)
     &&& asks_size(ms) ==> forall|i: int, w: What|
-        0 <= i < f.values@.len() && #[trigger] stands_for(f.values@[i].of, ms, how)(w) ==> w
-            is Number
+        0 <= i < f.values@.len() && #[trigger] stands_for(f.values@[i].of, ms, how)(w)
+            ==> w is Number
 }
 
 /// Whether the two readings of `windash` part in an entry: "one test where the two are the same".
@@ -1337,13 +1357,18 @@ pub open spec fn reading(q: Asked, f: Field) -> Reading {
 /// What a field is compared with, by the values between two places.
 pub open spec fn between(f: Field, how: Reading, from: int, to: int) -> Several {
     let ms = modifiers(f.modifiers@);
-    |w: What|
-        exists|i: int|
-            from <= i < to && #[trigger] stands_for(f.values@[i].of, ms, how)(w)
+    |w: What| exists|i: int| from <= i < to && #[trigger] stands_for(f.values@[i].of, ms, how)(w)
 }
 
 /// What some values of an entry say of a field.
-pub open spec fn some_values(q: Asked, v: Value, f: Field, how: Reading, from: int, to: int) -> Truth {
+pub open spec fn some_values(
+    q: Asked,
+    v: Value,
+    f: Field,
+    how: Reading,
+    from: int,
+    to: int,
+) -> Truth {
     let ms = modifiers(f.modifiers@);
     let of = between(f, how, from, to);
     let v = if how is Alike {
@@ -1382,6 +1407,530 @@ pub open spec fn entry(q: Asked, name: Text, f: Field) -> Truth {
     };
     // "The field does not have the value": "the condition is negated".
     turned_if(has(ms, Modifier::Neq), of)
+}
+
+/// What a product answers that is asked for something by this name, about these values: a truth
+/// value, or that it stops the event or the run. Where Sigma does not say what a part of a rule
+/// means, that is all there is to say of it, and nothing says that it answers the same twice.
+pub open spec fn product_says(q: Asked, name: Text, about: Seq<Value>) -> May {
+    |f: Fate<Truth>|
+        exists|ask: Ask| #[trigger] is_asked(ask, name, about) && f == answered(q.env, ask)
+}
+
+/// Whether a product is asked that.
+pub open spec fn is_asked(ask: Ask, name: Text, about: Seq<Value>) -> bool {
+    ask.call.name == name && ask.args == about && ask.inputs == Seq::<Table>::empty()
+}
+
+/// The same by whatever name: a name is for a person.
+pub open spec fn somebody_says(q: Asked, about: Seq<Value>) -> May {
+    |f: Fate<Truth>| exists|name: Text| #[trigger] product_says(q, name, about)(f)
+}
+
+/// The event, as a product is shown it.
+pub open spec fn event(q: Asked) -> Value {
+    Value::Map(visible(q.row))
+}
+
+/// A value as a rule gives it, with nothing read into it; `None` for one that YAML reads as
+/// something Sigma has no value for.
+pub open spec fn as_given(of: Scalar) -> Option<Value> {
+    match of {
+        Scalar::Null => Some(Value::Missing),
+        Scalar::Bool(is) => Some(Value::Bool(is)),
+        Scalar::Text(text) => Some(Value::Str(text@)),
+        Scalar::Unread => None,
+        _ => Some(number_of(of)),
+    }
+}
+
+/// The values that a rule gives.
+pub open spec fn all_given(of: Seq<Given>) -> Seq<Value>
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        Seq::empty()
+    } else {
+        match as_given(of.last().of) {
+            Some(v) => all_given(of.drop_last()).push(v),
+            None => all_given(of.drop_last()),
+        }
+    }
+}
+
+/// An entry that says nothing the language defines: what it is about, its values and its
+/// modifiers are what there is to ask a product.
+pub open spec fn undefined(q: Asked, of: Value, values: Seq<Given>, ms: Seq<Word>) -> May {
+    somebody_says(q, seq![of] + all_given(values) + ms.map_values(|m: Word| Value::Str(m.text@)))
+}
+
+/// "Every value of the event", without the columns that are no part of it.
+pub open spec fn event_values(q: Asked) -> Seq<Value> {
+    leaves(Value::Map(q.row.filter(|c: (Text, Value)| !own(c.0))))
+}
+
+/// The keywords that some values stand for, each a text.
+pub open spec fn keywords_in(values: Seq<Given>, ms: Seq<Modifier>, from: int, to: int) -> Several {
+    |w: What|
+        exists|i: int, u: What|
+            from <= i < to && #[trigger] stands_for(values[i].of, ms, Reading::Flags)(u) && w
+                == What::Text(as_syms(u))
+}
+
+/// Whether something can be searched for in an event: a text that has something, or a number.
+pub open spec fn is_keyword(of: What) -> bool {
+    match of {
+        What::Text(p) => p.len() > 0,
+        What::Number(_) => true,
+        _ => false,
+    }
+}
+
+/// Whether keywords say something that this language defines. A modifier that compares sizes,
+/// asks for a field or turns the test is about a field, and a value with two readings of
+/// `windash` would be one of six things.
+pub open spec fn keywords_have_meaning(values: Seq<Given>, ms: Seq<Modifier>) -> bool {
+    &&& values.len() > 0
+    &&& !(has(ms, Modifier::Exists)) && !(has(ms, Modifier::Neq)) && !asks_size(ms)
+    &&& forall|i: int|
+        0 <= i < values.len() ==> {
+            &&& readable((#[trigger] values[i]).of, ms, Reading::Flags)
+            &&& !parts(values[i].of, ms)
+        }
+    &&& forall|i: int, w: What|
+        0 <= i < values.len() && #[trigger] stands_for(values[i].of, ms, Reading::Flags)(w)
+            ==> is_keyword(w)
+}
+
+/// Whether some value of the event has one of some keywords anywhere in it.
+pub open spec fn anywhere(q: Asked, of: Several, exact: bool) -> bool {
+    exists|i: int, w: What|
+        0 <= i < event_values(q).len() && #[trigger] of(w) && (as_text(
+            #[trigger] event_values(q)[i],
+        ) matches Some(text) && is_like(
+            text,
+            open_end(open_start(as_syms(w))),
+            case_of(q, of, exact),
+        ))
+}
+
+/// How a product cuts a text into words: "Sigma does not say where a word of an event ends"
+/// (`keyword_words`).
+pub open spec fn cuts(q: Asked) -> Text {
+    opentide_semantics::env::taken(
+        q.env,
+        opentide_semantics::module::Choice::Open(
+            opentide_semantics::module::Open::<Text> {
+                id: "sigma:keyword_words"@,
+                candidates: None,
+            },
+        ),
+    )
+}
+
+/// Whether some value of the event has one of some keywords as a word.
+pub open spec fn as_word(q: Asked, of: Several, exact: bool) -> bool {
+    let case = case_of(q, of, exact);
+    exists|i: int, w: What|
+        0 <= i < event_values(q).len() && #[trigger] of(w) && (as_text(
+            #[trigger] event_values(q)[i],
+        ) matches Some(text) && has_word(
+            q.own,
+            cuts(q),
+            WordPart::Whole,
+            fold(case, text),
+            fold(case, text_in(as_syms(w))),
+        ))
+}
+
+/// Whether a product is asked about the event and these keywords, each as a rule could write it.
+pub open spec fn about_keywords(q: Asked, of: Several, about: Seq<Value>) -> bool {
+    &&& about.len() > 0 && about[0] == event(q)
+    &&& forall|i: int|
+        0 < i < about.len() ==> ((#[trigger] about[i]) matches Value::Str(text) && of(
+            What::Text(written(text)),
+        ))
+    &&& forall|w: What| #[trigger]
+        of(w) ==> exists|i: int|
+            0 < i < about.len() && ((#[trigger] about[i]) matches Value::Str(text) && w
+                == What::Text(written(text)))
+}
+
+/// What a product says of the event and some keywords.
+pub open spec fn product_finds(q: Asked, name: Text, of: Several) -> May {
+    |f: Fate<Truth>|
+        exists|about: Seq<Value>| #[trigger]
+            about_keywords(q, of, about) && product_says(q, name, about)(f)
+}
+
+/// Whether the event has one of some keywords: "Sigma searches for a keyword in the whole event
+/// and does not say whether it may be a part of a word, nor whether the event is the values of
+/// its fields or the text of the log" (`keywords`). A keyword with a wildcard is no word that a
+/// definition finds.
+pub open spec fn one_keyword(q: Asked, of: Several, contains: bool, exact: bool) -> May {
+    let n = answer(q, "keywords"@, 3);
+    if n == 0 || n == 1 && contains {
+        only(said(anywhere(q, of, exact)))
+    } else if n == 1 {
+        if forall|w: What| #[trigger] of(w) ==> is_plain(as_syms(w)) {
+            only(said(as_word(q, of, exact)))
+        } else {
+            product_finds(q, "keyword in words"@, of)
+        }
+    } else {
+        product_finds(q, "keyword in the log's text"@, of)
+    }
+}
+
+/// What a list of keywords says of an event: one of them, or with `all` every one.
+pub open spec fn keywords(q: Asked, values: Seq<Given>, ms: Seq<Modifier>) -> May {
+    let (contains, exact) = (has(ms, Modifier::Contains), has(ms, Modifier::Cased));
+    if has(ms, Modifier::All) {
+        all_of(
+            Seq::new(
+                values.len(),
+                |i: int| one_keyword(q, keywords_in(values, ms, i, i + 1), contains, exact),
+            ),
+        )
+    } else {
+        one_keyword(q, keywords_in(values, ms, 0, values.len() as int), contains, exact)
+    }
+}
+
+/// What an entry of a map says: of its field, or with no name before its modifiers (`'|all'`) of
+/// the whole event.
+pub open spec fn entry_says(q: Asked, f: Field) -> May {
+    let ms = modifiers(f.modifiers@);
+    match f.name {
+        Some(name) => if f.fault is None && has_meaning(f) {
+            only(entry(q, name.text@, f))
+        } else {
+            undefined(q, field_of(q, name.text@), f.values@, f.modifiers@)
+        },
+        None => if f.fault is None && keywords_have_meaning(f.values@, ms) {
+            keywords(q, f.values@, ms)
+        } else {
+            undefined(q, event(q), f.values@, f.modifiers@)
+        },
+    }
+}
+
+/// How deep the lists of a search may nest here. No rule comes near it.
+pub open spec fn deepest_list() -> nat {
+    4
+}
+
+/// How deep the operators of a condition may.
+pub open spec fn deepest_operator() -> nat {
+    12
+}
+
+/// What a search looks for: "maps: joined with a logical AND", "lists of maps: linked with a
+/// logical OR".
+pub open spec fn search(q: Asked, of: Of, deep: nat) -> May
+    decreases of,
+{
+    match of {
+        Of::Every(_, fields) => all_of(Seq::new(fields@.len(), |i: int| entry_says(q, fields@[i]))),
+        Of::Either(_, items) => if deep == deepest_list() && items@.len() > 1 {
+            product_says(q, "search"@, seq![event(q)])
+        } else {
+            let below = if items@.len() > 1 {
+                deep + 1
+            } else {
+                deep
+            };
+            any_of(
+                Seq::new(
+                    items@.len(),
+                    |i: int|
+                        if 0 <= i < items@.len() {
+                            search(q, items@[i], below)
+                        } else {
+                            only(Truth::False)
+                        },
+                ),
+            )
+        },
+        Of::Keywords(_, values) => if keywords_have_meaning(values@, Seq::empty()) {
+            keywords(q, values@, Seq::empty())
+        } else {
+            undefined(q, event(q), values@, Seq::empty())
+        },
+        Of::Unread(_) => product_says(q, "search"@, seq![event(q)]),
+    }
+}
+
+/// Whether a pattern reaches a search identifier: `*` is any run of characters, `them` is every
+/// one, and one that starts with `_` is only reached by a pattern that does too.
+pub open spec fn reaches(pattern: Option<Text>, name: Text) -> bool {
+    match pattern {
+        None => !(name.len() > 0 && name[0] == '_'),
+        Some(p) => wild(glob_tokens(encode_utf8(p)), encode_utf8(name)) && (name.len() > 0
+            && name[0] == '_' ==> p.len() > 0 && p[0] == '_'),
+    }
+}
+
+/// The pattern of `1 of ...`.
+pub open spec fn pattern_of(pattern: Option<String>) -> Option<Text> {
+    match pattern {
+        Some(p) => Some(p@),
+        None => None,
+    }
+}
+
+/// The searches that a pattern reaches, by their places, in the order that the rule has them.
+pub open spec fn reached(searches: Seq<Search>, pattern: Option<Text>) -> Seq<int>
+    decreases searches.len(),
+{
+    if searches.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = reached(searches.drop_last(), pattern);
+        if reaches(pattern, searches.last().name.text@) {
+            before.push(searches.len() - 1)
+        } else {
+            before
+        }
+    }
+}
+
+/// The first search of a name.
+pub open spec fn is_named(searches: Seq<Search>, name: Text, n: int) -> bool {
+    &&& 0 <= n < searches.len() && searches[n].name.text@ == name
+    &&& forall|i: int| 0 <= i < n ==> (#[trigger] searches[i]).name.text@ != name
+}
+
+/// What a search identifier stands for.
+pub open spec fn named(q: Asked, searches: Seq<Search>, name: Text) -> May {
+    if exists|n: int| is_named(searches, name, n) {
+        search(q, searches[choose|n: int| is_named(searches, name, n)].of, 0)
+    } else {
+        product_says(q, name, seq![event(q)])
+    }
+}
+
+/// Whether an expression is an operator over others.
+pub open spec fn is_operator(of: Expr) -> bool {
+    of is Or || of is And || of is Not
+}
+
+/// What an expression over the search identifiers says of an event.
+pub open spec fn expression(q: Asked, searches: Seq<Search>, of: Expr, deep: nat) -> May
+    decreases of,
+{
+    if is_operator(of) && deep >= deepest_operator() {
+        product_says(q, "condition"@, seq![event(q)])
+    } else {
+        match of {
+            Expr::Or(_, parts) => any_of(
+                Seq::new(
+                    parts@.len(),
+                    |i: int|
+                        if 0 <= i < parts@.len() {
+                            expression(q, searches, parts@[i], deep + 1)
+                        } else {
+                            only(Truth::False)
+                        },
+                ),
+            ),
+            Expr::And(_, parts) => all_of(
+                Seq::new(
+                    parts@.len(),
+                    |i: int|
+                        if 0 <= i < parts@.len() {
+                            expression(q, searches, parts@[i], deep + 1)
+                        } else {
+                            only(Truth::True)
+                        },
+                ),
+            ),
+            Expr::Not(_, part) => not_of(expression(q, searches, *part, deep + 1)),
+            Expr::Name(name) => named(q, searches, name.text@),
+            Expr::Selector { every, pattern, .. } => {
+                let found = reached(searches, pattern_of(pattern));
+                let says = found.map_values(|n: int| search(q, searches[n].of, 0));
+                if found.len() == 0 {
+                    product_says(
+                        q,
+                        match pattern_of(pattern) {
+                            Some(p) => p,
+                            None => "them"@,
+                        },
+                        seq![event(q)],
+                    )
+                } else if every {
+                    all_of(says)
+                } else {
+                    any_of(says)
+                }
+            },
+            Expr::Unread(_) => product_says(q, "condition"@, seq![event(q)]),
+        }
+    }
+}
+
+/// How many searches an expression stands for, each as often as it is named.
+pub open spec fn stands_for_many(searches: Seq<Search>, of: Expr) -> nat
+    decreases of,
+{
+    match of {
+        Expr::Or(_, parts) | Expr::And(_, parts) => sum_of(
+            Seq::new(
+                parts@.len(),
+                |i: int|
+                    if 0 <= i < parts@.len() {
+                        stands_for_many(searches, parts@[i])
+                    } else {
+                        0
+                    },
+            ),
+        ),
+        Expr::Not(_, part) => stands_for_many(searches, *part),
+        Expr::Selector { pattern, .. } => reached(searches, pattern_of(pattern)).len(),
+        Expr::Name(_) => 1,
+        Expr::Unread(_) => 0,
+    }
+}
+
+/// The sum of some numbers.
+pub open spec fn sum_of(of: Seq<nat>) -> nat
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        0
+    } else {
+        sum_of(of.drop_last()) + of.last()
+    }
+}
+
+/// How many searches the conditions of a rule may stand for here, together. No rule comes near it.
+pub open spec fn most_searches() -> nat {
+    2_000
+}
+
+/// Whether they stand for more.
+pub open spec fn too_many(searches: Seq<Search>, conditions: Seq<Condition>) -> bool {
+    sum_of(conditions.map_values(|c: Condition| stands_for_many(searches, c.expr)))
+        > most_searches()
+}
+
+/// What a condition says of an event.
+pub open spec fn condition(q: Asked, searches: Seq<Search>, all: Seq<Condition>, i: int) -> May {
+    if too_many(searches, all) {
+        product_says(q, "condition"@, seq![event(q)])
+    } else {
+        expression(q, searches, all[i].expr, 0)
+    }
+}
+
+/// The text of a word that need not be there.
+pub open spec fn text_of(of: Option<Word>) -> Option<Text> {
+    match of {
+        Some(word) => Some(word.text@),
+        None => None,
+    }
+}
+
+/// Whether a filter's log source is that of a rule, or a wider one.
+pub open spec fn covers(filter: Logsource, rule: Logsource) -> bool {
+    &&& filter.category is Some ==> text_of(filter.category) == text_of(rule.category)
+    &&& filter.product is Some ==> text_of(filter.product) == text_of(rule.product)
+    &&& filter.service is Some ==> text_of(filter.service) == text_of(rule.service)
+}
+
+/// Whether a word is the id or the name of a rule.
+pub open spec fn calls(word: Word, rule: Document) -> bool {
+    text_of(rule.id) == Some(word.text@) || text_of(rule.name) == Some(word.text@)
+}
+
+/// Whether a filter is for a rule: "the rules that the filter applies to", or `any`.
+pub open spec fn is_for(filter: Filter, rule: Document, source: Logsource) -> bool {
+    covers(filter.logsource, source) && (filter.rules matches Some(rules) ==> exists|i: int|
+        0 <= i < rules@.len() && calls(#[trigger] rules@[i], rule))
+}
+
+/// Those of some filters that are for a rule, in their order.
+pub open spec fn filters_for(all: Seq<Filter>, rule: Document, source: Logsource) -> Seq<Filter> {
+    all.filter(|f: Filter| is_for(f, rule, source))
+}
+
+/// What a filter says of an event: its condition, "added with a logical AND" to that of the rule.
+pub open spec fn filter_says(q: Asked, f: Filter) -> May {
+    let all = f.conditions.of@;
+    if all.len() == 0 {
+        somebody_says(q, seq![event(q)])
+    } else {
+        all_of(Seq::new(all.len(), |i: int| condition(q, f.searches@, all, i)))
+    }
+}
+
+/// Whether a part of a log source can be a part of a source's name.
+pub open spec fn can_name(part: Option<Word>) -> bool {
+    part matches Some(word) ==> {
+        let text = word.text@;
+        &&& text.len() > 0
+        &&& !text.contains('*')
+        &&& forall|i: int|
+            0 <= i < text.len() - 1 ==> !(#[trigger] text[i] == ':' && text[i + 1] == ':')
+    }
+}
+
+/// The name of the source of events that has these parts, `*` for one that a rule leaves out.
+pub open spec fn source_named(product: Text, category: Text, service: Text) -> Text {
+    product + "::"@ + category + "::"@ + service
+}
+
+/// A part of a source's name.
+pub open spec fn part_named(of: Option<Word>) -> Text {
+    match of {
+        Some(word) => word.text@,
+        None => "*"@,
+    }
+}
+
+/// The sources that a rule's log source names: "product::category::service of its log source", and
+/// for the category `registry_event` of Windows also "the four that the taxonomy cuts it into".
+/// `None` where it names none of the three, or something that no source can be called.
+pub open spec fn sources(of: Logsource) -> Option<Seq<Text>> {
+    let (product, service) = (part_named(of.product), part_named(of.service));
+    let whole = source_named(product, part_named(of.category), service);
+    if of.product is None && of.category is None && of.service is None {
+        None
+    } else if !can_name(of.product) || !can_name(of.category) || !can_name(of.service)
+        || product.len() > 0 && product[0] == '-' {
+        None
+    } else if product == "windows"@ && part_named(of.category) == "registry_event"@ {
+        Some(
+            seq![
+                whole,
+                source_named(product, "registry_add"@, service),
+                source_named(product, "registry_delete"@, service),
+                source_named(product, "registry_set"@, service),
+                source_named(product, "registry_rename"@, service),
+            ],
+        )
+    } else {
+        Some(seq![whole])
+    }
+}
+
+/// What makes an event one that a condition of a rule finds: the condition itself, then each
+/// filter, all of which have to be so. Where nobody can say which events the log source is, that
+/// is one more thing to ask.
+pub open spec fn finds(q: Asked, of: Detection, filters: Seq<Filter>, i: int) -> May {
+    let all = of.conditions.of@;
+    let own = if all.len() == 0 {
+        product_says(q, "condition"@, seq![event(q)])
+    } else {
+        condition(q, of.searches@, all, i)
+    };
+    let source = if sources(of.logsource) is None {
+        seq![product_says(q, "logsource"@, seq![event(q)])]
+    } else {
+        Seq::empty()
+    };
+    all_of(source + seq![own] + filters.map_values(|f: Filter| filter_says(q, f)))
 }
 
 } // verus!

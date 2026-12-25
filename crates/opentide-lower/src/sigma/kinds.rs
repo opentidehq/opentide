@@ -40,22 +40,25 @@ use opentide_semantics::value::Value;
 
 verus! {
 
-/// Whether a run is the one that is asked about: its product's answers, its event, and whose
-/// regular expressions a rule has.
+/// Whether a run is the one that is asked about: its product's answers, its cuts of a text into
+/// words, its event, and whose regular expressions a rule has.
 pub(super) open spec fn fits(q: Asked, w: World, at: Scope, dialect: Dialect) -> bool {
-    w.env == q.env && at.row == q.row && q.regex == dialect
+    w.env == q.env && w.module.tokenizers == q.own && at.row == q.row && q.regex == dialect
 }
 
 /// Whether a predicate comes to what the meaning says of the values of a kind.
 #[verifier::opaque]
-spec fn for_kind(r: Predicate, subject: Term, all: Seq<Made>, kind: Sort, exact: bool, dialect: Dialect) -> bool {
+spec fn for_kind(
+    r: Predicate,
+    subject: Term,
+    all: Seq<Made>,
+    kind: Sort,
+    exact: bool,
+    dialect: Dialect,
+) -> bool {
     forall|q: Asked, w: World, at: Scope, v: Value, set: Several|
-        fits(q, w, at, dialect) && #[trigger] as_one(w, subject, at, v) && #[trigger] are(all, set) ==> may_be(
-            w,
-            r,
-            at,
-            only(#[trigger] compared(q, v, set, kind, exact)),
-        )
+        fits(q, w, at, dialect) && #[trigger] as_one(w, subject, at, v) && #[trigger] are(all, set)
+            ==> may_be(w, r, at, only(#[trigger] compared(q, v, set, kind, exact)))
 }
 
 /// A value of a kind makes that kind one with values.
@@ -87,12 +90,21 @@ spec fn has_kind(kinds: Seq<Kind>, of: Sort) -> bool {
 }
 
 /// What each kind says, one of which is enough, is what is said of a field that is one of all.
-proof fn lemma_kinds(q: Asked, v: Value, kinds: Seq<Kind>, all: Seq<Made>, set: Several, exact: bool, ts: Seq<Truth>)
+proof fn lemma_kinds(
+    q: Asked,
+    v: Value,
+    kinds: Seq<Kind>,
+    all: Seq<Made>,
+    set: Several,
+    exact: bool,
+    ts: Seq<Truth>,
+)
     requires
         kinds_of(kinds, all),
         are(all, set),
         ts.len() == kinds.len(),
-        forall|k: int| 0 <= k < ts.len() ==> #[trigger] ts[k] == compared(q, v, set, sort(kinds[k]), exact),
+        forall|k: int|
+            0 <= k < ts.len() ==> #[trigger] ts[k] == compared(q, v, set, sort(kinds[k]), exact),
     ensures
         any(ts) == is_one_of(q, v, set, exact),
 {
@@ -105,14 +117,25 @@ proof fn lemma_kinds(q: Asked, v: Value, kinds: Seq<Kind>, all: Seq<Made>, set: 
 }
 
 /// The same of one truth value.
-proof fn lemma_has(q: Asked, v: Value, kinds: Seq<Kind>, all: Seq<Made>, set: Several, exact: bool, ts: Seq<Truth>, t: Truth)
+proof fn lemma_has(
+    q: Asked,
+    v: Value,
+    kinds: Seq<Kind>,
+    all: Seq<Made>,
+    set: Several,
+    exact: bool,
+    ts: Seq<Truth>,
+    t: Truth,
+)
     requires
         kinds_of(kinds, all),
         are(all, set),
         ts.len() == kinds.len(),
-        forall|k: int| 0 <= k < ts.len() ==> #[trigger] ts[k] == compared(q, v, set, sort(kinds[k]), exact),
+        forall|k: int|
+            0 <= k < ts.len() ==> #[trigger] ts[k] == compared(q, v, set, sort(kinds[k]), exact),
     ensures
-        ts.contains(t) == exists|s: Sort| #[trigger] sorts_of(set)(s) && by_sort(q, v, set, exact)(s) == t,
+        ts.contains(t) == exists|s: Sort| #[trigger]
+            sorts_of(set)(s) && by_sort(q, v, set, exact)(s) == t,
 {
     hide(compared);
     if ts.contains(t) {
@@ -311,7 +334,15 @@ fn tests(
 verus! {
 
 /// What is said of a term is said of one that is written like it.
-proof fn lemma_kind_again(r: Predicate, a: Term, b: Term, all: Seq<Made>, kind: Sort, exact: bool, dialect: Dialect)
+proof fn lemma_kind_again(
+    r: Predicate,
+    a: Term,
+    b: Term,
+    all: Seq<Made>,
+    kind: Sort,
+    exact: bool,
+    dialect: Dialect,
+)
     requires
         a.formal() == b.formal(),
         for_kind(r, a, all, kind, exact, dialect),
@@ -321,28 +352,53 @@ proof fn lemma_kind_again(r: Predicate, a: Term, b: Term, all: Seq<Made>, kind: 
     hide(compared);
     reveal(for_kind);
     assert forall|q: Asked, w: World, at: Scope, v: Value, set: Several|
-        fits(q, w, at, dialect) && #[trigger] as_one(w, b, at, v) && #[trigger] are(all, set) implies may_be(w, r, at, only(#[trigger] compared(q, v, set, kind, exact))) by {
+        fits(q, w, at, dialect) && #[trigger] as_one(w, b, at, v) && #[trigger] are(
+            all,
+            set,
+        ) implies may_be(w, r, at, only(#[trigger] compared(q, v, set, kind, exact))) by {
         lemma_again(w, b, a, at, v);
     }
 }
 
 /// Whether a predicate comes to whether a field is one of some values.
-pub(super) open spec fn says_one(r: Predicate, subject: Term, all: Seq<Made>, exact: bool, dialect: Dialect) -> bool {
+pub(super) open spec fn says_one(
+    r: Predicate,
+    subject: Term,
+    all: Seq<Made>,
+    exact: bool,
+    dialect: Dialect,
+) -> bool {
     forall|q: Asked, w: World, at: Scope, v: Value, set: Several|
-        fits(q, w, at, dialect) && #[trigger] as_one(w, subject, at, v) && #[trigger] are(all, set) ==> may_be(
-            w,
-            r,
-            at,
-            only(#[trigger] is_one_of(q, v, set, exact)),
-        )
+        fits(q, w, at, dialect) && #[trigger] as_one(w, subject, at, v) && #[trigger] are(all, set)
+            ==> may_be(w, r, at, only(#[trigger] is_one_of(q, v, set, exact)))
 }
 
 /// The tests of all the kinds together come to that.
-proof fn lemma_together(subject: Term, all: Seq<Made>, kinds: Seq<Kind>, exact: bool, dialect: Dialect, parts: Seq<Predicate>, q: Asked, w: World, at: Scope, v: Value, set: Several) -> (ts: Seq<Truth>)
+proof fn lemma_together(
+    subject: Term,
+    all: Seq<Made>,
+    kinds: Seq<Kind>,
+    exact: bool,
+    dialect: Dialect,
+    parts: Seq<Predicate>,
+    q: Asked,
+    w: World,
+    at: Scope,
+    v: Value,
+    set: Several,
+) -> (ts: Seq<Truth>)
     requires
         kinds_of(kinds, all),
         parts.len() == kinds.len(),
-        forall|k: int| 0 <= k < parts.len() ==> for_kind(#[trigger] parts[k], subject, all, sort(kinds[k]), exact, dialect),
+        forall|k: int|
+            0 <= k < parts.len() ==> for_kind(
+                #[trigger] parts[k],
+                subject,
+                all,
+                sort(kinds[k]),
+                exact,
+                dialect,
+            ),
         fits(q, w, at, dialect),
         as_one(w, subject, at, v),
         are(all, set),
@@ -354,7 +410,12 @@ proof fn lemma_together(subject: Term, all: Seq<Made>, kinds: Seq<Kind>, exact: 
     hide(compared);
     reveal(for_kind);
     let ts = Seq::new(kinds.len(), |k: int| compared(q, v, set, sort(kinds[k]), exact));
-    assert forall|k: int| 0 <= k < parts.len() implies may_be(w, #[trigger] parts[k], at, only(ts[k])) by {
+    assert forall|k: int| 0 <= k < parts.len() implies may_be(
+        w,
+        #[trigger] parts[k],
+        at,
+        only(ts[k]),
+    ) by {
         assert(for_kind(parts[k], subject, all, sort(kinds[k]), exact, dialect));
         assert(ts[k] == compared(q, v, set, sort(kinds[k]), exact));
     }
@@ -412,17 +473,37 @@ pub(super) proof fn lemma_any_one(t: Truth)
 }
 
 /// One of some predicates comes to one of what they come to.
-pub(super) proof fn lemma_some_of(w: World, r: Predicate, at: Scope, parts: Seq<Predicate>, ts: Seq<Truth>)
+pub(super) proof fn lemma_some_of(
+    w: World,
+    r: Predicate,
+    at: Scope,
+    parts: Seq<Predicate>,
+    ts: Seq<Truth>,
+)
     requires
-        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> (p matches means::Predicate::Any(ps) && crate::made::each_says(parts, ps)),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Any(ps) && crate::made::each_says(
+                parts,
+                ps,
+            )),
         ts.len() == parts.len(),
         forall|k: int| 0 <= k < parts.len() ==> may_be(w, #[trigger] parts[k], at, only(ts[k])),
     ensures
         may_be(w, r, at, only(any(ts))),
 {
-    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(w, p, at, only(any(ts))) by {
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(
+        w,
+        p,
+        at,
+        only(any(ts)),
+    ) by {
         let ps = p->Any_0;
-        assert forall|k: int| 0 <= k < ps.len() implies comes_to(w, #[trigger] ps[k], at, only(ts[k])) by {
+        assert forall|k: int| 0 <= k < ps.len() implies comes_to(
+            w,
+            #[trigger] ps[k],
+            at,
+            only(ts[k]),
+        ) by {
             assert(says(parts[k].formal(), ps[k]));
             assert(may_be(w, parts[k], at, only(ts[k])));
         }

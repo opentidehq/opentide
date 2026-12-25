@@ -71,7 +71,8 @@ pub(super) type Tells = spec_fn(Asked) -> Truth;
 /// Whether a predicate comes to that, for every event and product.
 #[verifier::opaque]
 pub(super) open spec fn known(r: Predicate, dialect: Dialect, tells: Tells) -> bool {
-    forall|q: Asked, w: World, at: Scope| #[trigger] fits(q, w, at, dialect) ==> may_be(w, r, at, only(tells(q)))
+    forall|q: Asked, w: World, at: Scope| #[trigger]
+        fits(q, w, at, dialect) ==> may_be(w, r, at, only(tells(q)))
 }
 
 /// What some values of an entry say.
@@ -83,7 +84,12 @@ spec fn some_say(name: Text, f: Field, how: Reading, from: int, to: int) -> Tell
 spec fn read_say(name: Text, f: Field, how: Reading) -> Tells {
     |q: Asked|
         if has(modifiers(f.modifiers@), Modifier::All) {
-            all(Seq::new(f.values@.len(), |i: int| some_values(q, field_of(q, name), f, how, i, i + 1)))
+            all(
+                Seq::new(
+                    f.values@.len(),
+                    |i: int| some_values(q, field_of(q, name), f, how, i, i + 1),
+                ),
+            )
         } else {
             some_values(q, field_of(q, name), f, how, 0, f.values@.len() as int)
         }
@@ -103,7 +109,12 @@ pub(super) proof fn lemma_known_put(r: Predicate, from: Predicate, dialect: Dial
         known(r, dialect, tells),
 {
     reveal(known);
-    assert forall|q: Asked, w: World, at: Scope| #[trigger] fits(q, w, at, dialect) implies may_be(w, r, at, only(tells(q))) by {
+    assert forall|q: Asked, w: World, at: Scope| #[trigger] fits(q, w, at, dialect) implies may_be(
+        w,
+        r,
+        at,
+        only(tells(q)),
+    ) by {
         lemma_dressed_may(w, r, from, at, only(tells(q)));
     }
 }
@@ -117,7 +128,12 @@ pub(super) proof fn lemma_known_as(r: Predicate, dialect: Dialect, a: Tells, b: 
         known(r, dialect, b),
 {
     reveal(known);
-    assert forall|q: Asked, w: World, at: Scope| #[trigger] fits(q, w, at, dialect) implies may_be(w, r, at, only(b(q))) by {
+    assert forall|q: Asked, w: World, at: Scope| #[trigger] fits(q, w, at, dialect) implies may_be(
+        w,
+        r,
+        at,
+        only(b(q)),
+    ) by {
         assert(a(q) == b(q));
     }
 }
@@ -126,14 +142,16 @@ pub(super) proof fn lemma_known_as(r: Predicate, dialect: Dialect, a: Tells, b: 
 proof fn lemma_subject(q: Asked, w: World, at: Scope, dialect: Dialect, subject: Term, name: Text)
     requires
         fits(q, w, at, dialect),
-        forall|x: means::Term| #[trigger] says_term(subject.formal(), x) ==> x == means::Term::Field(name, None),
+        forall|x: means::Term| #[trigger]
+            says_term(subject.formal(), x) ==> x == means::Term::Field(name, None),
     ensures
         worth(w, subject, at, field_of(q, name)),
         as_one(w, subject, at, field_of(q, name)),
 {
     let v = field_of(q, name);
     assert(v == one(column(Value::Map(at.row), name)));
-    assert forall|x: means::Term| #[trigger] says_term(subject.formal(), x) implies crate::told::gives(w, x, at, v) by {
+    assert forall|x: means::Term| #[trigger]
+        says_term(subject.formal(), x) implies crate::told::gives(w, x, at, v) by {
         lemma_plain_gives(w, x, at, v);
     }
 }
@@ -272,8 +290,7 @@ fn under(
         return of;
     }
     let all = joined(groups, f, how);
-    let n = f.values.len();
-    proof_with!(Ghost(0), Ghost(n as int), Ghost(*f));
+    proof_with!(Ghost(0), Ghost(f.values@.len() as int), Ghost(*f));
     let r = some(name, &all, says, how, dialect);
     proof! { lemma_alone(r, name@, *f, how, dialect); }
     r
@@ -302,7 +319,10 @@ proof fn lemma_alone(r: Predicate, name: Text, f: Field, how: Reading, dialect: 
     let (a, b) = (some_say(name, f, how, 0, f.values@.len() as int), read_say(name, f, how));
     assert forall|q: Asked| q.regex == dialect implies #[trigger] a(q) == b(q) by {
         if has(modifiers(f.modifiers@), Modifier::All) {
-            let ts = Seq::new(f.values@.len(), |i: int| some_values(q, field_of(q, name), f, how, i, i + 1));
+            let ts = Seq::new(
+                f.values@.len(),
+                |i: int| some_values(q, field_of(q, name), f, how, i, i + 1),
+            );
             assert(ts =~= seq![a(q)]);
             lemma_all_one(a(q));
         }
@@ -311,24 +331,55 @@ proof fn lemma_alone(r: Predicate, name: Text, f: Field, how: Reading, dialect: 
 }
 
 /// All of the tests come to what the meaning says of every value.
-proof fn lemma_every(r: Predicate, parts: Seq<Predicate>, name: Text, f: Field, how: Reading, dialect: Dialect)
+proof fn lemma_every(
+    r: Predicate,
+    parts: Seq<Predicate>,
+    name: Text,
+    f: Field,
+    how: Reading,
+    dialect: Dialect,
+)
     requires
         has(modifiers(f.modifiers@), Modifier::All),
         parts.len() == f.values@.len(),
-        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(parts, ps)),
-        forall|i: int| 0 <= i < parts.len() ==> known(#[trigger] parts[i], dialect, some_say(name, f, how, i, i + 1)),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(parts, ps)),
+        forall|i: int|
+            0 <= i < parts.len() ==> known(
+                #[trigger] parts[i],
+                dialect,
+                some_say(name, f, how, i, i + 1),
+            ),
     ensures
         known(r, dialect, read_say(name, f, how)),
 {
     hide(some_values);
     reveal(known);
     let tells = read_say(name, f, how);
-    assert forall|q: Asked, w: World, at: Scope| #[trigger] fits(q, w, at, dialect) implies may_be(w, r, at, only(tells(q))) by {
-        let ts = Seq::new(f.values@.len(), |i: int| some_values(q, field_of(q, name), f, how, i, i + 1));
+    assert forall|q: Asked, w: World, at: Scope| #[trigger] fits(q, w, at, dialect) implies may_be(
+        w,
+        r,
+        at,
+        only(tells(q)),
+    ) by {
+        let ts = Seq::new(
+            f.values@.len(),
+            |i: int| some_values(q, field_of(q, name), f, how, i, i + 1),
+        );
         assert(tells(q) == all(ts));
-        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(w, p, at, only(tells(q))) by {
+        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(
+            w,
+            p,
+            at,
+            only(tells(q)),
+        ) by {
             let ps = p->All_0;
-            assert forall|k: int| 0 <= k < ps.len() implies comes_to(w, #[trigger] ps[k], at, only(ts[k])) by {
+            assert forall|k: int| 0 <= k < ps.len() implies comes_to(
+                w,
+                #[trigger] ps[k],
+                at,
+                only(ts[k]),
+            ) by {
                 assert(says(parts[k].formal(), ps[k]));
                 assert(known(parts[k], dialect, some_say(name, f, how, k, k + 1)));
                 assert(some_say(name, f, how, k, k + 1)(q) == ts[k]);
@@ -345,29 +396,60 @@ spec fn plain_say(name: Text, f: Field) -> Tells {
 }
 
 /// `not` turns what a predicate comes to.
-pub(super) proof fn lemma_known_not(r: Predicate, of: Predicate, dialect: Dialect, a: Tells, b: Tells)
+pub(super) proof fn lemma_known_not(
+    r: Predicate,
+    of: Predicate,
+    dialect: Dialect,
+    a: Tells,
+    b: Tells,
+)
     requires
-        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> (p matches means::Predicate::Not(q) && says(of.formal(), *q)),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Not(q) && says(of.formal(), *q)),
         known(of, dialect, a),
         forall|q: Asked| #[trigger] b(q) == not(a(q)),
     ensures
         known(r, dialect, b),
 {
     reveal(known);
-    assert forall|q: Asked, w: World, at: Scope| #[trigger] fits(q, w, at, dialect) implies may_be(w, r, at, only(b(q))) by {
-        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(w, p, at, only(b(q))) by {
+    assert forall|q: Asked, w: World, at: Scope| #[trigger] fits(q, w, at, dialect) implies may_be(
+        w,
+        r,
+        at,
+        only(b(q)),
+    ) by {
+        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(
+            w,
+            p,
+            at,
+            only(b(q)),
+        ) by {
             lemma_not_only(w, *p->Not_0, at, a(q));
         }
     }
 }
 
 /// Both readings of `windash`, where they part.
-proof fn lemma_windash(r: Predicate, why: crate::form::Unknown, first: Predicate, other: Predicate, name: Text, f: Field, dialect: Dialect)
+proof fn lemma_windash(
+    r: Predicate,
+    why: crate::form::Unknown,
+    first: Predicate,
+    other: Predicate,
+    name: Text,
+    f: Field,
+    dialect: Dialect,
+)
     requires
         why.name() == "sigma:"@ + "windash"@,
         two_readings(f),
         all_readable(f, Reading::Flags),
-        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> (p matches means::Predicate::Open(of) && crate::made::opens(of, why, first.formal(), other.formal())),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Open(of) && crate::made::opens(
+                of,
+                why,
+                first.formal(),
+                other.formal(),
+            )),
         known(first, dialect, read_say(name, f, Reading::Flags)),
         known(other, dialect, read_say(name, f, as_specified(modifiers(f.modifiers@)))),
     ensures
@@ -379,7 +461,12 @@ proof fn lemma_windash(r: Predicate, why: crate::form::Unknown, first: Predicate
     hide(as_specified);
     reveal(known);
     let second = as_specified(modifiers(f.modifiers@));
-    assert forall|q: Asked, w: World, at: Scope| #[trigger] fits(q, w, at, dialect) implies may_be(w, r, at, only(plain_say(name, f)(q))) by {
+    assert forall|q: Asked, w: World, at: Scope| #[trigger] fits(q, w, at, dialect) implies may_be(
+        w,
+        r,
+        at,
+        only(plain_say(name, f)(q)),
+    ) by {
         let (a, b) = (read_say(name, f, Reading::Flags)(q), read_say(name, f, second)(q));
         lemma_either(q, w, r, why, "windash"@, first, other, at, a, b);
     }
@@ -391,31 +478,59 @@ spec fn exists_say(name: Text, is: bool) -> Tells {
 }
 
 /// `present`, or not, says that.
-proof fn lemma_exists(r: Predicate, there: Predicate, field: Term, name: Text, is: bool, dialect: Dialect)
+proof fn lemma_exists(
+    r: Predicate,
+    there: Predicate,
+    field: Term,
+    name: Text,
+    is: bool,
+    dialect: Dialect,
+)
     requires
-        forall|x: means::Term| #[trigger] says_term(field.formal(), x) ==> x == means::Term::Field(name, None),
-        forall|p: means::Predicate| #[trigger] says(there.formal(), p) ==> (p matches means::Predicate::Present(x, empty) && says_term(field.formal(), x) && empty == means::Choice::Set(false)),
+        forall|x: means::Term| #[trigger]
+            says_term(field.formal(), x) ==> x == means::Term::Field(name, None),
+        forall|p: means::Predicate| #[trigger]
+            says(there.formal(), p) ==> (p matches means::Predicate::Present(x, empty) && says_term(
+                field.formal(),
+                x,
+            ) && empty == means::Choice::Set(false)),
         if is {
             r == there
         } else {
-            forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> (p matches means::Predicate::Not(q) && says(there.formal(), *q))
+            forall|p: means::Predicate| #[trigger]
+                says(r.formal(), p) ==> (p matches means::Predicate::Not(q) && says(
+                    there.formal(),
+                    *q,
+                ))
         },
     ensures
         known(r, dialect, exists_say(name, is)),
 {
     assert(known(there, dialect, exists_say(name, true))) by {
         reveal(known);
-        assert forall|q: Asked, w: World, at: Scope| #[trigger] fits(q, w, at, dialect) implies may_be(w, there, at, only(exists_say(name, true)(q))) by {
+        assert forall|q: Asked, w: World, at: Scope| #[trigger]
+            fits(q, w, at, dialect) implies may_be(
+            w,
+            there,
+            at,
+            only(exists_say(name, true)(q)),
+        ) by {
             lemma_subject(q, w, at, dialect, field, name);
             let v = field_of(q, name);
-            assert forall|p: means::Predicate| #[trigger] says(there.formal(), p) implies comes_to(w, p, at, only(exists_say(name, true)(q))) by {
+            assert forall|p: means::Predicate| #[trigger] says(there.formal(), p) implies comes_to(
+                w,
+                p,
+                at,
+                only(exists_say(name, true)(q)),
+            ) by {
                 lemma_present_comes(w, p->Present_0, at, v);
                 assert(as_known(is_there(v)) == exists_say(name, true)(q));
             }
         }
     }
     if !(is) {
-        assert forall|q: Asked| #[trigger] exists_say(name, false)(q) == not(exists_say(name, true)(q)) by {}
+        assert forall|q: Asked| #[trigger]
+            exists_say(name, false)(q) == not(exists_say(name, true)(q)) by {}
         lemma_known_not(r, there, dialect, exists_say(name, true), exists_say(name, false));
     }
 }
@@ -582,13 +697,28 @@ proof fn lemma_entry(name: Text, f: Field)
     requires
         !(has(modifiers(f.modifiers@), Modifier::Exists)),
     ensures
-        forall|q: Asked| #[trigger] entry_says(name, f)(q) == turned_if(has(modifiers(f.modifiers@), Modifier::Neq), plain_say(name, f)(q)),
-        forall|q: Asked| #[trigger] plain_say(name, f)(q) == turned_if(has(modifiers(f.modifiers@), Modifier::Neq), entry_says(name, f)(q)) || has(modifiers(f.modifiers@), Modifier::Neq),
+        forall|q: Asked| #[trigger]
+            entry_says(name, f)(q) == turned_if(
+                has(modifiers(f.modifiers@), Modifier::Neq),
+                plain_say(name, f)(q),
+            ),
+        forall|q: Asked| #[trigger]
+            plain_say(name, f)(q) == turned_if(
+                has(modifiers(f.modifiers@), Modifier::Neq),
+                entry_says(name, f)(q),
+            ) || has(modifiers(f.modifiers@), Modifier::Neq),
 {
     hide(some_values);
-    assert forall|q: Asked| #[trigger] entry_says(name, f)(q) == turned_if(has(modifiers(f.modifiers@), Modifier::Neq), plain_say(name, f)(q)) by {
+    assert forall|q: Asked| #[trigger]
+        entry_says(name, f)(q) == turned_if(
+            has(modifiers(f.modifiers@), Modifier::Neq),
+            plain_say(name, f)(q),
+        ) by {
         let how = reading(q, f);
-        let (a, b) = (Seq::new(f.values@.len(), |i: int| some_values(q, field_of(q, name), f, how, i, i + 1)), Seq::new(f.values@.len(), |i: int| some_values(q, field_of(q, name), f, how, i, i + 1)));
+        let (a, b) = (
+            Seq::new(f.values@.len(), |i: int| some_values(q, field_of(q, name), f, how, i, i + 1)),
+            Seq::new(f.values@.len(), |i: int| some_values(q, field_of(q, name), f, how, i, i + 1)),
+        );
         assert(a =~= b);
     }
 }

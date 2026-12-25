@@ -83,7 +83,14 @@ proof fn lemma_size(q: Asked, own: Map<Text, Text>, size: Option<Size>, how: int
         stands(q, own, op_of(size), to_of(how), number_of(of->Number_0), of, sizes(size, how)),
 {
     let (op, to, b) = (op_of(size), to_of(how), number_of(of->Number_0));
-    assert forall|t: means::Test, a: Value| converts(t, to) && op_says(op, t.op) && case_says(op, t.case) implies #[trigger] compare(q.env, own, t, a, b) == sizes(size, how)(a, of) by {
+    assert forall|t: means::Test, a: Value|
+        converts(t, to) && op_says(op, t.op) && case_says(op, t.case) implies #[trigger] compare(
+        q.env,
+        own,
+        t,
+        a,
+        b,
+    ) == sizes(size, how)(a, of) by {
         assert(taken(q.env, t.case) == Case::Exact);
         assert(conversion(t.op, to) == to);
         super::column::lemma_one_is_one(a);
@@ -91,16 +98,33 @@ proof fn lemma_size(q: Asked, own: Map<Text, Text>, size: Option<Size>, how: int
 }
 
 /// A test against numbers comes to what the meaning says.
-proof fn lemma_sizes(q: Asked, w: World, r: Predicate, subject: Term, terms: Seq<Term>, size: Option<Size>, how: int, at: Scope, v: Value, all: Seq<Made>, set: Several)
+proof fn lemma_sizes(
+    q: Asked,
+    w: World,
+    r: Predicate,
+    subject: Term,
+    terms: Seq<Term>,
+    size: Option<Size>,
+    how: int,
+    at: Scope,
+    v: Value,
+    all: Seq<Made>,
+    set: Several,
+)
     requires
         w.env == q.env,
         as_one(w, subject, at, v),
         are(all, set),
         all_numbers(all),
         all.len() > 0,
-        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> asks_so(p, subject, op_of(size), terms, to_of(how), false),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> asks_so(p, subject, op_of(size), terms, to_of(how), false),
         terms.len() == all.len(),
-        forall|i: int| 0 <= i < all.len() ==> constant_is(#[trigger] terms[i], number_of(what(all[i])->Number_0)),
+        forall|i: int|
+            0 <= i < all.len() ==> constant_is(
+                #[trigger] terms[i],
+                number_of(what(all[i])->Number_0),
+            ),
     ensures
         may_be(w, r, at, only(tested(q, v, set, sizes(size, how)))),
 {
@@ -108,7 +132,8 @@ proof fn lemma_sizes(q: Asked, w: World, r: Predicate, subject: Term, terms: Seq
     let of = all.map_values(|m: Made| what(m));
     let values = all.map_values(|m: Made| number_of(what(m)->Number_0));
     assert(listed_as(of, set)) by {
-        assert forall|x: What| #[trigger] set(x) implies exists|i: int| 0 <= i < of.len() && x == #[trigger] of[i] by {
+        assert forall|x: What| #[trigger] set(x) implies exists|i: int|
+            0 <= i < of.len() && x == #[trigger] of[i] by {
             assert(among(all, x));
             let i = choose|i: int| 0 <= i < all.len() && what(#[trigger] all[i]) == x;
             assert(of[i] == x);
@@ -118,14 +143,36 @@ proof fn lemma_sizes(q: Asked, w: World, r: Predicate, subject: Term, terms: Seq
             assert(among(all, of[i]));
         }
     }
-    assert forall|i: int| 0 <= i < values.len() implies stands(q, w.module.tokenizers, op_of(size), to_of(how), #[trigger] values[i], of[i], sizes(size, how)) by {
+    assert forall|i: int| 0 <= i < values.len() implies stands(
+        q,
+        w.module.tokenizers,
+        op_of(size),
+        to_of(how),
+        #[trigger] values[i],
+        of[i],
+        sizes(size, how),
+    ) by {
         assert(super::what::sound(all[i]) && all[i] is Number);
         lemma_size(q, w.module.tokenizers, size, how, of[i]);
     }
     assert forall|i: int| 0 <= i < values.len() implies !((#[trigger] values[i]) is List) by {
         assert(super::what::sound(all[i]) && all[i] is Number);
     }
-    lemma_tested(q, w, r, subject, op_of(size), terms, to_of(how), at, v, values, of, set, sizes(size, how));
+    lemma_tested(
+        q,
+        w,
+        r,
+        subject,
+        op_of(size),
+        terms,
+        to_of(how),
+        at,
+        v,
+        values,
+        of,
+        set,
+        sizes(size, how),
+    );
 }
 
 } // verus!
@@ -197,21 +244,59 @@ pub(super) fn measured(
     size: Option<Size>,
     part: Option<DatePart>,
 ) -> Predicate {
-    if let Some(part) = part {
-        let time = part_in(subject, part);
-        let terms = numbers(all);
-        proof_decl! { let ghost terms_are = terms@; }
-        let r = ask(time, operator(size), terms, None, false);
-        proof! {
-            assert forall|q: Asked, w: World, at: Scope, v: Value, set: Several, ms: Seq<Modifier>|
-                w.env == q.env && meaning::size_in(ms) == size && meaning::part_in(ms) == Some(part) && #[trigger] as_one(w, subject, at, v) && #[trigger] are(all@, set) implies may_be(w, r, at, only(#[trigger] meaning::measured(q, v, set, ms))) by {
-                let read = each_read(v, part_read(q, part));
-                assert(as_one(w, time, at, read));
-                lemma_sizes(q, w, r, time, terms_are, size, 2, at, read, all@, set);
-            }
-        }
-        return r;
+    match part {
+        Some(part) => of_part(subject, all, size, part),
+        None => by_size(subject, all, size),
     }
+}
+
+/// The comparison of a part of a field's time with numbers.
+#[verus_spec(r =>
+    requires
+        all_sound(all@),
+        all_numbers(all@),
+        all@.len() > 0,
+    ensures
+        forall|q: Asked, w: World, at: Scope, v: Value, set: Several, ms: Seq<Modifier>|
+            w.env == q.env && meaning::size_in(ms) == size && meaning::part_in(ms) == Some(part) && #[trigger] as_one(w, subject, at, v) && #[trigger] are(all@, set) ==> may_be(
+                w,
+                r,
+                at,
+                only(#[trigger] meaning::measured(q, v, set, ms)),
+            ),
+)]
+fn of_part(subject: Term, all: &[Made], size: Option<Size>, part: DatePart) -> Predicate {
+    let time = part_in(subject, part);
+    let terms = numbers(all);
+    proof_decl! { let ghost terms_are = terms@; }
+    let r = ask(time, operator(size), terms, None, false);
+    proof! {
+        assert forall|q: Asked, w: World, at: Scope, v: Value, set: Several, ms: Seq<Modifier>|
+            w.env == q.env && meaning::size_in(ms) == size && meaning::part_in(ms) == Some(part) && #[trigger] as_one(w, subject, at, v) && #[trigger] are(all@, set) implies may_be(w, r, at, only(#[trigger] meaning::measured(q, v, set, ms))) by {
+            let read = each_read(v, part_read(q, part));
+            assert(as_one(w, time, at, read));
+            lemma_sizes(q, w, r, time, terms_are, size, 2, at, read, all@, set);
+        }
+    }
+    r
+}
+
+/// The comparison of a field with numbers: the profile picks how a text is compared with one.
+#[verus_spec(r =>
+    requires
+        all_sound(all@),
+        all_numbers(all@),
+        all@.len() > 0,
+    ensures
+        forall|q: Asked, w: World, at: Scope, v: Value, set: Several, ms: Seq<Modifier>|
+            w.env == q.env && meaning::size_in(ms) == size && meaning::part_in(ms) == None::<DatePart> && #[trigger] as_one(w, subject, at, v) && #[trigger] are(all@, set) ==> may_be(
+                w,
+                r,
+                at,
+                only(#[trigger] meaning::measured(q, v, set, ms)),
+            ),
+)]
+fn by_size(subject: Term, all: &[Made], size: Option<Size>) -> Predicate {
     let (one_of, other) = (subject.again(), subject.again());
     let (a, b, c) = (numbers(all), numbers(all), numbers(all));
     proof_decl! { let ghost (a_is, b_is, c_is) = (a@, b@, c@); }
@@ -225,14 +310,8 @@ pub(super) fn measured(
     proof! {
         assert(ways_are =~= seq![first, second, third]);
         assert forall|q: Asked, w: World, at: Scope, v: Value, set: Several, ms: Seq<Modifier>|
-            w.env == q.env && meaning::size_in(ms) == size && meaning::part_in(ms) == part && #[trigger] as_one(w, subject, at, v) && #[trigger] are(all@, set) implies may_be(w, r, at, only(#[trigger] meaning::measured(q, v, set, ms))) by {
-            lemma_again(w, subject, one_of, at, v);
-            lemma_again(w, subject, other, at, v);
-            lemma_sizes(q, w, first, one_of, a_is, size, 0, at, v, all@, set);
-            lemma_sizes(q, w, second, other, b_is, size, 1, at, v, all@, set);
-            lemma_sizes(q, w, third, subject, c_is, size, 2, at, v, all@, set);
-            let say = |how: int| tested(q, v, set, sizes(size, how));
-            lemma_three(q, w, r, why, ways_are, at, say(0), say(1), say(2));
+            w.env == q.env && meaning::size_in(ms) == size && meaning::part_in(ms) == None::<DatePart> && #[trigger] as_one(w, subject, at, v) && #[trigger] are(all@, set) implies may_be(w, r, at, only(#[trigger] meaning::measured(q, v, set, ms))) by {
+            lemma_by_size(q, w, r, why, ways_are, subject, one_of, other, a_is, b_is, c_is, size, at, v, all@, set);
         }
     }
     r
@@ -240,37 +319,127 @@ pub(super) fn measured(
 
 verus! {
 
+/// Whether some constants are the numbers of some values.
+spec fn numbers_are(terms: Seq<Term>, all: Seq<Made>) -> bool {
+    &&& terms.len() == all.len()
+    &&& forall|i: int|
+        0 <= i < all.len() ==> constant_is(#[trigger] terms[i], number_of(what(all[i])->Number_0))
+}
+
+/// The three ways to compare by size come to what the profile's answer picks.
+proof fn lemma_by_size(
+    q: Asked,
+    w: World,
+    r: Predicate,
+    why: crate::form::Unknown,
+    ways: Seq<Predicate>,
+    subject: Term,
+    one_of: Term,
+    other: Term,
+    a: Seq<Term>,
+    b: Seq<Term>,
+    c: Seq<Term>,
+    size: Option<Size>,
+    at: Scope,
+    v: Value,
+    all: Seq<Made>,
+    set: Several,
+)
+    requires
+        w.env == q.env,
+        why.name() == "sigma:"@ + "conversion"@,
+        ways.len() == 3,
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Open(open) && open.id == why.name()
+                && (open.candidates matches Some(ps) && each_says(ways, ps))),
+        one_of.formal() == subject.formal(),
+        other.formal() == subject.formal(),
+        as_one(w, subject, at, v),
+        are(all, set),
+        all_numbers(all),
+        all_sound(all),
+        all.len() > 0,
+        numbers_are(a, all),
+        numbers_are(b, all),
+        numbers_are(c, all),
+        forall|p: means::Predicate| #[trigger]
+            says(ways[0].formal(), p) ==> asks_so(p, one_of, op_of(size), a, to_of(0), false),
+        forall|p: means::Predicate| #[trigger]
+            says(ways[1].formal(), p) ==> asks_so(p, other, op_of(size), b, to_of(1), false),
+        forall|p: means::Predicate| #[trigger]
+            says(ways[2].formal(), p) ==> asks_so(p, subject, op_of(size), c, to_of(2), false),
+    ensures
+        may_be(w, r, at, only(tested(q, v, set, sizes(size, answer(q, "conversion"@, 3))))),
+{
+    lemma_again(w, subject, one_of, at, v);
+    lemma_again(w, subject, other, at, v);
+    lemma_sizes(q, w, ways[0], one_of, a, size, 0, at, v, all, set);
+    lemma_sizes(q, w, ways[1], other, b, size, 1, at, v, all, set);
+    lemma_sizes(q, w, ways[2], subject, c, size, 2, at, v, all, set);
+    let say = |how: int| tested(q, v, set, sizes(size, how));
+    lemma_three(q, w, r, why, ways, at, say(0), say(1), say(2));
+}
+
 /// One of three predicates comes to what the product's answer picks.
-proof fn lemma_three(q: Asked, w: World, r: Predicate, why: crate::form::Unknown, of: Seq<Predicate>, at: Scope, a: Truth, b: Truth, c: Truth)
+proof fn lemma_three(
+    q: Asked,
+    w: World,
+    r: Predicate,
+    why: crate::form::Unknown,
+    of: Seq<Predicate>,
+    at: Scope,
+    a: Truth,
+    b: Truth,
+    c: Truth,
+)
     requires
         w.env == q.env,
         why.name() == "sigma:"@ + "conversion"@,
         of.len() == 3,
-        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> (p matches means::Predicate::Open(open) && open.id == why.name() && (open.candidates matches Some(ps) && each_says(of, ps))),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Open(open) && open.id == why.name()
+                && (open.candidates matches Some(ps) && each_says(of, ps))),
         may_be(w, of[0], at, only(a)),
         may_be(w, of[1], at, only(b)),
         may_be(w, of[2], at, only(c)),
     ensures
-        may_be(w, r, at, only(if answer(q, "conversion"@, 3) == 0 {
-            a
-        } else if answer(q, "conversion"@, 3) == 1 {
-            b
-        } else {
-            c
-        })),
+        may_be(
+            w,
+            r,
+            at,
+            only(
+                if answer(q, "conversion"@, 3) == 0 {
+                    a
+                } else if answer(q, "conversion"@, 3) == 1 {
+                    b
+                } else {
+                    c
+                },
+            ),
+        ),
 {
     let n = answer(q, "conversion"@, 3);
     let may = seq![only(a), only(b), only(c)];
-    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(w, p, at, only(if n == 0 {
-        a
-    } else if n == 1 {
-        b
-    } else {
-        c
-    })) by {
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(
+        w,
+        p,
+        at,
+        only(
+            if n == 0 {
+                a
+            } else if n == 1 {
+                b
+            } else {
+                c
+            },
+        ),
+    ) by {
         let open = p->Open_0;
         let ps = open.candidates->0;
-        assert(says(of[0].formal(), ps[0]) && says(of[1].formal(), ps[1]) && says(of[2].formal(), ps[2]));
+        assert(says(of[0].formal(), ps[0]) && says(of[1].formal(), ps[1]) && says(
+            of[2].formal(),
+            ps[2],
+        ));
         lemma_open_comes(w, open, at, may);
     }
 }
