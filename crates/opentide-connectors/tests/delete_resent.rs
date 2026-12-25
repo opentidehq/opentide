@@ -4,7 +4,8 @@
 //! platform whose delete reads that answer, on a scripted transport: a deploy's
 //! delete and a staging copy's retire. Bitdefender and Exabeam send a `DELETE`
 //! again only after a `429`, which executed nothing, and Splunk's deploy says
-//! deleted either way, so they have no row (Splunk's retire has one). Sysdig's
+//! deleted either way, so they have no row (Splunk's retire has one); nor has Graylog, which
+//! answers `204` for a definition it does not hold. Sysdig's
 //! rules say deleted either way; its definitions are tested beside them
 //! (`sysdig/definitions.rs`). The transport is installed for the process, so
 //! every test here reads its script by the tenant's name.
@@ -30,7 +31,6 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 const UUID: &str = "00000000-0000-4000-8003-0000000000ab";
-const GRAYLOG_ID: &str = "5f0000000000000000000001";
 const S1_ID: &str = "1900000000000000001";
 const GOOGLE_ID: &str = "ru_00000000-0000-4000-8000-000000000001";
 
@@ -107,11 +107,6 @@ fn missing(platform: &str) -> (u16, String) {
             404,
             json!({"status_code": 404, "message": format!("rule_id: \"{UUID}\" not found")}),
         ),
-        "graylog" => said(
-            404,
-            json!({"type": "ApiError",
-                "message": format!("Event definition <{GRAYLOG_ID}> doesn't exist")}),
-        ),
         "google_secops" => said(
             404,
             json!({"error": {"code": 404, "status": "NOT_FOUND", "message": "not found"}}),
@@ -146,7 +141,6 @@ fn read(platform: &str, method: &Method, path: &str) -> (u16, Value) {
         }
         "carbon_black_cloud" => report(true),
         "elastic" => json!({"rule_id": UUID, "tags": ["opentide"]}),
-        "graylog" => json!({"id": GRAYLOG_ID, "title": "Rule", "_scope": "DEFAULT"}),
         "google_secops" => json!({"rules": []}),
         "datadog" if path.ends_with("/rules") => {
             json!({"data": [], "meta": {"page": {"total_count": 0}}})
@@ -299,12 +293,6 @@ fn rows() -> Vec<Row> {
              api_key = \"$SECRET\"\n",
             None,
             (UUID, false),
-        ),
-        row(
-            "graylog",
-            "url = \"https://graylog.invalid\"\ntoken = \"$SECRET\"\n",
-            None,
-            (GRAYLOG_ID, true),
         ),
         row(
             "google_secops",

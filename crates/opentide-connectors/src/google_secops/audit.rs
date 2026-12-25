@@ -334,7 +334,6 @@ mod tests {
 
     fn api(status: u16, message: &str) -> ApiError {
         ApiError {
-            earlier_copy_may_have_run: false,
             method: "GET".to_owned(),
             path: "rules/ru_1".to_owned(),
             http_status: status,

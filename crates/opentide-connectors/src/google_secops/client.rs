@@ -210,9 +210,6 @@ pub struct ApiError {
     pub status: String,
     /// Google's `error.message`, or a description of the answer.
     pub message: String,
-    /// An earlier copy of the request may have run
-    /// ([`Answer::earlier_copy_may_have_run`]).
-    pub earlier_copy_may_have_run: bool,
 }
 
 impl std::fmt::Display for ApiError {
@@ -372,6 +369,14 @@ pub struct Reply {
     pub answer: Answer,
     /// Its `Retry-After`, as sent.
     pub retry_after: Option<String>,
+}
+
+/// The answer's JSON object; an empty one for any other body.
+fn as_object(body: Option<Json>) -> Json {
+    match body {
+        Some(body @ Json::Object(_)) => body,
+        None | Some(_) => Json::Object(opentide_compile::json::Object::new()),
+    }
 }
 
 /// Sends a request with `send` until it is answered with a status other
@@ -602,18 +607,19 @@ impl<'a> Client<'a> {
         request: &Request,
         resend_unavailable: bool,
     ) -> Result<Json, Failure> {
-        Ok(match self.answer(request, resend_unavailable).await? {
-            Some(body @ Json::Object(_)) => body,
-            None | Some(_) => Json::Object(opentide_compile::json::Object::new()),
-        })
+        let answer = self.answer(request, resend_unavailable, &mut false).await?;
+        Ok(as_object(answer))
     }
 
     /// [`Client::request`], with the 2xx answer's body as Google wrote it:
-    /// `None` when it is empty, any JSON value as it is.
+    /// `None` when it is empty, any JSON value as it is. *earlier* becomes
+    /// whether an earlier copy of the request may have run
+    /// ([`Answer::earlier_copy_may_have_run`]), an error answer's included.
     async fn answer(
         &self,
         request: &Request,
         resend_unavailable: bool,
+        earlier: &mut bool,
     ) -> Result<Option<Json>, Failure> {
         let body = request
             .body
@@ -630,6 +636,7 @@ impl<'a> Client<'a> {
         })
         .await?;
         let answer = reply.answer;
+        *earlier = answer.earlier_copy_may_have_run;
         let relative = request
             .path
             .strip_prefix(&format!("/v1/{}", self.instance))
@@ -665,7 +672,6 @@ impl<'a> Client<'a> {
             http_status: answer.status,
             status,
             message,
-            earlier_copy_may_have_run: answer.earlier_copy_may_have_run,
         };
         if answer.status >= 300 {
             let (status, message) = error_of(&answer);
@@ -812,13 +818,20 @@ impl<'a> Client<'a> {
     ///
     /// As [`Client::request`].
     pub async fn delete(&self, permit: DeletePermit) -> Result<Json, Failure> {
+        self.delete_noting(permit, &mut false).await
+    }
+
+    /// [`Client::delete`]; *earlier* becomes whether an earlier copy of the
+    /// `DELETE` may have run: a `NOT_FOUND` may then be that copy's work.
+    pub(super) async fn delete_noting(
+        &self,
+        permit: DeletePermit,
+        earlier: &mut bool,
+    ) -> Result<Json, Failure> {
         let rule_id = permit.spend();
-        self.request(
-            &compile::delete_request(self.instance, &rule_id)
-                .map_err(|error| self.unsendable(error))?,
-            true,
-        )
-        .await
+        let request = compile::delete_request(self.instance, &rule_id)
+            .map_err(|error| self.unsendable(error))?;
+        Ok(as_object(self.answer(&request, true, earlier).await?))
     }
 
     /// Whether the instance's rule list (`GET rules?pageSize=1000`, every
@@ -879,7 +892,6 @@ impl<'a> Client<'a> {
                 http_status: 200,
                 status: String::new(),
                 message: format!("the rule list cannot be read: {why}"),
-                earlier_copy_may_have_run: false,
             })
         };
         for _ in 0..LIST_PAGES {
@@ -900,7 +912,8 @@ impl<'a> Client<'a> {
             // Only a JSON object is a page: Google leaves `rules` out of
             // an empty one (`{}`), but an empty body, a `204` or another
             // JSON value is not the Chronicle API's list.
-            let Some(page @ Json::Object(_)) = self.answer(&request, true).await? else {
+            let Some(page @ Json::Object(_)) = self.answer(&request, true, &mut false).await?
+            else {
                 return Err(unreadable("a page is not a JSON object"));
             };
             let rules = match page.get("rules") {
@@ -969,7 +982,6 @@ impl<'a> Client<'a> {
                 http_status: 200,
                 status: String::new(),
                 message: "the answer holds no search result".to_owned(),
-                earlier_copy_may_have_run: false,
             }));
         }
         Ok(UdmSearch::from_json(&answer))
@@ -1452,7 +1464,6 @@ mod tests {
     #[test]
     fn api_errors_display_the_request_status_and_message() {
         let error = ApiError {
-            earlier_copy_may_have_run: false,
             method: "DELETE".to_owned(),
             path: "rules/ru_1".to_owned(),
             http_status: 400,

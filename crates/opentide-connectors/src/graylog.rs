@@ -130,9 +130,6 @@ pub struct ApiError {
     pub message: String,
     /// Graylog's `errors`, each field with its messages, sorted by field.
     pub errors: Vec<(String, Vec<String>)>,
-    /// An earlier copy of the request may have run
-    /// ([`Answer::earlier_copy_may_have_run`]).
-    pub earlier_copy_may_have_run: bool,
 }
 
 impl ApiError {
@@ -630,7 +627,6 @@ impl<'a> Client<'a> {
                 status: answer.status,
                 message,
                 errors,
-                earlier_copy_may_have_run: answer.earlier_copy_may_have_run,
             }));
         }
         Ok(Ok(answer))
@@ -650,7 +646,6 @@ impl<'a> Client<'a> {
     /// The rule's failure when an answer that should be JSON is not.
     fn not_json(answer: &Answer, method: &crate::transport::Method, path: &str) -> ApiError {
         ApiError {
-            earlier_copy_may_have_run: false,
             method: method.as_str().to_owned(),
             path: path.to_owned(),
             status: answer.status,
@@ -715,7 +710,6 @@ impl<'a> Client<'a> {
                 Ok(Verdict::from_json(&payload))
             }
             Ok(_) => Err(ApiError {
-                earlier_copy_may_have_run: false,
                 method: method.as_str().to_owned(),
                 path: VALIDATE_PATH.to_owned(),
                 status: answer.status,
@@ -752,7 +746,6 @@ impl<'a> Client<'a> {
                 Rows::from_json(&payload)
                     .filter(|_| shaped)
                     .ok_or_else(|| ApiError {
-                        earlier_copy_may_have_run: false,
                         method: method.as_str().to_owned(),
                         path: MESSAGES_PATH.to_owned(),
                         status: answer.status,
@@ -821,7 +814,6 @@ impl<'a> Client<'a> {
     /// Any other answer proves nothing, a `2xx` included, and is the error.
     async fn reads_every_definition(&self) -> Result<Result<(), ApiError>, CodedError> {
         let unproven = |status: u16, message: String| ApiError {
-            earlier_copy_may_have_run: false,
             method: crate::transport::Method::GET.as_str().to_owned(),
             path: delete_path(NO_DEFINITION),
             status,
@@ -1106,7 +1098,6 @@ fn total_of(body: &Json) -> Option<u64> {
 async fn list_definitions(client: &Client<'_>) -> Result<Vec<Listed>, Unlisted> {
     let method = crate::transport::Method::GET;
     let failed = |path: &str, status: u16, message: &str| ApiError {
-        earlier_copy_may_have_run: false,
         method: method.as_str().to_owned(),
         path: path.to_owned(),
         status,
@@ -1591,14 +1582,7 @@ async fn run(
                 }
                 Err(error) => return Err(Failure::Rule(error)),
             }
-            match client.delete(permit.clone()).await? {
-                // Gone after a copy of the `DELETE` that may have run: that
-                // copy deleted it (#5153).
-                Err(error)
-                    if error.earlier_copy_may_have_run
-                        && error.definition_missing(definition_id) => {}
-                deleted => deleted?,
-            }
+            client.delete(permit.clone()).await??;
             outcome.state = IdChange::Forget;
             outcome.event = Some(("graylog_definition_deleted", definition_id.clone()));
             return Ok(());
@@ -2474,7 +2458,6 @@ impl Graylog {
             .filter(|listed| listed.id == id)
         else {
             return Err(failed(&ApiError {
-                earlier_copy_may_have_run: false,
                 method: crate::transport::Method::GET.as_str().to_owned(),
                 path: delete_path(id),
                 status: 200,
@@ -2502,9 +2485,7 @@ impl Graylog {
         };
         let retired = match client.delete(permit).await.map_err(tenant_failure)? {
             Ok(()) => Retired::Deleted,
-            Err(error) if error.definition_missing(id) => {
-                Retired::Gone.deleted_if(error.earlier_copy_may_have_run)
-            }
+            Err(error) if error.definition_missing(id) => Retired::Gone,
             Err(error) => return Err(failed(&error)),
         };
         if matches!(retired, Retired::Gone) {
@@ -3091,7 +3072,6 @@ mod tests {
     #[test]
     fn a_server_error_to_a_query_is_inconclusive() {
         let error = |status| ApiError {
-            earlier_copy_may_have_run: false,
             method: "POST".into(),
             path: VALIDATE_PATH.into(),
             status,
@@ -3258,7 +3238,6 @@ mod tests {
 
     fn api(method: &str, status: u16, message: &str) -> ApiError {
         ApiError {
-            earlier_copy_may_have_run: false,
             method: method.to_owned(),
             path: "/api/events/definitions/x".to_owned(),
             status,

@@ -1007,7 +1007,8 @@ async fn retire(
     if !rule.delete {
         return archive(client, rule_id, outcome).await;
     }
-    if let Err(failure) = client.delete(permit.clone()).await {
+    let mut deleted = false;
+    if let Err(failure) = client.delete_noting(permit.clone(), &mut deleted).await {
         let error = api(failure)?;
         if error.refused_delete() {
             outcome.warn(
@@ -1021,7 +1022,6 @@ async fn retire(
             return archive(client, rule_id, outcome).await;
         }
         if rule_not_found(&error) {
-            let deleted = error.earlier_copy_may_have_run;
             return confirm_gone(client, rule_id, &error, deleted, outcome).await;
         }
         outcome.request_failed(&error);
