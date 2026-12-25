@@ -15,6 +15,7 @@
 //! Verus: out of scope (rule 4): it reads what `opentide-sigma` made of a `rowan` tree; that a
 //! module keeps its rule is `seal`'s, proved
 
+mod column;
 mod correlation;
 mod field;
 #[cfg(verus_keep_ghost)]
@@ -33,7 +34,9 @@ use opentide_core::ByteSpan;
 use opentide_sigma::Dialect;
 use opentide_sigma::rule::{self, Detection, Document, File, Filter, Logsource, What, Word};
 
-use crate::form::{Argument, Boxed, Plan, Predicate, Term, Why};
+use vstd::prelude::*;
+
+use crate::form::{Argument, Boxed, Plan, Predicate, Term, Unknown, Why};
 use crate::profile::Profile;
 use crate::session::{Lowered, Refused, Session};
 use search::{Searches, tell, tell_search};
@@ -530,4 +533,22 @@ fn source(of: &Logsource) -> Option<Vec<String>> {
         }
     }
     Some(names)
+}
+
+/// Why a value is open.
+#[verus_spec(r =>
+    ensures
+        r.name() == "sigma:"@ + name@,
+)]
+fn unknown(name: &str) -> Unknown {
+    let mut id = "sigma:".to_owned();
+    id.push_str(name);
+    Unknown::new(&id, &because(name))
+}
+
+/// What the profile says of it.
+// unproved(no-promise): a sentence of the profile, for a person
+#[verus_verify(external_body)]
+fn because(name: &str) -> String {
+    profile().unknown(name).reason
 }
