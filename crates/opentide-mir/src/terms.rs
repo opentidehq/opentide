@@ -7,6 +7,8 @@ use crate::held::{
     lemma_each_term, lemma_predicate, lemma_term,
 };
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::predicate_well;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::part::{
     call_parts, each_argument, each_case, function_parts, one_predicate, one_term, some_predicates,
     some_terms,
@@ -1117,6 +1119,7 @@ fn pred_here(w: &Here<'_>, p: &Predicate, at: Scope<'_>) -> Result<Truth, Ended>
     requires
         all_held(*w, one_term(term_of(p.test))),
         all_held(*w, some_terms(terms_of(p.values))),
+        predicate_well(module_of(*w.module), means::Predicate::Test(test_of(*p))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
             *w,
