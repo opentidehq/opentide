@@ -1057,7 +1057,8 @@ mod tests {
     }
 
     /// The note that no deployment state is recorded is for the rules deployed with no vendor
-    /// id: a HarfangLab Sigma rule, not a YARA file, and no other platform's for a `sigma` key.
+    /// id: among HarfangLab's, a Sigma rule and not a YARA file. A `sigma` key says nothing on
+    /// another platform.
     #[test]
     fn only_a_harfanglab_sigma_rule_is_noted_as_recording_no_state_by_its_block() {
         let rule = |block: &str| {
@@ -1075,8 +1076,9 @@ mod tests {
         };
         assert!(noted("harfanglab", "sigma"));
         assert!(!noted("harfanglab", "yara"));
-        assert!(!noted("sentinel", "sigma"));
-        assert!(!noted("sentinel", "query"));
+        assert!(!noted("crowdstrike", "sigma"));
+        // Sentinel takes no vendor id at all.
+        assert!(noted("sentinel", "query"));
     }
 
     #[test]
