@@ -56,6 +56,10 @@ pub struct Budgets {
     /// Each crate's proving time on CI's runner, in seconds.
     #[serde(default)]
     pub budget: BTreeMap<String, f64>,
+    /// Each crate's time beside the others, which only `scripts/ci/changes.py`
+    /// reads, to plan the proof job's shards.
+    #[serde(default)]
+    pub seconds: BTreeMap<String, f64>,
 }
 
 /// The `[policy]` table.
