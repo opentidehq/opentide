@@ -18,17 +18,28 @@ use crate::words::BoxRows;
 /// whole.
 const MOST: usize = 32;
 
+/// What the checker says of a value that nests deeper than a module may.
+const TOO_DEEP: &str = "this nests too deep, or holds a number that no text writes";
+
 /// The draft with a box for each stage that breaks a rule of a module, and what
 /// each of them broke. `None` where no such boxes make it well formed.
 pub fn mended(draft: &Json, language: &str, query: &str) -> Option<(Json, Vec<String>)> {
     let mut draft = copy(draft);
     let mut broke = Vec::new();
+    let mut pulled = 0;
     while broke.len() < MOST {
         let Err(problems) = Checked::of(copy(&draft)) else {
             return Some((draft, broke));
         };
         let problem = problems.first()?;
-        let way = way_to(&draft, problem)?;
+        let inner = innermost(&draft, &draft, problem)?;
+        // What nests too deep may only stand in too many stages. The rows a
+        // stage reads as a plan of their own mean the same.
+        if problem.says == TOO_DEEP && pulled < MOST && pull_out(&mut draft, &inner, pulled)? {
+            pulled += 1;
+            continue;
+        }
+        let way = way_to(&draft, inner)?;
         box_it(at_way(&mut draft, &way)?, language, query)?;
         broke.push(match &problem.name {
             Some(name) => format!("{}: {name}", problem.says),
@@ -38,14 +49,44 @@ pub fn mended(draft: &Json, language: &str, query: &str) -> Option<(Json, Vec<St
     None
 }
 
-/// The way to the stage that breaks a rule: which of its values each part is.
+/// Makes the rows that a node reads a plan each, with a name. `false` where it
+/// reads none, or they have a name already.
+fn pull_out(draft: &mut Json, node: &[usize], pulled: usize) -> Option<bool> {
+    let &[plans, plan, ..] = node else {
+        return None;
+    };
+    let node = at_way(draft, node)?;
+    let Is::Object(members) = &mut node.kind else {
+        return None;
+    };
+    let mut out = Vec::new();
+    for (key, of) in members {
+        let of: Vec<&mut Json> = match (key.as_str(), &mut of.kind) {
+            ("input" | "left" | "right", _) => vec![of],
+            ("inputs", Is::List(all)) => all.iter_mut().collect(),
+            _ => continue,
+        };
+        for one in of {
+            if !matches!(under(one, "node").map(|n| &n.kind), Some(Is::Str(of)) if of == "ref") {
+                let name = format!("deep::{pulled}::{}", out.len());
+                let named = Plan::named(&name).json();
+                out.push((name, std::mem::replace(one, named)));
+            }
+        }
+    }
+    let some = !out.is_empty();
+    let Is::Object(all) = &mut at_way(draft, &[plans])?.kind else {
+        return None;
+    };
+    all.splice(plan..plan, out);
+    Some(some)
+}
+
+/// The way to the stage that a node is of: which of its values each part is.
 ///
-/// The checker says where a value has the wrong form, but of a rule about what a
-/// plan means only which plan. So this looks for the innermost node that breaks
-/// the same rule on its own, then goes out to the outermost node of its stage:
-/// the nodes that one stage is made of nest in each other and have one place.
-fn way_to(draft: &Json, problem: &Problem) -> Option<Vec<usize>> {
-    let mut way = innermost(draft, draft, problem)?;
+/// The nodes that one stage is made of nest in each other and have one place:
+/// this is the outermost of them.
+fn way_to(draft: &Json, mut way: Vec<usize>) -> Option<Vec<usize>> {
     let mut stage: Option<(usize, (usize, usize))> = None;
     let mut all = vec![draft];
     for &step in &way {
@@ -66,8 +107,10 @@ fn way_to(draft: &Json, problem: &Problem) -> Option<Vec<usize>> {
     Some(way)
 }
 
-/// The way to the innermost node that, as the only plan with no name of its
-/// own, breaks this rule.
+/// The way to the innermost node that breaks this rule on its own.
+///
+/// The checker says where a value has the wrong form, but of a rule about what a
+/// plan means only which plan.
 fn innermost(draft: &Json, of: &Json, problem: &Problem) -> Option<Vec<usize>> {
     for (step, one) in below(of).enumerate() {
         if let Some(mut way) = innermost(draft, one, problem) {
@@ -75,7 +118,7 @@ fn innermost(draft: &Json, of: &Json, problem: &Problem) -> Option<Vec<usize>> {
             return Some(way);
         }
     }
-    (is_open(of) && breaks(draft, of, problem)).then(Vec::new)
+    (under(of, "node").is_some() && breaks(draft, of, problem)).then(Vec::new)
 }
 
 fn breaks(draft: &Json, node: &Json, problem: &Problem) -> bool {
@@ -125,7 +168,9 @@ fn below(of: &Json) -> Box<dyn Iterator<Item = &Json> + '_> {
     }
 }
 
-/// Makes a stage a box over the rows it reads, with the text at its place.
+/// Makes a stage a box over the rows it reads, with the text at its place, and
+/// that of the query: a name in the stage may stand for something that another
+/// part defines, a `let` say, and only the query's text says what.
 fn box_it(stage: &mut Json, language: &str, query: &str) -> Option<()> {
     let written = under(stage, "at").map(copy)?;
     let place = span(&written)?;
@@ -134,7 +179,10 @@ fn box_it(stage: &mut Json, language: &str, query: &str) -> Option<()> {
     let of = Boxed::new(
         language,
         Why::Unsupported,
-        vec![Argument::Of(Term::text(query.get(place.0..place.1)?))],
+        vec![
+            Argument::Of(Term::text(query.get(place.0..place.1)?)),
+            Argument::Named("query".to_owned(), Term::text(query)),
+        ],
     );
     let inputs = inputs.into_iter().map(Plan::drafted).collect();
     let mut made = Plan::boxed(of, inputs, BoxRows::Any).with("at", written);

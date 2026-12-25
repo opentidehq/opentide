@@ -57,7 +57,8 @@ impl Lowering<'_> {
 
     /// `a&&b` asks for both words, wherever they are.
     fn glued(&self, test: Predicate, written: &Written, at: ByteSpan) -> Predicate {
-        if written.glued_and && !written.text.is_empty() {
+        // A search without a word has no words to cut.
+        if written.glued_and && scan::words(&written.text) > 0 {
             let test = self.cut(test, WordPart::AllWords);
             return self.at(test, at);
         }

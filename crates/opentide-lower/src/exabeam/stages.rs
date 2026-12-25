@@ -258,12 +258,36 @@ impl Lowering<'_> {
         self.placed_plan(plan, at)
     }
 
+    /// Says why the name of the result just before is not in the module, and
+    /// whether a statement reads that result by it.
+    fn leave_name(
+        &mut self,
+        previous: Option<(String, ByteSpan)>,
+        from: Option<&(String, ByteSpan)>,
+    ) -> bool {
+        let Some((given, named)) = previous else {
+            return false;
+        };
+        let read = from.is_some_and(|(name, _)| given.eq_ignore_ascii_case(name));
+        let because = if read {
+            "the next statement reads the result it names"
+        } else {
+            "no FROM reads the name"
+        };
+        self.session.leave_out(named, because);
+        read
+    }
+
     fn statement(&mut self, mut plan: Plan, statement: &ast::Statement) -> Plan {
         let at = span(statement.syntax());
         let previous = self.named.take();
         let Some(mut of) = clauses(statement) else {
             self.forget_order();
             self.forget_names();
+            if let Some((_, named)) = previous {
+                self.session
+                    .leave_out(named, "the next stage is a box over the result it names");
+            }
             return self.unread_stage("statement", Why::Unsupported, plan, at);
         };
         if of.select.is_none()
@@ -279,24 +303,20 @@ impl Lowering<'_> {
         if !self.one_of_a_name(&mut of) {
             self.forget_order();
             self.forget_names();
+            self.leave_name(previous, of.from.as_ref());
             return self.unread_stage("SELECT", Why::Unsupported, plan, at);
         }
         if of.grouped() && !self.groups(&of) {
             self.forget_order();
             self.forget_names();
+            self.leave_name(previous, of.from.as_ref());
             return self.unread_stage("GROUP-BY", Why::Unsupported, plan, at);
         }
-        if let Some((name, at)) = &of.from {
+        let read = self.leave_name(previous, of.from.as_ref());
+        if let Some((_, at)) = &of.from {
             // The result just before, by the name it was given, is what a
             // statement reads anyway.
-            if previous
-                .as_ref()
-                .is_some_and(|(given, _)| given.eq_ignore_ascii_case(name))
-            {
-                if let Some((_, named)) = previous {
-                    self.session
-                        .leave_out(named, "the next statement reads the result it names");
-                }
+            if read {
                 self.session
                     .leave_out(*at, "it reads the result just before it");
             } else {
@@ -304,8 +324,6 @@ impl Lowering<'_> {
                 self.forget_order();
                 self.forget_names();
             }
-        } else if let Some((_, named)) = previous {
-            self.session.leave_out(named, "no FROM reads the name");
         }
         plan = self.extracted(plan, &of);
         let early = self.early_aliases(&of);

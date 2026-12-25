@@ -70,8 +70,11 @@ pub fn lower(query: &str, surface: Surface) -> Result<Lowered, Refused> {
         query,
     };
     lowering.outline(expr.clone());
+    let at = span(&expr);
     let meets = lowering.expr(expr, 0);
-    let main = Plan::source(&["events".to_owned()]).filter(meets);
+    let main = Plan::source(&["events".to_owned()])
+        .filter(meets)
+        .at(at, &[]);
     lowering.session.finish(main)
 }
 

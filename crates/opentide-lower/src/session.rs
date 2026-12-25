@@ -351,8 +351,9 @@ impl<'q> Session<'q> {
             Err(broken) => broken,
         };
         // A part that got lost is a bug here, and a box would hide it. A stage
-        // that a module can't say is the query's.
-        if matches!(broken, Broken::Form(_))
+        // that a module can't say is the query's. One that nests too deep for a
+        // module counts as outside the text too.
+        if matches!(broken, Broken::Form(_) | Broken::Span)
             && let Some((draft, mended)) = mended(&kept, &self.profile.language, self.text)
         {
             let guide = Guide::of(&draft, &self.outline);

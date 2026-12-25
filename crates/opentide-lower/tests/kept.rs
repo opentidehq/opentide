@@ -122,6 +122,13 @@ fn a_stage_that_no_module_says_is_a_box_and_the_rest_is_not() {
             "project ['']",
             "a name is expected, a text that is not empty",
         ),
+        // What `k` is stays in the box, for the query's text is there.
+        (
+            "kql",
+            r#"let k = 7 + 1; T | project [''] = k | where b == 1"#,
+            "project [''] = k",
+            "a name is expected, a text that is not empty",
+        ),
         (
             "powerquery",
             "a = 1 | lookup o, o from s by n | filter b == 1",
@@ -134,7 +141,7 @@ fn a_stage_that_no_module_says_is_a_box_and_the_rest_is_not() {
         assert_eq!(lowered.gave_up, None, "{query}");
         assert_eq!(lowered.mended, [why], "{query}");
         let module = lowered.module.write();
-        let boxed = format!(r#""args":[{{"const":"{text}"}}]"#);
+        let boxed = format!(r#""args":[{{"const":"{text}"}},["query",{{"const":"#);
         assert!(module.contains(&boxed), "{query}: {module}");
         assert_eq!(
             module.matches(r#""node":"box""#).count(),
@@ -168,4 +175,20 @@ fn several_such_stages_are_a_box_each() {
     assert!(lowered.gave_up.is_some());
     let text = serde_json::to_string(&many).unwrap();
     assert!(lowered.module.write().contains(&text));
+}
+
+/// Stages that nest too deep in each other become plans of their own, which
+/// loses nothing: neither a box, nor a word that says so.
+#[test]
+fn stages_that_nest_too_deep_are_plans_of_their_own() {
+    let query = r#"let k = unixtime_nanoseconds_todatetime((parsejson(D) has t(""))); s | parse k with "" a | s"#;
+    let lowered = lower("kql", query);
+    assert_eq!(lowered.gave_up, None);
+    assert!(lowered.mended.is_empty(), "{:?}", lowered.mended);
+    let module = lowered.module.write();
+    assert!(module.contains(r#""deep::0::0":{"#), "{module}");
+    assert!(
+        module.contains(r#"{"node":"ref","plan":"deep::0::0"}"#),
+        "{module}"
+    );
 }
