@@ -453,4 +453,4 @@ JsonValue = JsonArray | JsonObject | JsonScalar
 JsonArray = '[' (JsonValue (',' JsonValue)* ','?)? ']'
 JsonObject = '{' (JsonProperty (',' JsonProperty)* ','?)? '}'
 JsonProperty = key:'string' ':' value:JsonValue
-JsonScalar = '-'? value:('string' | 'number' | 'boolean' | 'null')
+JsonScalar = '-'? value:('string' | 'number' | 'boolean' | 'null') more:'string'*

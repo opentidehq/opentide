@@ -22,6 +22,7 @@
 //!
 //! The pass never reports on a query that does not parse.
 
+use crate::syntax::SyntaxKind;
 use crate::{Catalog, Dialect, catalog};
 use foldhash::{HashMap, HashMapExt, HashSet};
 use opentide_core::datasets::glob_matches;
@@ -784,17 +785,37 @@ fn operator_keyword(kind: &str) -> &'static str {
     }
 }
 
-/// The name a quoted identifier holds: `['a b']` and `["a b"]` are `a b`.
+/// The name a quoted identifier holds: `['a b']`, `["a b"]`, `[ 'a b' ]` and
+/// `[@'a b']` are `a b`. An identifier is its own name.
 pub(crate) fn unquote_name(text: &str) -> &str {
     let inner = text
         .strip_prefix('[')
         .and_then(|t| t.strip_suffix(']'))
-        .unwrap_or(text)
-        .trim();
-    inner
-        .strip_prefix(['\'', '"'])
+        .map_or(text, only_string);
+    let bare = inner.strip_prefix(['h', 'H']).unwrap_or(inner);
+    for fence in ["```", "~~~"] {
+        if let Some(name) = bare.strip_prefix(fence).and_then(|t| t.strip_suffix(fence)) {
+            return name;
+        }
+    }
+    let bare = bare.strip_prefix('@').unwrap_or(bare);
+    bare.strip_prefix(['\'', '"'])
         .and_then(|t| t.strip_suffix(['\'', '"']))
         .unwrap_or(inner)
+}
+
+/// The string between a name's brackets, without the blanks and the comments
+/// around it.
+fn only_string(inner: &str) -> &str {
+    let quote = ['\'', '"'];
+    if inner.starts_with(quote) && inner.ends_with(quote) {
+        return inner;
+    }
+    crate::lexer::lex_kql(inner)
+        .iter()
+        .find(|l| SyntaxKind::from_raw(l.kind) == SyntaxKind::STRING)
+        .and_then(|l| inner.get(std::ops::Range::<usize>::from(l.range)))
+        .unwrap_or_else(|| inner.trim())
 }
 
 /// A table, `let`-bound tabular value or ASIM parser named by `word`; `binds`
