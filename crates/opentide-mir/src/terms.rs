@@ -26,7 +26,7 @@ use opentide_semantics::value::{Text, Value as Means, column, listed, over};
 use crate::budget::deeper;
 use crate::called::{Ready, call_within, ready, takes};
 #[cfg(verus_keep_ghost)]
-use crate::called::{is_ready, left_of};
+use crate::called::{fits_arity, is_ready, left_of};
 use crate::columns::{column_of_row, columns, leaves};
 #[cfg(verus_keep_ghost)]
 use crate::family::{
@@ -649,6 +649,7 @@ fn call_of(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
 #[verus_spec(r =>
     requires
         of is ListMap || of is ListFilter,
+        fits_arity(*of, values@.len()),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> is_fate(
             *w.env,

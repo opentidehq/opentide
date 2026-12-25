@@ -6,7 +6,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Stop, each, taken};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::formed::extends;
+use opentide_semantics::formed::{extends, is_base};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function as formal;
 #[cfg(verus_keep_ghost)]
@@ -245,6 +245,11 @@ pub open spec fn holds_terms(f: Function) -> bool {
 pub open spec fn fits_arity(f: Function, many: nat) -> bool {
     let (least, most) = opentide_semantics::formed::arity(function_of(f));
     least <= many && (most matches Some(most) ==> many <= most)
+}
+
+/// Whether it writes numbers in a base there is, where it writes any.
+pub open spec fn has_base(f: Function) -> bool {
+    f matches Function::FormatNumber { base, .. } ==> is_base(base as nat)
 }
 
 } // verus!
@@ -583,6 +588,7 @@ fn as_json(v: &Value) -> Option<Value> {
         is_number(*f),
         fits_arity(*f, args@.len()),
         args@.len() > 0,
+        has_base(*f),
     ensures
         is_function(*g, *f, values_of(*args), None, r),
 )]
@@ -744,6 +750,7 @@ broadcast proof fn lemma_date_part(
         fits_arity(*f, args@.len()),
         args@.len() > 0,
         *f matches Function::Bin { origin: Some(_), .. } ==> origin is Some,
+        has_base(*f),
     ensures
         is_function(*g, *f, values_of(*args), option_ref(origin), r),
 )]
@@ -821,6 +828,7 @@ fn dated(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, Ende
         fits_arity(*f, args@.len()),
         args@.len() > 0,
         *f matches Function::Bin { origin: Some(_), .. } ==> origin is Some,
+        has_base(*f),
     ensures
         is_function(*g, *f, values_of(*args), option_ref(origin), r),
 )]
@@ -911,6 +919,7 @@ fn of_other(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, E
         fits_arity(*f, args@.len()),
         args@.len() > 0,
         *f matches Function::Bin { origin: Some(_), .. } ==> origin is Some,
+        has_base(*f),
     ensures
         is_function(*g, *f, values_of(*args), option_ref(origin), r),
 )]
@@ -1359,7 +1368,12 @@ fn choice(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, End
                 &&& match left {
                     Ready::Done(_) => true,
                     Ready::Whole(made) => made@.len() == args@.len(),
-                    Ready::Each(made) => made@.len() == args@.len() && made@.len() > 0 && made@[0] is List,
+                    Ready::Each(made) => {
+                        &&& made@.len() == args@.len()
+                        &&& made@.len() > 0
+                        &&& made@[0] is List
+                        &&& !formal::reads_lists(function_of(*f))
+                    },
                 }
             },
         },
@@ -1435,6 +1449,7 @@ fn args_of(f: &Function, args: &Vec<Value>) -> Vec<Value> {
         args@.len() > 0,
         args@[0] is List,
         *f matches Function::Bin { origin: Some(_), .. } ==> origin is Some,
+        has_base(*f),
     ensures
         forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
             extends(e, given_of(*g)) && is_inner(*g, *f, option_ref(origin), inner) ==> is_fate(
@@ -1483,6 +1498,7 @@ fn on_elements(
             whole[0]->List_0 == values_of(items),
             forall|k: int| 1 <= k < whole.len() ==> value_of(#[trigger] now@[k]) == whole[k],
             *f matches Function::Bin { origin: Some(_), .. } ==> origin is Some,
+            has_base(*f),
             i <= items@.len(),
             forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
                 extends(e, given_of(*g)) && is_inner(*g, *f, option_ref(origin), inner) ==> #[trigger] each(
@@ -1572,6 +1588,8 @@ fn nothing(_g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, E
     requires
         !holds_terms(*f),
         *f matches Function::Bin { origin: Some(_), .. } ==> origin is Some,
+        has_base(*f),
+        fits_arity(*f, args@.len()),
     ensures
         is_call(*g, *f, values_of(*args), each_element, option_ref(origin), r),
 )]
@@ -1590,6 +1608,8 @@ pub fn call(
     requires
         !holds_terms(*f),
         *f matches Function::Bin { origin: Some(_), .. } ==> origin is Some,
+        has_base(*f),
+        fits_arity(*f, args@.len()),
     ensures
         is_call(*g, *f, values_of(*args), each_element, option_ref(origin), r),
 )]

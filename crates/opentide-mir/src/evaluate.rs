@@ -8,7 +8,7 @@ use opentide_semantics::alert::{self as formal, as_alert, meaning, rows_of, show
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Site, Table, Tuple};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::formed::extends;
+use opentide_semantics::formed::{extends, well_formed};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -23,6 +23,8 @@ use crate::budget;
 #[cfg(verus_keep_ghost)]
 use crate::check::named_once;
 use crate::checked::Checked;
+#[cfg(verus_keep_ghost)]
+use crate::checked::is_form;
 use crate::columns::columns;
 #[cfg(verus_keep_ghost)]
 use crate::columns::outside;
@@ -347,6 +349,7 @@ proof fn lemma_shows(x: Raised, h: formal::Raised, f: World, rule: means::Alert)
 #[verus_spec(r =>
     requires
         module_of(*m).alert == Some(alert_of(*rule)),
+        well_formed(module_of(*m)),
         m.plans@.len() == module_of(*m).plans.dom().len(),
         reads_for(*m, readers@),
         all_started(*t, turns@),
@@ -414,6 +417,7 @@ pub fn evaluate(m: &Checked, t: &Trace, given: &Environment) -> Result<Vec<Raise
     let reads = readers(module);
     proof! {
         lemma_named(named_plans_of(module.plans));
+        reveal(is_form);
     }
     let r = match all_runs(module, given, &reads, t) {
         Err(why) => Err(why),

@@ -480,6 +480,19 @@ fn counts(of: &Function) -> bool {
     }
 }
 
+/// Whether a number is written in a base there is.
+#[verus_spec(r =>
+    ensures
+        r == (function_of(*of) matches means::Function::FormatNumber { base, .. }
+            ==> formed::is_base(base)),
+)]
+fn has_base(of: &Function) -> bool {
+    match of {
+        Function::FormatNumber { base, .. } => matches!(*base, 2 | 8 | 10 | 16),
+        _ => true,
+    }
+}
+
 /// What is wrong with a call.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -497,6 +510,7 @@ fn call(of: &Term) -> Verdict {
         rules! {
             (least <= args.len() && few), "a function has too few arguments, or too many";
             counts(f), "a `unit` is above 0";
+            has_base(f), "a `base` is 2, 8, 10 or 16";
         }
     }
     Ok(())

@@ -8,7 +8,7 @@ use opentide_semantics::alert::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Run, Stop, Table};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::formed::extends;
+use opentide_semantics::formed::{alert_well, extends};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -769,6 +769,7 @@ fn stopped(past: Past, why: Ended) -> Result<Past, Ended> {
         at_start(*w),
         counts_fit(past, *rule),
         !past.off,
+        alert_well(module_of(*w.module), alert_of(*rule)),
     ensures
         r matches Ok(r) ==> counts_fit(r, *rule),
         forall|f: World, h: History| #[trigger] starts(*w, by, f) && #[trigger] past_is(
@@ -976,6 +977,7 @@ proof fn lemma_next(
         at_start(*w),
         counts_fit(past, *rule),
         !past.off,
+        alert_well(module_of(*w.module), alert_of(*rule)),
         reads_for(*w.module, readers@),
     ensures
         r matches Ok(r) ==> counts_fit(r, *rule),
@@ -1032,6 +1034,7 @@ fn ran(
         m.plans@.len() == module_of(*m).plans.dom().len(),
         reads_for(*m, readers@),
         all_started(*t, turns@),
+        alert_well(module_of(*m), alert_of(*rule)),
     ensures
         forall|f: World| f.module == module_of(*m) && #[trigger] extends(f.env, given_of(*env)) ==> match r {
             Ok(r) => past_is(
@@ -1090,6 +1093,7 @@ pub(crate) fn history(
             m.plans@.len() == module.plans.dom().len(),
             reads_for(*m, readers@),
             all_started(*t, turns@),
+            alert_well(module, formal_rule),
             are_behind(behind@, t.events@),
             counts_fit(past, *rule),
             forall|f: World| f.module == module && #[trigger] extends(f.env, given_of(*env)) ==> past_is(
