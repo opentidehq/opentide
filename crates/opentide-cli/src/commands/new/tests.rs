@@ -844,7 +844,9 @@ fn an_existing_file_is_never_overwritten_and_the_option_that_named_it_is_said() 
 #[test]
 fn a_file_that_cannot_be_written_is_named_with_why() {
     let dir = stubbed_workspace();
-    std::fs::write(dir.path().join("plain"), "").unwrap();
+    // The temp folder may be a link; the message names the path from the real one.
+    let root = &dunce::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("plain"), "").unwrap();
     let long = format!("{}.yaml", "a".repeat(300));
     for (path, why) in [
         // Its folder cannot be made.
@@ -853,10 +855,10 @@ fn a_file_that_cannot_be_written_is_named_with_why() {
         (long.as_str(), "File name too long"),
     ] {
         let args = NewArgs {
-            path: Some(dir.path().join(path).to_string_lossy().into_owned()),
+            path: Some(root.join(path).to_string_lossy().into_owned()),
             ..watch("threat")
         };
-        let report = in_dir(&args, dir.path());
+        let report = in_dir(&args, root);
         assert_eq!(
             refused(&report),
             (
@@ -872,8 +874,8 @@ fn a_file_that_cannot_be_written_is_named_with_why() {
         );
     }
     // The catalogue's own folder: no option named it.
-    std::fs::write(dir.path().join("objects/threats"), "").unwrap();
-    let report = in_dir(&watch("threat"), dir.path());
+    std::fs::write(root.join("objects/threats"), "").unwrap();
+    let report = in_dir(&watch("threat"), root);
     let (_, code, argument, _) = refused(&report);
     assert_eq!((code, argument), (PATH_NOT_WRITABLE, None));
 }

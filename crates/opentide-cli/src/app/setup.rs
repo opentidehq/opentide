@@ -593,8 +593,8 @@ mod tests {
                 "--path", "other",
             ],
         );
-        // Not a usage error: the command runs, and fails only for want of a
-        // network.
+        // Not a usage error: the command runs, and fails at the proxy above,
+        // which is no address.
         assert_eq!(code, 1, "{stdout}{stderr}");
         let document: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(document["command"], "setup skills discover", "{document}");
