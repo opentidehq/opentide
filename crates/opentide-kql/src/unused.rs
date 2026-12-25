@@ -71,21 +71,21 @@ pub(crate) fn check(nodes: &[SyntaxNode], lines: &LineIndex<'_>, out: &mut Vec<D
 
 /// Where a query names things: byte offsets, in order.
 #[derive(Default)]
-struct Reads {
+struct Reads<'a> {
     /// Each name a `let` defines, and where it is read.
-    names: HashMap<String, Vec<usize>>,
+    names: HashMap<&'a str, Vec<usize>>,
     /// Each source that may read a view without naming it.
     patterns: Vec<usize>,
     /// Each query statement.
     queries: Vec<usize>,
 }
 
-impl Reads {
+impl<'a> Reads<'a> {
     // unproved(pending #5382)
-    fn of(nodes: &[SyntaxNode], lets: &[(ast::LetStatement, SyntaxToken)]) -> Self {
+    fn of(nodes: &[SyntaxNode], lets: &'a [(ast::LetStatement, SyntaxToken)]) -> Self {
         let mut reads = Self::default();
         for (_, name) in lets {
-            reads.names.insert(name_text(name).to_owned(), Vec::new());
+            reads.names.insert(name_text(name), Vec::new());
         }
         for node in nodes {
             match node.kind() {

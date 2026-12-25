@@ -1386,7 +1386,6 @@ impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
         if let Some(files) = files.filter(|_| !blocks.is_empty()) {
             let others = files.iter().filter(|path| !(self.in_scope)(path));
             let loading = Loading {
-                query_check: None,
                 compare: self.compare,
                 ..self.of_others()
             };
