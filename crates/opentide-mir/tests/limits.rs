@@ -413,3 +413,109 @@ fn ordinary_rules_on_wide_rows_are_evaluated() {
     let got = given(&json!({"main": plan}), &events(200, long), None);
     assert_eq!(got.map_or(0, |alerts| alerts[0].rows.len()), 200);
 }
+
+fn running(agg: &str) -> Json {
+    json!({"node": "window", "input": source(), "partition": [], "order": by_time(),
+        "frame": {"rows": [null, 0]},
+        "aggs": [{"name": "d", "agg": agg, "of": field("k")}]})
+}
+
+/// This many characters of text.
+fn text(long: usize) -> impl Fn(usize) -> Row {
+    move |_| vec![("k".to_owned(), Value::Str("x".repeat(long)))]
+}
+
+/// What an aggregate read is given back with each row and each column, or a
+/// window over some hundred texts would hold all it ever read.
+#[test]
+fn ordinary_aggregates_on_long_texts_are_evaluated() {
+    let window = given(
+        &json!({"main": running("max")}),
+        &events(200, text(20_000)),
+        None,
+    );
+    assert_eq!(window.map_or(0, |alerts| alerts[0].rows.len()), 200);
+
+    let aggs: Vec<Json> = (0..20)
+        .map(|k| json!({"name": format!("d{k}"), "agg": "any", "of": field("k")}))
+        .collect();
+    let group = json!({"node": "group", "input": source(), "keys": [], "aggs": aggs,
+        "on_empty": "row"});
+    let got = given(&json!({"main": group}), &events(200, text(50_000)), None);
+    assert_eq!(got.map_or(0, |alerts| alerts[0].rows.len()), 1);
+}
+
+/// The state of a `scan` takes the place of the one before.
+#[test]
+fn a_scan_that_carries_a_long_list_is_evaluated() {
+    let names: Vec<String> = (0..500).map(|i| format!("{i:01000}")).collect();
+    let mut scan = state(&json!({"const": names}), &field("n"));
+    scan["emit"] = json!({"lit": false});
+    let got = given(&json!({"main": scan}), &events(700, user), None);
+    assert_eq!(got.map_or(9, |alerts| alerts[0].rows.len()), 0);
+}
+
+/// An aggregate that reads each element holds them all before it gives one value.
+#[test]
+fn elements_that_an_aggregate_reads_lack_budget() {
+    let many: Vec<usize> = (0..3_000).collect();
+    let aggs = json!([{"name": "n", "agg": "max", "of": {"const": many}, "elements": "each"}]);
+    let group = json!({"node": "group", "input": source(), "keys": [], "aggs": aggs,
+        "on_empty": "row"});
+    assert!(matches!(
+        given(&json!({"main": group}), &events(200, user), Some(15_000)),
+        Err(Lacks::Budget)
+    ));
+}
+
+/// Each row that a `scan` gives out holds a copy of its state.
+#[test]
+fn a_scan_that_shows_a_long_list_lacks_budget() {
+    let names: Vec<String> = (0..500).map(|i| format!("{i:01000}")).collect();
+    let scan = state(&json!({"const": names}), &field("n"));
+    assert!(matches!(
+        given(&json!({"main": scan}), &events(600, user), None),
+        Err(Lacks::Budget)
+    ));
+}
+
+/// What later runs know of an alert is held beside the alert, its keys too.
+#[test]
+fn alerts_that_later_runs_know_lack_budget() {
+    let alert = json!({"schedule": {"every": "1m", "lookback": "100h"}, "unit": "row",
+        "dedup": {"by": [{"run": "now"}, field("n"), field("k")], "for": null}});
+    let mut trace = events(20, |i| {
+        let mut row = text(200_000)(i);
+        row.push(("n".to_owned(), Value::Int(i64::try_from(i).unwrap())));
+        row
+    });
+    let end = trace.times[0];
+    trace.times = (0..25).map(|run| end + run * MINUTE).collect();
+    let plans = json!({"main": source()});
+    assert!(matches!(
+        raised(&plans, &alert, &trace, None),
+        Err(Lacks::Budget)
+    ));
+    trace.times.truncate(3);
+    assert_eq!(
+        raised(&plans, &alert, &trace, None).map_or(0, |all| all.len()),
+        60
+    );
+}
+
+/// What the caller gives is looked at first, also for a query without an alert.
+#[test]
+fn a_given_value_that_nests_too_deep_lacks_depth() {
+    let mut deep = Value::Int(1);
+    for _ in 0..10_000 {
+        deep = Value::List(vec![deep]);
+    }
+    let deep = std::cell::RefCell::new(Some(deep));
+    let trace = events(1, |_| {
+        vec![("k".to_owned(), deep.borrow_mut().take().unwrap())]
+    });
+    assert!(matches!(
+        given(&json!({"main": source()}), &trace, None),
+        Err(Lacks::Depth)
+    ));
+}

@@ -22,12 +22,13 @@ use crate::given::{Ended, Environment, Lacks};
 use crate::scope::{Here, Scope};
 
 /// The steps an evaluation may take when nobody says how many. A step is a
-/// plan, a term, a test or 1 KB made: this many take some seconds.
+/// plan, a term, a test or 4 KB made: this many take some seconds.
 #[verus_verify]
 pub const DEFAULT_BUDGET: u64 = 20_000_000;
 
 /// The bytes an evaluation may hold at one time, counted by the size of its
-/// values and rows. What it really takes is up to about twice as much.
+/// values and rows. It is what the nodes are known to keep, not what the
+/// allocator gives out: a node may hold a copy more of what it is making.
 #[verus_verify]
 const MOST_HELD: u64 = 1 << 30;
 
@@ -114,7 +115,7 @@ impl Budget {
             r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget),
     {
         self.leave(self.held().saturating_add(bytes))?;
-        self.spend(bytes / 1024)
+        self.spend(bytes / 4096)
     }
 
     /// Takes the steps of making this many rows, which take memory too.

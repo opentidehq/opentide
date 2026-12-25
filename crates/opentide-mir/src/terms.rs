@@ -526,6 +526,7 @@ fn preds(w: &Here<'_>, xs: &Vec<Predicate>, at: Scope<'_>) -> Result<Vec<Truth>,
 }
 
 /// The values of a box's arguments.
+#[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
     ensures
         all_give(*w, at, of_arguments(arguments_of(*xs)), xs@.len(), to_values(r)),
@@ -1078,8 +1079,9 @@ fn tested(w: &Here<'_>, p: &Test, at: Scope<'_>) -> Result<Truth, Ended> {
     }
     let v = term(w, &p.test, at)?;
     let values = terms(w, &p.values, at)?;
-    hold_test(w.budget, &v, &values)?;
-    match test(testing(w.env, p)?, &v, &values) {
+    let of = testing(w.env, p)?;
+    hold_test(w.budget, of.by.op, &v, &values)?;
+    match test(of, &v, &values) {
         Some(t) => Ok(t),
         None => Err(Ended::Lacks(Lacks::Function(Kernel::LetterCase))),
     }
@@ -1162,7 +1164,7 @@ pub open(crate) spec fn to_truths_if(r: Result<Option<Vec<Truth>>, Ended>) -> Re
                 s,
             ),
         ),
-    decreases w.left, *p, 5nat,
+    decreases w.left, *p, 6nat,
 )]
 fn said_of_each(
     w: &Here<'_>,
@@ -1202,7 +1204,7 @@ fn said_of_each(
 #[verus_spec(r =>
     ensures
         all_give(*w, at, of_said(predicate_of(*p), name@, values_of(*items)), items@.len(), to_truths(r)),
-    decreases w.left, *p, 4nat,
+    decreases w.left, *p, 5nat,
 )]
 fn said_of_items(
     w: &Here<'_>,
@@ -1269,7 +1271,7 @@ fn said_of_items(
                 r,
                 formal::pred(f, predicate_of(*p), s.part(1).element(i, name@, value_of(*v))),
             ),
-    decreases w.left, *p, 3nat,
+    decreases w.left, *p, 4nat,
 )]
 fn of_one(
     w: &Here<'_>,

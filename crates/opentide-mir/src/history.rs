@@ -1023,7 +1023,7 @@ pub(crate) fn history(
         }
         let turn = &turns[i];
         budget.spend(t.events.len() as u64 / 8)?;
-        let had = past.raised.len();
+        let had = (past.raised.len(), past.known.len());
         let events = arrived(t, turn.times.now);
         let w = Here {
             module: m,
