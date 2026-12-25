@@ -2108,8 +2108,11 @@ async fn create(
     let name = rule.body.get("name").map(Json::to_text).unwrap_or_default();
     let quoted = opentide_schema::configuration::repr::quote(&name);
     outcome.calls.push("POST");
-    let sent = listings.now();
-    match post(session, rule, &quoted).await? {
+    let answer = post(session, rule, &quoted).await?;
+    // After the answer, not before the create: a listing that another rule's
+    // deploy began while the create was on its way can lack its rule.
+    let answered = listings.now();
+    match answer {
         Posted::Created(rule_id) => posted(session, rule, outcome, listings, rule_id),
         Posted::Failed(failure) => outcome.failure = Some(failure),
         Posted::Unconfirmed(unconfirmed) => {
@@ -2117,7 +2120,7 @@ async fn create(
                 session,
                 rule,
                 outcome,
-                (listings, sent),
+                (listings, answered),
                 (&quoted, unconfirmed),
             )
             .await?;
@@ -2161,7 +2164,7 @@ fn created(outcome: &mut RuleOutcome, rule_id: String) {
 }
 
 /// A create Datadog did not confirm, looked for among the org's custom
-/// rules listed after it was sent (`sent`), by the rule's uuid tag: none, it
+/// rules listed after it failed (`answered`), by the rule's uuid tag: none, it
 /// is sent once more; one, its id is recorded ([`CREATE_CONFIRMED`]); more,
 /// the rule fails naming them ([`RULE_DUPLICATED`]). A listing that fails
 /// leaves the create *unconfirmed*.
@@ -2169,7 +2172,7 @@ async fn recover(
     session: &Session<'_>,
     rule: &RuleDeploy,
     outcome: &mut RuleOutcome,
-    (listings, sent): (&Listings, Moment),
+    (listings, answered): (&Listings, Moment),
     (quoted, unconfirmed): (&str, Event),
 ) -> Result<(), Failure> {
     let Some(tag) = uuid_tag(&rule.body) else {
@@ -2178,7 +2181,10 @@ async fn recover(
     };
     outcome.calls.push("GET rules");
     let key = listing_key(session);
-    let listed = match listings.after(&key, sent, || session.list_rules()).await {
+    let listed = match listings
+        .after(&key, answered, || session.list_rules())
+        .await
+    {
         Ok(listed) => listed,
         Err(Failure::NoAnswer(ConnectorError::Cancelled)) => {
             return Err(Failure::NoAnswer(ConnectorError::Cancelled));
@@ -2188,7 +2194,7 @@ async fn recover(
             return Ok(());
         }
     };
-    // The org was listed whole after the create was sent: the same proved
+    // The org was listed whole after the create failed: the same proved
     // reading as a lookup before a create.
     match settle_unconfirmed(marked_ids(&listed, &tag)) {
         Settled::Create => {
