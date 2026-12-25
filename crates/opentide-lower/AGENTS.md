@@ -17,6 +17,7 @@ schemas and definitions are given to it, never fetched.
 | `form` | a builder for every node, term, test and aggregate; a constructor asks for each key the specification requires |
 | `made` | ghost only: what the JSON that `form` writes is read as, in the words a language's proof uses |
 | `told` | ghost only: what a predicate tells of a row, the lemmas a language's proof is made of |
+| `told::exact` | ghost only: which outcomes a predicate may have, for a bare `not` and for a box that can stop its row |
 | `clock` | ghost only: a time or a duration that a module writes is read back as the same |
 | `indexed` | ghost only: what Elasticsearch finds for a literal beside a field, for Kibana KQL, Lucene and EQL |
 | `pattern` | a pattern with `*` as a test of a whole value, proved |
@@ -89,8 +90,9 @@ read the modules in them.
   `settle` and `not` of it, `present` and `not` of it, `truth`, an open predicate, the usual test
   (`lemma_tests_tell`), the functions `get`, `type_of`, `add` and `subtract`, and a box that fails as `missing` (`lemma_asks_worth`,
   under `admits`). The others (`every`, `choose`, …) are added by the language that needs
-  them first. `true_when` takes false and unknown as one: under a bare `not`, or in a language with
-  three truth values, say the third apart.
+  them first. `true_when` takes false and unknown as one: under a bare `not`, in a language with
+  three truth values, or with a box that can stop, say which outcomes there may be
+  (`told::exact::may_be`). `lemma_settled` is how the two relate.
 - `kuery` is the example to follow: `kuery/meaning.rs` is the meaning, and `alerting` has the
   theorem of a whole query, down to the events its module gives. Keep nothing but the parser outside
   that function: what stands around a theorem can be wrong and no proof says so.
