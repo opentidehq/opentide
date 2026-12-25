@@ -282,6 +282,7 @@ corpus coverage: 358 codes in scope, 321 with a fault kind, 37 with no fault kin
 | `schema_validation` | validation, configuration, query | `schema-validation-description`, `schema-validation-threat-impact`, `schema-validation-reviewed-on-1-0`, `schema-validation-reviewed-word`, `reviewed-impossible-date`, `sysdig-constraint-priority`, `sysdig-constraint-rule-shape`, `sysdig-constraint-tuning-keys`, `sysdig-constraint-exception-shape`, `sysdig-constraint-definition-name`, `sysdig-constraint-definition-duplicate`, `sysdig-constraint-definition-order`, `sysdig-constraint-list-in-value`, `compile-invalid-rule-frequency`, `combo-uuid-and-schema`, `config-schema-validation-platform`, `harfanglab-rule-kind`, `harfanglab-yara-form`, `harfanglab-yara-section-header`, `harfanglab-yara-import`, `harfanglab-yara-rule-name` | 105 |
 | `scope_no_match` | validation | `scope-no-match` | 1 |
 | `sharing_directory` | validation | `sharing-directory` | 1 |
+| `spl_command_arguments` | query | `spl-command-arguments` | 5 |
 | `spl_command_without_pipe` | query | `spl-command-without-pipe` | 5 |
 | `spl_dataset_not_declared` | query | `spl-dataset-not-declared` | 5 |
 | `spl_empty_command` | query | `spl-empty-command`, `spl-empty-command-hunt` | 10 |

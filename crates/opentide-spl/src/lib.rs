@@ -9,6 +9,7 @@
     reason = "imported from language-server with public items undocumented: crates/AGENTS.md, Lints"
 )]
 
+mod arguments;
 mod assist;
 mod catalog;
 mod check;

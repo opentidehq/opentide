@@ -4347,6 +4347,8 @@ pub mod codes {
             => "An eval or where expression with a value of the wrong type, which Splunk refuses.";
         SPL_FUNCTION_ARGUMENTS = "spl_function_arguments"
             => "An eval function with too few or too many arguments, which Splunk refuses.";
+        SPL_COMMAND_ARGUMENTS = "spl_command_arguments"
+            => "An argument of a command that Splunk refuses, such as a field listed twice.";
         SPL_UNKNOWN_FUNCTION = "spl_unknown_function" suggests Replacement
             => "A function Splunk's eval and where do not have.";
         SPL_WILDCARD = "spl_wildcard"
