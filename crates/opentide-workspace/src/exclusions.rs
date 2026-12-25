@@ -15,6 +15,7 @@
 use indexmap::IndexMap;
 use opentide_core::codes;
 use opentide_core::json::Json;
+use opentide_core::stitched::{Piece, Stitched};
 use opentide_kql::filters;
 use opentide_schema::configuration::exclusions::WorkspaceExclusions;
 use opentide_schema::objects::platform::Exclusion;
@@ -359,13 +360,54 @@ pub fn compile_with(
     tenant: &str,
     date: jiff::civil::Date,
 ) -> Result<String, Vec<Finding>> {
+    written_with(base, exclusions, shared, target, tenant, date).map(|written| written.query)
+}
+
+/// A query with its exclusions, and whose each part of it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Written {
+    /// The query, as [`compile_with`] gives it.
+    pub query: String,
+    /// The pieces of `query` that are the author's, and those each entry adds, by
+    /// its place in `entries`. What is in no piece joins them.
+    pub pieces: Vec<Piece>,
+    /// The entries that apply, each with its home ([`RULE_SOURCE`] or
+    /// [`WORKSPACE_SOURCE`]) and its name.
+    pub entries: Vec<(&'static str, String)>,
+}
+
+impl Written {
+    /// `base` with no entry.
+    pub fn alone(base: &str) -> Self {
+        let (query, pieces) = Stitched::around(base).query(0, base.len()).done();
+        Self {
+            query,
+            pieces,
+            entries: Vec::new(),
+        }
+    }
+}
+
+/// [`compile_with`], with whose each part of the query is.
+///
+/// # Errors
+///
+/// [`compile_with`]'s.
+pub fn written_with(
+    base: &str,
+    exclusions: &[Exclusion],
+    shared: &[Exclusion],
+    target: &Target,
+    tenant: &str,
+    date: jiff::civil::Date,
+) -> Result<Written, Vec<Finding>> {
     let twice = in_both(exclusions, shared);
     if !twice.is_empty() {
         return Err(twice);
     }
     let assembled = assembled(base, exclusions, shared, target, tenant, date);
     if assembled.faults.is_empty() {
-        Ok(assembled.compiled)
+        Ok(assembled.written)
     } else {
         Err(assembled
             .faults
@@ -402,7 +444,7 @@ fn applicable<'e>(
 /// The text one tenant's entries compile to, faulty or not; empty when the
 /// platform cannot write one of them, so nothing is sent.
 struct Assembled {
-    compiled: String,
+    written: Written,
     faults: Vec<Fault>,
 }
 
@@ -415,7 +457,7 @@ fn uncompiled(target: &Target) -> Assembled {
         refusal(platform, None).unwrap_or_default()
     };
     Assembled {
-        compiled: String::new(),
+        written: Written::alone(""),
         faults: vec![Fault {
             finding: Finding {
                 code: codes::EXCLUSION_UNSUPPORTED,
@@ -441,7 +483,7 @@ fn assembled(
     let (own, file) = applicable(exclusions, shared, tenant, date);
     if own.is_empty() && file.is_empty() {
         return Assembled {
-            compiled: base.to_owned(),
+            written: Written::alone(base),
             faults: Vec::new(),
         };
     }
@@ -509,20 +551,34 @@ fn assembled(
     }
     if unwritten {
         return Assembled {
-            compiled: String::new(),
+            written: Written::alone(""),
             faults,
         };
     }
-    let written: Vec<Term<'_>> = terms.iter().map(|(_, _, term)| term.clone()).collect();
-    let compiled = language.assemble(base, &lets, &written);
+    let all: Vec<Term<'_>> = terms.iter().map(|(_, _, term)| term.clone()).collect();
+    let (query, pieces) = language.assemble(base, &lets, &all).done();
     if faults
         .iter()
         .all(|fault| fault.finding.code == codes::EXCLUSION_ADDS_ALERTS)
-        && let Some(error) = language_fault(language, base, &compiled)
+        && let Some(error) = language_fault(language, base, &query)
     {
         faults.push(attributed(language, base, &lets, &terms, &error));
     }
-    Assembled { compiled, faults }
+    let entries = terms
+        .iter()
+        .map(|(index, entry, _)| {
+            let home = index.map_or(WORKSPACE_SOURCE, |_| RULE_SOURCE);
+            (home, entry.name.clone())
+        })
+        .collect();
+    Assembled {
+        written: Written {
+            query,
+            pieces,
+            entries,
+        },
+        faults,
+    }
 }
 
 /// `exclusion_adds_alerts` of each applicable entry, by its index in the
@@ -674,8 +730,14 @@ impl Language {
         }
     }
 
-    /// `base` with `terms`, of which there is at least one.
-    fn assemble(self, base: &str, lets: &IndexMap<String, String>, terms: &[Term<'_>]) -> String {
+    /// `base` with `terms`, of which there is at least one: each writes what it adds
+    /// as the entry of its place in `terms`.
+    fn assemble<'q>(
+        self,
+        base: &'q str,
+        lets: &IndexMap<String, Bound>,
+        terms: &[Term<'_>],
+    ) -> Stitched<'q> {
         match self {
             Self::Kql(_) => kql::assemble(base, lets, terms),
             Self::Spl => spl::assemble(base, terms),
@@ -683,7 +745,7 @@ impl Language {
             Self::Datadog => datadog::assemble(base, terms),
             Self::Yaral => yaral::assemble(base, terms),
             Self::Esql => esql::assemble(base, terms),
-            Self::ElasticFilters => elastic::assemble(terms),
+            Self::ElasticFilters => elastic::assemble(base, terms),
         }
     }
 
@@ -721,39 +783,62 @@ impl Language {
     }
 }
 
-/// The stages of a pipeline language: one `head` of the `match` terms joined
-/// by `or`, closed by `)`, then each `raw` text.
-fn stages(query: &mut String, head: &str, or: &str, terms: &[Term<'_>]) {
-    let matched: Vec<&str> = terms
+/// The stages of a pipeline language: `base`, then one `head` of the `match`
+/// terms joined by `or`, closed by `tail`, then each `raw` text.
+fn stages<'q>(
+    mut query: Stitched<'q>,
+    base: &'q str,
+    [head, or, tail]: [&str; 3],
+    terms: &[Term<'_>],
+) -> Stitched<'q> {
+    query = query.query(0, base.trim_end().len());
+    let matched = terms
         .iter()
-        .filter_map(|term| match term {
-            Term::Matched(text) => Some(text.as_str()),
+        .enumerate()
+        .filter_map(|(at, term)| match term {
+            Term::Matched(text) => Some((at, text)),
             Term::Raw(_) | Term::Clause(_) => None,
-        })
-        .collect();
-    if !matched.is_empty() {
-        query.push_str(&format!("\n{head}{})", matched.join(or)));
+        });
+    let mut joined = false;
+    for (at, text) in matched {
+        query = query.glue(if joined { or } else { "\n" });
+        if !joined {
+            query = query.glue(head);
+        }
+        query = query.entry(at, text);
+        joined = true;
     }
-    for term in terms {
+    if joined {
+        query = query.glue(tail);
+    }
+    for (at, term) in terms.iter().enumerate() {
         if let Term::Raw(raw) = term {
-            query.push('\n');
-            query.push_str(raw.trim());
+            query = query.glue("\n").entry(at, raw.trim());
         }
     }
+    query
 }
 
 /// The query of an expression language: `(<base>) {negation}(E1) OR (E2))`,
 /// a `raw` one more bracketed term.
-fn expression(base: &str, negation: &str, terms: &[Term<'_>]) -> String {
-    let groups: Vec<String> = terms
-        .iter()
-        .map(|term| match term {
-            Term::Matched(text) => text.clone(),
-            Term::Raw(raw) => format!("({})", raw.trim()),
-            Term::Clause(clause) => clause.to_compact(),
-        })
-        .collect();
-    format!("({}) {negation}{})", base.trim(), groups.join(" OR "))
+fn expression<'q>(base: &'q str, negation: &str, terms: &[Term<'_>]) -> Stitched<'q> {
+    let from = base.len() - base.trim_start().len();
+    let mut query = Stitched::around(base)
+        .glue("(")
+        .query(from, from + base.trim().len())
+        .glue(") ")
+        .glue(negation);
+    for (at, term) in terms.iter().enumerate() {
+        if at > 0 {
+            query = query.glue(" OR ");
+        }
+        query = match term {
+            Term::Matched(text) => query.entry(at, text),
+            Term::Raw(raw) => query.entry(at, &format!("({})", raw.trim())),
+            Term::Clause(clause) => query.entry(at, &clause.to_compact()),
+        };
+    }
+    query.glue(")")
 }
 
 /// Why `raw` is no filter of an expression language: it is one expression
@@ -888,7 +973,7 @@ pub fn variants(
                     .cloned()
                     .collect(),
                 entries,
-                compiled: assembled.compiled,
+                compiled: assembled.written.query,
                 faults: assembled.faults,
             }
         })
@@ -989,12 +1074,22 @@ fn raw_faults(language: Language, applicable: &[(usize, &Exclusion)]) -> Vec<Fin
         .collect()
 }
 
-fn lets(applicable: &[(usize, &Exclusion)]) -> IndexMap<String, String> {
-    let mut lets = IndexMap::new();
-    for (_, entry) in applicable {
+/// What a `let` binds, and the first entry that has it, by its place among those
+/// that apply.
+struct Bound {
+    literal: String,
+    entry: usize,
+}
+
+fn lets(applicable: &[(usize, &Exclusion)]) -> IndexMap<String, Bound> {
+    let mut lets: IndexMap<String, Bound> = IndexMap::new();
+    for (at, (_, entry)) in applicable.iter().enumerate() {
         for (name, value) in entry.r#let.iter().flatten() {
             if let Some(literal) = let_literal(value.node().value()) {
-                lets.insert(name.clone(), literal);
+                // Two entries may bind one name to one value (`let_faults`).
+                lets.entry(name.clone())
+                    .and_modify(|bound| bound.literal.clone_from(&literal))
+                    .or_insert(Bound { literal, entry: at });
             }
         }
     }
@@ -1019,12 +1114,14 @@ fn language_fault(language: Language, base: &str, compiled: &str) -> Option<Stri
 fn attributed(
     language: Language,
     base: &str,
-    lets: &IndexMap<String, String>,
+    lets: &IndexMap<String, Bound>,
     terms: &[(Option<usize>, &Exclusion, Term<'_>)],
     error: &str,
 ) -> Fault {
     let at_fault = terms.iter().find(|(_, _, term)| {
-        let query = language.assemble(base, lets, std::slice::from_ref(term));
+        let (query, _) = language
+            .assemble(base, lets, std::slice::from_ref(term))
+            .done();
         language_fault(language, base, &query).is_some()
     });
     let (named, culprit, index) = match at_fault {
