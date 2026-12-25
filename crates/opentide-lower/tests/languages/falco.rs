@@ -452,6 +452,25 @@ fn a_macro_that_calls_itself_is_a_box() {
     }
 }
 
+/// Falco joins the texts of a condition and its fragment, and `or` binds last.
+/// An appended `and` after a condition with an `or` of its own would join only
+/// the last part of it, so that is a box. An appended `or` never does.
+#[test]
+fn a_fragment_after_a_condition_with_an_or() {
+    let with = json!({"appends_to": "evt.type = open or evt.type = execve"});
+    for query in [
+        "and proc.name = bash",
+        "and proc.name = bash or proc.name = sh",
+    ] {
+        let all = boxes_of(query, &with);
+        assert_eq!(all.len(), 1, "{query}: {all:?}");
+        assert_eq!(all[0]["box"], "tuned_rule_condition", "{query}");
+    }
+    for query in ["or proc.name = bash", " \t\nor proc.name = bash"] {
+        assert_eq!(boxes_of(query, &with), Vec::<Value>::new(), "{query}");
+    }
+}
+
 /// Every box of a module, wherever it stands.
 fn boxes(of: &Value, into: &mut Vec<Value>) {
     match of {

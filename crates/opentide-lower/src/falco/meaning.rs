@@ -1999,9 +1999,39 @@ pub open spec fn may_except(q: Asked, of: Exception, b: bool, room: Room) -> boo
     }
 }
 
-/// Whether the condition that a text is appended to stays one part of it: "Falco
-/// joins the texts".
-pub uninterp spec fn stays_whole(d: Definitions, fragment: Text) -> bool;
+/// A text from its first character on that `lex_blank` of libsinsp does not
+/// skip.
+pub open spec fn past_blanks(s: Text) -> Text
+    decreases s.len(),
+{
+    if s.len() > 0 && (s[0] == ' ' || s[0] == '\t' || s[0] == '\u{8}' || s[0] == '\r' || s[0]
+        == '\n') {
+        past_blanks(s.skip(1))
+    } else {
+        s
+    }
+}
+
+/// Whether a fragment joins its condition with `or`.
+pub open spec fn joins_with_or(fragment: Text) -> bool {
+    let of = past_blanks(fragment);
+    of.len() >= 2 && of[0] == 'o' && of[1] == 'r'
+}
+
+/// Whether the condition that a fragment is appended to stays one part of the
+/// whole. Falco joins the two texts with a blank and reads them as one
+/// condition. `or` binds last, so what stands before an appended `or` is one
+/// part. An appended `and` joins only the last part of a condition that is an
+/// `or`, so the condition has to be given, be one by itself and be no `or`.
+pub open spec fn stays_whole(d: Definitions, fragment: Text) -> bool {
+    joins_with_or(fragment) || match d.appends_to {
+        Some(base) => match condition_in(base@) {
+            Some((of, shift)) => shift == 0 && !(of is Or),
+            None => false,
+        },
+        None => false,
+    }
+}
 
 /// What the condition of a rule may come to, a text of its own or one that is
 /// appended to the condition of another.

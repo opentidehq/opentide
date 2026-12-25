@@ -87,6 +87,7 @@ use meaning::{
     host_says, macro_text, may, may_alert, may_except, may_meet, may_pass, may_say, source_of,
     stays_whole,
 };
+use number::letters;
 use part::Written;
 #[cfg(verus_keep_ghost)]
 use part::{lemma_may_part, may_join, may_part, turns};
@@ -1610,24 +1611,48 @@ fn alone(text: &str) -> Option<Expr> {
 }
 
 /// Whether the condition a fragment is appended to can be read as one
-/// part of it: `or` binds last, so an appended `or` always can, and an
-/// appended `and` only where the condition has no `or` of its own.
-// unproved(library): `opentide-falco` reads the condition
-#[verus_verify(external_body)]
+/// part of it.
 #[verus_spec(r =>
     ensures
         r == stays_whole(*d, fragment@),
 )]
 fn stands_alone(d: &Definitions, fragment: &str) -> bool {
-    if fragment.trim_start().starts_with("or") {
+    if joins_with_or(fragment) {
         return true;
     }
-    d.appends_to.as_deref().is_some_and(|condition| {
-        matches!(
-            opentide_falco::condition(condition),
-            Ok((ref ast, 0)) if !matches!(ast, Expr::Or(..))
-        )
-    })
+    match &d.appends_to {
+        Some(condition) => match alone(condition) {
+            Some(ast) => !matches!(ast, Expr::Or(..)),
+            None => false,
+        },
+        None => false,
+    }
+}
+
+/// Whether a fragment joins its condition with `or`.
+#[verus_spec(r =>
+    ensures
+        r == meaning::joins_with_or(fragment@),
+)]
+fn joins_with_or(fragment: &str) -> bool {
+    let all = letters(fragment);
+    let mut i = 0;
+    proof! { assert(all@.skip(0) =~= fragment@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            all@ == fragment@,
+            meaning::past_blanks(all@.skip(i as int)) == meaning::past_blanks(fragment@),
+        ensures
+            i <= all@.len(),
+            meaning::past_blanks(fragment@) == all@.skip(i as int),
+        decreases all@.len() - i
+    ))]
+    while i < all.len() && matches!(all[i], ' ' | '\t' | '\u{8}' | '\r' | '\n') {
+        proof! { assert(all@.skip(i as int).skip(1) =~= all@.skip(i + 1)); }
+        i += 1;
+    }
+    all.len() - i >= 2 && all[i] == 'o' && all[i + 1] == 'r'
 }
 
 /// What a module says it read of the context.

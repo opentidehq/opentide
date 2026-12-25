@@ -4151,6 +4151,55 @@
   ]
  },
  {
+  "name": "an appended or after a condition of two parts",
+  "query": "and proc.pid = 1 or proc.name = b",
+  "with": {
+   "appends_to": "evt.type = open and proc.name = a"
+  },
+  "covers": [
+   "name::macro",
+   "connective::or"
+  ],
+  "says": "documented",
+  "source": "https://github.com/falcosecurity/falco/blob/b3c37fe82155ce58b6c4fb440b2a72559bb7453f/userspace/engine/rule_loader_collector.cpp",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "evt.type": "open",
+     "proc.name": "a",
+     "proc.pid": 1
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "evt.type": "open",
+     "proc.name": "a",
+     "proc.pid": 2
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "b"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "evt.type": "open",
+     "proc.name": "c",
+     "proc.pid": 1
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
   "name": "an appended and before an or",
   "query": "and proc.name = a or proc.name = b",
   "with": {
