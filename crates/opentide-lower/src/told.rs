@@ -60,18 +60,19 @@ pub open spec fn alike(a: Scope, b: Scope) -> bool {
     a.row == b.row && a.of == b.of && a.params == b.params && a.elements == b.elements
 }
 
-/// Whether a predicate is true exactly when `holds`, wherever in the module it
-/// stands. A run that it stops has no row to tell of.
+/// Whether a predicate always gives a truth value, true exactly when `holds`,
+/// wherever in the module it stands. One that stops its row or its run tells
+/// nothing: a row lost that way would be a wrong translation nobody sees.
 #[verifier::opaque]
 pub open spec fn tells(w: World, p: means::Predicate, at: Scope, holds: bool) -> bool {
     forall|here: Scope| #[trigger]
-        alike(here, at) ==> (pred(w, p, here) matches Ok(t) ==> (t is True <==> holds))
+        alike(here, at) ==> (pred(w, p, here) matches Ok(t) && (t is True <==> holds))
 }
 
-/// Whether a term has this value, in the same way.
+/// Whether a term always has this value, in the same way.
 #[verifier::opaque]
 pub open spec fn gives(w: World, x: means::Term, at: Scope, v: Value) -> bool {
-    forall|here: Scope| #[trigger] alike(here, at) ==> (term(w, x, here) matches Ok(u) ==> u == v)
+    forall|here: Scope| #[trigger] alike(here, at) ==> (term(w, x, here) matches Ok(u) && u == v)
 }
 
 /// What each of some has, where none of them stops the run.
@@ -79,6 +80,7 @@ pub proof fn lemma_each<T>(n: nat, f: spec_fn(int) -> Fate<T>)
     ensures
         each(n, f) matches Ok(of) ==> of.len() == n && forall|i: int|
             0 <= i < n ==> f(i) == Ok::<T, _>(#[trigger] of[i]),
+        (forall|i: int| 0 <= i < n ==> (#[trigger] f(i)) is Ok) ==> each(n, f) is Ok,
     decreases n,
 {
     if n > 0 {
@@ -100,7 +102,7 @@ pub proof fn lemma_all_tells(w: World, ps: Seq<means::Predicate>, at: Scope, hol
         w,
         means::Predicate::All(ps),
         here,
-    ) matches Ok(t) ==> (t is True <==> holds)) by {
+    ) matches Ok(t) && (t is True <==> holds)) by {
         lemma_pred(w, means::Predicate::All(ps), here);
         lemma_parts(w, ps, at, here, hold);
         if let Ok(of) = each(ps.len(), nth_pred(w, ps, here)) {
@@ -131,7 +133,7 @@ pub proof fn lemma_any_tells(w: World, ps: Seq<means::Predicate>, at: Scope, hol
         w,
         means::Predicate::Any(ps),
         here,
-    ) matches Ok(t) ==> (t is True <==> holds)) by {
+    ) matches Ok(t) && (t is True <==> holds)) by {
         lemma_pred(w, means::Predicate::Any(ps), here);
         lemma_parts(w, ps, at, here, hold);
         if let Ok(of) = each(ps.len(), nth_pred(w, ps, here)) {
@@ -153,7 +155,7 @@ proof fn lemma_parts(w: World, ps: Seq<means::Predicate>, at: Scope, here: Scope
         ps.len() == hold.len(),
         forall|i: int| 0 <= i < ps.len() ==> tells(w, #[trigger] ps[i], at, hold[i]),
     ensures
-        each(ps.len(), nth_pred(w, ps, here)) matches Ok(of) ==> of.len() == ps.len() && forall|
+        each(ps.len(), nth_pred(w, ps, here)) matches Ok(of) && of.len() == ps.len() && forall|
             i: int,
         |
             0 <= i < of.len() ==> ((#[trigger] of[i]) is True <==> hold[i]),
@@ -161,6 +163,10 @@ proof fn lemma_parts(w: World, ps: Seq<means::Predicate>, at: Scope, here: Scope
     reveal(tells);
     let f = nth_pred(w, ps, here);
     lemma_each(ps.len(), f);
+    assert forall|i: int| 0 <= i < ps.len() implies (#[trigger] f(i)) is Ok by {
+        assert(alike(here.part(i as nat), at));
+        assert(tells(w, ps[i], at, hold[i]));
+    }
     if let Ok(of) = each(ps.len(), f) {
         assert forall|i: int| 0 <= i < of.len() implies ((#[trigger] of[i]) is True
             <==> hold[i]) by {
@@ -189,7 +195,7 @@ pub proof fn lemma_not_tells(w: World, p: means::Predicate, at: Scope, holds: bo
         w,
         means::Predicate::Not(Box::new(inner)),
         here,
-    ) matches Ok(t) ==> (t is True <==> !holds)) by {
+    ) matches Ok(t) && (t is True <==> !holds)) by {
         lemma_pred(w, inner, here);
         lemma_pred(w, means::Predicate::Not(Box::new(inner)), here);
     }
@@ -207,7 +213,7 @@ pub proof fn lemma_settle_tells(w: World, p: means::Predicate, at: Scope, holds:
         w,
         means::Predicate::Settle(Box::new(p)),
         here,
-    ) matches Ok(t) ==> (t is True <==> holds)) by {
+    ) matches Ok(t) && (t is True <==> holds)) by {
         lemma_pred(w, means::Predicate::Settle(Box::new(p)), here);
     }
 }
@@ -247,13 +253,19 @@ pub proof fn lemma_some_tells(
     let whole = means::Predicate::Some(x, name, Box::new(p));
     assert forall|here: Scope| #[trigger] alike(here, at) implies (pred(w, whole, here) matches Ok(
         t,
-    ) ==> (t is True <==> holds)) by {
+    ) && (t is True <==> holds)) by {
         lemma_pred(w, whole, here);
         reveal(over_elements);
         assert(alike(here.part(0), at));
         let says = saying(w, p);
         let f = |i: int| says(here.part(1).element(i as nat, name, listed(v)[i]));
         lemma_each(listed(v).len(), f);
+        assert forall|i: int| 0 <= i < listed(v).len() implies (#[trigger] f(i)) is Ok by {
+            assert(alike(here.part(1), at));
+            let there = here.part(1).element(i as nat, name, listed(v)[i]);
+            assert(tells(w, p, there, hold(listed(v)[i])));
+            assert(alike(there, there));
+        }
         if term(w, x, here.part(0)) is Ok && !(v is Missing) {
             if let Ok(of) = each(listed(v).len(), f) {
                 assert(over_elements(term(w, x, here.part(0)), name, says, here) == Ok::<
@@ -326,12 +338,13 @@ pub proof fn lemma_get_gives(
     reveal(gives);
     let x = means::Term::Call(means::Function::Get, xs, each_element);
     assert forall|here: Scope| #[trigger] alike(here, at) implies (term(w, x, here) matches Ok(u)
-        ==> u == child(v, key)) by {
+        && u == child(v, key)) by {
         lemma_call(w, means::Function::Get, xs, each_element, here);
         let f = nth_term(w, xs, here);
         lemma_each(2, f);
         assert(alike(here.part(0), at));
         assert(alike(here.part(1), at));
+        assert(f(0) is Ok && f(1) is Ok);
         if let Ok(of) = each(2, f) {
             assert(f(0) == Ok::<Value, Stop>(of[0]));
             assert(f(1) == Ok::<Value, Stop>(of[1]));
@@ -403,13 +416,17 @@ pub proof fn lemma_box_gives(w: World, call: means::Opaque, at: Scope, args: Seq
     reveal(gives);
     let x = means::Term::Opaque(call);
     assert forall|here: Scope| #[trigger] alike(here, at) implies (term(w, x, here) matches Ok(u)
-        ==> u == answer(w.env, call.name, args)) by {
+        && u == answer(w.env, call.name, args)) by {
         let f = nth_argument(w, call.args, here);
         lemma_box(w, call, here);
         lemma_each(args.len(), f);
         reveal(term);
         reveal(reply);
         lemma_arguments(w, call.args, here);
+        assert forall|i: int| 0 <= i < args.len() implies (#[trigger] f(i)) is Ok by {
+            assert(call.args[i] is Term);
+            assert(alike(here.part(i as nat), at));
+        }
         if let Ok(of) = each(args.len(), f) {
             assert forall|i: int| 0 <= i < of.len() implies of[i] == args[i] by {
                 assert(f(i) == Ok::<Value, Stop>(of[i]));
@@ -474,7 +491,7 @@ pub proof fn lemma_literal_tells(w: World, of: Truth, at: Scope)
         w,
         means::Predicate::Lit(of),
         here,
-    ) matches Ok(t) ==> (t is True <==> of is True)) by {
+    ) matches Ok(t) && (t is True <==> of is True)) by {
         lemma_pred(w, means::Predicate::Lit(of), here);
     }
 }
@@ -495,8 +512,34 @@ pub proof fn lemma_present_tells(w: World, x: means::Term, at: Scope, v: Value)
     reveal(gives);
     let p = means::Predicate::Present(x, means::Choice::Set(false));
     assert forall|here: Scope| #[trigger] alike(here, at) implies (pred(w, p, here) matches Ok(t)
-        ==> (t is True <==> there(v))) by {
+        && (t is True <==> there(v))) by {
         lemma_pred(w, p, here);
+    }
+}
+
+/// `not` of `present` holds when there is no value: `present` is never unknown,
+/// so it needs no `settle`.
+pub proof fn lemma_not_present_tells(w: World, x: means::Term, at: Scope, v: Value)
+    requires
+        gives(w, x, at, v),
+    ensures
+        tells(
+            w,
+            means::Predicate::Not(
+                Box::new(means::Predicate::Present(x, means::Choice::Set(false))),
+            ),
+            at,
+            !there(v),
+        ),
+{
+    reveal(tells);
+    reveal(gives);
+    let p = means::Predicate::Present(x, means::Choice::Set(false));
+    let q = means::Predicate::Not(Box::new(p));
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (pred(w, q, here) matches Ok(t)
+        && (t is True <==> !there(v))) by {
+        lemma_pred(w, p, here);
+        lemma_pred(w, q, here);
     }
 }
 
@@ -511,7 +554,7 @@ pub proof fn lemma_truth_tells(w: World, x: means::Term, at: Scope, v: Value)
     reveal(gives);
     let p = means::Predicate::Truth(x);
     assert forall|here: Scope| #[trigger] alike(here, at) implies (pred(w, p, here) matches Ok(t)
-        ==> (t is True <==> one(v) == Value::Bool(true))) by {
+        && (t is True <==> one(v) == Value::Bool(true))) by {
         lemma_pred(w, p, here);
     }
 }
@@ -559,8 +602,8 @@ proof fn lemma_compared(values: Seq<Value>)
     }
 }
 
-/// A test holds when one of the values meets one of those it is given: "a
-/// clause holds when one of the values meets it".
+/// A test holds when one of the values meets one of those it is given, none of
+/// which is a list.
 pub proof fn lemma_test_tells(w: World, p: means::Test, at: Scope, v: Value, values: Seq<Value>)
     requires
         usual(p),
@@ -592,12 +635,16 @@ pub proof fn lemma_test_tells(w: World, p: means::Test, at: Scope, v: Value, val
         w,
         means::Predicate::Test(p),
         here,
-    ) matches Ok(t) ==> (t is True <==> holds)) by {
+    ) matches Ok(t) && (t is True <==> holds)) by {
         lemma_pred(w, means::Predicate::Test(p), here);
         assert(alike(here.part(0), at));
         assert(alike(here.part(1), at));
         let f = nth_term(w, p.values, here.part(1));
         lemma_each(values.len(), f);
+        assert forall|i: int| 0 <= i < values.len() implies (#[trigger] f(i)) is Ok by {
+            assert(alike(here.part(1).part(i as nat), at));
+            assert(gives(w, p.values[i], at, values[i]));
+        }
         if let Ok(of) = each(values.len(), f) {
             assert forall|i: int| 0 <= i < of.len() implies of[i] == values[i] by {
                 assert(f(i) == Ok::<Value, Stop>(of[i]));
@@ -744,7 +791,8 @@ proof fn lemma_test_holds(w: World, p: means::Test, v: Value, values: Seq<Value>
 }
 
 /// Whether a term asks a call, which nothing but its arguments decides, of
-/// these terms.
+/// these terms. It says nothing of one that has not the shape of a term
+/// (`plainly`), so who uses it shows that each has.
 pub open spec fn asks(x: means::Term, name: Seq<char>, args: Seq<Term>) -> bool {
     &&& x matches means::Term::Opaque(call)
     &&& call.name == name
@@ -782,12 +830,14 @@ pub open spec fn one_of(p: means::Predicate, of: Seq<Predicate>) -> bool {
     }
 }
 
-/// Whether a term of a draft has this value where it is read.
+/// Whether a term of a draft has this value, if the definition reads it at all,
+/// which `seal` checks.
 pub open spec fn worth(w: World, of: Term, at: Scope, v: Value) -> bool {
     forall|x: means::Term| #[trigger] says_term(of.formal(), x) ==> gives(w, x, at, v)
 }
 
-/// Whether a predicate of a draft is true exactly when `holds`.
+/// Whether a predicate of a draft is true exactly when `holds`, if the
+/// definition reads it at all, which `seal` checks.
 pub open spec fn true_when(w: World, of: Predicate, at: Scope, holds: bool) -> bool {
     forall|p: means::Predicate| #[trigger] says(of.formal(), p) ==> tells(w, p, at, holds)
 }
@@ -824,8 +874,8 @@ pub proof fn lemma_asks_worth(
     lemma_box_gives(w, call, at, values);
 }
 
-/// Whether a value is met by one of these under an operator: "a clause holds
-/// when one of the values meets it".
+/// Whether a value is met by one of these under an operator: one of its values,
+/// where it has several, as the profiles say under "lists".
 pub open spec fn one_meets(
     w: World,
     op: means::Op,

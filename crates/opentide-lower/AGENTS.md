@@ -78,8 +78,13 @@ read the modules in them.
   (`told::true_when`), of every row and environment. The meaning is `spec` functions over the
   language's plain tree, in a file of its own. It is written from the profile's answers and never from
   the lowering, whose functions it does not name. Each function that makes a predicate or a term has
-  the contract, and `told` has a lemma for each node: the connectives, `settle`, `some`, `present`,
-  `truth`, an open value, a test (`lemma_tests_tell`) and a box (`lemma_asks_worth`, under `admits`).
+  the contract. It is total: a predicate that stops its row or its run meets none, so a language with a
+  box that can stop says in its meaning what then happens. `told` has lemmas for `all`, `any`, `some`,
+  `settle` and `not` of it, `present` and `not` of it, `truth`, an open predicate, the usual test
+  (`lemma_tests_tell`), the function `get`, and a box that fails as `missing` (`lemma_asks_worth`,
+  under `admits`). The others (`every`, `choose`, `type_of`, …) are added by the language that needs
+  them first. `true_when` takes false and unknown as one: under a bare `not`, or in a language with
+  three truth values, say the third apart.
 - What cannot be proved is `#[verus_verify(external_body)]` with no claim beyond its signature, and is
   listed in [`docs/internal/proofs.md`](../../docs/internal/proofs.md).
 - An option the vendor sets is written with who set it (`From::Default`, `From::Engine`).
