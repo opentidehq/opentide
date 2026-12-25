@@ -55,6 +55,10 @@ pub struct RuleInput<'a> {
     /// `exclusions.toml`: its entries that target the rule are compiled into
     /// the queries, as a deploy compiles them.
     pub exclusions: &'a opentide_schema::configuration::exclusions::WorkspaceExclusions,
+    /// The status the rule is measured under when it is not its own (a
+    /// `PREVIEW` rule measured as released): the entries of `exclusions.toml`
+    /// that name a `status` are matched on it, as in `compiled`.
+    pub status: Option<&'a str>,
     /// The compiled rule as a deploy sends it to this tenant, for a native
     /// plan; `Json::Null` where the caller has none (the plan then never
     /// reaches a native call that needs it).
@@ -254,6 +258,7 @@ pub fn plan_rule(input: &RuleInput<'_>) -> Result<RulePlan, PlanRuleError> {
         ))
     };
     let mut detection = false;
+    let mut left_out = None;
     let (queries, language) = match rule_queries(&sent, input.platform) {
         Ok(found) => {
             let language = found
@@ -261,16 +266,20 @@ pub fn plan_rule(input: &RuleInput<'_>) -> Result<RulePlan, PlanRuleError> {
                 .and_then(|query| language_of(platform, query.language.as_deref()))
                 .ok_or_else(no_language)?;
             let today = opentide_compile::exclusions::day(input.now);
+            let released = input
+                .status
+                .map(|status| modifiers::with_status(&sent, &key, status));
+            let targeted = released.as_ref().unwrap_or(&*sent);
+            let refused = |findings: Vec<opentide_compile::exclusions::Finding>| {
+                PlanRuleError::Unsupported(opentide_compile::exclusions::described(&findings))
+            };
             let texts = found
                 .iter()
                 .map(|query| {
                     let mut query = query.clone();
-                    query.share(input.exclusions, &sent, input.platform);
-                    let text = query.text_for(input.tenant, today).map_err(|findings| {
-                        PlanRuleError::Unsupported(opentide_compile::exclusions::described(
-                            &findings,
-                        ))
-                    })?;
+                    query.share(input.exclusions, targeted, input.platform);
+                    let text = query.text_for(input.tenant, today).map_err(refused)?;
+                    left_out = left_out.or(query.left_out(input.tenant, today).map_err(refused)?);
                     Ok(LabeledText {
                         label: query.label,
                         text,
@@ -291,7 +300,7 @@ pub fn plan_rule(input: &RuleInput<'_>) -> Result<RulePlan, PlanRuleError> {
 
     let texts: Vec<String> = queries.iter().map(|query| query.text.clone()).collect();
     let shape = shape_of(language, &texts);
-    let planned = plan::plan(&PlanInput {
+    let mut planned = plan::plan(&PlanInput {
         extracted: &extracted,
         queries: &queries,
         language,
@@ -315,6 +324,17 @@ pub fn plan_rule(input: &RuleInput<'_>) -> Result<RulePlan, PlanRuleError> {
             "a {platform} detection rule is replayed by the platform's own engine, which \
              needs the compiled rule and a credential that may run it"
         )));
+    }
+    // A replay searches the query alone. Where deploy sends more of the rule
+    // beside it, the replay would count what the rule does not alert on.
+    if let Some(left_out) = left_out {
+        if planned.kind != PlanKind::Native {
+            return Err(PlanRuleError::Unsupported(format!(
+                "a replay cannot apply the rule's {left_out}, which only the platform's own \
+                 engine does: it needs the compiled rule and a credential that may run it"
+            )));
+        }
+        planned.fallback = None;
     }
     Ok(RulePlan {
         extracted,
@@ -441,6 +461,15 @@ mod tests {
     }
 
     fn plan_on(yaml: &str, platform: &str) -> Result<RulePlan, PlanRuleError> {
+        plan_with(yaml, platform, None)
+    }
+
+    /// The same, natively where there is a `compiled` rule.
+    fn plan_with(
+        yaml: &str,
+        platform: &str,
+        compiled: Option<&Json>,
+    ) -> Result<RulePlan, PlanRuleError> {
         let rule = rule(yaml);
         let window = window();
         let registry = crate::builtin();
@@ -454,14 +483,81 @@ mod tests {
             setup: &Json::Null,
             modifiers: &Modifiers::default(),
             exclusions: &opentide_schema::configuration::exclusions::WorkspaceExclusions::default(),
-            compiled: &Json::Null,
+            status: None,
+            compiled: compiled.unwrap_or(&Json::Null),
             window: &window,
             now: "2026-12-04T01:00:00Z".parse().unwrap(),
             max_queries_per_rule: 200,
             phases: 1,
             retention: None,
-            native_allowed: false,
+            native_allowed: compiled.is_some(),
         })
+    }
+
+    const LEFT_OUT: [(&str, &str); 2] = [
+        ("filters", "    filters: [{field: host.name, value: lab}]\n"),
+        (
+            "exclusions",
+            "    exclusions:\n      - name: lab\n        reason: r\n        owner: o\n        \
+             match: [{field: host.name, is: lab}]\n",
+        ),
+    ];
+
+    /// Issue 5029: deploy sends an Elastic rule's `filters` and exclusions
+    /// beside its query, so a replay of the query alone counts alerts the rule
+    /// does not raise. An `esql` rule's exclusions are in its query.
+    #[test]
+    fn an_elastic_replay_never_leaves_out_filters_or_exclusions() {
+        for (kind, query) in [
+            ("query", "a:1"),
+            ("eql", "process where process.name == \"a\""),
+        ] {
+            let lucene = if kind == "query" {
+                "    language: lucene\n"
+            } else {
+                ""
+            };
+            let bare = format!("{}{lucene}", elastic_rule(kind, query));
+            plan_on(&bare, "elastic").unwrap();
+            for (name, block) in LEFT_OUT {
+                let yaml = format!("{bare}{block}");
+                let error = plan_on(&yaml, "elastic").unwrap_err();
+                let PlanRuleError::Unsupported(text) = &error else {
+                    panic!("{kind} {name}: {error:?}");
+                };
+                assert!(text.contains(&format!("the rule's {name}")), "{text}");
+                // Kibana's preview applies them; its refusal has no replay.
+                let compiled = Json::Str("the rule".to_owned());
+                let native = plan_with(&yaml, "elastic", Some(&compiled)).unwrap();
+                assert_eq!(native.plan.kind, PlanKind::Native, "{kind} {name}");
+                assert_eq!(native.plan.fallback, None, "{kind} {name}");
+            }
+            // Without either, the native plan keeps its replay.
+            let compiled = Json::Str("the rule".to_owned());
+            let native = plan_with(&bare, "elastic", Some(&compiled)).unwrap();
+            assert!(native.plan.fallback.is_some(), "{kind}");
+        }
+        let esql = format!(
+            "{HEAD}configurations:\n  elastic:\n    type: esql\n    query: {:?}\n{}",
+            "FROM logs-* | WHERE host.name IS NOT NULL", LEFT_OUT[1].1
+        );
+        let plan = plan_on(&esql, "elastic").unwrap();
+        assert!(plan.queries[0].text.contains("lab"), "{:?}", plan.queries);
+    }
+
+    /// An exclusion that has expired is no longer in the rule, so nothing is
+    /// left out of its replay.
+    #[test]
+    fn an_expired_elastic_exclusion_does_not_stop_a_replay() {
+        let rule = |expires: &str| {
+            format!(
+                "{}    language: lucene\n{}        expires: {expires}\n",
+                elastic_rule("query", "a:1"),
+                LEFT_OUT[1].1
+            )
+        };
+        plan_on(&rule("2026-12-01"), "elastic").unwrap();
+        plan_on(&rule("2026-12-31"), "elastic").unwrap_err();
     }
 
     /// An Elastic rule of `kind` with `query`, on the default schedule (every 5 minutes, one
@@ -624,6 +720,7 @@ mod tests {
             setup: &Json::Null,
             modifiers: &Modifiers::default(),
             exclusions: &opentide_schema::configuration::exclusions::WorkspaceExclusions::default(),
+            status: None,
             compiled: &Json::Null,
             window: &window,
             now: "2026-11-01T00:00:00Z".parse().unwrap(),
@@ -705,6 +802,7 @@ mod tests {
             setup: &Json::Null,
             modifiers,
             exclusions: &opentide_schema::configuration::exclusions::WorkspaceExclusions::default(),
+            status: None,
             compiled: &Json::Null,
             window: &window,
             now: "2026-12-04T01:00:00Z".parse().unwrap(),
@@ -860,6 +958,7 @@ mod tests {
                 modifiers: &Modifiers::default(),
                 exclusions:
                     &opentide_schema::configuration::exclusions::WorkspaceExclusions::default(),
+                status: None,
                 compiled,
                 window: &window,
                 now: "2026-12-04T01:00:00Z".parse().unwrap(),
@@ -909,6 +1008,7 @@ mod tests {
                 modifiers: &Modifiers::default(),
                 exclusions:
                     &opentide_schema::configuration::exclusions::WorkspaceExclusions::default(),
+                status: None,
                 compiled: &Json::Null,
                 window: &window,
                 now: "2026-12-04T01:00:00Z".parse().unwrap(),

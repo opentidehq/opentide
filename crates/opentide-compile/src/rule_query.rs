@@ -112,6 +112,9 @@ pub struct RuleQuery {
     pub label: Option<String>,
     /// What the rows are not (a filter or a threshold the query omits).
     pub note: Option<String>,
+    /// The rule has `filters` of its own, which deploy sends beside the query
+    /// and the text leaves out (Elastic).
+    pub filtered: bool,
     /// The block's `exclusions`, which deploy compiles into the query per
     /// tenant where the platform's compile ([`crate::exclusions::compiles`]).
     pub exclusions: Option<Json>,
@@ -190,6 +193,27 @@ impl RuleQuery {
         } else {
             compiled
         })
+    }
+
+    /// What decides the rule's alerts on `tenant` on `date` and is not in
+    /// [`RuleQuery::text_for`]'s text: an Elastic rule's `filters`, and the
+    /// exclusions deploy adds to them. A search of the text alone reads more
+    /// than the rule does. `None` when the text is all there is.
+    ///
+    /// # Errors
+    ///
+    /// [`RuleQuery::text_for`]'s.
+    pub fn left_out(
+        &self,
+        tenant: &str,
+        date: jiff::civil::Date,
+    ) -> Result<Option<&'static str>, Vec<crate::exclusions::Finding>> {
+        if self.filtered {
+            return Ok(Some("filters"));
+        }
+        let excluded = self.target.as_ref().is_some_and(Target::is_filters)
+            && self.compiled_for(tenant, date)? != self.text;
+        Ok(excluded.then_some("exclusions"))
     }
 
     /// What deploy compiles of the query for `tenant` on `date`: the query
@@ -515,6 +539,7 @@ fn elastic(block: &Json, rule: &Rule) -> Result<RuleQuery, RuleQueryError> {
         return Ok(RuleQuery {
             language: Some(kind.to_owned()),
             note: filtered.then(|| "the rule's filters are not applied".to_owned()),
+            filtered,
             ..query
         });
     }
@@ -534,6 +559,7 @@ fn elastic(block: &Json, rule: &Rule) -> Result<RuleQuery, RuleQueryError> {
     Ok(RuleQuery {
         language: Some(language.to_owned()),
         note: (!notes.is_empty()).then(|| notes.join("; ")),
+        filtered,
         ..query
     })
 }
