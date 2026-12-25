@@ -17,9 +17,9 @@ use opentide_workspace::FileSystem;
 use opentide_workspace::state::exclusions::{self as state, Applied, Record};
 
 pub use opentide_workspace::exclusions::{
-    FileEntry, Finding, RULE_SOURCE, Status, Target, WORKSPACE_SOURCE, Written, applies, compile,
-    compile_with, compile_written, compiles, described, read, refusal, status, targeting,
-    written_with,
+    FileEntry, Finding, Lands, RULE_SOURCE, Status, Takes, Target, WORKSPACE_SOURCE, Written,
+    applies, compile, compile_with, compile_written, compiles, described, lands, read, refusal,
+    status, takes, targeting, written_with,
 };
 
 use crate::json::{Json, Object};

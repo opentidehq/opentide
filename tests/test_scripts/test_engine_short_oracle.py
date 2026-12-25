@@ -138,6 +138,33 @@ def test_refusals_only_leaves_out_what_the_vendor_accepts(short: ModuleType) -> 
     assert len(errors) == 2
 
 
+def test_acceptances_only_leaves_out_what_the_vendor_refuses(short: ModuleType) -> None:
+    alphabet = [short.Construct("x", ("a", "b", "c"), 1, acceptances_only=True)]
+    errors = short.check("spl", alphabet, [], asks(short, {"a", "c"}, {"a", "b"}))[1]
+    assert errors[0].startswith("b: ours rejects")
+    assert len(errors) == 2
+
+
+def test_splunk_is_asked_as_a_rule_runs(short: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An authored query runs as if it began with `search`; an answer is one line, in order."""
+    asked: list[str] = []
+
+    class Splunk:
+        def wait(self, _seconds: int) -> None:
+            pass
+
+        def define_macro(self, _name: str, _args: list[str], _definition: str) -> None:
+            pass
+
+        def parse(self, query: str) -> list[str]:
+            asked.append(query)
+            return ["two\nlines\there"] if query.endswith("!") else []
+
+    monkeypatch.setattr(short.oracle, "Splunk", Splunk)
+    assert short.splunk(["a", "| b", "c!"]) == ["OK", "OK", "ERR\ttwo lines here"]
+    assert sorted(asked) == ["search a", "search c!", "| b"]
+
+
 def test_the_ledger_reads(short: ModuleType) -> None:
     entries = {p.entry for language in short.LANGUAGES for p in short.known(language)}
     assert "kql-short-named-operand" in entries

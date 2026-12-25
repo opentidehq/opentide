@@ -1,1 +1,0 @@
-- **Sysdig: a pull request that renames a rule again leaves production's rule in its own policies** ([#4941](https://github.com/opentidehq/opentide/issues/4941)). It could put production's rule in a policy that no deployment state recorded, and the rule then went on running after it was disabled.

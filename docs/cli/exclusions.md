@@ -37,6 +37,15 @@ opentide --json exclusions explain "Encoded PowerShell" --tenant prod --platform
 
 The rule (by uuid, or by name, case ignored) on one tenant: for each of its platforms that sends it there, the entries that reach the tenant (`applied`, `expired` or `disabled`, with the `filter` as written), and each query's `base` and `compiled` text. Modifiers apply first, then the exclusions, with the compiler deploy uses. `--platform` keeps one platform.
 
+Each platform also says, before you write an entry, where its filter lands and which entries the rule takes:
+
+| Field | Value |
+|-------|-------|
+| `lands` | `rows`: the filter removes rows the query returns. `events`: it takes events away before the rule groups or counts them, so an entry on a field that is not a group key also changes what is counted. `null` for a block that takes no exclusion |
+| `takes` | `{"kind": "every"}`: any entry. `{"kind": "keys", "fields": [...]}`: only an entry on these fields (an Elastic sequence or `new_terms` rule), or on these event variables (a Google SecOps rule). `{"kind": "none", "reason": "..."}`: no entry, and why |
+
+An entry that `takes` does not allow is [`exclusion_adds_alerts`](./diagnostics.md#exclusion_adds_alerts), or `exclusion_unsupported` on a block that takes none.
+
 A platform whose entries that apply cannot be compiled has an `error`, the query's `compiled` is `null`, and the command exits `1` (status `issues`). `note` says why a block shows no query. An unknown rule or tenant exits `2`.
 
 ## hygiene

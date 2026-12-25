@@ -639,8 +639,9 @@ fn a_crowdstrike_query_is_cql_in_an_editor_session() {
     drop(dir);
 }
 
-/// An exclusion's longest lifetime counts from the HEAD commit, in the editor
-/// as in `opentide validate` (exclusions 1.3, "Expiry").
+/// An exclusion's longest lifetime binds the entries added or changed against
+/// the merge base with the default branch, and counts from the HEAD commit, in
+/// the editor as in `opentide validate` (exclusions, "Expiry").
 #[test]
 fn the_editor_counts_an_exclusions_lifetime_from_the_head_commit() {
     let (dir, rule) = workspace();
@@ -656,17 +657,31 @@ fn the_editor_counts_an_exclusions_lifetime_from_the_head_commit() {
     let expires = opentide_schema::configuration::backtest::today_utc()
         .checked_add(jiff::Span::new().days(30))
         .unwrap();
-    let text = RULE.replace(
-        "      | wher EventID == 4688\n",
-        &format!(
-            "      | where EventID == 4688\n    exclusions:\n      - name: scanner\n        \
-             reason: r\n        owner: o\n        tenants: [alpha]\n        \
-             expires: {expires}\n        match: [{{field: Computer, is: a}}]\n"
-        ),
-    );
-    std::fs::write(&rule, &text).unwrap();
+    let entry = |name: &str, expires: &str| {
+        format!(
+            "      - name: {name}\n        reason: r\n        owner: o\n        \
+             tenants: [alpha]\n        expires: {expires}\n        \
+             match: [{{field: Computer, is: a}}]\n"
+        )
+    };
+    let written = |entries: &str| {
+        RULE.replace(
+            "      | wher EventID == 4688\n",
+            &format!("      | where EventID == 4688\n    exclusions:\n{entries}"),
+        )
+    };
+    let merged = entry("merged", "2999-01-01");
+    std::fs::write(&rule, written(&merged)).unwrap();
+    std::fs::write(
+        root.join(".opentide/configurations/exclusions.toml"),
+        "[[exclusions]]\nname = \"shared\"\nreason = \"r\"\nowner = \"o\"\n\
+         expires = 2999-01-01\n[exclusions.conditions]\n\
+         rules = [\"00000000-0000-4000-8000-000000000000\"]\n\
+         [[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"a\"\n",
+    )
+    .unwrap();
     for args in [
-        &["init", "--quiet"][..],
+        &["init", "--quiet", "--initial-branch=main"][..],
         &["add", "."],
         &["commit", "--quiet", "-m", "rules"],
     ] {
@@ -680,6 +695,12 @@ fn the_editor_counts_an_exclusions_lifetime_from_the_head_commit() {
             .unwrap();
         assert!(status.success(), "git {args:?}");
     }
+    // The change under review adds one entry to the rule.
+    let text = written(&format!(
+        "{merged}{}",
+        entry("scanner", &expires.to_string())
+    ));
+    std::fs::write(&rule, &text).unwrap();
 
     let mut server = Server::start(&root, &[]);
     server.initialize(&root);
@@ -700,6 +721,7 @@ fn the_editor_counts_an_exclusions_lifetime_from_the_head_commit() {
         .unwrap()
         .to_owned();
     assert!(message.ends_with("days after 2020-01-01"), "{message}");
+    assert!(message.starts_with("exclusion `scanner`"), "{message}");
     assert_eq!(server.shut_down(), Some(0));
 
     let validated = Command::new(env!("CARGO_BIN_EXE_opentide-cli"))
@@ -712,5 +734,7 @@ fn the_editor_counts_an_exclusions_lifetime_from_the_head_commit() {
         .unwrap();
     let stdout = String::from_utf8(validated.stdout).unwrap();
     assert!(stdout.contains(&message), "{stdout}");
+    assert!(!stdout.contains("exclusion `merged` expires"), "{stdout}");
+    assert!(!stdout.contains("exclusion `shared` expires"), "{stdout}");
     drop(dir);
 }

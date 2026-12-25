@@ -566,6 +566,57 @@ s1ql_parse_error error 0:4-0:5 S1QL syntax error near `'`: the string is never c
 121..122 property
 123..125 operator
 126..130 constant
+== corpus/s1ql/method_call__invalid.s1ql
+s1ql_parse_error error 0:22-0:22 S1QL syntax error: expected an argument
+0..9 property
+9..10 punctuation.bracket
+10..11 operator
+11..12 punctuation.bracket
+12..21 function.builtin
+21..22 punctuation.bracket
+== corpus/s1ql/method_call__valid.s1ql
+s1ql_unknown_function error 1:7-1:21 `contains` is not a function of S1QL 2.0: SentinelOne answers HTTP 400 `Unknown function`
+s1ql_unknown_function error 1:35-1:44 `array_get` is not a function of S1QL 2.0: SentinelOne answers HTTP 400 `Unknown function`
+0..9 property
+9..10 punctuation.bracket
+10..11 operator
+11..12 punctuation.bracket
+12..21 function.builtin
+21..22 punctuation.bracket
+22..23 punctuation.bracket
+24..25 operator
+26..28 number
+29..32 keyword
+33..34 punctuation.bracket
+34..53 property
+54..55 operator
+56..59 string
+59..60 punctuation.bracket
+60..64 function.builtin
+64..65 punctuation.bracket
+65..66 punctuation.bracket
+67..68 operator
+69..70 number
+71..75 property
+75..76 punctuation.bracket
+76..77 operator
+77..78 punctuation.bracket
+78..92 function
+92..93 punctuation.bracket
+93..96 string
+96..97 punctuation.delimiter
+98..101 string
+101..102 punctuation.bracket
+103..105 keyword
+106..115 function
+115..116 punctuation.bracket
+116..120 property
+120..121 punctuation.delimiter
+122..123 number
+123..124 punctuation.bracket
+124..129 property
+130..131 operator
+132..138 string
 == corpus/s1ql/mul_expr__invalid.s1ql
 s1ql_parse_error error 0:6-0:7 S1QL syntax error near `>`: expected a value after the operator
 0..3 property

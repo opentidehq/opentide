@@ -1622,7 +1622,7 @@ fn method_chains_one_after_another_leave_their_levels() {
     assert!(crate::debug_errors(&source).is_empty());
 }
 
-/// In a hunt too, for a prefix and for a method after a group, which only a hunt has.
+/// In a hunt too, for a prefix and for a method or a path after a group.
 #[test]
 fn prefixes_and_methods_of_a_hunt_leave_their_levels() {
     let terms = crate::parser::MAX_DEPTH as usize + 1;
@@ -1633,6 +1633,64 @@ fn prefixes_and_methods_of_a_hunt_leave_their_levels() {
         let errors = crate::debug_errors_as(&source, true);
         assert!(errors.is_empty(), "{:?}", errors.first());
     }
+}
+
+/// A method follows a field with an accessor, a call and a group in a rule body as in a hunt (#5101).
+#[test]
+fn a_method_follows_any_operand_it_touches() {
+    for (source, links) in [
+        ("a[*].name.len() > 3", 1),
+        ("a[*].len() > 3", 1),
+        ("a[*].foo('x','y') = 1", 1),
+        ("a[*].foo('x').bar(2) = 1", 2),
+        ("(a + b).len() > 3", 1),
+        ("not (a + b).len()", 1),
+        ("x and (a).b.len() > 3", 1),
+        ("f(a).len().b", 1),
+    ] {
+        let rule = crate::debug_tree_as(source, false);
+        assert!(crate::debug_errors(source).is_empty(), "{source}: {rule}");
+        assert_eq!(
+            rule.matches("METHOD_CALL").count(),
+            links,
+            "{source}: {rule}"
+        );
+        assert_eq!(rule, crate::debug_tree_as(source, true), "{source}");
+    }
+    // What does not touch the operand is a term of its own, and a `(` that does not is a group. No
+    // path goes on from a `*` or a literal, and nothing from a list.
+    for source in [
+        "a[*] .len()",
+        "a[*].b (c)",
+        "(a) .b",
+        "a = 'x'.b",
+        "a = *.exe",
+        "a in ('b').c()",
+    ] {
+        let rule = crate::debug_tree_as(source, false);
+        assert!(crate::debug_errors(source).is_empty(), "{source}: {rule}");
+        assert!(!rule.contains("METHOD_CALL"), "{source}: {rule}");
+    }
+}
+
+/// An unquoted glob is a comparison with `*` and a name, so the check of `!= *` sees it, in a hunt
+/// too.
+#[test]
+fn an_unquoted_glob_is_no_path_of_a_star() {
+    assert_error("tgt.file.name != *.exe", codes::S1QL_NOT_STAR);
+    let hunt = crate::debug_tree_as("| filter tgt.file.name != *.exe", true);
+    assert!(!hunt.contains("METHOD_CALL"), "{hunt}");
+    let found = crate::analyze_with("| filter tgt.file.name != *.exe", &crate::Context::SEARCH);
+    assert!(
+        found
+            .diagnostics
+            .iter()
+            .any(|d| d.code == codes::S1QL_NOT_STAR),
+        "{:?}",
+        found.diagnostics
+    );
+    let hunt = crate::debug_tree_as("| let d = 'a,b'.split(',').len()", true);
+    assert_eq!(hunt.matches("METHOD_CALL").count(), 2, "{hunt}");
 }
 
 /// A modifier the operator does not take is reported at the operator, not after it.

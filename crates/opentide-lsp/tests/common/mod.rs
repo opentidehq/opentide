@@ -34,6 +34,17 @@ pub struct Lsp {
     pub next_version: i64,
 }
 
+/// The variables a CI sets that tell the server which branch is the default
+/// one and what a push's base is.
+const CI_VARIABLES: [&str; 6] = [
+    "CI",
+    "GITHUB_ACTIONS",
+    "TF_BUILD",
+    "OPENTIDE_DEFAULT_BRANCH",
+    "OPENTIDE_PUSH_BASE",
+    "GITHUB_EVENT_PATH",
+];
+
 impl Lsp {
     pub fn spawn() -> Self {
         Self::spawn_with_env(&[])
@@ -41,7 +52,13 @@ impl Lsp {
 
     /// [`spawn`](Self::spawn), with these environment variables set.
     pub fn spawn_with_env(env: &[(&str, &std::ffi::OsStr)]) -> Self {
-        let mut child = Command::new(bin())
+        let mut command = Command::new(bin());
+        // The server reads the CI's variables to find the merge base; a test
+        // run inside CI must not judge its scratch repository by them.
+        for name in CI_VARIABLES {
+            command.env_remove(name);
+        }
+        let mut child = command
             .envs(env.iter().copied())
             .arg("--stdio")
             .stdin(Stdio::piped())

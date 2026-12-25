@@ -17,7 +17,11 @@
 //! This module and [`crate::plan::state_id`] are the crate's only reads: the
 //! repository's objects, through gix, and the CI event file.
 
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use gix_error::ErrorExt as _;
 use gix_error::bstr::{BStr, ByteSlice as _};
@@ -25,6 +29,7 @@ use gix_hash::ObjectId;
 use gix_object::{Find as _, FindExt as _};
 use gix_ref::file::ReferenceExt as _;
 use gix_revision::spec::parse::delegate;
+use opentide_workspace::validate::{BaseRevision, Committed};
 
 /// Which commits the changed files come from (`DiffSource`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -401,6 +406,11 @@ struct Repo {
 fn open_with(start: &Path, env: OsEnv<'_>) -> Result<Repo, GitError> {
     let (top, git_dir) =
         discover_with(start, env).ok_or_else(|| GitError::MissingCheckout(start.to_path_buf()))?;
+    open_at(&top, git_dir)
+}
+
+/// Opens the checkout at `top` whose git directory is `git_dir`.
+fn open_at(top: &Path, git_dir: PathBuf) -> Result<Repo, GitError> {
     // A linked worktree's git directory names the repository it shares.
     let common =
         match gix_discover::path::from_plain_file_relative_to_file(&git_dir.join("commondir")) {
@@ -1486,6 +1496,299 @@ pub fn head_date(workspace: &Path, env: Env<'_>) -> Option<jiff::civil::Date> {
     let seconds = repo.seconds(head);
     let at = jiff::Timestamp::from_second(seconds).ok()?;
     (seconds > 0).then(|| crate::exclusions::day(at))
+}
+
+/// The merge base of HEAD with the default branch of the checkout at
+/// `workspace`, which `exclusion_lifetime` judges an entry against, as
+/// `validate` and the language server read it from the process's environment
+/// (git's own `GIT_DIR` and `GIT_CONFIG_*`, and the CI's variables): the check
+/// is given no environment of the run.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "git places the checkout by the process's variables, as `RootOptions::from_env` does the workspace"
+)]
+pub fn lifetime_base(workspace: &Path) -> Option<Box<dyn BaseRevision>> {
+    base_revision(workspace, &|name| std::env::var(name).ok())
+}
+
+/// The commit `exclusion_lifetime` compares HEAD with: the merge base with the
+/// default branch, the one the CI (or `OPENTIDE_DEFAULT_BRANCH`) names, else
+/// `origin/HEAD`'s, else the first of [`DEFAULT_BRANCH_NAMES`], its copy on
+/// `origin` before the local one. Where that merge base is HEAD itself and the
+/// run is a push, it is the commit the branch held before the push, when the
+/// run names it (as [`changed_paths_noted`] reads it). `None` without a
+/// checkout or a commit, without such a branch, and where the history does not
+/// reach the merge base (a shallow clone).
+///
+/// The base of a commit is kept and shared: each call reads HEAD and the
+/// default branch again, and a new base is read when either moved.
+pub fn base_revision(workspace: &Path, env: Env<'_>) -> Option<Box<dyn BaseRevision>> {
+    let os = os_env(env);
+    let (top, git_dir) = discover_with(workspace, &os)?;
+    let repo = opened(&top, &git_dir)?;
+    let head = head_commit(&repo)?;
+    let names: Vec<String> = match default_branch(ci(env), env) {
+        Some(name) => vec![name],
+        None => remote_default_branch(&repo)
+            .into_iter()
+            .chain(DEFAULT_BRANCH_NAMES.map(str::to_owned))
+            .collect(),
+    };
+    let target = names
+        .iter()
+        .map(|name| format!("origin/{name}"))
+        .chain(names.iter().cloned())
+        .find_map(|name| commit_id(&repo, &name))?;
+    let before = pushed_before(&repo, env);
+    let real_top = dunce::canonicalize(&top).unwrap_or_else(|_| top.clone());
+    let root = dunce::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    let prefix = slashed(root.strip_prefix(&real_top).unwrap_or(Path::new("")));
+    let key = BaseKey {
+        git_dir: git_dir.clone(),
+        prefix,
+        head,
+        target,
+        before,
+    };
+    let mut kept = BASES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(base) = kept.iter().find(|base| base.key == key) {
+        return Some(Box::new(Kept(Arc::clone(base))));
+    }
+    let merged = merge_base(&repo, head, target)?;
+    let base = before.filter(|_| merged == head).unwrap_or(merged);
+    let seconds = repo.seconds(head);
+    let at = jiff::Timestamp::from_second(seconds).ok()?;
+    if seconds <= 0 {
+        return None;
+    }
+    let base = Arc::new(DefaultBase {
+        git_dir,
+        opened_at: top,
+        top: real_top,
+        base,
+        head_date: crate::exclusions::day(at),
+        files: Mutex::default(),
+        rules: OnceLock::new(),
+        key,
+    });
+    // One per workspace: the commits before it are not asked for again.
+    kept.retain(|other| {
+        (&other.key.git_dir, &other.key.prefix) != (&base.key.git_dir, &base.key.prefix)
+    });
+    kept.push(Arc::clone(&base));
+    Some(Box::new(Kept(base)))
+}
+
+/// The commit a push's branch held before it, when the run is a push and
+/// names one the checkout holds.
+fn pushed_before(repo: &Repo, env: Env<'_>) -> Option<ObjectId> {
+    if diff_source(env) != DiffSource::Push {
+        return None;
+    }
+    // A wrong `OPENTIDE_PUSH_BASE` is the diff's error to report.
+    if let Ok(Some(base)) = push_base_override(repo, env) {
+        return Some(base);
+    }
+    let before = match ci(env) {
+        Ci::GitHub => github_push_before(repo, env),
+        Ci::GitLab => gitlab_push_before(repo, env),
+        Ci::Azure | Ci::Local => return None,
+    };
+    match before {
+        PushBefore::Commit(before) => commit_id(repo, &before),
+        PushBefore::Created | PushBefore::Unknown(_) => None,
+    }
+}
+
+thread_local! {
+    /// The repository this thread last read a base from. Its handles stay on
+    /// one thread, so each thread opens its own, once.
+    static OPENED: RefCell<Option<(PathBuf, Rc<Repo>)>> = const { RefCell::new(None) };
+}
+
+/// The repository at `top` whose git directory is `git_dir`, opened once.
+fn opened(top: &Path, git_dir: &Path) -> Option<Rc<Repo>> {
+    OPENED.with_borrow_mut(|kept| {
+        if let Some((at, repo)) = kept
+            && at == git_dir
+        {
+            return Some(Rc::clone(repo));
+        }
+        let repo = Rc::new(open_at(top, git_dir.to_path_buf()).ok()?);
+        *kept = Some((git_dir.to_path_buf(), Rc::clone(&repo)));
+        Some(repo)
+    })
+}
+
+/// A relative path as git names it.
+fn slashed(path: &Path) -> String {
+    path.components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// What a [`DefaultBase`] is the base of. A commit's content never changes, so
+/// two runs that read the same key share one.
+#[derive(Debug, PartialEq, Eq)]
+struct BaseKey {
+    git_dir: PathBuf,
+    /// The workspace below the top level, as git names it; empty for the top.
+    prefix: String,
+    head: ObjectId,
+    /// The default branch's commit.
+    target: ObjectId,
+    /// [`pushed_before`].
+    before: Option<ObjectId>,
+}
+
+/// The bases read last, one per workspace.
+static BASES: Mutex<Vec<Arc<DefaultBase>>> = Mutex::new(Vec::new());
+
+/// The texts of the base's YAML files by each uuid they hold.
+type ByUuid = HashMap<String, Vec<Arc<str>>>;
+
+/// [`base_revision`]'s base commit, read on demand and kept.
+#[derive(Debug)]
+struct DefaultBase {
+    git_dir: PathBuf,
+    /// The checkout's top level, as discovered.
+    opened_at: PathBuf,
+    /// The checkout's top level, canonical.
+    top: PathBuf,
+    base: ObjectId,
+    head_date: jiff::civil::Date,
+    /// The files read so far, by their path from the top level.
+    files: Mutex<HashMap<String, Committed>>,
+    /// [`DefaultBase::scan`], read once.
+    rules: OnceLock<ByUuid>,
+    key: BaseKey,
+}
+
+impl DefaultBase {
+    fn open(&self) -> Option<Rc<Repo>> {
+        opened(&self.opened_at, &self.git_dir)
+    }
+
+    fn read(&self, relative: &str) -> Committed {
+        let (folder, name) = relative.rsplit_once('/').unwrap_or(("", relative));
+        let Some(repo) = self.open() else {
+            return Committed::Unknown;
+        };
+        let Ok(entries) = tree_entries(&repo, self.base, folder) else {
+            return Committed::Unknown;
+        };
+        match entries
+            .into_iter()
+            .find(|(found, _, blob)| *blob && found == name)
+        {
+            Some((_, id, _)) => blob_text(&repo, &id).map_or(Committed::Unknown, Committed::Text),
+            None => Committed::Absent,
+        }
+    }
+
+    /// One pass over the YAML files of the workspace in the base; `None` when
+    /// the tree cannot be read, which is not kept.
+    fn scan(&self) -> Option<ByUuid> {
+        let repo = self.open()?;
+        let changes = tree_changes(&repo, None, self.base).ok()?;
+        let below = if self.key.prefix.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", self.key.prefix)
+        };
+        let mut found = ByUuid::new();
+        for change in changes {
+            let gix_diff::tree::recorder::Change::Addition {
+                entry_mode,
+                path,
+                oid,
+                ..
+            } = change
+            else {
+                continue;
+            };
+            let path = String::from_utf8_lossy(&path);
+            let yaml = Path::new(path.as_ref())
+                .extension()
+                .is_some_and(|extension| extension == "yaml" || extension == "yml");
+            if !(entry_mode.is_blob() && yaml && path.starts_with(&below)) {
+                continue;
+            }
+            let Ok(text) = blob_text(&repo, &oid) else {
+                continue;
+            };
+            let text: Arc<str> = text.into();
+            for uuid in uuids(&text) {
+                found.entry(uuid).or_default().push(Arc::clone(&text));
+            }
+        }
+        Some(found)
+    }
+}
+
+/// The uuids `text` writes, lower-cased, each once.
+fn uuids(text: &str) -> BTreeSet<String> {
+    text.split(|c: char| !(c.is_ascii_hexdigit() || c == '-'))
+        .filter(|word| word.len() == 36 && uuid::Uuid::try_parse(word).is_ok())
+        .map(str::to_ascii_lowercase)
+        .collect()
+}
+
+/// A kept [`DefaultBase`], as one run holds it.
+#[derive(Debug)]
+struct Kept(Arc<DefaultBase>);
+
+impl BaseRevision for Kept {
+    fn head_date(&self) -> jiff::civil::Date {
+        self.0.head_date
+    }
+
+    fn file(&self, path: &Path) -> Committed {
+        // The file may not be saved yet (an editor's new buffer): its folder
+        // is what is resolved then.
+        let real = dunce::canonicalize(path).ok().or_else(|| {
+            let folder = dunce::canonicalize(path.parent()?).ok()?;
+            Some(folder.join(path.file_name()?))
+        });
+        let Some(relative) = real
+            .as_deref()
+            .and_then(|real| real.strip_prefix(&self.0.top).ok())
+            .map(slashed)
+        else {
+            return Committed::Unknown;
+        };
+        let mut files = self
+            .0
+            .files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(read) = files.get(&relative) {
+            return read.clone();
+        }
+        let found = self.0.read(&relative);
+        // A read that failed is tried again.
+        if found != Committed::Unknown {
+            files.insert(relative, found.clone());
+        }
+        found
+    }
+
+    fn holding(&self, uuid: &str) -> Vec<String> {
+        let rules = match self.0.rules.get() {
+            Some(rules) => rules,
+            None => match self.0.scan() {
+                Some(rules) => self.0.rules.get_or_init(|| rules),
+                None => return Vec::new(),
+            },
+        };
+        rules
+            .get(&uuid.to_ascii_lowercase())
+            .map(|texts| texts.iter().map(|text| text.as_ref().to_owned()).collect())
+            .unwrap_or_default()
+    }
 }
 
 /// One revision of a file on the branch: the commit that made the file what it

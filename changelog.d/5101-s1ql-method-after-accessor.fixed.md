@@ -1,0 +1,1 @@
+- **`opentide validate` accepts a method on a `[*]` field in an S1QL rule.** `resources[*].name.len() > 40` was reported as `s1ql_parse_error`, where a hunt accepted it. An array method in a rule (`tags[*].contains('x')`) passed the check and is reported as `s1ql_unknown_function`: write `tags[*] contains 'x'` ([#5101](https://github.com/opentidehq/opentide/issues/5101)).

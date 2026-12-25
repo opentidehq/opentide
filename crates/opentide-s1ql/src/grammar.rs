@@ -118,6 +118,11 @@ pub open spec fn literals() -> ISet<u16> {
     )
 }
 
+/// Whether the token before `i` is a `)` or a `]`, which a path (`.name`) goes on from.
+pub open spec fn bracketed(t: Seq<Tok>, i: int) -> bool {
+    on(t, i - 1, K::R_PAREN) || on(t, i - 1, K::R_BRACK)
+}
+
 /// The operands of one token.
 pub open spec fn singles() -> ISet<u16> {
     ISet::new(
@@ -275,9 +280,9 @@ pub open spec fn binary(t: Seq<Tok>, i: int, n: int) -> Option<int>
     decreases
             left(t, i),
             if OR <= n <= MUL {
-                (8 - n) as nat
+                (9 - n) as nat
             } else {
-                2
+                3
             },
 {
     if n < OR {
@@ -387,9 +392,10 @@ pub open spec fn closed(t: Seq<Tok>, i: int) -> Option<int> {
 }
 
 // ---- The operands
-/// `prefix: ("!" | "not" | "-") prefix | primary`.
+/// `prefix: ("!" | "not" | "-") prefix | primary links?`: after a `*` or a literal
+/// the first link is a method, so that `*.exe` is no value.
 pub open spec fn prefix(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 1nat,
+    decreases left(t, i), 2nat,
 {
     if on_any(t, i, prefixes()) {
         if on_any(t, i + 1, operands()) {
@@ -397,7 +403,25 @@ pub open spec fn prefix(t: Seq<Tok>, i: int) -> Option<int>
         } else {
             None
         }
-    } else if on(t, i, K::L_PAREN) {
+    } else {
+        match primary(t, i) {
+            Some(e) => if !ahead(t, i, e) {
+                None
+            } else if bracketed(t, e) || calls(t, e) {
+                links(t, e)
+            } else {
+                Some(e)
+            },
+            None => None,
+        }
+    }
+}
+
+/// `"(" expr ")" | field_set | call | field | literal`.
+pub open spec fn primary(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 1nat,
+{
+    if on(t, i, K::L_PAREN) {
         match expr_at(t, i + 1) {
             Some(e) => closed(t, e),
             None => None,
@@ -444,6 +468,27 @@ pub open spec fn methods(t: Seq<Tok>, i: int) -> Option<int>
         call(t, i)
     } else {
         Some(i)
+    }
+}
+
+/// `("." name ("(" … ")")?)*`, the methods and paths after an operand, each of
+/// which touches what stands before it: `resources[*].name.len()`, `(a + b).len()`.
+pub open spec fn links(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 14nat,
+{
+    if !segment(t, i) {
+        Some(i)
+    } else if calls(t, i) {
+        match argument_list(t, i + 2) {
+            Some(e) => if ahead(t, i, e) {
+                links(t, e)
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        links(t, i + 1)
     }
 }
 
@@ -504,7 +549,8 @@ pub open spec fn fields(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// `("[" ("*" | number | string) "]" segment?)*`, after a field's name.
+/// `("[" ("*" | number | string) "]" segment?)*`, after a field's name. A
+/// segment that a `(` touches is a method's name, and no part of the field.
 pub open spec fn accessors(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i),
 {
@@ -513,7 +559,7 @@ pub open spec fn accessors(t: Seq<Tok>, i: int) -> Option<int>
     } else if on_any(t, i + 1, keys()) && on(t, i + 2, K::R_BRACK) {
         accessors(
             t,
-            if segment(t, i + 3) {
+            if segment(t, i + 3) && !calls(t, i + 3) {
                 i + 4
             } else {
                 i + 3

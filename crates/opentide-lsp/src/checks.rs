@@ -720,7 +720,7 @@ impl RootChecks {
             };
             self.reported.clear();
             if let Some(workspace) = self.workspace.as_mut() {
-                workspace.set_head_date(crate::server::head_date());
+                workspace.set_read_base(crate::server::read_base());
             }
             // Whatever the configuration said is in the workspace now, or is refused.
             self.resolved_families.take();
