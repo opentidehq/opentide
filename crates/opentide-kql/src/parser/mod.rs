@@ -11,8 +11,7 @@
 //! hits a limit, given which quoted names are read as an index ([`parse`]). Each
 //! function's contract names the rule it reads. Not proved
 //! yet, and trusted to be functions of the tokens: a pipeline's source and its
-//! operators (`source`, `stage`, `table_literal`), and the look-ahead that
-//! tells a table in parentheses from a value (`table_group`, `query_group`).
+//! operators (`source`, `stage`, `table_literal`).
 
 pub(crate) mod expr;
 pub(crate) mod reserved;
@@ -179,6 +178,15 @@ impl Flood {
     fn reread(&mut self, range: Option<rowan::TextRange>) {
         self.index_at.extend(range.map(|range| range.start()));
     }
+}
+
+/// The first `|` and the first `,` that stand directly in a group, as
+/// [`P::paren_is_tabular`] finds them.
+#[verus_verify]
+#[derive(Clone, Copy)]
+struct Marks {
+    pipe: Option<usize>,
+    comma: Option<usize>,
 }
 
 /// The message for a `kind` that is not there. Claims nothing: no proof reads a
@@ -855,6 +863,171 @@ impl P<'_> {
         }
     }
 
+    /// The index, past `n`, of the token after the name at `n`.
+    #[verus_spec(r =>
+        requires
+            ready(*self),
+            self@.pos + n < self@.toks.len(),
+        ensures
+            n < r,
+            self@.pos + r <= self@.toks.len(),
+            self@.cut() || self@.pos + r == g::past_name(self@.toks, self@.pos + n),
+    )]
+    fn past_name(&self, n: usize) -> usize {
+        proof! { self.0.lemma_length(); }
+        n + 1
+    }
+
+    /// One pass over the group that opens at `n` with `run` of `(`: for the `(`
+    /// at `n + k` (k < run), the index after its group once a bracket has closed
+    /// it, and its marks; and where the pass stopped, past the `)` of the outer
+    /// group, or at the end of the input. A group that never closes ends there.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one scan, and the proof steps between its lines"
+    )]
+    #[verus_spec(r =>
+        requires
+            ready(*self),
+            1 <= run,
+            self@.pos + n + run <= self@.toks.len(),
+            parens(self@.toks, self@.pos, n as int, run as int),
+        ensures
+            r.0@.len() == run,
+            r.1@.len() == run,
+            self@.cut() || all_settled(
+                self@.toks,
+                self@.pos,
+                n as int,
+                run as int,
+                r.2 as int,
+                r.0@,
+                r.1@,
+            ),
+    )]
+    fn scan_parens(&self, n: usize, run: usize) -> (Vec<Option<usize>>, Vec<Marks>, usize) {
+        proof! {
+            self.0.lemma_length();
+            lemma_kinds();
+        }
+        proof_decl! {
+            let ghost t = self@.toks;
+            let ghost base = self@.pos;
+        }
+        let mut ends: Vec<Option<usize>> = vec![None; run];
+        // The first `|` and the first `,` at each group's top level, in one
+        // allocation (the parser's allocation budget counts each).
+        let unmarked = Marks {
+            pipe: None,
+            comma: None,
+        };
+        let mut marks = vec![unmarked; run];
+        // Where each group that is open here opens.
+        let mut open: Vec<usize> = Vec::new();
+        let mut at = n;
+        proof! {
+            lemma_scan_start(t, base, n as int, run as int, ends@, marks@);
+            assert(open@ =~= Seq::<usize>::empty());
+        }
+        proof! {
+            lemma_scan_start(t, base, n as int, run as int, ends@, marks@);
+            assert(open@ =~= Seq::<usize>::empty());
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant_except_break
+                ready(*self),
+                t == self@.toks,
+                base == self@.pos,
+                t.len() <= usize::MAX,
+                lexed(t),
+                1 <= run,
+                base + n + run <= t.len(),
+                parens(t, base, n as int, run as int),
+                n <= at,
+                base + at <= t.len(),
+                ends@.len() == run,
+                marks@.len() == run,
+                forall|j: int| 0 <= j < open@.len() ==> n <= #[trigger] open@[j] < at,
+                at > n ==> self@.cut() || open@.len() > 0,
+                self@.cut() || scanned(t, base, n as int, run as int, at as int, open@, ends@, marks@),
+            ensures
+                ends@.len() == run,
+                marks@.len() == run,
+                self@.cut() || all_settled(t, base, n as int, run as int, at as int, ends@, marks@),
+            decreases t.len() - base - at,
+        ))]
+        loop {
+            proof_decl! {
+                let ghost was_open = open@;
+                let ghost was_ends = ends@;
+                let ghost was_marks = marks@;
+            }
+            let kind = self.nth(at);
+            match kind {
+                K::EOF => {
+                    proof! {
+                        if !self@.cut() {
+                            lemma_scan_end(t, base, n as int, run as int, open@, at as int, ends@, marks@);
+                        }
+                    }
+                    break;
+                }
+                K::L_PAREN | K::L_BRACKET | K::L_BRACE => {
+                    open.push(at);
+                    proof! {
+                        if !self@.cut() {
+                            lemma_scan_open(t, base, n as int, run as int, at, was_open, ends@, marks@);
+                        }
+                    }
+                }
+                K::R_PAREN | K::R_BRACKET | K::R_BRACE => {
+                    if let Some(opened) = open.pop() {
+                        let k = opened - n;
+                        if k < run {
+                            ends[k] = Some(at + 1);
+                        }
+                    }
+                    proof! {
+                        if !self@.cut() {
+                            // The first token is a `(`: this closer is a later one.
+                            assert(g::on(t, base + n + 0, K::L_PAREN));
+                            lemma_scan_close(t, base, n as int, run as int, at, was_open, was_ends, marks@);
+                        }
+                    }
+                    if open.is_empty() {
+                        at += 1;
+                        break;
+                    }
+                }
+                _ => {
+                    let pipe = matches!(kind, K::PIPE);
+                    if (pipe || matches!(kind, K::COMMA)) && !open.is_empty() {
+                        let opened = open[open.len() - 1];
+                        if opened - n < run {
+                            let mut mark = marks[opened - n];
+                            if pipe && mark.pipe.is_none() {
+                                mark.pipe = Some(at);
+                            } else if !pipe && mark.comma.is_none() {
+                                mark.comma = Some(at);
+                            }
+                            marks[opened - n] = mark;
+                        }
+                    }
+                    proof! {
+                        if !self@.cut() {
+                            assert(g::on(t, base + n + 0, K::L_PAREN));
+                            reveal(marked);
+                            assert(marks@ =~= marked(t, base, n as int, run as int, at, open@.last(), was_marks));
+                            lemma_scan_other(t, base, n as int, run as int, at, open@, ends@, was_marks);
+                        }
+                    }
+                }
+            }
+            at += 1;
+        }
+        (ends, marks, at)
+    }
+
     /// Whether the group that opens at `n` (a `(`) is `( tabular_expression )`
     /// rather than `( expression )`. Both read `(b)`, `(f(1))` and `((b))`,
     /// and the grammar this one replaces took them as tabular: a pipe in the
@@ -871,70 +1044,93 @@ impl P<'_> {
     /// group that reads as a list of values ([`P::value_list`]) is a list
     /// that misses its `)`; any other is still a sub-query (`(T | where`,
     /// `(database("d").T | …`, `(['My Table'] | …`, `((S | …) | …`).
-    #[verus_verify(external_body)]
+    ///
+    /// The rule is `g::table_group`, which says it group by group.
     #[verus_spec(r =>
         requires
             ready(*self),
+            self@.pos + n <= self@.toks.len(),
         ensures
+            r ==> self@.live() && self@.pos + n < self@.toks.len(),
             self@.cut() || r == g::table_group(self@.toks, self@.pos + n),
     )]
     pub(crate) fn paren_is_tabular(&self, n: usize) -> bool {
-        if self.nth(n) != K::L_PAREN {
+        proof! {
+            self.0.lemma_length();
+            lemma_kinds();
+            reveal(g::table_group);
+        }
+        proof_decl! {
+            let ghost t = self@.toks;
+            let ghost base = self@.pos;
+        }
+        if !matches!(self.nth(n), K::L_PAREN) {
             return false;
         }
-        let mut run = 1;
-        while self.nth(n + run) == K::L_PAREN {
+        let mut run = 1usize;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                ready(*self),
+                t == self@.toks,
+                base == self@.pos,
+                self@.live(),
+                t.len() <= usize::MAX,
+                1 <= run,
+                base + n + run <= t.len(),
+                forall|k: int| 0 <= k < run ==> #[trigger] g::on(t, base + n + k, K::L_PAREN),
+            ensures
+                self@.cut() || !g::on(t, base + n + run, K::L_PAREN),
+            decreases t.len() - base - n - run,
+        ))]
+        loop {
+            if !matches!(self.nth(n + run), K::L_PAREN) {
+                break;
+            }
             run += 1;
         }
-        // For the `(` at `n + k` (k < run): the index after its group, and
-        // whether a `|` stands at its top level.
-        let mut ends: Vec<Option<usize>> = vec![None; run];
-        // The first `|` and the first `,` at each group's top level, in one
-        // allocation (the parser's allocation budget counts each).
-        let mut marks: Vec<(Option<usize>, Option<usize>)> = vec![(None, None); run];
-        let mut open: Vec<usize> = Vec::new();
-        let mut at = n;
-        let end = loop {
-            match self.nth(at) {
-                K::EOF => break at,
-                K::L_PAREN | K::L_BRACKET | K::L_BRACE => open.push(at),
-                K::R_PAREN | K::R_BRACKET | K::R_BRACE => {
-                    if let Some(opened) = open.pop()
-                        && let Some(slot) = ends.get_mut(opened - n)
-                    {
-                        *slot = Some(at + 1);
-                    }
-                    if open.is_empty() {
-                        break at + 1;
-                    }
-                }
-                K::PIPE => {
-                    if let Some((pipe, _)) = open.last().and_then(|&o| marks.get_mut(o - n)) {
-                        pipe.get_or_insert(at);
-                    }
-                }
-                K::COMMA => {
-                    if let Some((_, comma)) = open.last().and_then(|&o| marks.get_mut(o - n)) {
-                        comma.get_or_insert(at);
-                    }
-                }
-                _ => {}
-            }
-            at += 1;
-        };
-        // A group that never closes ends at the end of the input.
-        let end_of = |k: usize| ends[k].unwrap_or(end);
-        let mut k = 0;
+        let (ends, marks, end) = self.scan_parens(n, run);
+        let mut k = 0usize;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                ready(*self),
+                t == self@.toks,
+                base == self@.pos,
+                self@.live(),
+                t.len() <= usize::MAX,
+                k < run,
+                base + n + run <= t.len(),
+                ends@.len() == run,
+                marks@.len() == run,
+                forall|i: int| 0 <= i < run ==> #[trigger] g::on(t, base + n + i, K::L_PAREN),
+                self@.cut() || !g::on(t, base + n + run, K::L_PAREN),
+                self@.cut() || all_settled(t, base, n as int, run as int, end as int, ends@, marks@),
+                self@.cut() || g::table_group(t, base + n) == g::table_group(t, base + n + k),
+            decreases run - k,
+        ))]
         loop {
-            if let (Some(pipe), comma) = marks[k] {
-                return ends[k].is_some()
-                    || !self.value_list(n + k + 1, comma.filter(|&comma| comma < pipe));
+            proof! {
+                reveal(g::table_group);
+                assert(g::on(t, base + n + k, K::L_PAREN));
+                assert(self@.cut() || settled(t, base, n + k, end as int, ends@[k as int], marks@[k as int]));
+                // The group ends past its `(`, so the `)` there is no underflow.
+                lemma_group_end(t, base + n + k + 1, 1);
             }
-            let close = end_of(k).saturating_sub(1);
+            let Marks { pipe, comma } = marks[k];
+            let closed = ends[k];
+            if let Some(pipe) = pipe {
+                let comma = matches!(comma, Some(comma) if comma < pipe);
+                return closed.is_some() || !self.value_list(n + k + 1, comma);
+            }
+            // Where the group's `)` is.
+            let close = closed.unwrap_or(end).saturating_sub(1);
             if k + 1 < run {
                 // `((`: tabular when the inner group is all of the outer one
                 // and is tabular itself.
-                if end_of(k + 1) != close {
+                proof! {
+                    assert(g::on(t, base + n + (k + 1), K::L_PAREN));
+                    assert(self@.cut() || settled(t, base, n + (k + 1), end as int, ends@[k + 1], marks@[k + 1]));
+                }
+                if ends[k + 1].unwrap_or(end) != close {
                     return false;
                 }
                 k += 1;
@@ -946,36 +1142,68 @@ impl P<'_> {
 
     /// Whether the group that opens at `n` (a `(`) is a table and can be no
     /// value: it holds a pipe or a source operator, where `(b)` and `(f(1))`
-    /// may be either.
-    #[verus_verify(external_body)]
+    /// may be either. The rule is `g::query_group`.
     #[verus_spec(r =>
         requires
             ready(*self),
+            self@.pos + n <= self@.toks.len(),
         ensures
             self@.cut() || r == g::query_group(self@.toks, self@.pos + n),
     )]
     pub(crate) fn paren_is_query(&self, n: usize) -> bool {
+        proof! {
+            self.0.lemma_length();
+            reveal(g::query_group);
+            reveal(g::table_group);
+        }
         if !self.paren_is_tabular(n) {
             return false;
         }
         let mut from = n + 1;
-        while self.nth(from) == K::L_PAREN {
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                ready(*self),
+                n < from,
+                self@.pos + from <= self@.toks.len(),
+                self@.toks.len() <= usize::MAX,
+                self@.cut() || g::past_parens(self@.toks, self@.pos + from) == g::past_parens(
+                    self@.toks,
+                    self@.pos + n + 1,
+                ),
+            ensures
+                self@.cut() || !g::on(self@.toks, self@.pos + from, K::L_PAREN),
+            decreases self@.toks.len() - self@.pos - from,
+        ))]
+        loop {
+            if !matches!(self.nth(from), K::L_PAREN) {
+                break;
+            }
             from += 1;
         }
-        let after = if self.nth(from + 1) == K::L_PAREN {
-            self.after_group(from + 1)
+        if !self.any_name_at(from) {
+            return true;
+        }
+        let end = self.past_name(from);
+        let after = if matches!(self.nth(end), K::L_PAREN) {
+            self.after_group(end)
         } else {
-            from + 1
+            end
         };
-        !self.any_name_at(from) || self.nth(after) != K::R_PAREN
+        !matches!(self.nth(after), K::R_PAREN)
     }
 
     /// Whether the group content that starts at `from` reads as a list of
     /// values: it starts with a literal (`4688`, `"x"`, `true`, `-1`), or
     /// it has a top-level `,` (`comma`) and starts with no source operator
     /// (`union A, B` and `print a, b` are tabular).
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    fn value_list(&self, from: usize, comma: Option<usize>) -> bool {
+    #[verus_spec(r =>
+        requires
+            ready(*self),
+            self@.pos + from <= self@.toks.len(),
+        ensures
+            self@.cut() || r == g::value_list(self@.toks, self@.pos + from, comma),
+    )]
+    fn value_list(&self, from: usize, comma: bool) -> bool {
         match self.nth(from) {
             K::STRING
             | K::NUMBER
@@ -995,15 +1223,23 @@ impl P<'_> {
             | K::RANGE_KW
             | K::MATERIALIZE_KW
             | K::L_PAREN => false,
-            _ => comma.is_some(),
+            _ => comma,
         }
     }
 
     /// Whether the tokens `from..close` are one tabular source: a name, a
     /// call or a source operator (a group is [`P::paren_is_tabular`]'s).
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(r =>
+        requires
+            ready(*self),
+            self@.pos + from <= self@.toks.len(),
+        ensures
+            self@.cut() || r == g::tabular_item(self@.toks, self@.pos + from, self@.pos + close),
+    )]
     fn tabular_item(&self, from: usize, close: usize) -> bool {
-        match self.nth(from) {
+        proof! { self.0.lemma_length(); }
+        let kind = self.nth(from);
+        match kind {
             K::PRINT_KW
             | K::UNION_KW
             | K::DATATABLE_KW
@@ -1011,15 +1247,25 @@ impl P<'_> {
             | K::EXTERNAL_DATA_KW
             | K::SEARCH_KW
             | K::FIND_KW => true,
-            K::MATERIALIZE_KW => self.nth(from + 1) == K::L_PAREN,
-            K::RANGE_KW if self.any_name_at(from + 1) && self.nth(from + 2) == K::FROM_KW => true,
-            K::DYNAMIC_KW | K::TOSCALAR_KW if self.nth(from + 1) == K::L_PAREN => false,
+            K::MATERIALIZE_KW => matches!(self.nth(from + 1), K::L_PAREN),
             K::BOOLEAN | K::NULL_KW => false,
-            _ if self.any_name_at(from) => {
-                from + 1 == close
-                    || (self.nth(from + 1) == K::L_PAREN && self.after_group(from + 1) == close)
+            _ => {
+                if matches!(kind, K::RANGE_KW) && self.any_name_at(from + 1) {
+                    let after = self.past_name(from + 1);
+                    if matches!(self.nth(after), K::FROM_KW) {
+                        return true;
+                    }
+                }
+                if matches!(kind, K::DYNAMIC_KW | K::TOSCALAR_KW)
+                    && matches!(self.nth(from + 1), K::L_PAREN)
+                    || !self.any_name_at(from)
+                {
+                    return false;
+                }
+                let end = self.past_name(from);
+                end == close
+                    || (matches!(self.nth(end), K::L_PAREN) && self.after_group(end) == close)
             }
-            _ => false,
         }
     }
 }
@@ -1132,6 +1378,398 @@ pub(crate) open spec fn named(new: Cursor, old: Cursor, found: bool, is_name: bo
     &&& bad(old) || new.cut() || new.failed() == !is_name
     &&& bad(new) || new.pos == old.pos + 1
     &&& found ==> new.left() < old.left()
+}
+
+// ---- The scan that tells a table in parentheses from a value
+/// A mark the scan has made, at `base + mark`; else what the rest of the text
+/// still holds.
+spec fn found(base: int, mark: Option<usize>, rest: Option<int>) -> Option<int> {
+    match mark {
+        Some(m) => Some(base + m),
+        None => rest,
+    }
+}
+
+/// What is known of the group at `o` with `depth` brackets open at `i`: its end,
+/// whether it closes and its first `|` and `,` are the rest of the text's, but
+/// for the marks made so far.
+spec fn pending(t: Seq<Tok>, base: int, o: int, i: int, depth: int, mark: Marks) -> bool {
+    &&& g::after_group(t, o) == g::group_end(t, i, depth)
+    &&& g::closed_group(t, o) == g::closed_inside(t, i, depth)
+    &&& g::first_in_group(t, o, K::PIPE) == found(
+        base,
+        mark.pipe,
+        g::first_inside(t, i, depth, K::PIPE),
+    )
+    &&& g::first_in_group(t, o, K::COMMA) == found(
+        base,
+        mark.comma,
+        g::first_inside(t, i, depth, K::COMMA),
+    )
+}
+
+/// What is known of the group at `base + o` once the scan has ended at `end`:
+/// `closed` is the index after it, when a bracket closed it.
+spec fn settled(
+    t: Seq<Tok>,
+    base: int,
+    o: int,
+    end: int,
+    closed: Option<usize>,
+    mark: Marks,
+) -> bool {
+    let after = match closed {
+        Some(e) => e as int,
+        None => end,
+    };
+    &&& g::after_group(t, base + o) == base + after
+    &&& g::closed_group(t, base + o) == closed is Some
+    &&& g::first_in_group(t, base + o, K::PIPE) == found(base, mark.pipe, None)
+    &&& g::first_in_group(t, base + o, K::COMMA) == found(base, mark.comma, None)
+}
+
+/// The stack of the scan at `at`, from the `(` at `n` that starts a run of
+/// `run` of them: those of the run still open are its first entries, in order.
+spec fn stacked(open: Seq<usize>, n: int, run: int, at: int) -> bool {
+    &&& at <= n + run ==> open.len() == at - n
+    &&& forall|j: int| 0 <= j < open.len() && #[trigger] open[j] < n + run ==> open[j] == n + j
+}
+
+/// What the scan knows at `at` of the run's `k`th `(`, which is at `o`: nothing
+/// before it gets there, [`pending`] while its group is open, [`settled`] after.
+#[verifier::opaque]
+spec fn record(
+    t: Seq<Tok>,
+    base: int,
+    o: int,
+    at: int,
+    open: Seq<usize>,
+    ends: Seq<Option<usize>>,
+    marks: Seq<Marks>,
+    k: int,
+) -> bool {
+    if o >= at {
+        ends[k] is None && marks[k] == Marks { pipe: None::<usize>, comma: None::<usize> }
+    } else if k < open.len() && open[k] == o {
+        ends[k] is None && pending(t, base, base + o, base + at, open.len() - k, marks[k])
+    } else {
+        ends[k] is Some && settled(t, base, o, at, ends[k], marks[k])
+    }
+}
+
+/// Where the scan of a run stands before it reads the token at `at`: [`stacked`],
+/// and a [`record`] for each `(` of the run.
+#[verifier::opaque]
+spec fn scanned(
+    t: Seq<Tok>,
+    base: int,
+    n: int,
+    run: int,
+    at: int,
+    open: Seq<usize>,
+    ends: Seq<Option<usize>>,
+    marks: Seq<Marks>,
+) -> bool {
+    &&& ends.len() == run
+    &&& marks.len() == run
+    &&& stacked(open, n, run, at)
+    &&& forall|k: int| 0 <= k < run ==> #[trigger] record(t, base, n + k, at, open, ends, marks, k)
+}
+
+/// The scan's final records, one [`settled`] for each `(` of the run.
+spec fn all_settled(
+    t: Seq<Tok>,
+    base: int,
+    n: int,
+    run: int,
+    end: int,
+    ends: Seq<Option<usize>>,
+    marks: Seq<Marks>,
+) -> bool {
+    forall|k: int| 0 <= k < run ==> #[trigger] settled(t, base, n + k, end, ends[k], marks[k])
+}
+
+/// Whether the tokens from `base + n` on start with `run` of `(`.
+spec fn parens(t: Seq<Tok>, base: int, n: int, run: int) -> bool {
+    forall|k: int| 0 <= k < run ==> #[trigger] g::on(t, base + n + k, K::L_PAREN)
+}
+
+/// The ends after a bracket closes the group opened at `opened`, `after` it: one
+/// of the run's is recorded.
+spec fn ended(ends: Seq<Option<usize>>, n: int, run: int, opened: usize, after: int) -> Seq<
+    Option<usize>,
+> {
+    if opened - n < run {
+        ends.update(opened - n, Some(after as usize))
+    } else {
+        ends
+    }
+}
+
+/// The marks after the token at `at`, in the innermost group, opened at
+/// `opened`: one of the run's takes its first `|` and its first `,`.
+#[verifier::opaque]
+spec fn marked(
+    t: Seq<Tok>,
+    base: int,
+    n: int,
+    run: int,
+    at: usize,
+    opened: usize,
+    marks: Seq<Marks>,
+) -> Seq<Marks> {
+    let mark = marks[opened - n];
+    let pipe = if mark.pipe is None && g::on(t, base + at, K::PIPE) {
+        Some(at)
+    } else {
+        mark.pipe
+    };
+    let comma = if mark.comma is None && g::on(t, base + at, K::COMMA) {
+        Some(at)
+    } else {
+        mark.comma
+    };
+    if opened - n < run {
+        marks.update(opened - n, Marks { pipe, comma })
+    } else {
+        marks
+    }
+}
+
+/// Before the first token of the run, nothing is open and nothing is recorded.
+proof fn lemma_scan_start(
+    t: Seq<Tok>,
+    base: int,
+    n: int,
+    run: int,
+    ends: Seq<Option<usize>>,
+    marks: Seq<Marks>,
+)
+    requires
+        ends.len() == run,
+        marks.len() == run,
+        forall|k: int| 0 <= k < run ==> #[trigger] ends[k] is None,
+        forall|k: int| 0 <= k < run ==> #[trigger] marks[k] == (Marks { pipe: None, comma: None }),
+    ensures
+        scanned(t, base, n, run, n, Seq::empty(), ends, marks),
+{
+    reveal(scanned);
+    reveal(record);
+}
+
+/// A bracket that opens goes on the stack; one of the run starts its record.
+proof fn lemma_scan_open(
+    t: Seq<Tok>,
+    base: int,
+    n: int,
+    run: int,
+    at: usize,
+    open: Seq<usize>,
+    ends: Seq<Option<usize>>,
+    marks: Seq<Marks>,
+)
+    requires
+        scanned(t, base, n, run, at as int, open, ends, marks),
+        0 <= base,
+        0 <= n <= at,
+        base + at < t.len(),
+        g::opens(t, base + at),
+    ensures
+        scanned(t, base, n, run, at + 1, open.push(at), ends, marks),
+{
+    reveal(scanned);
+    reveal(record);
+    let more = open.push(at);
+    assert forall|k: int| 0 <= k < run implies #[trigger] record(
+        t,
+        base,
+        n + k,
+        at + 1,
+        more,
+        ends,
+        marks,
+        k,
+    ) by {
+        assert(record(t, base, n + k, at as int, open, ends, marks, k));
+    }
+}
+
+/// A bracket that closes takes the innermost group off the stack, and that
+/// group's record is final.
+proof fn lemma_scan_close(
+    t: Seq<Tok>,
+    base: int,
+    n: int,
+    run: int,
+    at: usize,
+    open: Seq<usize>,
+    ends: Seq<Option<usize>>,
+    marks: Seq<Marks>,
+)
+    requires
+        scanned(t, base, n, run, at as int, open, ends, marks),
+        parens(t, base, n, run),
+        0 <= base,
+        0 <= n < at,
+        base + at < t.len(),
+        at < usize::MAX,
+        g::closes(t, base + at),
+        open.len() > 0,
+        n <= open.last() < at,
+    ensures
+        scanned(
+            t,
+            base,
+            n,
+            run,
+            at + 1,
+            open.drop_last(),
+            ended(ends, n, run, open.last(), at + 1),
+            marks,
+        ),
+        open.len() == 1 ==> all_settled(
+            t,
+            base,
+            n,
+            run,
+            at + 1,
+            ended(ends, n, run, open.last(), at + 1),
+            marks,
+        ),
+{
+    reveal(scanned);
+    reveal(record);
+    let less = open.drop_last();
+    let done = ended(ends, n, run, open.last(), at + 1);
+    // The closer is past the run of `(`.
+    if at < n + run {
+        assert(g::on(t, base + n + (at - n), K::L_PAREN));
+    }
+    assert forall|k: int| 0 <= k < run implies #[trigger] record(
+        t,
+        base,
+        n + k,
+        at + 1,
+        less,
+        done,
+        marks,
+        k,
+    ) by {
+        assert(record(t, base, n + k, at as int, open, ends, marks, k));
+    }
+    if open.len() == 1 {
+        assert forall|k: int| 0 <= k < run implies #[trigger] settled(
+            t,
+            base,
+            n + k,
+            at + 1,
+            done[k],
+            marks[k],
+        ) by {
+            assert(record(t, base, n + k, at + 1, less, done, marks, k));
+        }
+    }
+}
+
+/// Any other token changes the marks of the innermost group only, when it is
+/// the first `|` or `,` there.
+proof fn lemma_scan_other(
+    t: Seq<Tok>,
+    base: int,
+    n: int,
+    run: int,
+    at: usize,
+    open: Seq<usize>,
+    ends: Seq<Option<usize>>,
+    marks: Seq<Marks>,
+)
+    requires
+        scanned(t, base, n, run, at as int, open, ends, marks),
+        parens(t, base, n, run),
+        0 <= base,
+        0 <= n < at,
+        base + at < t.len(),
+        !g::opens(t, base + at),
+        !g::closes(t, base + at),
+        open.len() > 0,
+        n <= open.last() < at,
+    ensures
+        scanned(
+            t,
+            base,
+            n,
+            run,
+            at + 1,
+            open,
+            ends,
+            marked(t, base, n, run, at, open.last(), marks),
+        ),
+{
+    reveal(scanned);
+    reveal(record);
+    reveal(marked);
+    let new_marks = marked(t, base, n, run, at, open.last(), marks);
+    if at < n + run {
+        assert(g::on(t, base + n + (at - n), K::L_PAREN));
+    }
+    assert forall|k: int| 0 <= k < run implies #[trigger] record(
+        t,
+        base,
+        n + k,
+        at + 1,
+        open,
+        ends,
+        new_marks,
+        k,
+    ) by {
+        assert(record(t, base, n + k, at as int, open, ends, marks, k));
+    }
+}
+
+/// At the end of the text every record is final.
+proof fn lemma_scan_end(
+    t: Seq<Tok>,
+    base: int,
+    n: int,
+    run: int,
+    open: Seq<usize>,
+    at: int,
+    ends: Seq<Option<usize>>,
+    marks: Seq<Marks>,
+)
+    requires
+        scanned(t, base, n, run, at, open, ends, marks),
+        parens(t, base, n, run),
+        base + at == t.len(),
+    ensures
+        all_settled(t, base, n, run, at, ends, marks),
+{
+    reveal(scanned);
+    reveal(record);
+    assert forall|k: int| 0 <= k < run implies #[trigger] settled(
+        t,
+        base,
+        n + k,
+        at,
+        ends[k],
+        marks[k],
+    ) by {
+        assert(g::on(t, base + n + k, K::L_PAREN));
+        assert(record(t, base, n + k, at, open, ends, marks, k));
+    }
+}
+
+/// A group ends no earlier than where it is read from.
+proof fn lemma_group_end(t: Seq<Tok>, i: int, depth: int)
+    ensures
+        g::group_end(t, i, depth) >= i,
+    decreases g::left(t, i),
+{
+    if 0 <= i < t.len() {
+        lemma_group_end(t, i + 1, depth + 1);
+        lemma_group_end(t, i + 1, depth - 1);
+        lemma_group_end(t, i + 1, depth);
+    }
 }
 
 /// A number that is no kind's is not a word's: each number from the first
