@@ -65,7 +65,8 @@ fn is_eval(call: &str) -> bool {
     let word = call.get(..4);
     let after = call.as_bytes().get(4);
     word.is_some_and(|w| w.eq_ignore_ascii_case("eval"))
-        && after.is_some_and(|&b| !b.is_ascii_alphanumeric() && b != b'_')
+        // A blank, a comment or the parenthesis: `eval:x(` and `evaluate(` are other names.
+        && after.is_some_and(|&b| b == b'(' || b == b'`' || b.is_ascii_whitespace())
 }
 
 /// The numbers and names that Splunk could refuse, gathered as another walk of the tree passes
