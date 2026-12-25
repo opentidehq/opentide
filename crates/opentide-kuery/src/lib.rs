@@ -28,6 +28,8 @@ mod assist;
 mod check;
 mod ecs;
 pub mod elasticsearch;
+#[cfg(verus_keep_ghost)]
+mod grammar;
 mod highlight;
 mod lexer;
 mod parser;
