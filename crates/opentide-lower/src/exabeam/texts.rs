@@ -937,7 +937,7 @@ impl Lower<'_, '_> {
         ensures
             forall|w: World, s: Scope| #[trigger] worth(w, r, s, sought_value(*what)),
     )]
-    fn sought(&self, what: &Sought, at: ByteSpan) -> Term {
+    fn asking(&self, what: &Sought, at: ByteSpan) -> Term {
         let constant = match what {
             Sought::Words(s) | Sought::Text(s) | Sought::Part(s) | Sought::Address(s) => {
                 return self.text(s, at);
@@ -976,7 +976,7 @@ impl Lower<'_, '_> {
             decreases all@.len() - i,
         ))]
         while i < all.len() {
-            let value = self.sought(&all[i], at);
+            let value = self.asking(&all[i], at);
             proof_decl! { let ghost (before, new) = (values@, value); }
             values.push(value);
             proof! {

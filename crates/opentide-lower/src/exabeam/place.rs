@@ -26,7 +26,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::column::names_of;
-use super::column::{Column, Holds, Shown};
+use super::column::{Column, Holds, Shown, because};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     Asked, Cut, Named, open_name, other, some_value, source_at, unsaid, unsaid_of, value_of,
@@ -343,13 +343,6 @@ pub fn unknown(name: &str) -> Unknown {
     id.push_str(name);
     proof! { assert(id@ =~= open_name(name@)); }
     Unknown::new(&id, &because(name))
-}
-
-/// What the profile says of it.
-// unproved(no-promise): a sentence of the profile, for a person
-#[verus_verify(external_body)]
-fn because(name: &str) -> String {
-    super::profile().map_or_else(|wrong| wrong.0.clone(), |of| of.unknown(name).reason)
 }
 
 #[verus_verify]

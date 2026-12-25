@@ -848,7 +848,7 @@ impl Lower<'_, '_> {
             decreases links@.len() - i,
         ))]
         while i < links.len() {
-            let from = i;
+            proof_decl! { let ghost from = i; }
             let first = self.part(&links[i].part, depth, Some(true));
             i += 1;
             let group = if i == links.len() || apart(links, i) {

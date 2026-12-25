@@ -7,11 +7,7 @@
 use opentide_exabeam::check::parse_ip;
 use opentide_mir::{Value as Read, read_number};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number::is_finite;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Value, two_to};
-#[cfg(verus_keep_ghost)]
-use vstd::float::FloatBitsProperties;
+use opentide_semantics::value::Value;
 use vstd::prelude::*;
 
 use super::column::Holds;
@@ -20,7 +16,7 @@ use super::glyphs::text_in;
 use super::glyphs::{Scalar, characters, is, lower, part, same, string};
 #[cfg(verus_keep_ghost)]
 use super::meaning;
-use crate::datadog::number::Num;
+use crate::datadog::number::{Num, double, finite};
 use crate::words::As;
 
 /// What a value is compared with.
@@ -79,24 +75,6 @@ impl End {
 }
 
 } // verus!
-
-/// Whether a double is a number, and no infinity.
-#[verus_spec(r => ensures r == is_finite(bits))]
-fn finite(bits: u64) -> bool {
-    let r = bits / 0x10_0000_0000_0000 % 2048 != 2047;
-    proof! {
-        assert(two_to(52) == 0x10_0000_0000_0000) by (compute);
-    }
-    r
-}
-
-/// The double of some bits.
-// unproved(library): the standard library's own
-#[verus_verify(external_body)]
-#[verus_spec(r => ensures r.to_bits_spec() == bits)]
-fn double(bits: u64) -> f64 {
-    f64::from_bits(bits)
-}
 
 /// The number a text writes.
 #[verus_spec(r =>
