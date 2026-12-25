@@ -41,7 +41,6 @@ pub fn nanos(d: std::time::Duration) -> i128 {
 
 /// `seconds` and `nanos` in nanoseconds. Proved: exactly, without overflow, and
 /// under [`FAR`].
-#[expect(clippy::cast_lossless, reason = "Verus reasons about `as`; it widens")]
 #[verus_spec(r =>
     requires
         nanos < 1_000_000_000,
@@ -185,10 +184,7 @@ pub fn fires(low: i128, high: i128, every: i128, phase: i128, cap: usize) -> Opt
                 #[trigger] bin_of(x, every as int),
             ),
 )]
-#[expect(
-    clippy::cast_sign_loss,
-    reason = "Verus reasons about `as`; the cast is proved to keep its value"
-)]
+#[expect(clippy::manual_is_multiple_of, reason = "Verus reasons about `%`")]
 pub fn reads_whole_bins(every: u128, lookback: u128, delay: u128) -> bool {
     let day = DAY as u128;
     let whole = every > 0 && day % every == 0 && lookback % every == 0 && delay % every == 0;

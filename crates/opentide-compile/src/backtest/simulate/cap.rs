@@ -35,7 +35,7 @@ pub(super) fn apply(cap: Option<&Cap>, candidates: Vec<Candidate>) -> Capped {
         mut raised,
         summed,
         carry,
-    } = split(cap, candidates);
+    } = split(*cap, candidates);
     if let Some(first) = summed.first() {
         raised.push(Candidate {
             at: first.at,
@@ -75,7 +75,7 @@ struct Split<T> {
         !(cap.past is Summary) ==> r.summed@.len() == 0,
         !(cap.past is Fold) ==> r.carry@.len() == 0,
 )]
-fn split<T>(cap: &Cap, mut candidates: Vec<T>) -> Split<T> {
+fn split<T>(cap: Cap, mut candidates: Vec<T>) -> Split<T> {
     let mut summed = Vec::new();
     let mut carry = Vec::new();
     proof_decl! { let ghost all = candidates@; }

@@ -52,6 +52,10 @@ pub(super) enum Fate {
 
 /// The reasons found so far, and how many queries are still to be recorded.
 #[verus_verify]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one flag a reason, each set by itself"
+)]
 pub(super) struct Reasons {
     truncated: bool,
     aborted: bool,
