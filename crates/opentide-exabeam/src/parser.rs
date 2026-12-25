@@ -110,10 +110,17 @@ fn expected(ch: char, pos: usize) -> Read {
     refuse(format!("expected `{ch}`"), pos)
 }
 
-/// The error past [`MAX_DEPTH`], the one that names a limit.
+/// The error past [`MAX_DEPTH`], the one that names a limit: `depth` is how
+/// deep the grammar is there.
 #[verus_verify(external_body)]
-#[verus_spec(r => ensures r matches Err(e) && e.limit)]
-fn too_deep(pos: usize) -> Read {
+#[verus_spec(r =>
+    requires
+        depth >= MAX_DEPTH,
+    ensures
+        r matches Err(e) && e.limit,
+)]
+fn too_deep(pos: usize, depth: usize) -> Read {
+    debug_assert!(depth >= MAX_DEPTH, "{depth} levels are no limit");
     Err(ParseError {
         message: format!("nesting deeper than {MAX_DEPTH} levels"),
         pos,
@@ -155,6 +162,11 @@ pub(crate) fn parse(source: &str) -> Parsed {
     PARSES.set(PARSES.get() + 1);
     let (tree, error) = read(source);
     let parse = tree.finish(error.as_ref());
+    debug_assert_eq!(
+        parse.errors.is_empty(),
+        error.is_none(),
+        "the tree has the grammar's verdict"
+    );
     Parsed {
         root: SyntaxNode::new_root(parse.green.clone()),
         parse,
@@ -703,7 +715,7 @@ impl Reader<'_> {
             lemma_cur(self.text@, self.pos);
         }
         if self.depth >= MAX_DEPTH {
-            return too_deep(self.pos);
+            return too_deep(self.pos, self.depth);
         }
         self.depth += 1;
         if let Some(end) = self.keyword("not") {
