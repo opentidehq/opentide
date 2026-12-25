@@ -66,6 +66,7 @@ use crate::units::starts;
 use crate::units::{rows_given, turned, units};
 #[cfg(verus_keep_ghost)]
 use crate::view::{alert_of, guardrails_of, module_of};
+use crate::work::look_behind;
 
 verus! {
 
@@ -233,6 +234,7 @@ fn with_raised(
     while i < out.kept.len() {
         let one = &all[out.kept[i]];
         let one = raise(w, rule, lines_again(&one.rows), false)?;
+        look_behind(w.budget, &one.rows, 1)?;
         proof! {
             assert(now[i as int] == (tables[out.kept@[i as int] as int], false));
             assert(now.take(i + 1) =~= now.take(i as int).push(now[i as int]));
@@ -255,6 +257,7 @@ fn with_raised(
     if let Some(of) = &out.more {
         let rows = flat(all, of);
         let one = raise(w, rule, rows, true)?;
+        look_behind(w.budget, &one.rows, 1)?;
         proof_decl! { let ghost held = raised@; }
         raised.push(one);
         proof! {

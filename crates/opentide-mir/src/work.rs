@@ -595,7 +595,9 @@ pub(crate) fn compare_raised(
     )
 }
 
-/// Takes the steps of looking so many times for an event behind these rows.
+/// Takes the steps of looking so many times for an event behind these rows, or of
+/// a consumer that reads them all: rows share their events, so there can be far
+/// more than the memory would hold.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),

@@ -112,14 +112,11 @@ proof fn lemma_taken(of: Seq<(u8, Rc<Tree>)>, at: int)
     requires
         0 <= at < of.len(),
     ensures
-        all_leaves(of) == all_leaves(of.update(at, of.last()).drop_last()).union(
-            leaves(*of[at].1),
-        ),
+        all_leaves(of) == all_leaves(of.update(at, of.last()).drop_last()).union(leaves(*of[at].1)),
 {
     let rest = of.update(at, of.last()).drop_last();
-    assert forall|x: Text| all_leaves(of).contains(x) == all_leaves(rest).union(
-        leaves(*of[at].1),
-    ).contains(x) by {
+    assert forall|x: Text|
+        all_leaves(of).contains(x) == all_leaves(rest).union(leaves(*of[at].1)).contains(x) by {
         lemma_all(of, x);
         lemma_all(rest, x);
         if all_leaves(of).contains(x) {

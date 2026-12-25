@@ -1021,3 +1021,52 @@ fn a_running_mean_of_doubles_is_evaluated() {
     });
     assert!(given(&json!({"main": running}), &trace, Some(8_000_000)).is_ok());
 }
+
+/// The rows of a running `scan` have the events of all rows before them behind
+/// them. They stand once, and not for each row.
+#[test]
+fn a_scan_that_counts_every_row_is_evaluated() {
+    let count = call("add", &json!([field("n"), {"const": 1}]));
+    let scan = state(&json!({"const": 0}), &count);
+    let got = given(&json!({"main": scan}), &events(5_000, user), Some(FEW));
+    let got = got.unwrap_or_else(|_| panic!("it lacks something"));
+    let rows = &got[0].rows;
+    assert_eq!(rows.len(), 5_000);
+    let mut many: Vec<usize> = rows.iter().map(|r| r.behind.names().len()).collect();
+    many.sort_unstable();
+    // Each has its own event twice: as its own, and as one that set its state.
+    assert_eq!((many[0], many[4_999]), (2, 5_001));
+    let last = rows.iter().find(|r| r.behind.has("e4999")).unwrap();
+    assert!((0..5_000).all(|i| last.behind.has(&format!("e{i}"))));
+    assert!(!last.behind.has("e5000"));
+}
+
+/// Rows that stand 16 times and are then grouped have 16 times as much behind
+/// them with each plan. That takes no memory, so it takes steps as soon as it is
+/// read: here by whoever the alert is for.
+#[test]
+fn events_that_multiply_behind_a_row_lack_budget() {
+    let copies: Vec<u32> = (0..16).collect();
+    let grown = |times: usize| {
+        chain(times + 1, |before| {
+            let many = json!({"node": "expand", "columns": [["copies", "each"]],
+                "missing": "drop", "empty": "drop",
+                "input": with(&before, "copies", &json!({"const": copies}))});
+            json!({"node": "group", "input": many, "keys": [["u", field("u")]],
+                "missing_key": "drop", "aggs": [{"name": "n", "agg": "count"}]})
+        })
+    };
+    let trace = events(1, user);
+    let got = given(&grown(2), &trace, Some(FEW)).map_or(0, |all| {
+        let behind = &all[0].rows[0].behind;
+        behind.names().len()
+    });
+    assert_eq!(got, 256);
+    let alert = json!({"schedule": {"every": "1h", "lookback": "1h"}, "unit": "event"});
+    for alert in [&Json::Null, &alert] {
+        assert!(matches!(
+            raised(&grown(12), alert, &trace, Some(FEW)),
+            Err(Lacks::Budget)
+        ));
+    }
+}

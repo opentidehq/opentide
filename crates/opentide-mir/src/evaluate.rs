@@ -55,6 +55,7 @@ use crate::units::starts;
 use crate::value::record_of;
 #[cfg(verus_keep_ghost)]
 use crate::view::{alert_of, module_of, named_plans_of};
+use crate::work::look_behind;
 
 /// A row of an alert, as a consumer sees it. A column that is `missing` is one
 /// that is not there.
@@ -307,6 +308,7 @@ fn of_query(
         }
         Err(_) => return Ok(out),
     };
+    look_behind(w.budget, &rows, 1)?;
     let one = RaisedAlert {
         at: turn.times.now,
         rows: shown(&rows),
