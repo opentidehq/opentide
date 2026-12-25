@@ -239,7 +239,7 @@ Deploy keeps Graylog's event definition id in [deployment state](deployment-stat
 
 ## Exclusions
 
-A Microsoft Sentinel, Defender, Splunk, Graylog, Carbon Black Cloud, Elastic, Google SecOps or Datadog block takes `exclusions`: matches the query leaves out, for a stated reason, on some tenants or all, until a date.
+A Microsoft Sentinel, Defender, Splunk, Graylog, Carbon Black Cloud, Elastic, Google SecOps, Datadog or Sysdig block takes `exclusions`: matches the rule leaves out, for a stated reason, on some tenants or all, until a date.
 
 ```yaml
 configurations:
@@ -287,7 +287,7 @@ An exclusion only removes events or rows. On a rule that alerts because somethin
 
 | Platform | Takes an entry |
 |----------|----------------|
-| `microsoft_defender`, `carbon_black_cloud` | every rule |
+| `microsoft_defender`, `carbon_black_cloud`, `sysdig` | every rule |
 | `sentinel` | no `trigger`, an NRT rule, or `trigger.operator: GreaterThan` |
 | `splunk` | a trigger on every result, or on a number that is `greater than`; no custom condition |
 | `elastic` | `query`, `threshold`, `threat_match` and `esql`; `eql` with no missing event, no `until` and no pipe. A `new_terms` rule, and an `eql` sequence with a missing event or `until`, take an entry only on their keys |
@@ -308,6 +308,7 @@ The message names the entry and the rule, quotes what in the rule makes it unsaf
 | `elastic` | On an `esql` rule, the query, then `\| WHERE NOT COALESCE((E1) OR (E2), false)`. On every other rule, one negated filter after the block's `filters`, named `opentide exclusions`, a `bool` with one clause per entry; strings are `term` or `wildcard` with `case_insensitive`. No exception item is written | on `esql` rules, `\| WHERE` stages; on the others, none | on the others, a field ECS types as `text` or `match_only_text`. A `machine_learning` rule takes no exclusion |
 | `google_secops` | One line `not (E1)` per entry after the last line of `events`; strings compare without case (`nocase`, `strings.to_lower`), `cidr` is `net.ip_in_range_cidr` | a boolean expression | `is: 0` and `is: false`, which a missing field equals. A `field` starts with an event variable of `events` (`$e.principal.hostname`), `any` before a repeated one, and one entry reads one variable (`exclusion_field`). An enum field takes no string (`exclusion_query`) |
 | `datadog` | `(<query>) -((E1) OR (E2))` in every query of the rule | a search expression, with the case you write | a string that has a letter; `cidr` on a tag (it needs an `@` attribute) |
+| `sysdig` | One Falco exception per entry after the block's `exceptions`, named `opentide_<name>`. Text is a `glob` with both cases of each letter (`[nN][cC]`); numbers, booleans, IP addresses and networks compare with `=` | none | `cidr` on a field that is no network field (write `fd.snet`, not `fd.sip`); a number the field cannot hold; a letter such as `é`; a comparison on a list. On a `windows` rule, and on a tuning of a rule that is no Falco default rule, text takes only `contains` |
 
 After `stats` or `table`, only the columns the search returns can be excluded on.
 
@@ -320,7 +321,7 @@ Each platform has one mode, which [`opentide info --json`](../../cli/info.md) pr
 | `sentinel`, `microsoft_defender`, `splunk`, `graylog`, `carbon_black_cloud`, `elastic`, `google_secops`, `datadog` | `inline` | yes (`state: available`); Elastic's `machine_learning` rules take none |
 | `sentinel_one`, `crowdstrike`, `exabeam` | `inline` | not yet (`pending`) |
 | `harfanglab` | `inline` for Sigma rules; YARA rules take none | not yet (`pending`) |
-| `sysdig` | `native` (Falco `exceptions`) | not yet (`pending`) |
+| `sysdig` | `native` (Falco `exceptions`) | yes (`state: available`) |
 | `bitdefender` | `unsupported` | never |
 
 An entry that applies where nothing compiles it is `exclusion_unsupported`: `validate` fails it and that tenant's deploy fails before any request. The message says whether the platform, or the kind of rule, cannot take exclusions, or this opentide does not compile them yet.

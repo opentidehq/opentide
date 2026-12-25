@@ -879,3 +879,91 @@ fn the_deployed_name_is_the_blocks_the_rules_or_the_tuned_rules() {
         ("Tuned".to_owned(), true)
     );
 }
+
+/// One entry of a block's `exclusions`, for the tenant `lab` or all.
+fn exclusion(name: &str, scope: &str, filter: &str) -> String {
+    format!("    - name: {name}\n      reason: r\n      owner: o\n{scope}      match: [{filter}]\n")
+}
+
+/// #4464: each entry that applies on the tenant is one exception after the
+/// block's own, which stay as they are; a tenant it does not name, and a rule
+/// whose entries are past, are sent the block's alone.
+#[test]
+fn exclusions_are_exceptions_after_the_blocks_own() {
+    let lab = "      tenants: [lab]\n      expires: 2027-12-31\n";
+    let past = "      expires: 2020-01-01\n";
+    let block = format!(
+        "{MODIFIED_BLOCK}    exclusions:\n{}{}{}",
+        exclusion("z-everywhere", "", "{field: fd.sport, is: [443, 8443]}"),
+        exclusion("build-agent", lab, "{field: container.name, is: CI-1}"),
+        exclusion("past", past, "{field: container.name, is: old}"),
+    );
+    let (on_lab, offline) = entries(&block, "", &["lab"]);
+    let own = "\"exceptions\":[{\"name\":\"e\",\"fields\":\"proc.name\",\"comps\":\"=\",\
+               \"values\":[\"sh\"]}";
+    let everywhere = "{\"name\":\"opentide_z_everywhere\",\"fields\":[\"fd.sport\"],\
+                      \"comps\":[\"=\"],\"values\":[[\"443\"],[\"8443\"]]}";
+    let build = "{\"name\":\"opentide_build_agent\",\"fields\":[\"container.name\"],\
+                 \"comps\":[\"glob\"],\"values\":[[\"[cC][iI]-1\"]]}";
+    let details = sent_details(&on_lab);
+    assert!(
+        details.contains(&format!("{own},{build},{everywhere}]")),
+        "{details}"
+    );
+    let details = sent_details(&offline);
+    assert!(
+        details.contains(&format!("{own},{everywhere}]")),
+        "{details}"
+    );
+    let none = format!(
+        "{MODIFIED_BLOCK}    exclusions:\n{}",
+        exclusion("past", past, "{field: container.name, is: old}")
+    );
+    let (expired, _) = entries(&none, "", &["lab"]);
+    let (without, _) = entries(MODIFIED_BLOCK, "", &["lab"]);
+    assert_eq!(sent_details(&expired), sent_details(&without));
+}
+
+/// A tuning takes entries as a rule does, also with no exception of its own.
+/// The source of a Falco default rule is known, so its text compares by
+/// `glob`; another rule's is not, so it takes `contains` alone.
+#[test]
+fn a_tuning_takes_exclusions() {
+    let tuning = |tuned: &str, filter: &str| {
+        body(&format!(
+            "    status: STAGING\n    append_to_rule: {tuned}\n    exclusions:\n{}",
+            exclusion("a", "", filter)
+        ))
+    };
+    let is = "{field: proc.name, is: nc}";
+    let sent = tuning("Terminal shell in container", is).unwrap();
+    assert!(
+        sent.contains(
+            "\"append\":true,\"exceptions\":[{\"name\":\"opentide_a\",\"fields\":[\"proc.name\"],\
+             \"comps\":[\"glob\"],\"values\":[[\"[nN][cC]\"]]}]"
+        ),
+        "{sent}"
+    );
+    let sent = tuning("Managed by Sysdig", "{field: proc.name, contains: nc}").unwrap();
+    assert!(sent.contains("\"comps\":[\"icontains\"]"), "{sent}");
+    let (_, why) = tuning("Managed by Sysdig", is).unwrap_err();
+    assert!(why.contains("exclusion_operator_unsupported"), "{why}");
+    assert!(why.contains("`contains` compiles"), "{why}");
+}
+
+/// A Falco list's name in a value would become its items, inside quotes too.
+#[test]
+fn an_exclusion_that_names_a_list_is_refused_only_where_falco_reads_it() {
+    let on = |source: &str, filter: &str| {
+        body(&format!(
+            "    status: STAGING\n    source: {source}\n    condition: evt.type = open\n    \
+             lists:\n    - name: mine\n      items: [a]\n    exclusions:\n{}",
+            exclusion("a", "", filter)
+        ))
+    };
+    let named = "{field: proc.cmdline, contains: run mine now}";
+    let (_, why) = on("windows", named).unwrap_err();
+    assert!(why.contains("list name `mine`"), "{why}");
+    let sent = on("syscall", named).unwrap();
+    assert!(sent.contains("[mM][iI][nN][eE]"), "{sent}");
+}

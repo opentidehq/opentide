@@ -4366,6 +4366,7 @@ dependencies = [
  "opentide-ecs",
  "opentide-eql",
  "opentide-esql",
+ "opentide-falco",
  "opentide-kql",
  "opentide-lucene",
  "opentide-schema",

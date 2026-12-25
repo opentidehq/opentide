@@ -4979,6 +4979,123 @@ configurations:
         );
     }
 
+    /// sysdig-1.1, "Exclusions": what a Falco exception cannot hold is found
+    /// on the entry, with what to write instead where there is something.
+    #[test]
+    fn what_falco_cannot_compile_is_found_where_it_is_written() {
+        const AT: &str = "configurations.sysdig.exclusions.0";
+        let written = |block: &str, filter: &str| {
+            let fs = excluding("sysdig", &entry("a", ""));
+            fs.write(
+                "/ws/objects/rules/a.yaml",
+                format!(
+                    "{}configurations:\n  sysdig:\n    status: X\n{block}    exclusions:\n      \
+                     - name: a\n        reason: r\n        owner: o\n        {filter}\n",
+                    rule(U1, "A")
+                ),
+            );
+            on_pinned_day(&fs)
+        };
+        let syscall = "    condition: evt.type = execve\n";
+        let windows = "    source: windows\n    condition: evt.type = 1\n";
+        let operator = "exclusion_operator_unsupported";
+        for (block, filter, code, key, says) in [
+            (
+                syscall,
+                "match: [{field: proc.name, is: b}, {field: fd.sip, cidr: 10.0.0.0/8}]",
+                operator,
+                "match.1",
+                "write `fd.snet`",
+            ),
+            (
+                syscall,
+                "match: [{field: fd.snet, is: 10.0.0.1}]",
+                operator,
+                "match.0",
+                "write `cidr`",
+            ),
+            (
+                syscall,
+                "match: [{field: fd.sport, is: 65979}]",
+                operator,
+                "match.0",
+                "from 0 to 65535",
+            ),
+            (
+                syscall,
+                "match: [{field: fd.sip, is: 10.0.0}]",
+                operator,
+                "match.0",
+                "an IP address",
+            ),
+            (
+                syscall,
+                "match: [{field: proc.name, contains: É}]",
+                operator,
+                "match.0",
+                "a to z only",
+            ),
+            (
+                windows,
+                "match: [{field: proc.name, ends_with: b}]",
+                operator,
+                "match.0",
+                "`contains` compiles",
+            ),
+            (
+                syscall,
+                "match: [{field: proc.nmae, is: b}]",
+                "exclusion_field",
+                "match.0",
+                "the event source `syscall`",
+            ),
+            (
+                syscall,
+                "match: [{field: name, is: b}]",
+                "exclusion_field",
+                "match.0.field",
+                "not a Falco field",
+            ),
+            (
+                syscall,
+                "raw: 'proc.name = b'",
+                operator,
+                "raw",
+                "write `match`",
+            ),
+        ] {
+            let validation = written(block, filter);
+            assert_eq!(
+                exclusion_codes(&validation),
+                [(code, Severity::Error, format!("{AT}.{key}"))],
+                "{filter}"
+            );
+            let message = &validation
+                .diagnostics
+                .iter()
+                .find(|d| d.code == code)
+                .unwrap()
+                .message;
+            assert!(message.contains(says), "{filter}: {message}");
+        }
+        for (block, filter) in [
+            (syscall, "match: [{field: 'proc.aname[2]', starts_with: b}]"),
+            (syscall, "match: [{field: fd.sip, is: '::1'}]"),
+            (windows, "match: [{field: proc.name, contains: b}]"),
+            (
+                "    append_to_rule: Mine\n",
+                "match: [{field: fd.sport, is: 1}]",
+            ),
+        ] {
+            assert_eq!(exclusion_codes(&written(block, filter)), [], "{filter}");
+        }
+        let taken = "    condition: evt.type = execve\n    exceptions:\n    - name: opentide_x\n      \
+                     fields: [proc.name]\n      comps: ['=']\n      values: [[b]]\n";
+        let codes = written(taken, "match: [{field: proc.name, is: b}]");
+        assert_eq!(exclusion_codes(&codes).len(), 1);
+        assert_eq!(exclusion_codes(&codes)[0].0, "exclusion_duplicate");
+    }
+
     /// google-secops-1.0, "Exclusions": an entry is a line of `events`, so it
     /// reads one of its event variables, and the compiled section passes the
     /// YARA-L check.

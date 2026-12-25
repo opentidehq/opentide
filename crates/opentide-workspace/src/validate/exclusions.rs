@@ -810,6 +810,7 @@ fn query_key(platform: PlatformId) -> &'static str {
     match platform {
         PlatformId::Datadog => "queries",
         PlatformId::GoogleSecops => "events",
+        PlatformId::Sysdig => "condition",
         _ => "query",
     }
 }
@@ -825,6 +826,8 @@ fn block_queries(block: &Json, platform: PlatformId) -> Vec<String> {
     match block.get(query_key(platform)) {
         Some(Json::Array(queries)) => queries.iter().filter_map(text).collect(),
         Some(Json::Str(written)) if !written.trim().is_empty() => vec![written.clone()],
+        // A tuning may add exceptions only, and takes entries all the same.
+        _ if platform == PlatformId::Sysdig => vec![String::new()],
         _ => text(block).into_iter().collect(),
     }
 }
