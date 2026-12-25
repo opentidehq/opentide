@@ -968,15 +968,24 @@ pub open spec fn flags_of(of: Regex) -> Text {
 /// Whether a regular expression matches one value: "Sigma does not say whether" it "has to match
 /// the whole of a field or a part of it" (`regex_span`), unless the rule does.
 pub open spec fn matches_one(q: Asked, v: Value, r: Regex) -> Truth {
+    matches_over(
+        q,
+        v,
+        r,
+        if !r.anchored && answer(q, "regex_span"@, 2) == 1 {
+            Asks::Whole
+        } else {
+            Asks::Part
+        },
+    )
+}
+
+/// Whether it matches one value, so much of it.
+pub open spec fn matches_over(q: Asked, v: Value, r: Regex, asks: Asks) -> Truth {
     let case = if r.any_case {
         any_case_of_one(q)
     } else {
         Case::Exact
-    };
-    let asks = if !r.anchored && answer(q, "regex_span"@, 2) == 1 {
-        Asks::Whole
-    } else {
-        Asks::Part
     };
     match as_text(v) {
         Some(text) if !is_nothing(v) => match regex_matches(

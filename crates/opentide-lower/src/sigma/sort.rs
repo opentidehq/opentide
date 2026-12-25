@@ -13,11 +13,11 @@ use super::like::{lemma_shape, shape_holds};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     self, Asked, Says, Several, Sort, What, answer, any_case, any_case_of_one, as_syms, case_of,
-    compared, flags_of, has_case, is_like, itself, like, matching, number_of, of_sort, sort_of, tested,
+    compared, flags_of, has_case, is_like, itself, like, matching, number_of, of_sort, one_says, some, sort_of, tested,
     within,
 };
 #[cfg(verus_keep_ghost)]
-use super::test::{constant_is, lemma_tested, listed_as, one_of, put_so, stands};
+use super::test::{asks_so, constant_is, lemma_tested, lemma_over, listed_as, one_of, put_so, stands};
 use super::test::ask;
 use super::unknown;
 #[cfg(verus_keep_ghost)]
@@ -30,11 +30,15 @@ use super::what::{among, are, sound, what};
 use crate::form::Value as _;
 use crate::form::{Choice, Constant, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
-use crate::made::{Reads as _, case_says, lemma_several, op_says, says_term};
+use crate::made::{Reads as _, case_says, lemma_several, op_says, opens, says, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::lemma_constant_is;
 #[cfg(verus_keep_ghost)]
-use crate::told::exact::{May, comes_to, may_be, only};
+use crate::told::exact::{comes_to, lemma_open_comes, may_be, only};
+#[cfg(verus_keep_ghost)]
+use crate::told::worth;
+#[cfg(verus_keep_ghost)]
+use crate::form::Unknown;
 use crate::words::{As, Case, Dialect, Span, Wildcards};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, taken};
@@ -49,7 +53,7 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::{compare, conversion, converted, folded, on_texts, said};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::fold;
+use opentide_semantics::text::{Asks, fold};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
@@ -633,4 +637,494 @@ fn constants(all: &[Made], kind: Kind, shape: Shape) -> Vec<Term> {
     }
     proof! { assert(all@.take(n as int) =~= all@); }
     out
+}
+
+verus! {
+
+/// The value of such a term.
+spec fn value_for(term: Term, of: What, sort: Sort, shape: Shape) -> Value {
+    match (sort, of) {
+        (Sort::Patterns(_), What::Pattern(r)) => Value::Str(r.pattern),
+        (Sort::Networks, What::Network(n)) => Value::Str(n),
+        _ => choose|v: Value| #[trigger] constant_is(term, v) && written_as(v, of, shape),
+    }
+}
+
+/// Whether an operator says of every constant of a kind what the meaning does.
+spec fn all_stand(q: Asked, own: Map<Text, Text>, op: Op, to: Option<As>, sort: Sort, shape: Shape, holds: Says) -> bool {
+    forall|term: Term, of: What| #[trigger] is_written(term, of, sort, shape) && sort_of(of) == sort ==> stands(q, own, op, to, value_for(term, of, sort, shape), of, holds)
+}
+
+/// The test of a kind comes to what the meaning says of the things of that kind.
+proof fn lemma_kind(q: Asked, w: World, r: Predicate, subject: Term, op: Op, terms: Seq<Term>, to: Option<As>, at: Scope, v: Value, all: Seq<Made>, set: Several, sort: Sort, shape: Shape, holds: Says)
+    requires
+        w.env == q.env,
+        as_one(w, subject, at, v),
+        are(all, set),
+        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> asks_so(p, subject, op, terms, to, false),
+        sort is Texts || sort is Patterns || sort is Networks,
+        terms.len() == picked(all, sort).len(),
+        terms.len() > 0,
+        forall|i: int| 0 <= i < terms.len() ==> is_written(#[trigger] terms[i], picked(all, sort)[i], sort, shape),
+        all_stand(q, w.module.tokenizers, op, to, sort, shape, holds),
+    ensures
+        may_be(w, r, at, only(tested(q, v, of_sort(set, sort), holds))),
+{
+    hide(stands);
+    let of = picked(all, sort);
+    let values = Seq::new(terms.len(), |i: int| value_for(terms[i], of[i], sort, shape));
+    lemma_set(all, set, sort);
+    lemma_picked(all, sort);
+    assert forall|i: int| 0 <= i < terms.len() implies constant_is(#[trigger] terms[i], values[i]) && !(values[i] is List) && stands(q, w.module.tokenizers, op, to, values[i], of[i], holds) by {
+        assert(is_written(terms[i], of[i], sort, shape));
+        assert(sort_of(of[i]) == sort);
+    }
+    lemma_tested(q, w, r, subject, op, terms, to, at, v, values, of, of_sort(set, sort), holds);
+}
+
+/// The letter case of the texts.
+proof fn lemma_case_of(q: Asked, all: Seq<Made>, set: Several, exact: bool)
+    requires
+        are(all, set),
+    ensures
+        case_of(q, of_sort(set, Sort::Texts), exact) == if !exact && exists|i: int| 0 <= i < all.len() && sort_of(what(#[trigger] all[i])) is Texts && has_case(what(all[i])) {
+            any_case(q)
+        } else {
+            Case::Exact
+        },
+{
+    let group = of_sort(set, Sort::Texts);
+    if exists|w: What| #[trigger] group(w) && has_case(w) {
+        let w = choose|w: What| #[trigger] group(w) && has_case(w);
+        assert(set(w));
+        assert(among(all, w));
+        let i = choose|i: int| 0 <= i < all.len() && what(#[trigger] all[i]) == w;
+        assert(sort_of(what(all[i])) is Texts && has_case(what(all[i])));
+    }
+    if exists|i: int| 0 <= i < all.len() && sort_of(what(#[trigger] all[i])) is Texts && has_case(what(all[i])) {
+        let i = choose|i: int| 0 <= i < all.len() && sort_of(what(#[trigger] all[i])) is Texts && has_case(what(all[i]));
+        assert(among(all, what(all[i])));
+        assert(set(what(all[i])));
+        assert(group(what(all[i])));
+    }
+}
+
+} // verus!
+
+verus! {
+
+/// The letter case where it is ignored, and where it is not.
+spec fn case_when(q: Asked, ignored: bool) -> Case {
+    if ignored {
+        any_case(q)
+    } else {
+        Case::Exact
+    }
+}
+
+} // verus!
+
+/// The operator of a shape.
+#[verus_spec(r =>
+    ensures
+        is_shape(r, shape),
+        forall|q: Asked| #[trigger] cased_as(q, r, case_when(q, ignored)),
+)]
+fn operator(shape: Shape, ignored: bool) -> Op {
+    let case = letter_case(ignored, false);
+    match shape {
+        Shape::Whole if ignored => Op::Eq(Some(case)),
+        Shape::Whole => Op::Eq(None),
+        Shape::Prefix => Op::Prefix(case),
+        Shape::Suffix => Op::Suffix(case),
+        Shape::Contains => Op::Contains(case),
+        Shape::Glob => Op::Glob(case, Wildcards::StarMark),
+    }
+}
+
+/// The test of the texts and numbers.
+#[verus_spec(r =>
+    requires
+        all_sound(all@),
+        picked(all@, Sort::Texts).len() > 0,
+    ensures
+        forall|dialect: Dialect| #[trigger] says_kind(r, subject, all@, Sort::Texts, exact, dialect),
+)]
+pub(super) fn texts(subject: Term, all: &[Made], exact: bool) -> Predicate {
+    let shape = shape_in(all);
+    let ignored = !exact && case_in(all);
+    let op = operator(shape, ignored);
+    let terms = constants(all, Kind::Texts, shape);
+    proof_decl! { let ghost (op_is, terms_are) = (op, terms@); }
+    let r = ask(subject, op, terms, Some(As::Str), false);
+    proof! {
+        assert forall|dialect: Dialect| #[trigger] says_kind(r, subject, all@, Sort::Texts, exact, dialect) by {
+        assert forall|q: Asked, w: World, at: Scope, v: Value, set: Several|
+            w.env == q.env && q.regex == dialect && #[trigger] as_one(w, subject, at, v) && #[trigger] are(all@, set) implies may_be(w, r, at, only(#[trigger] compared(q, v, set, Sort::Texts, exact))) by {
+            let case = case_when(q, ignored);
+            lemma_case_of(q, all@, set, exact);
+            assert(cased_as(q, op_is, case));
+            let own = w.module.tokenizers;
+            assert forall|term: Term, of: What| #[trigger] is_written(term, of, Sort::Texts, shape) && sort_of(of) is Texts implies stands(q, own, op_is, Some(As::Str), value_for(term, of, Sort::Texts, shape), of, like(case)) by {
+                lemma_like(q, own, op_is, value_for(term, of, Sort::Texts, shape), of, shape, case);
+            }
+            lemma_kind(q, w, r, subject, op_is, terms_are, Some(As::Str), at, v, all@, set, Sort::Texts, shape, like(case));
+        }
+        }
+    }
+    r
+}
+
+/// The test of the networks.
+#[verus_spec(r =>
+    requires
+        all_sound(all@),
+        picked(all@, Sort::Networks).len() > 0,
+    ensures
+        forall|dialect: Dialect, exact: bool| #[trigger] says_kind(r, subject, all@, Sort::Networks, exact, dialect),
+)]
+pub(super) fn networks(subject: Term, all: &[Made]) -> Predicate {
+    let terms = constants(all, Kind::Networks, Shape::Whole);
+    proof_decl! { let ghost terms_are = terms@; }
+    let r = ask(subject, Op::Cidr, terms, None, false);
+    proof! {
+        assert forall|dialect: Dialect, exact: bool| #[trigger] says_kind(r, subject, all@, Sort::Networks, exact, dialect) by {
+        assert forall|q: Asked, w: World, at: Scope, v: Value, set: Several|
+            w.env == q.env && q.regex == dialect && #[trigger] as_one(w, subject, at, v) && #[trigger] are(all@, set) implies may_be(w, r, at, only(#[trigger] compared(q, v, set, Sort::Networks, exact))) by {
+            lemma_kind(q, w, r, subject, Op::Cidr, terms_are, None, at, v, all@, set, Sort::Networks, Shape::Whole, within());
+        }
+        }
+    }
+    r
+}
+
+/// The flags of a regular expression, as a module writes them.
+#[verus_spec(r =>
+    ensures
+        r@ == flags_of(read_with(f, Seq::empty())),
+)]
+fn written_flags(f: Flags) -> &'static str {
+    proof! {
+        reveal_strlit("");
+        reveal_strlit("s");
+        reveal_strlit("m");
+        reveal_strlit("x");
+        reveal_strlit("sm");
+        reveal_strlit("sx");
+        reveal_strlit("mx");
+        reveal_strlit("smx");
+    }
+    let r = match (f.dots, f.lines, f.spaced) {
+        (false, false, false) => "",
+        (true, false, false) => "s",
+        (false, true, false) => "m",
+        (true, true, false) => "sm",
+        (false, false, true) => "x",
+        (true, false, true) => "sx",
+        (false, true, true) => "mx",
+        (true, true, true) => "smx",
+    };
+    proof! { assert(r@ =~= flags_of(read_with(f, Seq::empty()))); }
+    r
+}
+
+verus! {
+
+/// A regular expression matches as much of a text as it is asked to.
+pub(super) open spec fn matching_over(q: Asked, span: Span) -> Says {
+    |v: Value, of: What|
+        match of {
+            What::Pattern(r) => meaning::matches_over(q, v, r, if span is Whole { Asks::Whole } else { Asks::Part }),
+            _ => Truth::Unknown,
+        }
+}
+
+/// A test of a regular expression says what the meaning does.
+proof fn lemma_matching(q: Asked, own: Map<Text, Text>, op: Op, f: Flags, pattern: Text, span: Span)
+    requires
+        op matches Op::Regex(case, dialect, flags, over) && flags@ == flags_of(read_with(f, Seq::empty())) && dialect == q.regex && over == span,
+        span is Part || span is Whole,
+        cased_as(q, op, if f.any_case {
+            any_case_of_one(q)
+        } else {
+            Case::Exact
+        }),
+    ensures
+        stands(q, own, op, Some(As::Str), Value::Str(pattern), What::Pattern(read_with(f, pattern)), matching_over(q, span)),
+{
+    hide(compare);
+    reveal(on_texts);
+    q.regex.lemma_reads();
+    span.lemma_reads();
+    let v = Value::Str(pattern);
+    assert forall|t: means::Test, a: Value| put_so(t, Some(As::Str), false) && op_says(op, t.op) && case_says(op, t.case) implies #[trigger] compare(q.env, own, t, a, v) == matching_over(q, span)(a, What::Pattern(read_with(f, pattern))) by {
+        lemma_texts(q, own, t, a, v, pattern);
+    }
+}
+
+/// Where the product's answer for the span is that, a test of so much is what the meaning says.
+proof fn lemma_span(q: Asked, v: Value, of: Several, f: Flags, span: Span)
+    requires
+        span is Whole <==> !f.anchored && answer(q, "regex_span"@, 2) == 1,
+        forall|w: What| #[trigger] of(w) ==> sort_of(w) == sort(Kind::Patterns(f)),
+    ensures
+        tested(q, v, of, matching_over(q, span)) == tested(q, v, of, matching(q)),
+{
+    let (a, b) = (one_says(of, matching_over(q, span)), one_says(of, matching(q)));
+    assert forall|x: Value| #[trigger] a(x) == b(x) by {
+        assert forall|w: What| #[trigger] of(w) implies matching_over(q, span)(x, w) == matching(q)(x, w) by {
+            assert(sort_of(w) == sort(Kind::Patterns(f)));
+        }
+        lemma_alike(of, |w: What| matching_over(q, span)(x, w), |w: What| matching(q)(x, w));
+    }
+    lemma_over(q, v, a, b);
+}
+
+/// What is said of each of some things alike is said of one of them alike.
+pub(super) proof fn lemma_alike<A>(of: spec_fn(A) -> bool, a: spec_fn(A) -> Truth, b: spec_fn(A) -> Truth)
+    requires
+        forall|x: A| #[trigger] of(x) ==> a(x) == b(x),
+    ensures
+        some(of, a) == some(of, b),
+{
+    if exists|x: A| #[trigger] of(x) && a(x) is True {
+        let x = choose|x: A| #[trigger] of(x) && a(x) is True;
+        assert(of(x) && b(x) is True);
+    }
+    if exists|x: A| #[trigger] of(x) && b(x) is True {
+        let x = choose|x: A| #[trigger] of(x) && b(x) is True;
+        assert(of(x) && a(x) is True);
+    }
+    if exists|x: A| #[trigger] of(x) && a(x) is Unknown {
+        let x = choose|x: A| #[trigger] of(x) && a(x) is Unknown;
+        assert(of(x) && b(x) is Unknown);
+    }
+    if exists|x: A| #[trigger] of(x) && b(x) is Unknown {
+        let x = choose|x: A| #[trigger] of(x) && b(x) is Unknown;
+        assert(of(x) && a(x) is Unknown);
+    }
+}
+
+} // verus!
+
+verus! {
+
+/// Whether a test comes to what the regular expressions with some flags say, where they match so
+/// much of a text.
+#[verifier::opaque]
+spec fn says_over(r: Predicate, subject: Term, all: Seq<Made>, f: Flags, dialect: Dialect, span: Span) -> bool {
+    forall|q: Asked, w: World, at: Scope, v: Value, set: Several|
+        w.env == q.env && q.regex == dialect && #[trigger] as_one(w, subject, at, v) && #[trigger] are(all, set) ==> may_be(
+            w,
+            r,
+            at,
+            only(#[trigger] tested(q, v, of_sort(set, sort(Kind::Patterns(f))), matching_over(q, span))),
+        )
+}
+
+} // verus!
+
+/// The test of the regular expressions with some flags, which match so much of a text.
+#[verus_spec(r =>
+    requires
+        all_sound(all@),
+        picked(all@, sort(Kind::Patterns(f))).len() > 0,
+        span is Part || span is Whole,
+    ensures
+        says_over(r, subject, all@, f, dialect, span),
+)]
+fn patterns_over(subject: Term, all: &[Made], f: Flags, dialect: Dialect, span: Span) -> Predicate {
+    let kind = Kind::Patterns(f);
+    let op = Op::Regex(letter_case(f.any_case, true), dialect, written_flags(f), span);
+    let terms = constants(all, kind, Shape::Whole);
+    proof_decl! { let ghost (op_is, terms_are) = (op, terms@); }
+    let r = ask(subject, op, terms, Some(As::Str), false);
+    proof! {
+        reveal(says_over);
+        let sort = sort(kind);
+        assert forall|q: Asked, w: World, at: Scope, v: Value, set: Several|
+            w.env == q.env && q.regex == dialect && #[trigger] as_one(w, subject, at, v) && #[trigger] are(all@, set) implies may_be(w, r, at, only(#[trigger] tested(q, v, of_sort(set, sort), matching_over(q, span)))) by {
+            let own = w.module.tokenizers;
+            assert(cased_as(q, op_is, if f.any_case { any_case_of_one(q) } else { Case::Exact }));
+            assert forall|term: Term, of: What| #[trigger] is_written(term, of, sort, Shape::Whole) && sort_of(of) == sort implies stands(q, own, op_is, Some(As::Str), value_for(term, of, sort, Shape::Whole), of, matching_over(q, span)) by {
+                let r = of->Pattern_0;
+                assert(r == read_with(f, r.pattern));
+                lemma_matching(q, own, op_is, f, r.pattern, span);
+            }
+            lemma_kind(q, w, r, subject, op_is, terms_are, Some(As::Str), at, v, all@, set, sort, Shape::Whole, matching_over(q, span));
+        }
+    }
+    r
+}
+
+verus! {
+
+/// Whether two terms are written alike, so that what one is worth the other is.
+proof fn lemma_again(w: World, a: Term, b: Term, at: Scope, v: Value)
+    requires
+        a.formal() == b.formal(),
+        as_one(w, a, at, v),
+    ensures
+        as_one(w, b, at, v),
+{
+    let u = choose|u: Value| #[trigger] worth(w, a, at, u) && one(u) == one(v);
+    assert(worth(w, b, at, u));
+}
+
+/// One of two predicates comes to what the product's answer picks.
+pub(super) proof fn lemma_either(q: Asked, w: World, r: Predicate, why: Unknown, name: Text, first: Predicate, other: Predicate, at: Scope, a: Truth, b: Truth)
+    requires
+        w.env == q.env,
+        why.name() == "sigma:"@ + name,
+        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> (p matches means::Predicate::Open(of) && opens(of, why, first.formal(), other.formal())),
+        may_be(w, first, at, only(a)),
+        may_be(w, other, at, only(b)),
+    ensures
+        may_be(w, r, at, only(if answer(q, name, 2) == 0 {
+            a
+        } else {
+            b
+        })),
+{
+    let may = seq![only(a), only(b)];
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(w, p, at, only(if answer(q, name, 2) == 0 {
+        a
+    } else {
+        b
+    })) by {
+        let open = p->Open_0;
+        let of = open.candidates->0;
+        assert(comes_to(w, of[0], at, may[0]));
+        assert(comes_to(w, of[1], at, may[1]));
+        lemma_open_comes(w, open, at, may);
+    }
+}
+
+/// What the meaning says of the regular expressions with some flags, by how much is matched.
+proof fn lemma_compared(q: Asked, v: Value, set: Several, f: Flags, exact: bool, span: Span)
+    requires
+        span is Whole <==> !f.anchored && answer(q, "regex_span"@, 2) == 1,
+    ensures
+        compared(q, v, set, sort(Kind::Patterns(f)), exact) == tested(q, v, of_sort(set, sort(Kind::Patterns(f))), matching_over(q, span)),
+{
+    hide(tested);
+    hide(matching);
+    hide(matching_over);
+    hide(meaning::as_other);
+    hide(meaning::absent_or_empty);
+    hide(meaning::undecided);
+    hide(case_of);
+    hide(like);
+    let (kind, of) = (sort(Kind::Patterns(f)), of_sort(set, sort(Kind::Patterns(f))));
+    assert forall|w: What| #[trigger] of(w) implies sort_of(w) == kind by {}
+    lemma_span(q, v, of, f, span);
+    assert(kind is Patterns);
+}
+
+/// Where the rule says how much is matched, that is it.
+proof fn lemma_anchored(r: Predicate, subject: Term, all: Seq<Made>, f: Flags, dialect: Dialect, exact: bool)
+    requires
+        f.anchored,
+        says_over(r, subject, all, f, dialect, Span::Part),
+    ensures
+        says_kind(r, subject, all, sort(Kind::Patterns(f)), exact, dialect),
+{
+    hide(compared);
+    hide(tested);
+    hide(of_sort);
+    hide(matching_over);
+    hide(may_be);
+    hide(as_one);
+    hide(are);
+    reveal(says_over);
+    let sort = sort(Kind::Patterns(f));
+    assert forall|q: Asked, w: World, at: Scope, v: Value, set: Several|
+        w.env == q.env && q.regex == dialect && #[trigger] as_one(w, subject, at, v) && #[trigger] are(all, set) implies may_be(w, r, at, only(#[trigger] compared(q, v, set, sort, exact))) by {
+        lemma_compared(q, v, set, f, exact, Span::Part);
+        assert(may_be(w, r, at, only(tested(q, v, of_sort(set, sort), matching_over(q, Span::Part)))));
+    }
+}
+
+/// And where it does not, the product's answer picks.
+proof fn lemma_open_span(r: Predicate, first: Predicate, other: Predicate, why: Unknown, subject: Term, all: Seq<Made>, f: Flags, dialect: Dialect, exact: bool)
+    requires
+        !f.anchored,
+        why.name() == "sigma:"@ + "regex_span"@,
+        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> (p matches means::Predicate::Open(of) && opens(of, why, first.formal(), other.formal())),
+        says_over(first, subject, all, f, dialect, Span::Part),
+        says_over(other, subject, all, f, dialect, Span::Whole),
+    ensures
+        says_kind(r, subject, all, sort(Kind::Patterns(f)), exact, dialect),
+{
+    hide(compared);
+    hide(tested);
+    hide(of_sort);
+    hide(matching_over);
+    hide(may_be);
+    hide(as_one);
+    hide(are);
+    reveal(says_over);
+    let sort = sort(Kind::Patterns(f));
+    assert forall|q: Asked, w: World, at: Scope, v: Value, set: Several|
+        w.env == q.env && q.regex == dialect && #[trigger] as_one(w, subject, at, v) && #[trigger] are(all, set) implies may_be(w, r, at, only(#[trigger] compared(q, v, set, sort, exact))) by {
+        let of = of_sort(set, sort);
+        let (part, whole) = (tested(q, v, of, matching_over(q, Span::Part)), tested(q, v, of, matching_over(q, Span::Whole)));
+        assert(may_be(w, first, at, only(part)));
+        assert(may_be(w, other, at, only(whole)));
+        lemma_either(q, w, r, why, "regex_span"@, first, other, at, part, whole);
+        lemma_compared(q, v, set, f, exact, if answer(q, "regex_span"@, 2) == 1 {
+            Span::Whole
+        } else {
+            Span::Part
+        });
+    }
+}
+
+/// What is said of a term is said of one that is written like it.
+proof fn lemma_over_again(r: Predicate, a: Term, b: Term, all: Seq<Made>, f: Flags, dialect: Dialect, span: Span)
+    requires
+        a.formal() == b.formal(),
+        says_over(r, a, all, f, dialect, span),
+    ensures
+        says_over(r, b, all, f, dialect, span),
+{
+    reveal(says_over);
+    assert forall|q: Asked, w: World, at: Scope, v: Value, set: Several|
+        w.env == q.env && q.regex == dialect && #[trigger] as_one(w, b, at, v) && #[trigger] are(all, set) implies may_be(w, r, at, only(#[trigger] tested(q, v, of_sort(set, sort(Kind::Patterns(f))), matching_over(q, span)))) by {
+        lemma_again(w, b, a, at, v);
+    }
+}
+
+} // verus!
+
+/// The test of the regular expressions with some flags.
+#[verus_spec(r =>
+    requires
+        all_sound(all@),
+        picked(all@, sort(Kind::Patterns(f))).len() > 0,
+    ensures
+        forall|exact: bool| #[trigger] says_kind(r, subject, all@, sort(Kind::Patterns(f)), exact, dialect),
+)]
+pub(super) fn patterns(subject: Term, all: &[Made], f: Flags, dialect: Dialect) -> Predicate {
+    let again = subject.again();
+    let part = patterns_over(again, all, f, dialect, Span::Part);
+    proof! { lemma_over_again(part, again, subject, all@, f, dialect, Span::Part); }
+    if f.anchored {
+        proof! {
+            assert forall|exact: bool| #[trigger] says_kind(part, subject, all@, sort(Kind::Patterns(f)), exact, dialect) by {
+                lemma_anchored(part, subject, all@, f, dialect, exact);
+            }
+        }
+        return part;
+    }
+    let whole = patterns_over(subject, all, f, dialect, Span::Whole);
+    proof_decl! { let ghost (first, other) = (part, whole); }
+    let why = unknown("regex_span");
+    let r = Predicate::open(&why, part, whole);
+    proof! {
+        assert forall|exact: bool| #[trigger] says_kind(r, subject, all@, sort(Kind::Patterns(f)), exact, dialect) by {
+            lemma_open_span(r, first, other, why, subject, all@, f, dialect, exact);
+        }
+    }
+    r
 }
