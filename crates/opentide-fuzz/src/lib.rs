@@ -53,7 +53,22 @@ impl Target {
     /// # Errors
     /// The target's own: an input too short or malformed for it.
     pub fn call(&self, u: &mut Unstructured<'_>) -> arbitrary::Result<()> {
+        self.call_after(u, || {})
+    }
+
+    /// [`Target::call`], with `started` called once the lock is held and the
+    /// target is about to run: a time limit starts there, so the wait for
+    /// another target is not charged to this input.
+    ///
+    /// # Errors
+    /// The target's own, as [`Target::call`]'s.
+    pub fn call_after(
+        &self,
+        u: &mut Unstructured<'_>,
+        started: impl FnOnce(),
+    ) -> arbitrary::Result<()> {
         let _held = global::hold(self.name);
+        started();
         (self.run)(u)
     }
 }

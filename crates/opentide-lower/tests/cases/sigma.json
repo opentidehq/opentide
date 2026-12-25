@@ -1,0 +1,4677 @@
+[
+ {
+  "name": "a value is the whole field, in any letter case",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: Cmd.exe\n  condition: s\n",
+  "covers": [
+   "value::text",
+   "detection::detection",
+   "detection::detection.condition"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#general",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "Cmd.exe"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "CMD.EXE"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "cmd.exe2"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": "cmd.exe"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": ""
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "the letters outside ASCII are open",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: É\n  condition: s\n",
+  "covers": [
+   "value::text"
+  ],
+  "says": "hand",
+  "source": "letter_case: ASCII folding",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "É"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "é"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:letter_case": 0
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "the letters outside ASCII are open, folded",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: É\n  condition: s\n",
+  "covers": [
+   "value::text"
+  ],
+  "says": "hand",
+  "source": "letter_case: Unicode's simple folding",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "É"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "é"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:letter_case": 1
+   }
+  },
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "one of a list",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f:\n      - a\n      - b\n  condition: s\n",
+  "covers": [
+   "value::list"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#lists",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "A"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "c"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "wildcards at the ends",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f:\n      - '*a'\n      - '*c'\n  condition: s\n",
+  "covers": [
+   "value::*"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#string-wildcard",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "xa"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "ax"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "xC"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "d"
+  ]
+ },
+ {
+  "name": "wildcards within",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: 'a*b?d'\n  condition: s\n",
+  "covers": [
+   "value::*",
+   "value::?"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#string-wildcard",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "abcd"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "axxbcd"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "abd"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a\nbxd"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "d"
+  ]
+ },
+ {
+  "name": "a backslash escapes a wildcard",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: 'a\\*b\\\\*'\n  condition: s\n",
+  "covers": [
+   "value::\\"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#escape-character",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a*b\\x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "axb\\x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a*bx"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a backslash before a letter is one",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: 'C:\\Windows\\a'\n  condition: s\n",
+  "covers": [
+   "value::\\"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#escape-character",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "c:\\windows\\A"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "C:Windowsa"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a number is compared as a text",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: 4625\n  condition: s\n",
+  "covers": [
+   "value::number"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#general",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 4625
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "4625"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 46250
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a boolean is compared as a text",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: true\n  condition: s\n",
+  "covers": [
+   "value::boolean"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/pySigma/tree/v2.5.0/sigma (types)",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": true
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "true"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": false
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "null is a field that is not there",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: null\n  condition: s\n",
+  "covers": [
+   "value::null"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#special-field-values",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": 1
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": ""
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": null
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:null": 0
+   }
+  },
+  "ids": [
+   "a",
+   "d"
+  ]
+ },
+ {
+  "name": "null is also an empty text",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: null\n  condition: s\n",
+  "covers": [
+   "value::null"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#special-field-values",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": 1
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": ""
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:null": 1
+   }
+  },
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "an empty text is there",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: ''\n  condition: s\n",
+  "covers": [
+   "value::''"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#special-field-values",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": 1
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": ""
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:empty": 0
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "an empty text is also a field that is not there",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: ''\n  condition: s\n",
+  "covers": [
+   "value::''"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#special-field-values",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": 1
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": ""
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:empty": 1
+   }
+  },
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a map is all of its entries",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n    g: b\n  condition: s\n",
+  "covers": [
+   "search::map"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#maps",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": "b"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a list of maps is one of them",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    - f: a\n      g: b\n    - h: c\n  condition: s\n",
+  "covers": [
+   "search::list of maps"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#lists",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "h": "c"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "a keyword anywhere",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    - evil\n    - bad\n  condition: s\n",
+  "covers": [
+   "search::keywords"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#keywords-search",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": "an evil thing"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": "devilish"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": "EVIL"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": "good"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:keywords": 0
+   }
+  },
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "a keyword as a word",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    - evil\n    - bad\n  condition: s\n",
+  "covers": [
+   "search::keywords"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#keywords-search",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": "an evil thing"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": "devilish"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": "EVIL"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": "good"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:keywords": 1,
+    "sigma:keyword_words": {
+     "value": "letters_digits_underscore"
+    }
+   }
+  },
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "a keyword in the log's text",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    - evil\n  condition: s\n",
+  "covers": [
+   "search::keywords"
+  ],
+  "says": "hand",
+  "source": "The box answers for the text of the log.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": "an evil thing"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": "devilish"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": "EVIL"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": "good"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:keywords": 2
+   },
+   "boxes": {
+    "keyword in the log's text": {
+     "cases": [
+      {
+       "args": [
+        {
+         "m": "good"
+        },
+        "evil"
+       ],
+       "gives": true
+      }
+     ],
+     "else": false
+    }
+   }
+  },
+  "ids": [
+   "d"
+  ]
+ },
+ {
+  "name": "every keyword",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    '|all':\n      - evil\n      - thing\n  condition: s\n",
+  "covers": [
+   "search::keywords",
+   "modifier::all"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#keywords-search",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": "an evil thing"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": "devilish"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": "EVIL"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": "good"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:keywords": 0
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "and, and not",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s1:\n    f: a\n  s2:\n    g: b\n  _x:\n    h: c\n  condition: s1 and not s2\n",
+  "covers": [
+   "condition::and",
+   "condition::not"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#condition",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "h": "c"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:missing": 0
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "not of an absent field drops where the product says unknown",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s1:\n    f: a\n  s2:\n    g: b\n  _x:\n    h: c\n  condition: s1 and not s2\n",
+  "covers": [
+   "condition::not"
+  ],
+  "says": "hand",
+  "source": "missing: unknown, which `not` keeps",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "h": "c"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:missing": 1
+   }
+  },
+  "ids": []
+ },
+ {
+  "name": "or",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s1:\n    f: a\n  s2:\n    g: b\n  _x:\n    h: c\n  condition: s1 or s2\n",
+  "covers": [
+   "condition::or"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#condition",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "h": "c"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "and binds closer than or",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s1:\n    f: a\n  s2:\n    g: b\n  _x:\n    h: c\n  condition: _x or s1 and s2\n",
+  "covers": [
+   "condition::or",
+   "condition::and"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#condition",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "h": "c"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "d"
+  ]
+ },
+ {
+  "name": "1 of them leaves out a name with an underscore",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s1:\n    f: a\n  s2:\n    g: b\n  _x:\n    h: c\n  condition: 1 of them\n",
+  "covers": [
+   "condition::1 of",
+   "condition::them"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#condition",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "h": "c"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "any of a pattern",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s1:\n    f: a\n  s2:\n    g: b\n  _x:\n    h: c\n  condition: any of s*\n",
+  "covers": [
+   "condition::any of"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#condition",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "h": "c"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "all of a pattern",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s1:\n    f: a\n  s2:\n    g: b\n  _x:\n    h: c\n  condition: all of s*\n",
+  "covers": [
+   "condition::all of"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#condition",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "h": "c"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "1 of a pattern with an underscore",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s1:\n    f: a\n  s2:\n    g: b\n  _x:\n    h: c\n  condition: 1 of _*\n",
+  "covers": [
+   "condition::1 of"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/pySigma/tree/v2.5.0/sigma (conditions)",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "h": "c"
+    }
+   }
+  ],
+  "ids": [
+   "d"
+  ]
+ },
+ {
+  "name": "a list of conditions is a query for each",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s1:\n    f: a\n  s2:\n    g: b\n  _x:\n    h: c\n  condition:\n    - s1\n    - s2\n",
+  "covers": [
+   "condition::list"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#condition",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "h": "c"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "an aggregation of Sigma 1 is a box",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s1:\n    f: a\n  s2:\n    g: b\n  _x:\n    h: c\n  condition: s1 | count() by g > 1\n",
+  "covers": [
+   "condition::| count()"
+  ],
+  "says": "hand",
+  "source": "The box answers with no rows.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "h": "c"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "aggregation": {
+     "else": []
+    }
+   }
+  },
+  "ids": []
+ },
+ {
+  "name": "near is a box",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s1:\n    f: a\n  s2:\n    g: b\n  _x:\n    h: c\n  condition: s1 | near s2\n",
+  "covers": [
+   "condition::| near"
+  ],
+  "says": "hand",
+  "source": "The box answers with no rows.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "h": "c"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "aggregation": {
+     "else": []
+    }
+   }
+  },
+  "ids": []
+ },
+ {
+  "name": "a log source names its product and category",
+  "query": "title: t\nlogsource:\n  product: windows\n  category: process_creation\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "detection::logsource",
+   "detection::logsource.product",
+   "detection::logsource.category"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-taxonomy.md",
+  "events": [
+   {
+    "source": "windows::process_creation::*",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "windows::process_creation::sysmon",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "windows::*::security",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "linux::process_creation::*",
+    "fields": {
+     "f": "a"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a log source names its service",
+  "query": "title: t\nlogsource:\n  product: windows\n  service: security\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "detection::logsource.service"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-taxonomy.md",
+  "events": [
+   {
+    "source": "windows::process_creation::*",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "windows::process_creation::sysmon",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "windows::*::security",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "linux::process_creation::*",
+    "fields": {
+     "f": "a"
+    }
+   }
+  ],
+  "ids": [
+   "c"
+  ]
+ },
+ {
+  "name": "registry_event is all of the registry",
+  "query": "title: t\nlogsource:\n  product: windows\n  category: registry_event\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "detection::logsource.category"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-taxonomy.md",
+  "events": [
+   {
+    "source": "windows::registry_event::*",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "windows::registry_set::*",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "windows::registry_add::*",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "windows::registry_delete::*",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "windows::process_creation::*",
+    "fields": {
+     "f": "a"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "contains",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|contains: ab\n  condition: s\n",
+  "covers": [
+   "modifier::contains"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "xABx"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "ab"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "startswith",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|startswith: ab\n  condition: s\n",
+  "covers": [
+   "modifier::startswith"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "ABx"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "xab"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "endswith",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|endswith: ab\n  condition: s\n",
+  "covers": [
+   "modifier::endswith"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "ABx"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "xab"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "contains with a wildcard inside",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|contains: 'a?b'\n  condition: s\n",
+  "covers": [
+   "modifier::contains"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "xaxbx"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "ab"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "all",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|contains|all:\n      - a\n      - b\n  condition: s\n",
+  "covers": [
+   "modifier::all"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "ab"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "ba"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "cased",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|cased: Ab\n  condition: s\n",
+  "covers": [
+   "modifier::cased"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "Ab"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "ab"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "exists",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|exists: true\n  condition: s\n",
+  "covers": [
+   "modifier::exists"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": ""
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": 1
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "x"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "exists, false",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|exists: false\n  condition: s\n",
+  "covers": [
+   "modifier::exists"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": ""
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": 1
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "neq",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|neq: a\n  condition: s\n",
+  "covers": [
+   "modifier::neq"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": 1
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:missing": 0
+   }
+  },
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "neq of several is none of them",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|neq:\n      - a\n      - 'b*'\n  condition: s\n",
+  "covers": [
+   "modifier::neq"
+  ],
+  "says": "hand",
+  "source": "The specification: not equal to the value; a list is one of its values.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "bx"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "c"
+    }
+   }
+  ],
+  "ids": [
+   "c"
+  ]
+ },
+ {
+  "name": "a regular expression has its letter case",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|re: 'a+b$'\n  condition: s\n",
+  "covers": [
+   "modifier::re"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#string-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "xaab"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "xAAB"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:regex_span": 0
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a regular expression matches the whole field where the product says so",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|re: 'a+b'\n  condition: s\n",
+  "covers": [
+   "modifier::re"
+  ],
+  "says": "hand",
+  "source": "regex_span: whole",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "xaab"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "aab"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:regex_span": 1
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "re with i",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|re|i: 'a+b'\n  condition: s\n",
+  "covers": [
+   "modifier::i"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#string-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "AAB"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "aab"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "b"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "re with m",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|re|m: '^b$'\n  condition: s\n",
+  "covers": [
+   "modifier::m"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#string-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a\nb"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "ab"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:regex_span": 0
+   }
+  },
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "re with s",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|re|s: 'a.b'\n  condition: s\n",
+  "covers": [
+   "modifier::s"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#string-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a\nb"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "axb"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "ab"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "re without s",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|re: 'a.b'\n  condition: s\n",
+  "covers": [
+   "modifier::re"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#string-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a\nb"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "axb"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "re with startswith",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|re|startswith: 'a|b'\n  condition: s\n",
+  "covers": [
+   "modifier::re",
+   "modifier::startswith"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/pySigma/tree/v2.5.0/sigma (modifiers)",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "ax"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "bx"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "xb"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "gt as a number",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|gt: 10\n  condition: s\n",
+  "covers": [
+   "modifier::gt"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#numeric-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 11
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "11"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 10
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 9
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:conversion": 0
+   }
+  },
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "gt as it is",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|gt: 10\n  condition: s\n",
+  "covers": [
+   "modifier::gt"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#numeric-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 11
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "11"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 10
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 9
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:conversion": 2
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "gte",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|gte: 10\n  condition: s\n",
+  "covers": [
+   "modifier::gte"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#numeric-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 11
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 10
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 9
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "lt",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|lt: 10\n  condition: s\n",
+  "covers": [
+   "modifier::lt"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#numeric-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 11
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 10
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 9.5
+    }
+   }
+  ],
+  "ids": [
+   "c"
+  ]
+ },
+ {
+  "name": "lte",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|lte: 10\n  condition: s\n",
+  "covers": [
+   "modifier::lte"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#numeric-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 11
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 10
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 9
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "minute",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|minute: 6\n  condition: s\n",
+  "covers": [
+   "modifier::minute"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#time-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "2026-03-04T05:06:07Z"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "2025-02-03T04:05:07Z"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_zone": {
+     "value": "UTC"
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "hour",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|hour: 5\n  condition: s\n",
+  "covers": [
+   "modifier::hour"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#time-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "2026-03-04T05:06:07Z"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "2025-02-03T04:05:07Z"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_zone": {
+     "value": "UTC"
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "day",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|day: 4\n  condition: s\n",
+  "covers": [
+   "modifier::day"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#time-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "2026-03-04T05:06:07Z"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "2025-02-03T04:05:07Z"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_zone": {
+     "value": "UTC"
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "month",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|month: 3\n  condition: s\n",
+  "covers": [
+   "modifier::month"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#time-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "2026-03-04T05:06:07Z"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "2025-02-03T04:05:07Z"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_zone": {
+     "value": "UTC"
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "year",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|year: 2026\n  condition: s\n",
+  "covers": [
+   "modifier::year"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#time-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "2026-03-04T05:06:07Z"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "2025-02-03T04:05:07Z"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_zone": {
+     "value": "UTC"
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "hour with a comparison",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|hour|gte: 5\n  condition: s\n",
+  "covers": [
+   "modifier::hour",
+   "modifier::gte"
+  ],
+  "says": "hand",
+  "source": "The two modifiers one after the other.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "2026-03-04T05:06:07Z"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "2025-02-03T04:05:07Z"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_zone": {
+     "value": "UTC"
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "cidr",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|cidr:\n      - 10.0.0.0/8\n      - fe80::/10\n  condition: s\n",
+  "covers": [
+   "modifier::cidr"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#ip-internet-protocol-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "10.1.2.3"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "fe80::1"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "11.0.0.1"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "x"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "expand without a placeholder",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|expand: a\n  condition: s\n",
+  "covers": [
+   "modifier::expand"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/pySigma/tree/v2.5.0/sigma (modifiers)",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "b"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "fieldref",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|fieldref: g\n  condition: s\n",
+  "covers": [
+   "modifier::fieldref"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#specific-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "A"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "fieldref with cased and endswith",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|cased|fieldref|endswith: g\n  condition: s\n",
+  "covers": [
+   "modifier::fieldref",
+   "modifier::cased"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/pySigma/tree/v2.5.0/sigma (modifiers)",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "xa",
+     "g": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "xA",
+     "g": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "xa"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "fieldref of two absent fields",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|fieldref: g\n  condition: s\n",
+  "covers": [
+   "modifier::fieldref"
+  ],
+  "says": "hand",
+  "source": "fieldref: two absent fields are equal",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "h": 1
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:fieldref": 1
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "base64",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|base64: foobar\n  condition: s\n",
+  "covers": [
+   "modifier::base64"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#string-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "Zm9vYmFy"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "foobar"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "base64offset",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|base64offset|contains: foobar\n  condition: s\n",
+  "covers": [
+   "modifier::base64offset"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#string-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "Zm9vYmFy"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "eGZvb2Jhcg=="
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "eHhmb29iYXJ4"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "eGZvYmFy"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "utf16le before base64offset",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|utf16le|base64offset|contains: ping\n  condition: s\n",
+  "covers": [
+   "modifier::utf16le"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#string-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "eABwAGkAbgBnAA=="
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "eHBpbmc="
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "wide before base64offset",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|wide|base64offset|contains: ping\n  condition: s\n",
+  "covers": [
+   "modifier::wide"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#string-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "eABwAGkAbgBnAA=="
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "eHBpbmc="
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "utf16be before base64offset",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|utf16be|base64offset|contains: ping\n  condition: s\n",
+  "covers": [
+   "modifier::utf16be"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#string-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "AHgAcABpAG4AZw=="
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "eHBpbmc="
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "utf16 has a byte order mark",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|utf16|base64: ab\n  condition: s\n",
+  "covers": [
+   "modifier::utf16"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#string-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "//5hAGIA"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "YQBiAA=="
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "windash",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|windash|contains: ' -x'\n  condition: s\n",
+  "covers": [
+   "modifier::windash"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#string-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "cmd -x a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "cmd /X a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "cmd –x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "cmd x"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "windash of a dash within a word, as pySigma",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|windash|contains: 'a-b'\n  condition: s\n",
+  "covers": [
+   "modifier::windash"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/pySigma/tree/v2.5.0/sigma (modifiers)",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a-b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a/b"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:windash": 0
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "windash of a dash within a word, as the specification",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|windash|contains: 'a-b'\n  condition: s\n",
+  "covers": [
+   "modifier::windash"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#string-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a-b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a/b"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:windash": 1
+   }
+  },
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "event_count over a time frame that slides",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::event_count",
+   "correlation::correlation",
+   "correlation::correlation.type",
+   "correlation::correlation.rules",
+   "correlation::correlation.group-by",
+   "correlation::correlation.timespan",
+   "correlation::correlation.condition",
+   "correlation::correlation.condition.gte",
+   "detection::name"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#event-count-event_count",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:20Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:25Z",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "event_count over a grid",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::event_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:20Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:25Z",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 1
+   }
+  },
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "event_count without a group",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - 11111111-1111-4111-8111-111111111111\n  timespan: 1m\n  condition:\n    gt: 2\n---\ntitle: r\nid: 11111111-1111-4111-8111-111111111111\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.condition.gt",
+   "detection::id"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:20Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:25Z",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "d"
+  ]
+ },
+ {
+  "name": "the condition lt",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    lt: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.condition.lt"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#condition",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:20Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:25Z",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "a",
+   "d"
+  ]
+ },
+ {
+  "name": "the condition lte",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    lte: 1\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.condition.lte"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#condition",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:20Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:25Z",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "a",
+   "d"
+  ]
+ },
+ {
+  "name": "the condition eq",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    eq: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.condition.eq"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#condition",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:20Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:25Z",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "the condition neq",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    neq: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.condition.neq"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#condition",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:20Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:25Z",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "a",
+   "d"
+  ]
+ },
+ {
+  "name": "a range is two comparisons",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 2m\n  condition:\n    gt: 1\n    lt: 3\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.condition"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#condition",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:20Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:25Z",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "events a timespan apart, in one time frame",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 30s\n  condition:\n    gte: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.timespan"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:edge": 0
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "events a timespan apart, in two",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 30s\n  condition:\n    gte: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.timespan"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:edge": 1
+   }
+  },
+  "ids": []
+ },
+ {
+  "name": "a missing key in no group, keys as they are",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.group-by"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "u": "X"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:missing_key": 0,
+    "sigma:key_case": 0
+   }
+  },
+  "ids": []
+ },
+ {
+  "name": "a missing key is a group, keys as they are",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.group-by"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "u": "X"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:missing_key": 1,
+    "sigma:key_case": 0
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a missing key in no group, keys without letter case",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.group-by"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "u": "X"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:missing_key": 0,
+    "sigma:key_case": 1
+   }
+  },
+  "ids": [
+   "d"
+  ]
+ },
+ {
+  "name": "value_count",
+  "query": "title: c\ncorrelation:\n  type: value_count\n  rules:\n    - r\n  timespan: 1m\n  condition:\n    gte: 2\n    field: v\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_count",
+   "correlation::correlation.condition.field"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": 1
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": 5
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "v": "y",
+     "n": "9"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "f": "a"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "combinations of two fields",
+  "query": "title: c\ncorrelation:\n  type: value_count\n  rules:\n    - r\n  timespan: 1m\n  condition:\n    gte: 3\n    field: [v, w]\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.condition.field"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "w": "1"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "w": "2"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "v": "y",
+     "w": "2"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "f": "a",
+     "v": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:value_fields": 0
+   }
+  },
+  "ids": [
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "combinations, an absent one counted",
+  "query": "title: c\ncorrelation:\n  type: value_count\n  rules:\n    - r\n  timespan: 1m\n  condition:\n    gte: 3\n    field: [v, w]\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.condition.field"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "w": "1"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "w": "2"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "v": "y",
+     "w": "2"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "f": "a",
+     "v": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:value_fields": 1
+   }
+  },
+  "ids": [
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "each of two fields",
+  "query": "title: c\ncorrelation:\n  type: value_count\n  rules:\n    - r\n  timespan: 1m\n  condition:\n    gte: 3\n    field: [v, w]\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.condition.field"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "w": "1"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "w": "2"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "v": "y",
+     "w": "2"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "f": "a",
+     "v": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:value_fields": 2
+   }
+  },
+  "ids": []
+ },
+ {
+  "name": "value_sum",
+  "query": "title: c\ncorrelation:\n  type: value_sum\n  rules:\n    - r\n  timespan: 1m\n  condition:\n    gte: 6\n    field: n\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_sum"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": 1
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": 5
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "v": "y",
+     "n": "9"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "f": "a"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "b",
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "value_avg",
+  "query": "title: c\ncorrelation:\n  type: value_avg\n  rules:\n    - r\n  timespan: 1m\n  condition:\n    eq: 3\n    field: n\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_avg"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-average-value_avg",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": 1
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": 5
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "v": "y",
+     "n": "9"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "f": "a"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "value_median",
+  "query": "title: c\ncorrelation:\n  type: value_median\n  rules:\n    - r\n  timespan: 1m\n  condition:\n    eq: 5\n    field: n\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_median"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/pySigma/tree/v2.5.0/sigma (correlations)",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": 1
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": 5
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "v": "y",
+     "n": "9"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "f": "a"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "value_percentile",
+  "query": "title: c\ncorrelation:\n  type: value_percentile\n  rules:\n    - r\n  timespan: 1m\n  condition:\n    gte: 9\n    field: n\n    percentile: 100\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_percentile"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/pySigma/tree/v2.5.0/sigma (correlations)",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": 1
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": 5
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "v": "y",
+     "n": "9"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "f": "a"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "temporal is one of each rule in any order",
+  "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - r1\n    - r2\n  group-by:\n    - u\n  timespan: 1m\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#temporal-proximity-temporal",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:02:00Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:02:10Z",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "1.f": "a",
+    "1.u": "x",
+    "1.sigma::by::u": "x",
+    "1.sigma::rule": "0",
+    "2.f": "b",
+    "2.u": "x",
+    "2.sigma::by::u": "x",
+    "2.sigma::rule": "1",
+    "first": "2026-01-01T00:00:00Z",
+    "last": "2026-01-01T00:00:30Z"
+   }
+  ]
+ },
+ {
+  "name": "temporal_ordered is in the order of the rules",
+  "query": "title: c\ncorrelation:\n  type: temporal_ordered\n  rules:\n    - r2\n    - r1\n  group-by:\n    - u\n  timespan: 1m\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal_ordered"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#ordered-temporal-proximity-temporal_ordered",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:02:00Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:02:10Z",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "1.f": "b",
+    "1.u": "x",
+    "1.sigma::by::u": "x",
+    "1.sigma::rule": "0",
+    "2.f": "a",
+    "2.u": "x",
+    "2.sigma::by::u": "x",
+    "2.sigma::rule": "1",
+    "first": "2026-01-01T00:00:00Z",
+    "last": "2026-01-01T00:00:30Z"
+   }
+  ]
+ },
+ {
+  "name": "temporal_ordered, the wrong way round",
+  "query": "title: c\ncorrelation:\n  type: temporal_ordered\n  rules:\n    - r1\n    - r2\n  group-by:\n    - u\n  timespan: 1m\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal_ordered"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#ordered-temporal-proximity-temporal_ordered",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:02:00Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:02:10Z",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   }
+  ],
+  "ids": []
+ },
+ {
+  "name": "temporal with a condition that two of three meet",
+  "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - r1\n    - r2\n    - r3\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n---\ntitle: r3\nname: r3\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: c\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal",
+   "correlation::correlation.condition"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#condition",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:02:00Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:02:10Z",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "an alias is a field of each rule",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r1\n    - r2\n  group-by:\n    - who\n  timespan: 1m\n  aliases:\n    who:\n      r1: u\n      r2: w\n  condition:\n    gte: 2\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.aliases"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#field-name-aliases",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "b",
+     "w": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "b",
+     "w": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "generate raises the rows of the rules too",
+  "query": "title: c\ngenerate: true\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation::generate"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#generate",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:20Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:25Z",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "a",
+   "b",
+   "c",
+   "d",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "a correlation of a correlation, by name",
+  "query": "title: c\ncorrelation:\n  type: temporal_ordered\n  rules:\n    - many\n    - r2\n  group-by:\n    - u\n  timespan: 10m\n---\ntitle: inner\nname: many\ncorrelation:\n  type: event_count\n  rules:\n    - r1\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation::name"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#ordered-temporal-proximity-temporal_ordered",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:05:00Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:05:00Z",
+    "fields": {
+     "f": "b",
+     "u": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:nested_time": 0
+   }
+  },
+  "rows": [
+   {
+    "1.f": "a",
+    "1.u": "x",
+    "1.sigma::by::u": "x",
+    "1.sigma::rule": "0",
+    "2.f": "b",
+    "2.u": "x",
+    "2.sigma::by::u": "x",
+    "2.sigma::rule": "1",
+    "first": "2026-01-01T00:00:30Z",
+    "last": "2026-01-01T00:05:00Z",
+    "1.sigma::count::1": 2,
+    "1.sigma::count::1::fixed": 2,
+    "1.sigma::first": "2026-01-01T00:00:00Z",
+    "1.sigma::last": "2026-01-01T00:00:30Z",
+    "2.sigma::time": "2026-01-01T00:05:00Z",
+    "1.sigma::time": "2026-01-01T00:00:30Z"
+   }
+  ]
+ },
+ {
+  "name": "a correlation of a correlation, by id",
+  "query": "title: c\ncorrelation:\n  type: temporal_ordered\n  rules:\n    - 22222222-2222-4222-8222-222222222222\n    - r2\n  group-by:\n    - u\n  timespan: 10m\n---\ntitle: inner\nid: 22222222-2222-4222-8222-222222222222\ncorrelation:\n  type: event_count\n  rules:\n    - r1\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation::id"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:05:00Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:05:00Z",
+    "fields": {
+     "f": "b",
+     "u": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:nested_time": 1
+   }
+  },
+  "rows": [
+   {
+    "1.f": "a",
+    "1.u": "x",
+    "1.sigma::by::u": "x",
+    "1.sigma::rule": "0",
+    "2.f": "b",
+    "2.u": "x",
+    "2.sigma::by::u": "x",
+    "2.sigma::rule": "1",
+    "first": "2026-01-01T00:00:00Z",
+    "last": "2026-01-01T00:05:00Z",
+    "1.sigma::count::1": 2,
+    "1.sigma::count::1::fixed": 2,
+    "1.sigma::first": "2026-01-01T00:00:00Z",
+    "1.sigma::last": "2026-01-01T00:00:30Z",
+    "2.sigma::time": "2026-01-01T00:05:00Z",
+    "1.sigma::time": "2026-01-01T00:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "a rule of another file",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n",
+  "with": {
+   "files": [
+    [
+     "r.yml",
+     "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n"
+    ]
+   ]
+  },
+  "covers": [
+   "correlation::correlation.rules"
+  ],
+  "says": "hand",
+  "source": "The same rule beside its correlation.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:20Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:25Z",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "a filter is above its rule",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules:\n    - r\n  s:\n    u: admin\n  condition: not s\n",
+  "covers": [
+   "filter::filter",
+   "filter::filter.selection",
+   "filter::filter.condition",
+   "filter::filter.rules",
+   "filter::logsource",
+   "filter::logsource.product",
+   "filter::logsource.category"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-filters-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "admin"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a filter for any rule",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules: any\n  s:\n    u: admin\n  condition: not s\n",
+  "covers": [
+   "filter::filter.rules"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-filters-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "admin"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a filter for another rule",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules:\n    - other\n  s:\n    u: admin\n  condition: not s\n",
+  "covers": [
+   "filter::filter.rules"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-filters-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "admin"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a filter of another log source",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: f\nlogsource:\n  product: t\n  service: s\nfilter:\n  rules: any\n  s:\n    u: admin\n  condition: not s\n",
+  "covers": [
+   "filter::logsource.service"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/pySigma/tree/v2.5.0/sigma (filters)",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "admin"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a filter of another file",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "with": {
+   "files": [
+    [
+     "f.yml",
+     "title: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules:\n    - r\n  s:\n    u: admin\n  condition: not s\n"
+    ]
+   ]
+  },
+  "covers": [
+   "filter::filter"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-filters-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "admin"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a rule that nobody supplied is a box",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n    - x\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.rules"
+  ],
+  "says": "hand",
+  "source": "The box answers that no event is one of the rule's.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:20Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:25Z",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   },
+   "boxes": {
+    "rule::x": {
+     "else": false
+    }
+   }
+  },
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "rules that name each other",
+  "query": "title: p\nname: p\ncorrelation:\n  type: event_count\n  rules:\n    - q\n  timespan: 1m\n  condition:\n    gte: 1\n---\ntitle: q\nname: q\ncorrelation:\n  type: event_count\n  rules:\n    - p\n  timespan: 1m\n  condition:\n    gte: 1\n",
+  "covers": [
+   "correlation::correlation.rules"
+  ],
+  "says": "hand",
+  "source": "The box answers that no event is one of the rule's.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:20Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:01:25Z",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "rule::p": {
+     "else": false
+    },
+    "rule::q": {
+     "else": false
+    },
+    "event_count": {
+     "else": []
+    }
+   }
+  },
+  "ids": []
+ },
+ {
+  "name": "a placeholder is a box",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|expand: '%admins%'\n  condition: s\n",
+  "covers": [
+   "modifier::expand"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#placeholders",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "expand": {
+     "else": true
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a value under a modifier that it cannot have is a box",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|gt: a\n    g: b\n  condition: s\n",
+  "covers": [
+   "modifier::gt"
+  ],
+  "says": "hand",
+  "source": "pySigma refuses the value.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": "b"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "gt": {
+     "else": true
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "HarfangLab reads a regular expression as Rust's",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|re: '^a\\d'\n  condition: s\n",
+  "with": {
+   "harfanglab": true
+  },
+  "covers": [
+   "modifier::re"
+  ],
+  "says": "hand",
+  "source": "https://github.com/opentidehq/specifications/blob/main/specs/platforms/harfanglab-1.0.md#modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a1"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "ab"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:regex_span": 0
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ }
+]
