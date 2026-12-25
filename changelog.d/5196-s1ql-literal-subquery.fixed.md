@@ -1,0 +1,1 @@
+- **`opentide validate` accepts a SentinelOne hunt whose subquery starts with a literal.** `user in ('admin' contains 'a' | group 1 by user)` was reported as `s1ql_parse_error` ([#5196](https://github.com/opentidehq/opentide/issues/5196)).
