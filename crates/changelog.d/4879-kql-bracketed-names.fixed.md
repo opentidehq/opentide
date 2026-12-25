@@ -1,4 +1,5 @@
 #### `opentide-kql`
 - **`['f']` is a name wherever Kusto reads one**: a call, a named argument, a parameter, a plugin's column, and the names `let`, `as`, `parse`, `range`, `fork`, `facet`, `partition` and `scan` take. It is one `QUOTED_IDENT`, so `ast::FunctionCall` and `ast::ParseColumn` lose `l_brack_token` and `r_brack_token`, and `syntax::name_text` reads a name without its brackets ([#4879](https://github.com/opentidehq/opentide/issues/4879)).
+- **A `QUOTED_IDENT` may hold blanks, comments and any string**: `[ 'f' ]`, `[@'f']`; read it with `syntax::name_text`. In a `dynamic(...)` a bracket is always `L_BRACKET` ([#4938](https://github.com/opentidehq/opentide/issues/4938), [#5000](https://github.com/opentidehq/opentide/issues/5000)).
 - **`evaluate`'s output schema is parsed**, as `ast::EvaluateSchema`, and a function another scope stores, `database('d').f(1)`, too ([#4879](https://github.com/opentidehq/opentide/issues/4879)).
 - **`typeof` takes one type, or typed columns** (`ast::TableColumn`); `typeof(1)`, `dynamic()` and a keyword called as a table are errors ([#4879](https://github.com/opentidehq/opentide/issues/4879)).

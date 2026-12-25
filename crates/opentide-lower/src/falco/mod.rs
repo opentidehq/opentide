@@ -18,7 +18,7 @@ use std::sync::LazyLock;
 
 use opentide_core::ByteSpan;
 use opentide_falco::catalog::Catalog;
-use opentide_falco::exceptions::{Exception, Item, Strs};
+pub use opentide_falco::exceptions::{Exception, Item, Strs};
 use opentide_falco::expr::{Expr, Span};
 
 use crate::form::{Argument, Boxed, From, Plan, Predicate, Term, Why};

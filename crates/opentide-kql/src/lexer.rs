@@ -27,7 +27,7 @@ use opentide_spec::{
     lemma_tiles_between_append, lemma_tiles_between_bounds, lemma_tiles_between_one, no_work, paid,
     tiles_between,
 };
-use rowan::{TextRange, TextSize};
+use rowan::TextSize;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -377,21 +377,18 @@ const ENDS_A_VALUE: [K; 6] = [
 /// operator `with` and a subtraction).
 const BEFORE_AN_OPERATOR: [K; 3] = [K::PIPE, K::L_PAREN, K::COMMA];
 
-/// The range of `['Display Name']` or `["c"]` when `lexemes` starts with its
-/// three touching tokens: `[`, a quoted string with no line break in it (not
-/// a verbatim or multi-line one), `]`.
-fn quoted_name(source: &str, lexemes: &[Lexeme]) -> Option<TextRange> {
-    let [open, string, close, ..] = lexemes else {
-        return None;
+/// The lexemes of the bracketed name `lexemes` starts with: `[`, one string
+/// and `]`, with any blanks and comments between them. None when they are no
+/// such thing.
+fn bracketed_name(lexemes: &[Lexeme]) -> Option<usize> {
+    let after = |from: usize| {
+        let blank = lexemes.get(from..)?.iter().take_while(|l| is_trivia(l));
+        Some(from + blank.count())
     };
-    let text = slice(source, string.range);
-    let plain = K::from_raw(string.kind) == K::STRING
-        && text.starts_with(['"', '\''])
-        && !text.contains(['\r', '\n']);
-    let touching =
-        open.range.end() == string.range.start() && string.range.end() == close.range.start();
-    (plain && touching && K::from_raw(close.kind) == K::R_BRACKET)
-        .then(|| TextRange::new(open.range.start(), close.range.end()))
+    let is = |at: usize, kind: K| lexemes.get(at).is_some_and(|l| K::from_raw(l.kind) == kind);
+    let string = after(1)?;
+    let close = after(string + 1)?;
+    (is(0, K::L_BRACKET) && is(string, K::STRING) && is(close, K::R_BRACKET)).then_some(close + 1)
 }
 
 /// The span of `l`. Trusted: rowan's `TextRange` is outside the proof.
@@ -421,25 +418,61 @@ fn kind_of_lexeme(l: &Lexeme) -> rowan::SyntaxKind {
     l.kind
 }
 
-/// Whether `lexemes[i..]` is `['name']` where a quoted name is read: a `[`
-/// that follows no value, or that the parser asked to read the other way
-/// (`index_at`), a plain string and a `]`, touching. Trusted to return; the tiling holds
-/// whatever it answers.
+/// How many lexemes from `i` are one bracketed name (`['name']`,
+/// `[ @'name' ]`): `[`, a string and `]`, with the blanks and comments
+/// between them; `0` for none. It is a name unless it follows a value (an
+/// index, `d['k']`) or is in a `dynamic(...)` (a list): there only where the
+/// parser asked for the other reading (`index_at`), and then not elsewhere. A
+/// plain string with a line break in it is none: Kusto closes it there. It
+/// reads the string only when it is the next lexeme. Trusted to return; the
+/// tiling holds whatever it answers.
 #[verus_verify(external_body)]
+#[inline]
 fn opens_name(
     source: &str,
     lexemes: &[Lexeme],
     i: usize,
     previous: Option<rowan::SyntaxKind>,
+    in_dynamic: usize,
     index_at: &[TextSize],
-) -> bool {
-    let Some(lexeme) = lexemes.get(i) else {
-        return false;
+) -> usize {
+    let lexemes = lexemes.get(i..).unwrap_or_default();
+    // The bracket first: nearly every lexeme is none.
+    let Some(open) = lexemes.first().filter(|l| l.kind == K::L_BRACKET.raw()) else {
+        return 0;
     };
-    K::from_raw(lexeme.kind) == K::L_BRACKET
-        && previous.is_some_and(|p| ENDS_A_VALUE.contains(&K::from_raw(p)))
-            == index_at.binary_search(&lexeme.range.start()).is_ok()
-        && quoted_name(source, lexemes.get(i..).unwrap_or_default()).is_some()
+    let Some(taken) = bracketed_name(lexemes) else {
+        return 0;
+    };
+    let broken = taken == 3
+        && lexemes.get(1).is_some_and(|string| {
+            let text = slice(source, string.range);
+            text.starts_with(['"', '\'']) && text.contains(['\r', '\n'])
+        });
+    let after_value = previous.is_some_and(|p| ENDS_A_VALUE.contains(&K::from_raw(p)));
+    let asked = index_at.binary_search(&open.range.start()).is_ok();
+    if broken || (after_value || in_dynamic > 0) != asked {
+        0
+    } else {
+        taken
+    }
+}
+
+/// How many parentheses of a `dynamic(...)` are open after `l`, which comes
+/// after `previous`: a pipe is in none. Trusted to return.
+#[verus_verify(external_body)]
+#[inline]
+fn dynamic_after(l: &Lexeme, previous: Option<rowan::SyntaxKind>, open: usize) -> usize {
+    if open == 0 {
+        // Nearly every lexeme: one comparison.
+        return usize::from(l.kind == K::L_PAREN.raw() && previous == Some(K::DYNAMIC_KW.raw()));
+    }
+    match K::from_raw(l.kind) {
+        K::PIPE | K::SEMICOLON => 0,
+        K::L_PAREN => open.saturating_add(1),
+        K::R_PAREN => open - 1,
+        _ => open,
+    }
 }
 
 /// Whether a `facet` came since the last pipe, after `l`. Trusted to return.
@@ -1158,6 +1191,8 @@ fn fix_spans(source: &str, lexemes: &[Lexeme], index_at: &[TextSize]) -> Vec<Lex
     let mut previous: Option<rowan::SyntaxKind> = None;
     // Since the last pipe, a `facet` came: its `with` may start an operator.
     let mut in_facet = false;
+    // The open parentheses of a `dynamic(...)`: a bracket in one is a list.
+    let mut in_dynamic: usize = 0;
     let mut i: usize = 0;
     proof_decl! { let ghost mut pos: int = 0; }
     // The bytes read: at most `fix_k` a byte up to `pos`, and the lexeme at
@@ -1209,27 +1244,30 @@ fn fix_spans(source: &str, lexemes: &[Lexeme], index_at: &[TextSize]) -> Vec<Lex
                 }
                 let (ahead_start, ahead_end) = span(&lexemes[i + 1]);
                 count_fix_reads(ahead_end - ahead_start);
-                opens_name(source, lexemes, i, previous, index_at)
+                opens_name(source, lexemes, i, previous, in_dynamic, index_at)
             } else {
-                false
+                0
             };
-            if name {
-                // `['Display Name']`: three tokens that touch, a name.
-                let close_end = span(&lexemes[i + 2]).1;
+            if 3 <= name && name <= n - i {
+                // `['Display Name']`: a bracket, a string and a bracket, with
+                // the blanks between them, a name.
+                let close_end = span(&lexemes[i + name - 1]).1;
                 proof! {
-                    assert(sp[i as int + 2] == lexeme_span(lexemes@[i as int + 2]));
-                    lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, i as int + 2);
+                    let close = i + name - 1;
+                    assert(sp[close] == lexeme_span(lexemes@[close]));
+                    lemma_tiles_between_bounds(sp, bs, 0, bs.len() as int, close);
                     assert(sp[i as int + 1] == lexeme_span(lexemes@[i as int + 1]));
                     assert(sp[i as int].1 == sp[i as int + 1].0);
-                    assert(sp[i as int + 1].1 == sp[i as int + 2].0);
                     assert(sp[i as int + 1].0 < sp[i as int + 1].1);
+                    lemma_spans_ascend(sp, bs, 0, bs.len() as int, i as int + 1, close);
                 }
                 proof_with! { Ghost(bs) }
                 push_new(&mut out, made_kind(Made::QuotedIdent), start, close_end);
                 previous = Some(made_kind(Made::QuotedIdent));
-                taken = 3;
+                taken = name;
             } else {
                 in_facet = facet_after(&l, in_facet);
+                in_dynamic = dynamic_after(&l, previous, in_dynamic);
                 let split = splits(source, &l, previous, in_facet, index_at);
                 count_fix_reads(end - start);
                 proof! {
@@ -1284,7 +1322,7 @@ fn fix_spans(source: &str, lexemes: &[Lexeme], index_at: &[TextSize]) -> Vec<Lex
             } else {
                 assert(sp.last() == sp[n - 1]);
             }
-            if taken == 3 {
+            if taken >= 3 {
                 assert(sp[i as int].1 == sp[i as int + 1].0);
             }
             // What this lexeme read is paid for by its bytes, at 4 a byte,
@@ -1640,8 +1678,8 @@ proof fn lemma_stop_at(b: Seq<u8>, j: int)
 // `fix_up` is proved with Verus (#2639, `.agents/skills/verus/SKILL.md`) over
 // the lexemes' spans: when the lexemes it is given tile the source (as
 // `opentide_parse::lex`'s do, `lex_tokens`), so do the ones it gives back.
-// A quoted name is the three touching lexemes `[`, string, `]` as one, from
-// the first's start to the third's end; a split word is cut at each ASCII
+// A quoted name is the lexemes from `[` to `]` as one, from the first's start
+// to the last's end; a split word is cut at each ASCII
 // `-` it holds, into the non-empty pieces between and the `-` each, so every
 // cut is a char boundary. Which kinds the lexemes have and what the parser
 // asked for (`index_at`) only choose between cuts that each tile: the proof
@@ -1651,6 +1689,22 @@ proof fn lemma_stop_at(b: Seq<u8>, j: int)
 // questions outside the proof below read what their comments say: `opens_name`
 // the string after a `[`, `splits` the word, `piece_kind` the piece; the
 // others a lexeme's kind or a flag, no byte of the source.
+/// A lexeme of a tiling ends no later than a later one does.
+proof fn lemma_spans_ascend(spans: Seq<(int, int)>, b: Seq<u8>, from: int, to: int, i: int, j: int)
+    requires
+        tiles_between(spans, b, from, to),
+        0 <= i <= j < spans.len(),
+    ensures
+        spans[i].1 <= spans[j].1,
+    decreases j - i,
+{
+    if i < j {
+        lemma_spans_ascend(spans, b, from, to, i, j - 1);
+        assert(spans[j - 1].1 == spans[j].0);
+        assert(spans[j].0 < spans[j].1);
+    }
+}
+
 /// The bytes `split_word` reads for each byte of the word, at most: each
 /// once looking for a `-` (the `-` once more), and each piece once more for
 /// its kind.
@@ -1686,6 +1740,7 @@ use opentide_parse::lex;
 pub(crate) mod tests {
     use super::*;
     use crate::syntax::{OPERATOR_WORDS, TEXTS};
+    use rowan::TextRange;
 
     /// The pass as it was before its proof (#2639).
     fn fix_up_as_before(source: &str, lexemes: Vec<Lexeme>, index_at: &[TextSize]) -> Vec<Lexeme> {
@@ -1693,6 +1748,7 @@ pub(crate) mod tests {
         let mut previous = None;
         // Since the last pipe, a `facet` came: its `with` may start an operator.
         let mut in_facet = false;
+        let mut in_dynamic = 0usize;
         let mut i = 0;
         while let Some(lexeme) = lexemes.get(i) {
             i += 1;
@@ -1702,22 +1758,32 @@ pub(crate) mod tests {
                 continue;
             }
             if kind == K::L_BRACKET
-                && previous.is_some_and(|p| ENDS_A_VALUE.contains(&p))
+                && let Some(taken) = bracketed_name(&lexemes[i - 1..])
+                && !(taken == 3
+                    && slice(source, lexemes[i].range).starts_with(['"', '\''])
+                    && slice(source, lexemes[i].range).contains(['\r', '\n']))
+                && (in_dynamic > 0 || previous.is_some_and(|p| ENDS_A_VALUE.contains(&p)))
                     == index_at.binary_search(&lexeme.range.start()).is_ok()
-                && let Some(range) = quoted_name(source, &lexemes[i - 1..])
             {
-                // `['Display Name']`: three tokens that touch, a name.
+                // `['Display Name']`: a name.
+                let close = lexemes[i + taken - 2].range.end();
                 out.push(Lexeme {
                     kind: K::QUOTED_IDENT.raw(),
-                    range,
+                    range: TextRange::new(lexeme.range.start(), close),
                 });
                 previous = Some(K::QUOTED_IDENT);
-                i += 2;
+                i += taken - 1;
                 continue;
             }
             match kind {
                 K::PIPE => in_facet = false,
                 K::FACET_KW => in_facet = true,
+                _ => {}
+            }
+            match kind {
+                K::PIPE | K::SEMICOLON => in_dynamic = 0,
+                K::L_PAREN if in_dynamic > 0 || previous == Some(K::DYNAMIC_KW) => in_dynamic += 1,
+                K::R_PAREN => in_dynamic = in_dynamic.saturating_sub(1),
                 _ => {}
             }
             let text = slice(source, lexeme.range);
@@ -2331,21 +2397,21 @@ pub(crate) mod tests {
             [K::IDENT, K::DOT, K::L_BRACKET, K::STRING, K::R_BRACKET]
         );
         assert_eq!(kinds("a['x']['y']").len(), 7);
-        // A verbatim or obfuscated string is a string, never a name, and so is
-        // one a space keeps apart from either bracket.
-        for source in [
-            "project [@'a b']",
-            "project [h'a b']",
-            "project [ 'a b']",
-            "project ['a b' ]",
-        ] {
-            let got: Vec<K> = kinds(source).iter().map(|t| t.0).collect();
+        // With any string and any blanks (#4938), but no line break in a plain one.
+        for name in ["[@'a b']", "[h'a b']", "[ 'a b' ]", "[ // c\n'a b'\n]"] {
             assert_eq!(
-                got,
-                [K::PROJECT_KW, K::L_BRACKET, K::STRING, K::R_BRACKET],
-                "{source}"
+                kinds(&format!("project {name}"))[1],
+                (K::QUOTED_IDENT, name)
             );
+            assert_eq!(kinds(&format!("d{name}"))[1].0, K::L_BRACKET);
         }
+        // In a `dynamic(...)`, a list.
+        let list = |source: &str| kinds(source).iter().all(|t| t.0 != K::QUOTED_IDENT);
+        assert!(list("dynamic(['a'])"));
+        assert!(list("dynamic([['a'], {'b': [ 'c' ]}])"));
+        assert!(!list("dynamic(1), ['a']"));
+        assert!(!list("f(['a'])"));
+        assert!(!list("dynamic([1 | project ['a']"));
     }
 
     /// A number the lexer read with a range's `..` is cut in two; any other

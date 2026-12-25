@@ -1,5 +1,6 @@
 //! `['f']` is the name `f` wherever a query names something (#4879): each query of the corpus
-//! means what it did when its names are bracketed.
+//! means what it did when its names are bracketed. So is `[ 'f' ]`, with any blanks, comments
+//! and kind of string (#4938).
 
 #[path = "../../testdata/corpus_files.rs"]
 mod corpus_files;
@@ -68,8 +69,18 @@ fn in_range(token: &SyntaxToken) -> bool {
         .is_some_and(|node| node.kind() == K::MAKE_SERIES_OPERATOR)
 }
 
-/// `text` with every name bracketed, and how many are.
-fn bracketed(text: &str) -> (String, usize) {
+/// How a query may write a bracketed name: what stands before it and after it.
+const FORMS: [(&str, &str); 6] = [
+    ("['", "']"),
+    ("[ \"", "\" ]"),
+    ("[@'", "']"),
+    ("[h@\"", "\"]"),
+    ("[```", "```]"),
+    ("[ // 'it'\n'", "' // ]\n]"),
+];
+
+/// `text` with every name bracketed as `form` does, and how many are.
+fn bracketed(text: &str, form: (&str, &str)) -> (String, usize) {
     let mut out = String::with_capacity(text.len() * 2);
     let mut names = 0;
     for token in tree(text)
@@ -78,9 +89,9 @@ fn bracketed(text: &str) -> (String, usize) {
     {
         if is_name(&token) {
             names += 1;
-            out.push_str("['");
+            out.push_str(form.0);
             out.push_str(token.text());
-            out.push_str("']");
+            out.push_str(form.1);
         } else {
             out.push_str(token.text());
         }
@@ -117,15 +128,18 @@ fn a_query_means_the_same_with_its_names_bracketed() {
         {
             continue;
         }
-        let (other, count) = bracketed(&text);
-        names += count;
         queries += 1;
-        let (plain, same) = (said(&text), said(&other));
-        if plain != same {
-            wrong.push(format!(
-                "{}\n{other}\n  {plain:?}\n  {same:?}",
-                path.display()
-            ));
+        let plain = said(&text);
+        for form in FORMS {
+            let (other, count) = bracketed(&text, form);
+            names += count;
+            let same = said(&other);
+            if plain != same {
+                wrong.push(format!(
+                    "{}\n{other}\n  {plain:?}\n  {same:?}",
+                    path.display()
+                ));
+            }
         }
     }
     assert!(
@@ -135,7 +149,7 @@ fn a_query_means_the_same_with_its_names_bracketed() {
         wrong.join("\n")
     );
     assert!(
-        names > 2000 && queries > 200,
+        names > 12_000 && queries > 200,
         "{names} names in {queries} queries"
     );
 }

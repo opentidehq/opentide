@@ -13,9 +13,11 @@ use opentide_parse::ast::AstNode;
 use crate::form::{Duration, From, Keys, Limit, Op, Order, Plan, Predicate, Sequence, Step, Term};
 use crate::words::{Dir, Edge, MissingKey, PickKind, Place, StepTies, Truth};
 
+mod aggregation;
+
 use super::args::{Arg, Call};
 use super::text;
-use super::{Columns, DEPTH, Event, Flow, Lowerer};
+use super::{Columns, DEPTH, Event, Flow, Lowerer, Written};
 
 /// The most queries that are lowered.
 const QUERIES: usize = 16;
@@ -55,16 +57,36 @@ struct Pattern {
     /// Whether some query gives all its fields.
     everything: bool,
     root: usize,
+    /// How many matches one event of the root may have, also as a limit.
+    per_root: u32,
     most: Limit<u32>,
     ordered: bool,
     order: Order,
     within: Option<Limit<Duration>>,
+    /// What it asks beside the sequence.
+    more: aggregation::More,
+}
+
+/// Whether a saved search only picks events and changes their fields, as a
+/// query of `correlate()` does: it has no link and no aggregate function.
+fn picks_only(written: Written<'_>, call: &ast::SavedQuery) -> bool {
+    let Some((one, inner)) = written.called(text::span(call.syntax()).start) else {
+        return false;
+    };
+    one.steps.iter().all(|step| match step {
+        ast::Step::StatsShorthand(_) | ast::Step::LinkConstraint(_) => false,
+        ast::Step::FunctionCall(of) => Call::read(inner.text, of)
+            .function
+            .is_some_and(|f| !f.aggregate),
+        ast::Step::SavedQuery(of) => picks_only(inner, of),
+        _ => true,
+    })
 }
 
 impl Lowerer<'_> {
     pub(super) fn correlate(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let deep = self.depth >= DEPTH / 4 || flow.aggregated;
-        match self.pattern(call, at).filter(|_| !deep) {
+        match self.pattern(call, &flow.cols, at).filter(|_| !deep) {
             Some(pattern) => self.correlated(pattern, flow, at),
             None => self.box_call(call, flow, at),
         }
@@ -106,6 +128,8 @@ impl Lowerer<'_> {
                     other: text::field_name(self.query, link.right()?.syntax()),
                     at: text::span(link.syntax()),
                 }),
+                // A saved search can hold a link, which is not read here.
+                ast::Step::SavedQuery(ref of) if !picks_only(self.as_written(), of) => return None,
                 // A query only picks events and changes their fields.
                 ast::Step::StatsShorthand(_) => return None,
                 ast::Step::FunctionCall(ref of)
@@ -185,14 +209,16 @@ impl Lowerer<'_> {
     }
 
     /// The call, when it is one that is lowered.
-    fn pattern(&self, call: &Call, at: ByteSpan) -> Option<Pattern> {
+    fn pattern(&mut self, call: &Call, cols: &Columns, at: ByteSpan) -> Option<Pattern> {
         let known = [
+            "aggregation",
             "query",
             "globalConstraints",
             "includeConstraintValues",
             "includeMatchesOnceOnly",
             // How much work is spent on a set of events too large to hold.
             "iterationLimit",
+            "jitterTolerance",
             "maxPerRoot",
             "root",
             "sequence",
@@ -213,6 +239,22 @@ impl Lowerer<'_> {
             .iter()
             .map(|q| self.correlate_query(q))
             .collect::<Option<_>>()?;
+        // An argument that names a field of another query is a link too.
+        let names: Vec<String> = queries.iter().map(|q| format!("{}.", q.name)).collect();
+        let refers = |step: &ast::Step| {
+            let ast::Step::SavedQuery(of) = step else {
+                return false;
+            };
+            of.saved_query_arguments()
+                .filter_map(|a| a.value())
+                .any(|v| {
+                    let value = text::unquote(text::text(self.query, v.syntax()));
+                    names.iter().any(|n| value.starts_with(n.as_str()))
+                })
+        };
+        if queries.iter().any(|q| q.steps.iter().any(refers)) {
+            return None;
+        }
         let shared: Vec<String> = call
             .all("globalConstraints")
             .iter()
@@ -222,7 +264,6 @@ impl Lowerer<'_> {
         let constraints = call.flag(self.query, "includeConstraintValues", true)?;
         let alike = |(i, q): (usize, &Query)| queries.iter().skip(i + 1).any(|p| p.name == q.name);
         if !(2..=QUERIES).contains(&queries.len())
-            || call.flag(self.query, "includeMatchesOnceOnly", false)?
             || queries.iter().enumerate().any(alike)
             || (!ordered && call.get("sequenceBy").is_some())
         {
@@ -235,18 +276,21 @@ impl Lowerer<'_> {
                 queries.iter().position(|q| q.name == root)?
             }
         };
-        let most = match call.get("maxPerRoot") {
-            None => Limit::by(From::Default, 1),
-            Some(most) => Limit::stated(most.literal(self.query)?.parse().ok()?),
-        };
-        let within = match call.get("within") {
-            None => None,
-            Some(within) => {
-                let seconds = text::seconds(&within.literal(self.query)?)?;
-                Some(Limit::stated(Duration::seconds(seconds)))
+        let (per_root, most) = match call.get("maxPerRoot") {
+            None => (1, Limit::by(From::Default, 1)),
+            Some(most) => {
+                let most: u32 = most.literal(self.query)?.parse().ok()?;
+                (most, Limit::stated(most))
             }
         };
+        let seconds = match call.get("within") {
+            None => None,
+            Some(within) => Some(text::seconds(&within.literal(self.query)?)?),
+        };
+        let within = seconds.map(|s| Limit::stated(Duration::seconds(s)));
+        let more = self.more(call, cols, &queries, (ordered, seconds))?;
         Some(Pattern {
+            more,
             links: Self::links(&queries)?,
             order: self.correlate_order(call, at)?,
             everything: queries.iter().any(|q| q.all),
@@ -254,13 +298,14 @@ impl Lowerer<'_> {
             shared,
             constraints,
             root,
+            per_root,
             most,
             ordered,
             within,
         })
     }
 
-    fn correlated(&mut self, of: Pattern, flow: &mut Flow, at: ByteSpan) {
+    fn correlated(&mut self, mut of: Pattern, flow: &mut Flow, at: ByteSpan) {
         // The rows each query reads are those of the stages before.
         let source = if self.only_source(flow) {
             flow.plan.again()
@@ -281,34 +326,43 @@ impl Lowerer<'_> {
             steps.push(step);
             columns.extend(names.into_iter().map(|n| format!("{}.{n}", query.name)));
         }
-        let Pattern {
-            queries,
-            shared,
-            everything,
-            root,
-            most,
-            ordered,
-            order,
-            within,
-            ..
-        } = of;
-        let of = Sequence {
-            order,
+        let sequence = Sequence {
+            order: std::mem::take(&mut of.order),
             ties: StepTies::Pick.into(),
-            within: within.map(|w| (w, Edge::Stays.into())),
+            within: of.within.take().map(|w| (w, Edge::Stays.into())),
             pick: PickKind::Every.into(),
-            missing_key: (!shared.is_empty()).then(|| MissingKey::Drop.into()),
+            missing_key: (!of.shared.is_empty()).then(|| MissingKey::Drop.into()),
         };
+        let in_order = of.ordered && of.more.jitter.is_none();
         self.node(flow, at, |_| {
-            let plan = Plan::sequence(steps, of);
-            if ordered {
+            let plan = Plan::sequence(steps, sequence);
+            if in_order {
                 plan
             } else {
                 plan.with("in_order", false)
             }
         });
-        self.first_matches(flow, at, &queries, root, (most, ordered));
-        self.matches_columns(flow, at, &queries, &columns, (root, ordered, everything));
+        let (root, ordered) = (of.root, of.ordered);
+        if of.more.once {
+            self.matches_once(flow, at, &of.queries, (root, of.per_root), ordered);
+        } else {
+            let most = std::mem::replace(&mut of.most, Limit::by(From::Default, 1));
+            self.first_matches(flow, at, &of.queries, root, (most, ordered));
+        }
+        let added = if of.more.aggregations.is_empty() {
+            Vec::new()
+        } else {
+            // What is not lowered of them was found when the call was read.
+            self.aggregated(&of, &source, flow, at).unwrap_or_default()
+        };
+        let everything = of.everything;
+        self.matches_columns(
+            flow,
+            at,
+            &of.queries,
+            (&columns, &added),
+            (root, ordered, everything),
+        );
     }
 
     /// The rows of one query with the columns the match gives and reads, and
@@ -328,6 +382,17 @@ impl Lowerer<'_> {
             }
         };
         query.include.iter().for_each(&mut add);
+        let mut aggregated: Vec<(String, Term)> = Vec::new();
+        for (a, aggregation) in of.more.aggregations.iter().enumerate() {
+            let ends = aggregation.ends.iter().zip(&aggregation.links);
+            for (l, ((j, field), link)) in ends.enumerate() {
+                if *j == i {
+                    let column = aggregation::linked_column(a, l);
+                    let value = self.read(field, &own.cols, link.at).0;
+                    aggregated.push((column, value));
+                }
+            }
+        }
         if of.constraints {
             linked.filter(|(j, _)| *j == i).for_each(|(_, f)| add(f));
             of.shared.iter().for_each(add);
@@ -355,6 +420,7 @@ impl Lowerer<'_> {
             set.push((column.clone(), self.read(field, &own.cols, query.at).0));
             by.push(self.at(Term::field(&column, None), query.at));
         }
+        set.extend(aggregated);
         let events = super::transform::EVENT.map(str::to_owned).to_vec();
         self.node(&mut own, query.at, |plan| {
             if of.everything {
@@ -364,11 +430,20 @@ impl Lowerer<'_> {
             }
         });
         let step = Step::new(&query.name, own.plan, by);
-        (self.linked(step, tests), names)
+        let jitter = of
+            .more
+            .jitter
+            .and_then(|seconds| self.jitter(of, i, seconds, query.at));
+        (self.linked(step, tests, jitter), names)
     }
 
     /// A step whose links to those before it are its condition.
-    fn linked(&self, step: Step, tests: Vec<(String, &str, ByteSpan)>) -> Step {
+    fn linked(
+        &self,
+        step: Step,
+        tests: Vec<(String, &str, ByteSpan)>,
+        jitter: Option<Predicate>,
+    ) -> Step {
         let mut all: Vec<Predicate> = tests
             .into_iter()
             .map(|(column, step, at)| {
@@ -380,6 +455,7 @@ impl Lowerer<'_> {
                 )
             })
             .collect();
+        all.extend(jitter);
         match all.len() {
             0 => step,
             1 => step.only(all.remove(0)),
@@ -399,21 +475,26 @@ impl Lowerer<'_> {
     ) {
         let name = queries.get(root).map_or("", |q| q.name.as_str());
         let key = self.at(Term::field(&format!("${name}.id"), None), at);
-        let order = if ordered {
-            let keys = queries.iter().flat_map(|q| ["time", "id"].map(|k| (q, k)));
-            Order(
-                keys.map(|(q, k)| {
-                    let term = self.at(Term::field(&format!("${}.{k}", q.name), None), at);
-                    (term, Dir::Asc.into(), Place::Last.into())
-                })
-                .collect(),
-            )
-        } else {
-            Order::default()
-        };
+        let order = self.matches_order(queries, ordered, at);
         self.node(flow, at, |plan| {
             plan.keep(most, Keys::by(vec![key], MissingKey::Same), order)
         });
+    }
+
+    /// The order of the matches: that of their events, where the queries have
+    /// one.
+    fn matches_order(&self, queries: &[Query], ordered: bool, at: ByteSpan) -> Order {
+        if !ordered {
+            return Order::default();
+        }
+        let keys = queries.iter().flat_map(|q| ["time", "id"].map(|k| (q, k)));
+        Order(
+            keys.map(|(q, k)| {
+                let term = self.at(Term::field(&format!("${}.{k}", q.name), None), at);
+                (term, Dir::Asc.into(), Place::Last.into())
+            })
+            .collect(),
+        )
     }
 
     /// The columns of a match: `Name.field`, and `@timestamp`, which is that
@@ -423,7 +504,7 @@ impl Lowerer<'_> {
         flow: &mut Flow,
         at: ByteSpan,
         queries: &[Query],
-        columns: &[String],
+        (columns, added): (&[String], &[(String, bool)]),
         (root, ordered, everything): (usize, bool, bool),
     ) {
         let millis = |of: &Self, column: &str| {
@@ -444,7 +525,7 @@ impl Lowerer<'_> {
         };
         let mut set = vec![("@timestamp".to_owned(), time)];
         for name in ["@id", "@ingesttimestamp"] {
-            if self.query.contains(name) {
+            if self.mentions(name) {
                 let any = self.at(Term::any(&self.profile.unknown("correlate_event")), at);
                 set.push((name.to_owned(), any));
             }
@@ -465,7 +546,11 @@ impl Lowerer<'_> {
         for name in columns {
             flow.cols.set(name, name.ends_with("timestamp"));
         }
-        let keep = columns.to_vec();
+        let mut keep = columns.to_vec();
+        for (name, number) in added {
+            flow.cols.set(name, *number);
+            keep.push(name.clone());
+        }
         self.node(flow, at, |plan| {
             if everything {
                 plan.map(set).with(

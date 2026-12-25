@@ -17,24 +17,23 @@
 //! Verus: out of scope (rule 3): builds one JSON clause per condition, held by the spec's goldens
 
 use opentide_core::json::Json;
+use opentide_core::stitched::Stitched;
 use opentide_ecs::ValueType;
 use opentide_schema::objects::platform::exclusion::{Condition, Literal, Operator};
 
 use super::{Refusal, Term};
 
 /// The filter of `terms`' clauses, as JSON; empty with none.
-pub(super) fn assemble(terms: &[Term<'_>]) -> String {
-    let clauses: Vec<Json> = terms
+pub(super) fn assemble<'q>(base: &'q str, terms: &[Term<'_>]) -> Stitched<'q> {
+    let mut filter = Stitched::around(base);
+    let clauses = terms
         .iter()
-        .filter_map(|term| match term {
-            Term::Clause(clause) => Some(clause.clone()),
+        .enumerate()
+        .filter_map(|(at, term)| match term {
+            Term::Clause(clause) => Some((at, clause.to_compact())),
             Term::Matched(_) | Term::Raw(_) => None,
-        })
-        .collect();
-    if clauses.is_empty() {
-        return String::new();
-    }
-    Json::object([
+        });
+    let around = Json::object([
         (
             "meta",
             Json::object([
@@ -44,9 +43,26 @@ pub(super) fn assemble(terms: &[Term<'_>]) -> String {
                 ("type", Json::str("custom")),
             ]),
         ),
-        ("query", any(clauses)),
+        ("query", any(Vec::new())),
     ])
-    .to_compact()
+    .to_compact();
+    // The one list of it is the empty `should`.
+    let (before, after) = around.split_once("[]").unwrap_or((&around, ""));
+    let mut first = true;
+    for (at, clause) in clauses {
+        filter = if first {
+            filter.glue(before).glue("[")
+        } else {
+            filter.glue(",")
+        };
+        filter = filter.entry(at, &clause);
+        first = false;
+    }
+    if first {
+        filter
+    } else {
+        filter.glue("]").glue(after)
+    }
 }
 
 /// An entry's conditions as one clause, all of which hold.

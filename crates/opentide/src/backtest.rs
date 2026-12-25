@@ -443,6 +443,7 @@ pub fn plan(rule: &Rule, platform: &str, options: &BacktestOptions) -> Result<Ba
         setup: &Json::Null,
         modifiers: &Modifiers::default(),
         exclusions: &opentide_schema::configuration::exclusions::WorkspaceExclusions::default(),
+        status: None,
         compiled: &compiled,
         window: &window,
         now,
@@ -583,6 +584,7 @@ pub(crate) fn graded(
         exception: verdict.exception,
         samples: Vec::new(),
         cause: None,
+        exclusions: None,
         measurement,
     };
     Ok(BacktestResult {
@@ -662,6 +664,7 @@ pub(crate) async fn measure(
         setup: connection.setup_json(),
         modifiers: connection.modifiers(),
         exclusions: connection.exclusions(),
+        status: None,
         compiled: &compiled,
         window: &window,
         now,

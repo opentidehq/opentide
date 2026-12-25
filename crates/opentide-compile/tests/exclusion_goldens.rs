@@ -8,8 +8,11 @@
     reason = "a golden file that does not read fails the test"
 )]
 
-use opentide_compile::exclusions::{Finding, Target, compile_written};
+use opentide_compile::exclusions::{
+    Finding, RULE_SOURCE, Target, WORKSPACE_SOURCE, Written, compile_written, read, written_with,
+};
 use opentide_compile::json::Json;
+use opentide_core::stitched::{Place, Whose, place};
 use opentide_schema::platforms::PlatformId;
 
 const SENTINEL: &str = include_str!("fixtures/exclusions/sentinel.yaml");
@@ -328,4 +331,135 @@ fn every_compiled_splunk_golden_passes_the_spl_check() {
             .collect();
         assert!(errors.is_empty(), "{compiled}: {errors:?}");
     }
+}
+
+/// Each golden's entries, all of the rule or the last one of the file, compiled
+/// with whose each part of the query is.
+fn written(
+    platform: PlatformId,
+    base: &str,
+    target: &Target,
+    case: &serde_json::Value,
+    last_is_shared: bool,
+) -> Option<Written> {
+    let mut entries = case["exclusions"].clone();
+    for entry in entries.as_array_mut().unwrap() {
+        entry["reason"] = "r".into();
+        entry["owner"] = "o".into();
+    }
+    let mut own = read(Some(&Json::from(&entries)), platform).ok()?;
+    let shared: Vec<_> = if last_is_shared {
+        own.pop().into_iter().collect()
+    } else {
+        Vec::new()
+    };
+    let date = jiff::civil::date(2026, 12, 23);
+    written_with(base, &own, &shared, target, "contoso", date).ok()
+}
+
+/// The query's pieces are its own text, whole and in order, and each entry's
+/// pieces are what it compiles to with no other entry beside it.
+#[test]
+fn a_compiled_query_says_whose_each_part_is() {
+    let files = [
+        (PlatformId::Sentinel, SENTINEL),
+        (PlatformId::MicrosoftDefender, DEFENDER),
+        (PlatformId::Splunk, SPLUNK),
+        (PlatformId::Graylog, GRAYLOG),
+        (PlatformId::CarbonBlackCloud, CARBON_BLACK),
+        (PlatformId::Datadog, DATADOG),
+        (PlatformId::GoogleSecops, GOOGLE_SECOPS),
+        (PlatformId::Elastic, ELASTIC),
+    ];
+    for (platform, file) in files {
+        let document = opentide_schema::node::load(file).unwrap();
+        let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
+        let mut seen = 0;
+        for case in goldens["cases"].as_array().unwrap() {
+            let name = format!("{}/{}", platform.as_str(), case["name"]);
+            let (base, target) = match (platform, text(case, "part")) {
+                (PlatformId::Elastic, None) => ("", every(platform, Some("query"))),
+                (_, Some(kind)) => (
+                    text(case, "base").unwrap_or_default(),
+                    every(platform, Some(kind)),
+                ),
+                _ => (text(&goldens, "base").unwrap(), every(platform, None)),
+            };
+            // An entry of the file has a `match`, never a `raw`.
+            let last = case["exclusions"].as_array().unwrap().last().unwrap();
+            let homes: &[bool] = if last.get("raw").is_some() {
+                &[false]
+            } else {
+                &[false, true]
+            };
+            for &last_is_shared in homes {
+                let Some(all) = written(platform, base, &target, case, last_is_shared) else {
+                    continue;
+                };
+                seen += 1;
+                let names: Vec<&str> = case["exclusions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|entry| entry["name"].as_str().unwrap())
+                    .collect();
+                let home = |at: usize| {
+                    if last_is_shared && at + 1 == names.len() {
+                        WORKSPACE_SOURCE
+                    } else {
+                        RULE_SOURCE
+                    }
+                };
+                let expected: Vec<(&str, String)> = names
+                    .iter()
+                    .enumerate()
+                    .map(|(at, name)| (home(at), (*name).to_owned()))
+                    .collect();
+                assert_eq!(all.entries, expected, "{name}");
+                let mut of_query = String::new();
+                let mut has = vec![false; names.len()];
+                for piece in &all.pieces {
+                    let part = all.query.get(piece.start..piece.end).unwrap();
+                    match piece.of {
+                        Whose::Query(from) => {
+                            assert_eq!(Some(part), base.get(from..from + part.len()), "{name}");
+                            assert_eq!(
+                                place(&all.pieces, piece.start, piece.end),
+                                Place::Query(from, from + part.len()),
+                                "{name}"
+                            );
+                            of_query.push_str(part);
+                        }
+                        Whose::Entry(at) => {
+                            has[at] = true;
+                            let mut alone = case.clone();
+                            alone["exclusions"] =
+                                serde_json::Value::Array(vec![case["exclusions"][at].clone()]);
+                            let alone = written(platform, base, &target, &alone, false)
+                                .unwrap_or_else(|| panic!("{name} alone: {part}"));
+                            assert!(alone.query.contains(part), "{name}: {part}");
+                        }
+                    }
+                }
+                assert_eq!(of_query, base.trim(), "{name}");
+                assert!(has.iter().all(|has| *has), "{name}: an entry adds nothing");
+            }
+        }
+        assert!(seen > 8, "{}: {seen}", platform.as_str());
+    }
+}
+
+/// With no entry that applies, the query is the author's, whole.
+#[test]
+fn a_query_with_no_exclusion_is_all_the_author_s() {
+    let target = every(PlatformId::Sentinel, None);
+    let date = jiff::civil::date(2026, 12, 23);
+    let base = "  T | where a == 1  \n";
+    let alone = written_with(base, &[], &[], &target, "contoso", date).unwrap();
+    assert_eq!(alone, Written::alone(base));
+    assert_eq!(alone.query, base);
+    assert_eq!(
+        place(&alone.pieces, 0, base.len()),
+        Place::Query(0, base.len())
+    );
 }

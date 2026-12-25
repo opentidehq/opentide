@@ -13,6 +13,7 @@
 use opentide_core::codes;
 use opentide_core::escape::{self, Escapes};
 use opentide_core::json::{Json, Object};
+use opentide_core::stitched::Stitched;
 use opentide_falco::compile::{self, FieldError, Level};
 use opentide_falco::exceptions::{self, Exception, Item, Strs};
 use opentide_falco::{Catalog, Context};
@@ -538,14 +539,21 @@ fn value(text: &str) -> String {
     if bare { text.to_owned() } else { quoted(text) }
 }
 
-/// The exceptions, as JSON: the compile adds them to the block's own.
-pub(super) fn assemble(terms: &[Term<'_>]) -> String {
-    let written = terms
+/// The exceptions, as a JSON list: the compile adds them to the block's own.
+pub(super) fn assemble<'q>(base: &'q str, terms: &[Term<'_>]) -> Stitched<'q> {
+    let mut list = Stitched::around(base).glue("[");
+    let exceptions = terms
         .iter()
-        .filter_map(|term| match term {
-            Term::Clause(exception) => Some(exception.clone()),
+        .enumerate()
+        .filter_map(|(at, term)| match term {
+            Term::Clause(exception) => Some((at, exception.to_compact())),
             Term::Matched(_) | Term::Raw(_) => None,
-        })
-        .collect();
-    Json::Array(written).to_compact()
+        });
+    for (nth, (at, exception)) in exceptions.enumerate() {
+        if nth > 0 {
+            list = list.glue(",");
+        }
+        list = list.entry(at, &exception);
+    }
+    list.glue("]")
 }

@@ -33,6 +33,18 @@ fn what_kusto_accepts_has_no_syntax_error() {
         "print typeof(a: int, b: string)",
         "print dynamic(null)",
         "T | make-graph a --> b with_node_id=id",
+        "T | project ['f' ], [@'g'], [h'h'], [~~~i~~~]",
+        "T | project d[ 'f' ], d.[ 'f' ], d.[ 'f' ](1), [ 'f' ].b",
+        "T | parse a with 'x' [ 'b' ] 'y' [ 'c' ]",
+        "[ 'T' ] | join [ 'U' ] on [ 'a' ]",
+        "database('d').[ 'T' ] | take 1",
+        "let [ 'x' ] = 1; print [ 'strlen' ]('a')",
+        "datatable([ 'a' ]: string) [ 'b' ]",
+        "T | where a in ([ 'x' ])",
+        "print dynamic([ 'a' ])",
+        "print dynamic('a' 'b')",
+        "print dynamic([['a'], ['b'], ['c'], ['d'], ['e'], ['f'], ['g']])",
+        "print dynamic({'a': ['b'], 'c': ['d'], 'e': ['f'], 'g': ['h'], 'i': ['j'], 'k': ['l']})",
     ] {
         assert!(!refused(text), "{text}");
     }
@@ -43,6 +55,10 @@ fn what_kusto_refuses_is_a_syntax_error() {
     for text in [
         "T | evaluate f(a) : (b)",
         "print dynamic()",
+        "T | project ['f', 'g']",
+        "T | project d[ 'f' ](1)",
+        "T | project [h ' f']",
+        "T | mv-expand a to typeof([ 'b' ])",
         "T | join dynamic() on a",
         "print typeof(1)",
         "print typeof(\"a\")",

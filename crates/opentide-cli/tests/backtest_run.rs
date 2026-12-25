@@ -158,6 +158,11 @@ type Asked = (String, &'static str, String);
 struct Scripted {
     per_day: Arc<Mutex<HashMap<u32, u32>>>,
     asked: Arc<Mutex<Vec<Asked>>>,
+    /// Events that exclusions cover: the hosts, one of which in the query
+    /// leaves them out, and how many a day.
+    covered: Vec<(Vec<&'static str>, u32)>,
+    /// A text without which the tenant refuses a query.
+    refused_text: Option<&'static str>,
     /// The tenants whose every request the tenant refuses.
     refusing: Arc<Mutex<Vec<String>>>,
     /// How long each request takes.
@@ -182,6 +187,8 @@ impl Scripted {
         Self {
             per_day: Arc::new(Mutex::new(per_day.iter().copied().collect())),
             asked: Arc::default(),
+            covered: Vec::new(),
+            refused_text: None,
             refusing: Arc::default(),
             delay: Duration::ZERO,
             retention_calls: Arc::default(),
@@ -237,7 +244,11 @@ impl Scripted {
             .lock()
             .unwrap()
             .push((tenant.clone(), kind, text.to_owned()));
-        if self.refusing.lock().unwrap().contains(&tenant) {
+        let refused = kind != "source"
+            && self
+                .refused_text
+                .is_some_and(|missing| !text.contains(missing));
+        if refused || self.refusing.lock().unwrap().contains(&tenant) {
             return Err(ConnectorError::Refused {
                 status: None,
                 platform: "sentinel".into(),
@@ -252,7 +263,13 @@ impl Scripted {
             .and_then(|rest| rest.split_whitespace().next())
             .and_then(|id| id.parse::<u32>().ok())
             .unwrap_or(0);
-        Ok(self.per_day.lock().unwrap().get(&id).copied().unwrap_or(0))
+        let more: u32 = self
+            .covered
+            .iter()
+            .filter(|(hosts, _)| !hosts.iter().any(|host| text.contains(host)))
+            .map(|(_, per_day)| per_day)
+            .sum();
+        Ok(more + self.per_day.lock().unwrap().get(&id).copied().unwrap_or(0))
     }
 }
 
@@ -2303,6 +2320,7 @@ fn the_command_sends_the_query_plan_rule_plans_for_a_rule_with_a_modifier() {
         setup: &CompileJson::Null,
         modifiers: modifiers::of_platform(&owned.config, &key),
         exclusions: &owned.config.exclusions,
+        status: None,
         compiled: &CompileJson::Null,
         window: &window,
         now,
@@ -2318,6 +2336,44 @@ fn the_command_sends_the_query_plan_rule_plans_for_a_rule_with_a_modifier() {
         sent.iter().all(|query| query == planned_text),
         "sent {sent:?}, planned {planned_text:?}"
     );
+}
+
+/// Issue 5029: a `DEVELOPMENT` rule is measured as released, so an entry of
+/// `exclusions.toml` for the released status is in the query the tenant is asked.
+#[test]
+fn a_rule_measured_as_released_takes_the_exclusions_of_the_released_status() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("DEVELOPMENT", 4688)))], "");
+    let entry = |status: &str, host: &str| {
+        format!(
+            "[[exclusions]]\nname = \"{host}\"\nreason = \"r\"\nowner = \"o\"\n\
+             expires = 2027-01-01\n[exclusions.conditions]\nrules = [\"{}\"]\n\
+             status = [\"{status}\"]\n\
+             [[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"{host}\"\n",
+            uuid(1)
+        )
+    };
+    write(
+        ws.path(),
+        ".opentide/configurations/exclusions.toml",
+        &format!(
+            "{}{}",
+            entry("PRODUCTION", "released-host"),
+            entry("DEVELOPMENT", "own-host")
+        ),
+    );
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let args = Args {
+        tenants: vec!["prod".into()],
+        ..all()
+    };
+    let report = run(ws.path(), &scripted, &args);
+    assert_eq!(results(&report).len(), 1, "{:?}", report.outcome);
+    let texts = [scripted.texts("rows"), scripted.texts("bins")].concat();
+    assert!(!texts.is_empty(), "{:?}", report.outcome);
+    for text in texts {
+        assert!(text.contains("released-host"), "{text}");
+        assert!(!text.contains("own-host"), "{text}");
+    }
 }
 
 /// The planner keeps to the limits of the registry's own backtester, the ones
@@ -2803,4 +2859,182 @@ fn a_report_masks_the_measured_tenants_secrets_only() {
             format!("Rule {OTHER}"),
         ]
     );
+}
+
+// ---- `--exclusions` ------------------------------------------------------
+
+/// A rule of 2 alerts a day with an entry of its own for each of `own`, and
+/// an entry of `exclusions.toml` for each of `file`, named after its host.
+fn excluded_workspace(own: &[&str], file: &[&str]) -> tempfile::TempDir {
+    let mut block = sentinel_block("PRODUCTION", 4688);
+    if !own.is_empty() {
+        block.push_str("    exclusions:\n");
+    }
+    for host in own {
+        block.push_str(&format!(
+            "      - name: {host}\n        reason: r\n        owner: soc\n        \
+             match: [{{field: Computer, is: {host}}}]\n"
+        ));
+    }
+    let ws = workspace(&[("a", rule(1, &block))], "");
+    let entries: Vec<String> = file
+        .iter()
+        .map(|host| {
+            format!(
+                "[[exclusions]]\nname = \"{host}\"\nreason = \"r\"\nowner = \"infra\"\n\
+                 expires = 2027-01-01\n[exclusions.conditions]\nrules = [\"{}\"]\n\
+                 [[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"{host}\"\n",
+                uuid(1)
+            )
+        })
+        .collect();
+    if !entries.is_empty() {
+        write(
+            ws.path(),
+            ".opentide/configurations/exclusions.toml",
+            &entries.concat(),
+        );
+    }
+    ws
+}
+
+fn exclusions_args() -> Args {
+    Args {
+        tenants: vec!["prod".into()],
+        exclusions: true,
+        ..all()
+    }
+}
+
+/// `(name, outcome, alerts removed)` of each exclusion of the only result.
+fn effects(report: &opentide_cli::commands::Report) -> Vec<(String, String, Option<i64>)> {
+    results(report)[0]
+        .get("exclusions")
+        .and_then(Json::as_array)
+        .unwrap_or_else(|| panic!("{:?}", report.outcome))
+        .iter()
+        .map(|effect| {
+            let removed = match effect.get("alerts_removed") {
+                Some(Json::Int(removed)) => Some(*removed),
+                _ => None,
+            };
+            (
+                text(effect, "name").to_owned(),
+                text(effect, "outcome").to_owned(),
+                removed,
+            )
+        })
+        .collect()
+}
+
+fn effect(name: &str, outcome: &str, removed: Option<i64>) -> (String, String, Option<i64>) {
+    (name.into(), outcome.into(), removed)
+}
+
+/// Issue 4467: each exclusion that applies, of the rule and of the file, has
+/// the alerts it removed over the 14 days; the rule's own count stays the one
+/// with every exclusion in it.
+#[test]
+fn each_exclusion_has_the_alerts_it_removed() {
+    let ws = excluded_workspace(&["busy", "idle"], &["shared"]);
+    let mut scripted = Scripted::new(&[(4688, 2)]);
+    scripted.covered = vec![(vec!["\"busy\""], 3), (vec!["\"shared\""], 1)];
+    let report = run(ws.path(), &scripted, &exclusions_args());
+    assert_eq!(
+        effects(&report),
+        [
+            effect("busy", "removes", Some(42)),
+            effect("idle", "removes_nothing", Some(0)),
+            effect("shared", "removes", Some(14)),
+        ]
+    );
+    let result = &results(&report)[0];
+    assert_eq!(result.get("alerts"), Some(&Json::Int(28)));
+    let found = result.get("exclusions").unwrap().as_array().unwrap();
+    assert_eq!(text(&found[0], "source"), "rule");
+    assert_eq!(text(&found[0], "owner"), "soc");
+    assert_eq!(text(&found[2], "source"), "workspace");
+    assert_eq!(text(&found[2], "expires"), "2027-01-01");
+}
+
+/// Two entries that cover the same events each remove nothing on their own:
+/// neither is a candidate, since taking both out brings the alerts back.
+#[test]
+fn exclusions_that_cover_for_each_other_are_no_candidates() {
+    let ws = excluded_workspace(&["one", "two"], &[]);
+    let mut scripted = Scripted::new(&[(4688, 2)]);
+    scripted.covered = vec![(vec!["\"one\"", "\"two\""], 3)];
+    let report = run(ws.path(), &scripted, &exclusions_args());
+    assert_eq!(
+        effects(&report),
+        [
+            effect("one", "overlaps", Some(0)),
+            effect("two", "overlaps", Some(0)),
+        ]
+    );
+    scripted.covered.clear();
+    let ws = excluded_workspace(&["one", "two"], &[]);
+    let report = run(ws.path(), &scripted, &exclusions_args());
+    assert_eq!(
+        effects(&report),
+        [
+            effect("one", "removes_nothing", Some(0)),
+            effect("two", "removes_nothing", Some(0)),
+        ]
+    );
+}
+
+/// A measurement that fails leaves its exclusion unknown with the reason, and
+/// changes neither the rule's result nor the exit code.
+#[test]
+fn an_exclusion_that_cannot_be_measured_is_unknown() {
+    let ws = excluded_workspace(&["needed", "other"], &[]);
+    let mut scripted = Scripted::new(&[(4688, 2)]);
+    scripted.covered = vec![(vec!["\"other\""], 1)];
+    scripted.refused_text = Some("\"needed\"");
+    let report = run(ws.path(), &scripted, &exclusions_args());
+    assert_eq!(
+        effects(&report),
+        [
+            effect("needed", "unknown", None),
+            effect("other", "removes", Some(14)),
+        ]
+    );
+    let result = &results(&report)[0];
+    assert_eq!(text(result, "status"), "within");
+    assert_eq!(
+        text(
+            &result.get("exclusions").unwrap().as_array().unwrap()[0],
+            "cause"
+        ),
+        "query_rejected"
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+}
+
+/// Without the flag nothing more is asked of the tenant; with it, a rule no
+/// exclusion applies to has an empty list, also when its only one expired.
+#[test]
+fn exclusions_are_measured_only_when_asked_and_where_they_apply() {
+    let ws = excluded_workspace(&["busy"], &[]);
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let plain = Args {
+        exclusions: false,
+        ..exclusions_args()
+    };
+    let report = run(ws.path(), &scripted, &plain);
+    assert_eq!(results(&report)[0].get("exclusions"), None);
+    assert!(
+        scripted
+            .texts("bins")
+            .iter()
+            .chain(&scripted.texts("rows"))
+            .all(|text| text.contains("\"busy\""))
+    );
+    let expired = sentinel_block("PRODUCTION", 4688)
+        + "    exclusions:\n      - name: old\n        reason: r\n        owner: o\n        \
+           expires: 2026-12-01\n        match: [{field: Computer, is: old}]\n";
+    let ws = workspace(&[("a", rule(1, &expired))], "");
+    let report = run(ws.path(), &scripted, &exclusions_args());
+    assert_eq!(effects(&report), []);
 }

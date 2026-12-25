@@ -16,7 +16,7 @@
       #tenants:
         #- tenant-name
       #match:
-        #- field: AccountName
+        #- field: user.name
           #is: svc-scanner
 
   condition: |

@@ -701,6 +701,56 @@ pub struct ExplainArgs {
         value_name = "code"
     )]
     pub code: Option<String>,
+    #[command(subcommand)]
+    pub command: Option<ExplainCommand>,
+}
+
+/// The subcommands of `opentide explain`.
+#[derive(Debug, Subcommand)]
+pub enum ExplainCommand {
+    #[command(
+        name = "query",
+        about = "Explain what the engine does with a query or a rule",
+        long_about = "Explain what the engine does with a query or a rule\n\nReads the query as the platform does and says what is not in its text: what\nthe vendor does not document, what cannot be computed, and each limit that\nthe engine adds. Then it prints what the query does, stage by stage. --json\ngives the query's module (mir::1.0). It contacts no tenant.",
+        after_help = "Examples:\n  $ opentide explain query --platform sentinel 'SigninLogs | where ResultType != \"0\" | take 10'\n  $ opentide explain query --rule <rule-uuid>\n  $ opentide explain query --query-file hunting/lsass.kql"
+    )]
+    Query(ExplainQueryArgs),
+}
+
+/// `opentide explain query`.
+#[derive(Debug, Args)]
+pub struct ExplainQueryArgs {
+    #[arg(
+        help = "The query, in the platform's language. '-' reads it from stdin",
+        value_name = "query"
+    )]
+    pub query: Option<String>,
+    #[arg(
+        long = "platform",
+        help = "The platform the query runs on; with --rule or --file, explain only this platform's block",
+        value_name = "PLATFORM",
+        value_parser = PlatformName
+    )]
+    pub platform: Option<PlatformValue>,
+    #[arg(
+        long = "language",
+        help = "The query's language, where the platform has several or --platform is not given"
+    )]
+    pub language: Option<String>,
+    #[arg(
+        long = "rule",
+        help = "Explain the queries of this rule (by UUID), with when it runs and what it raises"
+    )]
+    pub rule: Option<String>,
+    #[arg(long = "file", help = "Explain the queries of the rule in this file")]
+    pub file: Option<String>,
+    #[arg(long = "query-file", help = "Read the query from this file")]
+    pub query_file: Option<String>,
+    #[arg(
+        long = "tenant",
+        help = "With --rule or --file: explain the rule as this tenant gets it, with its modifiers and exclusions"
+    )]
+    pub tenant: Option<String>,
 }
 
 /// `opentide tui`.
@@ -874,6 +924,11 @@ pub struct BacktestArgs {
         help = "Measure each rule where and as its own status deploys it"
     )]
     pub as_deployed: bool,
+    #[arg(
+        long = "exclusions",
+        help = "Count the alerts each exclusion removed: one more measurement for each"
+    )]
+    pub exclusions: bool,
     #[arg(
         long = "plan",
         help = "Print what would be measured and how, with no tenant, credential or network"
@@ -2520,7 +2575,9 @@ pub enum RootCommand {
         name = "explain",
         about = "Explain a diagnostic code and how to fix it",
         long_about = "Explain a diagnostic code and how to fix it\n\nPrints what the code means, an example, and how to fix it.",
-        after_help = "Examples:\n  $ opentide explain vocab_unknown\n  $ opentide explain"
+        after_help = "Examples:\n  $ opentide explain vocab_unknown\n  $ opentide explain\n  $ opentide explain query --platform sentinel 'SecurityEvent | take 10'",
+        args_conflicts_with_subcommands = true,
+        subcommand_value_name = "COMMAND"
     )]
     Explain(ExplainArgs),
     #[command(
