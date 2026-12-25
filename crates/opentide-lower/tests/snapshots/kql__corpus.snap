@@ -27,6 +27,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  box graph-match (unsupported)
      1  box graph-shortest-paths (unsupported)
      1  box graph-to-table (unsupported)
+     1  box let (unsupported)
      1  box make_bag (unsupported)
      1  box parse-kv (unsupported)
      1  box partition (unsupported)

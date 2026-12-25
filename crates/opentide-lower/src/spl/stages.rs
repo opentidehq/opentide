@@ -8,14 +8,13 @@ use std::collections::BTreeMap;
 use opentide_spl::SyntaxKind as K;
 use opentide_spl::SyntaxNode as Node;
 
-use super::expression::{groups, is, macro_name, matches, swapped};
+use super::expression::{groups, is, macro_box, matches, swapped};
 use super::statistics::glob;
 use super::table::{Clock, Column, Kind, Running, Table, full, number, own, whole};
 use super::tree::{self, child, flag, nodes, options, text, value};
-use super::{Lowering, Made, plan};
+use super::{At, Lowering, Made, plan};
 use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Constant, From as Who, Json, Keys, Limit, Op, Plan, Predicate,
-    Term, Why,
+    Agg, Aggregate, Argument, Constant, From as Who, Json, Keys, Limit, Op, Plan, Predicate, Term,
 };
 use crate::profile::Lowers;
 use crate::words::{
@@ -39,12 +38,18 @@ pub(super) fn arguments(of: &Node) -> Vec<Node> {
         .collect()
 }
 
-/// Whether a lookup names a table, keys and outputs, and no output twice. One
+/// Whether a lookup names a table, keys and outputs, and no output twice. A
+/// text without a character is no name. One
 /// without them takes every column of a table that the search does not list.
 fn fits(name: &str, keys: &[(String, String)], outputs: &[(String, String)]) -> bool {
     let twice = (outputs.iter().enumerate())
         .any(|(i, (_, alias))| outputs[..i].iter().any(|(_, other)| other == alias));
-    !name.is_empty() && !keys.is_empty() && !outputs.is_empty() && !twice
+    let unnamed = (keys.iter().chain(outputs)).any(|(of, alias)| of.is_empty() || alias.is_empty());
+    !name.is_empty() && !keys.is_empty() && !outputs.is_empty() && !twice && !unnamed
+}
+
+fn is_name(of: &Node) -> bool {
+    matches!(of.kind(), K::IDENTIFIER | K::STR | K::GLOB)
 }
 
 /// The names a stage lists, `None` where one is no name.
@@ -52,7 +57,7 @@ fn listed(of: &Node) -> Option<Vec<String>> {
     of.children()
         .filter(|n| !matches!(n.kind(), K::COMMAND_OPTION | K::DEDUP_OPTION))
         .map(|n| match n.kind() {
-            K::IDENTIFIER | K::STR | K::GLOB => Some(tree::name(&n)),
+            _ if is_name(&n) => Some(tree::name(&n)),
             _ => None,
         })
         .collect()
@@ -61,7 +66,10 @@ fn listed(of: &Node) -> Option<Vec<String>> {
 /// `a as b`: the two names of an item.
 fn pair(of: &Node) -> Option<(String, String)> {
     match nodes(of).as_slice() {
-        [old, new] if tree::has(of, K::AS_KW) => Some((tree::name(old), tree::name(new))),
+        // A call or a condition is no name, and what is in it would be lost.
+        [old, new] if tree::has(of, K::AS_KW) && [old, new].into_iter().all(is_name) => {
+            Some((tree::name(old), tree::name(new)))
+        }
         _ => None,
     }
 }
@@ -86,7 +94,7 @@ impl Lowering<'_> {
                 return self.search_stage(of, table, first).into();
             }
             K::MACRO_CALL => {
-                let of = Boxed::new(&macro_name(of), Why::Unresolved, Vec::new());
+                let of = macro_box(of, Vec::new());
                 let inputs = if first { Vec::new() } else { vec![table.plan] };
                 return Table::unknown(Plan::boxed(of, inputs, BoxRows::Any)).into();
             }
@@ -119,7 +127,11 @@ impl Lowering<'_> {
     /// Whether the profile has every option a stage writes, as one the code
     /// reads or one that changes nothing.
     fn options_known(&self, name: &str, of: &Node) -> bool {
-        options(of).iter().all(|(option, _)| {
+        options(of).iter().all(|(option, of)| {
+            // The value is one word. A condition in it would be lost.
+            if tree::joins(of) {
+                return false;
+            }
             let row = format!("{name}:{option}");
             matches!(
                 self.session.profile.row("option", &row).map(|r| &r.lowers),
@@ -332,7 +344,7 @@ impl Lowering<'_> {
                 let (Some(field), None | Some("0")) = (field, limit.as_deref()) else {
                     return Err(table);
                 };
-                self.mvexpand(&tree::name(&field), table)
+                self.mvexpand(&tree::name(&field), self.place(of), table)
             }
             "append" | "join" => self.with_subsearch(name, of, table)?,
             "multisearch" => {
@@ -900,7 +912,7 @@ impl Lowering<'_> {
         Ok(table.with(|plan| plan.keep(n, Keys::by(keys, empty), order)))
     }
 
-    fn mvexpand(&mut self, name: &str, table: Table) -> Table {
+    fn mvexpand(&mut self, name: &str, place: At, table: Table) -> Table {
         let field = own(name);
         let read = table.read(name);
         let known = table.columns.contains_key(name) && table.closed;
@@ -931,6 +943,7 @@ impl Lowering<'_> {
             500,
             "An mvexpand that needs more memory is cut short (limits.conf, max_mem_usage_mb).",
         );
+        let (span, via) = place;
         table.with(|plan| {
             plan.expand(
                 vec![(field.clone(), field.clone())],
@@ -939,7 +952,9 @@ impl Lowering<'_> {
                 Maps::One,
             )
             .with("index", index.as_str())
+            .at(span, &via)
             .map(vec![(field, filled)])
+            .at(span, &via)
         })
     }
 

@@ -229,6 +229,12 @@ pub fn cases(profile: &Profile, lower: impl Fn(&Case) -> Result<Lowered, Refused
         }
         let lowered = lower(case).unwrap_or_else(|e| panic!("{}: {e}", case.name));
         assert_eq!(lowered.gave_up, None, "{}: {}", case.name, case.query);
+        assert!(
+            lowered.mended.is_empty(),
+            "{}: {:?}",
+            case.name,
+            lowered.mended
+        );
         let mut module = value(&lowered.module);
         if !case.quiet {
             writeln!(modules, "## {}\n{}\n{module}\n", case.name, case.query).unwrap();
@@ -430,6 +436,9 @@ pub fn corpus_as(
             Ok(Lowered {
                 gave_up: Some(why), ..
             }) => wrong.push(format!("{name}: {why}")),
+            Ok(Lowered { mended, .. }) if !mended.is_empty() => {
+                wrong.push(format!("{name}: a module can't say it: {mended:?}"));
+            }
             Ok(lowered) => {
                 let mut found = BTreeSet::new();
                 unknowns(&value(&lowered.module), &mut found);

@@ -45,7 +45,9 @@ specification is silent.
 5. What changes no alert (a `render`, a sort nothing reads) is left out with `Session::leave_out`,
    which says why.
 6. `Session::finish` seals it. `Lowered::gave_up` is a bug here, never the query's: a test over a
-   corpus of real queries holds it to none.
+   corpus of real queries holds it to none. A stage that no module says, such as one that sets a
+   column twice, becomes a box there (`Lowered::mended`), if its nodes have a place. No real query
+   has one either.
 
 ## How a language is tested
 

@@ -10,7 +10,8 @@ use opentide_core::ByteSpan;
 use opentide_mir::{Checked, Kind as Is, Problem};
 
 use crate::alert::Alert;
-use crate::form::{Argument, Boxed, Json, Limit, Plan, Value, Via, Why, list, object, text};
+use crate::form::{Argument, Boxed, Json, Limit, Plan, Value, Via, Why, copy, list, object, text};
+use crate::mend::mended;
 use crate::profile::Profile;
 use crate::seal::{Broken, Connective, Guide, Outline, Shape, seal};
 use crate::words::BoxRows;
@@ -37,6 +38,10 @@ pub struct Lowered {
     /// Why the whole query is one box, where it is: a lowering whose draft
     /// did not keep the query, which is a bug here and never the query's.
     pub gave_up: Option<String>,
+    /// What each stage broke that is a box because a module can't say it: a
+    /// column without a name, say. The box has the stage's text, so nothing is
+    /// lost. No query of a real corpus has one.
+    pub mended: Vec<String>,
 }
 
 impl Lowered {
@@ -140,6 +145,12 @@ impl<'q> Session<'q> {
     #[must_use]
     pub fn place(&self, at: ByteSpan) -> ByteSpan {
         self.outside().unwrap_or(at)
+    }
+
+    /// What the query writes at a place.
+    #[must_use]
+    pub fn written(&self, at: ByteSpan) -> &'q str {
+        self.text.get(at.start..at.end).unwrap_or_default()
     }
 
     /// The expansions a part is in, outermost first.
@@ -326,14 +337,35 @@ impl<'q> Session<'q> {
         }
         let draft = object(of);
         let guide = Guide::of(&draft, &self.outline);
-        match seal(draft, &self.outline, &guide, self.text.len()) {
-            Ok(module) => Ok(Lowered {
-                module,
-                left_out: self.left_out,
-                gave_up: None,
-            }),
-            Err(broken) => whole(self.profile, self.text, said(&broken, self.text)),
+        let kept = copy(&draft);
+        let len = self.text.len();
+        let broken = match seal(draft, &self.outline, &guide, len) {
+            Ok(module) => {
+                return Ok(Lowered {
+                    module,
+                    left_out: self.left_out,
+                    gave_up: None,
+                    mended: Vec::new(),
+                });
+            }
+            Err(broken) => broken,
+        };
+        // A part that got lost is a bug here, and a box would hide it. A stage
+        // that a module can't say is the query's.
+        if matches!(broken, Broken::Form(_))
+            && let Some((draft, mended)) = mended(&kept, &self.profile.language, self.text)
+        {
+            let guide = Guide::of(&draft, &self.outline);
+            if let Ok(module) = seal(draft, &self.outline, &guide, len) {
+                return Ok(Lowered {
+                    module,
+                    left_out: self.left_out,
+                    gave_up: None,
+                    mended,
+                });
+            }
         }
+        whole(self.profile, self.text, said(&broken, self.text))
     }
 }
 
@@ -398,6 +430,7 @@ pub fn whole(profile: &'static Profile, query: &str, because: String) -> Result<
                 module,
                 left_out: Vec::new(),
                 gave_up: Some(because),
+                mended: Vec::new(),
             })
         },
     )

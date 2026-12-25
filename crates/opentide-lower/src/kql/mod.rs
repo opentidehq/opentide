@@ -37,7 +37,7 @@ use opentide_mir::{Json, Kind as Is};
 use opentide_parse::ast::AstNode as _;
 use rowan::{NodeOrToken, WalkEvent};
 
-use crate::form::{Boxed, Plan, Term, Why};
+use crate::form::{Argument as BoxArgument, Boxed, Plan, Term, Why};
 use crate::profile::{Profile, Wrong};
 use crate::session::{Lowered, Refused, Session};
 use crate::words::{Dir, Place};
@@ -233,7 +233,8 @@ struct Kql<'q> {
     plans: usize,
     /// The places of the `let`s something uses.
     used: BTreeSet<usize>,
-    lets: Vec<ByteSpan>,
+    /// Every `let`, by the name it binds.
+    lets: Vec<(String, ByteSpan)>,
 }
 
 /// The names in reach, the innermost first.
@@ -328,7 +329,11 @@ impl Kql<'_> {
                     let ty = parameter.r#type().map_or(Type::Unknown, |ty| {
                         Type::named(ty.syntax().text().to_string().trim())
                     });
-                    let of = Boxed::new("a parameter of the query", Why::Unresolved, Vec::new());
+                    let of = Boxed::new(
+                        "a parameter of the query",
+                        Why::Unresolved,
+                        vec![BoxArgument::Of(Term::text(&name))],
+                    );
                     Bound::Value(Term::boxed(of), ty)
                 }
             };
@@ -344,7 +349,7 @@ impl Kql<'_> {
             return Rc::clone(env);
         };
         let at = span(of.syntax());
-        self.lets.push(at);
+        self.lets.push((name_of(&name), at));
         let bound = match value {
             LetValue::Expr(value) => Bound::Scalar(value, Rc::clone(env), at),
             // The grammar reads `ago(1d)` as a table: a call may give one.
@@ -385,9 +390,58 @@ impl Kql<'_> {
         self.used.insert(at.start);
     }
 
+    /// The arguments of a box for a part that is not lowered: its text, the
+    /// `let`s it reads, of which its text has the names alone, and in the body of
+    /// a function the calls, which say what its parameters are.
+    fn whole_text(&mut self, node: &SyntaxNode) -> Vec<BoxArgument> {
+        let text = self.source.get(span(node).start..span(node).end);
+        let text = text.unwrap_or_default();
+        let mut of = vec![BoxArgument::Of(Term::text(text))];
+        of.extend(self.definitions(text, span(node).start));
+        for call in self.s.via() {
+            let Some(at) = call.at else { continue };
+            let text = self.source.get(at.start..at.end).unwrap_or_default();
+            if text.ends_with(')') {
+                let text = vec![BoxArgument::Of(Term::text(text))];
+                let call = Term::boxed(Boxed::new("call", Why::Unsupported, text));
+                of.push(BoxArgument::Of(call.at(at, &[])));
+            }
+        }
+        of
+    }
+
+    /// The `let`s that a text reads, of those that end before a place, and the
+    /// ones that these read: each a box with its text.
+    fn definitions(&mut self, text: &str, before: usize) -> Vec<BoxArgument> {
+        let source = self.source;
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let mut found: Vec<ByteSpan> = Vec::new();
+        let mut parts = vec![(text, before)];
+        while let Some((text, before)) = parts.pop() {
+            let words: BTreeSet<&str> = text.split(|c| !word(c)).collect();
+            for (name, at) in &self.lets {
+                let named = words.contains(name.as_str())
+                    || (!name.chars().all(word) && text.contains(name.as_str()));
+                if named && at.end <= before && !found.contains(at) {
+                    found.push(*at);
+                    parts.push((source.get(at.start..at.end).unwrap_or_default(), at.start));
+                }
+            }
+        }
+        found.sort_by_key(|at| at.start);
+        let of = found.into_iter().map(|at| {
+            self.uses(at);
+            let text = source.get(at.start..at.end).unwrap_or_default();
+            let text = vec![BoxArgument::Of(Term::text(text))];
+            let of = Term::boxed(Boxed::new("let", Why::Unsupported, text));
+            BoxArgument::Of(of.at(self.s.place(at), self.s.via()))
+        });
+        of.collect()
+    }
+
     /// Says which `let`s nothing uses.
     fn unused(&mut self) {
-        for at in std::mem::take(&mut self.lets) {
+        for (_, at) in std::mem::take(&mut self.lets) {
             if !self.used.contains(&at.start) {
                 self.s.leave_out(at, "nothing uses this `let`");
             }

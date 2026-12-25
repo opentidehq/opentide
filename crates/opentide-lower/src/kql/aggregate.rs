@@ -289,8 +289,9 @@ impl Kql<'_> {
     ) -> Expressed {
         let mut of = vec![BoxArgument::Of(Term::text(self.text(call.syntax())))];
         for argument in call.arguments() {
-            if let Argument::Expr(value) = argument {
-                of.push(BoxArgument::Of(self.term(&value, env, row).0));
+            match argument {
+                Argument::Expr(value) => of.push(BoxArgument::Of(self.term(&value, env, row).0)),
+                other => of.extend(self.whole_text(other.syntax())),
             }
         }
         of.push(BoxArgument::Row);
@@ -334,7 +335,9 @@ impl Kql<'_> {
         let (which, conditional) = plain(name);
         // Before the aggregates are taken: a way out after that would lose them.
         let none_compared = matches!(which, "arg_max" | "arg_min") && args.is_empty();
-        if conditional || none_compared {
+        // Without a percentage there is no column, and what is read would be lost.
+        let no_column = which == "percentiles" && args.len() < 2;
+        if conditional || none_compared || no_column {
             return None;
         }
         let mut found = row.aggregates.take()?;

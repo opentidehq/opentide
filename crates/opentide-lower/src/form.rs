@@ -1329,6 +1329,11 @@ impl Plan {
         self.with("max", max).with("past", past.into())
     }
 
+    /// A plan that is a draft already.
+    pub(crate) const fn drafted(of: Json) -> Self {
+        Self(of)
+    }
+
     /// A stage nobody can compute, over its inputs.
     #[must_use]
     pub fn boxed(of: Boxed, inputs: Vec<Self>, rows: BoxRows) -> Self {

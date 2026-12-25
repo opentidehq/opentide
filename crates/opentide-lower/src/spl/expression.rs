@@ -339,13 +339,8 @@ impl Lowering<'_> {
             K::BIN_EXPR => self.binary(of, table),
             K::FUNCTION_CALL => self.call(of, table),
             K::MACRO_CALL => {
-                let args = vec![Argument::Row];
-                Val::made(
-                    Term::boxed(Boxed::new(&macro_name(of), Why::Unresolved, args)),
-                    Kind::Text,
-                )
-                .listed(true)
-                .into()
+                let of = macro_box(of, vec![Argument::Row]);
+                Val::made(Term::boxed(of), Kind::Text).listed(true).into()
             }
             _ => self.unknown(of, table).into(),
         }
@@ -1151,8 +1146,20 @@ pub(super) fn constant(of: &str) -> Val {
     }
 }
 
+/// A macro nobody gave: a box over `args`, and what the call gives it.
+pub(super) fn macro_box(of: &Node, mut args: Vec<Argument>) -> Boxed {
+    let written = text(of);
+    if let Some((_, given)) = written.trim_matches('`').split_once('(') {
+        let given = given.trim_end();
+        args.push(Argument::Of(Term::text(
+            given.strip_suffix(')').unwrap_or(given),
+        )));
+    }
+    Boxed::new(&macro_name(of), Why::Unresolved, args)
+}
+
 /// A macro's name as it is called, without its arguments.
-pub(super) fn macro_name(of: &Node) -> String {
+fn macro_name(of: &Node) -> String {
     let written = text(of);
     let inside = written.trim_matches('`');
     let name = inside.split('(').next().unwrap_or(inside).trim();

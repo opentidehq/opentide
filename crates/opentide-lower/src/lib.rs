@@ -23,6 +23,7 @@ pub mod kql;
 pub mod kuery;
 pub mod language;
 pub mod lucene;
+mod mend;
 pub mod profile;
 pub mod s1ql;
 pub mod seal;

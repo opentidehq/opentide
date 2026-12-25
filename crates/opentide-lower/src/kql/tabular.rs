@@ -7,8 +7,8 @@ use std::rc::Rc;
 use opentide_core::ByteSpan;
 use opentide_kql::ast::{
     Argument, AsOperator, ColumnItem, ColumnRef, DatatableExpression, Expr, FunctionCall, LetValue,
-    OperatorOption, SortItem, TabularExpression, TabularOperator, TabularPrimary, TabularSource,
-    UnionLeg, UnionOperator,
+    OperatorOption, QualifiedTable, SortItem, TabularExpression, TabularOperator, TabularPrimary,
+    TabularSource, UnionLeg, UnionOperator,
 };
 use opentide_kql::{Dialect, SyntaxNode, SyntaxToken, catalog};
 use opentide_parse::ast::AstNode as _;
@@ -140,12 +140,7 @@ impl Kql<'_> {
 
     /// A table nobody can make of the query's text.
     fn no_table(&mut self, name: &str, node: &SyntaxNode) -> Table {
-        let text = self.text(node).to_owned();
-        let of = Boxed::new(
-            name,
-            Why::Unsupported,
-            vec![BoxArgument::Of(Term::text(&text))],
-        );
+        let of = Boxed::new(name, Why::Unsupported, self.whole_text(node));
         let plan =
             Plan::boxed(of, Vec::new(), BoxRows::Any).at(self.s.place(span(node)), self.s.via());
         Self::nowhere(plan)
@@ -180,20 +175,7 @@ impl Kql<'_> {
                 Some(name) => self.table_named(&name_of(&name), at, env),
                 None => self.no_table("a table", of.syntax()),
             },
-            TabularPrimary::QualifiedTable(of) => {
-                let name = self.text(of.syntax()).to_owned();
-                match (of.table_ref().and_then(|t| t.table()), of.table_pattern()) {
-                    (Some(last), _) => self.events(&name, &name_of(&last)),
-                    (None, Some(pattern)) => {
-                        let last = self.text(pattern.syntax()).to_owned();
-                        self.events(&name, &last)
-                    }
-                    _ => match of.function_calls().last() {
-                        Some(call) => self.table_call(&call, env),
-                        None => self.no_table("a table", of.syntax()),
-                    },
-                }
-            }
+            TabularPrimary::QualifiedTable(of) => self.qualified(of, env),
             TabularPrimary::ParenTabular(of) => match of.tabular_expression() {
                 Some(inner) => self.tabular(&inner, env),
                 None => self.no_table("()", of.syntax()),
@@ -230,6 +212,13 @@ impl Kql<'_> {
             }
             TabularPrimary::UnionOperator(of) => self.union(of, None, env),
             TabularPrimary::DatatableExpression(of) => self.written(of, env),
+            TabularPrimary::ExternaldataExpression(of)
+                if of.exprs().count() > 1
+                    || (of.exprs().next()).is_some_and(|of| self.text(of.syntax()).len() < 3) =>
+            {
+                // A reference has the name of one file.
+                self.no_table("externaldata", of.syntax())
+            }
             TabularPrimary::ExternaldataExpression(of) => {
                 let columns: Columns = of
                     .datatable_columns()
@@ -515,7 +504,9 @@ impl Kql<'_> {
     }
 
     fn too_many(&mut self, name: &str) -> Table {
-        let of = Boxed::new(name, Why::Unsupported, Vec::new());
+        // It is a function or a `let` of the query, or no name of one.
+        let of = self.definitions(name, usize::MAX);
+        let of = Boxed::new(name, Why::Unsupported, of);
         Self::nowhere(Plan::boxed(of, Vec::new(), BoxRows::Any))
     }
 
@@ -614,6 +605,30 @@ impl Kql<'_> {
     }
 
     /// A call that gives a table.
+    /// `workspace("w").T`: a table of another place, by the whole name.
+    fn qualified(&mut self, of: &QualifiedTable, env: &Scope) -> Table {
+        let name = self.text(of.syntax()).to_owned();
+        if let Some(last) = of.table_ref().and_then(|t| t.table()) {
+            return self.events(&name, &name_of(&last));
+        }
+        if let Some(pattern) = of.table_pattern() {
+            let last = self.text(pattern.syntax()).to_owned();
+            return self.events(&name, &last);
+        }
+        let mut calls: Vec<FunctionCall> = of.function_calls().collect();
+        match (calls.pop(), calls.is_empty()) {
+            (Some(call), true) => self.table_call(&call, env),
+            // `workspace("w").f(…)` is a function of that place, and not the one
+            // of this name here.
+            (Some(call), false) => {
+                let name = call.name().map_or_else(String::new, |t| name_of(&t));
+                let name = if name.is_empty() { "a call" } else { &name };
+                self.no_table(name, of.syntax())
+            }
+            (None, _) => self.no_table("a table", of.syntax()),
+        }
+    }
+
     fn table_call(&mut self, of: &FunctionCall, env: &Scope) -> Table {
         let at = span(of.syntax());
         let Some(name) = of.name().map(|t| name_of(&t)) else {
@@ -637,8 +652,7 @@ impl Kql<'_> {
                     given.push(BoxArgument::Of(term));
                 }
                 other => {
-                    let text = self.text(other.syntax()).to_owned();
-                    given.push(BoxArgument::Of(Term::text(&text)));
+                    given.extend(self.whole_text(other.syntax()));
                 }
             }
         }
@@ -677,7 +691,8 @@ impl Kql<'_> {
                     self.s.used(format!("function::{name}"));
                     Why::Unresolved
                 };
-                let plan = Plan::boxed(Boxed::new(&name, why, given), Vec::new(), BoxRows::Any);
+                let plan = Plan::boxed(Boxed::new(&name, why, given), Vec::new(), BoxRows::Any)
+                    .at(self.s.place(at), self.s.via());
                 Self::nowhere(plan)
             }
         }
@@ -850,12 +865,9 @@ impl Kql<'_> {
 
     /// An item nobody lowers, as a box.
     fn whole_item(&mut self, of: &ColumnItem, name: &str) -> Item {
-        let text = self.text(of.syntax()).to_owned();
-        let boxed = Boxed::new(
-            "(a, b) =",
-            Why::Unsupported,
-            vec![BoxArgument::Of(Term::text(&text)), BoxArgument::Row],
-        );
+        let mut whole = self.whole_text(of.syntax());
+        whole.push(BoxArgument::Row);
+        let boxed = Boxed::new("(a, b) =", Why::Unsupported, whole);
         let term = Term::boxed(boxed).at(self.s.place(span(of.syntax())), self.s.via());
         Item {
             name: name.to_owned(),
@@ -1003,12 +1015,7 @@ impl Kql<'_> {
 
     /// A stage of which only its name is known: a box over the rows before.
     fn unlowered(&mut self, name: &str, node: &SyntaxNode, table: Table, rows: BoxRows) -> Table {
-        let text = self.text(node).to_owned();
-        let of = Boxed::new(
-            name,
-            Why::Unsupported,
-            vec![BoxArgument::Of(Term::text(&text))],
-        );
+        let of = Boxed::new(name, Why::Unsupported, self.whole_text(node));
         let columns = match rows {
             BoxRows::Each | BoxRows::Some => table.columns.clone(),
             BoxRows::Any => Vec::new(),
@@ -1763,6 +1770,15 @@ impl Kql<'_> {
         reason = "one arm for each thing the language writes here"
     )]
     fn union(&mut self, of: &UnionOperator, input: Option<Table>, env: &Scope) -> Table {
+        let tag = option(of.operator_options(), "withsource")
+            .or_else(|| option(of.operator_options(), "with_source"));
+        if tag.as_deref() == Some("") {
+            // The column has no name, so no module says it.
+            return match input {
+                Some(input) => self.unlowered("union", of.syntax(), input, BoxRows::Any),
+                None => self.no_table("union", of.syntax()),
+            };
+        }
         let mut legs: Vec<(String, Table)> = Vec::new();
         if let Some(input) = input {
             legs.push(("union_arg0".to_owned(), input));
@@ -1786,10 +1802,7 @@ impl Kql<'_> {
                     (name, table)
                 }
                 UnionLeg::QualifiedTable(of) => {
-                    let name = self.text(of.syntax()).to_owned();
-                    let last = of.table_ref().and_then(|t| t.table()).map(|t| name_of(&t));
-                    let table = self.events(&name, last.as_deref().unwrap_or(&name));
-                    (name, table)
+                    (self.text(of.syntax()).to_owned(), self.qualified(of, env))
                 }
                 UnionLeg::FunctionCall(of) => (default, self.table_call(of, env)),
                 UnionLeg::ParenTabular(of) => {
@@ -1801,8 +1814,6 @@ impl Kql<'_> {
                 }
             });
         }
-        let tag = option(of.operator_options(), "withsource")
-            .or_else(|| option(of.operator_options(), "with_source"));
         let inner = option(of.operator_options(), "kind").as_deref() == Some("inner");
         let open = legs.iter().any(|(_, t)| t.open);
         let mut all: Vec<(String, Vec<Type>)> = Vec::new();
@@ -1914,12 +1925,8 @@ impl Kql<'_> {
                 .all(|of| self.pairs(of, &left, &right, &mut pairs, &mut same))
         });
         if !paired {
-            let text = self.text(node).to_owned();
-            let of = Boxed::new(
-                if looks_up { "lookup" } else { "join" },
-                Why::Unsupported,
-                vec![BoxArgument::Of(Term::text(&text))],
-            );
+            let name = if looks_up { "lookup" } else { "join" };
+            let of = Boxed::new(name, Why::Unsupported, self.whole_text(node));
             let plan = Plan::boxed(of, vec![left.plan, right.plan], BoxRows::Any);
             return Self::nowhere(plan);
         }
@@ -2351,6 +2358,10 @@ impl Kql<'_> {
             };
             let mut made = self.items(std::iter::once(column), env, &mut Row::of(&table));
             let Some(made) = made.pop() else { continue };
+            if columns.iter().any(|(name, _)| *name == made.name) {
+                // Two lists of one name: no page says which one the name reads.
+                return self.unlowered("mv-apply", node, table, BoxRows::Any);
+            }
             if table.find(&made.name).is_some() || made.plain {
                 gone.push(made.name.clone());
             }

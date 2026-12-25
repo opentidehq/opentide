@@ -151,6 +151,14 @@ impl Given {
     }
 }
 
+/// Whether a term is a column, a constant or the whole row, and so holds
+/// nothing else of the query.
+fn is_plain_value(term: &Term) -> bool {
+    ["field", "const", "row"]
+        .iter()
+        .any(|key| under(term.draft(), key).is_some())
+}
+
 /// Whether a term is the whole row, `*`.
 fn on_row(term: &Term) -> bool {
     under(term.draft(), "row").is_some()
@@ -396,6 +404,7 @@ impl Kql<'_> {
                 }
                 let table = self.tabular(&body, env);
                 self.scalar(table)
+                    .unwrap_or_else(|| self.lost(of.syntax(), "toscalar"))
             }
             Expr::NameRef(of) => {
                 let Some(name) = of.name() else {
@@ -428,14 +437,11 @@ impl Kql<'_> {
     }
 
     /// An expression nobody lowers: a box over the whole row.
-    fn lost(&self, node: &opentide_kql::SyntaxNode, name: &str) -> Expressed {
-        let text = self.text(node).to_owned();
+    fn lost(&mut self, node: &SyntaxNode, name: &str) -> Expressed {
+        let mut of = self.whole_text(node);
+        of.push(BoxArgument::Row);
         Expressed::Value(
-            Term::boxed(Boxed::new(
-                name,
-                Why::Unsupported,
-                vec![BoxArgument::Of(Term::text(&text)), BoxArgument::Row],
-            )),
+            Term::boxed(Boxed::new(name, Why::Unsupported, of)),
             Type::Dyn,
         )
     }
@@ -458,6 +464,7 @@ impl Kql<'_> {
             Some(Bound::Tabular(..) | Bound::Plan(..)) => {
                 let table = self.table_named(name, at, env);
                 self.scalar(table)
+                    .unwrap_or_else(|| self.undefined(name, at.start))
             }
             Some(Bound::Function(..)) => self.function(name, at, &[], env, row),
             Some(Bound::Root) | None => Expressed::Value(
@@ -479,10 +486,7 @@ impl Kql<'_> {
         make: impl FnOnce(&mut Self) -> Expressed,
     ) -> Expressed {
         if !self.may_expand() {
-            return Expressed::Value(
-                Term::boxed(Boxed::new(name, Why::Unsupported, vec![BoxArgument::Row])),
-                Type::Dyn,
-            );
+            return self.undefined(name.trim_start_matches("let::"), at.start);
         }
         self.enter(name, at);
         let result = make(self);
@@ -495,13 +499,9 @@ impl Kql<'_> {
     }
 
     /// The first column of a table's one row.
-    fn scalar(&mut self, table: Table) -> Expressed {
-        let Some((name, ty)) = table.columns.first().cloned() else {
-            return Expressed::Value(
-                Term::boxed(Boxed::new("toscalar", Why::Unsupported, vec![])),
-                Type::Dyn,
-            );
-        };
+    /// `None` when nobody knows which that is.
+    fn scalar(&mut self, table: Table) -> Option<Expressed> {
+        let (name, ty) = table.columns.first().cloned()?;
         let plan = format!("scalar::{}", self.number());
         let plan = self.s.plan(&plan, table.plan, true);
         let term = Term::scalar(plan, &name);
@@ -511,7 +511,15 @@ impl Kql<'_> {
         } else {
             term
         };
-        Expressed::Value(term, ty)
+        Some(Expressed::Value(term, ty))
+    }
+
+    /// A name of the query that is not lowered: a box with its definition.
+    fn undefined(&mut self, name: &str, before: usize) -> Expressed {
+        let mut of = self.definitions(name, before);
+        of.push(BoxArgument::Row);
+        let of = Boxed::new(name, Why::Unsupported, of);
+        Expressed::Value(Term::boxed(of), Type::Dyn)
     }
 
     /// A value as another type, as the profile's row of the pair says.
@@ -900,7 +908,6 @@ impl Kql<'_> {
         let negated = negates(written);
         let missing = if negated { Truth::True } else { Truth::False };
         let ends = |test: Predicate| if negated { test.negated() } else { test };
-        let always = if negated { Truth::False } else { Truth::True };
         let whole_row = on_row(&tested.0);
         // A dynamic value is a list of them, or else its text.
         let listed = matches!(plain, "has_any" | "has_all") || written.ends_with("in~");
@@ -948,6 +955,8 @@ impl Kql<'_> {
         // Every text has the empty one as a word.
         let word = matches!(op, Op::Word(..));
         let empty = |of: &Term| texts_of(of).map(|all| all.contains(&""));
+        let empty_alone =
+            |of: &Term| texts_of(of).is_some_and(|all| all.iter().all(|text| text.is_empty()));
         // A dynamic null has no text to search, and is not a text without letters.
         let present =
             (tested.1 == Type::Dyn && searched && values.iter().any(|v| empty(v) != Some(false)))
@@ -960,7 +969,7 @@ impl Kql<'_> {
         if whole_row {
             // Every row has the empty text in it.
             if searched && values.iter().any(|v| empty(v) == Some(true)) {
-                return Some(Predicate::literal(always).written(written));
+                return Some(self.settled(tested, values, !negated).written(written));
             }
             return Some(in_row(tested.0, op, values, negated).written(written));
         }
@@ -968,11 +977,14 @@ impl Kql<'_> {
         let mut or_empty = None;
         if word {
             match matching {
-                Quantor::All => values.retain(|v| {
-                    texts_of(v).is_none_or(|all| all.iter().any(|text| !text.is_empty()))
-                }),
+                Quantor::All if values.iter().all(&empty_alone) => {
+                    let test = self.settled(tested, Vec::new(), !negated);
+                    return Some(found(test.written(written)));
+                }
+                Quantor::All => values.retain(|v| !empty_alone(v)),
                 Quantor::Any if values.iter().any(|v| empty(v) == Some(true)) => {
-                    return Some(found(Predicate::literal(always).written(written)));
+                    let test = self.settled(tested, values, !negated);
+                    return Some(found(test.written(written)));
                 }
                 Quantor::Any => {
                     let open: Vec<Term> = values
@@ -985,9 +997,6 @@ impl Kql<'_> {
                             Some(Predicate::test(Term::text(""), Op::Eq(None), open, missing));
                     }
                 }
-            }
-            if values.is_empty() {
-                return Some(found(Predicate::literal(always).written(written)));
             }
         }
         let (term, ty) = tested;
@@ -1013,6 +1022,28 @@ impl Kql<'_> {
             Some(empty) => Predicate::some_of(vec![test, empty]),
             None => ends(test),
         }))
+    }
+
+    /// A test that gives the same whatever is in the texts it reads. One that is
+    /// more than a column or a constant is still read, so that the module has it.
+    fn settled(&mut self, tested: (Term, Type), values: Vec<Term>, gives: bool) -> Predicate {
+        let literal = if gives { Truth::True } else { Truth::False };
+        let values = values.into_iter().map(|value| (value, Type::Str));
+        let mut parts: Vec<Predicate> = std::iter::once(tested)
+            .chain(values)
+            .filter(|(of, _)| !is_plain_value(of))
+            .map(|(of, ty)| {
+                let of = self.converted(of, ty, Type::Str);
+                let every = Op::Contains(Choice::of(Case::Exact));
+                let test = Predicate::test(of, every, vec![Term::text("")], literal);
+                if gives { test } else { test.negated() }
+            })
+            .collect();
+        match parts.len() {
+            0 => Predicate::literal(literal),
+            1 => parts.remove(0),
+            _ => Predicate::all(parts),
+        }
     }
 
     /// `matches regex`: RE2's grammar, anywhere in the text. A leading `(?i)` is
@@ -1165,7 +1196,7 @@ impl Kql<'_> {
     fn column_as_list(&mut self, table: Table, node: &SyntaxNode) -> (Term, Type) {
         let Some((name, ty)) = table.columns.first().cloned() else {
             // No plan reads the table, so the box says what is in it.
-            let text = vec![BoxArgument::Of(Term::text(self.text(node)))];
+            let text = self.whole_text(node);
             let of = Term::boxed(Boxed::new("in", Why::Unsupported, text));
             return (of.at(self.s.place(span(node)), self.s.via()), Type::Dyn);
         };
@@ -1353,9 +1384,13 @@ impl Kql<'_> {
                 let (term, ty) = self.term(arg, env, row);
                 let row = match ty {
                     // A string never is null, whatever it is.
-                    Type::Str => {
+                    Type::Str if is_plain_value(&term) => {
                         let test = self.made("conversion", "isnull::string", Vec::new());
                         return Some(self.negated_test(test, name != "isnull"));
+                    }
+                    Type::Str => {
+                        let test = self.settled((term, ty), Vec::new(), name != "isnull");
+                        return Some(Expressed::Test(test));
                     }
                     Type::Unknown => "isnull::unknown",
                     _ => "isnull::other",
@@ -1423,8 +1458,8 @@ impl Kql<'_> {
                     .collect();
                 Some(Expressed::Value(Term::call("concat", parts), Type::Str))
             }
-            // With nothing to join, the delimiter would be left out.
-            ("strcat_delim", [between, rest @ ..]) if !rest.is_empty() => {
+            // With less than two texts to join, the delimiter would be left out.
+            ("strcat_delim", [between, rest @ ..]) if rest.len() > 1 => {
                 let between = self.typed(between, Type::Str, env, row);
                 let mut parts = Vec::new();
                 for (n, part) in rest.iter().enumerate() {
@@ -1649,10 +1684,7 @@ impl Kql<'_> {
         row: &Row<'_>,
     ) -> Expressed {
         let Some((definition, scope)) = self.entered(name, args, None, env, row) else {
-            return Expressed::Value(
-                Term::boxed(Boxed::new(name, Why::Unsupported, vec![BoxArgument::Row])),
-                Type::Dyn,
-            );
+            return self.undefined(name, at.start);
         };
         self.expanded(name, at, |kql| match definition.body() {
             Some(LetValue::Expr(body)) => kql.expr(&body, &scope, &mut Row::nothing()),
@@ -1661,7 +1693,11 @@ impl Kql<'_> {
                     return Expressed::Value(term, ty);
                 }
                 let table = kql.tabular(&body, &scope);
-                kql.scalar(table)
+                let made = kql.scalar(table);
+                made.unwrap_or_else(|| {
+                    let of = kql.lost(body.syntax(), "toscalar");
+                    of.at(kql.s.place(span(body.syntax())), kql.s.via())
+                })
             }
             _ => Expressed::Value(
                 Term::boxed(Boxed::new(name, Why::Unsupported, vec![])),
@@ -1690,6 +1726,7 @@ impl Kql<'_> {
             .iter()
             .filter(|a| !matches!(a, Argument::NamedArgument(_)));
         let mut piped = piped;
+        let mut unread = Vec::new();
         for parameter in definition.parameters() {
             let parameter_name = name_of(&parameter.name()?);
             if let Some(table) = piped.take() {
@@ -1707,15 +1744,22 @@ impl Kql<'_> {
                 }
                 _ => None,
             });
+            let mut written = true;
             let given = match named {
                 Some(value) => Some(value),
                 None => match plain.next() {
                     Some(Argument::Expr(value)) => Some(value.clone()),
                     Some(_) => return None,
-                    None => parameter.default(),
+                    None => {
+                        written = false;
+                        parameter.default()
+                    }
                 },
             };
             let given = given?;
+            if !reads(&definition, &parameter_name) && written {
+                unread.push(span(given.syntax()));
+            }
             let ty = parameter.r#type();
             let bound = if ty.as_ref().is_some_and(|t| t.table_type().is_some()) {
                 let table = self.table_of(&given, env)?;
@@ -1745,8 +1789,23 @@ impl Kql<'_> {
         }
         // Used only now: a call whose arguments do not fit reads no body.
         self.uses(place);
+        for at in unread {
+            self.s
+                .leave_out(at, "the function does not read this argument");
+        }
         Some((definition, inner))
     }
+}
+
+/// Whether a function names a parameter after its list of them.
+fn reads(of: &opentide_kql::ast::FunctionDefinition, parameter: &str) -> bool {
+    let mut all = of
+        .syntax()
+        .descendants_with_tokens()
+        .filter_map(rowan::NodeOrToken::into_token);
+    // The list itself has the name once.
+    all.by_ref().any(|token| name_of(&token) == parameter);
+    all.any(|token| name_of(&token) == parameter)
 }
 
 /// The start of one bin of a width that Kusto counts from the year 1, the one

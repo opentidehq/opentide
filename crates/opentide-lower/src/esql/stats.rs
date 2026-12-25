@@ -257,7 +257,7 @@ impl Lower<'_> {
         let each = |of: Aggregate| of.with("elements", "each").at(place, &via);
         // An argument that nothing below reads is not dropped: the call is a box.
         let takes = match function {
-            "count_distinct" | "percentile" | "weighted_avg" => 2,
+            "count_distinct" | "percentile" | "weighted_avg" | "first" | "last" => 2,
             "top" => 3,
             "count" | "sum" | "avg" | "min" | "max" | "values" | "median" | "std_dev"
             | "variance" | "present" | "absent" => 1,
