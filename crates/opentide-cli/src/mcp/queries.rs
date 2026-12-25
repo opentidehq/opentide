@@ -111,6 +111,20 @@ pub struct QueryRun {
     pub index: String,
 }
 
+/// `explain_query`'s arguments, each empty where it is not given.
+pub struct QueryExplained {
+    /// `query`.
+    pub query: String,
+    /// `platform`.
+    pub platform: String,
+    /// `language`.
+    pub language: String,
+    /// `rule`: a rule's UUID or name.
+    pub rule: String,
+    /// `tenant`.
+    pub tenant: String,
+}
+
 /// The first 200 characters of `query`.
 fn preview(query: &str) -> String {
     query.chars().take(200).collect()
@@ -544,6 +558,29 @@ pub fn run_query(run: &QueryRun, context: &Context<'_>) -> Result<Json, String> 
         return Ok(Json::Object(result));
     }
     Ok(run_query_refusal(run, command, arguments))
+}
+
+/// `explain_query`: the command's own document, for a query or for a rule.
+pub fn explain_query(asked: &QueryExplained, context: &Context<'_>) -> Result<Json, String> {
+    let mut command: Vec<String> = vec!["explain".into(), "query".into()];
+    for (option, value) in [
+        ("--platform", &asked.platform),
+        ("--language", &asked.language),
+        ("--rule", &asked.rule),
+        ("--tenant", &asked.tenant),
+    ] {
+        if !value.trim().is_empty() {
+            command.push(format!("{option}={}", value.trim()));
+        }
+    }
+    if !asked.query.trim().is_empty() {
+        // `-` reads the command line's stdin, which is the server's own stream.
+        if asked.query.trim() == "-" {
+            return Err("query is the query's text, not \"-\"".to_owned());
+        }
+        command.extend(["--".to_owned(), asked.query.clone()]);
+    }
+    command_result(&command, context).map(|(document, _)| document)
 }
 
 /// `run_query`'s answer for a platform that cannot run queries.

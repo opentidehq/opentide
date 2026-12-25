@@ -1101,11 +1101,19 @@ source = "https://learn.microsoft.com/kusto/query/hash-combine-function"
 
 [[row]]
 of = "function"
-names = ["rand", "new_guid"]
-gives = "dynamic"
+names = ["rand"]
+gives = "real"
 box = { why = "closed", reads = "args", same_answer = "never", on_failure = "missing" }
 status = "documented"
 source = "https://learn.microsoft.com/kusto/query/rand-function"
+
+[[row]]
+of = "function"
+names = ["new_guid"]
+gives = "guid"
+box = { why = "closed", reads = "args", same_answer = "never", on_failure = "missing" }
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/new-guid-function"
 
 [[row]]
 of = "function"

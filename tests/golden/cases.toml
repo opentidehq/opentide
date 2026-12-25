@@ -4211,6 +4211,25 @@ variant = "typo"
 args = ["explain", "vocab_unknwn"]
 fixtures = ["none"]
 
+# #4524: a query's module, a rule's with its alert level, and a language without one.
+[[case]]
+command = "explain query"
+variant = "query"
+args = ["explain", "query", "--platform", "sentinel", "SigninLogs | where rand() > 0.5 | take 5"]
+fixtures = ["none"]
+
+[[case]]
+command = "explain query"
+variant = "rule"
+args = ["explain", "query", "--rule", "{rule}"]
+fixtures = ["tide-corpus"]
+
+[[case]]
+command = "explain query"
+variant = "no-module"
+args = ["explain", "query", "--platform", "bitdefender", "rule a"]
+fixtures = ["none"]
+
 # #1015: a YARA code the engine only ever warns about, and a YARA error. The
 # page's text is what they test: human mode is the Markdown renderer's (the
 # example case's ledger entries, #827).

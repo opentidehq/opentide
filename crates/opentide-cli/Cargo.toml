@@ -84,6 +84,8 @@ opentide-core = { workspace = true, features = ["digest", "markdown", "shell"] }
 # `generate` (UC-3.2): the files it writes; `deploy --dry-run` (UC-3.1c): the
 # plan, the compiled bodies, the git baseline.
 opentide-compile.workspace = true
+# `explain query`: a query as its module of the detection MIR (#4524).
+opentide-lower.workspace = true
 opentide-schema.workspace = true
 opentide-workspace.workspace = true
 # `explain` (#1015): the YARA codes the engine only ever reports as warnings.

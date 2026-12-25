@@ -1,0 +1,113 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: explain.query/json/none/query
+---
+args: opentide --json explain query --platform sentinel 'SigninLogs | where rand() > 0.5 | take 5'
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "command": "explain query",
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "1 of 1 query explained",
+  "next_actions": [],
+  "ok": true,
+  "queries": [
+    {
+      "label": null,
+      "language": "kql",
+      "left_out": [],
+      "limits": [],
+      "missing": [],
+      "module": {
+        "alert": null,
+        "language": "kql",
+        "mir": "1.0",
+        "plans": {
+          "main": {
+            "at": [
+              34,
+              40
+            ],
+            "input": {
+              "at": [
+                13,
+                31
+              ],
+              "input": {
+                "at": [
+                  0,
+                  10
+                ],
+                "name": "SigninLogs",
+                "node": "source"
+              },
+              "node": "filter",
+              "where": {
+                "at": [
+                  19,
+                  31
+                ],
+                "missing": "unknown",
+                "op": "gt",
+                "test": {
+                  "args": [],
+                  "at": [
+                    19,
+                    25
+                  ],
+                  "box": "rand",
+                  "on_failure": "missing",
+                  "reads": "args",
+                  "why": "closed"
+                },
+                "values": [
+                  {
+                    "at": [
+                      28,
+                      31
+                    ],
+                    "const": 0.5,
+                    "type": "real"
+                  }
+                ],
+                "written": ">"
+              }
+            },
+            "n": 5,
+            "node": "keep",
+            "order": [],
+            "per": []
+          }
+        },
+        "profile": "kql/1"
+      },
+      "not_computed": [
+        {
+          "column": 20,
+          "conversion": false,
+          "end_column": 26,
+          "end_line": 1,
+          "line": 1,
+          "name": "rand",
+          "why": "closed"
+        }
+      ],
+      "open": [],
+      "platform": "sentinel",
+      "query": "SigninLogs | where rand() > 0.5 | take 5",
+      "reason": null
+    }
+  ],
+  "rule": null,
+  "schema_version": 1,
+  "status": "completed",
+  "summary": {
+    "explained": 1,
+    "queries": 1
+  }
+}
+
+━━━ stderr · empty
