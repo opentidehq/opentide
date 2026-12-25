@@ -431,7 +431,7 @@ mod lint {
         assert_eq!(
             json(&before.findings[0]),
             format!(
-                r#"{{"check":"rules","severity":"advisory","path":"objects/threats/a.yaml","yaml_line":7,"uuid":"{U1}","message":"ATT&CK removed T1562.001 (Impair Defenses: Disable or Modify Tools): use T1685 (Disable or Modify Tools)","code":"technique_removed","field_path":["threat","mitre_attack","0"],"line":8,"column":18,"end_line":8,"end_column":27,"help":"replace it with T1685","fix":{{"safe":true,"edits":[{{"line":8,"column":18,"end_line":8,"end_column":27,"replacement":"T1685"}}]}},"explain":"opentide explain technique_removed","group":"hygiene","level_from":"default","assumes":[]}}"#
+                r#"{{"check":"rules","severity":"advisory","path":"objects/threats/a.yaml","yaml_line":7,"uuid":"{U1}","message":"ATT&CK removed T1562.001 (Impair Defenses: Disable or Modify Tools): use T1685 (Disable or Modify Tools)","code":"technique_removed","field_path":["threat","mitre_attack","0"],"line":8,"column":18,"end_line":8,"end_column":27,"help":"replace it with T1685 (https://opentide.org/docs/cli/lint-rules/technique_removed/)","fix":{{"safe":true,"edits":[{{"line":8,"column":18,"end_line":8,"end_column":27,"replacement":"T1685"}}]}},"explain":"opentide explain technique_removed","group":"hygiene","level_from":"default","assumes":[]}}"#
             )
         );
         // The one with no replacement is not counted as fixable.
@@ -568,7 +568,10 @@ mod lint {
         let left = entry(&report.findings[0]);
         assert_eq!(left["fixed"], false);
         assert!(left["fix"].is_object());
-        assert_eq!(left["help"], "replace it with T1685");
+        assert_eq!(
+            left["help"],
+            "replace it with T1685 (https://opentide.org/docs/cli/lint-rules/technique_removed/)"
+        );
     }
 
     #[test]

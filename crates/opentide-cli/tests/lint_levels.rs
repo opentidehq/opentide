@@ -778,7 +778,10 @@ fn two_rules_with_one_query_are_a_copy_on_a_tenant_they_share() {
         finding["message"],
         "another rule runs the same query on Microsoft Sentinel: the alerts come twice, or a copy was not changed"
     );
-    assert_eq!(finding["help"], "fix the copy, or keep one of the rules");
+    assert_eq!(
+        finding["help"],
+        "fix the copy, or keep one of the rules (https://opentide.org/docs/cli/lint-rules/query_copied/)"
+    );
     let mut both = vec![COPY, RULE];
     both.sort_unstable();
     assert_eq!(paths(finding), both);
