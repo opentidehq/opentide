@@ -739,6 +739,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_removed_harfanglab_setup_key_fails_a_harfanglab_tenant_only() {
+        let setup: Object = serde_json::from_str(r#"{"type": "sigma"}"#).unwrap();
+        let tenant = |platform| {
+            Tenant::from_setup(
+                platform,
+                "soc",
+                &setup,
+                &Environment::default(),
+                Mode::Counting,
+                &HttpSettings::default(),
+            )
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+        };
+        let error = tenant("harfanglab").unwrap_err();
+        assert!(error.contains("`type` is removed"), "{error}");
+        assert_eq!(tenant("sentinel"), Ok(()));
+    }
+
+    #[test]
     fn the_cloud_platforms_have_a_default_host() {
         assert_eq!(
             default_host(PlatformId::MicrosoftDefender),

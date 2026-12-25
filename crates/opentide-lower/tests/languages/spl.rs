@@ -224,3 +224,95 @@ fn a_zone_nobody_gave_is_open() {
     assert!(of(None).contains("spl:zone"), "{}", of(None));
     assert!(!of(Some("Europe/Paris")).contains("spl:zone"));
 }
+
+/// The text of the search that each test of a module is at, and that each
+/// macro it comes from is called by.
+fn places(search: &str, of: &serde_json::Value, found: &mut Vec<String>) {
+    let text = |at: &serde_json::Value| {
+        let byte = |n: usize| usize::try_from(at[n].as_u64().unwrap_or_default()).unwrap_or(0);
+        search.get(byte(0)..byte(1)).unwrap_or("?").to_owned()
+    };
+    // A test the lowering adds of its own is nowhere.
+    if let Some(field) = of["test"]["field"].as_str()
+        && of["at"].is_array()
+    {
+        let mut one = format!("{field}: {}", text(&of["at"]));
+        for via in of["via"].as_array().into_iter().flatten() {
+            let name = via["name"].as_str().unwrap_or_default();
+            one = format!("{one} <{name} {}>", text(&via["at"]));
+        }
+        found.push(one);
+    }
+    match of {
+        serde_json::Value::Array(all) => all.iter().for_each(|one| places(search, one, found)),
+        serde_json::Value::Object(all) => all.values().for_each(|one| places(search, one, found)),
+        _ => {}
+    }
+}
+
+/// A part of the search as written is at its own bytes, and a part of a macro's
+/// definition at the outermost call, whatever calls stand around it.
+#[test]
+fn a_part_is_where_the_search_writes_it() {
+    let workspace = MacroWorkspace {
+        macros: vec![
+            defined("a", &[], "x=1"),
+            defined("none", &[], ""),
+            defined("outer", &[], "`inner` z=2"),
+            defined("inner", &[], "y=1"),
+            defined("field", &[], "u="),
+            defined("tail", &[], "| where t=5"),
+        ]
+        .into(),
+        ..MacroWorkspace::default()
+    };
+    let tenant = Tenant {
+        name: "one".to_owned(),
+        app: "search".to_owned(),
+    };
+    let found = |search: &str| {
+        let macros = Some(Macros {
+            workspace: &workspace,
+            tenant: &tenant,
+            catalogue: &|_| Vec::new(),
+        });
+        let lowered = lower(search, &Context { macros, zone: None })
+            .unwrap_or_else(|e| panic!("{search}: {e}"));
+        assert_eq!(lowered.gave_up, None, "{search}");
+        let module = serde_json::from_str(&lowered.module.write()).unwrap();
+        let mut found = Vec::new();
+        places(search, &module, &mut found);
+        found
+    };
+    for (search, expected) in [
+        (
+            "é=\"α β\" `a` ü=2",
+            &["é: é=\"α β\"", "x: `a` <a `a`>", "ü: ü=2"][..],
+        ),
+        // A call that writes nothing is no part of what stands before it.
+        ("`a``none` k=2", &["x: `a` <a `a`>", "k: k=2"]),
+        ("k=2`none` m=3", &["k: k=2", "m: m=3"]),
+        ("`none``a`", &["x: `a` <a `a`>"]),
+        (
+            "`outer` k=2",
+            &[
+                "y: `outer` <outer `outer`> <inner `outer`>",
+                "z: `outer` <outer `outer`>",
+                "k: k=2",
+            ],
+        ),
+        // A part that ends one byte after a macro's text.
+        ("`field`7 k=2", &["u: `field`7", "k: k=2"]),
+        // A stage that ends where a call begins.
+        (
+            "index=é`tail`",
+            &["index: index=é", "t: `tail` <tail `tail`>"],
+        ),
+        (
+            "k=2 [ search `a` | fields x ] m=3",
+            &["k: k=2", "m: m=3", "x: `a` <a `a`>"],
+        ),
+    ] {
+        assert_eq!(found(search), expected, "{search}");
+    }
+}

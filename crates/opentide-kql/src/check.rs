@@ -3160,4 +3160,44 @@ mod tests {
             "KQL syntax error: a name is wanted"
         );
     }
+
+    #[test]
+    fn the_hir_holds_each_let_with_its_value() {
+        let Hir::Query { lets, source, .. } =
+            crate::lower("let limit = 5; let t = dynamic([1]); T | take limit")
+        else {
+            panic!("a query");
+        };
+        let lets: Vec<_> = lets.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+        assert_eq!(lets, [("limit", "5"), ("t", "dynamic([1])")]);
+        assert_eq!(source, "T");
+    }
+
+    /// What a late filter is judged by is read for a filter that is not the
+    /// first operator of a pipeline over its source, and for no other: most
+    /// queries have none, and reading it is work on every analysis.
+    #[test]
+    fn only_a_late_filter_of_a_source_pipeline_is_read() {
+        let read = |query: &str| {
+            let parsed = parse_once(query);
+            let root = SyntaxNode::new_root(parsed.green.clone());
+            let walked = walk_nodes(&root, &mut |_: &SyntaxElement, _| {});
+            pipelines(walked.nodes(), true)
+                .iter()
+                .map(|p| p.late.as_ref().map(|late| late.passes.len()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(read("T | where a == 1 | take 1"), [None]);
+        assert_eq!(read("T | take 1 | where a == 1"), [Some(1)]);
+        // A branch of a `fork` after another operator does not read its rows as
+        // the source gives them; one of a first `fork` does.
+        assert_eq!(
+            read("T | take 1 | fork (take 1 | where a == 1) (count)"),
+            [None, None, None]
+        );
+        assert_eq!(
+            read("T | fork (take 1 | where a == 1) (count)"),
+            [None, Some(1), None]
+        );
+    }
 }

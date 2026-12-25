@@ -3881,3 +3881,17 @@ fn an_empty_file_base_is_still_the_base() {
         Some(vec!["a".to_owned(), "c".to_owned()])
     );
 }
+
+/// A tuning's fragment is read after the tuned rule's name and a blank: every
+/// place in it is that many bytes further on than in the text.
+#[test]
+fn a_fragment_says_how_far_its_places_moved() {
+    let source = "and proc.name = sh";
+    let (read, shift) = condition(source).unwrap();
+    let expr::Expr::And(parts, _) = read else {
+        panic!("{read:?}");
+    };
+    let field = source.find("proc.name").unwrap();
+    assert_eq!(parts[1].span().start, field + shift);
+    assert_eq!(condition("proc.name = sh").unwrap().1, 0);
+}

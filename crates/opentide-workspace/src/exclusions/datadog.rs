@@ -86,3 +86,32 @@ pub(super) fn errors(query: &str) -> Vec<(String, String)> {
         .map(|diagnostic| (diagnostic.code, diagnostic.message))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use opentide_schema::objects::platform::exclusion::{Condition, Operator};
+
+    use super::{errors, predicate};
+
+    #[test]
+    fn a_pattern_escapes_everything_but_letters_digits_dots_and_underscores() {
+        let condition = Condition {
+            field: "@id".into(),
+            operator: Operator::Contains("1.2_3-4 5".into()),
+        };
+        assert_eq!(
+            predicate(&condition).ok(),
+            Some(r"@id:*1.2_3\-4\ 5*".into())
+        );
+    }
+
+    #[test]
+    fn the_language_check_reports_the_errors_of_a_query_and_of_no_other() {
+        assert_eq!(errors("service:web"), Vec::new());
+        assert_eq!(codes("service:(web"), ["datadog_parse_error"]);
+    }
+
+    fn codes(query: &str) -> Vec<String> {
+        errors(query).into_iter().map(|(code, _)| code).collect()
+    }
+}

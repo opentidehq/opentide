@@ -794,9 +794,11 @@ fn falco_definitions(
     Ok(run)
 }
 
-/// Whether a full `RELEASE` run has definitions to deploy: what there is to
-/// deploy is what the plan holds (it honours `--platform` and whether Sysdig
-/// is enabled); a file that breaks a constraint is reported by the run itself.
+/// Whether the run has definitions to deploy with no rule changed: a full
+/// `RELEASE` run reconciles the file, and a run narrowed to entries (a drift
+/// fix's) sends them. Any other run plans none with no rule selected. What
+/// there is to deploy is what the plan holds (it honours `--platform` and
+/// whether Sysdig is enabled).
 fn falco_pending(
     args: &Args,
     cx: &Context<'_>,
@@ -804,22 +806,16 @@ fn falco_pending(
     owned: &opentide_compile::Owned,
     runs: &[StatusStrategy],
 ) -> bool {
-    // A run narrowed to definition entries has them to send, whatever its
-    // strategy; a full run, when it carries `RELEASE`.
-    (!args.definitions.is_empty()
-        || (runs.contains(&StatusStrategy::Release)
-            && args.uuids.is_empty()
-            && args.files.is_empty()))
-        && falco_definitions(
-            args,
-            cx,
-            workspace,
-            owned,
-            runs,
-            &IndexMap::new(),
-            Ownership::StateFile,
-        )
-        .map_or(true, |run| !run.is_empty())
+    falco_definitions(
+        args,
+        cx,
+        workspace,
+        owned,
+        runs,
+        &IndexMap::new(),
+        Ownership::StateFile,
+    )
+    .map_or(true, |run| !run.is_empty())
 }
 
 /// The `[[macros]]` of `splunk.toml` this run deploys to Splunk

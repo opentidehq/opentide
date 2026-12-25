@@ -178,6 +178,8 @@ mod tests {
             "platforms/<id>.toml"
         );
         assert!(configuration_schema("lint.toml").is_none());
+        // A rule block's model is no configuration file.
+        assert!(configuration_schema("platform::sentinel").is_none());
     }
 
     #[test]

@@ -108,28 +108,14 @@ pub(crate) fn name<'s>(source: &'s str, name_ref: &SyntaxNode) -> &'s str {
     }
 }
 
-/// The node, or the expression a sort item only wraps: `None` for one with an
-/// order (`a asc`). What tree-sitter's one-child wrappers reduced to.
-pub(crate) fn simple_primary(node: &SyntaxNode) -> Option<SyntaxNode> {
-    match node.kind() {
-        K::SORT_ITEM => {
-            let only = tokens(node).next().is_none() && node.children().count() == 1;
-            only.then(|| node.first_child())
-                .flatten()
-                .and_then(|n| simple_primary(&n))
-        }
-        _ => Some(node.clone()),
-    }
-}
-
 /// The name an expression is, if it is a bare one (plain or quoted).
 pub(crate) fn simple_ident(node: &SyntaxNode) -> Option<SyntaxNode> {
-    simple_primary(node).filter(|n| n.kind() == K::NAME_REF)
+    (node.kind() == K::NAME_REF).then(|| node.clone())
 }
 
 /// The call an expression is, if it is a bare one.
 pub(crate) fn simple_call(node: &SyntaxNode) -> Option<SyntaxNode> {
-    simple_primary(node).filter(|n| n.kind() == K::FUNCTION_CALL)
+    (node.kind() == K::FUNCTION_CALL).then(|| node.clone())
 }
 
 /// The kind of the literal a `LITERAL` node holds.

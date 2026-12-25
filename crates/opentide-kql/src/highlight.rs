@@ -287,6 +287,16 @@ mod tests {
             .collect()
     }
 
+    /// The `view` of a function without parameters is its keyword, not a name.
+    #[test]
+    fn the_word_view_of_a_function_definition_is_a_keyword() {
+        let got = captures("let f = view() { T }; f");
+        assert_eq!(
+            got.iter().find(|(text, _)| *text == "view"),
+            Some(&("view", "keyword"))
+        );
+    }
+
     /// #1374: every literal of a run of adjacent strings is a string.
     #[test]
     fn every_string_of_a_run_is_coloured_as_a_string() {

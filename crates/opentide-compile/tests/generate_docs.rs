@@ -57,7 +57,7 @@ use opentide_compile::generate::docs::facts::Environment as DeploymentFacts;
 use opentide_compile::generate::docs::render::Pages;
 use opentide_compile::generate::docs::vocab::Vocab;
 use opentide_compile::generate::docs::{
-    FlavorHints, Settings, cve_details_needed, index_pages, pages,
+    FlavorHints, Settings, cve_details_needed, index_pages, pages, stale_pages,
 };
 use opentide_compile::strategy::Statuses;
 use opentide_schema::vocab::Vocabularies;
@@ -1790,6 +1790,60 @@ fn a_page_without_tenant_exclusions_has_no_count() {
     assert!(page.contains("svc_backup"), "{page}");
     assert!(!page.contains("Exclusions per tenant"), "{page}");
     assert!(!page.contains("does not reach"), "{page}");
+}
+
+/// An entry of the file counts for a rule whose block holds no exclusions.
+#[test]
+fn the_file_alone_counts_for_a_rule_without_exclusions_of_its_own() {
+    let page = with_exclusions("", FILE);
+    assert!(
+        page.contains(
+            "| Tenant | Exclusions |\n| --- | --- |\n| `contoso` | 1 |\n| `fabrikam` | 2 |\n"
+        ),
+        "{page}"
+    );
+}
+
+/// The pages a run removes: generated ones of the families it writes, which no
+/// object writes any more.
+#[test]
+fn a_generated_page_no_object_writes_is_stale() {
+    let (_dir, workspace) = open("tide-corpus");
+    let resolved = &workspace.configuration().resolved;
+    let settings = Settings::resolve(
+        resolved,
+        workspace.root(),
+        None,
+        None,
+        &FlavorHints::default(),
+    )
+    .unwrap();
+    let catalog = Catalog::build(workspace.index(), Statuses::from_resolved(resolved)).unwrap();
+    let vocabularies = Vocabularies::bundled();
+    let deployment = deployment_facts(&workspace, &catalog);
+    let pages_of = Pages {
+        catalog: &catalog,
+        settings: &settings,
+        vocab: Vocab::new(&vocabularies),
+        deployment: &deployment,
+    };
+    let (written, _) = pages(&pages_of, &[Scope::Rules], None).unwrap();
+    let generated = "## Metadata\n\n| UUID | `gone` |\n";
+    let rules = settings.folder(Scope::Rules);
+    let threats = settings.folder(Scope::Threats);
+    for folder in [&rules, &threats] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("gone.md"), generated).unwrap();
+    }
+    for Output { path, bytes } in written {
+        std::fs::write(path, bytes).unwrap();
+    }
+    std::fs::write(rules.join("README.md"), generated).unwrap();
+    std::fs::write(rules.join("notes.md"), "# Notes\n").unwrap();
+    assert_eq!(
+        stale_pages(&pages_of, &[Scope::Rules]),
+        [rules.join("gone.md")]
+    );
 }
 
 /// What cannot be counted is said, never left out as if there were none.

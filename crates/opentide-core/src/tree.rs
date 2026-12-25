@@ -986,6 +986,57 @@ l3: [*l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2, *l2]
         assert!(deep.is_same(l0));
     }
 
+    /// What a sized iterator says of itself, at every step from either end.
+    #[test]
+    fn items_and_entries_say_exactly_how_many_are_left() {
+        let document = load("a: [1, 2, 3]\nb: []\nc: {x: 1, y: 2, z: 3}\nd: {}\n").unwrap();
+        let root = document.root_node().unwrap();
+        let items = root.get("a").unwrap().items().unwrap();
+        assert!(!items.is_empty());
+        assert!(root.get("b").unwrap().items().unwrap().is_empty());
+        let mut left = items.iter();
+        assert_eq!(left.size_hint(), (3, Some(3)));
+        left.next();
+        assert_eq!(left.size_hint(), (2, Some(2)));
+        left.next_back();
+        left.next();
+        assert_eq!(left.size_hint(), (0, Some(0)));
+
+        let entries = root.get("c").unwrap().entries().unwrap();
+        assert!(!entries.is_empty());
+        assert!(root.get("d").unwrap().entries().unwrap().is_empty());
+        let mut left = entries.iter();
+        assert_eq!(left.size_hint(), (3, Some(3)));
+        left.next_back();
+        assert_eq!(left.size_hint(), (2, Some(2)));
+        left.next();
+        left.next_back();
+        assert_eq!(left.size_hint(), (0, Some(0)));
+    }
+
+    /// A scalar, and a collection, made after [`Builder::at`] sit at that position.
+    #[test]
+    fn a_builder_puts_what_it_makes_at_the_position_set() {
+        let document = load("a:\n  - text\n").unwrap();
+        let root = document.root_node().unwrap();
+        let mark = root
+            .get("a")
+            .unwrap()
+            .items()
+            .unwrap()
+            .get(0)
+            .unwrap()
+            .start();
+        assert_ne!(mark, Mark::default());
+        let mut b = Builder::new();
+        b.at(mark).seq().scalar(Scalar::Null).end();
+        let built = b.finish().unwrap();
+        let seq = built.node();
+        let scalar = seq.items().unwrap().get(0).unwrap();
+        assert_eq!((scalar.start(), scalar.end()), (mark, mark));
+        assert_eq!((seq.start(), seq.end()), (mark, mark));
+    }
+
     #[test]
     fn items_and_entries_read_like_slices() {
         let document = load("a: [1, 2, 3]\nb: x\n").unwrap();

@@ -19,29 +19,20 @@ use rowan::NodeOrToken;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-/// The profile of `source`: a rule when it holds a `rule` declaration, or starts
-/// one the parser could not read.
+/// The profile of `source`: a rule when it holds a `rule` declaration.
 pub(crate) fn infer_profile(source: &str) -> Profile {
     profile_of(&SyntaxNode::new_root(parse(source).green))
 }
 
-/// The tokens decide, never the text: a comment before the `rule` changes nothing,
-/// and a search may start with a word such as `rule_name` (#4878).
+/// The tree decides, never the text: a comment before the `rule` changes nothing,
+/// and a search may start with a word such as `rule_name` (#4878). The parser makes
+/// a declaration of every text whose first token is `rule`, also one it cannot read.
 fn profile_of(root: &SyntaxNode) -> Profile {
-    let declared = root.children().any(|n| n.kind() == K::RULE_DECLARATION);
-    if declared || starts_a_rule(root) {
+    if root.children().any(|n| n.kind() == K::RULE_DECLARATION) {
         Profile::Rule
     } else {
         Profile::Search
     }
-}
-
-/// Whether the first token that is no blank and no comment is `rule`.
-fn starts_a_rule(root: &SyntaxNode) -> bool {
-    let is_trivia = |token: &SyntaxToken| matches!(token.kind(), K::WHITESPACE | K::COMMENT);
-    std::iter::successors(root.first_token(), SyntaxToken::next_token)
-        .find(|token| !is_trivia(token))
-        .is_some_and(|token| token.kind() == K::RULE_KW)
 }
 
 /// Every diagnostic of a text, in source order.
