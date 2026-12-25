@@ -75,6 +75,15 @@ use crate::pace::{Clock, SystemClock};
 use crate::reply::{Lenient, Member, Obj, lenient, object, object_or_none};
 use crate::retry::{Ended, RetryPolicy, Step};
 
+mod listed;
+mod read;
+
+use crate::deploy::listed::Why;
+use crate::wire::{Call, Carrier, Line};
+use listed::{Place, Unlisted};
+
+pub use read::LISTING_PAGE;
+
 /// The platform's identifier.
 pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Datadog.as_str();
 
@@ -183,10 +192,9 @@ pub const ADOPTION: crate::deploy::adopt::Codes = crate::deploy::adopt::Codes {
 /// The rules of one tenant deployed at once (#3415): their requests go
 /// together, and each rule is reported in plan order.
 pub const RULES_AT_ONCE: usize = 4;
-/// The rules a page of the org's listing asks for: Datadog's largest page.
-pub const LISTING_PAGE: usize = 100;
 /// The most pages of the org's listing read: a listing longer than
 /// [`LISTING_PAGE`] times this fails.
+#[verus_verify]
 pub const LISTING_PAGES: usize = 1000;
 /// A `409` on a `PUT`: the rule changed since the `GET` (Datadog's
 /// `ConcurrentModification`).
@@ -687,8 +695,6 @@ impl<'a> Session<'a> {
         body: Option<&Json>,
         timeout: Option<Duration>,
     ) -> Result<Reply, Failure> {
-        let action = format!("{method} {path}");
-        let url = format!("{}{path}", self.base);
         let bytes =
             body.map(serde_json::to_vec)
                 .transpose()
@@ -697,6 +703,19 @@ impl<'a> Session<'a> {
                     tenant: self.tenant().to_owned(),
                     message: error.to_string(),
                 })?;
+        self.sent(method, path, bytes, timeout).await
+    }
+
+    /// [`Self::request`], the body as the bytes to send.
+    async fn sent(
+        &self,
+        method: &crate::transport::Method,
+        path: &str,
+        bytes: Option<Vec<u8>>,
+        timeout: Option<Duration>,
+    ) -> Result<Reply, Failure> {
+        let action = format!("{method} {path}");
+        let url = format!("{}{path}", self.base);
         let retried_on_failure = matches!(
             *method,
             crate::transport::Method::GET | crate::transport::Method::DELETE
@@ -999,72 +1018,29 @@ impl<'a> Session<'a> {
     /// rules (a default rule or one deleted is left out), with their tags.
     ///
     /// The listing ends when the distinct rules read reach the largest
-    /// `meta.page.total_count` a page gave ([`crate::paging::Census`]), never
-    /// on a short page alone: a page that comes back short before that total,
-    /// or an answer without it, fails, as does an org of more than
-    /// [`LISTING_PAGE`] times [`LISTING_PAGES`] rules.
+    /// `meta.page.total_count` a page gave, never on a short page alone: a page
+    /// that comes back short before that total, or an answer without it, fails,
+    /// as does an org of more than [`LISTING_PAGE`] times [`LISTING_PAGES`]
+    /// rules ([`listed`]).
     pub async fn list_rules(&self) -> Result<Vec<Listed>, Failure> {
-        let mut rules = Vec::new();
-        let mut census = crate::paging::Census::new();
-        for number in 0..LISTING_PAGES {
-            let path =
-                format!("{RULES_PATH}?page%5Bsize%5D={LISTING_PAGE}&page%5Bnumber%5D={number}");
-            let action = format!("GET {path}");
-            let reply = self
-                .request(&crate::transport::Method::GET, &path, None, None)
-                .await?;
-            if reply.answer.status >= 300 {
-                return Err(api_error(&action, &reply.answer).into());
-            }
-            let status = reply.answer.status;
-            let failed =
-                |why: String| -> Failure { ApiError::new(action.clone(), status, why).into() };
-            let Some(Json::Object(mut page)) = reply.answer.json() else {
-                return Err(failed("the answer is not a list of rules".to_owned()));
-            };
-            let Some(Json::Array(data)) = page.shift_remove("data") else {
-                return Err(failed("the answer is not a list of rules".to_owned()));
-            };
-            let Some(total) = page
-                .get("meta")
-                .and_then(|meta| meta.get("page"))
-                .and_then(|paging| paging.get("total_count"))
-                .and_then(Json::as_u64)
-            else {
-                return Err(failed(
-                    "the answer has no meta.page.total_count to end the listing on".to_owned(),
-                ));
-            };
-            let count = data.len();
-            census = census.total(total);
-            for rule in data {
-                // The total counts every rule, the ones `listed` leaves out too.
-                let (counted, fresh) = census.item(id_of(&rule));
-                census = counted;
-                if fresh {
-                    rules.extend(listed(rule).map_err(|why| failed(why.to_owned()))?);
-                }
-            }
-            if census.whole() {
-                return Ok(rules);
-            }
-            if count < LISTING_PAGE {
-                return Err(failed(format!(
-                    "the listing read {} rules of the {} its answers count",
-                    census.held(),
-                    census.expected()
-                )));
-            }
+        let held = listed::list(Line::new(self), &self.place())
+            .await
+            .map_err(unlisted)?;
+        Ok(held
+            .into_rules()
+            .into_iter()
+            .map(|rule| Listed {
+                id: rule.id,
+                tags: rule.uuids,
+            })
+            .collect())
+    }
+
+    /// Where the org's rules are.
+    fn place(&self) -> Place {
+        Place {
+            base: self.base.clone(),
         }
-        Err(ApiError::new(
-            format!("GET {RULES_PATH}"),
-            200,
-            format!(
-                "the org holds more than {} rules, more than deploy lists",
-                LISTING_PAGE * LISTING_PAGES
-            ),
-        )
-        .into())
     }
 
     /// `POST /logs/events/search`; the answer whatever its status.
@@ -1104,35 +1080,76 @@ pub struct Listed {
     pub tags: Vec<String>,
 }
 
-/// A rule of a listing's page, when it is a custom one: `None` for a default
-/// or deleted rule.
-///
-/// # Errors
-///
-/// Why the item cannot be read: it is no rule, names no id, or holds tags
-/// that are no list. It could be the rule deploy looks for, so it fails the
-/// listing (no `tags` at all, or `null`, is a rule without tags).
-fn listed(rule: Json) -> Result<Option<Listed>, &'static str> {
-    let Json::Object(rule) = rule else {
-        return Err("a listed rule is not an object");
-    };
-    if rule.get("isDefault") == Some(&Json::Bool(true))
-        || rule.get("isDeleted") == Some(&Json::Bool(true))
-    {
-        return Ok(None);
+impl Carrier<Failure> for Session<'_> {
+    // unproved(library): the request goes out by reqwest, which Verus does not read;
+    // `the_request_on_the_network_is_the_call` holds that it is the call byte for byte
+    fn carry(&self, call: Call) -> BoxFuture<'_, Result<Answer, Failure>> {
+        Box::pin(async move {
+            // Every address of a call is one of the API's (`Place`).
+            let path = call.url.strip_prefix(&self.base).unwrap_or(&call.url);
+            let reply = self
+                .sent(&call.verb.method(), path, call.body, None)
+                .await?;
+            Ok(reply.answer)
+        })
     }
-    if !matches!(rule.get("tags"), None | Some(Json::Null | Json::Array(_))) {
-        return Err("a listed rule's tags are not a list");
-    }
-    let tags = tags_of(&rule);
-    let id = id_of(&Json::Object(rule)).ok_or("a listed rule has no id")?;
-    Ok(Some(Listed { id, tags }))
 }
 
-/// A listed rule's id; `None` when it names none.
-fn id_of(rule: &Json) -> Option<String> {
-    let id = rule.get("id")?.to_text().trim().to_owned();
-    (!id.is_empty()).then_some(id)
+/// Why the org's rules are not listed, as the failure of the page's `GET`.
+fn unlisted(why: Unlisted) -> Failure {
+    let action = format!(
+        "GET {RULES_PATH}?page%5Bsize%5D={LISTING_PAGE}&page%5Bnumber%5D={}",
+        why.page
+    );
+    let failed =
+        |status: u16, why: String| -> Failure { ApiError::new(action.clone(), status, why).into() };
+    match why.why {
+        Why::Failed(failure) => failure,
+        Why::Refused(answer) => api_error(&action, &answer).into(),
+        Why::Unreadable(answer) => failed(answer.status, not_a_listing(&answer).to_owned()),
+        Why::Repeated(status, _) => failed(status, "the listing named a page twice".to_owned()),
+        Why::Short {
+            status,
+            held,
+            expected,
+        } => failed(
+            status,
+            format!("the listing read {held} rules of the {expected} its answers count"),
+        ),
+        Why::Capped => ApiError::new(
+            format!("GET {RULES_PATH}"),
+            200,
+            format!(
+                "the org holds more than {} rules, more than deploy lists",
+                LISTING_PAGE * LISTING_PAGES
+            ),
+        )
+        .into(),
+    }
+}
+
+/// What makes *answer* no page of the listing ([`read::listed_page`]).
+fn not_a_listing(answer: &Answer) -> &'static str {
+    let body = answer.json();
+    let Some((body, items)) = body
+        .as_ref()
+        .and_then(|body| Some((body, read::items(body)?)))
+    else {
+        return "the answer is not a list of rules";
+    };
+    if read::total(body).is_none() {
+        return "the answer has no meta.page.total_count to end the listing on";
+    }
+    for rule in items {
+        if !matches!(rule, Json::Object(_)) {
+            return "a listed rule is not an object";
+        }
+        let vendors = read::is_true(rule, "isDefault") || read::is_true(rule, "isDeleted");
+        if !vendors && read::rule_tags(rule).is_err() {
+            return "a listed rule's tags are not a list";
+        }
+    }
+    "a listed rule has no id"
 }
 
 /// A rule's tags, as Datadog holds them; none when it answers no list.
@@ -3324,46 +3341,84 @@ pub fn audit_held(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::deploy::listed::Next;
+
+    /// A page of one *rule*, and the total 7.
+    fn page_of(rule: &str) -> Answer {
+        answer(
+            200,
+            &format!(r#"{{"data": [{rule}], "meta": {{"page": {{"total_count": 7}}}}}}"#),
+        )
+    }
 
     #[test]
     fn a_listing_keeps_the_custom_rules_with_an_id() {
+        let read = |rule: &str| {
+            let page = read::listed_page(&page_of(rule).json()?)?;
+            assert_eq!((page.next, page.total), (Next::End, Some(7)), "{rule}");
+            let rules = page.rules.into_iter().map(|rule| (rule.id, rule.uuids));
+            Some((rules.collect::<Vec<_>>(), page.others))
+        };
+        let one = |tags: &[&str]| {
+            let tags = tags.iter().map(|tag| (*tag).to_owned()).collect();
+            Some((vec![("a".to_owned(), tags)], Vec::new()))
+        };
         assert_eq!(
-            listed(json(r#"{"id": " a ", "tags": ["x:1", "opentide_uuid:u"]}"#)),
-            Ok(Some(Listed {
-                id: "a".to_owned(),
-                tags: vec!["x:1".to_owned(), "opentide_uuid:u".to_owned()],
-            }))
+            read(r#"{"id": " a ", "tags": [" x:1", 3, "opentide_uuid:u"]}"#),
+            one(&["x:1", "opentide_uuid:u"])
         );
-        for untagged in [r#"{"id": "a"}"#, r#"{"id": "a", "tags": null}"#] {
-            assert_eq!(
-                listed(json(untagged)),
-                Ok(Some(Listed {
-                    id: "a".to_owned(),
-                    tags: Vec::new(),
-                })),
-                "{untagged}"
-            );
+        for untagged in [
+            r#"{"id": "a"}"#,
+            r#"{"id": "a", "tags": null}"#,
+            r#"{"id": "a", "isDefault": false, "isDeleted": false}"#,
+        ] {
+            assert_eq!(read(untagged), one(&[]), "{untagged}");
         }
         for left_out in [
             r#"{"id": "a", "isDefault": true}"#,
             r#"{"id": "a", "isDeleted": true}"#,
         ] {
-            assert_eq!(listed(json(left_out)), Ok(None), "{left_out}");
+            // The total counts it too.
+            let expected = Some((Vec::new(), vec!["a".to_owned()]));
+            assert_eq!(read(left_out), expected, "{left_out}");
         }
-        for unread in [
-            r#"{"id": " "}"#,
-            r#"{"tags": []}"#,
-            r#"["a"]"#,
-            r#"{"id": "a", "tags": "x:1"}"#,
+    }
+
+    #[test]
+    fn a_page_that_cannot_be_read_says_why() {
+        for (rule, why) in [
+            (r#"{"id": " "}"#, "a listed rule has no id"),
+            (r#"{"tags": []}"#, "a listed rule has no id"),
+            (r#"{"isDefault": true}"#, "a listed rule has no id"),
+            (r#"["a"]"#, "a listed rule is not an object"),
+            (
+                r#"{"id": "a", "tags": "x:1"}"#,
+                "a listed rule's tags are not a list",
+            ),
         ] {
-            assert!(listed(json(unread)).is_err(), "{unread}");
+            let page = page_of(rule);
+            assert_eq!(read::listed_page(&page.json().unwrap()), None, "{rule}");
+            assert_eq!(not_a_listing(&page), why, "{rule}");
         }
-        assert!(
-            listed(json(
-                r#"{"id": "a", "isDefault": false, "isDeleted": false}"#
-            ))
-            .is_ok_and(|rule| rule.is_some())
-        );
+        for (body, why) in [
+            ("x", "the answer is not a list of rules"),
+            (r#"{"data": {}}"#, "the answer is not a list of rules"),
+            (
+                r#"{"data": [], "meta": {"page": {"total_count": -1}}}"#,
+                "the answer has no meta.page.total_count to end the listing on",
+            ),
+        ] {
+            assert_eq!(not_a_listing(&answer(200, body)), why, "{body}");
+        }
+    }
+
+    #[test]
+    fn a_full_page_goes_on_until_the_total() {
+        let rules: Vec<String> = (0..LISTING_PAGE)
+            .map(|n| format!(r#"{{"id":"{n}"}}"#))
+            .collect();
+        let page = read::listed_page(&page_of(&rules.join(",")).json().unwrap()).unwrap();
+        assert_eq!(page.next, Next::Counted);
     }
 
     fn tagged(id: &str, tags: &[&str]) -> Listed {
