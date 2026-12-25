@@ -2,6 +2,7 @@
 //! (`deployment.toml` `[[statuses]]`), and which runs act on which rules.
 
 use opentide_schema::FromNode;
+use opentide_schema::configuration::checks::is_a_responders;
 use opentide_schema::configuration::errors::{describe_error, model_errors};
 use opentide_schema::configuration::models::DeploymentConfiguration;
 use opentide_schema::configuration::resolve::Resolved;
@@ -191,16 +192,14 @@ fn not_a_run_strategy(name: &str) -> Option<&'static str> {
 pub struct Statuses(pub Vec<(String, StatusStrategy)>, pub Option<String>);
 
 /// Why `deployment.toml` does not match its model: every failing key, in
-/// the words a configuration check uses ([`describe_error`]), never a value.
+/// the words a configuration check uses ([`describe_error`]), never a value. A
+/// `[[responders]]` entry's fault is a warning there and none here.
 pub fn deployment_error(deployment: Node<'_>) -> Option<String> {
     let mut cx = opentide_schema::from_node::Context::new();
     let _ = DeploymentConfiguration::from_node(deployment, &mut cx);
-    let errors = cx.into_errors();
-    if errors.is_empty() {
-        return None;
-    }
-    let lines: Vec<String> = model_errors(&errors)
+    let lines: Vec<String> = model_errors(&cx.into_errors())
         .into_iter()
+        .filter(|error| !is_a_responders(&error.path))
         .map(|error| {
             let message = describe_error(error.kind, &error.message);
             let place = if error.path.is_empty() {
@@ -211,7 +210,7 @@ pub fn deployment_error(deployment: Node<'_>) -> Option<String> {
             format!("{place}: {message}")
         })
         .collect();
-    Some(format!("deployment.toml is invalid: {}", lines.join("; ")))
+    (!lines.is_empty()).then(|| format!("deployment.toml is invalid: {}", lines.join("; ")))
 }
 
 impl Statuses {
@@ -547,6 +546,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(deployment_error(valid.root_node().unwrap()), None);
+        // `validate` warns about a responder, so a run goes on.
+        let responders =
+            "statuses:\n- name: A\n  description: d\n  strategy: PREVIEW\nresponders:\n- naem: a\n";
+        let warned = opentide_schema::node::load(responders).unwrap();
+        assert_eq!(deployment_error(warned.root_node().unwrap()), None);
+        let both = opentide_schema::node::load(&format!("{responders}colour: red\n")).unwrap();
+        assert_eq!(
+            deployment_error(both.root_node().unwrap()).unwrap(),
+            "deployment.toml is invalid: colour: unknown key"
+        );
         let invalid = Statuses(Vec::new(), Some(error.clone()));
         assert_eq!(
             invalid.strategy("A"),

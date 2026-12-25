@@ -499,8 +499,10 @@ pub(crate) fn configured_in(
     let shown = format!(".opentide/configurations/platforms/{platform}.toml");
     let (_, options) = placement(repo, env, cwd);
     let workspace = super::open_for(command, options)?;
-    let config =
-        opentide_compile::config::Config::from_resolved(&workspace.configuration().resolved);
+    let config = opentide_compile::config::Config::for_platform(
+        &workspace.configuration().resolved,
+        platform,
+    );
     crate::app::release(workspace);
     let config = config.map_err(|error| Box::new(super::config_invalid(command, &error)))?;
     let tenants = opentide_compile::plan::tenants(&config, &PlatformKey::new(platform))

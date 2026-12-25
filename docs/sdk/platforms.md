@@ -107,6 +107,8 @@ url = "$ACME_URL"
 token = "$ACME_TOKEN"
 ```
 
+Put your platform's own keys in `[tenants.setup]`: your deployer gets that table and the tenant's name. An unknown key elsewhere in the file stops every command that reads it.
+
 Rules configure it under `configurations.acme`. `opentide validate` checks that block with your `configuration_model`, or your own `check_configuration`. A problem shows as `schema_validation`, such as `acme: expected an integer`.
 
 </Step>

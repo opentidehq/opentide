@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "PlatformConfiguration",
-  "description": "Merged `platforms/<id>.toml` of a platform opentide has no model for: open.",
+  "description": "Merged `platforms/<id>.toml` of a platform opentide has no model for (a\nplugin's), open in `[tenants.setup]` only.",
   "type": "object",
   "properties": {
     "modifiers": {
@@ -30,9 +30,10 @@
       }
     }
   },
+  "additionalProperties": false,
   "$defs": {
     "GenericTenant": {
-      "description": "`[[tenants]]` of a platform opentide has no model for: open.",
+      "description": "`[[tenants]]` of a platform opentide has no model for: the keys every\nplatform's tenant has. A plugin is handed the `setup` table and the name, so\nonly `setup` is open.",
       "type": "object",
       "properties": {
         "description": {
@@ -79,6 +80,7 @@
           "default": null
         }
       },
+      "additionalProperties": false,
       "required": [
         "name"
       ]

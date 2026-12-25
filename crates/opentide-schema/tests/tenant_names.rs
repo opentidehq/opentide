@@ -115,3 +115,46 @@ fn a_workspace_checks_each_platform_alone_a_plugin_s_included() {
     assert!(messages[0].starts_with("platforms/acme_siem.toml.tenants.1.name: "));
     assert!(messages[1].starts_with("platforms/splunk.toml.tenants.1.name: "));
 }
+
+#[test]
+fn a_plugins_file_takes_the_keys_a_plugin_is_handed() {
+    let resolved = toml::parse(
+        "[platforms.acme_siem.platform]\nenabled = true\n\
+         [platforms.acme_siem.extra]\na = 1\n\
+         [[platforms.acme_siem.tenants]]\nname = \"a\"\nstrategis = [\"PREVIEW\"]\n\
+         [platforms.acme_siem.tenants.setup]\nany_key = \"$KEY\"\n",
+    )
+    .unwrap();
+    let mut messages: Vec<String> = checks::workspace_issues(resolved.node())
+        .into_iter()
+        .map(|finding| finding.message)
+        .collect();
+    messages.sort();
+    assert_eq!(
+        messages,
+        [
+            "platforms/acme_siem.toml.extra: unknown key",
+            "platforms/acme_siem.toml.tenants.0.strategis: unknown key",
+        ]
+    );
+}
+
+#[test]
+fn a_document_issue_is_the_named_one_with_its_place_apart() {
+    let resolved =
+        toml::parse("deployment = 1\n[[platforms.splunk.tenants]]\nname = \"a\"\nmanuel = true\n")
+            .unwrap();
+    let named = checks::workspace_issues(resolved.node());
+    let apart = checks::document_issues(resolved.node());
+    assert_eq!(named.len(), apart.len());
+    for (finding, (file, issue)) in named.iter().zip(&apart) {
+        assert!(finding.message.starts_with(file.as_str()));
+        assert!(finding.message.ends_with(&format!(": {}", issue.message)));
+        assert_eq!(finding.code, issue.code);
+    }
+    assert!(
+        named
+            .iter()
+            .any(|finding| finding.message == "deployment.toml: the file must be a TOML table.")
+    );
+}
