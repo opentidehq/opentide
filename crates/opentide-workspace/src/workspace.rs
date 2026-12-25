@@ -1236,7 +1236,7 @@ impl Workspace {
     }
 
     /// The host's reader of the HEAD date, for a caller that gives
-    /// `validate` no [`CompileCheck`] (the language server): an exclusion's
+    /// `validate` no [`CompileCheck`](crate::validate::CompileCheck) (the language server): an exclusion's
     /// longest lifetime then counts from the same date as on the command line.
     pub fn set_head_date(&mut self, read: Option<crate::validate::HeadDate>) {
         self.head_date = read;
