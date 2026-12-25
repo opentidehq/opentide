@@ -79,8 +79,9 @@ pub fn analyze(source: &str) -> AnalyzeResult {
     );
     rejects(&index, parsed.errors.is_empty(), &lines, &mut diagnostics);
     crate::arguments::collect(&index.nodes, &broken, &lines, &mut diagnostics);
-    crate::types::collect(&index.nodes, &lines, &mut diagnostics);
-    crate::operands::collect(source, &index.nodes, &lines, &mut diagnostics);
+    let mut operands = crate::operands::Operands::new(source);
+    crate::types::collect(&index.nodes, &lines, &mut operands, &mut diagnostics);
+    operands.report(&lines, &mut diagnostics);
     crate::cim::collect(source, catalog, &lines, &mut diagnostics);
     crate::declared::collect(source, catalog, &lines, &mut diagnostics);
     // No hint in a broken stage at or after its syntax error, nor over it:

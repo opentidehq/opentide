@@ -22,6 +22,7 @@ use opentide_parse::rowan::{GreenNodeData, Language as _, NodeOrToken, TextRange
 use crate::arguments::is_aggregate_eval;
 use crate::catalog::one_typo;
 use crate::check::{quoted, shown};
+use crate::operands::{Operands, is_number};
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
 
 /// What Splunk knows of a value before the search runs.
@@ -390,16 +391,22 @@ impl Made<'_> {
 /// Reports what Splunk's type check refuses in the expressions of `nodes`, a tree's nodes in
 /// preorder. One pass, with no recursion: the last node first, so that a node's parts are done
 /// before it is.
-pub(crate) fn collect(nodes: &[SyntaxNode], lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
+// unproved(pending #5394)
+pub(crate) fn collect<'n>(
+    nodes: &'n [SyntaxNode],
+    lines: &LineIndex<'_>,
+    operands: &mut Operands<'_, 'n>,
+    out: &mut Vec<Diagnostic>,
+) {
     let mut inside: Vec<&SyntaxNode> = Vec::new();
     let mut until = None;
     for node in nodes {
         let range = node.text_range();
         let covered = until.is_some_and(|end| range.end() <= end);
-        let checked = matches!(
-            node.kind(),
-            K::WHERE_COMMAND | K::EVAL_COMMAND | K::HEAD_COMMAND
-        ) || is_aggregate_eval(node);
+        let kind = node.kind();
+        operands.see(node, kind, range);
+        let checked = matches!(kind, K::WHERE_COMMAND | K::EVAL_COMMAND | K::HEAD_COMMAND)
+            || is_aggregate_eval(node);
         if !covered && checked {
             until = Some(range.end());
         } else if !covered {
@@ -481,13 +488,14 @@ impl Walk<'_, '_> {
     }
 
     /// A node's type, from its parts in the order of the text.
+    // unproved(pending #5394)
     fn kind(&mut self, node: &SyntaxNode, parts: &[Made<'_>]) -> Kind {
         let unread = parts
             .iter()
             .any(|p| matches!(p.node.kind(), K::ERROR | K::MACRO_CALL | K::SUBSEARCH));
         match node.kind() {
             // One that is none is `crate::operands`'s to report, and has no type.
-            K::NUMBER if crate::operands::is_number(node) => Kind::Number,
+            K::NUMBER if is_number(node) => Kind::Number,
             K::NUMBER => Kind::Unknown,
             K::BOOLEAN => Kind::Value,
             K::STR => {

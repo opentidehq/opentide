@@ -120,6 +120,7 @@ fn field_list(p: &mut Parser<'_>) -> bool {
 
 /// `head [n | expression] options`, with the options also before: `head null=t (count > 5)`.
 /// Another name with a `=` is a comparison: `head user="root"`.
+// unproved(pending #5186)
 fn head(p: &mut Parser<'_>) {
     let mut until = false;
     loop {

@@ -7,100 +7,144 @@
 //! and `eval(...)` in an aggregate and in `transaction`. In the arguments of any other call
 //! (`stats sum(abs(1.2.3))`, `rename count(a:b) as c`) and in what `eval` sets, Splunk reads names.
 //!
+//! The type check's walk passes every node here, so what a node holds is read from its green tree
+//! and from the source, which allocates nothing.
+//!
 //! Verus: pending #5394
 
 use opentide_core::{Diagnostic, LineIndex, codes};
-use rowan::{NodeOrToken, TextRange, TextSize};
+use rowan::{GreenNodeData, TextRange, TextSize};
 
 use crate::check::{quoted, shown};
 use crate::lexer::number_end;
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 
-/// How the calls and operands inside a node are read.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Reading {
-    /// As names: nothing here is reported.
-    Names,
-    /// As an expression.
-    Expression,
-    /// An aggregate, or `transaction`: what `eval(...)` holds is an expression.
-    Eval,
-    /// `fieldformat`: what a call holds is an expression.
-    Calls,
-}
-
-/// Reports the operands of `nodes`, a tree's nodes in preorder, that Splunk refuses. One pass.
+/// Whether Splunk reads `node` as part of an expression: inside `eval`, `where` or `head`, a call
+/// of `fieldformat`, or `eval(...)` of an aggregate or of `transaction`, and in no subsearch
+/// inside those.
 // unproved(pending #5394)
-pub(crate) fn collect(
-    source: &str,
-    nodes: &[SyntaxNode],
-    lines: &LineIndex<'_>,
-    out: &mut Vec<Diagnostic>,
-) {
-    // How each node around the current one is read, the innermost last, with where it ends.
-    let mut around: Vec<(TextSize, Reading)> = Vec::new();
-    for node in nodes {
-        let range = node.text_range();
-        while around.pop_if(|(end, _)| *end <= range.start()).is_some() {}
-        let outer = around
-            .last()
-            .map_or(Reading::Names, |&(_, reading)| reading);
-        if let Some(reading) = reading_of(node, outer) {
-            around.push((range.end(), reading));
-        }
-        if around
-            .last()
-            .map_or(Reading::Names, |&(_, reading)| reading)
-            != Reading::Expression
-        {
-            continue;
-        }
-        let found = match node.kind() {
-            K::NUMBER if !is_count(node) => number(node),
-            K::IDENTIFIER if !is_set(node) => name(source, node),
-            _ => None,
-        };
-        if let Some((message, range)) = found {
-            out.push(Diagnostic::error(
-                codes::SPL_PARSE_ERROR,
-                message,
-                lines.range(shown(range)),
-            ));
+fn in_expression(source: &str, node: &SyntaxNode) -> bool {
+    // Whether a call, and a call of `eval`, is between `node` and the ancestor at hand.
+    let (mut in_call, mut in_eval) = (false, false);
+    for around in node.ancestors() {
+        match around.kind() {
+            K::WHERE_COMMAND | K::EVAL_COMMAND | K::HEAD_COMMAND => return true,
+            K::SUBSEARCH => return false,
+            K::AGGREGATE_ITEM => return in_eval,
+            K::FUNCTION_CALL => {
+                in_call = true;
+                in_eval |= is_eval(written_at(source, around.text_range()));
+            }
+            K::CATALOG_COMMAND => {
+                let Some(name) = around
+                    .children()
+                    .find(|n| n.kind() == K::CATALOG_COMMAND_NAME)
+                else {
+                    return false;
+                };
+                let name = written_at(source, name.text_range());
+                return name.eq_ignore_ascii_case("transaction") && in_eval
+                    || name.eq_ignore_ascii_case("fieldformat") && in_call;
+            }
+            _ => {}
         }
     }
+    false
 }
 
-/// How what `node` holds is read, where it is not as around it (`outer`).
+/// The source's text at `range`, which is a node's: the tree holds every byte of it.
+fn written_at(source: &str, range: TextRange) -> &str {
+    source
+        .get(usize::from(range.start())..usize::from(range.end()))
+        .unwrap_or_default()
+}
+
+/// Whether a call's text is a call of `eval`.
 // unproved(pending #5394)
-fn reading_of(node: &SyntaxNode, outer: Reading) -> Option<Reading> {
-    match node.kind() {
-        K::WHERE_COMMAND | K::EVAL_COMMAND | K::HEAD_COMMAND => Some(Reading::Expression),
-        K::SUBSEARCH => Some(Reading::Names),
-        K::AGGREGATE_ITEM => Some(Reading::Eval),
-        K::CATALOG_COMMAND => {
-            let name = node
-                .children()
-                .find(|n| n.kind() == K::CATALOG_COMMAND_NAME)?
-                .text()
-                .to_string();
-            if name.eq_ignore_ascii_case("transaction") {
-                Some(Reading::Eval)
-            } else if name.eq_ignore_ascii_case("fieldformat") {
-                Some(Reading::Calls)
-            } else {
-                None
+fn is_eval(call: &str) -> bool {
+    let word = call.get(..4);
+    let after = call.as_bytes().get(4);
+    word.is_some_and(|w| w.eq_ignore_ascii_case("eval"))
+        && after.is_some_and(|&b| !b.is_ascii_alphanumeric() && b != b'_')
+}
+
+/// The numbers and names that Splunk could refuse, gathered as another walk of the tree passes
+/// them: few can be, and only of those is it asked where they are read.
+pub(crate) struct Operands<'a, 'n> {
+    source: &'a str,
+    /// Where the last command or item that may hold an expression ends: only what is before it
+    /// is looked at.
+    until: TextSize,
+    seen: Vec<&'n SyntaxNode>,
+}
+
+impl<'a, 'n> Operands<'a, 'n> {
+    pub(crate) fn new(source: &'a str) -> Self {
+        Self {
+            source,
+            until: TextSize::new(0),
+            seen: Vec::new(),
+        }
+    }
+
+    /// Takes a node of the tree, of the kind `kind` at `range`, the nodes in preorder.
+    // unproved(pending #5394)
+    pub(crate) fn see(&mut self, node: &'n SyntaxNode, kind: K, range: TextRange) {
+        let inside = range.end() <= self.until;
+        let suspect = match kind {
+            K::WHERE_COMMAND
+            | K::EVAL_COMMAND
+            | K::HEAD_COMMAND
+            | K::AGGREGATE_ITEM
+            | K::CATALOG_COMMAND => {
+                self.until = self.until.max(range.end());
+                false
+            }
+            // One that is none, or with a point right after it, which may join.
+            K::NUMBER if inside => {
+                let end = usize::from(range.end());
+                self.source.as_bytes().get(end) == Some(&b'.') || !is_number(node)
+            }
+            K::IDENTIFIER if inside => holds_a_suspect(written_at(self.source, range)),
+            _ => false,
+        };
+        if suspect {
+            self.seen.push(node);
+        }
+    }
+
+    /// Reports those of the nodes seen that Splunk refuses.
+    // unproved(pending #5394)
+    pub(crate) fn report(self, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
+        for node in self.seen {
+            let found = match node.kind() {
+                K::NUMBER if !is_count(node) => in_expression(self.source, node)
+                    .then(|| number(self.source, node))
+                    .flatten(),
+                K::IDENTIFIER if !is_set(node) => in_expression(self.source, node)
+                    .then(|| name(self.source, node))
+                    .flatten(),
+                _ => None,
+            };
+            if let Some((message, range)) = found {
+                out.push(Diagnostic::error(
+                    codes::SPL_PARSE_ERROR,
+                    message,
+                    lines.range(shown(range)),
+                ));
             }
         }
-        K::FUNCTION_CALL => match outer {
-            Reading::Calls => Some(Reading::Expression),
-            Reading::Eval => node
-                .first_child()
-                .is_some_and(|callee| callee.text().to_string().eq_ignore_ascii_case("eval"))
-                .then_some(Reading::Expression),
-            Reading::Names | Reading::Expression => None,
-        },
-        _ => None,
     }
+}
+
+/// Whether a name holds a `:` or a point with a digit after it.
+// unproved(pending #5394)
+fn holds_a_suspect(name: &str) -> bool {
+    name.contains(':')
+        || name
+            .as_bytes()
+            .windows(2)
+            .any(|w| w[0] == b'.' && w[1].is_ascii_digit())
 }
 
 /// Whether the number is `head`'s count, or an option's of it, which `crate::arguments` checks.
@@ -117,7 +161,9 @@ fn is_count(node: &SyntaxNode) -> bool {
 /// Whether the name is what an `eval` sets, which Splunk reads as a name whatever it holds.
 // unproved(pending #5394)
 fn is_set(node: &SyntaxNode) -> bool {
-    node.prev_sibling().is_none() && node.parent().is_some_and(|p| p.kind() == K::ASSIGNMENT)
+    node.parent().is_some_and(|p| {
+        p.kind() == K::ASSIGNMENT && p.text_range().start() == node.text_range().start()
+    })
 }
 
 /// The text of the operand that a point right after `last` would join to it: `None` when no point
@@ -136,12 +182,6 @@ fn joined_to(last: &SyntaxToken) -> Option<String> {
     }
 }
 
-/// Whether `text` is a number that is finite: what Splunk takes of a number's form.
-// unproved(library): std's parse of a float decides
-fn is_finite(text: &str) -> bool {
-    text.parse::<f64>().is_ok_and(f64::is_finite)
-}
-
 /// `text` is no number.
 // unproved(no-promise): a message's wording
 fn no_number(text: &str) -> String {
@@ -150,65 +190,97 @@ fn no_number(text: &str) -> String {
 }
 
 /// How a `NUMBER` is written: its digits, and whether a point is before or after them.
-struct Written {
-    digits: String,
+struct Written<'a> {
+    digits: &'a str,
     leading: bool,
     trailing: bool,
     plain: bool,
-    last: SyntaxToken,
 }
 
 // unproved(pending #5394)
-fn written(node: &SyntaxNode) -> Option<Written> {
-    let tokens: Vec<SyntaxToken> = node
-        .children_with_tokens()
-        .filter_map(NodeOrToken::into_token)
-        .collect();
-    let digits = tokens.iter().find(|t| t.kind() == K::NUMBER_TOKEN)?;
-    let digits = digits.text().to_owned();
-    let last = tokens.last()?.clone();
+fn written(node: &GreenNodeData) -> Option<Written<'_>> {
+    let (mut digits, mut leading, mut trailing) = (None, false, false);
+    for token in node.children().filter_map(|c| c.into_token()) {
+        if token.kind() == K::NUMBER_TOKEN.raw() {
+            digits = Some(token.text());
+        } else if token.kind() == K::DOT.raw() {
+            leading |= digits.is_none();
+            trailing |= digits.is_some();
+        }
+    }
+    let digits = digits?;
     Some(Written {
-        leading: tokens.first()?.kind() == K::DOT,
-        trailing: tokens.len() > 1 && last.kind() == K::DOT,
-        plain: digits.bytes().all(|b| b.is_ascii_digit()),
         digits,
-        last,
+        leading,
+        trailing,
+        plain: digits.bytes().all(|b| b.is_ascii_digit()),
     })
 }
 
 /// Whether the digits and points make a number: `.5.5` and `1e5.` are none either, since a
 /// number has one point, before the exponent.
 // unproved(pending #5394)
-fn is_formed(number: &Written) -> bool {
-    number_end(&number.digits, 0) == (number.digits.len(), true)
+fn is_formed(number: &Written<'_>) -> bool {
+    number_end(number.digits, 0) == (number.digits.len(), true)
         && !(number.leading && (number.digits.contains('.') || number.trailing))
         && (!number.trailing || number.plain)
+}
+
+/// Whether a number's value is finite: what Splunk takes of a number's form. Without an
+/// exponent, fewer than 300 bytes cannot pass the largest.
+// unproved(pending #5394)
+fn is_finite(number: &Written<'_>) -> bool {
+    let exponent = number.digits.bytes().any(|b| matches!(b, b'e' | b'E'));
+    if !exponent && number.digits.len() < 300 {
+        return true;
+    }
+    let value = if number.leading {
+        format!(".{}", number.digits).parse::<f64>()
+    } else {
+        number.digits.parse::<f64>()
+    };
+    value.is_ok_and(f64::is_finite)
 }
 
 /// Whether a `NUMBER` is one, so that an expression may take its type from it.
 // unproved(pending #5394)
 pub(crate) fn is_number(node: &SyntaxNode) -> bool {
-    written(node).is_some_and(|n| is_formed(&n) && is_finite(&node.text().to_string()))
+    let green = node.green();
+    // Most are a few digits and nothing else.
+    let mut children = green.children();
+    let only = children.next().filter(|_| children.next().is_none());
+    if only
+        .and_then(|c| c.into_token())
+        .is_some_and(|t| t.text().len() < 300 && t.text().bytes().all(|b| b.is_ascii_digit()))
+    {
+        return true;
+    }
+    written(green).is_some_and(|n| is_formed(&n) && is_finite(&n))
 }
 
 /// What is wrong with a number (`NUMBER`: its digits, with a point before or after them).
 // unproved(pending #5394)
-fn number(node: &SyntaxNode) -> Option<(String, TextRange)> {
-    let number = written(node)?;
-    let text = node.text().to_string();
+fn number(source: &str, node: &SyntaxNode) -> Option<(String, TextRange)> {
+    let green = node.green();
+    let number = written(green)?;
     let range = node.text_range();
+    let text = written_at(source, range);
     if !is_formed(&number) {
-        return Some((no_number(&text), range));
+        return Some((no_number(text), range));
     }
-    if !is_finite(&text) {
-        let text = quoted(&text);
+    if !is_finite(&number) {
+        let text = quoted(text);
         let message = format!(
             "`{text}` is too large for a number: Splunk refuses the search (\"The number {text} is invalid\")"
         );
         return Some((message, range));
     }
-    let next = joined_to(&number.last)?;
-    let digits = &number.digits;
+    // Only a point right after it can join something to it.
+    if source.as_bytes().get(usize::from(range.end())) != Some(&b'.') {
+        return None;
+    }
+    let next = joined_to(&node.last_token()?)?;
+    let digits = number.digits;
     let message = if number.plain && !number.leading && !number.trailing {
         format!(
             "Splunk reads `{digits}.` as a number and refuses `{next}` right after it: write `{digits} . {next}` to join them"
@@ -217,7 +289,7 @@ fn number(node: &SyntaxNode) -> Option<(String, TextRange)> {
         format!(
             "{}; write `{} . {next}` to join them",
             no_number(&format!("{text}.")),
-            quoted(&text)
+            quoted(text)
         )
     };
     Some((message, range))
@@ -226,11 +298,15 @@ fn number(node: &SyntaxNode) -> Option<(String, TextRange)> {
 /// What is wrong with a name (`IDENTIFIER`) that a `:` or a number after a point is part of.
 // unproved(pending #5394)
 fn name(source: &str, node: &SyntaxNode) -> Option<(String, TextRange)> {
-    let token = node.first_token().filter(|t| t.kind() == K::IDENT)?;
+    let green = node.green();
+    let token = green.children().next()?.into_token()?;
+    if token.kind() != K::IDENT.raw() {
+        return None;
+    }
     let text = token.text();
-    let range = token.text_range();
-    let written = quoted(text);
+    let range = TextRange::at(node.text_range().start(), TextSize::of(text));
     if text.contains(':') {
+        let written = quoted(text);
         let message = format!(
             "`{written}`: a `:` is no part of a name in an expression, and Splunk refuses the search; write `'{written}'` for the field, or `\"{written}\"` for the text"
         );
@@ -246,23 +322,32 @@ fn name(source: &str, node: &SyntaxNode) -> Option<(String, TextRange)> {
     let end = usize::from(range.end());
     let (read, formed) = number_end(source, at);
     let number = source.get(at..read).unwrap_or_default();
-    let field = format!("write `'{written}'` for the field");
-    if !formed || !is_finite(number) {
-        let message = format!("`{written}`: {}; {field}", no_number(number));
+    let field = || format!("write `'{}'` for the field", quoted(text));
+    if !formed || !number.parse::<f64>().is_ok_and(f64::is_finite) {
+        let message = format!("`{}`: {}; {}", quoted(text), no_number(number), field());
         return Some((message, range));
     }
     let plain = number.bytes().all(|b| b.is_ascii_digit());
     // What the name goes on with, or a point after it joins: an operand, since Splunk takes an
     // operator there (`a.5.*2`).
-    let joins = joined_to(&token).is_some_and(|next| {
-        next.starts_with(['(', '"', '\'', '$']) || next.starts_with(char::is_alphanumeric)
-    });
-    let goes_on = read < end || read == end && joins;
+    let joins = || {
+        source.as_bytes().get(end) == Some(&b'.')
+            && node
+                .first_token()
+                .and_then(|t| joined_to(&t))
+                .is_some_and(|next| {
+                    next.starts_with(['(', '"', '\'', '$'])
+                        || next.starts_with(char::is_alphanumeric)
+                })
+    };
+    let goes_on = read < end || read == end && joins();
     goes_on.then(|| {
         let point = if plain { "." } else { "" };
         let message = format!(
-            "`{written}`: Splunk reads `{}{point}` after the point as a number and refuses what follows it; {field}",
-            quoted(number)
+            "`{}`: Splunk reads `{}{point}` after the point as a number and refuses what follows it; {}",
+            quoted(text),
+            quoted(number),
+            field()
         );
         (message, range)
     })

@@ -1584,6 +1584,7 @@ fn search_kind(token: Search, text: &str) -> K {
     }
 }
 
+// unproved(pending #5186)
 fn expr_kind(token: Expr) -> K {
     match token {
         Expr::Whitespace => K::WHITESPACE,
@@ -3575,10 +3576,6 @@ fn is_byte(b: &[u8], i: usize, c: u8) -> bool {
 }
 
 /// Whether byte `i` of `b` is a digit.
-#[expect(
-    clippy::manual_range_contains,
-    reason = "Verus specifies no `RangeInclusive::contains`"
-)]
 #[verus_spec(r => ensures r == digit_at(b@, i as int))]
 fn is_digit_at(b: &[u8], i: usize) -> bool {
     i < b.len() && b'0' <= b[i] && b[i] <= b'9'
@@ -8102,7 +8099,7 @@ mod tests {
             if found != before
                 && let Some((K::NUMBER_TOKEN, was)) = before
             {
-                let read = number_reference(&source[pos..]).0;
+                let read = number_reference(source.get(pos..).unwrap()).0;
                 assert_eq!(found, Some((K::NUMBER_TOKEN, read)), "{source:?} at {pos}");
                 assert!(read > was, "{source:?} at {pos}");
                 let next = source.as_bytes()[pos + was];
@@ -8125,7 +8122,7 @@ mod tests {
                     .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
                     .collect();
                 for (pos, _) in source.match_indices('1') {
-                    let (read, number) = number_reference(&source[pos..]);
+                    let (read, number) = number_reference(source.get(pos..).unwrap());
                     assert_eq!(
                         number_end(&source, pos),
                         (pos + read, number),
