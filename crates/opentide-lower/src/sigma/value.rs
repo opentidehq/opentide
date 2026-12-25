@@ -1535,17 +1535,13 @@ impl Pattern {
         Some(made)
     }
 
-    /// Whether what pySigma makes of its dashes is all that the specification does.
+    /// Whether pySigma replaces every dash of it.
     #[verus_spec(r =>
         ensures
-            r == {
-                &&& replaced(self.syms(), false, self.syms().len()) <= 3
-                &&& forall|i: int| 0 <= i < self.syms().len() ==> replaces(self.syms(), false, i) == #[trigger] replaces(self.syms(), true, i)
-            },
+            r == meaning::same_dashes(self.syms()),
     )]
     pub(super) fn same_dashes(&self) -> bool {
         let steps = self.steps();
-        let mut found = 0;
         let mut n = 0;
         proof_decl! { let ghost of = self.syms(); }
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1553,19 +1549,11 @@ impl Pattern {
                 n <= steps@.len(),
                 of == self.syms(),
                 of == step_syms(steps@),
-                found == replaced(of, false, n as nat),
-                found <= 3,
                 forall|i: int| 0 <= i < n ==> replaces(of, false, i) == #[trigger] replaces(of, true, i),
             decreases steps@.len() - n
         ))]
         while n < steps.len() {
-            if replaced_at(&steps, false, n) {
-                found += 1;
-                if found > MOST_DASHES {
-                    proof! { lemma_replaced(of, false, (n + 1) as nat, of.len()); }
-                    return false;
-                }
-            } else if replaced_at(&steps, true, n) {
+            if replaced_at(&steps, false, n) != replaced_at(&steps, true, n) {
                 return false;
             }
             n += 1;
