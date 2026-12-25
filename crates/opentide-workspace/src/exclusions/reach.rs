@@ -17,6 +17,8 @@ use opentide_schema::objects::platform::datadog::condition::{self as datadog, Op
 use opentide_schema::objects::platform::graylog::condition::{self as graylog, Expr};
 use opentide_schema::platforms::PlatformId;
 
+use super::Takes;
+
 mod eql;
 mod yaral;
 
@@ -267,6 +269,24 @@ impl Reach {
 
     fn no(row: Row, at: &[&str], find: &str, has: String) -> Self {
         Self::No(Unsafe::new(row, at, find, has))
+    }
+
+    /// Which entries the form takes, as a whole: what
+    /// [`judge`](Self::judge) holds each one to.
+    pub fn takes(&self) -> Takes {
+        let why = |why: &Unsafe| Takes::None(format!("{}. {}", why.has, why.row.wrong()));
+        match self {
+            Self::Every => Takes::Every,
+            Self::No(refused) => why(refused),
+            // The keys an entry can be on are those the refusal offers.
+            Self::Keys(_, refused) if refused.offers.is_empty() => why(refused),
+            Self::Keys(_, refused) => Takes::Keys(refused.offers.clone()),
+            Self::Yaral(rule) => match rule.takes_on() {
+                Ok(None) => Takes::Every,
+                Ok(Some(variables)) => Takes::Keys(variables),
+                Err(refused) => why(&refused),
+            },
+        }
     }
 
     /// Why `entry` could add alerts to the rule, or `None` when it is taken.

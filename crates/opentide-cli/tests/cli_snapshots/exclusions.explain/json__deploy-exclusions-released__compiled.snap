@@ -68,6 +68,7 @@ exit: 0
         }
       ],
       "error": null,
+      "lands": "rows",
       "mode": "inline",
       "note": null,
       "platform": "microsoft_defender",
@@ -77,7 +78,10 @@ exit: 0
           "compiled": "DeviceProcessEvents\n| take 1\n| where not((DeviceName =~ \"scanner.lab\"))",
           "label": null
         }
-      ]
+      ],
+      "takes": {
+        "kind": "every"
+      }
     }
   ],
   "rule": "Defender create rule",

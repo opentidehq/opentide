@@ -84,6 +84,10 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
+    // An exclusion's longest lifetime is judged against the checkout's merge
+    // base, as `opentide validate` does.
+    #[cfg(not(target_family = "wasm"))]
+    server::set_read_base(opentide_compile::git::lifetime_base);
     if cli.stdio {
         // LSP: exit 0 after `shutdown` then `exit`, 1 when the client exits
         // or closes the stream without shutting the server down.

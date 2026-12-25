@@ -15850,6 +15850,64 @@
       "title": "ExclusionsQuery",
       "type": "object"
     },
+    "ExclusionsTakes": {
+      "description": "Which entries the rule takes: any, only one on its keys, or none.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "every"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "keys"
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The fields an entry's conditions can be on (Google SecOps: the event variables)"
+            }
+          },
+          "required": [
+            "kind",
+            "fields"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "none"
+            },
+            "reason": {
+              "type": "string",
+              "description": "Why the rule takes no entry"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ]
+        }
+      ],
+      "title": "ExclusionsTakes"
+    },
     "ExclusionsPlatform": {
       "additionalProperties": false,
       "description": "The rule on one platform.",
@@ -15867,6 +15925,24 @@
         },
         "compiles": {
           "type": "boolean"
+        },
+        "lands": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "rows",
+                "events"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the filter acts: on the rows the query returns, or on each event before the rule groups them; null for a block that takes no exclusion"
+        },
+        "takes": {
+          "$ref": "#/$defs/ExclusionsTakes"
         },
         "entries": {
           "type": "array",
@@ -15907,6 +15983,8 @@
         "platform",
         "mode",
         "compiles",
+        "lands",
+        "takes",
         "entries",
         "queries",
         "note",

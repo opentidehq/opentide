@@ -187,8 +187,8 @@ pub struct Workspace {
     roots: Roots,
     config: Arc<Configuration>,
     /// The host's reader of the checkout's HEAD date
-    /// ([`Workspace::set_head_date`]).
-    head_date: Option<crate::validate::HeadDate>,
+    /// ([`Workspace::set_read_base`]).
+    read_base: Option<crate::validate::ReadBase>,
     parsed: HashMap<PathBuf, Arc<Parsed>>,
     /// Each object file that is a symbolic link, and what it resolves to.
     links: HashMap<PathBuf, PathBuf>,
@@ -991,7 +991,7 @@ impl Workspace {
         let config = config::load(fs.as_ref(), &roots)?;
         resolved(fs.as_ref(), &config);
         let mut workspace = Self {
-            head_date: None,
+            read_base: None,
             stats: Stats {
                 config_resolutions: 1,
                 config_files_read: config.files_read,
@@ -1235,20 +1235,21 @@ impl Workspace {
         &self.roots
     }
 
-    /// The host's reader of the HEAD date, for a caller that gives
-    /// `validate` no [`CompileCheck`](crate::validate::CompileCheck) (the language server): an exclusion's
-    /// longest lifetime then counts from the same date as on the command line.
-    pub fn set_head_date(&mut self, read: Option<crate::validate::HeadDate>) {
-        self.head_date = read;
+    /// The host's reader of the merge base with the default branch, for a
+    /// caller that gives `validate` no
+    /// [`CompileCheck`](crate::validate::CompileCheck) (the language server):
+    /// an exclusion's longest lifetime is then judged as on the command line.
+    pub fn set_read_base(&mut self, read: Option<crate::validate::ReadBase>) {
+        self.read_base = read;
     }
 
-    /// The date an exclusion's longest lifetime counts from: the HEAD
-    /// commit's, so that a commit's result does not change with time, else
-    /// `today` (exclusions 1.3, "Expiry").
-    pub(crate) fn reference_date(&self, today: jiff::civil::Date) -> jiff::civil::Date {
-        self.head_date
-            .and_then(|read| read(self.root()))
-            .unwrap_or(today)
+    /// What one run judges an exclusion's lifetime against, read by `given`,
+    /// else by the host's reader ([`set_read_base`](Self::set_read_base)).
+    pub(crate) fn lifetime_base(
+        &self,
+        given: Option<crate::validate::ReadBase>,
+    ) -> crate::validate::lifetime::Base {
+        crate::validate::lifetime::Base::new(given.or(self.read_base), self.root())
     }
 
     /// The workspace's folder.

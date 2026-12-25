@@ -116,6 +116,76 @@ pub fn raw_fault(target: &Target, raw: &str) -> Option<(&'static str, String)> {
     Language::of(target)?.raw_fault(raw)
 }
 
+/// Where the compiled filter acts (exclusions, "What an exclusion reaches").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lands {
+    /// On the rows the query returns.
+    Rows,
+    /// On each event, before the rule groups or orders them.
+    Events,
+}
+
+impl Lands {
+    /// As `--json` writes it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Rows => "rows",
+            Self::Events => "events",
+        }
+    }
+}
+
+/// Which entries a rule takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Takes {
+    /// Any entry.
+    Every,
+    /// Only an entry on these keys: the fields of an Elastic sequence or
+    /// `new_terms` rule, or the event variables of a Google SecOps rule.
+    Keys(Vec<String>),
+    /// No entry, and why.
+    None(String),
+}
+
+/// Where the filter of the `platform` block `block` lands; `None` for a block
+/// that takes no exclusion ([`refusal`]).
+pub fn lands(platform: PlatformId, block: Option<&Json>) -> Option<Lands> {
+    if refusal(platform.as_str(), block).is_some() {
+        return None;
+    }
+    let esql = || {
+        block
+            .and_then(|block| block.get("type"))
+            .and_then(Json::as_str)
+            == Some("esql")
+    };
+    Some(match platform {
+        PlatformId::Sentinel
+        | PlatformId::MicrosoftDefender
+        | PlatformId::Splunk
+        | PlatformId::Crowdstrike => Lands::Rows,
+        PlatformId::Elastic if esql() => Lands::Rows,
+        PlatformId::Elastic
+        | PlatformId::SentinelOne
+        | PlatformId::CarbonBlackCloud
+        | PlatformId::Harfanglab
+        | PlatformId::Sysdig
+        | PlatformId::Bitdefender
+        | PlatformId::Exabeam
+        | PlatformId::Datadog
+        | PlatformId::GoogleSecops
+        | PlatformId::Graylog => Lands::Events,
+    })
+}
+
+/// Which entries the `platform` block `block` takes.
+pub fn takes(platform: PlatformId, block: Option<&Json>) -> Takes {
+    match refusal(platform.as_str(), block) {
+        Some(why) => Takes::None(why),
+        None => Reach::of(platform, block).takes(),
+    }
+}
+
 /// What a block's entries compile into: its query, or, for an Elastic rule
 /// that is not `esql`, its `filters`, or, for a Sysdig rule, its
 /// `exceptions`, or, for a HarfangLab rule, its Sigma document; and which
@@ -1374,5 +1444,64 @@ mod tests {
                 prop_assert_eq!(regex.is_match(&other), value == other, "{}", pattern);
             }
         }
+    }
+
+    /// "What an exclusion reaches": rows after the query, else events; any
+    /// entry, only one on a key, or none with why.
+    #[test]
+    fn a_block_says_where_its_filter_lands_and_what_it_takes() {
+        use super::{Lands, Takes, lands, takes};
+        use opentide_core::json::Json;
+        use opentide_schema::platforms::PlatformId;
+        let block = |text: &str| Json::parse(text).expect("json");
+        let keys = |fields: &[&str]| Takes::Keys(fields.iter().map(|f| (*f).to_owned()).collect());
+        let at = |platform, text: &str| {
+            let block = block(text);
+            (lands(platform, Some(&block)), takes(platform, Some(&block)))
+        };
+        let (rows, events) = (Some(Lands::Rows), Some(Lands::Events));
+        assert_eq!(at(PlatformId::Sentinel, "{}"), (rows, Takes::Every));
+        assert_eq!(
+            at(PlatformId::CarbonBlackCloud, "{}"),
+            (events, Takes::Every)
+        );
+        let esql = r#"{"type":"esql"}"#;
+        assert_eq!(at(PlatformId::Elastic, esql), (rows, Takes::Every));
+        let (lands_, takes_) = at(
+            PlatformId::Sentinel,
+            r#"{"trigger":{"operator":"LessThan"}}"#,
+        );
+        assert_eq!(lands_, rows);
+        assert!(
+            matches!(&takes_, Takes::None(why) if why.contains("`trigger.operator: LessThan`")),
+            "{takes_:?}"
+        );
+        let new_terms = r#"{"type":"new_terms","new_terms":{"fields":["user.name","x.y"]}}"#;
+        assert_eq!(
+            at(PlatformId::Elastic, new_terms),
+            (events, keys(&["user.name"]))
+        );
+        let no_key = r#"{"type":"new_terms","new_terms":{"fields":["x.y"]}}"#;
+        assert!(matches!(at(PlatformId::Elastic, no_key).1, Takes::None(_)));
+        let secops = |condition: &str| {
+            format!(r#"{{"events":"$a.x = 1\n$b.y = 2","condition":"{condition}"}}"#)
+        };
+        assert_eq!(
+            at(PlatformId::GoogleSecops, &secops("$a and $b")),
+            (events, Takes::Every)
+        );
+        assert_eq!(
+            at(PlatformId::GoogleSecops, &secops("$a and !$b")).1,
+            keys(&["$a"])
+        );
+        assert!(matches!(
+            at(PlatformId::GoogleSecops, &secops("!$a and !$b")).1,
+            Takes::None(_)
+        ));
+        let ml = r#"{"type":"machine_learning"}"#;
+        assert!(matches!(
+            at(PlatformId::Elastic, ml),
+            (None, Takes::None(why)) if why.contains("cannot take exclusions")
+        ));
     }
 }

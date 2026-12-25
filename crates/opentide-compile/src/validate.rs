@@ -16,7 +16,7 @@ use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::Workspace;
 use opentide_workspace::validate::backtest::BacktestFinding;
-use opentide_workspace::validate::{CompileCheck, CompileFailure, CompileRule};
+use opentide_workspace::validate::{CompileCheck, CompileFailure, CompileRule, ReadBase};
 use rayon::prelude::*;
 
 use crate::harfanglab;
@@ -34,16 +34,6 @@ const COMPILED: [StatusStrategy; 4] = [
     StatusStrategy::Universal,
     StatusStrategy::Disablement,
 ];
-
-/// git's own variables (`GIT_DIR`, `safe.directory` through `GIT_CONFIG_*`), which place the
-/// checkout [`CompileCheck::reference_date`] reads: the trait is given no environment of the run.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "git places the checkout by the process's variables, as `RootOptions::from_env` does the workspace"
-)]
-fn process_env(name: &str) -> Option<String> {
-    std::env::var(name).ok()
-}
 
 /// The platforms' offline compilers, as `validate`'s compile check.
 #[derive(Debug, Clone, Copy, Default)]
@@ -99,8 +89,8 @@ impl CompileCheck for Compilers {
         found
     }
 
-    fn reference_date(&self, ws: &Workspace) -> Option<jiff::civil::Date> {
-        crate::git::head_date(ws.root(), &process_env)
+    fn read_base(&self) -> Option<ReadBase> {
+        Some(crate::git::lifetime_base)
     }
 
     fn backtest(

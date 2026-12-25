@@ -159,32 +159,6 @@ exit: 1
         "yaml_line": 47
       },
       {
-        "code": "exclusion_lifetime",
-        "column": 18,
-        "context": {},
-        "end_column": 28,
-        "end_line": 53,
-        "explain": "opentide explain exclusion_lifetime",
-        "field_path": [
-          "configurations",
-          "sentinel",
-          "exclusions",
-          "4",
-          "expires"
-        ],
-        "file_path": "<WS>/objects/rules/rule-0001-sentinel-kql.yaml",
-        "fix": null,
-        "help": null,
-        "line": 53,
-        "message": "exclusion `forever` expires 2999-01-01, more than 365 days after <TODAY>",
-        "object_type": "rule",
-        "object_uuid": "00000000-0000-4000-8003-000000000001",
-        "path": "objects/rules/rule-0001-sentinel-kql.yaml",
-        "severity": "error",
-        "suggestion": null,
-        "yaml_line": 52
-      },
-      {
         "code": "exclusion_let",
         "column": 9,
         "context": {},
@@ -221,19 +195,49 @@ exit: 1
       "wall_ms": 0.0,
       "workers": "<CORES>"
     },
-    "warnings": []
+    "warnings": [
+      {
+        "code": "exclusion_lifetime",
+        "column": 18,
+        "context": {},
+        "end_column": 28,
+        "end_line": 53,
+        "explain": "opentide explain exclusion_lifetime",
+        "field_path": [
+          "configurations",
+          "sentinel",
+          "exclusions",
+          "4",
+          "expires"
+        ],
+        "file_path": "<WS>/objects/rules/rule-0001-sentinel-kql.yaml",
+        "fix": null,
+        "help": null,
+        "line": 53,
+        "message": "exclusion `forever` expires 2999-01-01, more than 365 days after <TODAY> (there is no merge base with the default branch to tell whether it is new)",
+        "object_type": "rule",
+        "object_uuid": "00000000-0000-4000-8003-000000000001",
+        "path": "objects/rules/rule-0001-sentinel-kql.yaml",
+        "severity": "warning",
+        "suggestion": null,
+        "yaml_line": 52
+      }
+    ]
   },
   "schema_version": 1,
   "status": "failed",
   "summary": {
-    "errors": 6,
+    "errors": 5,
     "files": 1,
     "fixable": 0,
     "objects": 12,
     "queries": 10,
-    "warning_files": 0,
-    "warnings": 0
+    "warning_files": 1,
+    "warnings": 1
   },
+  "warnings": [
+    "Validation reported warnings"
+  ],
   "workspace": "<WS>"
 }
 

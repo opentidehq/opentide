@@ -43,10 +43,15 @@ exit: 1
         }
       ],
       "error": "exclusion_unsupported: a YARA rule of harfanglab cannot take exclusions, so an exclusion that applies on tenant lab would not",
+      "lands": null,
       "mode": "inline",
       "note": "a harfanglab rule holds no query to show",
       "platform": "harfanglab",
-      "queries": []
+      "queries": [],
+      "takes": {
+        "kind": "none",
+        "reason": "a YARA rule of harfanglab cannot take exclusions"
+      }
     }
   ],
   "rule": "HarfangLab YARA rule",
