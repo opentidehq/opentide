@@ -76,10 +76,14 @@ pub ghost struct Page {
 // What a rule defines, and what Falco's own rules do. Each is looked up by a
 // function that is trusted to, and tested.
 /// The event source of a rule.
-pub uninterp spec fn source_of(d: Definitions) -> Text;
+pub open spec fn source_of(d: Definitions) -> Text {
+    d.source@
+}
 
 /// Whether no macro and no list of the rule is missing among its definitions.
-pub uninterp spec fn is_complete(d: Definitions) -> bool;
+pub open spec fn is_complete(d: Definitions) -> bool {
+    d.complete
+}
 
 /// The condition of a macro: the rule's own, or that of Falco's default rules.
 /// The name `opentide_falco::TUNED_RULE` is the condition a fragment is added to.

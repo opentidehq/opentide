@@ -12,6 +12,7 @@
 mod compare;
 mod constant;
 mod field;
+mod list;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod number;
@@ -168,6 +169,8 @@ pub(crate) fn excepted(
 }
 
 /// A text that spans are into, and how far on the spans are.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy)]
 struct Text<'t> {
     text: &'t str,
@@ -196,8 +199,26 @@ impl<'t> Text<'t> {
     fn part(self, at: ByteSpan) -> &'t str {
         self.text.get(at.start..at.end).unwrap_or_default()
     }
+}
 
+verus! {
+
+/// The page the meaning speaks of.
+spec fn page(of: Text<'_>) -> meaning::Page {
+    meaning::Page { text: of.text@, shift: of.shift as nat }
+}
+
+} // verus!
+
+#[verus_verify]
+impl<'t> Text<'t> {
     /// The text of a part of the tree.
+    // unproved(no-promise): which text a place has, without the blanks around it
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r@ == meaning::wording(page(self), of),
+    )]
     fn of(self, of: Span) -> &'t str {
         self.part(self.span(of))
     }

@@ -6,10 +6,11 @@
 //! what comes out
 
 use opentide_core::ByteSpan;
-use opentide_falco::expr::{Expr, Span, unescape_str};
+use opentide_falco::expr::Expr;
 
 use super::constant::{self, Read};
 use super::field::{Cannot, Kind, Many, Operand, Ty, operand};
+use super::list::{MAX_ITEMS, Reader, Right};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     Sort, allowed, comparable, is_order, join_in, operator_in, sign_in, takes_list, text_in,
@@ -24,9 +25,6 @@ use opentide_semantics::text::find;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
-
-/// How many items one comparison may take from its lists.
-const MAX_ITEMS: usize = 20_000;
 
 /// What a test does with one value.
 #[derive(Clone, Copy)]
@@ -553,14 +551,6 @@ fn how(left: &Operand, base: &str, join: Join, modifier: Option<Join>, test: Tes
     }
 }
 
-/// What stands on the right.
-enum Right {
-    Values(Vec<String>),
-    Field(Box<Operand>),
-    /// A list nobody gave.
-    Unresolved(String),
-}
-
 impl Work<'_> {
     fn placed(&self, of: Predicate, at: ByteSpan) -> Predicate {
         of.at(self.session.place(at), self.session.via())
@@ -602,79 +592,6 @@ impl Work<'_> {
         self.placed(made, at)
     }
 
-    /// The items of a list, those of the lists it names among them.
-    fn items(&mut self, name: &str, above: &mut Vec<String>, into: &mut Vec<String>) -> bool {
-        let definitions = self.definitions;
-        let catalog = self.catalog;
-        let items = match definitions.lists.get(name) {
-            Some(items) => items,
-            None => match catalog.lists.get(name) {
-                Some(list) if definitions.default_rules => &list.items,
-                _ => return false,
-            },
-        };
-        self.session.used(format!("list::{name}"));
-        above.push(name.to_owned());
-        for item in items {
-            if into.len() >= MAX_ITEMS {
-                break;
-            }
-            if item.starts_with(['"', '\'']) {
-                let bytes = unescape_str(item.as_bytes()).unwrap_or_else(|_| item.clone().into());
-                into.push(String::from_utf8_lossy(&bytes).into_owned());
-            } else if above.contains(item) || !self.items(item, above, into) {
-                into.push(item.clone());
-            }
-        }
-        above.pop();
-        true
-    }
-
-    /// The values written between parentheses, or as a list's name.
-    fn right(
-        &mut self,
-        of: &Expr,
-        text: Written<'_>,
-        in_list_position: bool,
-    ) -> Result<Right, Cannot> {
-        // A list's name is bare: Falco replaces its text, not a quoted one.
-        let bare = |value: &str, at: &Span| text.of(*at) == value;
-        let mut values = Vec::new();
-        match of {
-            Expr::Value(value, at) => {
-                let named = bare(value, at) && self.items(value, &mut Vec::new(), &mut values);
-                if !named {
-                    if in_list_position && !self.definitions.complete && bare(value, at) {
-                        return Ok(Right::Unresolved(value.clone()));
-                    }
-                    values.push(value.clone());
-                } else if values.len() != 1 {
-                    // Falco puts the items in the list's place, and no
-                    // parentheses are around them.
-                    return Err(Cannot::new("list", Why::Closed, Kind::Refused));
-                }
-            }
-            Expr::List(items, _) => {
-                for (value, at) in items {
-                    if !(bare(value, at) && self.items(value, &mut Vec::new(), &mut values)) {
-                        values.push(value.clone());
-                    }
-                }
-            }
-            field => {
-                return Ok(Right::Field(Box::new(operand(
-                    self.definitions,
-                    field,
-                    MAX_NEST,
-                )?)));
-            }
-        }
-        if values.len() >= MAX_ITEMS {
-            return Err(Cannot::new("list", Why::Unsupported, Kind::TooDeep));
-        }
-        Ok(Right::Values(values))
-    }
-
     /// `field op value`.
     pub(super) fn binary(
         &mut self,
@@ -697,17 +614,32 @@ impl Work<'_> {
             Ok(left) => left,
             Err(cannot) => return self.beyond(&cannot, text, at),
         };
-        let right = match self.right(right, text, operator.listed()) {
-            Ok(right) => right,
-            Err(cannot) => return self.beyond(&cannot, text, at),
+        let mut reader = Reader {
+            definitions: self.definitions,
+            steps: MAX_ITEMS,
+            used: Vec::new(),
         };
+        let right = reader.right(right, text, operator.listed());
+        for name in reader.used {
+            self.session.used(format!("list::{name}"));
+        }
         let values = match right {
-            Right::Unresolved(name) => {
+            Err(kind) => {
+                let why = match kind {
+                    Kind::Refused => Why::Closed,
+                    _ => Why::Unsupported,
+                };
+                return self.beyond(&Cannot::new("list", why, kind), text, at);
+            }
+            Ok(Right::Unresolved(name)) => {
                 let cannot = Cannot::new(&name, Why::Unresolved, Kind::ByAnything);
                 return self.cannot(&cannot, vec![left.term], at);
             }
-            Right::Field(right) => return self.fields(left, base, operator, *right, at, whole()),
-            Right::Values(values) => values,
+            Ok(Right::Of(right)) => match operand(self.definitions, right, MAX_NEST) {
+                Ok(right) => return self.fields(left, base, operator, right, at, whole()),
+                Err(cannot) => return self.beyond(&cannot, text, at),
+            },
+            Ok(Right::Texts(values)) => values,
         };
         if is_name(&left) {
             // Without the name in the event, the addresses the value has in
