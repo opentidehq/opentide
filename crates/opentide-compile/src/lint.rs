@@ -100,3 +100,76 @@ impl TenantReach for Routes<'_> {
         .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Splunk with a tenant for each strategy, Sentinel with none.
+    fn resolved() -> Resolved {
+        let status = |name: &str, strategy: &str| {
+            format!(
+                "[[deployment.statuses]]\nname = \"{name}\"\nstrategy = \"{strategy}\"\ndescription = \"d\"\n"
+            )
+        };
+        let statuses = [
+            status("STAGING", "PREVIEW"),
+            status("PRODUCTION", "RELEASE"),
+            status("EVERYWHERE", "UNIVERSAL"),
+            status("DISABLED", "DISABLEMENT"),
+            status("REMOVED", "DELETION"),
+            status("DESIGN", "INERT"),
+        ];
+        let text = "[platforms.sentinel.platform]\nenabled = true\n\
+             [platforms.splunk.platform]\nenabled = true\n\
+             [[platforms.splunk.tenants]]\nname = \"lab\"\nstrategies = [\"PREVIEW\"]\n\
+             [[platforms.splunk.tenants]]\nname = \"live\"\nstrategies = [\"RELEASE\"]\n"
+            .to_owned()
+            + &statuses.concat();
+        Resolved {
+            tree: opentide_schema::configuration::toml::parse(&text).unwrap(),
+            parsed: 1,
+            exclusions: std::sync::Arc::default(),
+            lint_layers: std::sync::Arc::default(),
+            sysdig_rule_sources: std::sync::Arc::default(),
+        }
+    }
+
+    #[test]
+    fn a_platform_has_tenants_when_its_file_names_one() {
+        let resolved = resolved();
+        let routes = Routes::new(&resolved);
+        assert!(routes.has_tenants("splunk"));
+        assert!(!routes.has_tenants("sentinel"));
+        assert!(!routes.has_tenants("a_plugin"));
+    }
+
+    /// Whether a block of a status alerts somewhere, and on which tenants.
+    #[test]
+    fn a_blocks_status_decides_whether_it_runs_and_where() {
+        let resolved = resolved();
+        let routes = Routes::new(&resolved);
+        let of = |block: &str| {
+            let block = opentide_core::node::load(block).unwrap();
+            let block = block.root_node().unwrap();
+            (routes.runs(block), routes.tenants("splunk", block))
+        };
+        let on = |names: &[&str]| {
+            names
+                .iter()
+                .map(|&name| name.to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(of("status: STAGING"), (true, on(&["lab"])));
+        assert_eq!(of("status: PRODUCTION"), (true, on(&["live"])));
+        assert!(of("status: EVERYWHERE").0);
+        for status in ["DISABLED", "REMOVED", "DESIGN"] {
+            assert!(!of(&format!("status: {status}")).0, "{status}");
+        }
+        // A status that maps to nothing, and none.
+        assert_eq!(of("status: TYPO"), (true, on(&[])));
+        assert_eq!(of("query: a"), (true, on(&[])));
+        // The block's own list narrows it down.
+        assert_eq!(of("status: PRODUCTION\ntenants: [lab]").1, on(&[]));
+    }
+}

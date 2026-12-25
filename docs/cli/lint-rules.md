@@ -106,7 +106,6 @@ The evasion lints build on the [Adversarial Detection Engineering framework](htt
 | [`falco_unknown_rule`](#falco_unknown_rule) | reliability | warning | Sysdig Secure | A tuning (`append_to_rule`) names a rule the Falco default rules do not define: Falco refuses the append, and on Sysdig the tenant must have that rule. |
 | [`falco_unsafe_na_check`](#falco_unsafe_na_check) | reliability | warning | Sysdig Secure | A `ka.` or `jevt.` field compared with `<NA>`, which Falco warns about: the field may hold that text. |
 | [`falco_value_type`](#falco_value_type) | reliability | warning | Sysdig Secure | The value cannot be parsed as the field's type (a number, `true` or `false`, an IP address or network, a hex string for `bcontains`); Falco refuses to load the rule. |
-| [`false_positives_empty`](#false_positives_empty) | triage | info | Elastic Security, HarfangLab | The rule says nothing about its false alarms. |
 | [`filename_mismatch`](#filename_mismatch) | hygiene | warning | All | The file name does not follow the convention. |
 | [`filename_pattern`](#filename_pattern) | hygiene | warning | All | The file name does not match the configured pattern. |
 | [`google_secops_live_frequency_unavailable`](#google_secops_live_frequency_unavailable) | portability | warning | Google Security Operations | `run_frequency` is `LIVE` on a multi-event rule: Google stores `LIVE_CUSTOMIZABLE`, so the block differs from the tenant on every deploy. |
@@ -4771,74 +4770,6 @@ falco_value_type = "off"
 ### Sources
 
 - [https://falco.org/docs/concepts/rules/conditions/](https://falco.org/docs/concepts/rules/conditions/)
-
-## false_positives_empty
-
-The rule says nothing about its false alarms.
-
-Severity: info. Group: triage. Platforms: Elastic Security, HarfangLab.
-
-**Nothing about false alarms.** Whoever wrote the rule usually knows one harmless cause. The analyst who gets the alert does not.
-
-### Reported
-
-It tells the analyst nothing.
-
-```yaml
-elastic:
-  status: PRODUCTION
-  type: eql
-  language: eql
-  scheduling:
-    interval: 5m
-    lookback: 10m
-  query: process where process.name == "reg.exe"
-  false_positives:
-    - Unknown
-```
-
-### Not reported
-
-A cause, and how to tell.
-
-```yaml
-elastic:
-  status: PRODUCTION
-  type: eql
-  language: eql
-  scheduling:
-    interval: 5m
-    lookback: 10m
-  query: process where process.name == "reg.exe"
-  false_positives:
-    - Backup agents that read the registry hive each night, started by svc_backup
-```
-
-### How to fix
-
-Name one harmless cause, and how to recognise it.
-
-### How it is found
-
-Reads the fields a rule has for this: `configurations.elastic.false_positives` and `configurations.harfanglab.sigma.false_positives`. The rule is reported when they are missing, empty, or hold only one of these, in any letter case and with or without a full stop: `unknown`, `none`, `none known`, `unlikely`, `n/a`, `na`, `tbd`, `todo`, `-`. One cause in either field is enough. Not reported: a rule with neither block, which has nowhere to write it.
-
-### When to ignore it
-
-The behaviour has no harmless cause. Say that in a sentence of your own, and the finding goes away.
-
-### Change its level
-
-In `.opentide/configurations/lint.toml`:
-
-```toml
-[codes]
-false_positives_empty = "off"
-```
-
-### Measured on public rules
-
-- SigmaHQ/sigma: 1953 findings in 3779 rules. A lookup.
-- elastic/detection-rules: 1259 findings in 2349 rules. A lookup.
 
 ## filename_mismatch
 

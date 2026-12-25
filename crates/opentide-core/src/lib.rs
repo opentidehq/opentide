@@ -4253,8 +4253,6 @@ pub mod codes {
             => "A tenant's `[tenants.backtest]` value is of the wrong type (a `native_jobs` that is not a boolean, a credential written as a literal secret instead of a `$NAME` placeholder), or `backtest.toml` is not valid TOML or has a value of the wrong type or out of range: a level, a duration, a number, a date, a rule UUID, an empty or blank name, reason or owner.";
         TECHNIQUE_REMOVED = "technique_removed"
             => "The object names an ATT&CK technique that has been removed.";
-        FALSE_POSITIVES_EMPTY = "false_positives_empty"
-            => "The rule says nothing about its false alarms.";
         QUERY_COPIED = "query_copied"
             => "Two rules on one platform run the same query.";
 

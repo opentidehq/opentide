@@ -17,7 +17,7 @@ exit: 1
     "rules"
   ],
   "command": "lint",
-  "count": 26,
+  "count": 24,
   "duration_ms": 0,
   "error": "Catalogue lint found issues",
   "exit_code": 1,
@@ -292,53 +292,6 @@ exit: 1
       "severity": "info",
       "uuid": "00000000-0000-4000-8003-0000005d1a90",
       "yaml_line": 2
-    },
-    {
-      "assumes": [],
-      "check": "rules",
-      "code": "false_positives_empty",
-      "column": 5,
-      "end_column": 10,
-      "end_line": 28,
-      "explain": "opentide explain false_positives_empty",
-      "field_path": [
-        "configurations",
-        "harfanglab",
-        "sigma"
-      ],
-      "fix": null,
-      "group": "triage",
-      "help": "name one harmless cause in `false_positives`, and how to recognise it (https://opentide.org/docs/cli/lint-rules/false_positives_empty/)",
-      "level_from": "default",
-      "line": 28,
-      "message": "The rule names no harmless cause of its alerts: whoever gets one starts from nothing",
-      "path": "objects/rules/rule-0007-harfanglab-deploy-only.yaml",
-      "severity": "info",
-      "uuid": "00000000-0000-4000-8003-000000000007",
-      "yaml_line": 27
-    },
-    {
-      "assumes": [],
-      "check": "rules",
-      "code": "false_positives_empty",
-      "column": 3,
-      "end_column": 10,
-      "end_line": 23,
-      "explain": "opentide explain false_positives_empty",
-      "field_path": [
-        "configurations",
-        "elastic"
-      ],
-      "fix": null,
-      "group": "triage",
-      "help": "name one harmless cause in `false_positives`, and how to recognise it (https://opentide.org/docs/cli/lint-rules/false_positives_empty/)",
-      "level_from": "default",
-      "line": 23,
-      "message": "The rule names no harmless cause of its alerts: whoever gets one starts from nothing",
-      "path": "objects/rules/rule-0009-elastic-kql.yaml",
-      "severity": "info",
-      "uuid": "00000000-0000-4000-8003-000000000009",
-      "yaml_line": 22
     },
     {
       "assumes": [],
@@ -619,9 +572,9 @@ exit: 1
     "allowed": 0,
     "errors": 0,
     "files": 12,
-    "findings": 26,
+    "findings": 24,
     "fixed": 0,
-    "notes": 14,
+    "notes": 12,
     "warnings": 12
   }
 }

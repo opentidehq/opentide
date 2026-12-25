@@ -14,7 +14,7 @@ findings: 209
   microsoft_defender_unprojected_output | info | objects/rules/covert-beacon-rule-0114.yaml | 64 | 9
   microsoft_defender_unprojected_output | info | objects/rules/covert-beacon-rule-0641.yaml | 48 | 9
   microsoft_defender_unprojected_output | info | objects/rules/covert-dropper-rule-0382.yaml | 81 | 9
-  microsoft_defender_unprojected_output | info | objects/rules/covert-exfiltration-rule-0175.yaml | 83 | 9
+  microsoft_defender_unprojected_output | info | objects/rules/covert-exfiltration-rule-0175.yaml | 81 | 9
   lucene_escape | warning | objects/rules/covert-exfiltration-rule-0176.yaml | 52 | 31
   microsoft_defender_unprojected_output | info | objects/rules/covert-exfiltration-rule-0263.yaml | 58 | 9
   microsoft_defender_unprojected_output | info | objects/rules/covert-implant-rule-0016.yaml | 37 | 9
@@ -130,7 +130,7 @@ findings: 209
   microsoft_defender_unprojected_output | info | objects/rules/rapid-spray-rule-0489.yaml | 69 | 9
   eql_regex | warning | objects/rules/rapid-spray-rule-0512.yaml | 60 | 40
   microsoft_defender_unprojected_output | info | objects/rules/rapid-tunnel-rule-0310.yaml | 61 | 9
-  esql_group_by_column | warning | objects/rules/rapid-tunnel-rule-0310.yaml | 94 | 7
+  esql_group_by_column | warning | objects/rules/rapid-tunnel-rule-0310.yaml | 92 | 7
   eql_expression_depth | warning | objects/rules/rapid-tunnel-rule-0359.yaml | 81 | 271
   microsoft_defender_unprojected_output | info | objects/rules/rapid-tunnel-rule-0486.yaml | 59 | 9
   microsoft_defender_unprojected_output | info | objects/rules/rapid-tunnel-rule-0534.yaml | 52 | 9
@@ -154,7 +154,7 @@ findings: 209
   microsoft_defender_unprojected_output | info | objects/rules/rogue-harvest-rule-0473.yaml | 75 | 9
   esql_unavailable | info | objects/rules/rogue-implant-rule-0330.yaml | 46 | 34
   microsoft_defender_unprojected_output | info | objects/rules/rogue-injection-rule-0109.yaml | 67 | 9
-  risk_band | warning | objects/rules/rogue-injection-rule-0428.yaml | 73 | 5
+  risk_band | warning | objects/rules/rogue-injection-rule-0428.yaml | 71 | 5
   microsoft_defender_unprojected_output | info | objects/rules/rogue-injection-rule-0576.yaml | 48 | 9
   microsoft_defender_unprojected_output | info | objects/rules/rogue-pivot-rule-0116.yaml | 68 | 9
   lucene_lowercase_operator | warning | objects/rules/rogue-pivot-rule-0233.yaml | 59 | 28
@@ -212,7 +212,7 @@ findings: 209
   yaml_parse | error | objects/threats/encoded-exfiltration-threat-0030.yaml | - | -
   filename_mismatch | warning | objects/threats/hidden-downgrade-threat-0005-v2.yaml | 1 | -
   yaml_parse | error | objects/rules/covert-implant-rule-0021.yaml | 58 | 1
-  yaml_parse | error | objects/rules/covert-tunnel-rule-0022.yaml | 75 | 1
+  yaml_parse | error | objects/rules/covert-tunnel-rule-0022.yaml | 73 | 1
   yaml_parse | error | objects/rules/encoded-tunnel-rule-0030.yaml | 71 | 1
   filename_mismatch | warning | objects/rules/renamed-1.yaml | 1 | -
   name_missing | error | objects/rules/scheduled-exfiltration-rule-0027.yaml | 1 | -
@@ -250,7 +250,7 @@ findings: 209
   microsoft_defender_unprojected_output | info | objects/rules/covert-beacon-rule-0114.yaml | 64 | -
   microsoft_defender_unprojected_output | info | objects/rules/covert-beacon-rule-0641.yaml | 48 | -
   microsoft_defender_unprojected_output | info | objects/rules/covert-dropper-rule-0382.yaml | 81 | -
-  microsoft_defender_unprojected_output | info | objects/rules/covert-exfiltration-rule-0175.yaml | 83 | -
+  microsoft_defender_unprojected_output | info | objects/rules/covert-exfiltration-rule-0175.yaml | 81 | -
   lucene_escape | minor | objects/rules/covert-exfiltration-rule-0176.yaml | 52 | -
   microsoft_defender_unprojected_output | info | objects/rules/covert-exfiltration-rule-0263.yaml | 58 | -
   microsoft_defender_unprojected_output | info | objects/rules/covert-implant-rule-0016.yaml | 37 | -
@@ -366,7 +366,7 @@ findings: 209
   microsoft_defender_unprojected_output | info | objects/rules/rapid-spray-rule-0489.yaml | 69 | -
   eql_regex | minor | objects/rules/rapid-spray-rule-0512.yaml | 60 | -
   microsoft_defender_unprojected_output | info | objects/rules/rapid-tunnel-rule-0310.yaml | 61 | -
-  esql_group_by_column | minor | objects/rules/rapid-tunnel-rule-0310.yaml | 94 | -
+  esql_group_by_column | minor | objects/rules/rapid-tunnel-rule-0310.yaml | 92 | -
   eql_expression_depth | minor | objects/rules/rapid-tunnel-rule-0359.yaml | 81 | -
   microsoft_defender_unprojected_output | info | objects/rules/rapid-tunnel-rule-0486.yaml | 59 | -
   microsoft_defender_unprojected_output | info | objects/rules/rapid-tunnel-rule-0534.yaml | 52 | -
@@ -390,7 +390,7 @@ findings: 209
   microsoft_defender_unprojected_output | info | objects/rules/rogue-harvest-rule-0473.yaml | 75 | -
   esql_unavailable | info | objects/rules/rogue-implant-rule-0330.yaml | 46 | -
   microsoft_defender_unprojected_output | info | objects/rules/rogue-injection-rule-0109.yaml | 67 | -
-  risk_band | minor | objects/rules/rogue-injection-rule-0428.yaml | 73 | -
+  risk_band | minor | objects/rules/rogue-injection-rule-0428.yaml | 71 | -
   microsoft_defender_unprojected_output | info | objects/rules/rogue-injection-rule-0576.yaml | 48 | -
   microsoft_defender_unprojected_output | info | objects/rules/rogue-pivot-rule-0116.yaml | 68 | -
   lucene_lowercase_operator | minor | objects/rules/rogue-pivot-rule-0233.yaml | 59 | -
@@ -448,7 +448,7 @@ findings: 209
   yaml_parse | major | objects/threats/encoded-exfiltration-threat-0030.yaml | 1 | -
   filename_mismatch | minor | objects/threats/hidden-downgrade-threat-0005-v2.yaml | 1 | -
   yaml_parse | major | objects/rules/covert-implant-rule-0021.yaml | 58 | -
-  yaml_parse | major | objects/rules/covert-tunnel-rule-0022.yaml | 75 | -
+  yaml_parse | major | objects/rules/covert-tunnel-rule-0022.yaml | 73 | -
   yaml_parse | major | objects/rules/encoded-tunnel-rule-0030.yaml | 71 | -
   filename_mismatch | minor | objects/rules/renamed-1.yaml | 1 | -
   name_missing | major | objects/rules/scheduled-exfiltration-rule-0027.yaml | 1 | -

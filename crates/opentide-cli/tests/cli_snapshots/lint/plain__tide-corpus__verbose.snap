@@ -126,15 +126,6 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
   │
   ╰─ help: add the missing keys under metadata
 
-note[false_positives_empty]: The rule names no harmless cause of its alerts: whoever gets one starts from nothing
-   ╭─▶ objects/rules/rule-0007-harfanglab-deploy-only.yaml:28:5
-   │
-27 │     action: Alert
-28 │     sigma:
-   │     ━━━━━
-   │
-   ╰─ help: name one harmless cause in `false_positives`, and how to recognise it
-
 warning[filename_mismatch]: Filename "rule-0008-staging-promote.yaml" does not match slugify(name)="staging-promote-rule"
   ╭─▶ objects/rules/rule-0008-staging-promote.yaml:1
   │
@@ -164,15 +155,6 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
   │ ━━━━━━━━
   │
   ╰─ help: add the missing keys under metadata
-
-note[false_positives_empty]: The rule names no harmless cause of its alerts: whoever gets one starts from nothing
-   ╭─▶ objects/rules/rule-0009-elastic-kql.yaml:23:3
-   │
-22 │ configurations:
-23 │   elastic:
-   │   ━━━━━━━
-   │
-   ╰─ help: name one harmless cause in `false_positives`, and how to recognise it
 
 warning[filename_mismatch]: Filename "rule-0013-sysdig-falco.yaml" does not match slugify(name)="sysdig-falco-rule"
   ╭─▶ objects/rules/rule-0013-sysdig-falco.yaml:1
@@ -205,7 +187,7 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
   ╰─ help: add the missing keys under metadata
 
 skipped: query_slow_measured: `[queries] max_runtime` is not set in lint.toml, so no run is too long
-! 26 findings in 12 files · 12 warnings, 14 notes
+! 24 findings in 12 files · 12 warnings, 12 notes
 → opentide lint --fix · rename 12 files to match their names
 
 ━━━ stderr · empty

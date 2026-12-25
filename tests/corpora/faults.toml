@@ -981,18 +981,6 @@ isolated = true
 note = "isolated so the combined workspace the goldens record stays as it was"
 
 [[kind]]
-id = "lint-false-positives-empty"
-codes = ["false_positives_empty"]
-severity = "info"
-command = ["lint"]
-target = { family = "rule", platform = "elastic" }
-ops = [
-    { op = "set", path = "configurations.elastic.false_positives", value = ["Unknown"] },
-]
-isolated = true
-note = "isolated so the combined workspace the goldens record stays as it was"
-
-[[kind]]
 id = "lint-metadata-recommended"
 codes = ["metadata_recommended"]
 severity = "info"

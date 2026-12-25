@@ -1,7 +1,6 @@
 //! The `rules` check's lints that read one object file (RFC 0048, "Rule
-//! hygiene, triage and tests"): `technique_removed` and
-//! `false_positives_empty`. What each reports, and its examples, are its page
-//! in specifications, `lints/pages/`.
+//! hygiene, triage and tests"): `technique_removed`. What it reports, and its
+//! examples, are its page in specifications, `lints/pages/`.
 //!
 //! The offsets come from `Document::span` and the edits go in through
 //! [`crate::fix`], both proved.
@@ -18,7 +17,7 @@ use opentide_schema::vocab::{Vocabulary, bundled};
 
 use super::{Draft, Record, codes};
 use crate::diagnostic::{Fix, TextEdit};
-use crate::fields::{role_nodes, schema_id};
+use crate::fields::role_nodes;
 
 /// The findings on `record`, parsed to `document`.
 // unproved(pending #5382)
@@ -26,9 +25,7 @@ pub(super) fn findings(record: &Record, document: &Document) -> Vec<Draft> {
     let Some(root) = document.root_node() else {
         return Vec::new();
     };
-    let mut found = removed_techniques(record, document, root);
-    found.extend(no_false_positives(record, document, root));
-    found
+    removed_techniques(record, document, root)
 }
 
 /// One finding for each technique of the object that ATT&CK removed. A
@@ -168,87 +165,6 @@ impl Advice {
             help,
             replacement,
         }
-    }
-}
-
-/// The fields of a rule 1.x that say what else sets it off: each platform's
-/// block, and the list in it.
-const FALSE_POSITIVES: [&[&str]; 2] = [
-    &["configurations", "elastic", "false_positives"],
-    &["configurations", "harfanglab", "sigma", "false_positives"],
-];
-
-/// Texts that fill the field and say nothing, in lower case, without a full
-/// stop.
-const SAYS_NOTHING: [&str; 9] = [
-    "unknown",
-    "none",
-    "none known",
-    "unlikely",
-    "n/a",
-    "na",
-    "tbd",
-    "todo",
-    "-",
-];
-
-/// One finding for a rule with a field for its false alarms and no cause in
-/// any: at the first field it wrote, else at the block that lacks it. A rule
-/// whose platforms have no such field has nowhere to write one.
-// unproved(pending #5382)
-fn no_false_positives(record: &Record, document: &Document, root: Node<'_>) -> Option<Draft> {
-    if !schema_id(root)?.starts_with("rule::") {
-        return None;
-    }
-    let mut written: Option<Vec<String>> = None;
-    let mut lacking: Option<Vec<String>> = None;
-    for path in FALSE_POSITIVES {
-        let (key, block) = path.split_last()?;
-        let block_path = || block.iter().map(|part| (*part).to_owned()).collect();
-        let Some(holder) = block.iter().try_fold(root, |node, part| node.get(part)) else {
-            continue;
-        };
-        if !matches!(holder.value(), Value::Map(_)) {
-            continue;
-        }
-        let Some(field) = holder.get(key) else {
-            lacking = lacking.or_else(|| Some(block_path()));
-            continue;
-        };
-        if names_a_cause(field) {
-            return None;
-        }
-        written = written.or_else(|| {
-            let mut at: Vec<String> = block_path();
-            at.push((*key).to_owned());
-            Some(at)
-        });
-    }
-    let at = written.or(lacking)?;
-    let span = document.span(&at, true);
-    let mut draft = placed(
-        record,
-        codes::FALSE_POSITIVES_EMPTY,
-        "The rule names no harmless cause of its alerts: whoever gets one starts from nothing"
-            .to_owned(),
-        at,
-        span.as_ref(),
-    );
-    draft.help =
-        Some("name one harmless cause in `false_positives`, and how to recognise it".to_owned());
-    Some(draft)
-}
-
-/// Whether one text of `field` says something.
-// unproved(pending #5382)
-fn names_a_cause(field: Node<'_>) -> bool {
-    match field.value() {
-        Value::Str(text) => {
-            let said = text.trim().trim_end_matches('.').trim_end().to_lowercase();
-            !said.is_empty() && !SAYS_NOTHING.contains(&said.as_str())
-        }
-        Value::Seq(items) => items.iter().any(names_a_cause),
-        _ => false,
     }
 }
 
@@ -427,125 +343,6 @@ mod tests {
         assert_eq!(without, ["T0807", "T0853"]);
         assert!(!is_only_successor("T1562.001", "T1686"));
         assert!(!is_only_successor("T0807", "T1059"));
-    }
-
-    fn elastic(field: &str) -> Vec<Draft> {
-        found(&format!(
-            "metadata: {{schema: rule::1.1}}\nconfigurations:\n  elastic:\n    query: x\n{field}"
-        ))
-    }
-
-    fn sigma(field: &str) -> Vec<Draft> {
-        found(&format!(
-            "metadata: {{schema: rule::1.1}}\nconfigurations:\n  harfanglab:\n    sigma:\n      level: high\n{field}"
-        ))
-    }
-
-    #[test]
-    fn the_pages_false_alarm_examples_find_and_accept() {
-        let empty = sigma("      false_positives:\n        - Unknown\n");
-        assert_eq!(empty.len(), 1);
-        assert_eq!(empty[0].code, "false_positives_empty");
-        assert_eq!(
-            empty[0].field_path,
-            ["configurations", "harfanglab", "sigma", "false_positives"]
-        );
-        // The key, not the list under it.
-        assert_eq!(
-            (empty[0].line, empty[0].column, empty[0].end_column),
-            (Some(6), Some(7), Some(22))
-        );
-        assert_eq!(
-            empty[0].message,
-            "The rule names no harmless cause of its alerts: whoever gets one starts from nothing"
-        );
-        assert_eq!(
-            empty[0].help.as_deref(),
-            Some("name one harmless cause in `false_positives`, and how to recognise it")
-        );
-        assert!(
-            sigma(
-                "      false_positives:\n        - Backup agents that read the registry hive each night, started by svc_backup\n"
-            )
-            .is_empty()
-        );
-    }
-
-    #[test]
-    fn a_field_that_says_nothing_is_empty() {
-        for value in [
-            "[]",
-            "",
-            "['']",
-            "['  ', .]",
-            "[none]",
-            "[None known.]",
-            "[Unlikely]",
-            "[N/A]",
-            "[na]",
-            "[TBD]",
-            "[ToDo]",
-            "['-']",
-            "[unknown, none]",
-            "Unknown.",
-            "[~]",
-        ] {
-            let text = format!("    false_positives: {value}\n");
-            assert_eq!(elastic(&text).len(), 1, "{value}");
-        }
-        for value in [
-            "[Backup agents]",
-            "[unknown, Backup agents]",
-            "Backup agents",
-            "[unknown admin tools]",
-        ] {
-            let text = format!("    false_positives: {value}\n");
-            assert!(elastic(&text).is_empty(), "{value}");
-        }
-    }
-
-    #[test]
-    fn a_missing_field_is_reported_at_its_block() {
-        let absent = elastic("");
-        assert_eq!(absent.len(), 1);
-        assert_eq!(absent[0].field_path, ["configurations", "elastic"]);
-        assert_eq!(
-            (absent[0].line, absent[0].column, absent[0].end_column),
-            (Some(3), Some(3), Some(10))
-        );
-    }
-
-    #[test]
-    fn a_rule_is_asked_once_and_only_where_it_can_answer() {
-        let both = |elastic: &str, sigma: &str| {
-            found(&format!(
-                "metadata: {{schema: rule::1.1}}\nconfigurations:\n  elastic: {elastic}\n  harfanglab: {{sigma: {sigma}}}\n"
-            ))
-        };
-        // The field someone wrote, before a block without one.
-        let found_at = both("{query: x}", "{false_positives: [none]}");
-        assert_eq!(found_at.len(), 1);
-        assert_eq!(found_at[0].field_path.len(), 4);
-        // The first of two.
-        let first = both("{query: x}", "{level: high}");
-        assert_eq!(first[0].field_path, ["configurations", "elastic"]);
-        let first = both("{false_positives: []}", "{false_positives: []}");
-        assert_eq!(first[0].field_path[1], "elastic");
-        // One cause, on either platform, is the rule's.
-        assert!(both("{query: x}", "{false_positives: [Backups]}").is_empty());
-        assert!(both("{false_positives: [Backups]}", "{level: high}").is_empty());
-        for text in [
-            // No field for it on these platforms.
-            "metadata: {schema: rule::1.1}\nconfigurations: {sentinel: {query: x}}\n",
-            "metadata: {schema: rule::1.1}\nconfigurations: {harfanglab: {yara: {}}}\n",
-            "metadata: {schema: rule::1.1}\nconfigurations: {elastic: ~}\n",
-            "metadata: {schema: rule::1.1}\n",
-            // Not a rule, or not known to be one.
-            "metadata: {schema: threat::1.0}\nconfigurations: {elastic: {}}\n",
-            "configurations: {elastic: {}}\n",
-        ] {
-            assert!(found(text).is_empty(), "{text}");
-        }
     }
 
     #[test]

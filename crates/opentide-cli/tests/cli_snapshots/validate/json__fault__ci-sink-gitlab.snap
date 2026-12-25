@@ -28,7 +28,7 @@ findings: 112
   spl_function_arguments | error | <WS>/objects/rules/covert-implant-rule-0199.yaml | 40 | 27
   eql_unknown_function | error | <WS>/objects/rules/covert-pivot-rule-0289.yaml | 62 | 21
   schema_validation | error | <WS>/objects/rules/covert-spray-rule-0009.yaml | 16 | 3
-  yaml_parse | error | <WS>/objects/rules/covert-tunnel-rule-0022.yaml | 75 | 1
+  yaml_parse | error | <WS>/objects/rules/covert-tunnel-rule-0022.yaml | 73 | 1
   schema_validation | error | <WS>/objects/rules/elevated-exfiltration-rule-0135.yaml | 52 | 3
   config_enum_unknown | error | <WS>/objects/rules/elevated-injection-rule-0029.yaml | 48 | 13
   vocab_unknown | error | <WS>/objects/rules/elevated-spray-rule-0011.yaml | 9 | 8
@@ -64,7 +64,7 @@ findings: 112
   invalid_uuid | error | <WS>/objects/rules/persistent-harvest-rule-0024.yaml | 4 | 9
   schema_validation | error | <WS>/objects/rules/persistent-injection-rule-0583.yaml | 50 | 3
   kql_rule_union_star | error | <WS>/objects/rules/persistent-loader-rule-0211.yaml | 60 | 13
-  falco_unknown_field | error | <WS>/objects/rules/persistent-spray-rule-0400.yaml | 103 | 27
+  falco_unknown_field | error | <WS>/objects/rules/persistent-spray-rule-0400.yaml | 101 | 27
   eql_parse_error | error | <WS>/objects/rules/persistent-tunnel-rule-0232.yaml | 42 | 37
   schema_missing | error | <WS>/objects/rules/rapid-downgrade-rule-0007.yaml | 3 | 1
   invalid_uuid | error | <WS>/objects/rules/rapid-exfiltration-rule-0001.yaml | 4 | 9

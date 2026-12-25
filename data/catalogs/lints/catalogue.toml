@@ -1295,16 +1295,6 @@ rfc = "0048"
 summary = "The alert names no user, host or address, and the query returns one."
 
 [[lints]]
-code = "false_positives_empty"
-group = "triage"
-check = "rules"
-level = "info"
-judged = "object"
-needs = ["rule"]
-rfc = "0048"
-summary = "The rule says nothing about its false alarms."
-
-[[lints]]
 code = "microsoft_defender_no_entities"
 group = "triage"
 check = "queries"
