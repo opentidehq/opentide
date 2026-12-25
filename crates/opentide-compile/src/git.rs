@@ -1964,7 +1964,7 @@ pub fn base_files(
         return Ok(None);
     };
     let os = os_env(env);
-    let (top, _) = discover_with(workspace, &os)
+    let top = top_on_disk(workspace, &os)
         .ok_or_else(|| GitError::MissingCheckout(workspace.to_path_buf()))?;
     let top = std::fs::canonicalize(&top).unwrap_or(top);
     let root = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());

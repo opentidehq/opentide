@@ -1675,7 +1675,12 @@ fn a_change_of_another_workspace_checks_nothing() {
             debug: false,
         },
     );
-    assert_eq!(value(&live, "queries_validated"), Json::Int(0));
+    assert_eq!(
+        live.result.status,
+        opentide_cli::commands::result::Status::Skipped,
+        "{:?}",
+        live.result
+    );
 }
 
 /// A Splunk live validator that keeps the search of each check it gets.

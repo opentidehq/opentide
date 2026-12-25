@@ -84,8 +84,8 @@ struct Orphan {
     /// then retired only where none selects the tenant (#4719); `None` when
     /// no file does.
     kept: Option<Vec<CJson>>,
-    /// The file of the repository that holds the rule at the diff's head, when
-    /// no file of the workspace does ([`held_at_head`]).
+    /// The file of the repository that holds the rule at the diff's head
+    /// ([`held_at_head`]). It counts only when no file of the workspace does.
     elsewhere: Option<String>,
     /// Its deployment state shard, when it is evidence of the rule: the
     /// shard of a file the diff deleted, or an orphan shard of an `--all`
@@ -371,12 +371,14 @@ pub fn find(search: &Search<'_>) -> Found {
     // Whether the run knows which rule files it deleted: a change-detection
     // run whose diff does not read retires nothing, record orphans included.
     let mut diff_read = true;
+    let mut held = HashMap::new();
     let mut orphans = match search.mode {
         Mode::Changes => {
-            deleted_orphans(search, &present, &mut found.warnings).unwrap_or_else(|| {
-                diff_read = false;
-                Vec::new()
-            })
+            let read = deleted_orphans(search, &present, &mut found.warnings);
+            diff_read = read.is_some();
+            let (orphans, at_head) = read.unwrap_or_default();
+            held = at_head;
+            orphans
         }
         Mode::All => {
             if present.is_empty() {
@@ -403,7 +405,8 @@ pub fn find(search: &Search<'_>) -> Found {
     // shows when the change added the file and deleted it again: its own
     // record bindings say so. Another change's never do.
     if search.records && diff_read {
-        for orphan in recorded_orphans(fs, &root, &present, change) {
+        for mut orphan in recorded_orphans(fs, &root, &present, change) {
+            orphan.elsewhere = held.get(&orphan.uuid).cloned();
             if !orphans.iter().any(|held| held.uuid == orphan.uuid) {
                 orphans.push(orphan);
             }
@@ -527,7 +530,7 @@ fn still_held(root: &Path, strays: &strays::Strays, orphan: &Orphan) -> Option<S
     if let Some(path) = strays.rules.get(&orphan.uuid) {
         return Some(stray_warning(root, orphan, path));
     }
-    let path = orphan.elsewhere.as_ref()?;
+    let path = (orphan.elsewhere.as_ref()).filter(|_| orphan.kept.is_none())?;
     Some(elsewhere_warning(orphan, path))
 }
 
@@ -718,18 +721,20 @@ fn held_at_head(changed: &[ChangedRule], own: &dyn Fn(&str) -> bool) -> HashMap<
 /// Each rule of a file the run's diff deleted or changed, as the diff's base
 /// held it: its platforms and tenants there are compared with those of the
 /// file that holds the rule now, if one does ([`Orphan::kept`]). `None` when
-/// the diff does not read (with a warning).
+/// the diff does not read (with a warning). With them, the rules the diff's head
+/// holds ([`held_at_head`]).
 fn deleted_orphans(
     search: &Search<'_>,
     present: &Present<'_>,
     warnings: &mut Vec<String>,
-) -> Option<Vec<Orphan>> {
+) -> Option<(Vec<Orphan>, HashMap<String, String>)> {
     let workspace = search.workspace;
     let root = workspace.root().to_path_buf();
     let (rules, spelled) = opentide_compile::dry_run::rules_folder(workspace);
     let lookup = |name: &str| search.env.get(name).map(str::to_owned);
     let folder =
         opentide_compile::git::folder_in_checkout(&root, search.cwd, &lookup, &rules, &spelled);
+    let own = opentide_compile::git::folder_in_checkout(&root, search.cwd, &lookup, &root, "");
     let source = opentide_compile::git::diff_source(&lookup);
     let in_folder = |path: &str| {
         let (top, _) = opentide_compile::git::split_rule_paths(&[path.to_owned()], &folder);
@@ -737,7 +742,7 @@ fn deleted_orphans(
     };
     let changed =
         opentide_compile::git::changed_rules(&root, search.cwd, &lookup, source, &|path| {
-            in_folder(path) || strays::in_a_rules_folder(path, &spelled)
+            in_folder(path) || strays::in_another_workspace(path, (&root, &own), &spelled)
         });
     let mut changed = match changed {
         Ok((changed, _)) => changed,
@@ -804,7 +809,7 @@ fn deleted_orphans(
         let record = record_of(fs, &root, &uuid, search.records)
             .filter(|record| kept.is_none() || record.is_ok());
         orphans.push(Orphan {
-            elsewhere: held.get(&uuid).filter(|_| kept.is_none()).cloned(),
+            elsewhere: held.get(&uuid).cloned(),
             kept,
             name: text("name").unwrap_or_else(|| uuid.clone()),
             description: text("description").unwrap_or_default(),
@@ -818,7 +823,7 @@ fn deleted_orphans(
             record,
         });
     }
-    Some(orphans)
+    Some((orphans, held))
 }
 
 /// The deployment state shards, each with the files that hold its rule: one

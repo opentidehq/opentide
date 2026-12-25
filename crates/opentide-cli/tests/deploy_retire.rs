@@ -685,16 +685,46 @@ fn a_rule_moved_to_another_workspace_is_not_deleted() {
                     .unwrap();
             });
             let (registry, recorder) = recorder("sentinel", Vec::new());
-            let (_, stderr) = deploy(&top.path().join(b), &release("sentinel", true), &registry);
+            let (sent, _) = deploy(&top.path().join(b), &release("sentinel", true), &registry);
             assert_eq!(*recorder.seen.lock().unwrap(), [], "{a:?}, {b:?}, {name}");
             let at = Path::new(a).join("objects/rules").join(name);
             let said = format!("is now in {} of the repository", at.to_str().unwrap());
-            assert!(stderr.contains(&said), "{stderr}");
-            assert_eq!(
-                pruned(&top.path().join(a)),
-                [(GONE.to_owned(), Operation::Update)]
+            assert!(
+                warnings(&sent).iter().any(|it| it.contains(&said)),
+                "{:?}",
+                warnings(&sent)
+            );
+            // Over `login.yaml`, the move also deletes the rule that was there.
+            let sent = pruned(&top.path().join(a));
+            assert!(
+                sent.contains(&(GONE.to_owned(), Operation::Update)),
+                "{sent:?}"
             );
         }
+    }
+}
+
+/// The other workspace may name its rules folder as it likes.
+#[test]
+fn a_rule_moved_to_another_workspaces_own_rules_folder_is_not_deleted() {
+    for (a, b) in [("a", "b"), ("nested", ""), ("", "nested")] {
+        let top = two_workspaces(a, (b, "old.yaml"), |rules| {
+            let top = rules.ancestors().find(|at| at.join(".git").is_dir());
+            let root = top.unwrap().join(a);
+            std::fs::create_dir(root.join("detections")).unwrap();
+            std::fs::write(
+                root.join(".opentide/configurations/paths.toml"),
+                "[paths.objects]\nrule = \"detections/\"\n",
+            )
+            .unwrap();
+            std::fs::rename(rules.join("old.yaml"), root.join("detections/new.yaml")).unwrap();
+        });
+        assert_eq!(pruned(&top.path().join(b)), [], "{a:?}, {b:?}");
+        assert_eq!(
+            pruned(&top.path().join(a)),
+            [(GONE.to_owned(), Operation::Update)],
+            "{a:?}, {b:?}"
+        );
     }
 }
 
@@ -738,15 +768,18 @@ fn a_rule_the_diffs_head_still_holds_is_not_deleted() {
     ]);
     let (registry, recorder) = recorder("sentinel", Vec::new());
     let args = release("sentinel", true);
-    let (_, stderr) = deploy_in(ours.path(), &args, &registry, &env);
+    let (sent, _) = deploy_in(ours.path(), &args, &registry, &env);
     let seen = recorder.seen.lock().unwrap();
     assert!(
         seen.iter().all(|seen| seen.operation != Operation::Delete),
         "{seen:?}"
     );
     assert!(
-        stderr.contains("is now in objects/rules/login.yaml of the repository"),
-        "{stderr}"
+        warnings(&sent)
+            .iter()
+            .any(|it| it.contains("is now in objects/rules/login.yaml of the repository")),
+        "{:?}",
+        warnings(&sent)
     );
 }
 
