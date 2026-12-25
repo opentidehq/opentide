@@ -44,6 +44,7 @@ snapshots! {
     if_and_arrays: "if($a, $b, $c) = if ($a, $b) [1, 2]";
     literals: "$a = \"s\" or $b = `r` or $c = /x\\/y/ or $d = 1.5 or $e = 10m or $f = true or window_start";
     cross_join: "cross join $a, $b\nCROSS JOIN $c";
+    outer_join: "left join $e.a = %t.b Right Join a.b = $f left = 1 right";
     keywords_in_any_case: "$a AnD $b oR NOT $c";
     division_between_operands: "$a / $b / $c";
 }
@@ -75,6 +76,8 @@ snapshots! {
     error_if_arity: "if($a)";
     error_quantifier_alone: "any [$a]";
     error_cross_without_join: "cross $a";
+    error_outer_join_sides: "left join %t = 1";
+    error_arithmetic_after_nocase: "$a = $b nocase + 1";
     error_unclosed_rule: "rule r { events: $e";
     error_unclosed_rule_before_the_next: "rule r { events: $e rule s { events: $f }";
     error_stray_text_in_a_rule: "rule r { events: $e, $f condition: $e }";

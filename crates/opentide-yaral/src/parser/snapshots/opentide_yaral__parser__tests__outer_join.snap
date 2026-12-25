@@ -1,0 +1,56 @@
+---
+source: crates/opentide-yaral/src/parser/tests.rs
+expression: "show(\"left join $e.a = %t.b Right Join a.b = $f left = 1 right\")"
+---
+SOURCE_FILE@0..56
+  SEARCH_QUERY@0..56
+    SEARCH_EVENTS@0..56
+      OUTER_JOIN@0..21
+        LEFT_KW@0..4 "left"
+        WHITESPACE@4..5 " "
+        JOIN_KW@5..9 "join"
+        WHITESPACE@9..10 " "
+        COMPARISON@10..21
+          UDM_FIELD@10..14
+            VARIABLE@10..12
+              VAR_TOKEN@10..12 "$e"
+            MEMBER@12..14
+              ACCESS_DOT@12..13 "."
+              FIELD_NAME@13..14 "a"
+          WHITESPACE@14..15 " "
+          EQ@15..16 "="
+          WHITESPACE@16..17 " "
+          DATA_TABLE_COLUMN@17..21
+            REFERENCE_LIST@17..19
+              REF_LIST_TOKEN@17..19 "%t"
+            DOT@19..20 "."
+            IDENT@20..21 "b"
+      WHITESPACE@21..22 " "
+      OUTER_JOIN@22..41
+        RIGHT_KW@22..27 "Right"
+        WHITESPACE@27..28 " "
+        JOIN_KW@28..32 "Join"
+        WHITESPACE@32..33 " "
+        COMPARISON@33..41
+          BARE_FIELD@33..36
+            IDENT@33..34 "a"
+            MEMBER@34..36
+              ACCESS_DOT@34..35 "."
+              FIELD_NAME@35..36 "b"
+          WHITESPACE@36..37 " "
+          EQ@37..38 "="
+          WHITESPACE@38..39 " "
+          VARIABLE@39..41
+            VAR_TOKEN@39..41 "$f"
+      WHITESPACE@41..42 " "
+      COMPARISON@42..50
+        NAME_REF@42..46
+          IDENT@42..46 "left"
+        WHITESPACE@46..47 " "
+        EQ@47..48 "="
+        WHITESPACE@48..49 " "
+        LITERAL@49..50
+          INTEGER@49..50 "1"
+      WHITESPACE@50..51 " "
+      NAME_REF@51..56
+        IDENT@51..56 "right"

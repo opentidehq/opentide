@@ -191,11 +191,11 @@ parse_external = 123213117
 parse_external_allocations = 77153
 
 [yaral]
-analyze_corpus = 7039565
-analyze_corpus_allocations = 20825
-analyze_external = 102303484
-analyze_external_allocations = 254516
-parse_corpus = 2605891
-parse_corpus_allocations = 4788
-parse_external = 32440285
+analyze_corpus = 7396845
+analyze_corpus_allocations = 21712
+analyze_external = 102696764
+analyze_external_allocations = 254552
+parse_corpus = 2740119
+parse_corpus_allocations = 4942
+parse_external = 32659051
 parse_external_allocations = 23232
