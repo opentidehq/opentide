@@ -10,7 +10,7 @@
     reason = "a fixture file that does not read fails the test"
 )]
 
-use opentide_compile::exclusions::{Target, compile_written, compiles, read};
+use opentide_compile::exclusions::{Target, compile_written, read};
 use opentide_compile::json::Json;
 use opentide_schema::platforms::PlatformId;
 
@@ -80,22 +80,13 @@ fn mismatch(case: &serde_json::Value) -> Option<String> {
         .or_else(|| case["block"]["events"].as_str())
         .unwrap_or("x");
     let date = jiff::civil::date(2026, 12, 24);
-    let refusals: Vec<(String, String)> = if compiles(platform) {
+    let refusals: Vec<(String, String)> =
         compile_written(base, Some(&written), &target, "contoso", date)
             .err()
             .unwrap_or_default()
             .into_iter()
             .map(|finding| (finding.code.to_owned(), finding.message))
-            .collect()
-    } else {
-        // Exabeam's exclusions are not compiled yet: the form is judged alone.
-        read(Some(&written), platform)
-            .unwrap()
-            .iter()
-            .filter_map(|entry| target.adds_alerts(entry, false))
-            .map(|message| ("exclusion_adds_alerts".to_owned(), message))
-            .collect()
-    };
+            .collect();
     let Some(names) = case["names"].as_str() else {
         assert!(case["instead"].is_null(), "{name}");
         return (!refusals.is_empty()).then(|| format!("{name}: taken, but {refusals:?}"));
@@ -143,9 +134,10 @@ fn on(field: &str) -> String {
 }
 
 /// A value the field's type can hold, so that only the rule's form decides:
-/// an address on an ECS `ip` field, which refuses a number, else a number.
+/// an address on an ECS `ip` field and text on Exabeam's `user`, which refuse
+/// a number, else a number.
 fn probe(field: &str) -> serde_json::Value {
-    if matches!(field, "source.ip" | "host.ip") {
+    if matches!(field, "source.ip" | "host.ip" | "user") {
         "10.0.0.7".into()
     } else {
         7.into()

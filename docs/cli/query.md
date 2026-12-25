@@ -89,7 +89,7 @@ A HarfangLab rule is a Sigma or YARA rule the agents evaluate, so `--rule` refus
 
 `--rule` and `--file` send the query `deploy` would send:
 
-- Sentinel, Defender, Splunk, Graylog, Carbon Black Cloud and Datadog: the query with the exclusions that apply to each tenant (the rule's and those of `exclusions.toml`), compiled as deploy compiles them; `sent` shows the result.
+- Sentinel, Defender, Splunk, Graylog, Carbon Black Cloud, Exabeam and Datadog: the query with the exclusions that apply to each tenant (the rule's and those of `exclusions.toml`), compiled as deploy compiles them; `sent` shows the result.
 - Splunk: the block's `query`, as written, then the exclusions above; deploy appends nothing else to it.
 - SentinelOne correlation rules: each sub-query, as its own result labelled `sub-query 1`, `sub-query 2`… The correlation itself is not applied, and each result says so.
 - Carbon Black: the lines of a multiline query joined with spaces.

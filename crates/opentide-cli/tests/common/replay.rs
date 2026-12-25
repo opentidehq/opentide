@@ -128,6 +128,7 @@ pub const FIXTURES: &[&str] = &[
     "deploy-exclusions-elastic",
     "deploy-exclusions-google-secops",
     "deploy-exclusions-graylog",
+    "deploy-exclusions-exabeam",
     "deploy-exclusions-datadog",
     "tide-corpus-harfanglab-sigma",
     "tide-corpus-lint-code-note",
@@ -370,21 +371,10 @@ fn fixture_edited(name: &str, ws: &Path) {
         // #2494: `deploy-tenants` with a configuration key of the wrong type.
         // #3437: `deploy-tenants` with a Defender rule the tenant refuses to read.
         // #3509: `deploy-tenants` whose Sysdig bindings record earlier names.
-        // #4453: `deploy-tenants` with exclusions on a Defender rule.
         "deploy-bad-config"
         | "deploy-bad-disabled"
         | "deploy-orphan"
         | "deploy-defender-read-refused"
-        | "deploy-exclusions"
-        | "deploy-exclusions-released"
-        | "deploy-exclusions-bad-record"
-        | "deploy-exclusions-file"
-        | "deploy-exclusions-unsupported"
-        | "deploy-exclusions-splunk"
-        | "deploy-exclusions-carbon-black"
-        | "deploy-exclusions-elastic"
-        | "deploy-exclusions-google-secops"
-        | "deploy-exclusions-graylog"
         | "deploy-sysdig-renamed"
         | "drift-not-compiled" => {
             fixture("deploy-tenants", ws);
@@ -460,6 +450,11 @@ fn fixture_edited(name: &str, ws: &Path) {
         | "tide-corpus-splunk-macros-deploy"
         | "tide-corpus-change-recorded" => {
             fixture("tide-corpus", ws);
+            apply_edits(name, ws);
+        }
+        // #4453: `deploy-tenants` with a rule that has exclusions.
+        exclusions if exclusions.starts_with("deploy-exclusions") => {
+            fixture("deploy-tenants", ws);
             apply_edits(name, ws);
         }
         other => panic!("{other}: a fixture this test does not lay out"),

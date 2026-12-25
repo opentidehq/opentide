@@ -809,6 +809,7 @@ pub fn compiled_block(
 fn query_key(platform: PlatformId) -> &'static str {
     match platform {
         PlatformId::Datadog => "queries",
+        PlatformId::Exabeam => "sequences",
         PlatformId::GoogleSecops => "events",
         _ => "query",
     }

@@ -592,3 +592,56 @@ fn a_status_that_is_not_text_is_refused_at_its_field() {
         );
     }
 }
+
+/// exabeam-1.0, "Exclusions": every sequence sent holds the entries, and a rule
+/// to delete is not held back by an entry that cannot compile.
+#[test]
+fn exclusions_are_in_every_sequence_a_rule_sends() {
+    let text = |entry: &str| {
+        format!(
+            "name: R\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\n  version: 1\n\
+             configurations:\n  exabeam:\n    status: PRODUCTION\n    name: R\n    sequences:\n      \
+             - query: 'outcome:\"fail\"'\n      - query: 'outcome:\"success\"'\n    \
+             correlation:\n      within: 5m\n      group_by: [user]\n    exclusions:\n      - name: a\n        \
+             reason: r\n        owner: o\n        tenants: [exabeam-eu]\n        match: [{entry}]\n"
+        )
+    };
+    let tenant = tenant(false);
+    let sent = |entry: &str, strategy, tenant: Option<&opentide_compile::config::Tenant>| {
+        with_rule(&text(entry), UUID, |cx, rule| {
+            compile_rule(cx, rule, strategy, tenant).map(|compiled| {
+                let Some(Json::Array(sequences)) = compiled
+                    .body
+                    .get("sequencesConfig")
+                    .and_then(|config| config.get("sequences"))
+                else {
+                    panic!("sequences")
+                };
+                sequences
+                    .iter()
+                    .map(|one| one.get("query").and_then(Json::as_str).unwrap().to_owned())
+                    .collect::<Vec<_>>()
+            })
+        })
+    };
+    let good = "{field: user, is: svc}";
+    assert_eq!(
+        sent(good, StatusStrategy::Release, Some(&tenant)).unwrap(),
+        [
+            "(outcome:\"fail\") AND NOT ((user:RGXi(\"^svc$\")))",
+            "(outcome:\"success\") AND NOT ((user:RGXi(\"^svc$\")))",
+        ]
+    );
+    let alone = ["outcome:\"fail\"", "outcome:\"success\""];
+    assert_eq!(sent(good, StatusStrategy::Release, None).unwrap(), alone);
+    let bad = "{field: event_code, is: 4625}";
+    let error = sent(bad, StatusStrategy::Release, Some(&tenant)).unwrap_err();
+    assert!(
+        error.reason.contains("exclusion_operator_unsupported"),
+        "{error:?}"
+    );
+    assert_eq!(
+        sent(bad, StatusStrategy::Deletion, Some(&tenant)).unwrap(),
+        alone
+    );
+}

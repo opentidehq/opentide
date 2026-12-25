@@ -13,6 +13,7 @@ opentide never compiles a filter that excludes more or less than the entry says.
 | Carbon Black Cloud | every string comparison (`is` with text, `contains`, `starts_with`, `ends_with`); `cidr` on a field that is no netconn address field (`netconn_ipv4`, `netconn_ipv6` and their `local`, `remote` and `proxy` forms), or of the other IP version |
 | Datadog | a string that has a letter: attributes compare case-sensitively |
 | Elastic | `raw` on a rule that is not `esql`; on such a rule, a field ECS types as `text` |
+| Exabeam | an IPv6 `cidr`, and `cidr` on a field that holds no IP address; a number or a boolean without quotes on a text field, which `:` matches as one word of the value (write `is: "4625"`); a string on a number, boolean or time field |
 | Google SecOps | `is: 0` and `is: false`, which a missing field equals |
 
 ## Example
