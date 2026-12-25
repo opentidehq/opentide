@@ -19,10 +19,10 @@ opentide integrates with **fourteen detection platforms** through connectors bui
 | Carbon Black Cloud | `carbon_black_cloud` | yes | yes | yes | yes | Lucene | available (estimated) | available (inline) |
 | CrowdStrike Falcon | `crowdstrike` | yes | no | yes | yes | correlation rule (CQL) | available (replayed) | no (target: inline) |
 | HarfangLab | `harfanglab` | yes | yes (Sigma rules) | YARA, Sigma | telemetry filters | Sigma or YARA | no | no (target: inline) |
-| Sysdig Secure (Falco) | `sysdig` | yes | no | yes | no | Falco condition | no | no (target: native) |
+| Sysdig Secure (Falco) | `sysdig` | yes | no | yes | no | Falco condition | no | available (native) |
 | Bitdefender GravityZone | `bitdefender` | yes | no | YARA | no | Basic criteria or YARA | no | no |
 | Graylog | `graylog` | yes | yes | yes | yes | Lucene (Graylog dialect) | available (replayed) | available (inline) |
-| Exabeam New-Scale SIEM | `exabeam` | yes | yes (the filter) | yes | yes | Exabeam Query Language | available (replayed) | no (target: inline) |
+| Exabeam New-Scale SIEM | `exabeam` | yes | yes (the filter) | yes | yes | Exabeam Query Language | available (replayed) | available (inline) |
 | Google Security Operations | `google_secops` | yes | yes (`verifyRuleText`) | yes (YARA-L) | yes (`udmSearch`) | YARA-L 2.0 | available (native) | available (inline) |
 | Datadog Cloud SIEM | `datadog` | yes | yes (`rules/validation`) | yes | yes (Logs Search) | Datadog search syntax | available (estimated) | available (inline) |
 
