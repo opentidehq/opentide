@@ -175,3 +175,80 @@ pub(crate) fn selects(
             opentide_compile::plan::tenant_skip_reason(tenant, table.manual, &listed).is_none()
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use opentide_compile::Rule;
+    use opentide_compile::strategy::StatusStrategy;
+
+    use super::{routed, selects, sysdig_named};
+
+    const UUID: &str = "00000000-0000-4000-8099-000000000001";
+
+    fn rule(name: &str, block: &str) -> String {
+        format!(
+            "name: {name}\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\n  version: 1\n  \
+             created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: D.\n\
+             response:\n  alert_severity: High\nconfigurations:\n{block}"
+        )
+    }
+
+    /// Production reads a rule of a uuid through the one of them that has a
+    /// block for the platform: an entry without one is passed over, and a
+    /// tenant the platform does not configure takes nothing.
+    #[test]
+    fn a_rule_without_the_platforms_block_and_an_unknown_tenant_are_passed_over() {
+        let fs = opentide_workspace::MemoryFs::new();
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+            "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod\"\nstrategies = \
+             [\"RELEASE\"]\n[tenants.setup]\nurl = \"https://s.invalid\"\napi_token = \"t\"\n",
+        );
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            rule(
+                "Named",
+                "  sysdig:\n    schema: platform::sysdig::1.0\n    status: PRODUCTION\n    \
+                 condition: spawned_process and container\n    tags: [container]\n",
+            ),
+        );
+        let workspace = opentide_workspace::Workspace::open(
+            std::sync::Arc::new(fs),
+            opentide_workspace::Options {
+                roots: opentide_workspace::RootOptions {
+                    repo: Some("/ws".into()),
+                    cwd: "/ws".into(),
+                    ..Default::default()
+                },
+            },
+        )
+        .expect("the workspace opens");
+        let owned = opentide_compile::Owned::new(
+            &opentide_schema::vocab::Vocabularies::bundled(),
+            &workspace.configuration().resolved,
+        )
+        .expect("the configuration reads");
+        let compile = owned.context(workspace.index());
+        let with_block =
+            crate::commands::validate_live::rule_of(&workspace, UUID).expect("the rule is indexed");
+        // The same rule as a tip holds it before the block was written.
+        let mut without = with_block.clone();
+        without.data = crate::json::Json::Object(crate::json::Object::new());
+        assert!(without.block("sysdig").is_none());
+        let rules: [Rule; 2] = [without, with_block];
+        let release = [StatusStrategy::Release];
+
+        let named =
+            |name: &str| sysdig_named(&compile, &rules, UUID, "prod", (name, false), &release);
+        assert_eq!(named("Named"), Ok(true));
+        assert_eq!(named("Other"), Ok(false));
+        let takes = |tenant: &str| {
+            let at = ("sysdig", tenant);
+            routed(&compile, &rules, UUID, at, &release, &|_| Ok(true))
+        };
+        assert_eq!(takes("prod"), Ok(true));
+        assert_eq!(takes("gone"), Ok(false));
+        assert!(selects(&compile, &rules, UUID, ("sysdig", "prod")));
+        assert!(!selects(&compile, &rules, UUID, ("sysdig", "gone")));
+    }
+}

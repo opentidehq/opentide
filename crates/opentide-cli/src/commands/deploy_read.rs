@@ -528,6 +528,239 @@ mod tests {
             members.insert("fails".to_owned(), Json::Bool(true));
         }
         assert_eq!(reads(&failing, Some(&payloads), "lab").len(), 1);
+        // A row that names no rule is passed over, and the rows after it
+        // are still read.
+        let mut unnamed = changes();
+        if let Json::Object(members) = &mut unnamed[0] {
+            members.shift_remove("uuid");
+        }
+        let found = reads(&unnamed, Some(&payloads), "lab");
+        assert_eq!(found.iter().map(|read| read.row).collect::<Vec<_>>(), [4]);
+        // A payload that shows nothing for the row's tenant.
+        let elsewhere = json(&format!(
+            r#"[{{"action":"upsert","platform":"microsoft_defender","tenant":"gone","uuid":"{UUID}"}}]"#
+        ));
+        let Json::Array(elsewhere) = elsewhere else {
+            panic!("an array of rows");
+        };
+        assert_eq!(reads(&elsewhere, Some(&payloads), "gone"), []);
+    }
+
+    /// The configuration of a workspace whose Defender configuration file
+    /// holds *tenants*.
+    fn owned_with(tenants: &str) -> opentide_compile::Owned {
+        use opentide_workspace::{FileSystem, MemoryFs, Options, RootOptions, Workspace};
+        let fs = Arc::new(MemoryFs::new());
+        fs.create_dir("/ws/.opentide/configurations/platforms");
+        fs.write(
+            "/ws/.opentide/configurations/platforms/microsoft_defender.toml",
+            format!("[platform]\nenabled = true\n\n{tenants}"),
+        );
+        let workspace = Workspace::open(
+            fs as Arc<dyn FileSystem>,
+            Options {
+                roots: RootOptions {
+                    repo: Some("/ws".into()),
+                    cwd: "/ws".into(),
+                    ..RootOptions::default()
+                },
+            },
+        )
+        .unwrap();
+        opentide_compile::Owned::new(
+            &opentide_schema::vocab::Vocabularies::bundled(),
+            &workspace.configuration().resolved,
+        )
+        .unwrap()
+    }
+
+    /// A tenant *name* whose `setup` is complete, its secret in
+    /// `$DEFENDER_CLIENT_SECRET`.
+    fn signed_tenant(name: &str) -> String {
+        format!(
+            "[[tenants]]\nname = \"{name}\"\n[tenants.setup]\n\
+             tenant_id = \"00000000-0000-4000-8000-00000000de1d\"\n\
+             client_id = \"00000000-0000-4000-8000-00000000c11d\"\n\
+             client_secret = \"$DEFENDER_CLIENT_SECRET\"\n"
+        )
+    }
+
+    /// An `ok` dry run whose document is *result*, with nothing warned yet.
+    fn planned(result: Json) -> DryRun {
+        DryRun {
+            outcome: crate::envelope::Outcome {
+                command: super::super::deploy::COMMAND.to_owned(),
+                status: super::super::result::Status::Passed,
+                message: String::new(),
+                data: Object::new(),
+                exit_code: super::super::result::ExitCode::Success,
+                summary: Object::new(),
+                next_actions: Vec::new(),
+                failure: None,
+            },
+            warnings: Vec::new(),
+            outcome_line: None,
+            plan_kind: true,
+            result,
+            diagnostics: Vec::new(),
+            compiled: Vec::new(),
+            refused: false,
+            policy_names: std::collections::BTreeMap::default(),
+        }
+    }
+
+    /// The document of a plan that writes the rule [`UUID`] on *tenant*.
+    fn one_write(tenant: &str) -> Json {
+        json(&format!(
+            r#"{{"changes":[{{"action":"upsert","platform":"microsoft_defender","tenant":"{tenant}","uuid":"{UUID}"}}],
+                "payloads":{{"microsoft_defender":[
+                    {{"uuid":"{UUID}","bodies":{{"{tenant}":[{{"method":"PATCH","url":"u","body":{{"status":"enabled"}}}}]}}}}
+                ]}}}}"#
+        ))
+    }
+
+    /// Runs [`with_stored`] on *dry* with the environment *env* and `--proxy`.
+    fn stored_through(
+        proxy: Option<&str>,
+        dry: &mut DryRun,
+        env: Vec<(String, String)>,
+        owned: &opentide_compile::Owned,
+    ) {
+        let env = crate::env::Env::from_pairs(env);
+        let cx = Context {
+            repo: None,
+            env: &env,
+            cwd: std::path::Path::new("/ws"),
+            debug: false,
+            proxy,
+            now: jiff::Timestamp::UNIX_EPOCH,
+        };
+        with_stored(dry, &cx, owned);
+    }
+
+    /// [`stored_through`] with no `--proxy`.
+    fn stored(dry: &mut DryRun, env: Vec<(String, String)>, owned: &opentide_compile::Owned) {
+        stored_through(None, dry, env, owned);
+    }
+
+    fn secret() -> (String, String) {
+        (
+            "DEFENDER_CLIENT_SECRET".to_owned(),
+            "golden-stand-in-credential".to_owned(),
+        )
+    }
+
+    /// A tenant the plan writes nothing to is not signed in to; one whose
+    /// `setup` names nothing to sign in with is warned about, by name.
+    #[test]
+    fn a_tenant_with_no_setup_warns_only_when_the_plan_writes_to_it() {
+        let owned = owned_with("[[tenants]]\nname = \"idle\"\n\n[[tenants]]\nname = \"bare\"\n");
+        let mut dry = planned(one_write("bare"));
+        stored(&mut dry, Vec::new(), &owned);
+        let [warning] = dry.warnings.as_slice() else {
+            panic!("{:?}", dry.warnings);
+        };
+        assert!(
+            warning.starts_with(
+                "microsoft_defender_rule_unread: could not sign in to Microsoft Defender tenant \
+                 'bare' to read its rules: "
+            ),
+            "{warning}"
+        );
+        assert!(warning.contains("tenant_id"), "{warning}");
+        assert!(!dry.outcome.data.contains_key("changes"), "{dry:?}");
+    }
+
+    /// A connection that cannot be set up (here: a `--proxy` that is no URL)
+    /// is a warning for the tenant, with the reason.
+    #[test]
+    fn a_connection_that_cannot_be_set_up_is_a_warning() {
+        let owned = owned_with(&signed_tenant("lab"));
+        let mut dry = planned(one_write("lab"));
+        stored_through(Some("http://[no-url"), &mut dry, vec![secret()], &owned);
+        let [warning] = dry.warnings.as_slice() else {
+            panic!("{:?}", dry.warnings);
+        };
+        assert!(
+            warning.starts_with(
+                "microsoft_defender_rule_unread: could not sign in to Microsoft Defender tenant \
+                 'lab' to read its rules: "
+            ),
+            "{warning}"
+        );
+        assert!(warning.contains("proxy"), "{warning}");
+        assert!(!dry.outcome.data.contains_key("changes"), "{dry:?}");
+    }
+
+    /// A dry run that planned nothing has no rows to read on any tenant.
+    #[test]
+    fn a_plan_without_changes_reads_nothing() {
+        let owned = owned_with("[[tenants]]\nname = \"bare\"\n");
+        let mut dry = planned(json(r#"{"status":"skipped"}"#));
+        stored(&mut dry, Vec::new(), &owned);
+        assert_eq!(dry.warnings, Vec::<String>::new());
+        assert_eq!(dry.result, json(r#"{"status":"skipped"}"#));
+    }
+
+    /// A run a host starts inside its own runtime cannot wait for the read:
+    /// the tenant is warned about and the plan stands.
+    #[test]
+    fn a_read_the_runtime_refuses_is_a_warning() {
+        let owned = owned_with(&signed_tenant("lab"));
+        let mut dry = planned(one_write("lab"));
+        let refused = opentide_connectors::runtime::block_on(async {
+            stored(&mut dry, vec![secret()], &owned);
+            opentide_connectors::runtime::block_on(async {}).unwrap_err()
+        })
+        .unwrap();
+        assert_eq!(dry.warnings, [unread_tenant("lab", &refused.to_string())]);
+        assert!(!dry.outcome.data.contains_key("changes"), "{dry:?}");
+    }
+
+    /// A sign-in the tenant refuses is one warning for the tenant: no rule
+    /// is asked for, and the plan's document is left as it was.
+    #[test]
+    fn a_refused_sign_in_reads_no_rule_and_changes_no_row() {
+        let recorded = recorded();
+        let mut token = recorded.interactions[0].clone();
+        token.response.status = 401;
+        token.response.body = opentide_cassette::cassette::Body::Text(
+            r#"{"error":"invalid_client","error_description":"assumed refusal"}"#.to_owned(),
+        );
+        let cassette = opentide_cassette::Cassette::new(
+            &recorded.scenario,
+            recorded.recorded_from.clone(),
+            vec![token],
+        );
+        let proxy = opentide_cassette::Proxy::start(
+            opentide_cassette::Mode::Replay { cassette },
+            opentide_cassette::Redaction::default(),
+        )
+        .unwrap();
+        let mut ca = tempfile::NamedTempFile::new().unwrap();
+        std::io::Write::write_all(&mut ca, proxy.ca_pem().as_bytes()).unwrap();
+        let mut env: Vec<(String, String)> = proxy
+            .client_env(ca.path().to_str().unwrap())
+            .into_iter()
+            .collect();
+        env.push(secret());
+        let owned = owned_with(&signed_tenant("lab"));
+        let mut dry = planned(one_write("lab"));
+        stored(&mut dry, env, &owned);
+        let [warning] = dry.warnings.as_slice() else {
+            panic!("{:?}", dry.warnings);
+        };
+        assert!(
+            warning.starts_with(
+                "microsoft_defender_rule_unread: could not sign in to Microsoft Defender tenant \
+                 'lab' to read its rules: "
+            ),
+            "{warning}"
+        );
+        let methods: Vec<String> = proxy.requests().into_iter().map(|r| r.method).collect();
+        assert_eq!(methods, ["POST"], "the sign-in alone");
+        assert!(!dry.outcome.data.contains_key("changes"), "{dry:?}");
+        assert_eq!(dry.result, one_write("lab"));
     }
 
     /// Each outcome is named as the spec's table names it, and `changed`
