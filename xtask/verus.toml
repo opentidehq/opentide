@@ -74,6 +74,10 @@ verified = [
   # `template`: a message's tokens are sorted, disjoint, non-empty and on
   # char boundaries; an escaped `\{{` opens no tag (#2645).
   "opentide-datadog",
+  # `filter`: a Wiz filter is accepted exactly when it is valid against the
+  # catalogue; `marker`, `staging`, `exclusion`: V1 to V3 of
+  # specs/platforms/wiz-1.0.md (#5173).
+  "opentide-wiz",
   # `lexer`: `lex` ensures `tiled`, so the parser's `Input` is built at a
   # verified `Input::new`, as the other lexers' are (#4118);
   # `parser`, `grammar`: the parser accepts exactly the rule bodies the

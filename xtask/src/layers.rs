@@ -1105,6 +1105,15 @@ mod tests {
             ],
         ),
         (
+            "opentide-wiz",
+            &[
+                ("opentide-core", None),
+                ("opentide-dataset", None),
+                ("opentide-spec", None),
+                ("vstd", None),
+            ],
+        ),
+        (
             "opentide-s1ql",
             &[
                 ("opentide-core", None),
@@ -1292,7 +1301,7 @@ mod tests {
     fn the_repository_table_places_todays_workspace() {
         let report = check(&table(REPOSITORY_TABLE), &metadata(WORKSPACE));
         assert_eq!(report.violations, []);
-        assert_eq!(report.crates, 43);
+        assert_eq!(report.crates, 44);
     }
 
     #[test]
