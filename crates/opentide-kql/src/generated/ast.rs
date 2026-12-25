@@ -10208,9 +10208,13 @@ impl JsonScalar {
             &[T![string], T![number], T![boolean], T![null]],
         )
     }
-    /// The token child.
+    /// The token child, after `value`.
     pub fn more(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![string])
+        support::token_between(
+            &self.syntax,
+            support::after(self.value())..support::END,
+            &[T![string]],
+        )
     }
 }
 
