@@ -7,8 +7,8 @@
 //! `textDocument/didOpen`, answers any request the server makes with `null`,
 //! and stops the clock at the first diagnostics for the opened document. It
 //! then shuts the server down: its peak RSS is read between the answer to
-//! `shutdown` and `exit` ([`measure::running_peak_rss`]). A server that does not exit within
-//! [`EXIT_TIMEOUT`] of `exit`, or does not answer within the
+//! `shutdown` and `exit` ([`measure::running_peak_rss`]). A server that does
+//! not exit within [`EXIT_TIMEOUT`] of `exit`, or does not answer within the
 //! timeout is killed and the run fails.
 
 use crate::bench::measure::{self, RunDir};
@@ -744,7 +744,8 @@ mod tests {
 
     /// A language server in `sh` that answers just enough: `initialize`, the
     /// first diagnostics for the opened document, `shutdown` and `exit`.
-    /// It peaks far below this test process.
+    /// It peaks far below this test process, and an input that ends without
+    /// `exit` is a failure.
     #[cfg(target_os = "linux")]
     const STUB_SERVER: &str = r#"#!/bin/sh
 send() { printf 'Content-Length: %d\r\n\r\n%s' "${#1}" "$1"; }
@@ -755,7 +756,7 @@ while :; do
     [ -z "$line" ] && break
     case $line in Content-Length:*) len=${line#Content-Length: } ;; esac
   done
-  [ -z "$len" ] && exit 0
+  [ -z "$len" ] && exit 7
   body=$(dd bs=1 count="$len" 2>/dev/null)
   case $body in
     *'"method":"initialize"'*) send '{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}' ;;
@@ -790,6 +791,7 @@ done
     #[cfg(target_os = "linux")]
     #[test]
     fn the_servers_peak_is_its_own_whatever_xtask_holds() {
+        // Not `measured_alone`: what this process holds is what must not count.
         // Held across the spawn: a child's `ru_maxrss` is at least this.
         let held = vec![1u8; 64 << 20];
         std::hint::black_box(&held);

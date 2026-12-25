@@ -386,7 +386,7 @@ pub struct Spawned {
     /// When the clock started: just before the spawn.
     pub start: Instant,
     /// xtask's own peak RSS from the reset to the child's exec: the floor
-    /// under the child's ([`own_peak_rss`], [`distinct_from_own`]).
+    /// under the child's `ru_maxrss` ([`own_peak_rss`], [`distinct_from_own`]).
     pub own_peak_rss: Option<u64>,
 }
 
@@ -401,7 +401,8 @@ pub struct Spawned {
 /// counts every page xtask touched between the reset and the exec, the
 /// spawn's own allocations (the environment it builds, the `posix_spawn`
 /// stack) included, and nothing xtask touches after the exec, which the child
-/// never shared (the language server's reader thread, the JSON-RPC messages).
+/// never shared. The language server's peak needs no floor: it is read while
+/// the server runs ([`running_peak_rss`]).
 /// On the fork path (a program looked up in a `PATH` the command sets) the
 /// child inherits only part of it, and the floor is conservative.
 pub fn spawn(command: &mut Command, before_spawn: impl FnOnce()) -> Result<Spawned> {
@@ -493,7 +494,9 @@ pub fn running_peak_rss(child: &Child) -> Result<Option<u64>> {
     }
     let path = format!("/proc/{}/status", child.id());
     let status = std::fs::read_to_string(&path).with_context(|| format!("read {path}"))?;
-    let peak = peak_in(&status).with_context(|| format!("{path} names no VmHWM"))?;
+    let peak = peak_in(&status).with_context(|| {
+        format!("{path} names no VmHWM: the process ended before it was told to exit")
+    })?;
     Ok(Some(peak))
 }
 
@@ -539,8 +542,8 @@ pub fn distinct_from_own(measured: u64, own: Option<u64>) -> Result<()> {
 }
 
 /// Waits for a child that was spawned elsewhere (the language server, whose
-/// time ends at its first diagnostics, not at its exit) and returns its peak
-/// RSS and exit code.
+/// time ends at its first diagnostics, not at its exit) and returns the peak
+/// RSS the wait reports and its exit code.
 pub fn reap(child: Child) -> Result<(u64, Option<i32>)> {
     let usage = child.wait4().context("wait4")?;
     Ok((usage.rusage.maxrss, usage.status.code()))
