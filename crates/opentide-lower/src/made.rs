@@ -25,11 +25,13 @@ use opentide_semantics::truth::Truth;
 use opentide_semantics::value::Value as Means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{
-    As, Case, Clock, Depends, Dialect, Elements, OnFailure, Quantor, Repeats, Span, Wildcards,
-    Word, WordPart,
+    As, Case, Clock, Depends, Dialect, Elements, KeepTies, OnFailure, PastKeep, Quantor, Repeats,
+    Span, Wildcards, Word, WordPart,
 };
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::form::From as Who;
 #[cfg(verus_keep_ghost)]
 use crate::form::{Argument, Boxed, Op, Predicate, Term, Unknown, Value};
 
@@ -1305,6 +1307,109 @@ pub proof fn lemma_filter(input: formal::Json, meets: formal::Json, p: means::Pl
 } // verus!
 
 verus! {
+
+/// A filter that says who wrote it is read as a filter still.
+pub proof fn lemma_filter_from(
+    j: formal::Json,
+    input: formal::Json,
+    meets: formal::Json,
+    who: formal::Json,
+    p: means::Plan,
+)
+    requires
+        says_plan(j, p),
+        nodes::is_node(j, "filter"@, seq![("input"@, input), ("where"@, meets), ("from"@, who)]),
+    ensures
+        p matches means::Plan::Filter { input: q, condition } && says_plan(input, *q) && says(
+            meets,
+            condition,
+        ),
+{
+    letters!["node" "input" "where" "from" "filter"];
+    let all = seq![("node"@, formal::Json::Str("filter"@)), ("input"@, input), ("where"@, meets), ("from"@, who)];
+    assert(all =~= seq![("node"@, formal::Json::Str("filter"@))] + seq![("input"@, input), ("where"@, meets), ("from"@, who)]);
+    lemma_there(all, 0);
+    lemma_there(all, 1);
+    lemma_there(all, 2);
+    assert(get(j, "node"@) == member(all, "node"@));
+    assert(get(j, "input"@) == member(all, "input"@));
+    assert(get(j, "where"@) == member(all, "where"@));
+    nodes::lemma_filter_says(j, p);
+}
+
+/// A `keep` with no `per` and no order, of a count that something states, is read
+/// as the first rows of all, in an order that nothing gives: what a limit of a
+/// whole result is.
+pub proof fn lemma_keep_first(
+    j: formal::Json,
+    input: formal::Json,
+    n: u32,
+    who: Who,
+    past: PastKeep,
+    ties: KeepTies,
+    p: means::Plan,
+)
+    requires
+        says_plan(j, p),
+        nodes::is_node(
+            j,
+            "keep"@,
+            seq![
+                ("input"@, input),
+                ("n"@, nodes::by_whom(formal::Json::Int(n as int), who)),
+                ("per"@, formal::Json::List(Seq::empty())),
+                ("order"@, formal::Json::List(Seq::empty())),
+                ("past"@, past.formal()),
+                ("ties"@, ties.formal()),
+            ],
+        ),
+    ensures
+        p matches means::Plan::Keep { input: q, n: count, per, order, ties: t, past: s }
+            && says_plan(input, *q) && count == means::Choice::Set(n as nat) && per.terms.len() == 0
+            && order == means::Choice::Set(Seq::<means::OrderKey>::empty()) && t
+            == means::Choice::Set(ties) && s == means::Choice::Set(past),
+{
+    letters!["node" "input" "n" "per" "order" "past" "ties" "keep" "missing_key" "list_key" "open"];
+    let of = seq![
+        ("input"@, input),
+        ("n"@, nodes::by_whom(formal::Json::Int(n as int), who)),
+        ("per"@, formal::Json::List(Seq::empty())),
+        ("order"@, formal::Json::List(Seq::empty())),
+        ("past"@, past.formal()),
+        ("ties"@, ties.formal()),
+    ];
+    let all = seq![("node"@, formal::Json::Str("keep"@))] + of;
+    lemma_there(all, 0);
+    lemma_there(all, 1);
+    lemma_there(all, 2);
+    lemma_there(all, 3);
+    lemma_there(all, 4);
+    lemma_there(all, 5);
+    lemma_there(all, 6);
+    lemma_absent(all);
+    assert(get(j, "node"@) == member(all, "node"@));
+    assert(get(j, "input"@) == member(all, "input"@));
+    assert(get(j, "n"@) == member(all, "n"@));
+    assert(get(j, "per"@) == member(all, "per"@));
+    assert(get(j, "order"@) == member(all, "order"@));
+    assert(get(j, "past"@) == member(all, "past"@));
+    assert(get(j, "ties"@) == member(all, "ties"@));
+    assert(get(j, "missing_key"@) == member(all, "missing_key"@));
+    assert(get(j, "list_key"@) == member(all, "list_key"@));
+    nodes::lemma_keep_says(j, p);
+    let count = p->Keep_n;
+    nodes::lemma_count(n, count);
+    nodes::lemma_set::<PastKeep>(past, p->Keep_past);
+    nodes::lemma_set::<KeepTies>(ties, p->Keep_ties);
+    // An empty list is an order of no keys.
+    let order = p->Keep_order;
+    let empty = formal::Json::List(Seq::empty());
+    reveal(nodes::says_order);
+    let deep = choose|deep: nat| #[trigger] form::order(readers(deep), empty) == Some(order);
+    reveal(form::order);
+    assert(!has_key(empty, "open"@));
+    assert(order->Set_0 =~= Seq::<means::OrderKey>::empty());
+}
 
 /// Whether a module has just these plans, each read from what is written
 /// under its name.
