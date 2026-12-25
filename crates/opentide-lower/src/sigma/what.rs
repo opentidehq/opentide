@@ -10,8 +10,8 @@ use vstd::prelude::*;
 use super::meaning::{
     self, Several, Sym, What, as_read, bare, base64_offset, becomes, bytes_of, can_be_read,
     encoded, escapable, first, flagged, flags_end, has_flag, has_placeholder, is_flag,
-    is_placeholder, is_plain, itself, of_ascii, parts, readable, same_dashes, stands_for, taken_by,
-    takes, text_in,
+    is_placeholder, is_plain, itself, of_ascii, parts, readable, same_dashes, several, stands_for,
+    taken_by, takes, text_in,
 };
 #[cfg(verus_keep_ghost)]
 use super::modifier::modifiers;
@@ -717,6 +717,88 @@ fn windash(how: Reading, made: Made) -> Option<Vec<Made>> {
     Some(all)
 }
 
+/// Where a modifier that makes several values out of one is there a second time.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(n) => n < ms@.len() && !meaning::once(ms@),
+            None => meaning::once(ms@),
+        },
+)]
+pub(super) fn again(ms: &[Modifier]) -> Option<usize> {
+    let (mut dashes, mut offsets) = (false, false);
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= ms@.len(),
+            meaning::once(ms@.take(n as int)),
+            dashes == exists|i: int| 0 <= i < n && (#[trigger] ms@[i]) is Windash,
+            offsets == exists|i: int| 0 <= i < n && (#[trigger] ms@[i]) is Base64Offset,
+        decreases ms@.len() - n
+    ))]
+    while n < ms.len() {
+        let second = match ms[n] {
+            Modifier::Windash => {
+                let was = dashes;
+                dashes = true;
+                was
+            }
+            Modifier::Base64Offset => {
+                let was = offsets;
+                offsets = true;
+                was
+            }
+            _ => false,
+        };
+        if second {
+            proof! { lemma_twice(ms@, n as int); }
+            return Some(n);
+        }
+        proof! { lemma_once_more(ms@, n as int); }
+        n += 1;
+    }
+    proof! { assert(ms@.take(n as int) =~= ms@); }
+    None
+}
+
+verus! {
+
+/// A second one of a modifier that is read once.
+proof fn lemma_twice(ms: Seq<Modifier>, n: int)
+    requires
+        0 <= n < ms.len(),
+        several(ms[n]),
+        exists|i: int| 0 <= i < n && #[trigger] ms[i] == ms[n],
+    ensures
+        !meaning::once(ms),
+{
+    let i = choose|i: int| 0 <= i < n && #[trigger] ms[i] == ms[n];
+    assert(several(ms[i]));
+}
+
+/// One more modifier that is not such a second one.
+proof fn lemma_once_more(ms: Seq<Modifier>, n: int)
+    requires
+        0 <= n < ms.len(),
+        meaning::once(ms.take(n)),
+        several(ms[n]) ==> forall|i: int| 0 <= i < n ==> #[trigger] ms[i] != ms[n],
+    ensures
+        meaning::once(ms.take(n + 1)),
+{
+    let (less, more) = (ms.take(n), ms.take(n + 1));
+    assert forall|i: int, j: int|
+        0 <= i < j < more.len() && several(#[trigger] more[i]) implies #[trigger] more[j] != more[i]
+    by {
+        if j < n {
+            assert(less[i] == more[i] && less[j] == more[j]);
+        } else {
+            assert(ms[i] == more[i]);
+        }
+    }
+}
+
+} // verus!
+
 /// What one value of an entry stands for, and whether the two readings of `windash` part for it.
 /// `names` are those of the modifiers, for the box of one that has nothing to do with the value.
 #[verus_spec(r =>
@@ -738,6 +820,13 @@ pub(super) fn read(
     ms: &[Modifier],
     how: Reading,
 ) -> Result<(Vec<Made>, bool), Cannot> {
+    // Before anything is expanded: a modifier that makes several values of one is read once.
+    if let Some(n) = again(ms) {
+        return Err(match names.get(n) {
+            Some(name) => unsupported(&name.text),
+            None => unsupported("value"),
+        });
+    }
     let Some(start) = begin(of) else {
         proof! { lemma_not_taken(*of, ms@, how, 0); }
         return Err(unsupported("value"));
@@ -895,6 +984,7 @@ proof fn lemma_parts(of: Scalar, done: Seq<Modifier>, m: Modifier, how: Reading,
 /// The values when no modifier is left.
 proof fn lemma_ended(of: Scalar, ms: Seq<Modifier>, how: Reading, from: Seq<Made>, to: Seq<Made>)
     requires
+        meaning::once(ms),
         taken_by(of, ms, how),
         are(from, meaning::made(of, ms, how)),
         from.len() == to.len(),

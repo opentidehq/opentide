@@ -695,10 +695,24 @@ pub open spec fn stands_for(of: Scalar, ms: Seq<Modifier>, how: Reading) -> Seve
     |w: What| exists|u: What| #[trigger] before(u) && as_read(u) == w
 }
 
+/// Whether a modifier makes several values out of one.
+pub open spec fn several(m: Modifier) -> bool {
+    m is Windash || m is Base64Offset
+}
+
+/// Whether each such modifier is there once at most: pySigma refuses a second `windash` or
+/// `base64offset` ("can only be applied once to a value").
+pub open spec fn once(ms: Seq<Modifier>) -> bool {
+    forall|i: int, j: int|
+        0 <= i < j < ms.len() && several(#[trigger] ms[i]) ==> #[trigger] ms[j] != ms[i]
+}
+
 /// Whether a value of an entry has a reading.
 pub open spec fn readable(of: Scalar, ms: Seq<Modifier>, how: Reading) -> bool {
     let before = made(of, ms, how);
-    taken_by(of, ms, how) && forall|u: What| #[trigger] before(u) ==> can_be_read(u)
+    &&& once(ms)
+    &&& taken_by(of, ms, how)
+    &&& forall|u: What| #[trigger] before(u) ==> can_be_read(u)
 }
 
 /// Whether pySigma replaces every dash of a value.
