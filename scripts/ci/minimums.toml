@@ -37,6 +37,7 @@
 "oracle.lucene.short" = 198000 # 248368
 "oracle.esql.short" = 253000 # 316753
 "oracle.eql.short" = 361000 # 452142
+"oracle.spl.short" = 48000 # 60905
 
 # Lucene regexps (elastic/regexp.py): bodies given a verdict, per Lucene.
 "oracle.regexp" = 16000 # 20061

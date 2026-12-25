@@ -2,11 +2,13 @@
 """Every short query of a language, through the engine and through the vendor's parser (#4791).
 
     short.py kql kuery lucene esql eql
+    short.py spl                        (a running Splunk: splunk/start.sh)
 
 The corpora and the fuzzers visit a grammar unevenly: `where not a` was refused through 1.4.1.
 This writes out every sequence of up to `length` tokens of a small alphabet, one alphabet per
 construct (`short.toml`, beside this file), and asks both sides about each. One process per side
-reads the queries line by line, so a million take a few minutes.
+reads the queries line by line, so a million take a few minutes. Splunk is asked over its REST API,
+about a hundred queries a second, so its alphabets are smaller.
 
 The two disagree when:
 
@@ -44,7 +46,7 @@ import oracle  # noqa: E402  (the references, their pins and what the engine's c
 from compared import compared  # noqa: E402
 
 CONSTRUCTS = pathlib.Path(__file__).resolve().parent / "short.toml"
-LANGUAGES = ("eql", "esql", "kql", "kuery", "lucene")
+LANGUAGES = ("eql", "esql", "kql", "kuery", "lucene", "spl")
 #: How many of the shortest disagreements a run prints.
 SHOWN = 40
 
@@ -60,6 +62,9 @@ class Construct:
     frames: tuple[str, ...] = ("{}",)
     #: Only what the vendor's parser refuses is compared: it accepts more than the vendor runs.
     refusals_only: bool = False
+    #: Only what the vendor accepts is compared: it also refuses what parses (Splunk checks the
+    #: types of an `eval` and the arguments of each command).
+    acceptances_only: bool = False
 
     def queries(self) -> Iterator[str]:
         for length in range(1, self.length + 1):
@@ -105,6 +110,7 @@ def constructs(language: str, path: pathlib.Path = CONSTRUCTS) -> list[Construct
             join=entry.get("join", " "),
             frames=tuple(entry.get("frames", ("{}",))),
             refusals_only=entry.get("refusals_only", False),
+            acceptances_only=entry.get("acceptances_only", False),
         )
         for text in (*construct.tokens, *construct.frames, construct.join):
             if "\n" in text:
@@ -167,6 +173,22 @@ def engine(language: str) -> list[str]:
     return [next(path for path in built if path), language]
 
 
+def splunk(queries: list[str]) -> list[str]:
+    """Splunk's answer to each query, as `lines` gives a vendor's."""
+    server = oracle.Splunk()
+    server.wait(600)
+    for macro in tomllib.loads(oracle.MACROS.read_text(encoding="utf-8"))["macros"]:
+        server.define_macro(macro["name"], macro.get("args", []), macro["definition"])
+
+    def ask(query: str) -> str:
+        # Splunk runs authored text as if it began with `search` (docs/engine/spl/README.md).
+        errors = server.parse(query if query.startswith("|") else f"search {query}")
+        return f"ERR\t{' '.join(errors[0].split())}" if errors else "OK"
+
+    with concurrent.futures.ThreadPoolExecutor(16) as pool:
+        return list(pool.map(ask, queries))
+
+
 def reference(language: str) -> list[str]:
     """The command that answers for the vendor."""
     if language == "kql":
@@ -176,7 +198,7 @@ def reference(language: str) -> list[str]:
 
 def verdicts(language: str, queries: list[str]) -> list[Verdict]:
     ours = lines(engine(language), queries)
-    theirs = lines(reference(language), queries)
+    theirs = splunk(queries) if language == "spl" else lines(reference(language), queries)
     found = []
     for query, our, their in zip(queries, ours, theirs, strict=True):
         diagnostics = [
@@ -265,8 +287,9 @@ def check(
     queries = list(dict.fromkeys(q for found in by_construct.values() for q in found))
     found = ask(language, queries)
     accepted = {v.query for v in found if v.theirs is None}
-    both_ways = {q for c in alphabet if not c.refusals_only for q in by_construct[c.name]}
-    judged = [v for v in found if v.theirs is not None or v.query in both_ways]
+    accepts = {q for c in alphabet if not c.refusals_only for q in by_construct[c.name]}
+    refuses = {q for c in alphabet if not c.acceptances_only for q in by_construct[c.name]}
+    judged = [v for v in found if v.query in (accepts if v.theirs is None else refuses)]
     errors = judge(language, judged, patterns)
     for name, texts in by_construct.items():
         taken = sum(q in accepted for q in texts)

@@ -296,3 +296,60 @@ tokens = [
   "with runs=2", "until", "| head 1", "| tail 1", "join",
 ]
 length = 5
+
+# Splunk: about a hundred queries a second. Its parser also refuses what a command does not take
+# (`dedup a a`) and an `eval` of the wrong type, which ours does not report (#5109): the constructs
+# of a command's arguments compare what Splunk accepts only.
+[[spl]]
+name = "lists of fields"
+acceptances_only = true
+frames = [
+  "index=i | table {}",
+  "index=i | fields {}",
+  "index=i | dedup {}",
+  "index=i | stats count by {}",
+  "index=i | mvexpand {}",
+]
+tokens = ["a", "\"b c\"", ",", "2", "a\\|b"]
+length = 4
+
+[[spl]]
+name = "renaming and sorting"
+acceptances_only = true
+frames = ["index=i | rename {}", "index=i | sort {}"]
+tokens = ["a", "\"b c\"", ",", "as", "-", "2", "x*"]
+length = 4
+
+[[spl]]
+name = "aggregations"
+acceptances_only = true
+frames = ["index=i | stats count {}", "index=i | timechart {}"]
+tokens = ["count", "sum", "(", ")", "a", "by", ",", "\"b c\""]
+length = 4
+
+# Without the comma, which Splunk takes for a name after `as`.
+[[spl]]
+name = "names of aggregations"
+acceptances_only = true
+frames = ["index=i | stats count {}", "index=i | timechart {}"]
+tokens = ["count", "sum", "(", ")", "a", "as", "by", "\"b c\""]
+length = 4
+
+[[spl]]
+name = "conditions"
+acceptances_only = true
+frames = ["index=i | where {}"]
+tokens = ["a", "1", "\"s\"", "NOT", "AND", "=", "+", "(", ")", "isnull(a)", "IN"]
+length = 4
+
+[[spl]]
+name = "searches"
+tokens = ["a", "=", "\"s\"", "(", ")", "OR", "NOT", "IN", ",", "x*"]
+length = 4
+
+[[spl]]
+name = "characters"
+join = ""
+frames = ["index=i {}"]
+tokens = ["a", "=", "\"", "\\", "```", " ", "|", "(", ")", ","]
+length = 4
