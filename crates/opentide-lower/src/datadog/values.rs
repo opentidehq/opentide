@@ -459,7 +459,7 @@ impl Lower<'_, '_> {
         let term = scan::read(source);
         match leaf(name, &term) {
             Leaf::Presence => self.presence(name, at),
-            Leaf::Odd => self.boxed("value", Why::Closed, at),
+            Leaf::Odd => self.boxed_in(name, "value", Why::Closed, at),
             Leaf::Plain => {
                 let values = vec![term];
                 proof! { assert(terms(values@) =~= seq![meaning::read(source@)]); }
@@ -467,7 +467,7 @@ impl Lower<'_, '_> {
             }
             // `value!rest`: the value, and not the free text after the `!`.
             Leaf::Bang => match scan::around_bang(&term) {
-                None => self.boxed("!", Why::Closed, at),
+                None => self.boxed_in(name, "!", Why::Closed, at),
                 Some((value, rest)) => {
                     let free = self.free(&rest, at);
                     let not = self.not(free, at);

@@ -72,6 +72,34 @@ pub fn target(field: &Field) -> Option<String> {
     }
 }
 
+/// Whether a field's name has a wildcard, or nothing in it.
+#[verus_spec(r =>
+    ensures
+        r == meaning::odd_field(*field),
+)]
+fn odd_field(field: &Field) -> bool {
+    match field.kind {
+        Kind::All => false,
+        Kind::Name | Kind::Quoted => odd_name(&scan::read(&field.text)),
+    }
+}
+
+/// The same of a name.
+#[verus_spec(r =>
+    ensures
+        r == meaning::odd_name(of@),
+)]
+fn odd_name(of: &[Letter]) -> bool {
+    let text = scan::text(of);
+    proof! {
+        reveal_strlit("");
+        if text@.len() == 0 {
+            assert(text@ =~= ""@);
+        }
+    }
+    scan::wild(of) || same(&text, "")
+}
+
 /// The text of a value that is a term or a phrase.
 #[verus_spec(r =>
     ensures
@@ -221,6 +249,9 @@ impl Lower<'_, '_> {
         let Some(name) = target(field) else {
             return self.boxed("CIDR", Why::Closed, at);
         };
+        if odd_field(field) || blocks.is_empty() {
+            return self.boxed("CIDR", Why::Closed, at);
+        }
         let mut texts: Vec<String> = Vec::new();
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -258,7 +289,7 @@ impl Lower<'_, '_> {
             return self.boxed("_exists_", Why::Unsupported, at);
         };
         let term = scan::grouped(&scan::read(source));
-        if scan::wild(&term) {
+        if odd_name(&term) || !matches!(leaf(Some("_exists_"), &term), Leaf::Plain) {
             // Which fields that would be is in no page.
             return self.boxed("_exists_", Why::Closed, at);
         }
@@ -284,7 +315,7 @@ impl Lower<'_, '_> {
         let at = of.at;
         let connective = matches!(&of.asks, Asks::Or(_) | Asks::And(_) | Asks::Not(_));
         if connective && depth >= deep() {
-            return self.boxed("group", Why::Unsupported, at);
+            return self.boxed_in(name, "group", Why::Unsupported, at);
         }
         match &of.asks {
             Asks::Or(parts) => {
@@ -323,7 +354,7 @@ impl Lower<'_, '_> {
                 self.not(meets, at)
             }
             Asks::Comparison(sign, than) => match name {
-                None => self.boxed("comparison", Why::Closed, at),
+                None => self.boxed_in(name, "comparison", Why::Closed, at),
                 Some(name) => {
                     let bounds = vec![bound(*sign, than)];
                     proof! { assert(views(bounds@) =~= seq![(*sign, meaning::text_of(meaning::read(than.text@)))]); }
@@ -332,7 +363,7 @@ impl Lower<'_, '_> {
             },
             Asks::Range(low, from, high, to) => {
                 let Some(column) = name else {
-                    return self.boxed("range", Why::Closed, at);
+                    return self.boxed_in(name, "range", Why::Closed, at);
                 };
                 let bounds = ends(*low, from, *high, to);
                 proof! { assert(views(bounds@).len() == bounds@.len()); }
@@ -343,8 +374,8 @@ impl Lower<'_, '_> {
                 }
             }
             Asks::Term(source) | Asks::Phrase(source) => self.value(name, source, at),
-            Asks::Deep => self.boxed("group", Why::Unsupported, at),
-            Asks::Broken => self.boxed("field", Why::Closed, at),
+            Asks::Deep => self.boxed_in(name, "group", Why::Unsupported, at),
+            Asks::Broken => self.boxed_in(name, "field", Why::Closed, at),
         }
     }
 
@@ -407,6 +438,7 @@ impl Lower<'_, '_> {
             _ => None,
         };
         let meets = match word {
+            _ if odd_field(field) => self.boxed("field", Why::Closed, value.at),
             Some(missing) => self.existence(missing, value),
             None => {
                 let name = match &name {
@@ -538,7 +570,9 @@ verus! {
 /// `clause_holds` behind what quotes around the field do.
 spec fn named_holds(q: Asked, field: Field, of: Written, depth: nat) -> bool {
     let name = field_of(field);
-    if name == Some("_exists_"@) {
+    if meaning::odd_field(field) {
+        meaning::unsaid(q, "field"@, of.at)
+    } else if name == Some("_exists_"@) {
         meaning::exists_holds(q, false, of)
     } else if name == Some("_missing_"@) {
         meaning::exists_holds(q, true, of)

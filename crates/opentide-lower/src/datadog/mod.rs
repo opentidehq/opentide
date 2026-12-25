@@ -234,3 +234,30 @@ fn connected(s: &mut Session<'_>, name: Option<&str>, value: &Written) {
         connected(s, name, value);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The session is told of every connective, so a plan that has none of a
+    /// query's is not taken for it.
+    #[test]
+    fn a_plan_without_the_connectives_is_no_module_of_the_query() {
+        for (query, lost) in [
+            ("a OR b", true),
+            ("a b", true),
+            ("-a", true),
+            ("@a:(-x)", true),
+            ("@a:(x* AND y)", true),
+            ("a", false),
+            // Texts of one field make one test.
+            ("@a:(x OR y)", false),
+        ] {
+            let part = reading::read(query).unwrap().unwrap();
+            let mut s = Session::new(profile().unwrap(), query);
+            connectives(&mut s, &part);
+            let done = s.finish(Plan::source(&["events".to_owned()])).unwrap();
+            assert_eq!(done.gave_up.is_some(), lost, "{query}");
+        }
+    }
+}

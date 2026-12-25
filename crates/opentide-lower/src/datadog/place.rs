@@ -25,7 +25,11 @@ use opentide_semantics::value::Value;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::meaning::{Asked, field_name, open_name, other, picks, source_at, unsaid};
+use super::meaning::{
+    Asked, field_name, field_named, open_name, other, picks, source_at, unsaid, unsaid_in,
+};
+#[cfg(verus_keep_ghost)]
+use super::values::named;
 use crate::form::{Argument, Boxed, Predicate, Term, Unknown, Value as _, Why, list, object, text};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
@@ -34,7 +38,9 @@ use crate::made::{
 };
 use crate::session::Session;
 #[cfg(verus_keep_ghost)]
-use crate::told::many::{is_open, lemma_event_box_gives, lemma_one_of_several, lemma_several_tell};
+use crate::told::many::{
+    is_open, lemma_event_box_gives, lemma_field_box_gives, lemma_one_of_several, lemma_several_tell,
+};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
     answer, lemma_all_tells, lemma_any_tells, lemma_literal_tells, lemma_not_tells,
@@ -256,6 +262,58 @@ impl Lower<'_, '_> {
                     let args = seq![Value::Map(visible(s.row)), v];
                     lemma_truth_tells(w, x, s, answer(w.env, name@, args));
                     lemma_settle_tells(w, inner, s, unsaid(q, name@, at));
+                }
+            }
+        }
+        r
+    }
+
+    /// The same of a part of a field's values, from the field too.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, unsaid_in(q, named(field), name@, at)),
+    )]
+    pub fn boxed_in(&self, field: Option<&str>, name: &str, why: Why, at: ByteSpan) -> Predicate {
+        let written = Term::text(source(self.query, at));
+        let text = self.term_at(written, at);
+        let column = match field {
+            Some(name) => name,
+            None => "$*",
+        };
+        let column = self.term_at(Term::text(column), at);
+        proof_decl! { let ghost (said, whose) = (text, column); }
+        let mut of = Boxed::new(
+            name,
+            why,
+            vec![Argument::Row, Argument::Of(text), Argument::Of(column)],
+        );
+        of.reads = Some(Depends::Args);
+        of.same_answer = Some(Repeats::Always);
+        of.on_failure = Some(OnFailure::Missing);
+        proof_decl! { let ghost asked = of; }
+        let call = self.term_at(Term::boxed(of), at);
+        let truth = Predicate::truth(call);
+        let settled = Predicate::settle(truth);
+        let r = self.at(settled, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, unsaid_in(q, named(field), name@, at)) by {
+                let v = Value::Str(source_at(q.query, at));
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, unsaid_in(q, named(field), name@, at)) by {
+                    let inner = *p->Settle_0;
+                    let x = inner->Truth_0;
+                    let call = x->Opaque_0;
+                    assert(says(truth.formal(), inner));
+                    assert(box_says(asked, call));
+                    assert(argument_says(asked.args@[0], call.args[0]));
+                    assert(argument_says(asked.args@[1], call.args[1]));
+                    assert(argument_says(asked.args@[2], call.args[2]));
+                    let u = Value::Str(field_named(named(field)));
+                    lemma_text_worth(w, said, s, source_at(q.query, at));
+                    lemma_text_worth(w, whose, s, field_named(named(field)));
+                    lemma_field_box_gives(w, call, s, v, u);
+                    let args = seq![Value::Map(visible(s.row)), v, u];
+                    lemma_truth_tells(w, x, s, answer(w.env, name@, args));
+                    lemma_settle_tells(w, inner, s, unsaid_in(q, named(field), name@, at));
                 }
             }
         }

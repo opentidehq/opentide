@@ -102,6 +102,28 @@ pub open spec fn unsaid(q: Asked, name: Text, at: ByteSpan) -> bool {
     says_so(q.env, name, seq![Value::Map(visible(q.row)), Value::Str(source_at(q.query, at))])
 }
 
+/// The same of a part of a field's values, whose text does not name the field:
+/// `x~` in `@a:(x~ OR y)` asks something else than in `@b:(x~ OR y)`.
+pub open spec fn unsaid_in(q: Asked, field: Option<Text>, name: Text, at: ByteSpan) -> bool {
+    says_so(
+        q.env,
+        name,
+        seq![
+            Value::Map(visible(q.row)),
+            Value::Str(source_at(q.query, at)),
+            Value::Str(field_named(field)),
+        ],
+    )
+}
+
+/// The field as a box is told it. No column's name begins with a single `$`.
+pub open spec fn field_named(field: Option<Text>) -> Text {
+    match field {
+        Some(name) => name,
+        None => "$*"@,
+    }
+}
+
 // ---- The text of a term
 /// The characters of a term: "`\\` escapes" the one behind it, and nothing
 /// between quotes is a wildcard or an operator. A `\\` with nothing behind it is
@@ -315,6 +337,17 @@ pub open spec fn field_of(of: Field) -> Option<Text> {
         Kind::All => None,
         _ => Some(doubled(text_of(read(of.text@)))),
     }
+}
+
+/// Whether a field's name has a wildcard, or nothing in it. "Which fields that
+/// would be is in no page."
+pub open spec fn odd_field(of: Field) -> bool {
+    !(of.kind is All) && odd_name(read(of.text@))
+}
+
+/// The same of a name.
+pub open spec fn odd_name(of: Seq<Letter>) -> bool {
+    wild(of) || text_of(of).len() == 0
 }
 
 /// The reserved attributes.
@@ -823,7 +856,7 @@ pub open spec fn has_value(q: Asked, field: Option<Text>, source: Text, at: Byte
     match leaf(field, term) {
         Leaf::Presence => is_there(q, field),
         Leaf::Plain => matched(q, field, seq![term]),
-        Leaf::Odd => unsaid(q, "value"@, at),
+        Leaf::Odd => unsaid_in(q, field, "value"@, at),
         // `value!rest`: the value, and not the free text behind the `!`.
         Leaf::Bang => if one_bang(term) {
             let value = term.take(bang(term));
@@ -833,7 +866,7 @@ pub open spec fn has_value(q: Asked, field: Option<Text>, source: Text, at: Byte
                 matched(q, field, seq![value])
             }) && !free_letters(q, term.skip(bang(term) + 1), at)
         } else {
-            unsaid(q, "!"@, at)
+            unsaid_in(q, field, "!"@, at)
         },
     }
 }
@@ -1108,7 +1141,7 @@ pub open spec fn value_holds(q: Asked, field: Option<Text>, of: Written, depth: 
 {
     match of.asks {
         Asks::Or(parts) => if depth >= deep() {
-            unsaid(q, "group"@, of.at)
+            unsaid_in(q, field, "group"@, of.at)
         } else if all_plain(field, parts@) {
             matched(q, field, parts@.map_values(|one: Written| read(text_in(one)->0)))
         } else {
@@ -1116,22 +1149,22 @@ pub open spec fn value_holds(q: Asked, field: Option<Text>, of: Written, depth: 
                 0 <= i < parts@.len() && value_holds(q, field, #[trigger] parts@[i], depth + 1)
         },
         Asks::And(parts) => if depth >= deep() {
-            unsaid(q, "group"@, of.at)
+            unsaid_in(q, field, "group"@, of.at)
         } else {
             forall|i: int|
                 0 <= i < parts@.len() ==> value_holds(q, field, #[trigger] parts@[i], depth + 1)
         },
         Asks::Not(part) => if depth >= deep() {
-            unsaid(q, "group"@, of.at)
+            unsaid_in(q, field, "group"@, of.at)
         } else {
             !value_holds(q, field, *part, depth + 2)
         },
         Asks::Comparison(sign, than) => match field {
-            None => unsaid(q, "comparison"@, of.at),
+            None => unsaid_in(q, field, "comparison"@, of.at),
             Some(name) => bounded(q, name, seq![(sign, text_of(read(than.text@)))]),
         },
         Asks::Range(low, from, high, to) => match field {
-            None => unsaid(q, "range"@, of.at),
+            None => unsaid_in(q, field, "range"@, of.at),
             Some(name) => {
                 let bounds = bound(low, from) + bound(high, to);
                 if bounds.len() == 0 {
@@ -1142,8 +1175,8 @@ pub open spec fn value_holds(q: Asked, field: Option<Text>, of: Written, depth: 
             },
         },
         Asks::Term(source) | Asks::Phrase(source) => has_value(q, field, source@, of.at),
-        Asks::Deep => unsaid(q, "group"@, of.at),
-        Asks::Broken => unsaid(q, "field"@, of.at),
+        Asks::Deep => unsaid_in(q, field, "group"@, of.at),
+        Asks::Broken => unsaid_in(q, field, "field"@, of.at),
     }
 }
 
@@ -1154,7 +1187,7 @@ pub open spec fn exists_holds(q: Asked, missing: bool, of: Written) -> bool {
         None => unsaid(q, "_exists_"@, of.at),
         Some(source) => {
             let term = grouped(read(source));
-            if wild(term) {
+            if odd_name(term) || !(leaf(Some("_exists_"@), term) is Plain) {
                 unsaid(q, "_exists_"@, of.at)
             } else if !missing {
                 is_there(q, Some(doubled(text_of(term))))
@@ -1172,7 +1205,9 @@ pub open spec fn clause_holds(q: Asked, field: Field, of: Written, depth: nat) -
     let name = field_of(field);
     // "Quotes around a field: the page of the syntax has none", so it may find
     // nothing.
-    !(field.kind is Quoted && other(q, "quoted_field"@)) && if name == Some("_exists_"@) {
+    !(field.kind is Quoted && other(q, "quoted_field"@)) && if odd_field(field) {
+        unsaid(q, "field"@, of.at)
+    } else if name == Some("_exists_"@) {
         exists_holds(q, false, of)
     } else if name == Some("_missing_"@) {
         exists_holds(q, true, of)
@@ -1185,7 +1220,9 @@ pub open spec fn clause_holds(q: Asked, field: Field, of: Written, depth: nat) -
 pub open spec fn cidr_holds(q: Asked, field: Field, blocks: Seq<String>, at: ByteSpan) -> bool {
     match field_of(field) {
         None => unsaid(q, "CIDR"@, at),
-        Some(name) => {
+        Some(name) => if odd_field(field) || blocks.len() == 0 {
+            unsaid(q, "CIDR"@, at)
+        } else {
             let v = value_of(q, key_of(q, name));
             exists|i: int, j: int|
                 0 <= i < listed(v).len() && 0 <= j < blocks.len() && in_network(
