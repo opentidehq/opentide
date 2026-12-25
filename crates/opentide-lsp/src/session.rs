@@ -234,12 +234,13 @@ struct ClosedMemo {
 
 impl Root {
     /// Whether the level of a finding on a rule can change with its objective,
-    /// another file ([`Levels::follows_objectives`]).
+    /// another file ([`Levels::follows_objectives`]): also when the settings
+    /// cannot be read now, so that nothing stale is kept.
     // unproved(pending #5284)
     fn follows_objectives(&self) -> bool {
         self.checks
             .try_borrow()
-            .is_ok_and(|checks| checks.query_levels().follows_objectives())
+            .map_or(true, |checks| checks.query_levels().follows_objectives())
     }
 
     /// The levels of `lint.toml` on every object of the root.

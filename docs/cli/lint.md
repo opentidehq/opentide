@@ -292,6 +292,7 @@ codes = { evasion = "error" }
 - When several entries match, the last one that sets the code decides.
 - An entry in your file replaces the one of the same `name` in a shared configuration folder.
 - `uses` matches nothing yet: opentide does not read what a query does. `lint --verbose` says so.
+- `tenants` applies to nothing in the browser editor, which does not know where a rule deploys.
 - `allow = false` marks a level nobody may lift in the object's own file.
 
 ### See what applies
