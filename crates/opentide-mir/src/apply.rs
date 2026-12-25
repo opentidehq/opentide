@@ -2,7 +2,7 @@
 //! parameters, joined to the row" (specs/mir.md, "Plans").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::{all_held, lemma_plan};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::plan;
 use vstd::prelude::*;
@@ -58,7 +58,7 @@ use crate::table::{line_of, lines_of};
 #[cfg(verus_keep_ghost)]
 use crate::value::record_of;
 #[cfg(verus_keep_ghost)]
-use crate::view::{columns_of, plan_of};
+use crate::view::{columns_of, module_of, plan_of};
 
 verus! {
 
@@ -276,6 +276,7 @@ fn apply_row(w: &Here<'_>, p: &Plan, line: &Line, at: Scope<'_>) -> Result<Vec<L
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let on = Scope {
         row: &line.row,
         ..at
@@ -521,6 +522,7 @@ pub(crate) fn apply(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, 
     let Plan::Apply { input, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     proof! { lemma_apply_node(*w, at, *p); }
     let rows = match table(w, input, at) {
         Ok(rows) => rows,

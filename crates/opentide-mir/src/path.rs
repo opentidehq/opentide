@@ -2,7 +2,7 @@
 //! "Plans").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::{all_held, lemma_maybe_predicate, lemma_plan, lemma_well_formed};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::plan;
 use vstd::prelude::*;
@@ -70,7 +70,7 @@ use crate::terms::to_value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{limit_of, plan_of, term_of};
+use crate::view::{limit_of, module_of, plan_of, term_of};
 use crate::work::{lay_columns, widths};
 
 verus! {
@@ -483,6 +483,13 @@ fn link(
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! {
+        let m = module_of(*w.module);
+        lemma_plan(m, *p);
+        lemma_well_formed(m, plan(plan_of(*p)));
+        lemma_maybe_predicate(m, *start);
+        lemma_maybe_predicate(m, *end);
+    }
     let on = Scope {
         row: &rows[i].row,
         ..at
@@ -756,6 +763,7 @@ pub(crate) fn path(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, E
     let Plan::Path { link, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     proof! { lemma_path_node(*w, at, *p); }
     let rows = match table(w, link, at) {
         Ok(rows) => rows,
