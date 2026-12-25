@@ -732,7 +732,6 @@ baseline = [
   "crates/opentide-exabeam/src/catalog_model.rs",
   "crates/opentide-exabeam/src/highlight.rs",
   "crates/opentide-exabeam/src/lib.rs",
-  "crates/opentide-exabeam/src/parser.rs",
   "crates/opentide-exabeam/src/syntax.rs",
   "crates/opentide-falco/src/assist.rs",
   "crates/opentide-falco/src/catalog.rs",

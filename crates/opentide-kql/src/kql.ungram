@@ -96,14 +96,14 @@ FindColumn = name:('ident' | 'quoted_ident') (':' Type)?
 MaterializeExpression = 'materialize' '(' body:TabularExpression ')'
 
 DatatableExpression =
-  'datatable' '(' DatatableColumn (',' DatatableColumn)* ')'
+  'datatable' '(' (DatatableColumn (',' DatatableColumn)* ','?)? ')'
   '[' (Expr (',' Expr)* ','?)? ']'
 DatatableColumn = name:('ident' | 'quoted_ident') ':' Type
 
 // `externaldata (c: string) [@"https://..."] with (format = "csv")`.
 ExternaldataExpression =
   name:('externaldata' | 'external_data') OperatorOption*
-  '(' DatatableColumn (',' DatatableColumn)* ','? ')'
+  '(' (DatatableColumn (',' DatatableColumn)* ','?)? ')'
   '[' Expr (',' Expr)* ','? ']'
   ('with' '(' OperatorOption (',' OperatorOption)* ')')?
 
@@ -198,7 +198,7 @@ TupleAssignment = NameTuple '=' value:Expr
 NameTuple = '(' NameRef (',' NameRef)* ')'
 
 JoinOperator =
-  'join' OperatorOption* TabularSource 'on' Expr (',' Expr)*
+  'join' OperatorOption* TabularSource ('on' Expr (',' Expr)* | 'where' Expr)
 LookupOperator =
   'lookup' OperatorOption* TabularSource 'on' Expr (',' Expr)*
 

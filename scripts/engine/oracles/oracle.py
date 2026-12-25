@@ -920,6 +920,21 @@ def spl_names(splunk: Splunk, flagged: dict[str, str]) -> dict[str, str]:
 # --- Elastic -----------------------------------------------------------------
 
 
+def download(url: str) -> bytes:
+    """What *url* holds. A server that is busy (503) or a cut connection is asked again."""
+    for wait in (5, 30, None):
+        try:
+            with urllib.request.urlopen(url, timeout=120) as resp:
+                return resp.read()
+        except OSError as err:  # a refusal (URLError), a time-out or a cut connection
+            refused = isinstance(err, urllib.error.HTTPError) and err.code < 500
+            if refused or wait is None:
+                raise
+            print(f"{url}: {err}; asked again in {wait} s", file=sys.stderr)
+            time.sleep(wait)
+    raise AssertionError("the last attempt returns or raises")
+
+
 def fetch(name: str) -> pathlib.Path:
     """A pinned reference file, downloaded once and checked by SHA-256."""
     import hashlib
@@ -930,14 +945,12 @@ def fetch(name: str) -> pathlib.Path:
         return path
     ELASTIC_CACHE.mkdir(exist_ok=True)
     try:
-        with urllib.request.urlopen(url, timeout=120) as resp:
-            data = resp.read()
-    except OSError:  # a refusal (URLError), a time-out or a cut connection
+        data = download(url)
+    except OSError:
         if not url.startswith(MAVEN):
             raise
         url = MAVEN_MIRROR + url.removeprefix(MAVEN)
-        with urllib.request.urlopen(url, timeout=120) as resp:
-            data = resp.read()
+        data = download(url)
     got = hashlib.sha256(data).hexdigest()
     if got != digest:
         sys.exit(f"{name}: {url} has SHA-256 {got}, expected {digest}")
