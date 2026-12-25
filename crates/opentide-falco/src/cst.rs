@@ -105,6 +105,8 @@ mod says {
     #[verus_verify]
     pub(super) const DEPTH: &str = "exceeded max depth limit of 100";
     #[verus_verify]
+    pub(super) const UNBALANCED: &str = "parser fatal error: recursion is unbalanced";
+    #[verus_verify]
     pub(super) const CHECK: &str = "expected a '(' token, a field check, or an identifier";
     #[verus_verify]
     pub(super) const AFTER_AND: &str = "expected blank or '(' after 'and'";
@@ -380,6 +382,9 @@ struct P<'i> {
     last: Last,
     end: usize,
     depth: u32,
+    /// The frames libsinsp counts and never leaves: an empty list at the limit
+    /// enters one for the first item it looks for, whose failure it catches.
+    leaked: u32,
     groups: u32,
     /// Whether the last `or` chain ended with `or(...)`, after which
     /// libsinsp's `or` loop reads no `and`.
@@ -593,6 +598,7 @@ impl<'i> P<'i> {
             last: Last::Plain(range(0, 0)),
             end: 0,
             depth: 0,
+            leaked: 0,
             groups: 0,
             or_paren: false,
             stops,
@@ -827,11 +833,13 @@ impl<'i> P<'i> {
     }
 
     /// Records that libsinsp's descent is too deep, unless it failed before: only
-    /// where it is at the limit, or enters its last frame.
+    /// where it is at the limit, or enters its last frame, or did so before
+    /// and still counts it.
     #[verus_spec(
         requires
             sound(*old(self)),
-            old(self).refusal is None ==> old(self).depth + 1 >= LIBSINSP_MAX_DEPTH,
+            old(self).refusal is None ==> old(self).leaked > 0 || old(self).depth + 1
+                >= LIBSINSP_MAX_DEPTH,
         ensures
             held(*final(self)),
             final(self).tree == old(self).tree,
@@ -876,6 +884,9 @@ impl<'i> P<'i> {
             self.refuse(at.saturating_add(2), says::AFTER_OR);
         } else if self.groups > 0 {
             self.refuse(at, says::CLOSE);
+        } else if self.leaked > 0 {
+            // `parse` looks at the depth `parse_or` leaves first.
+            self.refuse(at, says::UNBALANCED);
         } else {
             let last = self.last;
             self.refuse_saying(at, Said::Unexpected(last));
@@ -893,7 +904,7 @@ impl<'i> P<'i> {
     )]
     fn frame(&mut self, at: At) {
         self.depth = self.depth.saturating_add(1);
-        if self.depth >= LIBSINSP_MAX_DEPTH {
+        if self.depth.saturating_add(self.leaked) >= LIBSINSP_MAX_DEPTH {
             let here = match at {
                 At::Cursor => self.cursor(),
                 At::End => self.end,
@@ -1200,6 +1211,10 @@ fn source_file(p: &mut P<'_>, tunes: bool) {
         let end = p.end;
         p.stray(end);
     }
+    if p.leaked > 0 {
+        let here = p.cursor();
+        p.refuse_depth(here, says::UNBALANCED);
+    }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             held(*p),
@@ -1419,8 +1434,7 @@ fn not_keyword(p: &P<'_>) -> bool {
 )]
 fn unary(p: &mut P<'_>) {
     p.frame(At::Cursor);
-    p.gate(says::CHECK);
-    if !not_keyword(p) {
+    if p.blocked().is_some() || !not_keyword(p) {
         check(p);
         p.leave();
         return;
@@ -2241,11 +2255,15 @@ fn value_list(p: &mut P<'_>) {
     }
     let m = p.start();
     p.bump();
-    if !at(p, K::RParen) && p.depth.saturating_add(1) >= LIBSINSP_MAX_DEPTH {
+    if p.depth.saturating_add(p.leaked).saturating_add(1) >= LIBSINSP_MAX_DEPTH {
         // The first item's frame: where libsinsp's depth fails, it catches
-        // that too, and wants the `)` there.
-        let here = p.cursor();
-        p.refuse_depth(here, says::CLOSE);
+        // that too, and wants the `)` there. It goes on counting the frame.
+        if at(p, K::RParen) {
+            p.leaked = p.leaked.saturating_add(1);
+        } else {
+            let here = p.cursor();
+            p.refuse_depth(here, says::CLOSE);
+        }
     }
     p.gate(says::CLOSE);
     if refused_first_item_closes(p) {

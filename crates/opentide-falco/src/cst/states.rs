@@ -110,7 +110,7 @@ pub(super) open spec fn entered(new: P<'_>, old: P<'_>) -> bool {
     &&& new.tree == old.tree
     &&& new.end == old.end
     &&& lost(old) || if cut(new) {
-        old.depth + 1 >= LIBSINSP_MAX_DEPTH
+        old.leaked > 0 || old.depth + 1 >= LIBSINSP_MAX_DEPTH
     } else {
         !failed(new) && new.depth == old.depth + 1
     }
