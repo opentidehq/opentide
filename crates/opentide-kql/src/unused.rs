@@ -6,12 +6,13 @@
 //! is silent where it cannot tell the two apart. A comment and a string are
 //! no mention.
 //!
-//! Verus: out of scope (rule 1): which nodes of a syntax tree name something;
-//! it claims nothing about rows (RFC 0048, section 6.2, "Not proved").
+//! Proved: the search among the reads (`within`). It claims nothing about rows
+//! (RFC 0048, section 6.2, "Not proved").
 
 use foldhash::HashMap;
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
 use opentide_parse::ast::AstNode;
+use vstd::prelude::*;
 
 use crate::ast;
 use crate::shape::defines;
@@ -20,6 +21,7 @@ use crate::syntax_util::{span, token_span, tokens};
 
 /// Adds a note for each `let` of a clean tree whose name no later statement
 /// of its scope reads; `nodes` are the tree's, in order.
+// unproved(pending #5382)
 pub(crate) fn check(nodes: &[SyntaxNode], lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
     let lets: Vec<ast::LetStatement> = nodes
         .iter()
@@ -74,6 +76,7 @@ struct Reads {
 }
 
 impl Reads {
+    // unproved(pending #5382)
     fn of(nodes: &[SyntaxNode]) -> Self {
         let mut reads = Self::default();
         for node in nodes {
@@ -109,13 +112,42 @@ impl Reads {
 }
 
 /// Whether one of `places`, in order, is in `range`.
+// unproved(no-decision): the search is `any_between`'s
 fn within(places: &[usize], range: ByteSpan) -> bool {
-    let first = places.partition_point(|place| *place < range.start);
-    places.get(first).is_some_and(|place| *place < range.end)
+    any_between(places, range.start, range.end)
+}
+
+/// Whether one of `places`, in order, is at or after `start` and before `end`.
+#[verus_spec(found =>
+    requires
+        forall|i: int, j: int| 0 <= i <= j < places@.len() ==> places@[i] <= places@[j],
+    ensures
+        found == exists|i: int| 0 <= i < places@.len() && start <= #[trigger] places@[i] < end,
+)]
+fn any_between(places: &[usize], start: usize, end: usize) -> bool {
+    let (mut lo, mut hi) = (0, places.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            lo <= hi <= places@.len(),
+            forall|i: int, j: int| 0 <= i <= j < places@.len() ==> places@[i] <= places@[j],
+            forall|i: int| 0 <= i < lo ==> #[trigger] places@[i] < start,
+            forall|i: int| hi <= i < places@.len() ==> start <= #[trigger] places@[i],
+        decreases hi - lo,
+    ))]
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if places[mid] < start {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo < places.len() && places[lo] < end
 }
 
 /// Whether `statement` defines a view (`let V = view () { ... }`), which a
 /// wildcard reads.
+// unproved(no-decision): the tree says whether the word `view` is there
 fn is_view(statement: &ast::LetStatement) -> bool {
     statement
         .syntax()

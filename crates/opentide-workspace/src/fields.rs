@@ -104,6 +104,7 @@ fn names(node: Node<'_>, out: &mut Vec<String>) {
 
 /// The value of each field the object's model tags with `role`, with where it
 /// is: keys and list indexes, as a finding's `field_path` has them.
+// unproved(pending #5382)
 pub fn role_nodes(root: Node<'_>, role: FieldRole) -> Vec<(Vec<String>, Node<'_>)> {
     let mut found = Vec::new();
     for path in role_paths(schema_id(root).as_deref(), role) {
@@ -115,6 +116,7 @@ pub fn role_nodes(root: Node<'_>, role: FieldRole) -> Vec<(Vec<String>, Node<'_>
 
 /// Follows `path` from `node`, which is at `at`, through mappings and each
 /// mapping of a list.
+// unproved(pending #5382)
 fn place<'n>(
     node: Node<'n>,
     path: &[String],
@@ -148,6 +150,7 @@ fn place<'n>(
 
 /// `object_role_values`: `(dotted field path, value)` for each value the
 /// object's model tags with `role`, in authored order, each once.
+// unproved(pending #5382)
 pub fn role_values(root: Node<'_>, role: FieldRole) -> Vec<(String, String)> {
     let mut found = Vec::new();
     let mut seen = BTreeSet::new();
@@ -168,6 +171,7 @@ pub fn role_values(root: Node<'_>, role: FieldRole) -> Vec<(String, String)> {
 }
 
 /// `object_platforms`: the lowercased keys of the object's platform blocks.
+// unproved(pending #5382)
 pub fn platforms(root: Node<'_>) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for (_, value) in role_nodes(root, FieldRole::Configurations) {

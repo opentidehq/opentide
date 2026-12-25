@@ -3,9 +3,8 @@
 //! `false_positives_empty`. What each reports, and its examples, are its page
 //! in specifications, `lints/pages/`.
 //!
-//! Verus: out of scope (rule 1): which fields an object fills and what a
-//! vocabulary says of an id; the offsets come from `Document::span` and the
-//! edits go in through [`crate::fix`], both proved.
+//! Verus: pending #5382. The offsets come from `Document::span` and the edits go
+//! in through [`crate::fix`], both proved.
 
 use std::collections::BTreeSet;
 
@@ -20,6 +19,7 @@ use crate::diagnostic::{Fix, TextEdit};
 use crate::fields::{role_nodes, schema_id};
 
 /// The findings on `record`, parsed to `document`.
+// unproved(pending #5382)
 pub(super) fn findings(record: &Record, document: &Document) -> Vec<Draft> {
     let Some(root) = document.root_node() else {
         return Vec::new();
@@ -32,6 +32,7 @@ pub(super) fn findings(record: &Record, document: &Document) -> Vec<Draft> {
 /// One finding for each technique of the object that ATT&CK removed. A
 /// platform's own technique fields follow the release that platform reads, so
 /// they are not looked at.
+// unproved(pending #5382)
 fn removed_techniques(record: &Record, document: &Document, root: Node<'_>) -> Vec<Draft> {
     let Some(vocabulary) = bundled::get("att&ck") else {
         return Vec::new();
@@ -82,6 +83,7 @@ fn removed_techniques(record: &Record, document: &Document, root: Node<'_>) -> V
 
 /// The ids that took the place of the ATT&CK technique `id`, each with its
 /// name: none when ATT&CK named none.
+// unproved(pending #5382)
 fn successors(id: &str) -> Vec<(&'static str, &'static str)> {
     let newer = &SentinelAttack::bundled().later.techniques;
     newer
@@ -93,6 +95,7 @@ fn successors(id: &str) -> Vec<(&'static str, &'static str)> {
 
 /// Whether ATT&CK gives `new`, and nothing else, for the removed technique
 /// `old`: what `lint --fix` may write over it.
+// unproved(pending #5382)
 pub(crate) fn is_only_successor(old: &str, new: &str) -> bool {
     matches!(successors(old).as_slice(), [(only, _)] if *only == new)
 }
@@ -111,12 +114,14 @@ impl Advice {
     /// The advice on `id` in a field that names `listed`; `None` for an id
     /// that is current, or that the vocabulary does not hold (`validate`
     /// reports it).
+    // unproved(pending #5382)
     fn on(vocabulary: &Vocabulary, id: &str, listed: &BTreeSet<&str>) -> Option<Self> {
         let entry = vocabulary.entries.get(id)?;
         entry.removed?;
         Some(Self::of(id, &entry.name, &successors(id), listed))
     }
 
+    // unproved(pending #5382)
     fn of(
         id: &str,
         name: &str,
@@ -179,6 +184,7 @@ const SAYS_NOTHING: [&str; 9] = [
 /// One finding for a rule with a field for its false alarms and no cause in
 /// any: at the first field it wrote, else at the block that lacks it. A rule
 /// whose platforms have no such field has nowhere to write one.
+// unproved(pending #5382)
 fn no_false_positives(record: &Record, document: &Document, root: Node<'_>) -> Option<Draft> {
     if !schema_id(root)?.starts_with("rule::") {
         return None;
@@ -223,6 +229,7 @@ fn no_false_positives(record: &Record, document: &Document, root: Node<'_>) -> O
 }
 
 /// Whether one text of `field` says something.
+// unproved(pending #5382)
 fn names_a_cause(field: Node<'_>) -> bool {
     match field.value() {
         Value::Str(text) => {
@@ -235,6 +242,7 @@ fn names_a_cause(field: Node<'_>) -> bool {
 }
 
 /// A finding on the field at `at`, which `span` places.
+// unproved(no-decision): the parts of a finding, each put in its field
 fn placed(
     record: &Record,
     code: &'static str,

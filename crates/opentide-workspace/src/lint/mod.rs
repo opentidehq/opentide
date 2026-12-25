@@ -247,6 +247,7 @@ impl LintCheck {
     ];
 
     /// Its name.
+    // unproved(no-decision): the name of each check, one row each
     pub const fn name(self) -> &'static str {
         match self {
             Self::Filenames => "filenames",
@@ -1166,6 +1167,7 @@ fn query_file_checks(
 
 /// The metadata, recommended-field, placeholder and rule findings of the
 /// records `shown` (indexes into `records`); `fields` are those the load made.
+// unproved(pending #5360)
 fn record_findings(
     selected: &[LintCheck],
     config: &LintConfig,
@@ -2255,6 +2257,7 @@ impl Draft {
 /// finding whose fix is in its file has none left; one whose file changed since
 /// it was read, or cannot be written, keeps it. Without a writer nothing is
 /// written.
+// unproved(pending #5382)
 fn write_fixes(
     fs: &dyn FileSystem,
     writer: Option<&dyn WriteFs>,
@@ -2789,6 +2792,7 @@ fn outcome_line(
 }
 
 /// What `--fix` would do: rename files, replace techniques, or both.
+// unproved(no-promise): the wording of a next step
 fn fixes_text(renamable: usize, replaceable: usize) -> String {
     let mut parts = Vec::new();
     if renamable > 0 {

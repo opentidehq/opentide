@@ -132,6 +132,7 @@ fn reference_listing(field: &str) -> Option<&'static str> {
 ///
 /// A removed ATT&CK technique is an identifier whose replacement ATT&CK
 /// itself gives: it is safe when it is the only one.
+// unproved(pending #5382)
 pub fn is_safe_replacement(code: &str, value: &str, suggestion: &str) -> bool {
     if code == crate::lint::codes::TECHNIQUE_REMOVED {
         return crate::lint::rules::is_only_successor(value, suggestion);
