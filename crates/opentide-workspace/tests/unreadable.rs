@@ -408,6 +408,27 @@ mod links {
         );
     }
 
+    /// A workspace opened through a linked folder, whose configuration is also
+    /// looked for beside it, in the folder the link leads to.
+    #[test]
+    fn what_a_linked_folder_does_not_hold_is_missing_not_broken() {
+        let (_dir, root) = root();
+        let (real, link) = (root.join("real"), root.join("link"));
+        std::fs::create_dir_all(real.join("team/objects/rules")).unwrap();
+        std::fs::write(real.join("team/objects/rules/a.yaml"), object("1")).unwrap();
+        symlink(&real, &link).unwrap();
+        for path in [link.join("none"), link.join("none/under.toml")] {
+            assert_eq!(OsFs.kind_if_present(&path).unwrap(), None);
+            assert_eq!(OsFs.read_if_present(&path).unwrap(), None);
+        }
+        let workspace = open(&link.join("team"));
+        assert!(workspace.index().load_errors.is_empty());
+        assert_eq!(workspace.index().rules().count(), 1);
+        // A link under a linked folder that leads to nothing still is broken.
+        symlink(root.join("gone"), real.join("broken")).unwrap();
+        assert!(OsFs.kind_if_present(&link.join("broken/x")).is_err());
+    }
+
     #[test]
     fn an_edit_that_gives_a_link_its_target_loads_as_a_fresh_load_does() {
         let (_dir, root) = root();
