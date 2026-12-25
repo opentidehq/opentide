@@ -8,8 +8,8 @@
 //!
 //! The references read less than the languages' own grammars do, on purpose. A
 //! string with escapes, a comment inside another or inside a subquery, a quoted
-//! name inside one, and `cluster : index` have no answer, and the editor then
-//! offers no edit. That they read the rest as the languages do is not proved:
+//! name inside one, a backslash in a `//` comment, `cluster : index` and what may
+//! be YAML's (`unended`) have no answer, and the editor then offers no edit. That they read the rest as the languages do is not proved:
 //! the cases of `tests/suggestion_edits` hold it.
 
 #[cfg(verus_keep_ghost)]
@@ -148,7 +148,7 @@ fn find_last_pair(b: &[u8], to: usize, x: u8, y: u8) -> Option<usize> {
 
 /// The byte after the white space and comments at `at`. `None` for a comment
 /// that is not closed, or holds another: comments nest, so the first `*/` is
-/// then not its end.
+/// then not its end. `None` too for a `//` comment with a backslash.
 #[verus_spec(r =>
     requires
         at <= b@.len(),
@@ -174,7 +174,13 @@ fn after_trivia(b: &[u8], at: usize) -> Option<usize> {
         if space > 0 {
             i += space;
         } else if pair_at(b, i, b'/', b'/') {
-            i = find_byte(b, i + 2, b'\n').min(find_byte(b, i + 2, b'\r'));
+            let end = find_byte(b, i + 2, b'\n').min(find_byte(b, i + 2, b'\r'));
+            // It may be a double-quoted YAML scalar's escaped line break, which
+            // ends the comment.
+            if find_byte(b, i + 2, b'\\') < end {
+                return None;
+            }
+            i = end;
         } else if pair_at(b, i, b'/', b'*') {
             let close = find_pair(b, i + 2, b'*', b'/');
             let inner = find_pair(b, i + 2, b'/', b'*');
@@ -379,7 +385,7 @@ fn goes_on(b: &[u8], at: usize) -> bool {
             break;
         }
     }
-    i < b.len() && matches!(b[i], b',' | b':' | b'/' | b'}' | b']')
+    i < b.len() && matches!(b[i], b',' | b':' | b'/' | b'}' | b']' | b'\\')
 }
 
 /// Where the last source of the list after `FROM` (at byte `from`) ends.
@@ -513,15 +519,7 @@ pub(super) fn equals_before(b: &[u8], end: usize) -> Option<usize> {
         Some(close) => close >= at + 2,
         None => false,
     };
-    let opened = match (
-        find_last_pair(b, at, b'/', b'*'),
-        find_last_pair(b, at, b'*', b'/'),
-    ) {
-        (Some(open), Some(close)) => close < open,
-        (Some(_), None) => true,
-        _ => false,
-    };
-    if closes && opened {
+    if closes && find_last_pair(b, at, b'/', b'*').is_some() {
         return None;
     }
     proof! {
@@ -715,7 +713,8 @@ pub open spec fn last_pair(b: Seq<u8>, to: int, x: u8, y: u8) -> int
 }
 
 /// Where the white space, `//` comments and `/* */` comments from `i` end.
-/// None for a block comment that is not closed or has another opened inside.
+/// None for a block comment that is not closed or has another opened inside,
+/// and for a `//` comment that holds a backslash.
 pub open spec fn trivia_stop(b: Seq<u8>, i: int) -> Option<int>
     decreases b.len() - i,
 {
@@ -725,7 +724,7 @@ pub open spec fn trivia_stop(b: Seq<u8>, i: int) -> Option<int>
         trivia_stop(b, i + white_width(b[i]))
     } else if pair(b, i, 0x2f, 0x2f) {
         let end = least(next_byte(b, i + 2, 0x0a), next_byte(b, i + 2, 0x0d));
-        if i < end <= b.len() {
+        if i < end <= b.len() && next_byte(b, i + 2, 0x5c) >= end {
             trivia_stop(b, end)
         } else {
             None
@@ -875,13 +874,13 @@ pub open spec fn after_escapes(b: Seq<u8>, i: int) -> int
 }
 
 /// Whether what follows a source at `i` says the list may not have ended: the
-/// query goes on behind an escaped line break with a comma, a `:` or a
-/// comment, or a flow mapping or sequence of YAML closes, where the clause's
+/// query goes on behind an escaped line break with a comma, a `:`, a comment or
+/// a backslash of another kind, or a flow mapping or sequence of YAML closes, where the clause's
 /// own commas would not be the query's.
 pub open spec fn unended(b: Seq<u8>, i: int) -> bool {
     let next = after_escapes(b, i);
     0 <= next < b.len() && (b[next] == 0x2c || b[next] == 0x3a || b[next] == 0x2f || b[next] == 0x7d
-        || b[next] == 0x5d)
+        || b[next] == 0x5d || b[next] == 0x5c)
 }
 
 /// Where the last of the sources from `i` ends: source after source, a comma
@@ -967,8 +966,8 @@ pub open spec fn line_start(b: Seq<u8>, i: int) -> int
 /// The `==` before `end`, where a value starts: `code_stop` finds it, and it
 /// counts only when it is code. White space and whole comments, read forward,
 /// are all there is between the two; no `//` is before it on its line; and,
-/// when a comment is between, none is open before it, which would be the one
-/// that closes there.
+/// when a comment is between, no `/*` at all is before it: it could be the one
+/// that closes there, or a string's.
 pub open spec fn equals_place(b: Seq<u8>, end: int) -> Option<int> {
     if end > b.len() {
         None
@@ -979,8 +978,7 @@ pub open spec fn equals_place(b: Seq<u8>, end: int) -> Option<int> {
                 &&& pair(b, at, 0x3d, 0x3d)
                 &&& last_pair(b, at, 0x2f, 0x2f) < line_start(b, at)
                 &&& trivia_stop(b, at + 2) == Some(end)
-                &&& last_pair(b, end, 0x2a, 0x2f) < at + 2 || last_pair(b, at, 0x2f, 0x2a)
-                    <= last_pair(b, at, 0x2a, 0x2f)
+                &&& last_pair(b, end, 0x2a, 0x2f) < at + 2 || last_pair(b, at, 0x2f, 0x2a) < 0
             } => Some(code - 2),
             _ => None,
         }
