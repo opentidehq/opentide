@@ -390,6 +390,12 @@ impl<'i> Parser<'i> {
         self.input.kind_after(self.pos, 0)
     }
 
+    /// How many significant tokens are consumed: the index of the current one.
+    #[verus_spec(r => ensures r == self@.pos)]
+    pub fn position(&self) -> usize {
+        self.pos
+    }
+
     /// Whether the input is consumed.
     #[verus_spec(r =>
         requires
@@ -644,14 +650,15 @@ impl<'i> Parser<'i> {
             final(self)@.follows(old(self)@),
             r ==> final(self)@.pos == old(self)@.pos && final(self)@.kept(old(self)@),
             r ==> final(self)@.depth <= old(self)@.max_depth,
-            r && old(self)@.depth < u32::MAX ==> final(self)@.depth == old(self)@.depth + 1,
+            r ==> final(self)@.depth == old(self)@.depth + 1,
             !r ==> final(self)@.cut() && final(self)@.ended(),
     )]
     pub fn enter(&mut self) -> bool {
         self.check_stall();
-        self.depth = self.depth.saturating_add(1);
         let limit = self.input.max_depth();
-        if self.depth > limit {
+        let full = self.depth >= limit;
+        self.depth = self.depth.saturating_add(1);
+        if full {
             self.too_deep(limit, levels_message(limit));
             return false;
         }
@@ -1044,6 +1051,7 @@ pub broadcast proof fn lemma_at(p: Parser<'_>)
         #[trigger] p.wf(),
     ensures
         0 <= p@.pos <= p@.toks.len(),
+        0 <= p@.depth,
         p@.halted ==> p@.cut(),
 {
 }
@@ -1125,6 +1133,7 @@ impl Cursor {
     /// One token past `old`, if one was left.
     pub open spec fn steps(self, old: Cursor) -> bool {
         &&& self.follows(old)
+        &&& self.level(old)
         &&& old.live() ==> self.left() < old.left()
         &&& self.cut() || self.errors == old.errors && self.pos == if old.live() {
             old.pos + 1
@@ -1133,11 +1142,18 @@ impl Cursor {
         }
     }
 
+    /// As deep as `old`: each level a rule entered, it has left. A level kept
+    /// would end a long flat query as one nested too deep.
+    pub open spec fn level(self, old: Cursor) -> bool {
+        self.cut() || self.depth == old.depth
+    }
+
     /// What the parser is after reading a rule from `old`: at the `end` the
     /// grammar gives it, with no error, or with an error when the grammar has
     /// no reading. A limit that cuts the parse short leaves both open.
     pub open spec fn reads(self, old: Cursor, end: Option<int>) -> bool {
         &&& self.follows(old)
+        &&& self.level(old)
         &&& self.cut() || match end {
             Some(e) => self.pos == e && self.errors == old.errors,
             None => self.errors.len() > old.errors.len(),
@@ -1146,7 +1162,7 @@ impl Cursor {
 
     /// An error more than `old`, or a parse cut short.
     pub open spec fn fails(self, old: Cursor) -> bool {
-        self.follows(old) && (self.cut() || self.errors.len() > old.errors.len())
+        self.follows(old) && self.level(old) && (self.cut() || self.errors.len() > old.errors.len())
     }
 
     /// The errors of `old`, or a limit hit since.

@@ -398,6 +398,7 @@ fn or_expr(p: &mut Parser<'_>, value: bool) {
             ready(*p),
             old(p)@.live() ==> p@.left() < old(p)@.left(),
             p@.follows(old(p)@),
+            p@.level(old(p)@),
         invariant_except_break
             p@.cut() || if p@.errors == old(p)@.errors {
                 g::or_expr(old(p)@.toks, old(p)@.pos, value) == g::ors(p@.toks, p@.pos, value)
@@ -443,6 +444,7 @@ fn and_expr(p: &mut Parser<'_>, value: bool) {
             ready(*p),
             old(p)@.live() ==> p@.left() < old(p)@.left(),
             p@.follows(old(p)@),
+            p@.level(old(p)@),
         invariant_except_break
             p@.cut() || if p@.errors == old(p)@.errors {
                 g::and_expr(old(p)@.toks, old(p)@.pos, value) == g::ands(p@.toks, p@.pos, value)
@@ -516,6 +518,7 @@ fn unary(p: &mut Parser<'_>, value: bool) {
             invariant
                 ready(*p),
                 p@.follows(stacked),
+                p@.level(stacked),
                 p@.left() <= stacked.left(),
             decreases p@.left(),
         ))]
@@ -828,6 +831,7 @@ fn cidr_call(p: &mut Parser<'_>) {
             ready(*p),
             old(p)@.live() ==> p@.left() < old(p)@.left(),
             p@.follows(old(p)@),
+            p@.level(old(p)@),
             p@.cut() || if p@.errors == old(p)@.errors {
                 g::cidr(old(p)@.toks, old(p)@.pos) == g::blocks(p@.toks, p@.pos)
             } else {
@@ -886,6 +890,7 @@ fn glue(p: &mut Parser<'_>, pieces: TokenSet) {
             !pieces@.contains(K::EOF.code()),
             old(p)@.live() ==> p@.left() < old(p)@.left(),
             p@.follows(old(p)@),
+            p@.level(old(p)@),
             p@.cut() || p@.errors == old(p)@.errors && old(p)@.pos < p@.pos && g::glue(old(p)@.toks, old(p)@.pos, pieces@)
                 == g::glue(p@.toks, p@.pos - 1, pieces@),
         decreases p@.left(),
@@ -956,6 +961,7 @@ fn term(p: &mut Parser<'_>) {
         invariant
             ready(*p),
             p@.follows(old(p)@),
+            p@.level(old(p)@),
         invariant_except_break
             old(p)@.live() ==> p@.left() <= old(p)@.left(),
             waits(p@),
@@ -1094,6 +1100,7 @@ fn range_bound(p: &mut Parser<'_>) {
         invariant
             ready(*p),
             p@.follows(old(p)@),
+            p@.level(old(p)@),
         invariant_except_break
             old(p)@.live() ==> p@.left() <= old(p)@.left(),
             waits(p@),

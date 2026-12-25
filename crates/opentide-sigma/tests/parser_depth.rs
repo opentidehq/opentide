@@ -288,3 +288,30 @@ fn the_deepest_conditions_leave_room_for_larger_frames() {
         }
     });
 }
+
+/// A long flat condition is not a deep one: each parenthesis and each `not` gives its level back.
+#[test]
+fn a_flat_condition_of_any_length_is_not_nested() {
+    on_small_stack(|| {
+        for (operand, operator) in [("(a)", " or "), ("not a", " and "), ("not (a)", " or ")] {
+            let text = vec![operand; 5_000].join(operator);
+            assert_eq!(lossless(&condition(&text)), 0, "{operand}");
+        }
+    });
+}
+
+/// What is wrong in a condition ends with it: the next document's own error is still reported.
+#[test]
+fn a_condition_that_does_not_parse_hides_no_document_after_it() {
+    let second = condition("a b");
+    for bad in ["a b", "a )", "a | foo", "(a", "a and", "| | |"] {
+        let first = condition(bad);
+        let alone = lossless(&first);
+        assert!(alone > 0, "{bad}");
+        assert_eq!(
+            lossless(&format!("{first}---\n{second}")),
+            alone + lossless(&second),
+            "{bad}"
+        );
+    }
+}

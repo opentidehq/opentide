@@ -1,0 +1,10 @@
+title: A search named by a reserved word
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection:
+        Image|endswith: '\cmd.exe'
+    not:
+        Image|endswith: '\powershell.exe'
+    condition: selection and not
