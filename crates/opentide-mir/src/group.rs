@@ -830,6 +830,10 @@ fn group_rows(
         makes(*w, at, group_node(parts_of(*p).0, parts_of(*p).1), lines_of(rows@), r),
     decreases w.left, *p, 8nat,
 )]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(clippy::too_many_lines, reason = "most of them are its proof")
+)]
 fn group_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
     let Plan::Group {
         names,

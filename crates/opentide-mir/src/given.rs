@@ -249,11 +249,7 @@ pub open spec fn lacking(of: Environment, what: Lacks) -> bool {
         Lacks::Estimate => !of.exact,
         Lacks::Zone(zone) => !crate::zone::is_known(zone@),
         Lacks::Pattern(p) => is_unread(p@),
-        Lacks::Order(_)
-        | Lacks::Function(_)
-        | Lacks::Depth
-        | Lacks::Budget
-        | Lacks::Range => true,
+        Lacks::Order(_) | Lacks::Function(_) | Lacks::Depth | Lacks::Budget | Lacks::Range => true,
         Lacks::Module => false,
     }
 }

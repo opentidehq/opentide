@@ -350,7 +350,10 @@ proof fn lemma_among(
             assert(all[n] == steps[i][k]);
         }
     }
-    assert forall|k: int| 0 <= k < until.len() implies is_among(turns_of(r), entry_of(#[trigger] until[k])) by {
+    assert forall|k: int| 0 <= k < until.len() implies is_among(
+        turns_of(r),
+        entry_of(#[trigger] until[k]),
+    ) by {
         assert(all[steps.flatten().len() + k] == entries_of(until)[k]);
     }
 }

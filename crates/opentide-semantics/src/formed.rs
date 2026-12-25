@@ -331,7 +331,8 @@ pub open spec fn term_well(x: Term) -> bool {
         Term::Call(f, args, _) => {
             &&& arity(f).0 <= args.len()
             &&& arity(f).1 matches Some(most) ==> args.len() <= most
-            &&& f matches Function::Cast { unit: Some(unit), .. } ==> unit > 0
+            &&& f matches Function::Cast { unit: Some(unit), .. } ==> unit
+                > 0
             // "`base`: 2, 8, 10, 16."
             &&& f matches Function::FormatNumber { base, .. } ==> is_base(base)
         },
