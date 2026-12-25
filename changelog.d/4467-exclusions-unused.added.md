@@ -1,0 +1,1 @@
+- **`opentide exclusions hygiene --unused 30d` lists the exclusions that removed no alert** ([#4467](https://github.com/opentidehq/opentide/issues/4467)). It backtests the deployed rules over the window and lists, by owner, each exclusion that removed nothing on every rule and tenant it applies to.

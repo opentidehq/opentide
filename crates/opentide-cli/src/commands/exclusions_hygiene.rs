@@ -7,7 +7,8 @@
 //! entries near or past their `expires`; **clean up** (`--remove-expired`), the
 //! expired entries deleted from the rule files and `exclusions.toml`
 //! ([`opentide_schema::migration::expired`]); and **report**. Without the two
-//! flags nothing is written anywhere.
+//! flags nothing is written anywhere. `--unused` adds the entries that removed
+//! nothing, measured on the tenants ([`super::exclusions_unused`]).
 //!
 //! The command opens no issue and no pull request: the pipeline
 //! `opentide setup ci --exclusions` writes does, with the forge's own token, as
@@ -32,6 +33,7 @@ use opentide_workspace::state::exclusions::{Applied, Record, STATE_DIR};
 
 use super::deploy_send::{self, Lines};
 use super::drift::{self, markdown::code};
+use super::exclusions_unused::{self, Unused};
 use super::result::{ExitCode, Status};
 use super::{Block, Report, placement};
 use crate::env::Env;
@@ -72,6 +74,8 @@ pub struct Args {
     /// expired entries of a target no deploy reaches, once a person removed
     /// them on the tenant.
     pub forget: Vec<String>,
+    /// `--unused <window>`: list the entries that removed nothing over it.
+    pub unused: Option<String>,
     /// `--format`: `text` (default), `markdown` or `json` (the report alone).
     pub format: Option<String>,
     /// `--output`: where `--format`'s report is written instead of stdout.
@@ -195,6 +199,8 @@ struct Findings {
     removed: Option<Vec<(String, Vec<String>)>>,
     /// `--forget`: the entries dropped from the records, by target.
     forgotten: Vec<(String, Vec<String>)>,
+    /// `--unused`: what the backtest found, when it ran.
+    unused: Option<Unused>,
 }
 
 impl Findings {
@@ -202,11 +208,17 @@ impl Findings {
         self.targets.iter().filter(|t| t.result == result).count()
     }
 
+    /// The entries `--unused` found to have removed nothing.
+    fn candidates(&self) -> impl Iterator<Item = &hygiene::Entry> {
+        self.unused.iter().flat_map(|unused| &unused.entries)
+    }
+
     /// Whether the job's issue stays open: an entry to renew or remove, or a
     /// target the job could not bring up to date.
     fn open_issue(&self) -> bool {
         !self.warned.expiring.is_empty()
             || !self.warned.over_lifetime.is_empty()
+            || self.candidates().next().is_some()
             || self.targets.iter().any(|t| t.result != Outcome::Rearmed)
     }
 }
@@ -267,7 +279,7 @@ fn usage_error(args: &Args) -> Option<Report> {
             &[],
         ));
     }
-    None
+    args.unused.as_deref().and_then(exclusions_unused::check)
 }
 
 /// The workspace of an `opentide exclusions` run, or why it cannot be judged.
@@ -795,10 +807,10 @@ fn settle(targets: &mut [Target], group: &[usize], tenant: &str, sent: &deploy_s
 }
 
 /// Every exclusion written, in the rules and in `exclusions.toml`, that is in
-/// use (not `enabled: false`).
-fn entries(workspace: &Workspace, owned: &Owned) -> Vec<hygiene::Entry> {
+/// use (not `enabled: false`), each with the uuid of its rule.
+fn entries(workspace: &Workspace, owned: &Owned) -> Vec<(Option<String>, hygiene::Entry)> {
     let mut found = Vec::new();
-    for (_, _, rule) in deployable(workspace) {
+    for (uuid, _, rule) in deployable(workspace) {
         for platform in plan::enabled_with(&owned.config, &crate::plugins::plugin_ids()) {
             let Some(id) = PlatformId::parse(&platform) else {
                 continue;
@@ -810,26 +822,32 @@ fn entries(workspace: &Workspace, owned: &Owned) -> Vec<hygiene::Entry> {
             // A list that does not read is `validate`'s to report.
             for entry in compiled::read(written, id).unwrap_or_default() {
                 if entry.enabled {
-                    found.push(hygiene::Entry {
-                        owner: entry.owner,
-                        expires: entry.expires,
-                        name: entry.name,
-                        rule: Some(rule.name.clone()),
-                        platform: Some(platform.clone()),
-                    });
+                    found.push((
+                        Some(uuid.clone()),
+                        hygiene::Entry {
+                            owner: entry.owner,
+                            expires: entry.expires,
+                            name: entry.name,
+                            rule: Some(rule.name.clone()),
+                            platform: Some(platform.clone()),
+                        },
+                    ));
                 }
             }
         }
     }
     for entry in &owned.config.exclusions.entries {
         if entry.enabled {
-            found.push(hygiene::Entry {
-                owner: entry.owner.clone(),
-                expires: entry.expires.clone(),
-                name: entry.name.clone(),
-                rule: None,
-                platform: None,
-            });
+            found.push((
+                None,
+                hygiene::Entry {
+                    owner: entry.owner.clone(),
+                    expires: entry.expires.clone(),
+                    name: entry.name.clone(),
+                    rule: None,
+                    platform: None,
+                },
+            ));
         }
     }
     found
@@ -897,19 +915,31 @@ fn judged(args: &Args, cx: &Context<'_>, registry: &Registry) -> Result<Report, 
     let records = records(workspace.root())
         .map_err(|message| refused(COMMAND, EXCLUSION_STATE_UNREADABLE, message))?;
     let mut warnings = Vec::new();
+    let written = entries(&workspace, &owned);
     let mut findings = Findings {
         targets: stale(&workspace, &owned, &records, &mut warnings),
         warned: hygiene::warned(
-            entries(&workspace, &owned),
+            written.iter().map(|(_, entry)| entry.clone()).collect(),
             owned.today,
             owned.config.exclusions.settings,
         ),
         removed: None,
         forgotten: Vec::new(),
+        unused: None,
     };
     forget(&args.forget, workspace.root(), &records, &mut findings)?;
     if args.rearm {
         rearm(args, cx, registry, &mut findings.targets, &mut warnings)?;
+    }
+    // After the re-arm, which must not wait for it. A backtest that cannot run
+    // changes nothing else of the job.
+    if let Some(window) = &args.unused {
+        match exclusions_unused::measure(window, cx, registry, &workspace, &owned, written) {
+            Ok(unused) => findings.unused = Some(unused),
+            Err(why) => warnings.push(format!(
+                "--unused: what the exclusions removed was not measured: {why}"
+            )),
+        }
     }
     if args.remove_expired {
         findings.removed = Some(remove_expired(&workspace, owned.today, &mut warnings));
@@ -1008,6 +1038,16 @@ fn data(args: &Args, findings: &Findings) -> Vec<(String, Json)> {
         ("expired".to_owned(), owners_json(&findings.warned.expired)),
         ("open_issue".to_owned(), Json::from(findings.open_issue())),
     ];
+    if let Some(unused) = &findings.unused {
+        data.push((
+            "unused".to_owned(),
+            Json::object([
+                ("window", Json::str(&unused.window)),
+                ("owners", owners_json(&unused.entries)),
+                ("not_judged", Json::from(unused.not_judged)),
+            ]),
+        ));
+    }
     if !findings.forgotten.is_empty() {
         data.push((
             "forgotten".to_owned(),
@@ -1091,11 +1131,21 @@ fn sections(findings: &Findings, mark: fn(&str) -> String) -> Vec<(String, Vec<S
             .map(|target| target_line(target, mark))
             .collect::<Vec<_>>(),
     )];
-    for (title, entries) in [
-        ("Expiring soon", &findings.warned.expiring),
-        ("Further than max_lifetime", &findings.warned.over_lifetime),
-        ("Expired", &findings.warned.expired),
-    ] {
+    let mut lists = vec![
+        ("Expiring soon".to_owned(), &findings.warned.expiring),
+        (
+            "Further than max_lifetime".to_owned(),
+            &findings.warned.over_lifetime,
+        ),
+        ("Expired".to_owned(), &findings.warned.expired),
+    ];
+    if let Some(unused) = &findings.unused {
+        lists.push((
+            format!("Removed nothing in {}, consider deleting", unused.window),
+            &unused.entries,
+        ));
+    }
+    for (title, entries) in lists {
         for (owner, entries) in by_owner(entries) {
             out.push((
                 format!("{title}: {}", mark(owner)),
@@ -1105,6 +1155,17 @@ fn sections(findings: &Findings, mark: fn(&str) -> String) -> Vec<(String, Vec<S
                     .collect(),
             ));
         }
+    }
+    if let Some(unused) = findings.unused.as_ref().filter(|u| u.not_judged > 0) {
+        out.push((
+            "Not judged".to_owned(),
+            vec![format!(
+                "{}: the backtest does not tell whether they removed anything. opentide backtest \
+                 --all --as-deployed --exclusions --window {} says why",
+                super::counted(unused.not_judged, "exclusion"),
+                unused.window
+            )],
+        ));
     }
     if !findings.forgotten.is_empty() {
         out.push((
@@ -1207,4 +1268,41 @@ fn report(args: &Args, cx: &Context<'_>, findings: &Findings) -> Report {
         (None, _) => report.body = body(findings),
     }
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A candidate alone keeps the issue open: nothing else says the entry is
+    /// one to look at. A count of what was not judged does not.
+    #[test]
+    fn an_exclusion_that_removed_nothing_keeps_the_issue_open() {
+        let mut findings = Findings {
+            unused: Some(Unused {
+                window: "30d".into(),
+                entries: Vec::new(),
+                not_judged: 2,
+            }),
+            ..Findings::default()
+        };
+        assert!(!findings.open_issue());
+        if let Some(unused) = &mut findings.unused {
+            unused.entries.push(hygiene::Entry {
+                owner: "soc".into(),
+                expires: None,
+                name: "idle".into(),
+                rule: Some("One".into()),
+                platform: Some("sentinel".into()),
+            });
+        }
+        assert!(findings.open_issue());
+        assert_eq!(
+            sections(&findings, str::to_owned)[0],
+            (
+                "Removed nothing in 30d, consider deleting: soc".to_owned(),
+                vec!["idle in One on sentinel".to_owned()]
+            )
+        );
+    }
 }
