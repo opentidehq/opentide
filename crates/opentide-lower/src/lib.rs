@@ -12,6 +12,8 @@
 use opentide_spec as _;
 
 pub mod alert;
+#[cfg(verus_keep_ghost)]
+pub mod clock;
 pub mod cql;
 pub mod datadog;
 pub mod eql;
@@ -20,20 +22,27 @@ pub mod exabeam;
 pub mod exclusions;
 pub mod explain;
 pub mod falco;
+pub mod fill;
 pub mod form;
+pub mod glob;
 mod index;
+#[cfg(verus_keep_ghost)]
+pub mod indexed;
 pub mod kql;
 pub mod kuery;
 pub mod language;
 pub mod lucene;
 pub mod made;
+pub mod pattern;
 pub mod profile;
 pub mod s1ql;
 pub mod seal;
 pub mod session;
 pub mod sigma;
 pub mod spl;
+pub mod tested;
 pub mod told;
+mod unread;
 pub mod words;
 pub mod yaral;
 mod zone;

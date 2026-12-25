@@ -12,7 +12,10 @@ fn holds(op: Operator, convert: Option<As>, a: &Value, b: &str) -> Truth {
         case: Case::Exact,
         convert,
     };
-    compare(by, a, &Value::Str(b.to_owned()))
+    let Ok(says) = compare(by, a, &Value::Str(b.to_owned())) else {
+        panic!("no comparison takes that many steps");
+    };
+    says
 }
 
 const TEXTS: [Operator; 4] = [

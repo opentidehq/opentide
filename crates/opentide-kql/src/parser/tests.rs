@@ -37,6 +37,7 @@ macro_rules! snapshots {
 }
 
 snapshots! {
+    comparison_levels: "T | where a has b < c == d =~ e and * == a >= b + c has -d * e";
     let_scalar: "let x = 1;\nlet y = a + 1;\nT";
     let_table_and_call: "let x = T;\nlet y = f(1);\nlet z = (T | take 1);\nT";
     let_function: "let f = (a: int, t: (*), u: (c: string, d: dynamic) = 1) { let y = 2; T | take 5 };\nf(1, 2)";
@@ -711,9 +712,10 @@ fn an_unclosed_value_list_before_a_pipe_is_a_missing_paren() {
 }
 
 // #1638: `materialize(...)` is a tabular keyword; in a scalar position Kusto
-// rejects it and hints at the bracketed name.
+// rejects it and hints at the bracketed name. As a table it is the whole value of
+// a `let` and nothing else (#5370).
 #[test]
-fn materialize_in_a_scalar_position_is_an_error_and_in_a_tabular_one_is_not() {
+fn materialize_is_the_whole_value_of_a_let_and_nothing_else() {
     for source in [
         "T | extend x = materialize(y)",
         "T | where materialize(a) == 1",
@@ -726,13 +728,28 @@ fn materialize_in_a_scalar_position_is_an_error_and_in_a_tabular_one_is_not() {
     }
     for source in [
         "let x = materialize(T | take 10); x",
-        "materialize(T | take 10) | take 1",
-        "T | join (materialize(U | take 1)) on a",
+        "let f = () { let m = materialize(T); m }; f()",
         "T | extend ['materialize'] = 1",
         "T | extend x = ['materialize']",
-        "T | where a in (materialize(U | take 1))",
     ] {
         assert_eq!(errors(source), Vec::<String>::new(), "{source}");
+    }
+    for source in [
+        "materialize(T | take 10)",
+        "materialize(T | take 10) | take 1",
+        "(materialize(T))",
+        "T | join (materialize(U | take 1)) on a",
+        "union (materialize(T)), U",
+        "T | where a in (materialize(U | take 1))",
+        "print toscalar(materialize(T))",
+        "let x = (materialize(T)); x",
+        "let x = materialize(T) | take 1; x",
+        "let x = materialize(materialize(T)); x",
+        "let f = () { materialize(T) }; f()",
+    ] {
+        let found = errors(source);
+        assert_eq!(found.len(), 1, "{source}: {found:?}");
+        assert!(found[0].contains("name it first"), "{source}: {found:?}");
     }
 }
 
@@ -1715,6 +1732,69 @@ fn a_function_takes_a_piped_table_in_parentheses() {
             tree.descendants().any(|n| n.kind() == K::PAREN_TABULAR),
             table,
             "{query}"
+        );
+    }
+}
+
+/// Kusto's three levels of comparisons, each used once, and the `*` of each
+/// (#5346). Verdicts are Microsoft's own parser's.
+#[test]
+fn comparisons_have_three_levels() {
+    for good in [
+        "s has 'x' == true",
+        "s contains 'x' == false",
+        "a > 4 == false",
+        "a == b < c",
+        "a < b != c",
+        "a < b has c",
+        "a has b < c",
+        "a =~ b in (true)",
+        "a < b between (1 .. 2)",
+        "s matches regex 'x' != true",
+        "a : b < c == d : e",
+        "a has b < c =~ d == e has f < g : h",
+        "* has 'x' == true",
+        "* == 1 < 2",
+        "a == * has 'x'",
+        "1 + * has 'x'",
+        "2 * * matches regex 'x'",
+        "a in (* == 2)",
+        "a has b + c has d",
+        "a has b * c : d",
+        "a has -b * c matches regex 'x'",
+    ] {
+        let source = format!("T | where {good}");
+        assert_eq!(errors(&source), Vec::<String>::new(), "{good}");
+    }
+    for bad in [
+        "a == b == c",
+        "a < b < c",
+        "a <> b == c",
+        "a has b has c",
+        "a has b =~ c",
+        "a has b : c",
+        "a has -b has c",
+        "a has b.c has d",
+        "a < b + c < d",
+        "a : b : c",
+        "a == b in (1)",
+        "a in (1) == true",
+        "a in (1) has b",
+        "a between (1 .. 2) == true",
+        "* == 'x' == true",
+        "* < 2",
+        "* in ('x')",
+        "a == * == 2",
+        "a : * == 2",
+        "1 + * == 2",
+        "2 * * == 2",
+        "- * has 'x'",
+        "- * == 'x'",
+    ] {
+        assert_ne!(
+            errors(&format!("T | where {bad}")),
+            Vec::<String>::new(),
+            "{bad}"
         );
     }
 }

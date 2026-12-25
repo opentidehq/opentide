@@ -1256,3 +1256,29 @@ fn a_crowdstrike_query_is_checked_coloured_and_named_cql() {
         "{filter:?}"
     );
 }
+
+#[test]
+fn f_on_an_object_that_names_nothing_says_so() {
+    let (_base, repo) = tutorial();
+    let mut app = open(&repo);
+    press(&mut app, "f");
+    assert_eq!(app.selected, Node::Object(THREAT.into()));
+    assert_eq!(
+        app.status,
+        "This object references nothing in the catalogue"
+    );
+}
+
+/// The page is drawn from the catalogue already read, so it stays when the
+/// file goes; only the query's language is read from the file.
+#[test]
+fn the_page_of_a_file_removed_since_the_load_names_no_query_language() {
+    let (_base, repo) = tutorial();
+    let mut app = open(&repo);
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Down);
+    std::fs::remove_file(repo.join(RULE_FILE)).unwrap();
+    let page = detail(&app);
+    assert!(page.contains("╭─ sentinel  query ──"), "{page}");
+    assert!(page.contains("SecurityEvent"), "{page}");
+}

@@ -1,5 +1,6 @@
-//! Expressions, by precedence: `or`, `and`, a comparison, `+ -`,
-//! `* / %`, a sign, then a primary with its `.member` and `[index]`.
+//! Expressions, by precedence: `or`, `and`, an equality, an ordering, `+ -`,
+//! `* / %`, a string operator, a sign, then a primary with its `.member` and
+//! `[index]`.
 //! A chain of `or` (or `and`, `+`, `*`) is one node with all its operands.
 
 use super::reserved::{self, Place};
@@ -9,7 +10,7 @@ use super::{bad, read, reads, ready, tries, within};
 #[cfg(verus_keep_ghost)]
 use crate::grammar as g;
 use crate::syntax::SyntaxKind as K;
-use opentide_parse::CompletedMarker;
+use opentide_parse::{CompletedMarker, TokenSet};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{Cursor, Tok, group_follows};
 use vstd::prelude::*;
@@ -32,7 +33,7 @@ const NOT_WITHOUT_PARENS: &str =
         ready(*final(p)),
         r || final(p)@.cut(),
         reads(final(p)@, old(p)@, g::expr(old(p)@.toks, old(p)@.pos)),
-    decreases old(p)@.left(), 20nat,
+    decreases old(p)@.left(), 23nat,
 )]
 pub(super) fn expr(p: &mut P<'_>) -> bool {
     proof! { reveal(g::expr); reveal(g::chain); }
@@ -55,7 +56,7 @@ pub(super) fn expr(p: &mut P<'_>) -> bool {
         ready(*final(p)),
         tries(final(p)@, old(p)@, r is Some, g::expr(old(p)@.toks, old(p)@.pos)),
         r is None ==> bad(final(p)@),
-    decreases old(p)@.left(), 20nat,
+    decreases old(p)@.left(), 23nat,
 )]
 pub(super) fn expr_value(p: &mut P<'_>) -> Option<CompletedMarker> {
     proof! { reveal(g::expr); reveal(g::chain); }
@@ -210,6 +211,11 @@ pub const ADDITIVE: u8 = 4;
 #[verus_verify]
 pub const MULTIPLICATIVE: u8 = 5;
 
+#[verus_spec(ensures forall|k: u16| #[trigger] ADDITIVE_OPS@.contains(k) <==> k == K::PLUS.code() || k == K::MINUS.code())]
+const ADDITIVE_OPS: TokenSet = K::set(&[K::PLUS, K::MINUS]);
+#[verus_spec(ensures forall|k: u16| #[trigger] MULTIPLICATIVE_OPS@.contains(k) <==> k == K::STAR.code() || k == K::SLASH.code() || k == K::PERCENT.code())]
+const MULTIPLICATIVE_OPS: TokenSet = K::set(&[K::STAR, K::SLASH, K::PERCENT]);
+
 /// Whether an operator of `level` is at the cursor.
 #[verus_spec(r =>
     requires
@@ -225,8 +231,8 @@ fn at_level(p: &mut P<'_>, level: u8) -> bool {
     match level {
         OR => p.at(K::OR_KW),
         AND => p.at(K::AND_KW),
-        ADDITIVE => p.at(K::PLUS) || p.at(K::MINUS),
-        _ => p.at(K::STAR) || p.at(K::SLASH) || p.at(K::PERCENT),
+        ADDITIVE => p.0.at_set(ADDITIVE_OPS),
+        _ => p.0.at_set(MULTIPLICATIVE_OPS),
     }
 }
 
@@ -241,12 +247,12 @@ fn at_level(p: &mut P<'_>, level: u8) -> bool {
     decreases old(p)@.left(), g::rank(level as int),
 )]
 fn operand(p: &mut P<'_>, level: u8) -> Option<CompletedMarker> {
-    proof! { reveal(g::operand); reveal(g::chain); reveal(g::signed); }
+    proof! { reveal(g::operand); reveal(g::chain); reveal(g::matched); }
     match level {
         OR => chain(p, AND),
         AND => negated(p),
         ADDITIVE => chain(p, MULTIPLICATIVE),
-        _ => unary(p),
+        _ => matched(p),
     }
 }
 
@@ -310,7 +316,7 @@ fn chain(p: &mut P<'_>, level: u8) -> Option<CompletedMarker> {
     ensures
         ready(*final(p)),
         tries(final(p)@, old(p)@, r is Some, g::operand(old(p)@.toks, old(p)@.pos, AND as int)),
-    decreases old(p)@.left(), 15nat,
+    decreases old(p)@.left(), 17nat,
 )]
 fn negated(p: &mut P<'_>) -> Option<CompletedMarker> {
     proof! { reveal(g::operand); reveal(g::comparison); }
@@ -360,122 +366,169 @@ fn operand_after_not(p: &P<'_>) -> bool {
     )
 }
 
-/// `a == b`, `a matches regex b`, `a in (..)`, `a between (x .. y)`: one
-/// operator, not a chain.
+/// `a == b`, `a in (..)`, `a between (x .. y)`, between two of [`ordered`]. Kusto
+/// has three levels of comparisons, each used once: `a has "x" == true` compares
+/// what `has` answers, and `a == b == c` is an error (#5346).
 #[verus_spec(r =>
     requires
         ready(*old(p)),
     ensures
         ready(*final(p)),
         tries(final(p)@, old(p)@, r is Some, g::comparison(old(p)@.toks, old(p)@.pos)),
-    decreases old(p)@.left(), 14nat,
+    decreases old(p)@.left(), 16nat,
 )]
 fn comparison(p: &mut P<'_>) -> Option<CompletedMarker> {
-    proof! { reveal(g::comparison); reveal(g::test); reveal(g::term); reveal(g::chain); reveal(g::list); reveal(g::range); }
-    let mut lhs = chain(p, ADDITIVE)?;
-    let mut next = p.current();
-    // `a : "x" == true`: the search term binds first. Read from the token the
-    // operator match reads anyway: a level of its own cost every operand a
-    // call (parse +1.0% on the external corpus).
-    let mut term = false;
-    if matches!(next, K::COLON) {
-        lhs = colon_rest(p, lhs);
-        next = p.current();
-        term = true;
+    proof! { reveal(g::comparison); reveal(g::ordered); reveal(g::compared); reveal(g::list); reveal(g::range); }
+    if at_star_equals(p) {
+        let star = p.start();
+        p.bump();
+        let star = p.done(star, K::STAR_EXPR);
+        return Some(equality(p, star));
     }
-    // A search term stands where a string operator does: after one, only an
-    // equality or ordering, a set or a range test (`a : "x" == true`, `a :
-    // "x" in (…)`); `a : "x" has "y"` is an error, as in Kusto.
-    let (kind, shape) = match next {
-        K::CMP_OP if !term || equality_or_ordering(p.nth_text(0)) => {
-            (K::COMPARISON_EXPR, Shape::Operand)
+    let lhs = ordered(p)?;
+    let (kind, list) = match p.current() {
+        K::CMP_OP => {
+            if is_equality(p.nth_text(0)) {
+                return Some(equality(p, lhs));
+            }
+            return Some(lhs);
         }
-        K::MATCHES_KW if !term => (K::COMPARISON_EXPR, Shape::Matches),
-        K::IN_KW if matches!(p.nth(1), K::L_PAREN) => (K::IN_EXPR, Shape::List),
-        K::SET_OP => (K::IN_EXPR, Shape::List),
-        K::BETWEEN_OP => (K::BETWEEN_EXPR, Shape::Range),
+        K::IN_KW => {
+            if !matches!(p.nth(1), K::L_PAREN) {
+                return Some(lhs);
+            }
+            (K::IN_EXPR, true)
+        }
+        K::SET_OP => (K::IN_EXPR, true),
+        K::BETWEEN_OP => (K::BETWEEN_EXPR, false),
         _ => return Some(lhs),
     };
-    let equality = matches!(shape, Shape::Operand) && equality_or_ordering(p.nth_text(0));
     let m = p.precede(lhs);
     p.bump();
-    match shape {
-        // `a == "x" : true`; after a string operator the right side is no
-        // search term (`a has "y" : "x"` is an error).
-        Shape::Operand => right_operand(p, equality),
-        Shape::Matches => {
-            p.expect(K::REGEX_KW);
-            right_operand(p, false);
-        }
-        Shape::List => expression_list(p),
-        Shape::Range => range(p),
+    if list {
+        expression_list(p);
+    } else {
+        range(p);
     }
     Some(p.done(m, kind))
 }
 
-/// `Column : "value"`, a search term, from its `:`: Kusto reads `:`
-/// anywhere an expression goes, binding tighter than `==` (`a : "x" == true`,
-/// `a == "x" : true`) and once (`a : b : c` is an error). The callers test the
-/// token with `current`, not `at`: a missing operator's message names no `:`.
+/// Whether the `*` of `* == "x"` is here, the left side of the comparison.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::star_equals(p@.toks, p@.pos),
+)]
+fn at_star_equals(p: &P<'_>) -> bool {
+    matches!(p.current(), K::STAR)
+        && matches!(p.nth(1), K::CMP_OP)
+        && reserved::same(p.nth_text(1), "==")
+}
+
+/// `lhs == rhs`, from its operator.
 #[verus_spec(
     requires
         ready(*old(p)),
-        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::CMP_OP),
     ensures
         ready(*final(p)),
-        reads(final(p)@, old(p)@, g::chain(old(p)@.toks, old(p)@.pos + 1, ADDITIVE as int)),
-    decreases old(p)@.left(), 0nat,
+        reads(final(p)@, old(p)@, g::ordered(old(p)@.toks, old(p)@.pos + 1)),
+    decreases old(p)@.left(), if old(p)@.live() {
+        0nat
+    } else {
+        16nat
+    },
 )]
-fn colon_rest(p: &mut P<'_>, lhs: CompletedMarker) -> CompletedMarker {
+fn equality(p: &mut P<'_>, lhs: CompletedMarker) -> CompletedMarker {
     let m = p.precede(lhs);
     p.bump();
-    right_operand(p, false);
+    if ordered(p).is_none() {
+        p.expected(AN_EXPRESSION);
+    }
     p.done(m, K::COMPARISON_EXPR)
 }
 
-/// The right operand of a comparison, a search term included where `term`, or
-/// an error.
-#[verus_spec(
+/// `a < b`, between two sums.
+#[verus_spec(r =>
     requires
         ready(*old(p)),
     ensures
         ready(*final(p)),
-        reads(final(p)@, old(p)@, if term {
-            g::term(old(p)@.toks, old(p)@.pos)
-        } else {
-            g::chain(old(p)@.toks, old(p)@.pos, ADDITIVE as int)
-        }),
-    decreases old(p)@.left(), 14nat,
+        tries(final(p)@, old(p)@, r is Some, g::ordered(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 15nat,
 )]
-fn right_operand(p: &mut P<'_>, term: bool) {
-    proof! { reveal(g::term); reveal(g::chain); }
-    let Some(rhs) = chain(p, ADDITIVE) else {
-        p.expected(AN_EXPRESSION);
-        return;
-    };
-    if term && matches!(p.current(), K::COLON) {
-        colon_rest(p, rhs);
+fn ordered(p: &mut P<'_>) -> Option<CompletedMarker> {
+    proof! { reveal(g::ordered); reveal(g::chain); }
+    let lhs = chain(p, ADDITIVE)?;
+    if !(matches!(p.current(), K::CMP_OP) && is_ordering(p.nth_text(0))) {
+        return Some(lhs);
     }
+    let m = p.precede(lhs);
+    p.bump();
+    if chain(p, ADDITIVE).is_none() {
+        p.expected(AN_EXPRESSION);
+    }
+    Some(p.done(m, K::COMPARISON_EXPR))
 }
 
-/// `==`, `!=`, `<>` and the orderings: the comparisons a search term goes with.
+/// `==`, `!=` and `<>`.
 #[verus_spec(r => ensures r == g::equality(op@))]
-fn equality_or_ordering(op: &str) -> bool {
-    reserved::same(op, "==")
-        || reserved::same(op, "!=")
-        || reserved::same(op, "<>")
-        || reserved::same(op, "<")
+fn is_equality(op: &str) -> bool {
+    reserved::same(op, "==") || reserved::same(op, "!=") || reserved::same(op, "<>")
+}
+
+/// The orderings.
+#[verus_spec(r => ensures r == g::ordering(op@))]
+fn is_ordering(op: &str) -> bool {
+    reserved::same(op, "<")
         || reserved::same(op, "<=")
         || reserved::same(op, ">")
         || reserved::same(op, ">=")
 }
 
-#[verus_verify]
-enum Shape {
-    Operand,
-    Matches,
-    List,
-    Range,
+/// Of the comparisons, those on strings: `has`, `=~`, `startswith`.
+#[verus_spec(r => ensures r == (!g::equality(op@) && !g::ordering(op@)))]
+fn is_string_operator(op: &str) -> bool {
+    !is_equality(op) && !is_ordering(op)
+}
+
+/// `a has "x"`, `a matches regex "x"` and the search term `a : "x"`, between two
+/// values, a sign included. Kusto's string operators bind tighter than its
+/// arithmetic: `a has b + c` is `(a has b) + c` (#5346). The token is read with
+/// `current`, not `at`: a missing operator's message names no `:`.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        tries(final(p)@, old(p)@, r is Some, g::matched(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 10nat,
+)]
+fn matched(p: &mut P<'_>) -> Option<CompletedMarker> {
+    proof! { reveal(g::matched); reveal(g::signed); }
+    let lhs = unary(p)?;
+    let regex = match p.current() {
+        K::CMP_OP => {
+            if !is_string_operator(p.nth_text(0)) {
+                return Some(lhs);
+            }
+            false
+        }
+        K::COLON => false,
+        K::MATCHES_KW => true,
+        _ => return Some(lhs),
+    };
+    let m = p.precede(lhs);
+    p.bump();
+    if regex {
+        p.expect(K::REGEX_KW);
+    }
+    if unary(p).is_none() {
+        p.expected(AN_EXPRESSION);
+    }
+    Some(p.done(m, K::COMPARISON_EXPR))
 }
 
 /// A sign, once, then a primary: `--a` is an error.
@@ -494,7 +547,8 @@ fn unary(p: &mut P<'_>) -> Option<CompletedMarker> {
     }
     let m = p.start();
     p.bump();
-    if primary(p).is_none() {
+    // Kusto reads no `*` after a sign.
+    if matches!(p.current(), K::STAR) || primary(p).is_none() {
         p.expected(AN_EXPRESSION);
     }
     Some(p.done(m, K::UNARY_EXPR))
@@ -588,8 +642,9 @@ fn head(p: &mut P<'_>) -> Option<CompletedMarker> {
         }
         // `* has "x"`: every column, as Kusto's term search takes it, on the
         // left of a string operator (`has`, `contains`, `startswith`, `=~`,
-        // `matches regex`, ...), `==` or the search term's `:`, and of nothing
-        // else: not `!=`, `<` or `>=`, not `in` or `has_any`.
+        // `matches regex`, ...) or the search term's `:`, and of nothing else:
+        // not `!=`, `<` or `>=`, not `in` or `has_any`. `* == "x"` is
+        // [`comparison`]'s.
         K::STAR if at_star(p) => {
             let m = p.start();
             p.bump();
@@ -643,7 +698,7 @@ fn head(p: &mut P<'_>) -> Option<CompletedMarker> {
 fn at_star(p: &P<'_>) -> bool {
     match p.nth(1) {
         K::MATCHES_KW | K::COLON => true,
-        K::CMP_OP => reserved::same(p.nth_text(1), "==") || !equality_or_ordering(p.nth_text(1)),
+        K::CMP_OP => is_string_operator(p.nth_text(1)),
         _ => false,
     }
 }
@@ -833,7 +888,7 @@ pub(super) fn name_ref(p: &mut P<'_>) -> CompletedMarker {
     decreases old(p)@.left(), if old(p)@.live() {
         6nat
     } else {
-        26nat
+        28nat
     },
 )]
 pub(super) fn function_call(p: &mut P<'_>) -> CompletedMarker {
@@ -852,7 +907,7 @@ pub(super) fn function_call(p: &mut P<'_>) -> CompletedMarker {
     decreases old(p)@.left(), if old(p)@.live() {
         5nat
     } else {
-        25nat
+        27nat
     },
 )]
 pub(super) fn call(p: &mut P<'_>, typeof_: bool) -> CompletedMarker {
@@ -875,7 +930,7 @@ pub(super) fn call(p: &mut P<'_>, typeof_: bool) -> CompletedMarker {
     ensures
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::arguments(old(p)@.toks, old(p)@.pos)),
-    decreases old(p)@.left(), 24nat,
+    decreases old(p)@.left(), 26nat,
 )]
 fn call_arguments(p: &mut P<'_>) {
     proof! { reveal(g::arguments); reveal(g::argument_list); }
@@ -983,7 +1038,7 @@ fn typeof_arguments(p: &mut P<'_>) {
     ensures
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::argument(old(p)@.toks, old(p)@.pos)),
-    decreases old(p)@.left(), 22nat,
+    decreases old(p)@.left(), 25nat,
 )]
 fn argument(p: &mut P<'_>) {
     proof! { reveal(g::argument); reveal(g::argument_value); }
@@ -1022,7 +1077,7 @@ fn argument(p: &mut P<'_>) {
         } else {
             g::argument_value(old(p)@.toks, old(p)@.pos + 2)
         }),
-    decreases old(p)@.left(), 21nat,
+    decreases old(p)@.left(), 24nat,
 )]
 fn named_argument(p: &mut P<'_>) {
     let m = p.start();
@@ -1040,7 +1095,7 @@ fn named_argument(p: &mut P<'_>) {
     ensures
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::argument_value(old(p)@.toks, old(p)@.pos)),
-    decreases old(p)@.left(), 21nat,
+    decreases old(p)@.left(), 24nat,
 )]
 fn argument_value(p: &mut P<'_>) {
     proof! { reveal(g::argument_value); reveal(g::expr); }
@@ -1468,7 +1523,9 @@ proof fn lemma_constant(t: Seq<Tok>, i: int)
     reveal(g::chain);
     reveal(g::operand);
     reveal(g::comparison);
-    reveal(g::test);
+    reveal(g::compared);
+    reveal(g::ordered);
+    reveal(g::matched);
     reveal(g::signed);
     reveal(g::value);
     reveal(g::primary);
@@ -1486,10 +1543,12 @@ proof fn lemma_constant(t: Seq<Tok>, i: int)
     assert(g::postfixes(t, e) == Some(e));
     assert(g::value(t, s) == Some(e));
     assert(g::signed(t, i) == Some(e));
+    assert(g::matched(t, i) == Some(e));
     assert(g::operand(t, i, MULTIPLICATIVE as int) == Some(e));
     assert(g::chain(t, i, MULTIPLICATIVE as int) == Some(e));
     assert(g::operand(t, i, ADDITIVE as int) == Some(e));
     assert(g::chain(t, i, ADDITIVE as int) == Some(e));
+    assert(g::ordered(t, i) == Some(e));
     assert(g::comparison(t, i) == Some(e));
     assert(g::operand(t, i, AND as int) == Some(e));
     assert(g::chain(t, i, AND as int) == Some(e));
@@ -1509,7 +1568,9 @@ proof fn lemma_nothing(t: Seq<Tok>, i: int)
     reveal(g::chain);
     reveal(g::operand);
     reveal(g::comparison);
-    reveal(g::test);
+    reveal(g::compared);
+    reveal(g::ordered);
+    reveal(g::matched);
     reveal(g::signed);
     reveal(g::value);
     reveal(g::primary);
@@ -1518,10 +1579,12 @@ proof fn lemma_nothing(t: Seq<Tok>, i: int)
     assert(g::primary(t, i) is None);
     assert(g::value(t, i) == None::<int>);
     assert(g::signed(t, i) == None::<int>);
+    assert(g::matched(t, i) == None::<int>);
     assert(g::operand(t, i, MULTIPLICATIVE as int) == None::<int>);
     assert(g::chain(t, i, MULTIPLICATIVE as int) == None::<int>);
     assert(g::operand(t, i, ADDITIVE as int) == None::<int>);
     assert(g::chain(t, i, ADDITIVE as int) == None::<int>);
+    assert(g::ordered(t, i) == None::<int>);
     assert(g::comparison(t, i) == None::<int>);
     assert(g::operand(t, i, AND as int) == None::<int>);
     assert(g::chain(t, i, AND as int) == None::<int>);

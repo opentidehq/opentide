@@ -131,6 +131,23 @@ fn legacy_contains_spellings_parse_and_suggest_the_current_name() {
             "notcontains",
             "!contains",
         ),
+        // `like` is an old name of `contains`, without wildcards (#5347).
+        ("print h = \"M\" | where h like \"M\"", "like", "contains"),
+        (
+            "print h = \"M\" | where h notlike \"M\"",
+            "notlike",
+            "!contains",
+        ),
+        (
+            "print h = \"M\" | where h likecs \"M\"",
+            "likecs",
+            "contains_cs",
+        ),
+        (
+            "print h = \"M\" | where h notlikecs \"M\"",
+            "notlikecs",
+            "!contains_cs",
+        ),
     ] {
         assert_clean(source);
         let found = diagnostics(source)
@@ -453,5 +470,31 @@ fn an_unterminated_literal_after_a_run_is_one_error() {
             "{source}: {found:?}"
         );
         assert!(found.len() <= 2, "{source}: noisy recovery {found:?}");
+    }
+}
+
+/// `has_ipv4` and its relatives are functions only, though Microsoft's page of
+/// string operators lists them (#5347).
+#[test]
+fn ipv4_text_matches_are_functions_and_no_operators() {
+    for name in [
+        "has_ipv4",
+        "has_ipv4_prefix",
+        "has_any_ipv4",
+        "has_any_ipv4_prefix",
+    ] {
+        assert_clean(&format!("print h = \"x\" | where {name}(h, \"1.1.1.1\")"));
+        for operator in [
+            format!("h {name} \"1.1.1.1\""),
+            format!("h {name} (\"1.1.1.1\")"),
+        ] {
+            let source = format!("print h = \"x\" | where {operator}");
+            assert!(
+                diagnostics(&source)
+                    .iter()
+                    .any(|d| d.code == codes::KQL_PARSE_ERROR),
+                "{source}"
+            );
+        }
     }
 }

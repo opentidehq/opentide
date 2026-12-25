@@ -1004,4 +1004,81 @@ mod tests {
         // An option whose value is not the workspace's keeps clap's own.
         assert!(!has(&["validate"], "format"));
     }
+
+    fn put(dir: &Path, relative: &str, text: &str) {
+        let path = dir.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn nothing_after_a_double_dash_is_read_as_an_option() {
+        let cx = context(
+            "opentide query -- --repo /r --type rule ",
+            "zsh",
+            Path::new("/"),
+        );
+        assert_eq!(cx.repo, None);
+        assert!(cx.types.is_empty());
+    }
+
+    #[test]
+    fn a_data_root_given_from_here_offers_its_own_techniques() {
+        let dir = tempfile::tempdir().unwrap();
+        put(
+            dir.path(),
+            "data/vocabulary/att&ck.vocab.toml",
+            "field = \"att&ck\"\nkey = \"id\"\nname = \"ATT&CK\"\ndescription = \"d\"\n\n\
+             [[keys]]\nid = \"T9999\"\nname = \"Our own\"\ndescription = \"d\"\n\n\
+             [[keys]]\nid = \"S0001\"\nname = \"Not a technique\"\ndescription = \"d\"\n",
+        );
+        let cx = context("opentide --data data info --technique ", "zsh", dir.path());
+        let found = cx.techniques("");
+        assert_eq!(values(&found), ["T9999"]);
+        assert_eq!(helps(&found), ["Our own"]);
+    }
+
+    #[test]
+    fn a_configuration_that_does_not_read_still_lists_the_default_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        put(
+            dir.path(),
+            ".opentide/configurations/paths.toml",
+            "[paths\n",
+        );
+        put(
+            dir.path(),
+            "objects/rules/b-whole.yaml",
+            "name: One\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000001\n",
+        );
+        // A header whose uuid is mangled is never offered.
+        put(
+            dir.path(),
+            "objects/rules/a-mangled.yaml",
+            "name: Two\nmetadata:\n  uuid: 00000000-0000-4000-8003\n",
+        );
+        let cx = context("opentide validate --uuid ", "zsh", dir.path());
+        assert_eq!(
+            values(&cx.uuids(&RULES, "")),
+            ["00000000-0000-4000-8003-000000000001"]
+        );
+        assert!(cx.tenants("").is_empty());
+    }
+
+    #[test]
+    fn a_tenant_two_platforms_name_is_offered_once_and_escaped_for_bash() {
+        let dir = tempfile::tempdir().unwrap();
+        for platform in ["sentinel", "splunk"] {
+            put(
+                dir.path(),
+                &format!(".opentide/configurations/platforms/{platform}.toml"),
+                "[platform]\nenabled = true\n\n[[tenants]]\nname = \"prod eu\"\n\n\
+                 [[tenants]]\nname = \"lab\"\n",
+            );
+        }
+        let cx = context("opentide query --tenant ", "bash", dir.path());
+        assert_eq!(values(&cx.tenants("prod")), ["prod\\ eu"]);
+        let cx = context("opentide query --tenant ", "zsh", dir.path());
+        assert_eq!(values(&cx.tenants("")), ["prod eu", "lab", "all"]);
+    }
 }

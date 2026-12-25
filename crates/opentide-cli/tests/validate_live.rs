@@ -1641,6 +1641,48 @@ fn a_push_checks_the_rules_it_will_promote_on_their_release_tenants() {
     );
 }
 
+/// #5396: a change of another workspace's rule checks none of this one's,
+/// though both have a file of that name.
+#[test]
+fn a_change_of_another_workspace_checks_nothing() {
+    let ws = splunk_rules(1);
+    let other = ws.path().join("other/objects/rules");
+    std::fs::create_dir_all(&other).unwrap();
+    let text = std::fs::read_to_string(ws.path().join("objects/rules/rule-1.yaml")).unwrap();
+    std::fs::write(other.join("rule-1.yaml"), &text).unwrap();
+    git(ws.path(), &["init", "-q"]);
+    git(ws.path(), &["add", "-A"]);
+    git(ws.path(), &["commit", "-q", "-m", "base"]);
+    std::fs::write(other.join("rule-1.yaml"), text.replace("n=1", "n=2")).unwrap();
+    git(ws.path(), &["commit", "-q", "-a", "-m", "edit"]);
+    let never = || false;
+    let live = run(
+        &Args {
+            platform: Some("splunk".to_owned()),
+            live: true,
+            changed: true,
+            check_timeout: Some("5".to_owned()),
+            ..Args::default()
+        },
+        &Context {
+            repo: Some(ws.path().to_str().unwrap()),
+            env: &Env::from_pairs([("SPLUNK_TOKEN", SECRET)]),
+            cwd: ws.path(),
+            proxy: None,
+            interrupted: &never,
+            now: now(),
+            registry: &Scripted::registry("splunk", Vec::new()),
+            debug: false,
+        },
+    );
+    assert_eq!(
+        live.result.status,
+        opentide_cli::commands::result::Status::Skipped,
+        "{:?}",
+        live.result
+    );
+}
+
 /// A Splunk live validator that keeps the search of each check it gets.
 struct Searches(std::sync::Mutex<Vec<String>>);
 
@@ -2328,6 +2370,1299 @@ fn a_datadog_tenant_refusing_the_search_fails_the_tenant() {
     assert_eq!(
         &value(&missing, "message"),
         &Json::str("No such query file: gone.datadog")
+    );
+}
+
+/// `validate query --live --platform platform` in `ws`, `change` made to the
+/// options, with `env` and the checks of `registry`.
+fn run_in(
+    ws: &Path,
+    platform: &str,
+    env: &Env,
+    registry: &Registry,
+    change: impl FnOnce(&mut Args),
+) -> Live {
+    keep_callsites_enabled();
+    let mut args = Args {
+        platform: Some(platform.to_owned()),
+        live: true,
+        ..Args::default()
+    };
+    change(&mut args);
+    let never = || false;
+    run(
+        &args,
+        &Context {
+            repo: Some(ws.to_str().unwrap()),
+            env,
+            cwd: ws,
+            proxy: None,
+            interrupted: &never,
+            now: now(),
+            registry,
+            debug: false,
+        },
+    )
+}
+
+/// What `work` returns, and the events it logs, without their times.
+fn logged<T>(work: impl FnOnce() -> T) -> (T, Vec<serde_json::Value>) {
+    use opentide_cli::logging::{Config, LogLayer, Sink, subscriber};
+    use opentide_cli::redact::Redactor;
+    keep_callsites_enabled();
+    let buffer = Captured::default();
+    let sink: Sink = std::sync::Arc::new(std::sync::Mutex::new(buffer.clone()));
+    let layer = LogLayer::new(
+        Config {
+            debug: true,
+            quiet: false,
+            json_lines: true,
+            colour: opentide_cli::render::text::Colour::None,
+        },
+        sink,
+        Redactor::new(Vec::new(), Vec::new()),
+        String::new,
+    );
+    let out = tracing::subscriber::with_default(subscriber(layer), work);
+    let text = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+    let events = text
+        .lines()
+        .map(|line| {
+            let mut event: serde_json::Value = serde_json::from_str(line).unwrap();
+            event.as_object_mut().unwrap().remove("timestamp");
+            event
+        })
+        .collect();
+    (out, events)
+}
+
+/// The events named `name`.
+fn events_named<'a>(events: &'a [serde_json::Value], name: &str) -> Vec<&'a serde_json::Value> {
+    events
+        .iter()
+        .filter(|event| event["event"] == name)
+        .collect()
+}
+
+/// The result's exit code, its envelope `failure.code` and its message.
+fn verdict(live: &Live) -> (ExitCode, Option<String>, String) {
+    let report = live.result.clone().report("validate query");
+    (
+        report.outcome.exit_code,
+        report.outcome.failure.map(|failure| failure.code),
+        report.outcome.message,
+    )
+}
+
+fn failed_with(code: &str, message: impl Into<String>) -> (ExitCode, Option<String>, String) {
+    (ExitCode::Failure, Some(code.to_owned()), message.into())
+}
+
+/// The string `key` of each entry of the list at `list_key`.
+fn texts(live: &Live, list_key: &str, key: &str) -> Vec<String> {
+    list(live, list_key)
+        .iter()
+        .map(|item| item.get(key).unwrap().to_text())
+        .collect()
+}
+
+fn splunk_env() -> Env {
+    Env::from_pairs([("SPLUNK_TOKEN", SECRET)])
+}
+
+/// Adds the Splunk tenant `name` after those of `ws`.
+fn add_splunk_tenant(ws: &Path, name: &str) {
+    let config = ws.join(".opentide/configurations/platforms/splunk.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str(&format!(
+        "\n[[tenants]]\nname = \"{name}\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\nurl = \
+         \"{name}.invalid\"\nport = 8089\napp = \"search\"\ntoken = \"$SPLUNK_TOKEN\"\n"
+    ));
+    std::fs::write(&config, text).unwrap();
+}
+
+/// Writes rule `n` of [`splunk_rules`] with `status` and `query` (YAML).
+fn write_splunk_rule(ws: &Path, n: usize, status: &str, query: &str) {
+    std::fs::write(
+        ws.join(format!("objects/rules/rule-{n}.yaml")),
+        rule(
+            &format!("Splunk rule {n}"),
+            &format!("00000000-0000-4000-8046-0000000002{n:02}"),
+            &format!("  splunk:\n    status: {status}\n    query: {query}\n"),
+        ),
+    )
+    .unwrap();
+}
+
+fn commit_all(ws: &Path, message: &str) {
+    if !ws.join(".git").exists() {
+        git(ws, &["init", "-q"]);
+    }
+    git(ws, &["add", "-A"]);
+    git(ws, &["commit", "-q", "--allow-empty", "-m", message]);
+}
+
+/// A push to `branch` of a repository whose default branch is `main`, in
+/// GitHub Actions.
+fn push_env(ws: &Path, branch: &str, more: &[(&str, &str)]) -> Env {
+    let workspace = ws.display().to_string();
+    let mut pairs: Vec<(String, String)> = [
+        ("SPLUNK_TOKEN", SECRET),
+        ("GITHUB_ACTIONS", "true"),
+        ("GITHUB_EVENT_NAME", "push"),
+        ("OPENTIDE_DEFAULT_BRANCH", "main"),
+        ("GITHUB_SHA", "HEAD"),
+        ("GITHUB_WORKSPACE", workspace.as_str()),
+    ]
+    .iter()
+    .chain(more)
+    .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+    .collect();
+    pairs.push(("GITHUB_REF".to_owned(), format!("refs/heads/{branch}")));
+    Env::from_pairs(pairs)
+}
+
+#[test]
+fn a_narrowed_run_with_no_rule_for_its_strategy_says_which_scope_it_read() {
+    let ws = splunk_rules(1);
+    commit_all(ws.path(), "base");
+    write_splunk_rule(ws.path(), 1, "STAGING", "index=main changed");
+    commit_all(ws.path(), "change");
+    let registry = Scripted::registry("splunk", Vec::new());
+    for (changed, scope, message) in [
+        (
+            false,
+            "selected",
+            "None of the selected rules has a status for this platform that maps to the run's \
+             strategies",
+        ),
+        (
+            true,
+            "changed",
+            "No changed rule for this platform has a status that maps to the run's strategies",
+        ),
+    ] {
+        let live = run_in(ws.path(), "splunk", &splunk_env(), &registry, |args| {
+            args.strategies = vec!["RELEASE".to_owned()];
+            args.changed = changed;
+            if !changed {
+                args.files = vec!["objects/rules/rule-1.yaml".to_owned()];
+            }
+        });
+        assert_eq!(verdict(&live).2, message);
+        assert_eq!(&value(&live, "status"), &Json::str("skipped"));
+        assert_eq!(&value(&live, "scope"), &Json::str(scope));
+        assert_eq!(live.result.exit, ExitCode::Success);
+    }
+}
+
+#[test]
+fn a_changed_run_outside_a_checkout_says_it_needs_one() {
+    let ws = splunk_rules(1);
+    // macOS links the temp folder; the message names what the link leads to.
+    let root = dunce::canonicalize(ws.path()).unwrap();
+    let message = format!(
+        "--changed needs a git checkout; no .git was found from {}",
+        root.display()
+    );
+    let registry = Scripted::registry("splunk", Vec::new());
+    // At a shell, and on a push that would be promoted, which reads the
+    // changes before the scope does.
+    let at_a_shell = splunk_env();
+    let on_a_push = push_env(&root, "main", &[]);
+    for env in [at_a_shell, on_a_push] {
+        let live = run_in(&root, "splunk", &env, &registry, |args| {
+            args.changed = true;
+        });
+        let (exit, _, said) = verdict(&live);
+        assert_eq!((exit, said), (ExitCode::Failure, message.clone()));
+        assert!(!has(&live, "queries_validated"));
+    }
+}
+
+#[test]
+fn a_push_base_that_names_no_commit_is_a_usage_error() {
+    let ws = splunk_rules(1);
+    commit_all(ws.path(), "base");
+    let env = push_env(ws.path(), "topic", &[("OPENTIDE_PUSH_BASE", "nope")]);
+    let registry = Scripted::registry("splunk", Vec::new());
+    let live = run_in(ws.path(), "splunk", &env, &registry, |args| {
+        args.changed = true;
+    });
+    let (exit, code, message) = verdict(&live);
+    assert_eq!(
+        (exit, code.as_deref()),
+        (ExitCode::Usage, Some("usage_error"))
+    );
+    assert!(
+        message.starts_with("OPENTIDE_PUSH_BASE=nope is not a commit of this checkout: "),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_changed_run_with_a_configuration_that_does_not_load_names_it() {
+    let registry = Scripted::registry("splunk", Vec::new());
+    // A file that does not parse, then a key no model holds.
+    for (find, replace, named) in [
+        (
+            "app = \"search\"",
+            "app = \"search\"\n[unclosed",
+            "splunk.toml",
+        ),
+        ("enabled = true", "enabled = true\nbogus = true", "bogus"),
+    ] {
+        let ws = splunk_rules(1);
+        let config = ws
+            .path()
+            .join(".opentide/configurations/platforms/splunk.toml");
+        let text = std::fs::read_to_string(&config).unwrap();
+        std::fs::write(&config, text.replace(find, replace)).unwrap();
+        for changed in [false, true] {
+            let live = run_in(ws.path(), "splunk", &splunk_env(), &registry, |args| {
+                args.changed = changed;
+            });
+            let (exit, _, message) = verdict(&live);
+            assert_eq!(exit, ExitCode::Failure);
+            assert!(message.contains(named), "{message}");
+            assert!(!has(&live, "queries_validated"));
+        }
+    }
+}
+
+#[test]
+fn a_changed_run_with_a_strategy_that_names_none_is_a_usage_error() {
+    let ws = splunk_rules(1);
+    commit_all(ws.path(), "base");
+    let registry = Scripted::registry("splunk", Vec::new());
+    let live = run_in(
+        ws.path(),
+        "splunk",
+        &push_env(ws.path(), "main", &[]),
+        &registry,
+        |args| {
+            args.changed = true;
+            args.strategies = vec!["STAGING".to_owned()];
+        },
+    );
+    let (exit, code, _) = verdict(&live);
+    assert_eq!(
+        (exit, code.as_deref()),
+        (ExitCode::Usage, Some("usage_invalid_choice"))
+    );
+}
+
+/// A repository on `main` whose last commit changed rule 1 of two STAGING
+/// rules to `status` and `query`, its one tenant taking `strategy`.
+fn pushed(strategy: &str, status: &str, query: &str) -> tempfile::TempDir {
+    let ws = splunk_rules(2);
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/splunk.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        text.replace(
+            "strategies = [\"PREVIEW\"]",
+            &format!("strategies = [\"{strategy}\"]"),
+        ),
+    )
+    .unwrap();
+    commit_all(ws.path(), "base");
+    write_splunk_rule(ws.path(), 1, status, query);
+    commit_all(ws.path(), "push");
+    ws
+}
+
+/// The check of the changed rules of a push to `main`, one query accepted.
+fn check_push(ws: &Path, debug: bool) -> (Live, Vec<serde_json::Value>) {
+    let registry = Scripted::registry("splunk", vec![Ok(LiveCheck::default())]);
+    let env = push_env(ws, "main", &[]);
+    let never = || false;
+    logged(|| {
+        run(
+            &Args {
+                platform: Some("splunk".to_owned()),
+                live: true,
+                changed: true,
+                ..Args::default()
+            },
+            &Context {
+                repo: Some(ws.to_str().unwrap()),
+                env: &env,
+                cwd: ws,
+                proxy: None,
+                interrupted: &never,
+                now: now(),
+                registry: &registry,
+                debug,
+            },
+        )
+    })
+}
+
+/// `--debug` previews the promotion of every rule, as the push's deploy
+/// makes it, and still checks the changed one alone.
+#[test]
+fn a_debug_push_previews_every_rules_promotion_and_checks_the_changed_ones() {
+    let ws = pushed("RELEASE", "STAGING", "index=main changed");
+    for (debug, promoted) in [(false, 1), (true, 2)] {
+        let (live, events) = check_push(ws.path(), debug);
+        let previewed = events_named(&events, "promotion_previewed");
+        assert_eq!(previewed.len(), 1, "{events:?}");
+        assert_eq!(previewed[0]["rules"], promoted);
+        assert_eq!(previewed[0]["target"], "PRODUCTION");
+        assert_eq!(verdict(&live).2, "1 query valid on 1 tenant");
+        assert_eq!(live.result.exit, ExitCode::Success);
+    }
+}
+
+#[test]
+fn a_push_with_nothing_to_promote_is_checked_as_written() {
+    let ws = pushed("RELEASE", "PRODUCTION", "index=main changed");
+    let (live, events) = check_push(ws.path(), false);
+    assert!(events_named(&events, "promotion_previewed").is_empty());
+    assert!(events_named(&events, "promotion_would_stop").is_empty());
+    assert_eq!(verdict(&live).2, "1 query valid on 1 tenant");
+    assert_eq!(live.result.exit, ExitCode::Success);
+}
+
+/// A promotion the deploy could not make is warned of; the check then reads
+/// the rules as written and reports the broken file itself.
+#[test]
+fn a_push_whose_promotion_would_stop_says_why_and_checks_as_written() {
+    let ws = pushed("RELEASE", "STAGING", "[unclosed");
+    let (live, events) = check_push(ws.path(), false);
+    let warned = events_named(&events, "promotion_would_stop");
+    assert_eq!(warned.len(), 1, "{events:?}");
+    assert_eq!(warned[0]["level"], "warning");
+    let detail = warned[0]["detail"].as_str().unwrap();
+    assert!(detail.contains("rule-1.yaml"), "{detail}");
+    let (exit, code, _) = verdict(&live);
+    assert_eq!(
+        (exit, code.as_deref()),
+        (ExitCode::Failure, Some("yaml_parse"))
+    );
+}
+
+#[test]
+fn a_rule_whose_status_has_no_strategy_checks_nothing() {
+    let ws = splunk_rules(1);
+    write_splunk_rule(ws.path(), 1, "NOPE", "index=main");
+    let registry = Scripted::registry("splunk", Vec::new());
+    let live = run_in(ws.path(), "splunk", &splunk_env(), &registry, |_| {});
+    let (exit, _, message) = verdict(&live);
+    assert_eq!(exit, ExitCode::Failure);
+    assert!(
+        message.starts_with(
+            "Status \"NOPE\" is not defined in deployment configuration. Available statuses: "
+        ),
+        "{message}"
+    );
+    assert!(!has(&live, "queries_validated"));
+}
+
+#[test]
+fn a_modifier_that_cannot_apply_to_a_rule_names_the_rule_and_tenant() {
+    let ws = splunk_rules(1);
+    write_splunk_rule(ws.path(), 1, "STAGING", "[a, b]");
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/splunk.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str(
+        "\n[[modifiers]]\nname = \"Cap\"\n[modifiers.conditions]\ndefault = true\n\
+         [modifiers.suffix]\nquery = \"| head 5\"\n",
+    );
+    std::fs::write(&config, text).unwrap();
+    let registry = Scripted::registry("splunk", Vec::new());
+    let live = run_in(ws.path(), "splunk", &splunk_env(), &registry, |_| {});
+    let (exit, _, message) = verdict(&live);
+    assert_eq!(
+        (exit, message.as_str()),
+        (
+            ExitCode::Failure,
+            "rule 00000000-0000-4000-8046-000000000201 on tenant 'lab': 'query' is not text, so \
+             the modifier's prefix or suffix cannot apply to it"
+        )
+    );
+}
+
+/// A rule whose query cannot be read, or whose exclusions cannot be
+/// written, is rejected and never sent.
+#[test]
+fn a_query_that_cannot_be_written_is_rejected_and_not_sent() {
+    let ws = splunk_rules(1);
+    write_splunk_rule(ws.path(), 1, "STAGING", "'  '");
+    let registry = Scripted::registry("splunk", Vec::new());
+    let live = run_in(ws.path(), "splunk", &splunk_env(), &registry, |_| {});
+    assert_eq!(
+        verdict(&live),
+        failed_with(
+            "query_rejected",
+            "Queries rejected on splunk · 1 checked on 1 tenant"
+        )
+    );
+    assert_eq!(
+        texts(&live, "rejected", "message"),
+        ["rule \"Splunk rule 1\" has an empty splunk query"]
+    );
+    assert_eq!(texts(&live, "rejected", "tenant"), ["lab"]);
+
+    write_splunk_rule(ws.path(), 1, "STAGING", "index=main");
+    std::fs::write(
+        ws.path().join(".opentide/configurations/exclusions.toml"),
+        "[[exclusions]]\nname = 1\n",
+    )
+    .unwrap();
+    let live = run_in(ws.path(), "splunk", &splunk_env(), &registry, |_| {});
+    assert_eq!(verdict(&live).1.as_deref(), Some("query_rejected"));
+    let messages = texts(&live, "rejected", "message");
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].contains("exclusions.toml"), "{messages:?}");
+}
+
+/// A check that stops on an unexpected failure reports it, the queries it
+/// meant to send counted, and never passes.
+#[test]
+fn a_check_that_stops_unexpectedly_fails_the_run_with_its_counts() {
+    let ws = splunk_rules(2);
+    // The stand-in's second answer is missing: it panics.
+    let live = scripted(ws.path(), vec![Ok(LiveCheck::default())]);
+    let message = "Query validation for splunk failed: the check stopped unexpectedly";
+    assert_eq!(verdict(&live), failed_with("command_failed", message));
+    assert_eq!(&value(&live, "queries_validated"), &Json::Int(2));
+    assert_eq!(
+        &value(&live, "queries_per_tenant"),
+        &Json::object([("lab", Json::Int(2))])
+    );
+    assert_eq!(
+        &value(&live, "strategies"),
+        &Json::Array(vec![Json::str("PREVIEW"), Json::str("RELEASE")])
+    );
+    assert_eq!(
+        live.step.unwrap().status,
+        opentide_cli::render::progress::StepStatus::Failed
+    );
+}
+
+/// A host that calls the command while driving the network runtime itself
+/// gets told so, not a pass.
+#[test]
+fn a_run_from_inside_the_network_runtime_fails_and_says_why() {
+    let ws = splunk_rules(1);
+    let live =
+        opentide_connectors::runtime::block_on(async { scripted(ws.path(), Vec::new()) }).unwrap();
+    assert_eq!(
+        verdict(&live),
+        failed_with(
+            "command_failed",
+            format!(
+                "Query validation for splunk failed: {}",
+                opentide_connectors::runtime::INSIDE_THE_RUNTIME
+            )
+        )
+    );
+}
+
+/// A failure no platform answers for stops the check as it is, with the
+/// tenant that refused it before.
+#[test]
+fn a_connector_failure_of_no_known_kind_is_reported_as_it_reads() {
+    let ws = splunk_rules(1);
+    add_splunk_tenant(ws.path(), "lab2");
+    let missing = ConnectorError::MissingCredential {
+        platform: "splunk".into(),
+        tenant: "lab2".into(),
+        key: "token".into(),
+        variable: "SPLUNK_TOKEN".into(),
+    };
+    let text = missing.to_string();
+    let live = scripted(
+        ws.path(),
+        vec![
+            Err(ConnectorError::authentication("splunk", "lab", None, "401")),
+            Err(missing),
+        ],
+    );
+    assert_eq!(
+        verdict(&live),
+        failed_with(
+            "command_failed",
+            format!("Query validation for splunk failed: {text}")
+        )
+    );
+    assert_eq!(
+        &value(&live, "refused_tenants"),
+        &Json::Array(vec![Json::str("lab")])
+    );
+}
+
+#[test]
+fn every_tenant_that_refused_is_named_beside_the_warnings_of_the_rest() {
+    let ws = splunk_rules(1);
+    add_splunk_tenant(ws.path(), "lab2");
+    add_splunk_tenant(ws.path(), "lab3");
+    let refusal = |tenant: &str| {
+        Err(ConnectorError::authentication(
+            "splunk", tenant, None, "401",
+        ))
+    };
+    let live = scripted(
+        ws.path(),
+        vec![
+            refusal("lab"),
+            refusal("lab2"),
+            Ok(LiveCheck {
+                warnings: vec!["partial".into()],
+                ..LiveCheck::default()
+            }),
+        ],
+    );
+    assert_eq!(
+        verdict(&live),
+        failed_with(
+            "authentication_failed",
+            "splunk tenant 'lab' refused the check: 401"
+        )
+    );
+    assert_eq!(
+        &value(&live, "refused_tenants"),
+        &Json::Array(vec![Json::str("lab"), Json::str("lab2")])
+    );
+    assert_eq!(&value(&live, "queries_validated"), &Json::Int(1));
+    assert_eq!(
+        live.result.warnings,
+        ["Query validation reported warnings for splunk"]
+    );
+}
+
+#[test]
+fn a_proxy_that_is_no_url_stops_the_check_before_a_query_is_sent() {
+    let ws = splunk_rules(1);
+    let registry = Scripted::registry("splunk", Vec::new());
+    let env = splunk_env();
+    let never = || false;
+    let live = run(
+        &Args {
+            platform: Some("splunk".to_owned()),
+            live: true,
+            ..Args::default()
+        },
+        &Context {
+            repo: Some(ws.path().to_str().unwrap()),
+            env: &env,
+            cwd: ws.path(),
+            proxy: Some("http://[nowhere"),
+            interrupted: &never,
+            now: now(),
+            registry: &registry,
+            debug: false,
+        },
+    );
+    let (exit, code, message) = verdict(&live);
+    assert_eq!(
+        (exit, code.as_deref()),
+        (ExitCode::Failure, Some("command_failed"))
+    );
+    assert!(message.contains("proxy"), "{message}");
+}
+
+#[test]
+fn a_run_context_shows_its_repository_and_folder_alone() {
+    let env = Env::from_pairs([("SPLUNK_TOKEN", SECRET)]);
+    let registry = Registry::new();
+    let never = || false;
+    let context = Context {
+        repo: Some("r"),
+        env: &env,
+        cwd: Path::new("/w"),
+        proxy: Some("http://user:hunter2@proxy.invalid"),
+        interrupted: &never,
+        now: now(),
+        registry: &registry,
+        debug: false,
+    };
+    assert_eq!(
+        format!("{context:?}"),
+        "Context { repo: Some(\"r\"), cwd: \"/w\", .. }"
+    );
+}
+
+/// A HarfangLab rule that does not compile for its tenant is rejected with
+/// the compiler's reason and code, and nothing is sent for it.
+#[test]
+fn a_harfanglab_rule_that_does_not_compile_is_rejected_and_not_sent() {
+    let ws = workspace(
+        "harfanglab",
+        "url = \"https://hl.invalid\"\napi_token = \"$HL_TOKEN\"\n",
+        &[(
+            "a.yaml",
+            rule(
+                "Sigma rule",
+                "00000000-0000-4000-8046-000000000601",
+                "  harfanglab:\n    status: STAGING\n    sigma:\n      logsource:\n        \
+                 category: process_creation\n        \
+                 product: windows\n      selections:\n        - name: s\n          \
+                 field: Image\n          value: x.exe\n      condition: s\n",
+            ),
+        )],
+    );
+    let env = Env::from_pairs([("HL_TOKEN", SECRET)]);
+    let live = run_in(
+        ws.path(),
+        "harfanglab",
+        &env,
+        &opentide_connectors::builtin(),
+        |_| {},
+    );
+    assert_eq!(
+        verdict(&live),
+        failed_with(
+            "query_rejected",
+            "Queries rejected on harfanglab · 1 checked on 1 tenant"
+        )
+    );
+    assert_eq!(
+        texts(&live, "rejected", "message"),
+        [
+            "compile_missing_field: the tenant has no source for Sigma rules: neither \
+             `sigma_source_id` nor the deprecated `source_id` is set"
+        ]
+    );
+}
+
+/// A kuery rule on `logs-*`.
+const KUERY: &str = "    type: query\n    language: kuery\n    query: 'process.name: cmd.exe'\n    \
+                     index: [logs-*]\n";
+
+/// A workspace whose Elastic tenant `lab` is `server`, with the rules
+/// `rules` (name, the block's lines after `status`).
+fn elastic_workspace(server: &wiremock::MockServer, rules: &[(&str, &str)]) -> tempfile::TempDir {
+    let files: Vec<(String, String)> = rules
+        .iter()
+        .zip(1..)
+        .map(|((name, block), n)| {
+            (
+                format!("rule-{n}.yaml"),
+                rule(
+                    name,
+                    &format!("00000000-0000-4000-8046-0000000007{n:02}"),
+                    &format!("  elastic:\n    status: STAGING\n{block}"),
+                ),
+            )
+        })
+        .collect();
+    let files: Vec<(&str, String)> = files
+        .iter()
+        .map(|(file, text)| (file.as_str(), text.clone()))
+        .collect();
+    let uri = server.uri();
+    workspace(
+        "elastic",
+        &format!(
+            "url = \"{uri}\"\nelasticsearch_url = \"{uri}\"\napi_key = \"$ELASTIC_API_KEY\"\n\
+             ssl = false\n"
+        ),
+        &files,
+    )
+}
+
+/// The Elastic check of `ws`, `interrupted` or not, and its log events.
+fn elastic_live(ws: &Path, interrupted: bool) -> (Live, Vec<serde_json::Value>) {
+    let env = Env::from_pairs([("ELASTIC_API_KEY", SECRET), ("NO_PROXY", "*")]);
+    let stop = move || interrupted;
+    logged(|| {
+        run(
+            &Args {
+                platform: Some("elastic".to_owned()),
+                live: true,
+                ..Args::default()
+            },
+            &Context {
+                repo: Some(ws.to_str().unwrap()),
+                env: &env,
+                cwd: ws,
+                proxy: None,
+                interrupted: &stop,
+                now: now(),
+                registry: &opentide_connectors::builtin(),
+                debug: false,
+            },
+        )
+    })
+}
+
+/// Answers the requests of `verb` on `route` with `status` and `body`.
+fn answer_with(
+    rt: &tokio::runtime::Runtime,
+    server: &wiremock::MockServer,
+    verb: &str,
+    route: &str,
+    status: u16,
+    body: &serde_json::Value,
+) {
+    use wiremock::matchers::{method, path};
+    rt.block_on(
+        wiremock::Mock::given(method(verb))
+            .and(path(route))
+            .respond_with(wiremock::ResponseTemplate::new(status).set_body_json(body))
+            .mount(server),
+    );
+}
+
+const PREVIEW: &str = "/api/detection_engine/rules/preview";
+
+fn sent(rt: &tokio::runtime::Runtime, server: &wiremock::MockServer) -> usize {
+    rt.block_on(server.received_requests()).unwrap().len()
+}
+
+fn elastic_passed(live: &Live) {
+    assert_eq!(
+        verdict(live),
+        (
+            ExitCode::Success,
+            None,
+            "1 query valid on 1 tenant".to_owned()
+        )
+    );
+}
+
+#[test]
+fn an_elastic_preview_that_kibana_aborts_or_warns_of_passes_and_says_so() {
+    for (body, event, field, said) in [
+        (
+            serde_json::json!({"isAborted": true}),
+            "preview_inconclusive_aborted",
+            "rule",
+            "Aborted",
+        ),
+        (
+            serde_json::json!({"logs": [{"warnings": ["slow"], "errors": []}]}),
+            "preview_log_warning",
+            "warning",
+            "slow",
+        ),
+    ] {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(wiremock::MockServer::start());
+        answer_with(&rt, &server, "POST", PREVIEW, 200, &body);
+        let ws = elastic_workspace(&server, &[("Aborted", KUERY)]);
+        let (live, events) = elastic_live(ws.path(), false);
+        elastic_passed(&live);
+        assert_eq!(
+            live.result.warnings,
+            ["Query validation reported warnings for elastic"],
+            "{event}"
+        );
+        let warned = events_named(&events, event);
+        assert_eq!(warned.len(), 1, "{events:?}");
+        assert_eq!(warned[0]["rule"], "Aborted");
+        assert_eq!(warned[0][field], said);
+    }
+}
+
+/// Whether Kibana reports errors in the preview's log, refuses the rule's
+/// schema, or cannot find its data view, the rule is rejected with the
+/// reason, never passed.
+#[test]
+fn an_elastic_rule_kibana_refuses_is_rejected_with_the_reason() {
+    let view = "    type: query\n    language: kuery\n    query: 'a: b'\n    data_view_id: dv\n";
+    for (block, verb, route, status, body, reason) in [
+        (
+            KUERY,
+            "POST",
+            PREVIEW,
+            200,
+            serde_json::json!({"logs": [{"errors": ["boom"]}, {"errors": ["bang"]}]}),
+            "Preview validation failed for rule 'Refused': boom; bang",
+        ),
+        (
+            KUERY,
+            "POST",
+            PREVIEW,
+            400,
+            serde_json::json!({"message": "bad"}),
+            "Rule schema error on preview: {\"message\":\"bad\"}",
+        ),
+        (
+            view,
+            "GET",
+            "/api/data_views/data_view/dv",
+            404,
+            serde_json::json!({}),
+            "Data view 'dv' lookup failed (HTTP 404)",
+        ),
+    ] {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(wiremock::MockServer::start());
+        answer_with(&rt, &server, verb, route, status, &body);
+        let ws = elastic_workspace(&server, &[("Refused", block)]);
+        let (live, events) = elastic_live(ws.path(), false);
+        assert_eq!(
+            verdict(&live),
+            failed_with(
+                "query_rejected",
+                "Queries rejected on elastic · 1 checked on 1 tenant"
+            ),
+            "{reason}"
+        );
+        assert_eq!(texts(&live, "rejected", "message"), [reason]);
+        assert_eq!(texts(&live, "rejected", "tenant"), ["lab"]);
+        let failed = events_named(&events, "elastic_rule_validation_failed");
+        assert_eq!(failed.len(), 1, "{events:?}");
+        assert_eq!(failed[0]["error"], reason);
+        assert_eq!(failed[0]["level"], "critical");
+    }
+}
+
+/// A tenant that cannot preview at all (its key, a privilege) is refused:
+/// its second rule is not sent.
+#[test]
+fn an_elastic_tenant_that_cannot_preview_is_refused_at_the_first_rule() {
+    let view = "    type: query\n    language: kuery\n    query: 'a: b'\n    data_view_id: dv\n";
+    for (block, verb, route, status, body, reason) in [
+        (
+            KUERY,
+            "POST",
+            PREVIEW,
+            200,
+            serde_json::json!({"logs": [{"errors": ["no write on .preview.alerts-default"]}]}),
+            "Tenant configuration error: missing preview-index privilege (no write on \
+             .preview.alerts-default)",
+        ),
+        (
+            KUERY,
+            "POST",
+            PREVIEW,
+            401,
+            serde_json::json!({}),
+            "Tenant authentication/authorization failed: HTTP 401",
+        ),
+        (
+            view,
+            "GET",
+            "/api/data_views/data_view/dv",
+            403,
+            serde_json::json!({}),
+            "Kibana data_view 'dv' lookup failed: HTTP 403",
+        ),
+    ] {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(wiremock::MockServer::start());
+        answer_with(&rt, &server, verb, route, status, &body);
+        let ws = elastic_workspace(&server, &[("First", block), ("Second", block)]);
+        let (live, events) = elastic_live(ws.path(), false);
+        let (exit, _, message) = verdict(&live);
+        assert_eq!(
+            (exit, message),
+            (
+                ExitCode::Failure,
+                format!("elastic tenant 'lab' refused the check: {reason}")
+            )
+        );
+        assert!(!has(&live, "rejected"));
+        assert_eq!(sent(&rt, &server), 1, "{reason}");
+        let logged = events_named(&events, "elastic_tenant_validation_failed");
+        assert_eq!(logged.len(), 1, "{events:?}");
+        assert_eq!(logged[0]["rule"], "First");
+        assert_eq!(logged[0]["error"], reason);
+    }
+}
+
+/// An aggregation field check with nowhere to look says it was skipped.
+#[test]
+fn an_elastic_suppression_field_with_no_index_is_warned_of_as_unchecked() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    answer_with(&rt, &server, "POST", PREVIEW, 200, &serde_json::json!({}));
+    let ws = elastic_workspace(
+        &server,
+        &[(
+            "No index",
+            "    type: query\n    language: kuery\n    query: 'a: b'\n    suppression:\n      \
+             group_by: [host.name]\n",
+        )],
+    );
+    let (live, events) = elastic_live(ws.path(), false);
+    elastic_passed(&live);
+    assert_eq!(
+        live.result.warnings,
+        ["Query validation reported warnings for elastic"]
+    );
+    let warned = events_named(&events, "elasticsearch_check_warning");
+    assert_eq!(warned.len(), 1, "{events:?}");
+    assert_eq!(warned[0]["rule"], "No index");
+    assert_eq!(
+        warned[0]["warning"],
+        "aggregation field check skipped: rule has no explicit index, data_view_id, or tenant index"
+    );
+}
+
+/// A rule that does not compile fails the check before anything is sent,
+/// and an interrupt stops the check.
+#[test]
+fn an_elastic_check_that_cannot_go_on_fails_and_says_why() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    answer_with(&rt, &server, "POST", PREVIEW, 200, &serde_json::json!({}));
+    let ws = elastic_workspace(
+        &server,
+        &[(
+            "Too long",
+            "    type: query\n    query: 'a: b'\n    scheduling:\n      interval: \
+             9223372036854775808s\n",
+        )],
+    );
+    let (live, _) = elastic_live(ws.path(), false);
+    let (exit, _, _) = verdict(&live);
+    assert_eq!(exit, ExitCode::Failure);
+    // Where the field is named is #5412's to change.
+    let said = format!("{:?}", live.result);
+    assert!(
+        said.contains("configurations.elastic.scheduling.interval"),
+        "{said}"
+    );
+    assert_eq!(sent(&rt, &server), 0);
+
+    let ws = elastic_workspace(&server, &[("Interrupted", KUERY)]);
+    let (live, _) = elastic_live(ws.path(), true);
+    let (exit, _, message) = verdict(&live);
+    assert_eq!(exit, ExitCode::Failure);
+    assert!(message.contains("interrupted"), "{message}");
+    assert!(!has(&live, "rejected"));
+}
+
+/// `validate query --platform datadog --live` of `ws` (its rules, or
+/// `files`), and its log events.
+fn datadog_logged(ws: &Path, files: &[&str]) -> (Live, Vec<serde_json::Value>) {
+    logged(|| datadog_files(ws, files))
+}
+
+/// A workspace whose Datadog tenant `lab` is `api_url`, with `rules` (name,
+/// the number of its hunts).
+fn datadog_rules(api_url: &str, rules: &[(&str, usize)]) -> tempfile::TempDir {
+    use std::fmt::Write as _;
+    let files: Vec<(String, String)> = rules
+        .iter()
+        .zip(1..)
+        .map(|((name, hunts), n)| {
+            let mut text = rule(
+                name,
+                &format!("00000000-0000-4000-8046-0000000008{n:02}"),
+                "  datadog:\n    status: STAGING\n    queries:\n      - query: source:okta\n    \
+                 cases:\n      - condition: a > 5\n",
+            );
+            if *hunts > 0 {
+                let mut searches = String::new();
+                for hunt in 0..*hunts {
+                    write!(
+                        searches,
+                        "      - purpose: p\n        system: datadog\n        query: \
+                         source:hunt{n}{hunt}\n"
+                    )
+                    .unwrap();
+                }
+                text = text.replace(
+                    "alert_severity: High\n",
+                    &format!("alert_severity: High\n  procedure:\n    searches:\n{searches}"),
+                );
+            }
+            (format!("rule-{n}.yaml"), text)
+        })
+        .collect();
+    let files: Vec<(&str, String)> = files
+        .iter()
+        .map(|(file, text)| (file.as_str(), text.clone()))
+        .collect();
+    workspace(
+        "datadog",
+        &format!(
+            "site = \"datadoghq.eu\"\napi_key = \"$DD_API_KEY\"\napp_key = \"$DD_APP_KEY\"\n\
+             api_url = \"{api_url}/\"\n"
+        ),
+        &files,
+    )
+}
+
+const DD_VALIDATION: &str = "/api/v2/security_monitoring/rules/validation";
+const DD_SEARCH: &str = "/api/v2/logs/events/search";
+
+/// A key Datadog refuses on a rule, or on one of its hunts, fails the
+/// tenant there: the rules after it are not sent.
+#[test]
+fn a_datadog_key_refused_on_a_rule_or_its_hunt_sends_nothing_more() {
+    for (hunts, validation, search, requests, refused) in
+        [(0, 403, 200, 1, DD_VALIDATION), (1, 204, 403, 2, DD_SEARCH)]
+    {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(wiremock::MockServer::start());
+        answer_with(
+            &rt,
+            &server,
+            "POST",
+            DD_VALIDATION,
+            validation,
+            &serde_json::json!({"errors": ["Forbidden"]}),
+        );
+        answer_with(
+            &rt,
+            &server,
+            "POST",
+            DD_SEARCH,
+            search,
+            &serde_json::json!({"errors": ["Forbidden"]}),
+        );
+        let ws = datadog_rules(&server.uri(), &[("First", hunts), ("Second", hunts)]);
+        let (live, events) = datadog_logged(ws.path(), &[]);
+        let (exit, code, message) = verdict(&live);
+        assert_eq!(
+            (exit, code.as_deref()),
+            (ExitCode::Failure, Some("authentication_failed"))
+        );
+        assert!(
+            message.starts_with(&format!(
+                "datadog tenant 'lab': datadog_tenant_unauthorized: tenant lab refused POST \
+                 {refused}: HTTP 403 (Forbidden): "
+            )),
+            "{message}"
+        );
+        assert_eq!(sent(&rt, &server), requests);
+        let sending = events_named(&events, "validating_query");
+        assert_eq!(sending.len(), requests, "{events:?}");
+        assert_eq!(sending[0]["rule_name"], "First");
+        assert_eq!(sending[0]["uuid"], "00000000-0000-4000-8046-000000000801");
+        assert_eq!(sending[0]["tenant"], "lab");
+        if hunts > 0 {
+            assert_eq!(sending[1]["rule_name"], "First");
+            assert_eq!(sending[1]["hunt"], 1);
+            assert_eq!(sending[1]["tenant"], "lab");
+        }
+    }
+}
+
+/// A tenant whose settings cannot make a session is refused and named, and
+/// nothing is sent to it, for rules and for query files.
+#[test]
+fn a_datadog_tenant_that_cannot_be_set_up_is_refused_before_any_request() {
+    let ws = datadog_rules("unused", &[("First", 0)]);
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/datadog.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        text.replace("api_url = \"unused/\"\n", "")
+            .replace("datadoghq.eu", "nowhere.invalid"),
+    )
+    .unwrap();
+    std::fs::write(ws.path().join("a.datadog"), "source:nginx").unwrap();
+    for files in [&[][..], &["a.datadog"][..]] {
+        let (live, _) = datadog_logged(ws.path(), files);
+        let (exit, _, message) = verdict(&live);
+        assert_eq!(exit, ExitCode::Failure);
+        assert!(
+            message.contains("'lab'") && message.contains("nowhere.invalid"),
+            "{message}"
+        );
+        assert!(!has(&live, "rejected"));
+    }
+}
+
+#[test]
+fn a_datadog_search_that_cannot_start_says_why_and_is_not_a_pass() {
+    let ws = datadog_rules("http://127.0.0.1:1", &[]);
+    std::fs::write(ws.path().join("a.datadog"), "source:nginx").unwrap();
+    std::fs::write(ws.path().join("latin.datadog"), b"source:\xff").unwrap();
+
+    let (live, _) = datadog_logged(ws.path(), &["latin.datadog"]);
+    let (exit, _, message) = verdict(&live);
+    assert_eq!(exit, ExitCode::Failure);
+    assert!(
+        message.starts_with("Cannot read the query files: latin.datadog: "),
+        "{message}"
+    );
+
+    let (live, events) = datadog_logged(ws.path(), &["a.datadog"]);
+    let (exit, code, _) = verdict(&live);
+    assert_eq!(
+        (exit, code.as_deref()),
+        (ExitCode::Failure, Some("tenant_unreachable"))
+    );
+    let sending = events_named(&events, "validating_query");
+    assert_eq!(sending[0]["file"], "a.datadog", "{events:?}");
+    assert_eq!(sending[0]["tenant"], "lab");
+    assert_eq!(&value(&live, "tenant"), &Json::str("lab"));
+    assert_eq!(
+        live.step.as_ref().unwrap().status,
+        opentide_cli::render::progress::StepStatus::Failed
+    );
+
+    let inside =
+        opentide_connectors::runtime::block_on(async { datadog_files(ws.path(), &["a.datadog"]) })
+            .unwrap();
+    assert_eq!(
+        verdict(&inside),
+        failed_with(
+            "command_failed",
+            format!(
+                "Query validation for datadog failed: {}",
+                opentide_connectors::runtime::INSIDE_THE_RUNTIME
+            )
+        )
+    );
+
+    let config = ws
+        .path()
+        .join(".opentide/configurations/platforms/datadog.toml");
+    std::fs::write(&config, "[platform]\nenabled = true\nname = \"Stand-in\"\n").unwrap();
+    let (live, _) = datadog_logged(ws.path(), &["a.datadog"]);
+    let (exit, _, message) = verdict(&live);
+    assert_eq!(
+        (exit, message.as_str()),
+        (
+            ExitCode::Failure,
+            "Cannot run live query validation: datadog has no tenants configured in \
+             .opentide/configurations/platforms/datadog.toml"
+        )
+    );
+    assert!(!has(&live, "queries_validated"));
+}
+
+#[test]
+fn an_elastic_rule_of_a_mobile_technique_is_warned_of() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    answer_with(&rt, &server, "POST", PREVIEW, 200, &serde_json::json!({}));
+    let ws = elastic_workspace(&server, &[("Mobile", KUERY)]);
+    let file = ws.path().join("objects/rules/rule-1.yaml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        text.replace(
+            "configurations:\n",
+            "techniques: [T1398]\nconfigurations:\n",
+        ),
+    )
+    .unwrap();
+    let (live, _) = elastic_live(ws.path(), false);
+    elastic_passed(&live);
+    // Its words name neither the rule nor the reason (#5412): only that the
+    // run warns.
+    assert!(!live.result.warnings.is_empty(), "{:?}", live.result);
+}
+
+#[test]
+fn a_deployment_configuration_that_does_not_read_checks_no_rule() {
+    let ws = splunk_rules(1);
+    std::fs::write(
+        ws.path().join(".opentide/configurations/deployment.toml"),
+        "[[statuses]]\nname = \"STAGING\"\nstrategy = \"PREVIEW\"\n",
+    )
+    .unwrap();
+    let registry = Scripted::registry("splunk", Vec::new());
+    let live = run_in(ws.path(), "splunk", &splunk_env(), &registry, |_| {});
+    let (exit, _, message) = verdict(&live);
+    assert_eq!(exit, ExitCode::Failure);
+    assert_eq!(
+        message,
+        "deployment.toml is invalid: statuses.0.description: required key is missing"
+    );
+    assert!(!has(&live, "queries_validated"));
+}
+
+/// A diff git cannot compute stops the check: nothing is assumed unchanged.
+#[test]
+fn a_changed_run_in_ci_on_a_checkout_with_no_commit_fails() {
+    let ws = splunk_rules(1);
+    // macOS links the temp folder; git names the folder the link leads to.
+    let root = dunce::canonicalize(ws.path()).unwrap();
+    git(&root, &["init", "-q"]);
+    let registry = Scripted::registry("splunk", Vec::new());
+    let env = push_env(&root, "main", &[]);
+    let live = run_in(&root, "splunk", &env, &registry, |args| {
+        args.changed = true;
+    });
+    let (exit, _, message) = verdict(&live);
+    assert_eq!(
+        (exit, message),
+        (
+            ExitCode::Failure,
+            format!(
+                "The git repository at {} has no commits yet",
+                root.display()
+            )
+        )
+    );
+    assert!(!has(&live, "queries_validated"));
+}
+
+/// An unset application key refuses the tenant, naming the variable, for
+/// rules and for query files.
+#[test]
+fn a_datadog_tenant_with_an_unset_key_is_refused_and_named() {
+    let ws = datadog_rules("http://127.0.0.1:1", &[("First", 0)]);
+    std::fs::write(ws.path().join("a.datadog"), "source:nginx").unwrap();
+    let env = Env::from_pairs([("DD_API_KEY", "api")]);
+    for files in [&[][..], &["a.datadog"][..]] {
+        let live = run_in(
+            ws.path(),
+            "datadog",
+            &env,
+            &opentide_connectors::builtin(),
+            |args| args.files = files.iter().map(|file| (*file).to_owned()).collect(),
+        );
+        let (exit, _, message) = verdict(&live);
+        assert_eq!(exit, ExitCode::Failure);
+        assert!(
+            message.starts_with("datadog tenant 'lab': ") && message.contains("DD_APP_KEY"),
+            "{message}"
+        );
+        assert_eq!(&value(&live, "tenant"), &Json::str("lab"));
+    }
+}
+
+/// A search whose check stops on an unexpected failure is not a pass.
+#[test]
+fn a_datadog_search_that_stops_unexpectedly_fails_the_run() {
+    // The answer comes late: the interrupt is checked while the search waits.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(wiremock::MockServer::start());
+    rt.block_on(
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(60)),
+            )
+            .mount(&server),
+    );
+    let ws = datadog_rules(&server.uri(), &[]);
+    std::fs::write(ws.path().join("a.datadog"), "source:nginx").unwrap();
+    let env = Env::from_pairs([("DD_API_KEY", "api"), ("DD_APP_KEY", "app")]);
+    let broken = || panic!("the host's interrupt check broke");
+    let live = run(
+        &Args {
+            platform: Some("datadog".to_owned()),
+            live: true,
+            files: vec!["a.datadog".to_owned()],
+            ..Args::default()
+        },
+        &Context {
+            repo: Some(ws.path().to_str().unwrap()),
+            env: &env,
+            cwd: ws.path(),
+            proxy: None,
+            interrupted: &broken,
+            now: now(),
+            registry: &opentide_connectors::builtin(),
+            debug: false,
+        },
+    );
+    assert_eq!(
+        verdict(&live),
+        failed_with(
+            "command_failed",
+            "Query validation for datadog failed: the check stopped unexpectedly"
+        )
     );
 }
 

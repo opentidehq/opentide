@@ -408,6 +408,9 @@ fn findings(report: &CheckReport, cx: &Context<'_>) -> Vec<Diagnostic> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
+    use super::super::outcome_tests::logged;
     use super::*;
 
     #[test]
@@ -446,5 +449,194 @@ mod tests {
         let read = read(&["ok.datadog".to_owned()], dir.path()).unwrap();
         assert_eq!(read.len(), 1);
         assert_eq!(read[0].text, "source:nginx");
+    }
+
+    /// One search's answer on tenant `lab`.
+    struct Answered {
+        stop: Result<bool, Early>,
+        report: CheckReport,
+        refused: Vec<String>,
+        events: Vec<Value>,
+        streak: (usize, bool),
+    }
+
+    fn answered(found: Result<LiveCheck, ConnectorError>, timeouts_before: usize) -> Answered {
+        let search = Search {
+            file: "q/a.datadog".to_owned(),
+            text: "source:web".to_owned(),
+        };
+        let refusals = Refusals::default();
+        let mut streak = Streak::new(PLATFORM, "lab", "https://h.invalid", 5.0);
+        streak.count = timeouts_before;
+        let mut report = CheckReport::default();
+        let (stop, events) = logged(|| {
+            outcome(
+                &search,
+                "lab",
+                "https://h.invalid",
+                found.map(|check| (check, None)),
+                5.0,
+                &mut streak,
+                &refusals,
+                &mut report,
+            )
+        });
+        let refused = refusals
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|refused| refused.message.clone())
+            .collect();
+        Answered {
+            stop,
+            report,
+            refused,
+            events,
+            streak: (streak.count, streak.ever_answered),
+        }
+    }
+
+    /// The file's one check, named for the file at its line 1.
+    fn file_check(answered: &Answered) -> Value {
+        assert_eq!(answered.report.checks.len(), 1);
+        let check = &answered.report.checks[0];
+        assert_eq!(
+            (
+                check.rule.as_str(),
+                check.name.as_str(),
+                check.tenant.as_str()
+            ),
+            ("q/a.datadog", "q/a.datadog", "lab")
+        );
+        assert_eq!(check.label, None);
+        assert_eq!(check.place.file.as_deref(), Some("q/a.datadog"));
+        assert_eq!(check.place.line, Some(1));
+        json!({"errors": check.errors, "warnings": check.warnings, "code": check.code})
+    }
+
+    #[test]
+    fn a_search_that_runs_passes_with_what_it_left_out() {
+        let clean = answered(Ok(LiveCheck::default()), 2);
+        assert!(matches!(clean.stop, Ok(false)));
+        assert_eq!(clean.streak, (0, true));
+        assert_eq!(
+            file_check(&clean),
+            json!({"errors": [], "warnings": [], "code": null})
+        );
+        assert_eq!(
+            clean.events,
+            [json!({
+                "file": "q/a.datadog", "tenant": "lab",
+                "event": "valid_query", "level": "info",
+            })]
+        );
+        let partial = LiveCheck {
+            warnings: vec!["a shard timed out".into()],
+            ..LiveCheck::default()
+        };
+        let warned = answered(Ok(partial), 0);
+        assert_eq!(
+            file_check(&warned),
+            json!({"errors": [], "warnings": ["a shard timed out"], "code": null})
+        );
+        assert_eq!(
+            warned.events,
+            [json!({
+                "detail": "q/a.datadog on datadog tenant lab", "warning": "a shard timed out",
+                "event": "query_validation_warning", "level": "warning",
+            })]
+        );
+    }
+
+    #[test]
+    fn a_search_datadog_cannot_judge_is_unverified_not_passed() {
+        let answer = ConnectorError::inconclusive(PLATFORM, "lab", 500, "HTTP 500 on lab", None);
+        let text = answer.text();
+        let unverified = answered(Err(answer), 2);
+        assert!(matches!(unverified.stop, Ok(false)));
+        assert_eq!(unverified.streak, (0, true));
+        assert_eq!(
+            file_check(&unverified),
+            json!({"errors": [text], "warnings": [], "code": "query_unverified"})
+        );
+        assert_eq!(
+            unverified.events,
+            [json!({
+                "detail": "q/a.datadog on datadog tenant lab", "reason": text,
+                "event": "query_unverified", "level": "warning",
+            })]
+        );
+    }
+
+    #[test]
+    fn a_search_datadog_refuses_is_rejected_and_logged() {
+        let refused = ConnectorError::refused(PLATFORM, "lab", Some(400), "bad on lab", None);
+        let text = refused.text();
+        let rejected = answered(Err(refused), 2);
+        assert!(matches!(rejected.stop, Ok(false)));
+        assert_eq!(rejected.streak, (0, true));
+        assert_eq!(
+            file_check(&rejected),
+            json!({"errors": [text], "warnings": [], "code": null})
+        );
+        assert_eq!(
+            rejected.events,
+            [json!({
+                "detail": "q/a.datadog on datadog tenant lab", "reason": text,
+                "event": "query_rejected", "level": "critical",
+            })]
+        );
+    }
+
+    #[test]
+    fn a_refused_key_stops_the_tenants_searches_and_judges_none() {
+        let refused = ConnectorError::authentication(PLATFORM, "lab", Some(403), "key refused");
+        let text = refused.text();
+        let answered = answered(Err(refused), 2);
+        assert!(matches!(answered.stop, Ok(true)));
+        assert!(answered.report.checks.is_empty());
+        assert_eq!(answered.streak, (0, true));
+        assert_eq!(answered.refused, [format!("datadog tenant 'lab': {text}")]);
+        assert_eq!(answered.events[0]["event"], "tenant_check_refused");
+    }
+
+    #[test]
+    fn a_search_with_no_answer_fails_and_the_third_in_a_row_stops_the_run() {
+        let timeout = || ConnectorError::Timeout {
+            platform: PLATFORM.into(),
+            tenant: "lab".into(),
+            address: "https://h.invalid".into(),
+            seconds: 5,
+        };
+        let error = "no answer within the 5s check timeout (no complete answer from \
+                     https://h.invalid within 5s). Raise it with --check-timeout or \
+                     OPENTIDE_QUERY_CHECK_TIMEOUT, or make the query cheaper";
+        let first = answered(Err(timeout()), 0);
+        assert!(matches!(first.stop, Ok(false)));
+        // No answer at all: the tenant has not yet been heard from.
+        assert_eq!(first.streak, (1, false));
+        assert_eq!(
+            file_check(&first),
+            json!({"errors": [error], "warnings": [], "code": "query_check_timeout"})
+        );
+        assert_eq!(
+            first.events,
+            [json!({
+                "detail": "q/a.datadog on datadog tenant lab", "reason": error,
+                "event": "query_check_timeout", "level": "critical",
+            })]
+        );
+        let third = answered(Err(timeout()), 2);
+        assert!(matches!(
+            third.stop,
+            Err(Early::Unreachable(unreachable)) if unreachable.timeouts == 3
+        ));
+        assert!(third.report.checks.is_empty());
+        let cancelled = answered(Err(ConnectorError::Cancelled), 0);
+        assert!(matches!(
+            cancelled.stop,
+            Err(Early::Failed(message, None)) if message == "interrupted"
+        ));
+        assert!(cancelled.report.checks.is_empty());
     }
 }

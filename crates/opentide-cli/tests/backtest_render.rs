@@ -608,6 +608,31 @@ fn markdown_says_a_cut_read_of_a_non_monotone_rule_is_no_bound() {
 }
 
 #[test]
+fn sarif_says_at_least_of_a_lower_bound() {
+    let mut result = over();
+    result.measurement.lower_bound = vec![LowerBound::TimedOut];
+    let sarif = sarif_of(vec![result]);
+    let text = sarif["runs"][0]["results"][0]["message"]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        text.contains(", at least 41.2 alerts a day on average"),
+        "{text}"
+    );
+}
+
+#[test]
+fn markdown_names_the_fidelity_of_a_result_with_no_plan() {
+    let mut result = over();
+    result.measurement.plan = None;
+    let text = markdown_of(vec![result]);
+    assert!(
+        text.contains("- Status: `over`, level `error`; replayed\n"),
+        "{text}"
+    );
+}
+
+#[test]
 fn sarif_does_not_say_at_least_of_a_cut_read_of_a_non_monotone_rule() {
     let document = sarif_of(vec![cut_no_bound()]);
     let text = document.to_string();

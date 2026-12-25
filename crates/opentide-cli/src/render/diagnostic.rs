@@ -339,4 +339,21 @@ mod tests {
         assert_eq!(sorted, ["a", "a", "c"]);
         assert_eq!(sort_diagnostics(&items)[0].path.as_deref(), Some("a.yaml"));
     }
+
+    #[test]
+    fn the_directory_itself_is_a_dot() {
+        let here = Path::new("/work/repo");
+        assert_eq!(relative_path(here, Some(here)), ".");
+    }
+
+    #[test]
+    fn there_is_no_line_zero() {
+        let mut sources = MemorySources::default();
+        sources
+            .texts
+            .insert("a.yaml".into(), "first\nsecond\n".to_owned());
+        let path = Path::new("a.yaml");
+        assert_eq!(sources.line(path, 0), None);
+        assert_eq!(sources.line(path, 1), Some("first".to_owned()));
+    }
 }

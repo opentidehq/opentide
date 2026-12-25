@@ -3262,7 +3262,12 @@ fn debug_files_are_not_rule_paths() {
         "objects/rules/team/b.debug.yml",
     ]
     .map(str::to_owned);
-    let (top, nested) = git::split_rule_paths(&paths, "objects/rules");
+    let dir = tempfile::tempdir().unwrap();
+    git_cmd(dir.path(), &["init", "-q"]);
+    let rules = dir.path().join("objects/rules");
+    let folder =
+        git::folder_in_checkout(dir.path(), dir.path(), &|_| None, &rules, "objects/rules");
+    let (top, nested) = git::split_rule_paths(&paths, &folder);
     assert_eq!(top, ["objects/rules/a.yaml"]);
     assert_eq!(nested, ["objects/rules/team/b.yml"]);
 }
@@ -4297,7 +4302,7 @@ fn a_linked_worktree_reads_the_shared_exclude_file() {
 #[test]
 fn a_folder_that_cannot_be_listed_fails_the_comparison() {
     let (_dir, root) = three_steps();
-    let file = root.join("w/a.json");
+    let file = root.join("w").join("a.json");
     let keep = |_: &str| true;
     let error = git::changed_in_folders(&root, &no_env, std::slice::from_ref(&file), &keep)
         .unwrap_err()
@@ -4340,11 +4345,11 @@ fn a_folder_or_file_that_changes_while_it_is_compared() {
     let folder = || std::fs::remove_dir_all(root.join("w")).unwrap();
     assert_eq!(compared_while(&root, 1, &folder).unwrap(), deleted);
     let (_dir, root) = three_steps();
-    let file = root.join("w/a.json");
+    let file = root.join("w").join("a.json");
     let gone = || std::fs::remove_file(&file).unwrap();
     assert_eq!(compared_while(&root, 2, &gone).unwrap(), deleted);
     let (_dir, root) = three_steps();
-    let file = root.join("w/a.json");
+    let file = root.join("w").join("a.json");
     let replaced = || {
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();

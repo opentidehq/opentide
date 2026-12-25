@@ -23,6 +23,9 @@ use crate::form::{Argument, Boxed, Json, Limit, Plan, Value, Via, Why, list, obj
 use crate::made::{lemma_json, lemma_module, lemma_there, members_of, module_says, written};
 use crate::profile::Profile;
 use crate::seal::{Broken, Connective, Guide, Outline, Shape, seal};
+use crate::unread::boxing;
+#[cfg(verus_keep_ghost)]
+use crate::unread::{boxed, boxed_all};
 use crate::words::BoxRows;
 
 /// How deep a plan may nest before the rest of it gets a plan of its own. A
@@ -49,6 +52,9 @@ pub struct Lowered {
     /// Why the whole query is one box, where it is: a lowering whose draft
     /// did not keep the query, which is a bug here and never the query's.
     pub gave_up: Option<String>,
+    /// Regular expressions of the query that a module does not read: the first of
+    /// each part that has one, which is a box.
+    pub unread: Vec<String>,
 }
 
 impl Lowered {
@@ -149,19 +155,6 @@ impl<'q> Session<'q> {
         }
     }
 
-    /// Where a part is, for its `at`: where the query writes it, or, inside a
-    /// definition that the query's text does not hold, where the query calls it.
-    #[must_use]
-    pub fn place(&self, at: ByteSpan) -> ByteSpan {
-        self.outside().unwrap_or(at)
-    }
-
-    /// The expansions a part is in, outermost first.
-    #[must_use]
-    pub fn via(&self) -> &[Via] {
-        &self.via
-    }
-
     /// What is made from here to [`Self::leave`] is what a name stands for.
     /// `definition` is `query`, or the name the context gives where the
     /// definition is from.
@@ -199,10 +192,6 @@ impl<'q> Session<'q> {
     pub fn step_in(&mut self, kept: Expansions) {
         self.via.extend(kept.via);
         self.outside.extend(kept.outside);
-    }
-
-    fn outside(&self) -> Option<ByteSpan> {
-        self.outside.last().copied().flatten()
     }
 
     /// How deep in expansions this is.
@@ -297,6 +286,46 @@ impl<'q> Session<'q> {
 
 #[verus_verify]
 impl Session<'_> {
+    /// Where a part is, for its `at`: where the query writes it, or, inside a
+    /// definition that the query's text does not hold, where the query calls it.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r == match self.call() {
+                Some(call) => call,
+                None => at,
+            },
+    )]
+    pub fn place(&self, at: ByteSpan) -> ByteSpan {
+        match self.outside() {
+            Some(call) => call,
+            None => at,
+        }
+    }
+
+    /// The expansions a part is in, outermost first.
+    #[must_use]
+    #[verus_spec]
+    pub fn via(&self) -> &[Via] {
+        &self.via
+    }
+
+    /// Where the query calls the definition a part is in, if its text does not
+    /// hold that.
+    #[verus_spec(r =>
+        ensures
+            r == self.call(),
+    )]
+    fn outside(&self) -> Option<ByteSpan> {
+        match self.outside.last() {
+            Some(at) => *at,
+            None => None,
+        }
+    }
+}
+
+#[verus_verify]
+impl Session<'_> {
     #[rustfmt::skip]
     verus! {
 
@@ -305,13 +334,82 @@ pub closed spec fn set_aside(self) -> Seq<LeftOut> {
     self.left_out@
 }
 
+/// Where the query calls the innermost definition it is in, where its text does
+/// not hold that.
+pub closed spec fn call(self) -> Option<ByteSpan> {
+    if self.outside@.len() == 0 {
+        None
+    } else {
+        self.outside@.last()
+    }
+}
+
 /// The plans it has names for so far, as the definition has them.
 pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
     members_of(self.plans@)
 }
 
 } // verus!
-    /// The module, checked against the query.
+    /// The module of a language whose queries hold regular expressions, checked
+    /// against the query: a part with a pattern that a module does not read is a
+    /// box.
+    ///
+    /// # Errors
+    ///
+    /// When the text is too long to say places in.
+    #[verus_spec(r =>
+        ensures
+            r matches Ok(it) ==> it.gave_up is None ==> module_says(
+                it.module@,
+                boxed_all(self.named().push(("main"@, main.formal()))),
+            ),
+            r matches Ok(it) ==> it.gave_up is None && it.unread@.len() == 0 ==> module_says(
+                it.module@,
+                self.named().push(("main"@, main.formal())),
+            ),
+            r matches Ok(it) ==> it.gave_up is None ==> it.left_out@ == self.set_aside(),
+    )]
+    pub fn finish_boxing(self, main: Plan) -> Result<Lowered, Refused> {
+        let mut unread = Vec::new();
+        let mut of = self;
+        proof_decl! { let ghost before = of.named(); }
+        proof_decl! { let ghost last = ("main"@, main.formal()); }
+        let plans = of.plans;
+        let mut all: Vec<(String, Json)> = Vec::with_capacity(plans.len());
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                iter.seq() == plans@,
+                before == members_of(plans@),
+                all@.len() == iter.index(),
+                forall|k: int| 0 <= k < all@.len() ==> (#[trigger] all@[k]).0@ == before[k].0
+                    && json(all@[k].1) == boxed(before[k].1),
+                unread@.len() == 0 ==>
+                    forall|k: int| 0 <= k < all@.len() ==> json((#[trigger] all@[k]).1) == before[k].1,
+        ))]
+        for (name, plan) in plans {
+            proof! {
+                assert(before[iter.index() as int].0 == name@);
+                assert(before[iter.index() as int].1 == json(plan));
+            }
+            let plan = boxing(plan, &mut unread);
+            all.push((name, plan));
+        }
+        let main = Plan::from_json(boxing(main.json(), &mut unread));
+        proof! {
+            let after = members_of(all@).push(("main"@, main.formal()));
+            assert(after =~= boxed_all(before.push(last)));
+            assert(unread@.len() == 0 ==> after =~= before.push(last));
+        }
+        of.plans = all;
+        match of.finish(main) {
+            Ok(it) => Ok(Lowered { unread, ..it }),
+            Err(why) => Err(why),
+        }
+    }
+
+    /// The module, checked against the query. It is for a language whose regular
+    /// expressions are all its lowering's own; the others call
+    /// [`Self::finish_boxing`].
     ///
     /// # Errors
     ///
@@ -352,6 +450,7 @@ pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
                     module,
                     left_out: self.left_out,
                     gave_up: None,
+                    unread: Vec::new(),
                 })
             }
             Err(broken) => whole(self.profile, self.text, said(&broken, self.text)),
@@ -503,6 +602,7 @@ pub fn whole(profile: &'static Profile, query: &str, because: String) -> Result<
             module,
             left_out: Vec::new(),
             gave_up: Some(because),
+            unread: Vec::new(),
         }),
         None => Err(Refused::Long),
     }

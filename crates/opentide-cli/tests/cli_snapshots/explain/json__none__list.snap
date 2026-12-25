@@ -466,7 +466,7 @@ exit: 0
     },
     {
       "code": "datadog_lowercase_operator",
-      "meaning": "A lower-case `and`, `or` or `not` stands between field clauses or in a value group, where Datadog reads it as a search term, not an operator."
+      "meaning": "A lower-case `and`, `or` or `not` stands between field clauses or in a value group, or a `not` before the first of them, where Datadog reads it as a search term, not an operator."
     },
     {
       "code": "datadog_measure",

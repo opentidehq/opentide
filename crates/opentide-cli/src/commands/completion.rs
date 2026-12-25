@@ -472,4 +472,29 @@ mod tests {
         );
         assert_eq!(person_path(Path::new("/o/x"), cwd, Some(home)), "/o/x");
     }
+
+    #[test]
+    fn powershell_without_a_profile_path_uses_the_one_in_documents() {
+        let home = tempfile::tempdir().unwrap();
+        let installed = install("pwsh", "SCRIPT", home.path(), None).unwrap();
+        let profile = home
+            .path()
+            .join("Documents/PowerShell/Microsoft.PowerShell_profile.ps1");
+        assert_eq!(installed.path, profile);
+        assert_eq!(std::fs::read_to_string(&profile).unwrap(), "SCRIPT\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_powershell_profile_is_what_the_shell_prints() {
+        // `echo` as the shell prints the words it was asked with.
+        assert_eq!(
+            powershell_profile("/bin/echo"),
+            Some(PathBuf::from("-NoProfile -Command echo $profile"))
+        );
+        // It failed, printed nothing, or is not there.
+        for shell in ["/bin/false", "/bin/true", "/nonexistent/pwsh"] {
+            assert_eq!(powershell_profile(shell), None, "{shell}");
+        }
+    }
 }

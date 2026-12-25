@@ -56,7 +56,7 @@
     },
     {
       "comment": "capture:operator",
-      "match": "(?i)(?<![A-Za-z0-9_])(?:\\-|between|contains|contains_cs|containscs|endswith|endswith_cs|has|has_all|has_any|has_any_ipv4|has_any_ipv4_prefix|has_cs|has_ipv4|has_ipv4_prefix|hasprefix|hasprefix_cs|hassuffix|hassuffix_cs|in|matches|not|notcontains|notcontainscs|or|regex|startswith|startswith_cs)(?![A-Za-z0-9_])",
+      "match": "(?i)(?<![A-Za-z0-9_])(?:\\-|between|contains|contains_cs|containscs|endswith|endswith_cs|has|has_all|has_any|has_cs|hasprefix|hasprefix_cs|hassuffix|hassuffix_cs|in|like|likecs|matches|not|notcontains|notcontainscs|notlike|notlikecs|or|regex|startswith|startswith_cs)(?![A-Za-z0-9_])",
       "name": "keyword.operator.opentide"
     },
     {

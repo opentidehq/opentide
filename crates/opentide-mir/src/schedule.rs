@@ -17,6 +17,7 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::{Order, Text, numbers};
 use opentide_semantics::words::Edges;
 
+use crate::behind::Behind;
 use crate::budget::{self, Budget};
 use crate::given::{Ended, Environment, Lacks};
 #[cfg(verus_keep_ghost)]
@@ -29,9 +30,9 @@ use crate::readers::{read_by, reads_for};
 use crate::scope::Times;
 #[cfg(verus_keep_ghost)]
 use crate::scope::time_of;
-use crate::source::Event;
+use crate::source::{Event, Seen};
 #[cfg(verus_keep_ghost)]
-use crate::source::{event_of, events_of, seen_of};
+use crate::source::{are_behind, event_of, events_of, seen_of};
 #[cfg(verus_keep_ghost)]
 use crate::view::{module_of, schedule_of, spans_of};
 
@@ -795,11 +796,13 @@ pub(crate) fn all_runs(
 
 /// The events that "had arrived".
 #[verus_spec(r =>
+    requires
+        are_behind(behind@, t.events@),
     ensures
         seen_of(r@) == trace_of(*t).events.filter(|v: formal::Event| v.arrived <= now),
 )]
-pub(crate) fn arrived(t: &Trace, now: i64) -> Vec<&Event> {
-    let mut out: Vec<&Event> = Vec::new();
+pub(crate) fn arrived<'a>(t: &'a Trace, behind: &'a Vec<Behind>, now: i64) -> Vec<Seen<'a>> {
+    let mut out: Vec<Seen<'a>> = Vec::new();
     let mut i: usize = 0;
     proof_decl! {
         let ghost all = trace_of(*t).events;
@@ -816,6 +819,7 @@ pub(crate) fn arrived(t: &Trace, now: i64) -> Vec<&Event> {
             all.len() == t.events@.len(),
             seen == |v: formal::Event| v.arrived <= now,
             seen_of(out@) == all.take(i as int).filter(seen),
+            are_behind(behind@, t.events@),
         decreases t.events@.len() - i,
     ))]
     while i < t.events.len() {
@@ -826,7 +830,7 @@ pub(crate) fn arrived(t: &Trace, now: i64) -> Vec<&Event> {
         }
         if t.events[i].arrived <= now {
             proof_decl! { let ghost was = seen_of(out@); }
-            out.push(&t.events[i]);
+            out.push(Seen::new(&t.events[i], &behind[i]));
             proof! { assert(seen_of(out@) =~= was.push(event_of(t.events@[i as int]))); }
         }
         i += 1;

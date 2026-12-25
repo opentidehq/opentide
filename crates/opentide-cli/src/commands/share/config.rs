@@ -223,4 +223,28 @@ mod tests {
             "Could not read sharing.toml: the file is not valid UTF-8"
         );
     }
+
+    #[test]
+    fn a_sharing_folder_is_refused_in_favour_of_the_file() {
+        let repo = tempfile::tempdir().unwrap();
+        let folder = repo.path().join(".opentide/configurations");
+        std::fs::create_dir_all(folder.join("sharing")).unwrap();
+        let workspace = Workspace::open_os(Some(repo.path().to_path_buf())).unwrap();
+        let sharing = load(&workspace, &Env::from_pairs([("HOME", "/nonexistent")]));
+        let errors: Vec<(&str, &str)> = sharing
+            .errors()
+            .iter()
+            .map(|issue| (issue.code, issue.message.as_str()))
+            .collect();
+        let [("sharing_directory", message)] = errors.as_slice() else {
+            panic!("{errors:?}");
+        };
+        let named = message
+            .strip_suffix(" is not a sharing configuration. Use a single sharing.toml file.")
+            .unwrap_or_else(|| panic!("{message}"));
+        let folder = workspace.root().join(".opentide/configurations/sharing");
+        // Compared as paths: Windows writes the separators its own way.
+        assert_eq!(std::path::Path::new(named), folder);
+        assert!(sharing.blocks.is_empty());
+    }
 }

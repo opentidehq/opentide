@@ -19,16 +19,23 @@ use std::time::{Duration, Instant};
 use jiff::Timestamp;
 use opentide_analysis::backtest::SourceFilter;
 use opentide_compile::Json;
-use opentide_compile::backtest::{Clock, Observation};
+use opentide_compile::backtest::{
+    AlertModel, Clock, Extracted, Fidelity, LowerBound, Measurement, Observation, PlanKind,
+    Schedule, Window,
+};
+use opentide_connectors::backtest::cache::NoCache;
 use opentide_connectors::backtest::crowdstrike::{
     self, CrowdstrikeBacktest, Endpoints, Pace, bins_text, rows_text,
 };
-use opentide_connectors::backtest::exec::read_timeout;
+use opentide_connectors::backtest::exec::{
+    ExecError, ExecInput, RetentionUnknown, execute, read_retention, read_timeout,
+};
+use opentide_connectors::backtest::plan::{Plan, PlannedQuery, PlannedRequest};
 use opentide_connectors::backtest::{
     Backtester, Bin, Bins, BinsRequest, Invocation, NativeRequest, Rows, RowsRequest, SourceEvents,
     SourceRequest,
 };
-use opentide_connectors::connector::TenantContext;
+use opentide_connectors::connector::{TenantContext, TimeWindow};
 use opentide_connectors::credentials::Mode;
 use opentide_connectors::crowdstrike::Crowdstrike;
 use opentide_connectors::retry::RetryPolicy;
@@ -1783,6 +1790,198 @@ async fn a_cancelled_run_does_not_wait_for_a_slot_and_starts_nothing() {
     assert!(matches!(error, ConnectorError::Cancelled), "{error:?}");
     assert!(started.elapsed() < Duration::from_secs(5));
     assert_eq!(stand.requests().await, []);
+}
+
+// --- through the real `execute` -----------------------------------------------
+
+/// Held by each test that runs the executor: every stand-in is the tenant
+/// `soc`, whose two permits the process shares, and two tests that each hold
+/// one while they wait for a second job would wait for ever.
+static EXECUTOR: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The executor on a plan of one row query, whose job never finishes, with
+/// `cancel` and `budget`.
+async fn executed(
+    stand: &Stand,
+    cancel: &CancellationToken,
+    budget: Option<Duration>,
+) -> Result<Measurement, ExecError> {
+    let window = Window::new(at("2026-12-01T00:00:00Z"), at("2026-12-02T00:00:00Z")).unwrap();
+    let extracted = Extracted {
+        schedule: Schedule::Streaming {
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+        },
+        model: AlertModel::default(),
+        retention: None,
+        source_note: None,
+        unverified: Vec::new(),
+        not_counted: None,
+        append_search: None,
+        scope: Vec::new(),
+        reads_tenant_default: false,
+    };
+    let plan = Plan {
+        kind: PlanKind::Estimate,
+        fidelity: Fidelity::Estimated,
+        phases: Vec::new(),
+        queries: vec![PlannedQuery {
+            request: PlannedRequest::Rows(rows_request(
+                "2026-12-01T10:00:00Z",
+                "2026-12-01T11:00:00Z",
+            )),
+            label: None,
+            run: None,
+        }],
+        required: TimeWindow {
+            start: window.from,
+            end: window.to,
+        },
+        notes: Vec::new(),
+        fallback: None,
+        runs: 0,
+        effective: window,
+        retention_needed: Duration::ZERO,
+        retention: None,
+        chunks: Vec::new(),
+        sample: None,
+        self_check: Vec::new(),
+        incomplete: false,
+        warnings: Vec::new(),
+    };
+    let input = ExecInput {
+        now: at("2026-12-04T01:00:00Z"),
+        extracted: &extracted,
+        window: &window,
+        budget,
+        cache: &NoCache,
+        samples: 0,
+    };
+    let backtester = stand
+        .backtester()
+        .polling(Duration::from_millis(50), Duration::from_millis(50));
+    let cx = TenantContext {
+        cancel,
+        ..stand.cx()
+    };
+    execute(&backtester, cx, &plan, input).await
+}
+
+/// How many jobs were polled.
+async fn polled_jobs(stand: &Stand) -> usize {
+    let polled: std::collections::BTreeSet<String> = stand
+        .requests()
+        .await
+        .into_iter()
+        .filter(|(method, path)| method == "GET" && path.starts_with(JOBS))
+        .map(|(_, path)| path)
+        .collect();
+    polled.len()
+}
+
+/// Every job that was started was stopped, once.
+async fn assert_each_job_stopped_once(stand: &Stand) {
+    let requests = stand.requests().await;
+    let started = stand.count("POST", JOBS).await;
+    let mut stopped: Vec<&str> = requests
+        .iter()
+        .filter(|(method, _)| method == "DELETE")
+        .map(|(_, path)| path.as_str())
+        .collect();
+    stopped.sort_unstable();
+    stopped.dedup();
+    assert!(started > 0, "a job was started");
+    assert_eq!(stopped.len(), started, "no job is left running");
+    assert_eq!(stand.stops().await, started, "each is stopped once");
+}
+
+/// The executor drops a request in flight when the run is cancelled: each job
+/// it started (the retention's and the query's) is stopped once all the same,
+/// before the run returns.
+#[tokio::test]
+async fn execute_cancelled_during_a_poll_stops_the_job_before_it_returns() {
+    let _alone = EXECUTOR.lock().await;
+    let stand = Stand::new().await;
+    stand
+        .polled_with(ResponseTemplate::new(200).set_body_json(fixture("running")))
+        .await;
+    let token = stand.cancel.clone();
+    let canceller = async {
+        // Both jobs (the retention's and the query's) are known by then: one
+        // whose start is in flight cannot be stopped.
+        while polled_jobs(&stand).await < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        stand.cancel.cancel();
+    };
+    let (ended, ()) = tokio::join!(executed(&stand, &token, None), canceller);
+    assert!(
+        matches!(ended.unwrap_err().cause(), ExecError::Cancelled),
+        "a cancelled run is cancelled"
+    );
+    assert_each_job_stopped_once(&stand).await;
+}
+
+/// So it does when the run's time is up.
+#[tokio::test]
+async fn execute_past_its_deadline_during_a_poll_stops_the_job_before_it_returns() {
+    let _alone = EXECUTOR.lock().await;
+    let stand = Stand::new().await;
+    stand
+        .polled_with(ResponseTemplate::new(200).set_body_json(fixture("running")))
+        .await;
+    let measured = executed(&stand, &stand.cancel.clone(), Some(Duration::from_secs(3)))
+        .await
+        .unwrap();
+    assert!(measured.lower_bound.contains(&LowerBound::TimedOut));
+    assert!(stand.gets().await > 0, "the job was being polled");
+    assert_each_job_stopped_once(&stand).await;
+}
+
+/// A caller that drops the whole run (a timeout around it) leaves no job
+/// either, though nobody settles the run.
+#[tokio::test]
+async fn a_dropped_execute_stops_its_jobs() {
+    let _alone = EXECUTOR.lock().await;
+    let stand = Stand::new().await;
+    stand
+        .polled_with(ResponseTemplate::new(200).set_body_json(fixture("running")))
+        .await;
+    let token = stand.cancel.clone();
+    tokio::select! {
+        _ = executed(&stand, &token, None) => panic!("the job never ends"),
+        () = async {
+            while polled_jobs(&stand).await < 2 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        } => {}
+    }
+    let given_up = Instant::now() + Duration::from_secs(5);
+    while stand.stops().await < 2 && Instant::now() < given_up {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_each_job_stopped_once(&stand).await;
+}
+
+/// The command reads the retention on its own, outside `execute`: a read that
+/// runs out of time leaves no job either.
+#[tokio::test]
+async fn a_retention_read_past_its_deadline_stops_its_job() {
+    let _alone = EXECUTOR.lock().await;
+    let stand = Stand::new().await;
+    stand
+        .polled_with(ResponseTemplate::new(200).set_body_json(fixture("running")))
+        .await;
+    let read = read_retention(
+        &stand.backtester(),
+        stand.cx(),
+        at("2026-12-04T01:00:00Z"),
+        Some(Duration::from_secs(3)),
+        &[],
+    )
+    .await;
+    assert_eq!(read, Err(RetentionUnknown));
+    assert_each_job_stopped_once(&stand).await;
 }
 
 // --- source events and retention ----------------------------------------------

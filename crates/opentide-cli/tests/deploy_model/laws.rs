@@ -263,7 +263,9 @@ fn production_copies<'r>(
 /// Law 3. Between jobs a tenant holds at most one copy of a rule for the
 /// default branch and one for the pull requests that change it, or that
 /// merged and wait for a production job to finish, beside the copies the state
-/// lists for a later job to delete and those a lost state no longer names.
+/// lists for a later job to delete and those a lost state no longer names. A
+/// closed pull request's copy waits for the daily cleanup only when its own
+/// cleanup met trouble ([`World::uncleaned`]).
 fn a_rule_has_one_copy_per_holder(world: &World, ran: &Ran) -> Verdict {
     if ran.met.is_some() {
         return Ok(());
@@ -281,6 +283,7 @@ fn a_rule_has_one_copy_per_holder(world: &World, ran: &Ran) -> Verdict {
             copies.retain(|copy| {
                 let outkinded = (tenant.host, copy.id.clone());
                 !listed.contains(&copy.id)
+                    && !world.uncleaned.contains(&outkinded)
                     && !is_adrift(world, *tenant, copy)
                     && !world.second_reports.contains(&outkinded)
                     && !world.outkinded.contains(&outkinded)
