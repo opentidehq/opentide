@@ -20762,6 +20762,21 @@ exit: 0
           "default": null,
           "envvars": [],
           "flags": [
+            "--exclusions-unused"
+          ],
+          "help": "With --exclusions, backtest the deployed rules over this window (1d to 90d) each night and list the exclusions that removed no alert in the issue. Omit to keep what the existing pipeline records",
+          "is_flag": false,
+          "multiple": false,
+          "name": "exclusions_unused",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
             "--default-branch"
           ],
           "help": "Branch that deploys and receives inflight shards (default: origin/HEAD, then the checked-out branch, then init.defaultBranch, then main; GitLab uses $CI_DEFAULT_BRANCH)",
@@ -21790,6 +21805,21 @@ exit: 0
             "--no-exclusions-issue"
           ],
           "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-unused"
+          ],
+          "help": "With --exclusions, backtest the deployed rules over this window (1d to 90d) each night and list the exclusions that removed no alert in the issue. Omit to keep what the existing pipeline records",
+          "is_flag": false,
+          "multiple": false,
+          "name": "exclusions_unused",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
         },
         {
           "choices": null,

@@ -8,6 +8,7 @@
 //! Verus: out of scope (rule 3): writes shell text from a handful of switches
 
 use minijinja::{Value, context};
+use opentide_schema::configuration::backtest::Window;
 
 use super::{Options, Provider, header_words, indent_lines, records, shell_word, validate_cron};
 
@@ -36,8 +37,8 @@ const EXCLUSIONS_COMMITTER: &str = "opentide-exclusions@users.noreply.invalid";
 
 const PR_BODY: &str = "opentide exclusions hygiene removed the expired entries from the rules and exclusions.toml. Merge it, or renew an entry instead, on this branch or the default one: the job does not rewrite a branch that holds commits it did not make.";
 
-/// What `--exclusions-schedule`, `--exclusions-rearm`, `--exclusions-pr` and
-/// `--exclusions-issue` set. [`Default`] is the job `--exclusions` alone
+/// What `--exclusions-schedule`, `--exclusions-rearm`, `--exclusions-pr`,
+/// `--exclusions-issue` and `--exclusions-unused` set. [`Default`] is the job `--exclusions` alone
 /// writes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExclusionsOptions {
@@ -49,6 +50,9 @@ pub struct ExclusionsOptions {
     pub pr: bool,
     /// Keep the issue open while something needs a person.
     pub issue: bool,
+    /// List the entries that removed nothing over this window (`--unused`),
+    /// which backtests the deployed rules with the job's credentials.
+    pub unused: Option<String>,
 }
 
 impl Default for ExclusionsOptions {
@@ -58,6 +62,7 @@ impl Default for ExclusionsOptions {
             rearm: true,
             pr: true,
             issue: true,
+            unused: None,
         }
     }
 }
@@ -105,6 +110,9 @@ pub fn exclusions_flags(options: &ExclusionsOptions) -> String {
             flags.push_str(flag);
         }
     }
+    if let Some(window) = &options.unused {
+        flags.push_str(&format!(" --exclusions-unused {}", shell_word(window)));
+    }
     flags
 }
 
@@ -119,6 +127,12 @@ pub fn exclusions_options(text: &str) -> ExclusionsOptions {
                 if let Some(cron) = words.next().and_then(|cron| validate_cron(cron).ok()) {
                     options.schedule = cron;
                 }
+            }
+            "--exclusions-unused" => {
+                options.unused = words
+                    .next()
+                    .filter(|window| Window::parse(window).is_some())
+                    .map(str::to_owned);
             }
             "--no-exclusions-rearm" => options.rearm = false,
             "--no-exclusions-pr" => options.pr = false,
@@ -156,6 +170,11 @@ pub(super) fn header_notes(options: &Options) -> String {
             notes.push_str("# Create a pipeline from this file in Azure DevOps.\n");
         }
     }
+    if let Some(window) = &job.unused {
+        notes.push_str(&format!(
+            "# It also backtests every deployed rule over {window} and lists the exclusions that removed nothing. The run holds the production deploy's lock meanwhile, at most [backtest] timeout of backtest.toml.\n"
+        ));
+    }
     if job.rearm {
         notes.push_str(
             "# It deploys with the production credentials: a required reviewer on the production environment makes a person approve each run, and an expired exclusion keeps applying until they do.\n",
@@ -168,10 +187,13 @@ pub(super) fn header_notes(options: &Options) -> String {
 /// `$code`.
 fn run(job: &ExclusionsOptions) -> String {
     let rearm = if job.rearm { " --rearm" } else { "" };
+    let unused = job.unused.as_ref().map_or_else(String::new, |window| {
+        format!(" --unused {}", shell_word(window))
+    });
     format!(
         "mkdir -p opentide-reports
 code=0
-opentide --json exclusions hygiene{rearm} --format markdown --output {EXCLUSIONS_MARKDOWN} > opentide-reports/exclusions.json || code=$?"
+opentide --json exclusions hygiene{rearm}{unused} --format markdown --output {EXCLUSIONS_MARKDOWN} > opentide-reports/exclusions.json || code=$?"
     )
 }
 
@@ -405,6 +427,7 @@ pub(super) fn values(options: &Options) -> Value {
         rearm => job.rearm,
         pr => job.pr,
         issue => job.issue,
+        unused => job.unused.is_some(),
         label => EXCLUSIONS_LABEL,
         title => EXCLUSIONS_TITLE,
         markdown => EXCLUSIONS_MARKDOWN,

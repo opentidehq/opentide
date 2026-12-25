@@ -1307,6 +1307,12 @@ pub struct SetupPipelineFields {
     #[command(flatten)]
     pub exclusions_issue: Toggle<ExclusionsIssue>,
     #[arg(
+        long = "exclusions-unused",
+        help = "With --exclusions, backtest the deployed rules over this window (1d to 90d) each night and list the exclusions that removed no alert in the issue. Omit to keep what the existing pipeline records",
+        value_name = "WINDOW"
+    )]
+    pub exclusions_unused: Option<String>,
+    #[arg(
         long = "default-branch",
         help = "Branch that deploys and receives inflight shards (default: origin/HEAD, then the checked-out branch, then init.defaultBranch, then main; GitLab uses $CI_DEFAULT_BRANCH)"
     )]
