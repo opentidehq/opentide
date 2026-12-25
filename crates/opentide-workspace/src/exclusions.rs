@@ -118,8 +118,8 @@ pub fn raw_fault(target: &Target, raw: &str) -> Option<(&'static str, String)> {
 
 /// What a block's entries compile into: its query, or, for an Elastic rule
 /// that is not `esql`, its `filters`, or, for a Sysdig rule, its
-/// `exceptions`, or, for a HarfangLab rule, its Sigma document; and which entries the rule's form takes
-/// ([`Reach`]).
+/// `exceptions`, or, for a HarfangLab rule, its Sigma document; and which
+/// entries the rule's form takes ([`Reach`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     platform: PlatformId,

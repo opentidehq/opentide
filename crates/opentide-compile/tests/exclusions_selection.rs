@@ -253,7 +253,7 @@ fn an_entry_on_a_rule_that_takes_none_fails_all_but_a_deletion() {
         root,
         ".opentide/configurations/platforms/harfanglab.toml",
         "[platform]\nenabled = true\n\n[[tenants]]\nname = \"lab\"\ndescription = \"d\"\n\
-         strategies = [\"RELEASE\"]\n",
+         strategies = [\"RELEASE\"]\n[tenants.setup]\nyara_source_id = \"s\"\n",
     );
     write(
         root,
@@ -270,13 +270,15 @@ fn an_entry_on_a_rule_that_takes_none_fails_all_but_a_deletion() {
             &format!("objects/rules/{RULE_A}.yaml"),
             &format!(
                 "name: R\nmetadata:\n  uuid: {RULE_A}\n  schema: rule::1.0\ndescription: d\n\
-                 configurations:\n  harfanglab:\n    status: {status}\n    yara: {{}}\n"
+                 configurations:\n  harfanglab:\n    status: {status}\n    \
+                 yara:\n      signature: 'rule r {{ condition: true }}'\n"
             ),
         );
         commit(root);
         format!("{:?}", plan(root).payload.get("diagnostics"))
     };
-    assert!(diagnostics("PRODUCTION").contains("exclusion_unsupported"));
+    let found = diagnostics("PRODUCTION");
+    assert!(found.contains("exclusion_unsupported"), "{found}");
     assert!(!diagnostics("REMOVED").contains("exclusion_unsupported"));
     // The rule is planned all the same.
     assert_eq!(planned(root), on(RULE_A, &["lab"]));
