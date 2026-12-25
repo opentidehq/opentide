@@ -1593,7 +1593,6 @@ fn settled(
         .iter()
         .map(|found| Shown {
             code: &found.code,
-            note: found.severity != Severity::Warning,
             field_path: found.field_path.as_deref().unwrap_or_default(),
             line: found.range.start.line as usize + 1,
             error: found.severity == Severity::Error
