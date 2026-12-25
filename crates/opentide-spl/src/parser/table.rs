@@ -130,7 +130,9 @@ fn head(p: &mut Parser<'_>) {
             break;
         } else {
             until = true;
-            if p.current() == K::NUMBER_TOKEN.raw() && p.nth(1) != K::GT.raw() {
+            // A number is the count but where it starts the condition: `head 1. > 0`.
+            let point = p.nth(1) == K::DOT.raw() && p.touches(0);
+            if p.current() == K::NUMBER_TOKEN.raw() && p.nth(1) != K::GT.raw() && !point {
                 number(p);
             } else if expr::expression(p).is_none() {
                 break;
