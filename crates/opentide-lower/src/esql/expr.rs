@@ -175,7 +175,10 @@ pub fn has(node: &SyntaxNode, kind: K) -> bool {
 /// What parentheses hold.
 pub fn bare(node: &SyntaxNode) -> SyntaxNode {
     let mut node = node.clone();
-    while node.kind() == K::PARENTHESIZED_EXPRESSION {
+    // A `+` before a value is that value.
+    while node.kind() == K::PARENTHESIZED_EXPRESSION
+        || node.kind() == K::UNARY_EXPRESSION && !has(&node, K::MINUS)
+    {
         match node.children().next() {
             Some(inner) => node = inner,
             None => break,
@@ -512,9 +515,21 @@ impl Lower<'_> {
     fn computed(&mut self, left: Val, operator: K, right: &SyntaxNode) -> Val {
         // A month has no fixed length, and neither has a date plus one.
         let months = matches!(self.span(right), Some(Length::Months(_)));
-        if months || matches!(left.ty, Ty::Other | Ty::Ip | Ty::Version) {
+        if months
+            || matches!(
+                left.ty,
+                Ty::Other | Ty::Ip | Ty::Version | Ty::Vector | Ty::Summary
+            )
+        {
             let sign = if operator == K::PLUS { "+" } else { "-" };
-            let of = pure(sign, vec![left.term, Term::text(&self.of(right))]);
+            // A text that names a column would say that every row has one answer.
+            let right = if months {
+                Term::text(&self.of(right))
+            } else {
+                self.value(right).term
+            };
+            let args = vec![left.term, right];
+            let of = pure(sign, args);
             return Val::one(Term::boxed(of), if months { Ty::Time } else { Ty::Unknown });
         }
         let right = self.value(right);
@@ -649,7 +664,10 @@ impl Lower<'_> {
             Lowers::Term(_) if function == "exp" => self
                 .power_of_e(args)
                 .unwrap_or_else(|| self.boxed(function, args, None)),
-            Lowers::Term(_) | Lowers::Test(_) if !options => {
+            // A call of nothing is no term.
+            Lowers::Term(_) | Lowers::Test(_)
+                if !(options || args.is_empty() && function == "coalesce") =>
+            {
                 let values = args.iter().map(|n| self.value(n)).collect();
                 self.filled("function", function, function, values)
             }
@@ -760,6 +778,10 @@ impl Lower<'_> {
         for block in blocks {
             let block = self.value(block);
             if block.ty == Ty::Null {
+                for unread in args {
+                    self.s
+                        .leave_out(super::at(unread), "the answer is null whatever it says");
+                }
                 return Some(constant(Constant::Missing, Ty::Null));
             }
             if block.text().is_some_and(has_every_ipv4) {
@@ -774,7 +796,8 @@ impl Lower<'_> {
 
     /// `EXP`.
     fn power_of_e(&mut self, args: &[SyntaxNode]) -> Option<Val> {
-        let of = self.value(args.first()?);
+        let [of] = args else { return None };
+        let of = self.value(of);
         // Past this it is infinite, which no number of a module is.
         let most = vec![Term::constant(Constant::Real(709.0))];
         let fits = Predicate::test(of.term.again(), Op::Le, most, Truth::False);
@@ -841,7 +864,8 @@ impl Lower<'_> {
     #[expect(clippy::too_many_lines, reason = "one arm for each row")]
     fn coded(&mut self, function: &str, args: &[SyntaxNode], node: &SyntaxNode) -> Option<Val> {
         let of = match function {
-            "case" => self.case(args),
+            "case" if args.len() > 1 => self.case(args),
+            "case" => self.boxed(function, args, None),
             "match" | "match_phrase" => {
                 let [field, query] = args else { return None };
                 let of = self.matches(field, query, function == "match_phrase");
@@ -886,8 +910,8 @@ impl Lower<'_> {
                 }
                 _ => return None,
             },
-            "round" => self.rounded(args)?,
-            "substring" => {
+            "round" if args.len() < 3 => self.rounded(args)?,
+            "substring" if args.len() < 4 => {
                 let of = self.value(args.first()?).term;
                 let start = self.value(args.get(1)?).int()?;
                 let from = if start >= 0 {
@@ -960,11 +984,28 @@ impl Lower<'_> {
                 let key = self.string(key)?;
                 let field = self.value(field);
                 let column = field.column().filter(|_| !field.one)?;
-                Val {
-                    term: Term::field(&format!("{column}.{key}"), None),
-                    ty: Ty::Text,
-                    one: false,
-                }
+                // The index holds each value of a `flattened` field as a text,
+                // whatever the event had, and an object is no value. A fraction
+                // keeps the text of the event (`1.0`, `1.50`, `1e-05`), which
+                // its value does not say.
+                let v = || Term::element("v");
+                let is = |ty: &str| {
+                    let of = Term::call("type_of", vec![v()]);
+                    Predicate::test(of, Op::Eq(None), vec![Term::text(ty)], Truth::False)
+                };
+                let column = Term::field(&format!("{column}.{key}"), None);
+                let values = Term::call("list_filter", vec![column])
+                    .with("as", "v")
+                    .with("where", Predicate::not(is("map")));
+                let text = || Term::call("cast", vec![v()]).with("to", "string");
+                let written = vec![Argument::Of(v())];
+                let written = Boxed::new("FIELD_EXTRACT", Why::Unsupported, written);
+                let odd = vec![(is("real"), Term::boxed(written))];
+                let text = Term::choose(odd, Some(text()));
+                let all = Term::call("list_map", vec![values])
+                    .with("as", "v")
+                    .with("do", text);
+                some_of_it(all, Ty::Text)
             }
             "mv_union" => {
                 let given = args.iter().map(|n| self.value(n)).collect::<Vec<_>>();
@@ -985,7 +1026,7 @@ impl Lower<'_> {
                 let term = self.rank(&of).choose(sorted, boxed);
                 Val { term, ..of }
             }
-            "mv_slice" => {
+            "mv_slice" if args.len() < 4 => {
                 let start = self.value(args.get(1)?).int()?;
                 let end = self.value(args.get(2)?).int()?;
                 if start < 0 || end < start {
@@ -1024,11 +1065,11 @@ impl Lower<'_> {
                     [format, of] => (java_format(&self.string(format)?)?, of),
                     _ => return None,
                 };
-                self.formatted(&format, of)
+                self.formatted(&format, of)?
             }
             "day_name" | "month_name" => {
                 let [of] = args else { return None };
-                self.formatted(if function == "day_name" { "%A" } else { "%B" }, of)
+                self.formatted(if function == "day_name" { "%A" } else { "%B" }, of)?
             }
             "date_parse" => {
                 let [format, of] = args else { return None };
@@ -1073,10 +1114,14 @@ impl Lower<'_> {
         Some(of)
     }
 
-    fn formatted(&mut self, format: &str, of: &SyntaxNode) -> Val {
+    /// A format of no letters has no word in a module.
+    fn formatted(&mut self, format: &str, of: &SyntaxNode) -> Option<Val> {
+        if format.is_empty() {
+            return None;
+        }
         let of = converted(&self.value(of), Ty::Time).term;
         let term = Term::call("format_time", vec![of]).with("format", format);
-        Val::one(term, Ty::Text)
+        Some(Val::one(term, Ty::Text))
     }
 
     fn truncated(&mut self, span: &SyntaxNode, of: &SyntaxNode) -> Option<Val> {
@@ -1453,13 +1498,18 @@ impl Lower<'_> {
         differ: bool,
         under_not: bool,
     ) -> Predicate {
+        let place = at(read);
         let read = self.value(read);
         if !in_case(says, lower) {
             // What `under_not` gives stands under a `not`.
             return match (differ, under_not) {
                 (true, false) => Predicate::present(read.term),
                 (false, true) => Predicate::not(Predicate::present(read.term)),
-                (differ, _) => Predicate::literal(if differ { Truth::True } else { Truth::False }),
+                (differ, _) => {
+                    let because = "no text in one letter case is equal to one in the other";
+                    self.s.leave_out(place, because);
+                    Predicate::literal(if differ { Truth::True } else { Truth::False })
+                }
             };
         }
         let of = if says.is_ascii() {
@@ -1469,7 +1519,12 @@ impl Lower<'_> {
             let args = vec![read.term, Term::text(says)];
             Predicate::truth(Term::boxed(pure("equal in any case", args)))
         };
-        if differ { of.negated() } else { of }
+        match (differ, says.is_ascii()) {
+            (false, _) => of,
+            (true, true) => of.negated(),
+            // Only a test has a flag for it.
+            (true, false) => Predicate::not(of),
+        }
     }
 
     /// Which of two comes first.
@@ -1905,10 +1960,15 @@ fn equal(of: Val, values: Vec<Val>) -> Predicate {
         ty => ty,
     };
     let of = converted(&of, ty);
-    if ty == Ty::Unknown && values.iter().any(finer) {
+    // A vector is compared whole, where a list of anything else has no answer.
+    let vector = ty == Ty::Vector || values.iter().any(|v| v.ty == Ty::Vector);
+    if vector || (ty == Ty::Unknown && values.iter().any(finer)) {
         let mut args = vec![of.term];
         args.extend(values.into_iter().map(|v| v.term));
-        return Predicate::truth(Term::boxed(pure("==", args)));
+        // A test of what the box gives, so that `!=` can negate it.
+        let same = Term::boxed(pure("==", args));
+        let yes = vec![Term::constant(Constant::Bool(true))];
+        return Predicate::test(same, Op::Eq(None), yes, Truth::Unknown);
     }
     let mut each = Vec::new();
     for value in values {

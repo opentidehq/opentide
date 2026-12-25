@@ -1,0 +1,324 @@
+//! Queries that parse and that a module can't say in full. What it can't say is
+//! a box with its text: never the whole query as one box, and never a part that
+//! is gone without a word.
+
+use opentide_lower::language::{self, Given};
+use opentide_lower::session::Lowered;
+
+fn lower(language: &str, query: &str) -> Lowered {
+    language::lower(language, query, &Given::default()).unwrap_or_else(|e| panic!("{query}: {e}"))
+}
+
+/// Each of these lost what it does not read, or the text of a definition, before.
+#[test]
+fn what_a_call_or_a_stage_does_not_read_is_in_its_box() {
+    let queries = [
+        // A box says which `let` it reads, and what that is.
+        (
+            "kql",
+            "let a = 5; T | evaluate foo(a)",
+            vec!["evaluate foo(a)", "let a = 5;"],
+        ),
+        // `f` of another workspace is not the `f` of this one.
+        (
+            "kql",
+            r#"workspace("w").f(1) | where a == 1"#,
+            vec![r#"workspace(\"w\").f(1)"#],
+        ),
+        (
+            "kql",
+            r#"union workspace("w").f(b or c), T"#,
+            vec![r#"workspace(\"w\").f(b or c)"#],
+        ),
+        (
+            "kql",
+            r#"externaldata(a: string)["one.csv", "two.csv"]"#,
+            vec!["two.csv"],
+        ),
+        // A box in the body of a function names a parameter: the call has its value.
+        (
+            "kql",
+            "let f = (e: string) { T | foo e }; f(not(a or b))",
+            vec!["foo e", "f(not(a or b))"],
+        ),
+        // An argument more than `g` takes.
+        (
+            "kql",
+            "let g = (e: long) { e + 1 }; T | extend x = g(1, b)",
+            vec!["g(1, b)"],
+        ),
+        (
+            "kql",
+            "let h = (t: (a: long), n: long) { t | take n }; T | where c == 7 | invoke h(1, 2)",
+            vec!["invoke h(1, 2)", r#""field":"c""#],
+        ),
+        // A row that is short.
+        (
+            "kql",
+            r#"datatable(a: long, b: string)[1, "x", 2]"#,
+            vec![r#"[1, \"x\", 2]"#],
+        ),
+        ("kql", "T | invoke z(k=5)", vec!["k=5"]),
+        ("kql", "T | union not(a or b)", vec![r#""box":"not""#]),
+        (
+            "spl",
+            "index=a | rename f(b or c) AS d",
+            vec!["f(b or c) AS d"],
+        ),
+        ("spl", "index=a | `m(1, b)` | stats count", vec!["1, b"]),
+        ("spl", "index=a `m(1, b)`", vec!["1, b"]),
+        (
+            "spl",
+            "index=a | eval c=`m(1, b)` | search c=1",
+            vec!["1, b"],
+        ),
+        (
+            "spl",
+            "index=a | fillnull value=f(b or c) d",
+            vec!["f(b or c)"],
+        ),
+        (
+            "sigma",
+            "title: a\nlogsource:\n  product: windows\ndetection:\n  s:\n    a: b\n  condition: s | count() by c > 7\n",
+            vec!["count() by c > 7"],
+        ),
+        // `LAST` takes two arguments, and `max` one.
+        (
+            "esql",
+            "FROM l | STATS x = LAST(a, b, c > 7 AND d > 8)",
+            vec![r#""box":"LAST""#, r#""field":"d""#],
+        ),
+        (
+            "yaral",
+            r#"rule r { meta: a = "b" events: $e.metadata.event_type = "X" $e.principal.hostname = $h match: $h over 5m outcome: $a = max($e.principal.port, $e.target.port) condition: $e }"#,
+            vec![r#""box":"max""#, r#""field":"target.port""#],
+        ),
+    ];
+    for (language, query, says) in queries {
+        let lowered = lower(language, query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
+        let module = lowered.module.write();
+        for part in says {
+            assert!(module.contains(part), "{query}: no {part} in {module}");
+        }
+    }
+}
+
+/// KQL finds a column without a name itself: nothing is mended, only that stage
+/// is a box, and what `k` is stays in it.
+#[test]
+fn a_kql_column_without_a_name_is_a_box_of_its_stage() {
+    let query = "let k = 7 + 1; T | project [''] = k | where b == 1";
+    let lowered = lower("kql", query);
+    assert_eq!(lowered.gave_up, None);
+    assert!(lowered.mended.is_empty(), "{:?}", lowered.mended);
+    let module = lowered.module.write();
+    for part in ["project [''] = k", "let k = 7 + 1;", r#""node":"filter""#] {
+        assert!(module.contains(part), "no {part} in {module}");
+    }
+    assert_eq!(module.matches(r#""node":"box""#).count(), 1, "{module}");
+}
+
+/// Only the stage that breaks a rule of the module is a box. The filter beside
+/// it stays a filter.
+#[test]
+fn a_stage_that_no_module_says_is_a_box_and_the_rest_is_not() {
+    let queries = [
+        (
+            "spl",
+            r#"index=a | eval ""=m | search b=1"#,
+            r#"eval \"\"=m"#,
+            "a name is expected, a text that is not empty",
+        ),
+        (
+            "powerquery",
+            "a = 1 | lookup o, o from s by n | filter b == 1",
+            "| lookup o, o from s by n",
+            "a name is set twice",
+        ),
+    ];
+    for (language, query, text, why) in queries {
+        let lowered = lower(language, query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert_eq!(lowered.mended, [why], "{query}");
+        let module = lowered.module.write();
+        let boxed = format!(r#""args":[{{"const":"{text}"}},["query",{{"const":"#);
+        assert!(module.contains(&boxed), "{query}: {module}");
+        assert_eq!(
+            module.matches(r#""node":"box""#).count(),
+            1,
+            "{query}: {module}"
+        );
+        assert_eq!(
+            module.matches(r#""node":"filter""#).count(),
+            2 - usize::from(language == "kql"),
+            "{query}: {module}"
+        );
+    }
+}
+
+/// Each stage is looked for on its own: one that is wrong does not hide the next
+/// or make a good one a box.
+#[test]
+fn several_such_stages_are_a_box_each() {
+    let lowered = lower(
+        "spl",
+        r#"index=a | eval ""=m | eval c=1 | eval ""=n | search b=1"#,
+    );
+    assert_eq!(lowered.gave_up, None);
+    assert_eq!(lowered.mended.len(), 2);
+    let module = lowered.module.write();
+    assert_eq!(module.matches(r#""node":"box""#).count(), 2, "{module}");
+    assert_eq!(module.matches(r#""node":"map""#).count(), 1, "{module}");
+    // One with more of them than are tried is a box as a whole, with its text.
+    let many = format!("index=a{}", r#" | eval ""=m"#.repeat(40));
+    let lowered = lower("spl", &many);
+    assert!(lowered.gave_up.is_some());
+    let text = serde_json::to_string(&many).unwrap();
+    assert!(lowered.module.write().contains(&text));
+}
+
+/// Stages that nest too deep in each other become plans of their own, which
+/// loses nothing: neither a box, nor a word that says so.
+#[test]
+fn stages_that_nest_too_deep_are_plans_of_their_own() {
+    let query = r#"let k = unixtime_nanoseconds_todatetime((parsejson(D) has t(""))); s | parse k with "" a | s"#;
+    let lowered = lower("kql", query);
+    assert_eq!(lowered.gave_up, None);
+    assert!(lowered.mended.is_empty(), "{:?}", lowered.mended);
+    let module = lowered.module.write();
+    assert!(module.contains(r#""deep::0::0":{"#), "{module}");
+    assert!(
+        module.contains(r#"{"node":"ref","plan":"deep::0::0"}"#),
+        "{module}"
+    );
+}
+
+/// An answer that is the same whatever an argument is: the module has the
+/// answer, and the argument is said to be left out. Before, it was gone without
+/// a word, and a condition in it made the whole query a box.
+#[test]
+fn an_argument_that_the_answer_does_not_depend_on_is_said() {
+    let queries = [
+        (
+            "kql",
+            r#"T | where replace_string(a, "", tostring(not(b))) == "x""#,
+            "tostring(not(b))",
+            "it replaces an empty text, which is in none",
+        ),
+        (
+            "kql",
+            r#"T | where extract("(a)", 2, tostring(not(b))) == "x""#,
+            "tostring(not(b))",
+            "the pattern has no such group, whatever the text is",
+        ),
+        (
+            "esql",
+            r#"FROM t | WHERE TO_UPPER(TO_STRING(NOT b)) == "x""#,
+            "TO_STRING(NOT b)",
+            "no text in one letter case is equal to one in the other",
+        ),
+        (
+            "spl",
+            r#"index=a | eval y=if(cidrmatch("10", tostring(NOT b=1)), 1, 2)"#,
+            "tostring(NOT b=1)",
+            "no address is in what is no network",
+        ),
+        (
+            "spl",
+            r#"index=a | eval y=if(isnum(if(NOT b=1, "p", "q")), 1, 2)"#,
+            r#"if(NOT b=1, "p", "q")"#,
+            "what is no field has one type, whatever it says",
+        ),
+        (
+            "spl",
+            "index=a | eval y=substr(tostring(NOT b=1), 5, -1)",
+            "tostring(NOT b=1)",
+            "a negative length gives null, whatever the text is",
+        ),
+    ];
+    for (language, query, argument, because) in queries {
+        let lowered = lower(language, query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.as_drafted, "{query}");
+        let said: Vec<(&str, &str)> = lowered
+            .left_out
+            .iter()
+            .map(|one| (query.get(one.at.start..one.at.end).unwrap(), one.because))
+            .collect();
+        assert_eq!(said, [(argument, because)], "{query}");
+    }
+    // Where the answer reads the argument, nothing is left out.
+    for (language, query) in [
+        (
+            "kql",
+            r#"T | where replace_string(a, "y", tostring(not(b))) == "x""#,
+        ),
+        (
+            "kql",
+            r#"T | where extract("(a)", 1, tostring(not(b))) == "x""#,
+        ),
+        (
+            "esql",
+            r#"FROM t | WHERE TO_UPPER(TO_STRING(NOT b)) == "X""#,
+        ),
+        (
+            "spl",
+            r#"index=a | eval y=if(cidrmatch("10.0.0.0/8", tostring(NOT b=1)), 1, 2)"#,
+        ),
+        ("spl", "index=a | eval y=if(isnum(b), 1, 2)"),
+        ("spl", "index=a | eval y=substr(tostring(NOT b=1), 5, 0)"),
+    ] {
+        let lowered = lower(language, query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert_eq!(lowered.left_out, [], "{query}");
+    }
+}
+
+/// A call with more arguments than its function takes is a box with all of
+/// them. Before, the last was gone without a word.
+#[test]
+fn a_call_with_an_argument_too_many_is_a_box() {
+    for (language, query, name) in [
+        ("kql", "T | extend x = parse_json(a, not(b))", "parse_json"),
+        ("kql", "T | extend x = parse_json(not(b), a)", "parse_json"),
+        (
+            "kql",
+            r#"T | extend x = extract("a", 0, a, not(b))"#,
+            "extract",
+        ),
+        (
+            "kql",
+            "T | sort by c | extend x = prev(a, 1, 0, not(b))",
+            "prev",
+        ),
+        (
+            "kql",
+            "T | sort by c | extend x = next(a, 1, 0, not(b))",
+            "next",
+        ),
+        ("esql", "FROM t | EVAL x = EXP(a, NOT b)", "EXP"),
+        ("esql", "FROM t | EVAL x = ROUND(a, 1, NOT b)", "ROUND"),
+        (
+            "esql",
+            "FROM t | EVAL x = SUBSTRING(a, 1, 2, NOT b)",
+            "SUBSTRING",
+        ),
+        (
+            "esql",
+            "FROM t | EVAL x = MV_SLICE(a, 0, 1, NOT b)",
+            "MV_SLICE",
+        ),
+    ] {
+        let lowered = lower(language, query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert_eq!(lowered.left_out, [], "{query}");
+        let module = lowered.module.write();
+        assert!(
+            module.contains(&format!(r#""box":"{name}""#)),
+            "{query}: {module}"
+        );
+        assert!(module.contains(r#""field":"b""#), "{query}: {module}");
+    }
+}

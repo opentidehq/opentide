@@ -296,6 +296,18 @@ impl Lowering<'_, '_> {
         values: Vec<Term>,
     ) -> Option<Agg> {
         let count = args.len();
+        let flag = args
+            .get(1)
+            .is_some_and(|(_, of)| matches!(unparen(of.clone()), Expr::Literal(of) if of.true_token().is_some() || of.false_token().is_some()));
+        // An argument that nothing here reads is not dropped: the call is a box.
+        let read = match name {
+            "window.first" | "window.last" => count == 2,
+            "window.avg" | "window.median" | "window.range" => count == 1 || count == 2 && flag,
+            _ => count == 1,
+        };
+        if !read {
+            return None;
+        }
         let mut values = values.into_iter();
         let first = values.next()?;
         Some(match name {
@@ -314,9 +326,6 @@ impl Lowering<'_, '_> {
                 Agg::Percentile(first, crate::form::int(50), Choice::of(Method::Nearest))
             }
             "window.first" | "window.last" => {
-                if count != 2 {
-                    return None;
-                }
                 let value = values.next()?;
                 let order = Order(vec![(first, Choice::of(Dir::Asc), Choice::of(Place::Last))]);
                 if name == "window.first" {
