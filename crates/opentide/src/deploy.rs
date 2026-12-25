@@ -189,8 +189,9 @@ impl Workspace {
     /// [`Error::Usage`] when `options` has no strategy (`usage_missing_option`),
     /// or a strategy the configured statuses refuse or a `platform` that
     /// `opentide deploy --platform` refuses (`usage_invalid_choice`);
-    /// [`Error::Configuration`] (`schema_validation`) when a configuration
-    /// file holds a key of the wrong type, naming the file and the key.
+    /// [`Error::Configuration`] when a configuration file holds a key of the
+    /// wrong type (`schema_validation`) or one opentide does not know
+    /// (`unknown_key`), naming the file and the key.
     pub fn deploy_plan(&self, options: &DeployPlanOptions) -> Result<DeployPlan, Error> {
         let ws = self.inner();
         if let Some(platform) = &options.platform {

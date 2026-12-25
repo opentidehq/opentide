@@ -49,7 +49,8 @@ impl CompileCheck for Compilers {
         // A configuration that does not load is the `configuration` check's
         // finding (`validate --check configuration`), which names the file and
         // the key; no rule is compiled against it.
-        let Ok(owned) = Owned::new(&Vocabularies::bundled(), &ws.configuration().resolved) else {
+        let Ok(owned) = Owned::lenient(&Vocabularies::bundled(), &ws.configuration().resolved)
+        else {
             return rules.iter().map(|_| Vec::new()).collect();
         };
         // The tenants' policy types, where a snapshot gives them
@@ -112,7 +113,8 @@ impl Compilers {
     ) -> Vec<BacktestFinding> {
         // A configuration that does not load is the `configuration` check's
         // finding; nothing is resolved against it.
-        let Ok(owned) = Owned::new(&Vocabularies::bundled(), &ws.configuration().resolved) else {
+        let Ok(owned) = Owned::lenient(&Vocabularies::bundled(), &ws.configuration().resolved)
+        else {
             return Vec::new();
         };
         let cx = owned.context(ws.index());

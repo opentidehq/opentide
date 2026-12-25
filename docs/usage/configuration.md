@@ -42,7 +42,7 @@ opentide ships with defaults. You change them with TOML files in `.opentide/conf
 opentide validate --check configuration
 ```
 
-A misspelt key or a wrong value fails every command that reads the file. The message names the file and key, such as `deployment.toml is invalid: promotion.enabeld: unknown key`. Values are never printed.
+A misspelt key or a wrong value fails every command that reads the file. The message names the file and key, such as `platforms/sentinel.toml: tenants.0.strategis: unknown key`. Values are never printed.
 
 Your editor can complete and check these files with [`opentide lsp`](../cli/lsp.md#configuration-files).
 

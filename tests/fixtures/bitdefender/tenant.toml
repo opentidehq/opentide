@@ -2,11 +2,8 @@
 # whose JSON-RPC bodies are the *.api.json files beside this one.
 [platform]
 enabled = true
-identifier = "bitdefender"
 name = "Bitdefender GravityZone"
-subschema = "Bitdefender GravityZone"
 description = "Custom detection and YARA detection rules for GravityZone EDR/XDR."
-flags = []
 
 [[tenants]]
 name = "gravityzone-eu"

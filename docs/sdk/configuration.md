@@ -49,7 +49,7 @@ A file of yours is a partial override. It is merged onto the bundled file first,
 
 A `[[responders]]` entry that does not match its model is a warning. The entry is kept if it has a name, and skipped if not.
 
-For a platform plugin's file, only `[platform]`, `[[modifiers]]` (not their paths) and the tenant's `name`, `strategies`, `manual` and `ssl` are checked.
+A platform plugin's file takes `[platform]`, `[[modifiers]]` (their paths are not checked) and `[[tenants]]` with `name`, `description`, `strategies`, `manual`, `parameters` and `setup`. Any other key is `unknown_key`. `[tenants.setup]` takes any key: only its `ssl` is checked.
 
 ### Retired files
 

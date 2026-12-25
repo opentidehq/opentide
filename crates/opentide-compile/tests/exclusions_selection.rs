@@ -68,8 +68,8 @@ fn repository() -> tempfile::TempDir {
         root,
         ".opentide/configurations/platforms/microsoft_defender.toml",
         "[platform]\nenabled = true\n\n[[tenants]]\nname = \"lab\"\ndescription = \"d\"\n\
-         deployment = \"STAGING\"\nstrategies = [\"RELEASE\"]\n\n[[tenants]]\nname = \"prod\"\n\
-         description = \"d\"\ndeployment = \"PRODUCTION\"\nstrategies = [\"RELEASE\"]\n",
+         strategies = [\"RELEASE\"]\n\n[[tenants]]\nname = \"prod\"\n\
+         description = \"d\"\nstrategies = [\"RELEASE\"]\n",
     );
     for uuid in [RULE_A, RULE_B] {
         write(
