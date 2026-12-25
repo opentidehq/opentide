@@ -2,7 +2,7 @@
 
     python scripts/ci/coverage_counts.py --crates "opentide-kql" --out counts.lcov
 
-`rust-tests` builds the changed crates instrumented (scripts/ci/rustc-wrapper/sccache) and each test
+`rust-tests` builds them and all above them instrumented (scripts/ci/rustc-wrapper/sccache), and each test
 process writes a profile into the folder of LLVM_PROFILE_FILE. This merges the profiles and exports
 them as LCOV, for the changed crates' files alone. `cargo xtask coverage new` adds the shards' files
 up. A shard whose tests ran none of the crates' code writes an empty file.

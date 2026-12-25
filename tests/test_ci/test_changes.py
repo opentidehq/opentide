@@ -547,6 +547,11 @@ def test_the_crates_with_a_changed_rust_file_are_counted_whatever_else_changes(
 ) -> None:
     outputs = plan(*beside, "crates/opentide-kql/src/lib.rs", "crates/opentide-core/Cargo.toml")
     assert outputs["counted"] == "opentide-kql"
+    # And what is generic in it is compiled, and so counted, in the crates that call it.
+    _, rdeps = changes.workspace_graph(metadata())
+    above = changes.reverse_closure({"opentide-kql"}, rdeps)
+    assert len(above) > 1
+    assert outputs["instrumented"].split() == sorted(above)
 
 
 def test_the_wheel_roots_are_the_real_workspace_packages() -> None:

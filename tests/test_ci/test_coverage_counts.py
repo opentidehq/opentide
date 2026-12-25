@@ -72,17 +72,12 @@ def test_a_shard_that_ran_no_counted_code_writes_an_empty_file(
         ("a b", "b", ["--crate-name", "t", "--test"], ["-Cinstrument-coverage"]),
         ("a", "a", ["--crate-name", "build_script_build", "--crate-type", "bin"], []),
         ("a", "c", ["--crate-name", "c", "--crate-type", "lib"], []),
-        (
-            "a",
-            "c",
-            ["--crate-name", "c", "--test"],
-            ["-Clink-arg=-Wl,-u,__llvm_profile_runtime"],
-        ),
+        ("a", "c", ["--crate-name", "c", "--test"], []),
         ("", "a", ["--crate-name", "a", "--test"], []),
     ],
 )
 @pytest.mark.skipif(sys.platform == "win32", reason="the wrapper runs on CI's Linux")
-def test_the_wrapper_instruments_the_counted_crates_alone(
+def test_the_wrapper_instruments_the_named_crates_alone(
     tmp_path: Path, counted: str, package: str, crate: list[str], extra: list[str]
 ) -> None:
     program(

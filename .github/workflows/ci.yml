@@ -76,6 +76,7 @@ jobs:
     outputs:
       crates: ${{ steps.plan.outputs.crates }}
       counted: ${{ steps.plan.outputs.counted }}
+      instrumented: ${{ steps.plan.outputs.instrumented }}
       shard_names: ${{ steps.plan.outputs.shard_names }}
       shards: ${{ steps.plan.outputs.shards }}
       profile: ${{ steps.plan.outputs.profile }}
@@ -484,8 +485,10 @@ jobs:
       # `--test <name>` of each test binary, in a shard of a crate split over several; else empty.
       TARGETS: ${{ fromJSON(needs.changes.outputs.shards)[matrix.shard].targets }}
       FILTER: ${{ fromJSON(needs.changes.outputs.shards)[matrix.shard].filter }}
-      # The crates whose lines are counted, on a pull request: the compiler wrapper instruments them.
-      COVERAGE_CRATES: ${{ needs.changes.outputs.counted }}
+      # On a pull request, the crates whose lines are counted, and those the compiler wrapper
+      # instruments for it: them and every crate above them.
+      COUNTED_CRATES: ${{ needs.changes.outputs.counted }}
+      COVERAGE_CRATES: ${{ needs.changes.outputs.instrumented }}
       PROFILE: ${{ needs.changes.outputs.profile }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -663,7 +666,7 @@ jobs:
 
       - name: The changed crates' line counts
         if: env.FILTER != '' && env.COVERAGE_CRATES != ''
-        run: python3 scripts/ci/coverage_counts.py --crates "${COVERAGE_CRATES}" --out "${RUNNER_TEMP}/counts.lcov"
+        run: python3 scripts/ci/coverage_counts.py --crates "${COUNTED_CRATES}" --out "${RUNNER_TEMP}/counts.lcov"
 
       - name: Upload the line counts
         if: env.FILTER != '' && env.COVERAGE_CRATES != ''

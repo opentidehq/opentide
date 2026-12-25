@@ -557,6 +557,9 @@ class Plan:
     proofs: set[str] | None = None
     #: The crates with a changed Rust file: each line it adds is to run in a test (`coverage`).
     counted: set[str] = field(default_factory=set)
+    #: Those and every crate above them, which compile what is generic or inline in them: what
+    #: the compiler wrapper instruments.
+    instrumented: set[str] = field(default_factory=set)
 
     def shards(self, members: list[str]) -> list[dict[str, str]]:
         """`rust-tests`' jobs: what each builds (its crates and the anchor, or some test binaries
@@ -617,6 +620,7 @@ class Plan:
             "mode": self.mode,
             "crates": " ".join(crates),
             "counted": " ".join(sorted(self.counted)),
+            "instrumented": " ".join(sorted(self.instrumented)),
             # The Rust tests' jobs (`rust-tests`): their names, which are its matrix (GitHub shows
             # a plain value beside the job's name), what each builds and runs, and the profile.
             "shard_names": json.dumps([shard["name"] for shard in shards]),
@@ -768,6 +772,7 @@ def plan_for_paths(
     # First, for every path: a shared file, which ends the plan early, skips no line's check.
     owners = {owning_crate(path, dirs) for path in paths if path.endswith(".rs")}
     plan.counted = {crate for crate in owners if crate is not None}
+    plan.instrumented = reverse_closure(plan.counted, rdeps)
     members = list(dirs)
     changed: set[str] = set()
     # The crates a changed file belongs to (not those a rule marks).
