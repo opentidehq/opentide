@@ -61,6 +61,7 @@ impl Lowerer<'_> {
             "base64Decode" => self.decode(call, cols, "base64_decode")?,
             "parseHexString" => self.decode(call, cols, "hex_decode")?,
             "parseInt" => self.parse_int(call, cols)?,
+            "shannonEntropy" => (self.shannon_entropy(call, cols)?, Ty::Num),
             "text:substring" => self.substring(call, cols)?,
             "text:trim" => self.trim(call, cols)?,
             "duration" => {
@@ -91,7 +92,7 @@ impl Lowerer<'_> {
             "time:second" => self.date_part(call, cols, "second")?,
             "time:month" => self.date_part(call, cols, "month")?,
             "time:year" => self.date_part(call, cols, "year")?,
-            _ => return None,
+            _ => self.computed(call, cols)?,
         };
         Some((self.at(term, call.at), ty))
     }
@@ -490,7 +491,7 @@ impl Lowerer<'_> {
     }
 
     /// The time zone a function computes in.
-    fn zone(&self, call: &Call) -> Option<Choice<&'static str>> {
+    pub(super) fn zone(&self, call: &Call) -> Option<Choice<&'static str>> {
         match call.get("timezone") {
             None => Some(Choice::any(&self.profile.unknown("time_zone"))),
             Some(zone) => match zone.literal(self.query)?.as_str() {
@@ -501,7 +502,7 @@ impl Lowerer<'_> {
     }
 
     /// The time in a field: the event's, or the milliseconds another holds.
-    fn time_of(&mut self, call: &Call, cols: &Columns) -> Option<Term> {
+    pub(super) fn time_of(&mut self, call: &Call, cols: &Columns) -> Option<Term> {
         let name = match call.get("field") {
             Some(field) => field.literal(self.query)?,
             None => TIMESTAMP.to_owned(),
@@ -534,9 +535,7 @@ impl Lowerer<'_> {
         // It also writes `@timezone`, and `@error` where it fails, which this
         // leaves out: a query that names one of them gets the box.
         if !call.only(&["field", "format", "timezone", "as", "caseSensitive"])
-            || ["@timezone", "@error"]
-                .iter()
-                .any(|n| self.query.contains(n))
+            || ["@timezone", "@error"].iter().any(|n| self.mentions(n))
             || !call.flag(self.query, "caseSensitive", true)?
         {
             return None;
@@ -572,12 +571,14 @@ impl Lowerer<'_> {
             }
             _ => {
                 // Without a zone in the text or the call there is no time.
-                let format = strftime(&format)?;
                 let zone = call.literal(self.query, "timezone")?;
                 let zone = if zone == "Z" { "UTC" } else { zone.as_str() };
-                Term::call("parse_time", vec![value])
-                    .with("format", format.as_str())
-                    .with("zone", zone)
+                match strftime(&format) {
+                    Some(format) => Term::call("parse_time", vec![value])
+                        .with("format", format.as_str())
+                        .with("zone", zone),
+                    None => self.month_time(&format, value, zone, call.at)?,
+                }
             }
         };
         let time = self.at(time, call.at);
@@ -644,9 +645,12 @@ pub(super) fn plain_pattern(of: &str) -> Option<String> {
 }
 
 /// A pattern of dates and times in the letters of `strftime`, for the few
-/// letters that say the same in both.
+/// letters that say the same in both. The vendor guesses a year that is not
+/// written from the time it reads the event, so a pattern without one is not
+/// among them.
 fn strftime(java: &str) -> Option<String> {
     let mut out = String::new();
+    let mut year = false;
     let mut rest = java;
     while let Some(c) = rest.chars().next() {
         if c == '\'' {
@@ -670,8 +674,9 @@ fn strftime(java: &str) -> Option<String> {
                 continue;
             }
         };
+        year |= letter == "%Y";
         out.push_str(letter);
         rest = rest.get(run..)?;
     }
-    Some(out)
+    year.then_some(out)
 }

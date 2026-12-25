@@ -194,9 +194,9 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-stats.h
 [[row]]
 of = "statement"
 names = ["saved_query"]
-box = { why = "unresolved" }
+code = "the stages of the saved search, with each argument or else the declared default in its parameter's place, as a string; a box where the context has no search of that name, where the search has no parameter for an argument, where it calls itself, or where calls nest, repeat or grow past a limit"
 status = "documented"
-source = "https://library.humio.com/crowdstrike-query-language/syntax-function-user.html"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html"
 
 [[row]]
 of = "statement"

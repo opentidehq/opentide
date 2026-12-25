@@ -1,0 +1,312 @@
+//! `array:eval()`, `array:sort()` and `array:reduceColumn()`, which make an
+//! array of an array.
+//!
+//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+
+use opentide_core::ByteSpan;
+use opentide_cql::ast;
+use opentide_parse::ast::AstNode;
+
+use crate::form::{
+    Agg, Aggregate, Frame, Keys, Op, Order, Plan, Predicate, Term, Value, list, text,
+};
+use crate::words::{Dir, DropKeep, Maps, MissingKey, OnEmpty, Place};
+
+use super::args::Call;
+use super::array::{ELEMENTS, flat};
+use super::stats::Folds;
+use super::text::{field_name, span};
+use super::{Columns, DEPTH, Event, Flow, Lowerer};
+
+/// The column that says which element of its array a row holds.
+const INDEX: &str = "$index";
+
+/// The column the sorted elements are in.
+const SORTED: &str = "$sorted";
+
+/// The column that holds elements while they are written to an array.
+const WRITTEN: &str = "$written";
+
+impl Lowerer<'_> {
+    /// `array:eval()`: what the function writes for each element, those it
+    /// writes nothing for left out.
+    pub(super) fn eval_elements(
+        &mut self,
+        call: &Call,
+        name: &str,
+        out: &str,
+        cols: &Columns,
+    ) -> Option<Term> {
+        if !call.only(&["array", "asArray", "function", "var"]) || self.depth >= DEPTH {
+            return None;
+        }
+        let at = call.at;
+        let var = match call.get("var") {
+            Some(var) => var.literal(self.query)?,
+            None => name.to_owned(),
+        };
+        let ast::Expr::Subquery(sub) = call.get("function")?.expr.clone()? else {
+            return None;
+        };
+        let element = self.name("element");
+        let mut inner = cols.clone();
+        inner.elements.insert(var.clone(), element.clone());
+        // Free text would search the element, or the event: it is not said.
+        inner.event = Event::Lost;
+        let mut steps: Vec<ast::Step> = sub.pipeline()?.steps().collect();
+        let ast::Step::Assignment(last) = steps.pop()? else {
+            return None;
+        };
+        let (field, expr) = (last.field()?, last.value()?);
+        if field_name(self.query, field.syntax()) != out {
+            return None;
+        }
+        // All in one test, so that many filters do not nest.
+        let mut tests = Vec::new();
+        for step in steps {
+            let ast::Step::Filter(filter) = step else {
+                return None;
+            };
+            let cond = self.condition(&filter, &inner);
+            if !cond.extracts.is_empty() {
+                return None;
+            }
+            tests.push(cond.test);
+        }
+        let mut values = self.elements(name, cols, (0, None), at);
+        if !tests.is_empty() {
+            let test = match tests.len() {
+                1 => tests.remove(0),
+                _ => self.at(Predicate::all(tests), at),
+            };
+            let settled = self.at(Predicate::settle(test), at);
+            let kept = Term::call("list_filter", vec![values])
+                .with("as", element.as_str())
+                .with("where", settled);
+            values = self.at(kept, at);
+        }
+        self.depth += 1;
+        let value = self.value(&expr, &inner).0;
+        self.depth -= 1;
+        // As any `:=`, one without a value leaves the field as it was, which
+        // under the name of the element is the element.
+        let value = if var == out && value.as_constant().is_none() {
+            let held = self.at(Term::element(&element), at);
+            self.at(Term::call("coalesce", vec![value, held]), at)
+        } else {
+            value
+        };
+        let made = Term::call("list_map", vec![values])
+            .with("as", element.as_str())
+            .with("do", value);
+        let made = self.at(made, span(last.syntax()));
+        let there = self.name("element");
+        let held = self.at(Term::element(&there), at);
+        let present = self.at(Predicate::present(held), at);
+        let there_ones = Term::call("list_filter", vec![made])
+            .with("as", there.as_str())
+            .with("where", present);
+        Some(there_ones)
+    }
+
+    /// `array:sort()`. The array it writes to keeps the elements past those it
+    /// writes.
+    pub(super) fn sort_array(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+        let Some((name, out, order, number)) = self.sorting(call) else {
+            return self.box_call(call, flow, at);
+        };
+        let values = self.elements(&name, &flow.cols, (0, None), at);
+        let sorted = self.sorted(values, order, number, at);
+        if out == name {
+            flow.cols.set(&out, false);
+            flow.cols.lists.insert(out.clone());
+            self.node(flow, at, |plan| plan.map(vec![(out, sorted)]));
+            return;
+        }
+        self.write_over(flow, &out, sorted, None, at);
+    }
+
+    /// Writes values to an array that may have elements: those past the
+    /// written ones stay, or, where `replaces` names an open value, may be gone.
+    pub(super) fn write_over(
+        &mut self,
+        flow: &mut Flow,
+        out: &str,
+        values: Term,
+        replaces: Option<&str>,
+        at: ByteSpan,
+    ) {
+        self.node(flow, at, |plan| {
+            plan.map(vec![(WRITTEN.to_owned(), values)])
+        });
+        let written = self.at(Term::field(WRITTEN, None), at);
+        let count = self.at(Term::call("size", vec![written.again()]), at);
+        // What the array written to holds past them, up to its first gap.
+        let old = if flow.cols.lists.contains(out) {
+            self.elements(out, &flow.cols, (0, None), at)
+        } else {
+            let mut held = Vec::new();
+            for index in 0..ELEMENTS {
+                let value = self.read(&format!("{out}[{index}]"), &flow.cols, at).0;
+                let place = self.whole(index.into(), at);
+                let under = self.holds(place, Op::Lt, count.again(), at);
+                // Any value: the written elements are in its place.
+                let none = self.at(Term::text(""), at);
+                held.push(self.at(Term::choose(vec![(under, none)], Some(value)), at));
+            }
+            self.up_to_gap(held, at)
+        };
+        let most = self.whole(i64::from(i32::MAX), at);
+        let rest = self.at(Term::call("slice", vec![old, count, most]), at);
+        let merged = Term::call("list_concat", vec![written.again(), rest]);
+        let mut merged = self.at(merged, at);
+        if let Some(name) = replaces {
+            let either = Term::open(&self.profile.unknown(name), merged, written);
+            merged = self.at(either, at);
+        }
+        flow.cols.set(out, false);
+        flow.cols.lists.insert(out.to_owned());
+        let out = out.to_owned();
+        self.node(flow, at, |plan| plan.map(vec![(out, merged)]));
+        self.node(flow, at, |plan| plan.without(vec![WRITTEN.to_owned()]));
+    }
+
+    /// The arrays `array:sort()` reads and writes, its direction and whether it
+    /// sorts numbers.
+    fn sorting(&self, call: &Call) -> Option<(String, String, Dir, bool)> {
+        if !call.only(&["array", "asArray", "order", "type"]) {
+            return None;
+        }
+        let name = self.array(call, "array")?;
+        let out = match call.get("asArray") {
+            Some(_) => self.array(call, "asArray")?,
+            None => name.clone(),
+        };
+        let written = |parameter: &str, default: &str| match call.get(parameter) {
+            None => Some(default.to_owned()),
+            Some(a) => a.literal(self.query),
+        };
+        let order = match written("order", "asc")?.as_str() {
+            "asc" | "ascending" => Dir::Asc,
+            "desc" | "descending" => Dir::Desc,
+            _ => return None,
+        };
+        let number = match written("type", "string")?.as_str() {
+            "number" => true,
+            "string" => false,
+            _ => return None,
+        };
+        Some((name, out, order, number))
+    }
+
+    /// The elements of a list in order: texts without regard to case, or
+    /// numbers, and after them what is no number as texts.
+    fn sorted(&mut self, values: Term, order: Dir, number: bool, at: ByteSpan) -> Term {
+        const EACH: &str = "$each";
+        let each = |of: &Self| of.at(Term::field(EACH, None), at);
+        let string = self.at(
+            Term::call("cast", vec![each(self)]).with("to", "string"),
+            at,
+        );
+        let lower = Term::call("lower", vec![string]).with("case", self.folds());
+        let lower = self.at(lower, at);
+        let by = if number {
+            let real = Term::call("cast", vec![each(self)]).with("to", "real");
+            let real = self.at(real, at);
+            let present = self.at(Predicate::present(real.again()), at);
+            let none = self.at(Predicate::not(present), at);
+            let text = self.at(Term::choose(vec![(none, lower)], None), at);
+            vec![
+                (real, order.into(), Place::Last.into()),
+                (text, order.into(), Place::Last.into()),
+            ]
+        } else {
+            vec![(lower, order.into(), Place::Last.into())]
+        };
+        let values_of = self.at(Term::param("list"), at);
+        let one = self.whole(1, at);
+        let rows = Plan::values(vec!["$one".to_owned()], vec![vec![one]]);
+        let rows = self.at(rows, at);
+        let rows = self.at(rows.map(vec![(EACH.to_owned(), values_of)]), at);
+        let pair = vec![(EACH.to_owned(), EACH.to_owned())];
+        let rows = rows.expand(pair, DropKeep::Drop, DropKeep::Drop, Maps::One);
+        let rows = self.at(rows, at);
+        let all = Aggregate::new(SORTED, Agg::List(each(self))).with("order", Order(by));
+        let all = self.at(all, at);
+        let rows = rows.group(Keys::None, vec![all], OnEmpty::Row);
+        let rows = self.at(rows, at);
+        let params = list(vec![list(vec![text("list"), values.json()])]);
+        Term::scalar(rows, SORTED).with("params", params)
+    }
+
+    /// `array:reduceColumn()`: an aggregate of the elements at each place.
+    pub(super) fn reduce_column(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+        let (Some(name), Some(var), Some(out), Some(function), true) = (
+            call.literal(self.query, "array")
+                .and_then(|a| flat(&a).or_else(|| flat(&format!("{a}[]")))),
+            call.literal(self.query, "var"),
+            call.output(self.query)
+                .and_then(|a| flat(&a).or_else(|| flat(&format!("{a}[]")))),
+            call.get("function").cloned(),
+            call.only(&["array", "var", "function", "as"]),
+        ) else {
+            return self.box_call(call, flow, at);
+        };
+        let mut inner = flow.cols.clone();
+        inner.set(&var, false);
+        inner.changed = true;
+        let mut folds = Folds::default();
+        // One aggregate, which may be in a `{}` after filters.
+        if self.folded(&function, &inner, &mut folds).is_none()
+            || folds.columns.len() != 1
+            || !folds.lists.is_empty()
+        {
+            return self.box_call(call, flow, at);
+        }
+        let column = folds.columns[0].0.clone();
+        let values = self.elements(&name, &flow.cols, (0, None), at);
+        let each = var.clone();
+        self.node(flow, at, |plan| plan.map(vec![(each, values)]));
+        let pair = vec![(var.clone(), var)];
+        self.node(flow, at, |plan| {
+            plan.expand(pair, DropKeep::Drop, DropKeep::Drop, Maps::One)
+                .with("index", INDEX)
+        });
+        let index = |of: &Self| of.at(Term::field(INDEX, None), at);
+        let by = vec![(INDEX.to_owned(), index(self))];
+        let aggs = folds.aggs;
+        self.node(flow, at, |plan| {
+            plan.group(Keys::by(by, MissingKey::Same), aggs, OnEmpty::None)
+        });
+        let after = folds.after;
+        if !after.is_empty() {
+            self.node(flow, at, |plan| plan.map(after));
+        }
+        // An array ends before the first place that has no value.
+        let gap = self.name("gap");
+        let value = self.at(Term::field(&column, None), at);
+        let present = self.at(Predicate::present(value.again()), at);
+        let none = self.at(Predicate::not(present), at);
+        let first = Aggregate::new(&gap, Agg::Min(index(self))).only(none);
+        let first = self.at(first, at);
+        self.node(flow, at, |plan| {
+            plan.window(Keys::None, Order::default(), Frame::All, vec![first])
+        });
+        let gap = self.at(Term::field(&gap, None), at);
+        let past = self.at(Predicate::present(gap.again()), at);
+        let whole = self.at(Predicate::not(past), at);
+        let before = self.holds(index(self), Op::Lt, gap, at);
+        let before = self.at(Predicate::some_of(vec![whole, before]), at);
+        let present = self.at(Predicate::present(value.again()), at);
+        let kept = self.at(Predicate::all(vec![present, before]), at);
+        self.node(flow, at, |plan| plan.filter(kept));
+        let order = Order(vec![(index(self), Dir::Asc.into(), Place::Last.into())]);
+        let all = Aggregate::new(&out, Agg::List(value))
+            .with("order", order)
+            .with("empty", "missing");
+        let all = self.at(all, at);
+        let mut folds = Folds::default();
+        self.list_column(&mut folds, all, &out);
+        self.grouped(flow, at, Vec::new(), None, folds);
+    }
+}
