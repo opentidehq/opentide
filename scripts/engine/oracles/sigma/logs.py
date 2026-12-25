@@ -2,7 +2,9 @@
 
 They are made from pySigma's parsed condition, not from our lowering: an event that meets each way
 to meet the condition, and for each of those the events that differ from it in one test, lack a
-field, write a text in the other letter case or with text around it, or hold a list.
+field, write a text in the other letter case or with text around it, or hold a list. Then, for each
+test of the condition, an event that is found because of that test alone and one that is not, so
+that no value, no field and no part under a `not` can go missing without a difference.
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from __future__ import annotations
 import ipaddress
 import itertools
 import json
+import random
 import re
 
 from sigma.conditions import (
@@ -35,9 +38,11 @@ from sigma.types import (
 
 #: A field that is not there.
 ABSENT = None
-#: The most ways to meet one condition, and the most events of one rule.
+#: The most ways to meet one condition, and the most events made of them for one rule.
 BRANCHES = 8
 EVENTS = 100
+#: The most events for the tests one by one. A longer list is a sample of its tests.
+DECIDING = 300
 #: A value that no rule looks for.
 OTHER = "zzz_nomatch"
 #: The field that a keyword is put in.
@@ -185,6 +190,22 @@ def ways(node, want: bool) -> list[list[tuple]]:
     return [[(node, want)]]
 
 
+def deciding(node, want: bool) -> list[list[tuple]]:
+    """For each test of the condition, a way to make it *want* that this test decides: with the
+    other answer of the test, the condition has the other answer too."""
+    if isinstance(node, ConditionNOT):
+        return deciding(node.args[0], not want)
+    if isinstance(node, (ConditionAND, ConditionOR)):
+        # What leaves the answer to the others: true in an `and`, false in an `or`.
+        aside = [ways(child, isinstance(node, ConditionAND))[0] for child in node.args]
+        return [
+            [*way, *(literal for m, part in enumerate(aside) if m != n for literal in part)]
+            for n, child in enumerate(node.args)
+            for way in deciding(child, want)
+        ]
+    return [[(node, want)]]
+
+
 def field_of(leaf) -> str:
     return leaf.field if isinstance(leaf, ConditionFieldEqualsValueExpression) else KEYWORD_FIELD
 
@@ -254,7 +275,30 @@ def events(conditions: list) -> list[dict]:
         seen.setdefault(json.dumps(event, sort_keys=True), event)
         if len(seen) == EVENTS:
             break
+    for event in decided(conditions, names):
+        seen.setdefault(json.dumps(event, sort_keys=True), event)
     return list(seen.values())
+
+
+def decided(conditions: list, names: set[str]) -> list[dict]:
+    """The events of [`deciding`], with text around the value that decides."""
+    found = []
+    for condition in conditions:
+        for want in (True, False):
+            for way in deciding(condition, want):
+                event = event_of(way, names)
+                found.append(event)
+                # The test that decides stands first.
+                name = field_of(way[0][0])
+                value = event.get(name)
+                if isinstance(value, str) and value not in {"", OTHER}:
+                    found += [event | {name: f"q {value}"}, event | {name: f"{value} q"}]
+                elif isinstance(value, int) and value > 0:
+                    # A longer number that ends in it.
+                    found.append(event | {name: int(f"1{value}")})
+    if len(found) > DECIDING:
+        found = random.Random(7).sample(found, DECIDING)
+    return found
 
 
 __all__ = ["ConditionValueExpression", "events"]

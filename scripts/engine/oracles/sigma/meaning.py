@@ -163,9 +163,10 @@ def values_of(job: tuple) -> dict:
         rules = SigmaCollection.from_yaml(text).rules
         if len(rules) != 1 or rules[0].errors:
             return {"path": name, "kind": "pySigma does not load"}
-        found = differ(rules[0], module)
     except Exception as error:
         return {"path": name, "kind": "pySigma does not load", "says": str(error)}
+    # A fault of the comparison itself is no rule that pySigma refuses: it ends the run.
+    found = differ(rules[0], module)
     if found is None:
         return {"path": name, "kind": "agrees"}
     if found == BOXED:

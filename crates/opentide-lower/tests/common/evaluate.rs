@@ -330,7 +330,12 @@ fn shown(of: &Value) -> Json {
         Value::Missing => Json::Null,
         Value::Bool(b) => json!(b),
         Value::Int(n) => json!(n),
-        Value::Real(bits) => json!(f64::from_bits(*bits)),
+        Value::Real(bits) => {
+            let real = f64::from_bits(*bits);
+            // JSON would write this as `null`, which no case can tell from nothing.
+            assert!(real.is_finite(), "a real of a row is {real}");
+            json!(real)
+        }
         Value::Str(s) => json!(s),
         Value::List(all) => all.iter().map(shown).collect(),
         Value::Map(r) => Json::Object(r.iter().map(|(k, v)| (k.clone(), shown(v))).collect()),
@@ -376,6 +381,11 @@ fn differs(case: &Case, alerts: &[RaisedAlert]) -> Option<String> {
     // or without rows.
     let stopped = alerts.is_empty();
     if case.stops {
+        assert!(
+            case.window.is_none(),
+            "{}: with a `window`, a run without rows raises no alert either",
+            case.name
+        );
         return (!stopped).then(|| "the run was to fail, and did not".to_owned());
     }
     // An alert for each row: a run without rows raises none either, so such a
