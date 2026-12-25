@@ -2063,6 +2063,31 @@ mod tests {
         );
     }
 
+    /// What the proof takes on trust: which characters are letters or numbers. A combining mark
+    /// is one where Unicode has it as alphabetic.
+    #[test]
+    fn a_letter_or_a_number_is_one_of_any_script() {
+        let yes = [
+            'a', 'Z', '0', '9', // ASCII
+            'é', 'ß', 'ª', 'µ', '²', '½', // Latin-1
+            '\u{345}', '\u{940}', // combining marks that are alphabetic
+            '٣', '३', '௰', 'Ⅻ', // numbers of other scripts
+            '中', 'ا',
+        ];
+        for c in yes {
+            assert!(is_letter_or_digit(c), "{c:?}");
+        }
+        let no = [
+            '_', '-', '/', ' ', '\0', // ASCII
+            '×', '÷', '·', '«', '©', '\u{a0}', '\u{ad}', // Latin-1
+            '\u{300}', '\u{301}', '\u{94d}', // combining marks that are not
+            '\u{2013}', '\u{2014}', '\u{2015}', '😀',
+        ];
+        for c in no {
+            assert!(!is_letter_or_digit(c), "{c:?}");
+        }
+    }
+
     #[test]
     fn base64_is_that_of_the_bytes() {
         assert_eq!(base64(b""), "");
