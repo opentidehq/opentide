@@ -471,6 +471,31 @@ fn a_fragment_after_a_condition_with_an_or() {
     }
 }
 
+/// A name is the rule's own macro, and only else one of Falco's default rules,
+/// where those are loaded and have it for the rule's source.
+#[test]
+fn a_macro_is_the_rules_own_before_a_default_one() {
+    assert_eq!(
+        boxes_of("open_write", &json!({})),
+        Vec::<Value>::new(),
+        "a default macro"
+    );
+    let own = json!({"macros": {"open_write": "proc.name = mine"}});
+    let lowered = lower("open_write", &definitions(&own)).expect("a module");
+    let module = lowered.module.write();
+    assert!(module.contains(r#""const":"mine""#), "{module}");
+    assert!(!module.contains("evt.is_open_write"), "{module}");
+    for with in [
+        json!({"default_rules": false}),
+        json!({"source": "k8s_audit"}),
+    ] {
+        let all = boxes_of("open_write", &with);
+        assert_eq!(all.len(), 1, "{with}: {all:?}");
+        assert_eq!(all[0]["box"], "open_write", "{with}");
+        assert_eq!(all[0]["why"], "unresolved", "{with}");
+    }
+}
+
 /// Every box of a module, wherever it stands.
 fn boxes(of: &Value, into: &mut Vec<Value>) {
     match of {

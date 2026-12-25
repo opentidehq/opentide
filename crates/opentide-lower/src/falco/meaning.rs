@@ -87,9 +87,23 @@ pub open spec fn is_complete(d: Definitions) -> bool {
     d.complete
 }
 
-/// The condition of a macro: the rule's own, or that of Falco's default rules.
-/// The name `opentide_falco::TUNED_RULE` is the condition a fragment is added to.
-pub uninterp spec fn macro_text(d: Definitions, name: Text) -> Option<Text>;
+/// The condition of a macro of Falco's default rules, for a source.
+pub uninterp spec fn default_macro(source: Text, name: Text) -> Option<Text>;
+
+/// The condition of a macro. The name `opentide_falco::TUNED_RULE` is the
+/// condition a fragment is added to. Else the rule's own macro of a name stands
+/// before that of Falco's default rules, which Falco loads first.
+pub open spec fn macro_text(d: Definitions, name: Text) -> Option<Text> {
+    if name == opentide_falco::TUNED_RULE@ {
+        text_in(d.appends_to)
+    } else if d.macros.deep_view().dom().contains(name) {
+        Some(d.macros.deep_view()[name])
+    } else if d.default_rules {
+        default_macro(source_of(d), name)
+    } else {
+        None
+    }
+}
 
 /// The items of a list, as they are written, from the same places.
 pub uninterp spec fn list_items(d: Definitions, name: Text) -> Option<Seq<Text>>;

@@ -1569,8 +1569,6 @@ impl<'q> Work<'q> {
 
 /// The condition of a macro, and where it is from: the rule, or the file of
 /// Falco's default rules that has it.
-// unproved(vendor): the default rules are Falco's
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         match macro_text(*d, name@) {
@@ -1580,16 +1578,53 @@ impl<'q> Work<'q> {
 )]
 fn macro_of<'d>(d: &'d Definitions, name: &str) -> Option<(&'d str, &'d str)> {
     if name == opentide_falco::TUNED_RULE {
-        return d.appends_to.as_deref().map(|c| (c, "rule"));
+        return match &d.appends_to {
+            Some(condition) => Some((condition, "rule")),
+            None => None,
+        };
     }
-    if let Some(condition) = d.macros.get(name) {
+    if let Some(condition) = own_macro(d, name) {
         return Some((condition, "rule"));
     }
+    if d.default_rules {
+        default_macro_of(&d.source, name)
+    } else {
+        None
+    }
+}
+
+/// The condition of a macro that the rule gives.
+// unproved(library): vstd says nothing of the order of texts, which a
+// `BTreeMap` is read by
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(of) => d.macros.deep_view().dom().contains(name@) && of@ == d.macros.deep_view()[name@],
+            None => !d.macros.deep_view().dom().contains(name@),
+        },
+)]
+fn own_macro<'d>(d: &'d Definitions, name: &str) -> Option<&'d str> {
+    d.macros.get(name).map(String::as_str)
+}
+
+/// The condition of a macro of Falco's default rules for a source, and the file
+/// that has it.
+// unproved(vendor): the default rules are Falco's
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match meaning::default_macro(source@, name@) {
+            Some(of) => r matches Some((it, _)) && it@ == of,
+            None => r is None,
+        },
+)]
+fn default_macro_of(source: &str, name: &str) -> Option<(&'static str, &'static str)> {
     let catalog: &'static Catalog = Catalog::cached();
     catalog
         .macros
         .get(name)
-        .filter(|m| d.default_rules && m.source == d.source)
+        .filter(|m| m.source == source)
         .map(|m| (m.condition.as_str(), m.origin.as_str()))
 }
 

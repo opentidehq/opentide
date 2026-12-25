@@ -753,9 +753,12 @@ pub fn debug_roundtrip(source: &str) -> (String, Vec<opentide_parse::SyntaxError
 #[doc(hidden)]
 pub const MAX_DEPTH: u32 = cst::MAX_DEPTH;
 
-/// The name a tuning's fragment is read after ([`condition`]).
-pub const TUNED_RULE: &str = loader::TUNED;
+vstd::prelude::verus! {
 
+/// The name a tuning's fragment is read after ([`condition`]).
+pub const TUNED_RULE: &str = "tuned_rule_condition";
+
+} // verus!
 /// The condition `source` as libsinsp's parser reads it, with the place of each
 /// part, or its refusal. What `opentide-lower` makes a module from.
 ///

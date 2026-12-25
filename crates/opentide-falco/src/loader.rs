@@ -19,7 +19,7 @@ use vstd::utf8::{
 };
 
 /// The placeholder for the tuned rule's condition a tuning is appended to.
-pub(crate) const TUNED: &str = "tuned_rule_condition";
+pub(crate) const TUNED: &str = crate::TUNED_RULE;
 
 /// Text after Falco's list expansion, with every byte's offset in the text
 /// before it and the end of the source a byte stands for (`Offsets`).
