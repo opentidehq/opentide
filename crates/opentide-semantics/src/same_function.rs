@@ -90,6 +90,9 @@ same! {
         let keys = seq!["missing"@];
         lemma_only(j, call_keys(keys));
         lemma_missing(j);
+        if get(j, "missing"@) is Some {
+            lemma_text_option(get(j, "missing"@)->0);
+        }
     }
 }
 same! {

@@ -15,7 +15,7 @@ use crate::words::{Case, Dialect, Span, Truth};
 
 use super::args::{Arg, Call};
 use super::expr::Ty;
-use super::filter::regexp;
+use super::filter::{regexp, text_test};
 use super::{Columns, Lowerer};
 
 /// The column an event's time is in, as the vendor names it.
@@ -426,7 +426,7 @@ impl Lowerer<'_> {
     }
 
     fn matches(&self, value: Term, pattern: &str, at: ByteSpan) -> Predicate {
-        let test = Predicate::test(
+        let test = text_test(
             value,
             Op::Regex(Case::Exact.into(), Dialect::Java, "", Span::Part),
             vec![self.at(Term::text(pattern), at)],

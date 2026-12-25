@@ -4467,5 +4467,253 @@
       {"fields": {"index": "other"}}
     ],
     "ids": ["a"]
+  },
+  {
+    "name": "a pattern reads a number: search",
+    "query": "index=main p=46*",
+    "covers": [],
+    "says": "hand",
+    "source": "Splunk's fields hold text: https://docs.splunk.com/Documentation/Splunk/latest/Search/Comparisonandconditionalfunctions",
+    "events": [
+      {
+        "fields": {
+          "index": "main",
+          "p": 4625
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": "4625"
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": 12
+        }
+      },
+      {
+        "fields": {
+          "index": "main"
+        }
+      }
+    ],
+    "ids": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "name": "a pattern reads a number: not equal",
+    "query": "index=main p!=46*",
+    "covers": [],
+    "says": "hand",
+    "source": "Splunk's fields hold text: https://docs.splunk.com/Documentation/Splunk/latest/Search/Comparisonandconditionalfunctions",
+    "events": [
+      {
+        "fields": {
+          "index": "main",
+          "p": 4625
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": "4625"
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": 12
+        }
+      },
+      {
+        "fields": {
+          "index": "main"
+        }
+      }
+    ],
+    "ids": [
+      "c"
+    ]
+  },
+  {
+    "name": "a pattern reads a number: in",
+    "query": "index=main p IN (46*, 9)",
+    "covers": [],
+    "says": "hand",
+    "source": "Splunk's fields hold text: https://docs.splunk.com/Documentation/Splunk/latest/Search/Comparisonandconditionalfunctions",
+    "events": [
+      {
+        "fields": {
+          "index": "main",
+          "p": 4625
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": "4625"
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": 12
+        }
+      },
+      {
+        "fields": {
+          "index": "main"
+        }
+      }
+    ],
+    "ids": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "name": "a pattern reads a number: match",
+    "query": "index=main | where match(p,\"^46\")",
+    "covers": [],
+    "says": "hand",
+    "source": "Splunk's fields hold text: https://docs.splunk.com/Documentation/Splunk/latest/Search/Comparisonandconditionalfunctions",
+    "events": [
+      {
+        "fields": {
+          "index": "main",
+          "p": 4625
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": "4625"
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": 12
+        }
+      },
+      {
+        "fields": {
+          "index": "main"
+        }
+      }
+    ],
+    "ids": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "name": "a pattern reads a number: like",
+    "query": "index=main | where like(p,\"46%\")",
+    "covers": [],
+    "says": "hand",
+    "source": "Splunk's fields hold text: https://docs.splunk.com/Documentation/Splunk/latest/Search/Comparisonandconditionalfunctions",
+    "events": [
+      {
+        "fields": {
+          "index": "main",
+          "p": 4625
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": "4625"
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": 12
+        }
+      },
+      {
+        "fields": {
+          "index": "main"
+        }
+      }
+    ],
+    "ids": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "name": "a pattern reads a number: regex, negated",
+    "query": "index=main | regex p!=\"^46\"",
+    "covers": [],
+    "says": "hand",
+    "source": "Splunk's fields hold text: https://docs.splunk.com/Documentation/Splunk/latest/Search/Comparisonandconditionalfunctions",
+    "events": [
+      {
+        "fields": {
+          "index": "main",
+          "p": 4625
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": "4625"
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "p": 12
+        }
+      },
+      {
+        "fields": {
+          "index": "main"
+        }
+      }
+    ],
+    "ids": [
+      "c",
+      "d"
+    ]
+  },
+  {
+    "name": "a pattern reads a number: a subsearch",
+    "query": "index=main [search index=other | table h st]",
+    "covers": [],
+    "says": "hand",
+    "source": "Splunk's fields hold text: https://docs.splunk.com/Documentation/Splunk/latest/Search/Comparisonandconditionalfunctions",
+    "events": [
+      {
+        "fields": {
+          "index": "main",
+          "h": 10,
+          "st": 200
+        }
+      },
+      {
+        "fields": {
+          "index": "main",
+          "h": 10,
+          "st": 404
+        }
+      },
+      {
+        "fields": {
+          "index": "other",
+          "h": 10,
+          "st": 200
+        }
+      }
+    ],
+    "ids": [
+      "a"
+    ]
   }
 ]
