@@ -6,8 +6,9 @@
 //! `or` list. [`scope`] reports a group dead only when no event satisfies it beside what is
 //! above it.
 //!
-//! Only a field that holds one value is read: a leaf of a kind with several, and every leaf
-//! below a technology filter or the matched response policies, gives no condition.
+//! Only a field that holds one value is read: a leaf of a kind with several, an `everyIp` key,
+//! a range other than `actor.IPCIDR`, and every leaf below a technology filter or the matched
+//! response policies, gives no condition.
 #![expect(
     clippy::many_single_char_names,
     reason = "the tree's `i`, the group `g` and the catalogue `c`, as in `filter`"
@@ -15,7 +16,6 @@
 #![expect(
     clippy::byte_char_slices,
     clippy::collapsible_if,
-    clippy::manual_range_contains,
     clippy::ptr_arg,
     clippy::too_many_lines,
     reason = "the proved form: Verus has no specification of what the lint asks for"
@@ -34,9 +34,11 @@ use crate::never::{Cond, Op, never};
 use crate::never::{
     Event, Reading, State, all_on, good, op_holds, possible, possible_event, val_at,
 };
-use crate::origin::{is_name_first, path_origin};
+use crate::origin::path_origin;
 #[cfg(verus_keep_ghost)]
-use crate::origin::{name_first, quote_stop, word_end};
+use crate::path::class;
+use crate::path::classify;
+use crate::token::Class;
 
 /// An `or` list of the context: its node and the group of its items.
 #[verus_verify]
@@ -88,94 +90,26 @@ fn path_in<'a>(tree: &'a [Value], members: &[(Vec<u8>, usize)]) -> Option<&'a [u
     None
 }
 
-/// Whether the path is `$` and then `.name`, `[0]` or `['name']` with no escape, and so
-/// plain (V7); a plain path with an escape is not read.
-#[verus_spec(r => ensures r == plain(p@))]
-fn is_plain(p: &[u8]) -> bool {
-    if p.is_empty() || p[0] != b'$' {
-        return false;
-    }
-    let mut i = 1;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            1 <= i <= p@.len(),
-            plain(p@) == segments(p@, i as int),
-        decreases p@.len() - i,
-    ))]
-    while i < p.len() {
-        let Some(next) = segment_end(p, i) else {
-            return false;
-        };
-        i = next;
-    }
-    true
+/// Whether the key is one of the `everyIp` keys (`everyI`), which read every address of the
+/// event: several values, whatever their kind.
+#[verus_spec(r => ensures r == every_ip(name@))]
+fn is_every_ip(name: &[u8]) -> bool {
+    let k = [b'e', b'v', b'e', b'r', b'y', b'I'];
+    proof! { assert(k@ =~= seq![101u8, 118u8, 101u8, 114u8, 121u8, 73u8]); }
+    name.len() >= 6 && bytes_eq(vstd::slice::slice_subrange(name, 0, 6), &k)
 }
 
-/// Where the segment at `i` ends.
+/// Whether the key `name` of the group at `group` is `actor.IPCIDR`.
 #[verus_spec(r =>
-    requires i < p@.len(),
-    ensures
-        r matches Some(n) ==> segment(p@, i as int) == Some(n as int) && i < n <= p@.len(),
-        r is None ==> segment(p@, i as int) is None,
+    requires group < c.groups@.len(),
+    ensures r == actor_ip(c.groups@[group as int].name@, name@),
 )]
-fn segment_end(p: &[u8], i: usize) -> Option<usize> {
-    if p.len() - i < 2 {
-        return None;
-    }
-    let second = p[i + 1];
-    if p[i] == b'.' {
-        if !is_name_first(second) {
-            return None;
-        }
-        let mut j = i + 2;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i + 2 <= j <= p@.len(),
-                word_end(p@, i + 2) == word_end(p@, j as int),
-            decreases p@.len() - j,
-        ))]
-        while j < p.len() && (is_name_first(p[j]) || (b'0' <= p[j] && p[j] <= b'9')) {
-            j += 1;
-        }
-        return Some(j);
-    }
-    if p[i] != b'[' {
-        return None;
-    }
-    if b'0' <= second && second <= b'9' {
-        let mut j = i + 2;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i + 2 <= j <= p@.len(),
-                digits_end(p@, i + 2) == digits_end(p@, j as int),
-            decreases p@.len() - j,
-        ))]
-        while j < p.len() && b'0' <= p[j] && p[j] <= b'9' {
-            j += 1;
-        }
-        if j < p.len() && p[j] == b']' && (second != b'0' || j == i + 2) {
-            return Some(j + 1);
-        }
-        return None;
-    }
-    if !(second == b'\'' || second == b'"') {
-        return None;
-    }
-    let mut j = i + 2;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i + 2 <= j <= p@.len(),
-            quote_stop(p@, i + 2, second) == quote_stop(p@, j as int, second),
-        decreases p@.len() - j,
-    ))]
-    while j < p.len() && p[j] != second && p[j] != b'\\' && p[j] >= 0x20 {
-        j += 1;
-    }
-    if j < p.len() && p[j] == second && j + 1 < p.len() && p[j + 1] == b']' {
-        Some(j + 2)
-    } else {
-        None
-    }
+fn is_actor_ip(c: &Catalogue, group: usize, name: &[u8]) -> bool {
+    let actor = [b'a', b'c', b't', b'o', b'r'];
+    proof! { assert(actor@ =~= seq![97u8, 99u8, 116u8, 111u8, 114u8]); }
+    let range = [b'I', b'P', b'C', b'I', b'D', b'R'];
+    proof! { assert(range@ =~= seq![73u8, 80u8, 67u8, 73u8, 68u8, 82u8]); }
+    bytes_eq(c.groups[group].name.as_slice(), &actor) && bytes_eq(name, &range)
 }
 
 /// What a group and all that holds together with it give.
@@ -278,7 +212,7 @@ fn collect_leaf<'a>(
     found: Found<'a>,
 ) -> Found<'a> {
     let mut out = found;
-    if i >= tree.len() || h >= c.groups.len() {
+    if i >= tree.len() || h >= c.groups.len() || is_every_ip(name) {
         return out;
     }
     let Value::Object(members) = &tree[i] else {
@@ -289,12 +223,19 @@ fn collect_leaf<'a>(
     match holds(c.groups[h].name.as_slice()) {
         Holds::Several => out,
         Holds::One => add_conds(tree, i, members, group, name, empty, out),
+        Holds::Range => {
+            if group < c.groups.len() && is_actor_ip(c, group, name) {
+                add_conds(tree, i, members, group, name, empty, out)
+            } else {
+                out
+            }
+        }
         Holds::Path => {
             let Some(path) = path_in(tree, members.as_slice()) else {
                 return out;
             };
             out.paths.push((i, path));
-            if is_plain(path) {
+            if matches!(classify(path), Class::Plain) {
                 add_conds(tree, i, members, group, name, path, out)
             } else {
                 out
@@ -315,6 +256,7 @@ fn collect_leaf<'a>(
                             && all_hold(tree@, found.conds@, e, q) ==> all_hold(tree@, out.conds@, e, q),
                     tree@[i as int] == Value::Object(*members),
                     holds_of(c.groups@[h as int].name@) == Holds::Parts,
+                    !every_ip(name@),
                 decreases members@.len() - k,
             ))]
             while k < members.len() {
@@ -963,62 +905,21 @@ spec fn path_of(tree: Seq<Value>, members: Seq<(Vec<u8>, usize)>) -> Option<Seq<
     }
 }
 
-/// Where the digits from `i` end.
-spec fn digits_end(p: Seq<u8>, i: int) -> int
-    decreases p.len() - i,
-{
-    if 0 <= i < p.len() && 48 <= p[i] <= 57 {
-        digits_end(p, i + 1)
-    } else {
-        i
-    }
+/// An `everyIp` key.
+spec fn every_ip(name: Seq<u8>) -> bool {
+    name.len() >= 6 && name.subrange(0, 6) == seq![101u8, 118u8, 101u8, 114u8, 121u8, 73u8]
 }
 
-/// The segment at `i`: `.name`, `[index]` with no leading zero, or a quoted name with no
-/// escape.
-spec fn segment(p: Seq<u8>, i: int) -> Option<int> {
-    if !(0 <= i && i + 1 < p.len()) {
-        None
-    } else if p[i] == 46u8 {
-        if name_first(p[i + 1]) {
-            Some(word_end(p, i + 2))
-        } else {
-            None
-        }
-    } else if p[i] != 91u8 {
-        None
-    } else if 48 <= p[i + 1] <= 57 {
-        let j = digits_end(p, i + 2);
-        if j < p.len() && p[j] == 93u8 && (p[i + 1] != 48u8 || j == i + 2) {
-            Some(j + 1)
-        } else {
-            None
-        }
-    } else if p[i + 1] == 39u8 || p[i + 1] == 34u8 {
-        let j = quote_stop(p, i + 2, p[i + 1]);
-        if j < p.len() && p[j] == p[i + 1] && j + 1 < p.len() && p[j + 1] == 93u8 {
-            Some(j + 2)
-        } else {
-            None
-        }
-    } else {
-        None
-    }
-}
-
-/// Segments from `i` to the end.
-spec fn segments(p: Seq<u8>, i: int) -> bool
-    decreases p.len() - i,
-{
-    i >= p.len() || match segment(p, i) {
-        Some(n) => i < n <= p.len() && segments(p, n),
-        None => false,
-    }
-}
-
-/// `$` and segments.
-spec fn plain(p: Seq<u8>) -> bool {
-    p.len() > 0 && p[0] == 36u8 && segments(p, 1)
+/// `actor.IPCIDR`, by the name of its group and its key.
+spec fn actor_ip(group: Seq<u8>, name: Seq<u8>) -> bool {
+    group == seq![97u8, 99u8, 116u8, 111u8, 114u8] && name == seq![
+        73u8,
+        80u8,
+        67u8,
+        73u8,
+        68u8,
+        82u8,
+    ]
 }
 
 // ---- What an event satisfies ----
@@ -1070,18 +971,15 @@ spec fn leaf_holds(
 ) -> bool
     decreases tree.len() - i, 1int,
 {
-    (0 <= i < tree.len() && 0 <= h < c.groups@.len()) ==> {
+    (0 <= i < tree.len() && 0 <= h < c.groups@.len() && !every_ip(name)) ==> {
         let members = members_of(tree[i]);
         tree[i] is Object ==> match holds_of(c.groups@[h].name@) {
             Holds::Several => true,
             Holds::One => conds_hold(tree, i, members, e((group, name, Seq::empty())), q),
-            Holds::Path => path_of(tree, members) matches Some(p) ==> plain(p) ==> conds_hold(
-                tree,
-                i,
-                members,
-                e((group, name, p)),
-                q,
-            ),
+            Holds::Range => (0 <= group < c.groups@.len() && actor_ip(c.groups@[group].name@, name))
+                ==> conds_hold(tree, i, members, e((group, name, Seq::empty())), q),
+            Holds::Path => path_of(tree, members) matches Some(p) ==> class(p) is Plain
+                ==> conds_hold(tree, i, members, e((group, name, p)), q),
             Holds::Parts => forall|k: int|
                 0 <= k < members.len() ==> part_holds(tree, c, i, h, #[trigger] members[k], e, q),
         }

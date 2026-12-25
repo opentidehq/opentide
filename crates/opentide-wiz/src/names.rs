@@ -23,6 +23,8 @@ pub(crate) enum Holds {
     Path,
     /// Kinds of its own, each a field.
     Parts,
+    /// Address ranges: one value for `actor.IPCIDR` only.
+    Range,
     /// Several values, or not known to hold one.
     Several,
 }
@@ -141,7 +143,9 @@ pub(crate) fn op_named(name: &[u8]) -> Op {
     Op::Other
 }
 
-/// What a kind's field holds, by the kind's name; `Several` unless it is known to hold less.
+/// What a kind's field holds, by the kind's name; `Several` unless it is known to hold one
+/// value: the string filters, the boolean, int, float and date-time filters, and the enum
+/// filters of `equals` and `notEquals`. Of the ranges, only one key holds one.
 #[verus_spec(r => ensures r == holds_of(name@))]
 pub(crate) fn holds(name: &[u8]) -> Holds {
     // CloudEventStringFilter
@@ -153,30 +157,21 @@ pub(crate) fn holds(name: &[u8]) -> Holds {
     if bytes_eq(name, &k) {
         return Holds::One;
     }
+    // CommonStringFilter
+    let k = [
+        b'C', b'o', b'm', b'm', b'o', b'n', b'S', b't', b'r', b'i', b'n', b'g', b'F', b'i', b'l',
+        b't', b'e', b'r',
+    ];
+    proof! { assert(k@ =~= seq![67u8, 111u8, 109u8, 109u8, 111u8, 110u8, 83u8, 116u8, 114u8, 105u8, 110u8, 103u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
+    if bytes_eq(name, &k) {
+        return Holds::One;
+    }
     // CloudEventBooleanFilter
     let k = [
         b'C', b'l', b'o', b'u', b'd', b'E', b'v', b'e', b'n', b't', b'B', b'o', b'o', b'l', b'e',
         b'a', b'n', b'F', b'i', b'l', b't', b'e', b'r',
     ];
     proof! { assert(k@ =~= seq![67u8, 108u8, 111u8, 117u8, 100u8, 69u8, 118u8, 101u8, 110u8, 116u8, 66u8, 111u8, 111u8, 108u8, 101u8, 97u8, 110u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
-    if bytes_eq(name, &k) {
-        return Holds::One;
-    }
-    // CloudEventIPCIDRFilter
-    let k = [
-        b'C', b'l', b'o', b'u', b'd', b'E', b'v', b'e', b'n', b't', b'I', b'P', b'C', b'I', b'D',
-        b'R', b'F', b'i', b'l', b't', b'e', b'r',
-    ];
-    proof! { assert(k@ =~= seq![67u8, 108u8, 111u8, 117u8, 100u8, 69u8, 118u8, 101u8, 110u8, 116u8, 73u8, 80u8, 67u8, 73u8, 68u8, 82u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
-    if bytes_eq(name, &k) {
-        return Holds::One;
-    }
-    // CloudEventDateTimeFilter
-    let k = [
-        b'C', b'l', b'o', b'u', b'd', b'E', b'v', b'e', b'n', b't', b'D', b'a', b't', b'e', b'T',
-        b'i', b'm', b'e', b'F', b'i', b'l', b't', b'e', b'r',
-    ];
-    proof! { assert(k@ =~= seq![67u8, 108u8, 111u8, 117u8, 100u8, 69u8, 118u8, 101u8, 110u8, 116u8, 68u8, 97u8, 116u8, 101u8, 84u8, 105u8, 109u8, 101u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
     if bytes_eq(name, &k) {
         return Holds::One;
     }
@@ -195,6 +190,24 @@ pub(crate) fn holds(name: &[u8]) -> Holds {
         b'F', b'i', b'l', b't', b'e', b'r',
     ];
     proof! { assert(k@ =~= seq![67u8, 108u8, 111u8, 117u8, 100u8, 69u8, 118u8, 101u8, 110u8, 116u8, 70u8, 108u8, 111u8, 97u8, 116u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
+    if bytes_eq(name, &k) {
+        return Holds::One;
+    }
+    // CloudEventDateTimeFilter
+    let k = [
+        b'C', b'l', b'o', b'u', b'd', b'E', b'v', b'e', b'n', b't', b'D', b'a', b't', b'e', b'T',
+        b'i', b'm', b'e', b'F', b'i', b'l', b't', b'e', b'r',
+    ];
+    proof! { assert(k@ =~= seq![67u8, 108u8, 111u8, 117u8, 100u8, 69u8, 118u8, 101u8, 110u8, 116u8, 68u8, 97u8, 116u8, 101u8, 84u8, 105u8, 109u8, 101u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
+    if bytes_eq(name, &k) {
+        return Holds::One;
+    }
+    // CommonDateFilter
+    let k = [
+        b'C', b'o', b'm', b'm', b'o', b'n', b'D', b'a', b't', b'e', b'F', b'i', b'l', b't', b'e',
+        b'r',
+    ];
+    proof! { assert(k@ =~= seq![67u8, 111u8, 109u8, 109u8, 111u8, 110u8, 68u8, 97u8, 116u8, 101u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
     if bytes_eq(name, &k) {
         return Holds::One;
     }
@@ -272,15 +285,6 @@ pub(crate) fn holds(name: &[u8]) -> Holds {
     if bytes_eq(name, &k) {
         return Holds::One;
     }
-    // CloudEventResourceTypeFilter
-    let k = [
-        b'C', b'l', b'o', b'u', b'd', b'E', b'v', b'e', b'n', b't', b'R', b'e', b's', b'o', b'u',
-        b'r', b'c', b'e', b'T', b'y', b'p', b'e', b'F', b'i', b'l', b't', b'e', b'r',
-    ];
-    proof! { assert(k@ =~= seq![67u8, 108u8, 111u8, 117u8, 100u8, 69u8, 118u8, 101u8, 110u8, 116u8, 82u8, 101u8, 115u8, 111u8, 117u8, 114u8, 99u8, 101u8, 84u8, 121u8, 112u8, 101u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
-    if bytes_eq(name, &k) {
-        return Holds::One;
-    }
     // CloudEventConnectionTypeFilter
     let k = [
         b'C', b'l', b'o', b'u', b'd', b'E', b'v', b'e', b'n', b't', b'C', b'o', b'n', b'n', b'e',
@@ -310,12 +314,110 @@ pub(crate) fn holds(name: &[u8]) -> Holds {
     if bytes_eq(name, &k) {
         return Holds::One;
     }
-    // CommonExactStringFilter
+    // CloudEventExecutionScopeTypeFilter
     let k = [
-        b'C', b'o', b'm', b'm', b'o', b'n', b'E', b'x', b'a', b'c', b't', b'S', b't', b'r', b'i',
-        b'n', b'g', b'F', b'i', b'l', b't', b'e', b'r',
+        b'C', b'l', b'o', b'u', b'd', b'E', b'v', b'e', b'n', b't', b'E', b'x', b'e', b'c', b'u',
+        b't', b'i', b'o', b'n', b'S', b'c', b'o', b'p', b'e', b'T', b'y', b'p', b'e', b'F', b'i',
+        b'l', b't', b'e', b'r',
     ];
-    proof! { assert(k@ =~= seq![67u8, 111u8, 109u8, 109u8, 111u8, 110u8, 69u8, 120u8, 97u8, 99u8, 116u8, 83u8, 116u8, 114u8, 105u8, 110u8, 103u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
+    proof! { assert(k@ =~= seq![67u8, 108u8, 111u8, 117u8, 100u8, 69u8, 118u8, 101u8, 110u8, 116u8, 69u8, 120u8, 101u8, 99u8, 117u8, 116u8, 105u8, 111u8, 110u8, 83u8, 99u8, 111u8, 112u8, 101u8, 84u8, 121u8, 112u8, 101u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
+    if bytes_eq(name, &k) {
+        return Holds::One;
+    }
+    // CloudEventIPReputationFilter
+    let k = [
+        b'C', b'l', b'o', b'u', b'd', b'E', b'v', b'e', b'n', b't', b'I', b'P', b'R', b'e', b'p',
+        b'u', b't', b'a', b't', b'i', b'o', b'n', b'F', b'i', b'l', b't', b'e', b'r',
+    ];
+    proof! { assert(k@ =~= seq![67u8, 108u8, 111u8, 117u8, 100u8, 69u8, 118u8, 101u8, 110u8, 116u8, 73u8, 80u8, 82u8, 101u8, 112u8, 117u8, 116u8, 97u8, 116u8, 105u8, 111u8, 110u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
+    if bytes_eq(name, &k) {
+        return Holds::One;
+    }
+    // CloudEventCICDScanResourceTypeFilter
+    let k = [
+        b'C', b'l', b'o', b'u', b'd', b'E', b'v', b'e', b'n', b't', b'C', b'I', b'C', b'D', b'S',
+        b'c', b'a', b'n', b'R', b'e', b's', b'o', b'u', b'r', b'c', b'e', b'T', b'y', b'p', b'e',
+        b'F', b'i', b'l', b't', b'e', b'r',
+    ];
+    proof! { assert(k@ =~= seq![67u8, 108u8, 111u8, 117u8, 100u8, 69u8, 118u8, 101u8, 110u8, 116u8, 67u8, 73u8, 67u8, 68u8, 83u8, 99u8, 97u8, 110u8, 82u8, 101u8, 115u8, 111u8, 117u8, 114u8, 99u8, 101u8, 84u8, 121u8, 112u8, 101u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
+    if bytes_eq(name, &k) {
+        return Holds::One;
+    }
+    // CloudEventCICDScanStateFilter
+    let k = [
+        b'C', b'l', b'o', b'u', b'd', b'E', b'v', b'e', b'n', b't', b'C', b'I', b'C', b'D', b'S',
+        b'c', b'a', b'n', b'S', b't', b'a', b't', b'e', b'F', b'i', b'l', b't', b'e', b'r',
+    ];
+    proof! { assert(k@ =~= seq![67u8, 108u8, 111u8, 117u8, 100u8, 69u8, 118u8, 101u8, 110u8, 116u8, 67u8, 73u8, 67u8, 68u8, 83u8, 99u8, 97u8, 110u8, 83u8, 116u8, 97u8, 116u8, 101u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
+    if bytes_eq(name, &k) {
+        return Holds::One;
+    }
+    // CloudEventCICDScanTriggerFilter
+    let k = [
+        b'C', b'l', b'o', b'u', b'd', b'E', b'v', b'e', b'n', b't', b'C', b'I', b'C', b'D', b'S',
+        b'c', b'a', b'n', b'T', b'r', b'i', b'g', b'g', b'e', b'r', b'F', b'i', b'l', b't', b'e',
+        b'r',
+    ];
+    proof! { assert(k@ =~= seq![67u8, 108u8, 111u8, 117u8, 100u8, 69u8, 118u8, 101u8, 110u8, 116u8, 67u8, 73u8, 67u8, 68u8, 83u8, 99u8, 97u8, 110u8, 84u8, 114u8, 105u8, 103u8, 103u8, 101u8, 114u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
+    if bytes_eq(name, &k) {
+        return Holds::One;
+    }
+    // CloudEventCICDScanTypeFilter
+    let k = [
+        b'C', b'l', b'o', b'u', b'd', b'E', b'v', b'e', b'n', b't', b'C', b'I', b'C', b'D', b'S',
+        b'c', b'a', b'n', b'T', b'y', b'p', b'e', b'F', b'i', b'l', b't', b'e', b'r',
+    ];
+    proof! { assert(k@ =~= seq![67u8, 108u8, 111u8, 117u8, 100u8, 69u8, 118u8, 101u8, 110u8, 116u8, 67u8, 73u8, 67u8, 68u8, 83u8, 99u8, 97u8, 110u8, 84u8, 121u8, 112u8, 101u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
+    if bytes_eq(name, &k) {
+        return Holds::One;
+    }
+    // CloudEventCICDScanVerdictFilter
+    let k = [
+        b'C', b'l', b'o', b'u', b'd', b'E', b'v', b'e', b'n', b't', b'C', b'I', b'C', b'D', b'S',
+        b'c', b'a', b'n', b'V', b'e', b'r', b'd', b'i', b'c', b't', b'F', b'i', b'l', b't', b'e',
+        b'r',
+    ];
+    proof! { assert(k@ =~= seq![67u8, 108u8, 111u8, 117u8, 100u8, 69u8, 118u8, 101u8, 110u8, 116u8, 67u8, 73u8, 67u8, 68u8, 83u8, 99u8, 97u8, 110u8, 86u8, 101u8, 114u8, 100u8, 105u8, 99u8, 116u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
+    if bytes_eq(name, &k) {
+        return Holds::One;
+    }
+    // CloudEventRepositoryVisibilityFilter
+    let k = [
+        b'C', b'l', b'o', b'u', b'd', b'E', b'v', b'e', b'n', b't', b'R', b'e', b'p', b'o', b's',
+        b'i', b't', b'o', b'r', b'y', b'V', b'i', b's', b'i', b'b', b'i', b'l', b'i', b't', b'y',
+        b'F', b'i', b'l', b't', b'e', b'r',
+    ];
+    proof! { assert(k@ =~= seq![67u8, 108u8, 111u8, 117u8, 100u8, 69u8, 118u8, 101u8, 110u8, 116u8, 82u8, 101u8, 112u8, 111u8, 115u8, 105u8, 116u8, 111u8, 114u8, 121u8, 86u8, 105u8, 115u8, 105u8, 98u8, 105u8, 108u8, 105u8, 116u8, 121u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
+    if bytes_eq(name, &k) {
+        return Holds::One;
+    }
+    // CloudEventRuntimeSensorTypeFilter
+    let k = [
+        b'C', b'l', b'o', b'u', b'd', b'E', b'v', b'e', b'n', b't', b'R', b'u', b'n', b't', b'i',
+        b'm', b'e', b'S', b'e', b'n', b's', b'o', b'r', b'T', b'y', b'p', b'e', b'F', b'i', b'l',
+        b't', b'e', b'r',
+    ];
+    proof! { assert(k@ =~= seq![67u8, 108u8, 111u8, 117u8, 100u8, 69u8, 118u8, 101u8, 110u8, 116u8, 82u8, 117u8, 110u8, 116u8, 105u8, 109u8, 101u8, 83u8, 101u8, 110u8, 115u8, 111u8, 114u8, 84u8, 121u8, 112u8, 101u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
+    if bytes_eq(name, &k) {
+        return Holds::One;
+    }
+    // CloudEventRuntimeFileEventOperationFilter
+    let k = [
+        b'C', b'l', b'o', b'u', b'd', b'E', b'v', b'e', b'n', b't', b'R', b'u', b'n', b't', b'i',
+        b'm', b'e', b'F', b'i', b'l', b'e', b'E', b'v', b'e', b'n', b't', b'O', b'p', b'e', b'r',
+        b'a', b't', b'i', b'o', b'n', b'F', b'i', b'l', b't', b'e', b'r',
+    ];
+    proof! { assert(k@ =~= seq![67u8, 108u8, 111u8, 117u8, 100u8, 69u8, 118u8, 101u8, 110u8, 116u8, 82u8, 117u8, 110u8, 116u8, 105u8, 109u8, 101u8, 70u8, 105u8, 108u8, 101u8, 69u8, 118u8, 101u8, 110u8, 116u8, 79u8, 112u8, 101u8, 114u8, 97u8, 116u8, 105u8, 111u8, 110u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
+    if bytes_eq(name, &k) {
+        return Holds::One;
+    }
+    // CloudEventRuntimeRegistryEventOperationFilter
+    let k = [
+        b'C', b'l', b'o', b'u', b'd', b'E', b'v', b'e', b'n', b't', b'R', b'u', b'n', b't', b'i',
+        b'm', b'e', b'R', b'e', b'g', b'i', b's', b't', b'r', b'y', b'E', b'v', b'e', b'n', b't',
+        b'O', b'p', b'e', b'r', b'a', b't', b'i', b'o', b'n', b'F', b'i', b'l', b't', b'e', b'r',
+    ];
+    proof! { assert(k@ =~= seq![67u8, 108u8, 111u8, 117u8, 100u8, 69u8, 118u8, 101u8, 110u8, 116u8, 82u8, 117u8, 110u8, 116u8, 105u8, 109u8, 101u8, 82u8, 101u8, 103u8, 105u8, 115u8, 116u8, 114u8, 121u8, 69u8, 118u8, 101u8, 110u8, 116u8, 79u8, 112u8, 101u8, 114u8, 97u8, 116u8, 105u8, 111u8, 110u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
     if bytes_eq(name, &k) {
         return Holds::One;
     }
@@ -329,15 +431,14 @@ pub(crate) fn holds(name: &[u8]) -> Holds {
     if bytes_eq(name, &k) {
         return Holds::One;
     }
-    // NetworkConnectionEntityNativeTypeFilter
+    // CloudEventIPCIDRFilter
     let k = [
-        b'N', b'e', b't', b'w', b'o', b'r', b'k', b'C', b'o', b'n', b'n', b'e', b'c', b't', b'i',
-        b'o', b'n', b'E', b'n', b't', b'i', b't', b'y', b'N', b'a', b't', b'i', b'v', b'e', b'T',
-        b'y', b'p', b'e', b'F', b'i', b'l', b't', b'e', b'r',
+        b'C', b'l', b'o', b'u', b'd', b'E', b'v', b'e', b'n', b't', b'I', b'P', b'C', b'I', b'D',
+        b'R', b'F', b'i', b'l', b't', b'e', b'r',
     ];
-    proof! { assert(k@ =~= seq![78u8, 101u8, 116u8, 119u8, 111u8, 114u8, 107u8, 67u8, 111u8, 110u8, 110u8, 101u8, 99u8, 116u8, 105u8, 111u8, 110u8, 69u8, 110u8, 116u8, 105u8, 116u8, 121u8, 78u8, 97u8, 116u8, 105u8, 118u8, 101u8, 84u8, 121u8, 112u8, 101u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
+    proof! { assert(k@ =~= seq![67u8, 108u8, 111u8, 117u8, 100u8, 69u8, 118u8, 101u8, 110u8, 116u8, 73u8, 80u8, 67u8, 73u8, 68u8, 82u8, 70u8, 105u8, 108u8, 116u8, 101u8, 114u8]); }
     if bytes_eq(name, &k) {
-        return Holds::One;
+        return Holds::Range;
     }
     // CloudEventJSONPathFilter
     let k = [
@@ -521,6 +622,28 @@ pub(crate) open spec fn holds_of(name: Seq<u8>) -> Holds {
         Holds::One
     } else if name == seq![
         67u8,
+        111u8,
+        109u8,
+        109u8,
+        111u8,
+        110u8,
+        83u8,
+        116u8,
+        114u8,
+        105u8,
+        110u8,
+        103u8,
+        70u8,
+        105u8,
+        108u8,
+        116u8,
+        101u8,
+        114u8,
+    ] {
+        // CommonStringFilter
+        Holds::One
+    } else if name == seq![
+        67u8,
         108u8,
         111u8,
         117u8,
@@ -545,60 +668,6 @@ pub(crate) open spec fn holds_of(name: Seq<u8>) -> Holds {
         114u8,
     ] {
         // CloudEventBooleanFilter
-        Holds::One
-    } else if name == seq![
-        67u8,
-        108u8,
-        111u8,
-        117u8,
-        100u8,
-        69u8,
-        118u8,
-        101u8,
-        110u8,
-        116u8,
-        73u8,
-        80u8,
-        67u8,
-        73u8,
-        68u8,
-        82u8,
-        70u8,
-        105u8,
-        108u8,
-        116u8,
-        101u8,
-        114u8,
-    ] {
-        // CloudEventIPCIDRFilter
-        Holds::One
-    } else if name == seq![
-        67u8,
-        108u8,
-        111u8,
-        117u8,
-        100u8,
-        69u8,
-        118u8,
-        101u8,
-        110u8,
-        116u8,
-        68u8,
-        97u8,
-        116u8,
-        101u8,
-        84u8,
-        105u8,
-        109u8,
-        101u8,
-        70u8,
-        105u8,
-        108u8,
-        116u8,
-        101u8,
-        114u8,
-    ] {
-        // CloudEventDateTimeFilter
         Holds::One
     } else if name == seq![
         67u8,
@@ -647,6 +716,54 @@ pub(crate) open spec fn holds_of(name: Seq<u8>) -> Holds {
         114u8,
     ] {
         // CloudEventFloatFilter
+        Holds::One
+    } else if name == seq![
+        67u8,
+        108u8,
+        111u8,
+        117u8,
+        100u8,
+        69u8,
+        118u8,
+        101u8,
+        110u8,
+        116u8,
+        68u8,
+        97u8,
+        116u8,
+        101u8,
+        84u8,
+        105u8,
+        109u8,
+        101u8,
+        70u8,
+        105u8,
+        108u8,
+        116u8,
+        101u8,
+        114u8,
+    ] {
+        // CloudEventDateTimeFilter
+        Holds::One
+    } else if name == seq![
+        67u8,
+        111u8,
+        109u8,
+        109u8,
+        111u8,
+        110u8,
+        68u8,
+        97u8,
+        116u8,
+        101u8,
+        70u8,
+        105u8,
+        108u8,
+        116u8,
+        101u8,
+        114u8,
+    ] {
+        // CommonDateFilter
         Holds::One
     } else if name == seq![
         67u8,
@@ -894,38 +1011,6 @@ pub(crate) open spec fn holds_of(name: Seq<u8>) -> Holds {
         101u8,
         110u8,
         116u8,
-        82u8,
-        101u8,
-        115u8,
-        111u8,
-        117u8,
-        114u8,
-        99u8,
-        101u8,
-        84u8,
-        121u8,
-        112u8,
-        101u8,
-        70u8,
-        105u8,
-        108u8,
-        116u8,
-        101u8,
-        114u8,
-    ] {
-        // CloudEventResourceTypeFilter
-        Holds::One
-    } else if name == seq![
-        67u8,
-        108u8,
-        111u8,
-        117u8,
-        100u8,
-        69u8,
-        118u8,
-        101u8,
-        110u8,
-        116u8,
         67u8,
         111u8,
         110u8,
@@ -1040,22 +1125,33 @@ pub(crate) open spec fn holds_of(name: Seq<u8>) -> Holds {
         Holds::One
     } else if name == seq![
         67u8,
+        108u8,
         111u8,
-        109u8,
-        109u8,
-        111u8,
+        117u8,
+        100u8,
+        69u8,
+        118u8,
+        101u8,
         110u8,
+        116u8,
         69u8,
         120u8,
-        97u8,
+        101u8,
         99u8,
+        117u8,
         116u8,
-        83u8,
-        116u8,
-        114u8,
         105u8,
+        111u8,
         110u8,
-        103u8,
+        83u8,
+        99u8,
+        111u8,
+        112u8,
+        101u8,
+        84u8,
+        121u8,
+        112u8,
+        101u8,
         70u8,
         105u8,
         108u8,
@@ -1063,7 +1159,385 @@ pub(crate) open spec fn holds_of(name: Seq<u8>) -> Holds {
         101u8,
         114u8,
     ] {
-        // CommonExactStringFilter
+        // CloudEventExecutionScopeTypeFilter
+        Holds::One
+    } else if name == seq![
+        67u8,
+        108u8,
+        111u8,
+        117u8,
+        100u8,
+        69u8,
+        118u8,
+        101u8,
+        110u8,
+        116u8,
+        73u8,
+        80u8,
+        82u8,
+        101u8,
+        112u8,
+        117u8,
+        116u8,
+        97u8,
+        116u8,
+        105u8,
+        111u8,
+        110u8,
+        70u8,
+        105u8,
+        108u8,
+        116u8,
+        101u8,
+        114u8,
+    ] {
+        // CloudEventIPReputationFilter
+        Holds::One
+    } else if name == seq![
+        67u8,
+        108u8,
+        111u8,
+        117u8,
+        100u8,
+        69u8,
+        118u8,
+        101u8,
+        110u8,
+        116u8,
+        67u8,
+        73u8,
+        67u8,
+        68u8,
+        83u8,
+        99u8,
+        97u8,
+        110u8,
+        82u8,
+        101u8,
+        115u8,
+        111u8,
+        117u8,
+        114u8,
+        99u8,
+        101u8,
+        84u8,
+        121u8,
+        112u8,
+        101u8,
+        70u8,
+        105u8,
+        108u8,
+        116u8,
+        101u8,
+        114u8,
+    ] {
+        // CloudEventCICDScanResourceTypeFilter
+        Holds::One
+    } else if name == seq![
+        67u8,
+        108u8,
+        111u8,
+        117u8,
+        100u8,
+        69u8,
+        118u8,
+        101u8,
+        110u8,
+        116u8,
+        67u8,
+        73u8,
+        67u8,
+        68u8,
+        83u8,
+        99u8,
+        97u8,
+        110u8,
+        83u8,
+        116u8,
+        97u8,
+        116u8,
+        101u8,
+        70u8,
+        105u8,
+        108u8,
+        116u8,
+        101u8,
+        114u8,
+    ] {
+        // CloudEventCICDScanStateFilter
+        Holds::One
+    } else if name == seq![
+        67u8,
+        108u8,
+        111u8,
+        117u8,
+        100u8,
+        69u8,
+        118u8,
+        101u8,
+        110u8,
+        116u8,
+        67u8,
+        73u8,
+        67u8,
+        68u8,
+        83u8,
+        99u8,
+        97u8,
+        110u8,
+        84u8,
+        114u8,
+        105u8,
+        103u8,
+        103u8,
+        101u8,
+        114u8,
+        70u8,
+        105u8,
+        108u8,
+        116u8,
+        101u8,
+        114u8,
+    ] {
+        // CloudEventCICDScanTriggerFilter
+        Holds::One
+    } else if name == seq![
+        67u8,
+        108u8,
+        111u8,
+        117u8,
+        100u8,
+        69u8,
+        118u8,
+        101u8,
+        110u8,
+        116u8,
+        67u8,
+        73u8,
+        67u8,
+        68u8,
+        83u8,
+        99u8,
+        97u8,
+        110u8,
+        84u8,
+        121u8,
+        112u8,
+        101u8,
+        70u8,
+        105u8,
+        108u8,
+        116u8,
+        101u8,
+        114u8,
+    ] {
+        // CloudEventCICDScanTypeFilter
+        Holds::One
+    } else if name == seq![
+        67u8,
+        108u8,
+        111u8,
+        117u8,
+        100u8,
+        69u8,
+        118u8,
+        101u8,
+        110u8,
+        116u8,
+        67u8,
+        73u8,
+        67u8,
+        68u8,
+        83u8,
+        99u8,
+        97u8,
+        110u8,
+        86u8,
+        101u8,
+        114u8,
+        100u8,
+        105u8,
+        99u8,
+        116u8,
+        70u8,
+        105u8,
+        108u8,
+        116u8,
+        101u8,
+        114u8,
+    ] {
+        // CloudEventCICDScanVerdictFilter
+        Holds::One
+    } else if name == seq![
+        67u8,
+        108u8,
+        111u8,
+        117u8,
+        100u8,
+        69u8,
+        118u8,
+        101u8,
+        110u8,
+        116u8,
+        82u8,
+        101u8,
+        112u8,
+        111u8,
+        115u8,
+        105u8,
+        116u8,
+        111u8,
+        114u8,
+        121u8,
+        86u8,
+        105u8,
+        115u8,
+        105u8,
+        98u8,
+        105u8,
+        108u8,
+        105u8,
+        116u8,
+        121u8,
+        70u8,
+        105u8,
+        108u8,
+        116u8,
+        101u8,
+        114u8,
+    ] {
+        // CloudEventRepositoryVisibilityFilter
+        Holds::One
+    } else if name == seq![
+        67u8,
+        108u8,
+        111u8,
+        117u8,
+        100u8,
+        69u8,
+        118u8,
+        101u8,
+        110u8,
+        116u8,
+        82u8,
+        117u8,
+        110u8,
+        116u8,
+        105u8,
+        109u8,
+        101u8,
+        83u8,
+        101u8,
+        110u8,
+        115u8,
+        111u8,
+        114u8,
+        84u8,
+        121u8,
+        112u8,
+        101u8,
+        70u8,
+        105u8,
+        108u8,
+        116u8,
+        101u8,
+        114u8,
+    ] {
+        // CloudEventRuntimeSensorTypeFilter
+        Holds::One
+    } else if name == seq![
+        67u8,
+        108u8,
+        111u8,
+        117u8,
+        100u8,
+        69u8,
+        118u8,
+        101u8,
+        110u8,
+        116u8,
+        82u8,
+        117u8,
+        110u8,
+        116u8,
+        105u8,
+        109u8,
+        101u8,
+        70u8,
+        105u8,
+        108u8,
+        101u8,
+        69u8,
+        118u8,
+        101u8,
+        110u8,
+        116u8,
+        79u8,
+        112u8,
+        101u8,
+        114u8,
+        97u8,
+        116u8,
+        105u8,
+        111u8,
+        110u8,
+        70u8,
+        105u8,
+        108u8,
+        116u8,
+        101u8,
+        114u8,
+    ] {
+        // CloudEventRuntimeFileEventOperationFilter
+        Holds::One
+    } else if name == seq![
+        67u8,
+        108u8,
+        111u8,
+        117u8,
+        100u8,
+        69u8,
+        118u8,
+        101u8,
+        110u8,
+        116u8,
+        82u8,
+        117u8,
+        110u8,
+        116u8,
+        105u8,
+        109u8,
+        101u8,
+        82u8,
+        101u8,
+        103u8,
+        105u8,
+        115u8,
+        116u8,
+        114u8,
+        121u8,
+        69u8,
+        118u8,
+        101u8,
+        110u8,
+        116u8,
+        79u8,
+        112u8,
+        101u8,
+        114u8,
+        97u8,
+        116u8,
+        105u8,
+        111u8,
+        110u8,
+        70u8,
+        105u8,
+        108u8,
+        116u8,
+        101u8,
+        114u8,
+    ] {
+        // CloudEventRuntimeRegistryEventOperationFilter
         Holds::One
     } else if name == seq![
         78u8,
@@ -1112,39 +1586,22 @@ pub(crate) open spec fn holds_of(name: Seq<u8>) -> Holds {
         // NetworkConnectionEntityCloudProviderFilter
         Holds::One
     } else if name == seq![
-        78u8,
-        101u8,
-        116u8,
-        119u8,
-        111u8,
-        114u8,
-        107u8,
         67u8,
+        108u8,
         111u8,
-        110u8,
-        110u8,
-        101u8,
-        99u8,
-        116u8,
-        105u8,
-        111u8,
-        110u8,
+        117u8,
+        100u8,
         69u8,
-        110u8,
-        116u8,
-        105u8,
-        116u8,
-        121u8,
-        78u8,
-        97u8,
-        116u8,
-        105u8,
         118u8,
         101u8,
-        84u8,
-        121u8,
-        112u8,
-        101u8,
+        110u8,
+        116u8,
+        73u8,
+        80u8,
+        67u8,
+        73u8,
+        68u8,
+        82u8,
         70u8,
         105u8,
         108u8,
@@ -1152,8 +1609,8 @@ pub(crate) open spec fn holds_of(name: Seq<u8>) -> Holds {
         101u8,
         114u8,
     ] {
-        // NetworkConnectionEntityNativeTypeFilter
-        Holds::One
+        // CloudEventIPCIDRFilter
+        Holds::Range
     } else if name == seq![
         67u8,
         108u8,

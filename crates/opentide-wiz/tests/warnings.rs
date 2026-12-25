@@ -358,3 +358,57 @@ fn a_filter_with_an_error_gets_no_warning() {
     let text = r#"{"actor": {"name": {"isSet": false, "equals": ["a"]}}, "nope": 1}"#;
     assert_eq!(found(text), [("wiz_filter_key", ".nope".to_owned())]);
 }
+
+#[test]
+fn only_a_single_valued_key_is_checked() {
+    let both = r#"{"equals": ["a"], "notEquals": ["a"]}"#;
+    let ranges = r#"{"isInRange": ["10.0.0.0/8"], "isNotInRange": ["10.0.0.0/8"]}"#;
+    for (key, ops) in [
+        ("everyIp", both),
+        ("everyIPMetaCountryCode", both),
+        ("everyIpCIDR", ranges),
+        ("networkConnectionSourceResource.ip.address", ranges),
+        ("networkConnectionSourceResource.cloudAccount.id", both),
+        ("resource.type", both),
+    ] {
+        let text = key.rsplit('.').fold(ops.to_owned(), |inner, part| {
+            format!("{{{part:?}: {inner}}}")
+        });
+        assert_eq!(found(&text), [], "{text}");
+    }
+    for (text, at) in [
+        (
+            r#"{"executionScopeType": {"equals": ["CONTAINER"], "notEquals": ["CONTAINER"]}}"#,
+            ".executionScopeType",
+        ),
+        (
+            r#"{"cicdScan": {"state": {"equals": ["PENDING"], "notEquals": ["PENDING"]}}}"#,
+            ".cicdScan.state",
+        ),
+    ] {
+        assert_eq!(never(text), [at], "{text}");
+    }
+}
+
+#[test]
+fn is_unset_needs_non_empty_strings() {
+    for text in [
+        r#"{"actor": {"MFA": {"isSet": false, "equals": false}}}"#,
+        r#"{"rawAuditLogRecordPath": {"path": "$.a", "isSet": false, "equals": [0]}}"#,
+        r#"{"rawAuditLogRecordPath": {"path": "$.a", "isSet": false, "equals": ["a", false]}}"#,
+        r#"{"rawAuditLogRecordPath": {"path": "$.a", "isSet": false, "equals": [""]}}"#,
+        r#"{"rawAuditLogRecordPath": {"path": "$.a", "isSet": false, "greaterThan": 1, "lessThan": 2}}"#,
+        r#"{"actor": {"name": {"isSet": false, "matchesRegex": ["a"]}}}"#,
+    ] {
+        assert_eq!(never(text), Vec::<String>::new(), "{text}");
+    }
+}
+
+#[test]
+fn origins_that_allow_none_are_not_a_path_origin() {
+    let text = r#"{"origin": {"equals": ["AWS_CLOUDTRAIL"]},
+        "and": [{"origin": {"equals": ["GCP_AUDIT_LOGS"]}}],
+        "rawAuditLogRecordPath": {"path": "$.nope", "isSet": true}}"#;
+    assert_eq!(origin(text), Vec::<String>::new());
+    assert_eq!(never(text), [""]);
+}

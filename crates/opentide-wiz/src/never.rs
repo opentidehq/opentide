@@ -114,7 +114,7 @@ enum Test {
     FoldEnds,
     /// See [`Test::FoldStarts`].
     FoldHas,
-    /// The second is not the empty string.
+    /// The second is a string that is not empty.
     NonEmpty,
     /// The second is an ASCII string.
     Ascii,
@@ -361,7 +361,7 @@ fn check(test: Test, a: &Value, b: &Value) -> bool {
     match test {
         Test::NonEmpty => match b {
             Value::String(t) => !t.is_empty(),
-            _ => true,
+            _ => false,
         },
         Test::Ascii => match b {
             Value::String(t) => is_ascii_text(t.as_slice()),
@@ -1005,7 +1005,7 @@ pub open spec fn text_of(v: Value) -> Option<Seq<u8>> {
 /// `test` of two values.
 spec fn test_of(test: Test, a: Value, b: Value) -> bool {
     match test {
-        Test::NonEmpty => text_of(b) matches Some(t) ==> t.len() > 0,
+        Test::NonEmpty => text_of(b) matches Some(t) && t.len() > 0,
         Test::Ascii => text_of(b) matches Some(t) && ascii(t),
         Test::Same | Test::May => match (a, b) {
             (Value::String(s), Value::String(t)) => s@ == t@ || (test is May && !(ascii(s@)

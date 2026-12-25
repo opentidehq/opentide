@@ -3,13 +3,12 @@
 //! specs/platforms/wiz-1.0.md, "Source of a path", and Verification V9.
 //!
 //! A raw record path is read by its source's record. [`path_origin`] warns exactly when no
-//! `origin` `equals` of the leaf's context names a source, or every origin they allow has a
-//! published record that lacks the path's first name. The records are `raw-records.json`,
+//! `origin` `equals` of the leaf's context names a source, or they allow some origin and
+//! every origin they allow has a published record that lacks the path's first name. The records are `raw-records.json`,
 //! compiled into the catalogue. A first name written with an escape is not read.
 #![expect(
     clippy::byte_char_slices,
     clippy::collapsible_if,
-    clippy::manual_range_contains,
     reason = "the proved form: Verus has no specification of what the lint asks for"
 )]
 
@@ -21,6 +20,9 @@ use crate::filter::{Catalogue, Record, Value, bytes_eq, contains};
 use crate::never::{Cond, Op, val, vals};
 #[cfg(verus_keep_ghost)]
 use crate::never::{val_at, vals_of};
+#[cfg(verus_keep_ghost)]
+use crate::path::{name_end, name_first};
+use crate::path::{name_stop, starts_name};
 
 /// Whether `c` is an `origin` `equals`.
 #[verus_spec(r => ensures r == is_origin(*c))]
@@ -98,12 +100,6 @@ fn record_lacks(records: &[Record], origin: &[u8], name: &[u8]) -> bool {
     found
 }
 
-/// Whether the byte starts a name of RFC 9535's shorthand.
-#[verus_spec(r => ensures r == name_first(b))]
-pub(crate) fn is_name_first(b: u8) -> bool {
-    (b'a' <= b && b <= b'z') || (b'A' <= b && b <= b'Z') || b == b'_' || b >= 0x80
-}
-
 /// Whether the path goes on at `i` as after a whole segment: it ends, or `.` or `[`.
 #[verus_spec(r => ensures r == bounded(p@, i as int))]
 fn is_bounded(p: &[u8], i: usize) -> bool {
@@ -121,19 +117,10 @@ fn name_of(p: &[u8]) -> Option<(usize, usize)> {
         return None;
     }
     if p[1] == b'.' {
-        if !is_name_first(p[2]) {
+        if !starts_name(p[2]) {
             return None;
         }
-        let mut i = 3;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                3 <= i <= p@.len(),
-                word_end(p@, 3) == word_end(p@, i as int),
-            decreases p@.len() - i,
-        ))]
-        while i < p.len() && (is_name_first(p[i]) || (b'0' <= p[i] && p[i] <= b'9')) {
-            i += 1;
-        }
+        let i = name_stop(p, 3);
         return if is_bounded(p, i) { Some((2, i)) } else { None };
     }
     let quote = p[2];
@@ -179,6 +166,7 @@ pub(crate) fn path_origin(tree: &[Value], c: &Catalogue, ctx: &[Cond<'_>], path:
     };
     let name = vstd::slice::slice_subrange(path, from, to);
     let items = vals(tree, ctx[first].value);
+    let mut some = false;
     let mut j = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -189,24 +177,34 @@ pub(crate) fn path_origin(tree: &[Value], c: &Catalogue, ctx: &[Cond<'_>], path:
             items@ == vals_of(tree@, ctx@[first as int].value as int),
             j <= items@.len(),
             forall|k: int| 0 <= k < j ==> fine(tree@, *c, ctx@, #[trigger] val_at(tree@, items@[k]), name@),
+            some ==> exists|o: Seq<u8>| #[trigger] allowed(tree@, ctx@, o),
+            !some ==> forall|k: int| 0 <= k < j ==> !kept(tree@, ctx@, #[trigger] val_at(tree@, items@[k])),
         decreases items@.len() - j,
     ))]
     while j < items.len() {
         if let Value::String(origin) = val(tree, items[j]) {
-            if is_allowed(tree, ctx, origin.as_slice())
-                && !record_lacks(c.records.as_slice(), origin.as_slice(), name)
-            {
-                proof! {
-                    assert(!fine(tree@, *c, ctx@, val_at(tree@, items@[j as int]), name@));
-                    lemma_not_all(tree@, *c, ctx@, path@, first as int, j as int);
+            if is_allowed(tree, ctx, origin.as_slice()) {
+                proof! { assert(allowed(tree@, ctx@, origin@)); }
+                some = true;
+                if !record_lacks(c.records.as_slice(), origin.as_slice(), name) {
+                    proof! {
+                        assert(!fine(tree@, *c, ctx@, val_at(tree@, items@[j as int]), name@));
+                        lemma_not_all(tree@, *c, ctx@, path@, first as int, j as int);
+                    }
+                    return false;
                 }
-                return false;
             }
         }
         j += 1;
     }
-    proof! { lemma_all(tree@, *c, ctx@, path@, first as int); }
-    true
+    proof! {
+        if some {
+            lemma_all(tree@, *c, ctx@, path@, first as int);
+        } else {
+            lemma_none(tree@, *c, ctx@, path@, first as int);
+        }
+    }
+    some
 }
 
 verus! {
@@ -256,6 +254,11 @@ pub open spec fn lacks(records: Seq<Record>, origin: Seq<u8>, name: Seq<u8>) -> 
         )
 }
 
+/// A value of an `origin` list that names an origin the context allows.
+pub open spec fn kept(tree: Seq<Value>, ctx: Seq<Cond<'_>>, v: Value) -> bool {
+    v matches Value::String(o) && allowed(tree, ctx, o@)
+}
+
 /// A value of an `origin` list that does not stand against the warning.
 pub open spec fn fine(
     tree: Seq<Value>,
@@ -267,25 +270,9 @@ pub open spec fn fine(
     v matches Value::String(o) ==> allowed(tree, ctx, o@) ==> lacks(c.records@, o@, name)
 }
 
-/// A first byte of a name of the shorthand.
-pub open spec fn name_first(b: u8) -> bool {
-    97 <= b <= 122 || 65 <= b <= 90 || b == 95 || b >= 128
-}
-
 /// The path ends at `i`, or `.` or `[` follows.
 pub open spec fn bounded(p: Seq<u8>, i: int) -> bool {
     i >= p.len() || (0 <= i && (p[i] == 46u8 || p[i] == 91u8))
-}
-
-/// Where the bytes of a shorthand name from `i` end.
-pub open spec fn word_end(p: Seq<u8>, i: int) -> int
-    decreases p.len() - i,
-{
-    if 0 <= i < p.len() && (name_first(p[i]) || 48 <= p[i] <= 57) {
-        word_end(p, i + 1)
-    } else {
-        i
-    }
 }
 
 /// Where a quoted name from `i` stops: its quote, a `\`, a control character or the end.
@@ -304,8 +291,8 @@ pub open spec fn first_name(p: Seq<u8>) -> Option<(int, int)> {
     if p.len() < 3 || p[0] != 36u8 {
         None
     } else if p[1] == 46u8 {
-        if name_first(p[2]) && bounded(p, word_end(p, 3)) {
-            Some((2int, word_end(p, 3)))
+        if name_first(p[2]) && bounded(p, name_end(p, 3)) {
+            Some((2int, name_end(p, 3)))
         } else {
             None
         }
@@ -321,8 +308,8 @@ pub open spec fn first_name(p: Seq<u8>) -> Option<(int, int)> {
     }
 }
 
-/// The two cases of "Source of a path": no `origin` `equals`; or every origin they all
-/// allow has a published record without the path's first name.
+/// The two cases of "Source of a path": no `origin` `equals`; or the origins they all
+/// allow, when there is one, each have a published record without the path's first name.
 pub open spec fn origin_warns(
     tree: Seq<Value>,
     c: Catalogue,
@@ -332,6 +319,7 @@ pub open spec fn origin_warns(
     ||| forall|k: int| 0 <= k < ctx.len() ==> !is_origin(#[trigger] ctx[k])
     ||| {
         &&& first_name(path) matches Some(n)
+        &&& exists|o: Seq<u8>| #[trigger] allowed(tree, ctx, o)
         &&& forall|o: Seq<u8>|
             #[trigger] allowed(tree, ctx, o) ==> lacks(c.records@, o, path.subrange(n.0, n.1))
     }
@@ -388,6 +376,7 @@ proof fn lemma_all(
                 #[trigger] val_at(tree, vals_of(tree, ctx[first].value as int)[k]),
                 path.subrange(first_name(path)->Some_0.0, first_name(path)->Some_0.1),
             ),
+        exists|o: Seq<u8>| #[trigger] allowed(tree, ctx, o),
     ensures
         origin_warns(tree, c, ctx, path),
 {
@@ -405,6 +394,39 @@ proof fn lemma_all(
                 o,
             );
         assert(fine(tree, c, ctx, val_at(tree, vals_of(tree, v)[k]), path.subrange(n.0, n.1)));
+    }
+}
+
+proof fn lemma_none(
+    tree: Seq<Value>,
+    c: Catalogue,
+    ctx: Seq<Cond<'_>>,
+    path: Seq<u8>,
+    first: int,
+)
+    requires
+        0 <= first < ctx.len(),
+        is_origin(ctx[first]),
+        forall|k: int|
+            0 <= k < vals_of(tree, ctx[first].value as int).len() ==> !kept(
+                tree,
+                ctx,
+                #[trigger] val_at(tree, vals_of(tree, ctx[first].value as int)[k]),
+            ),
+    ensures
+        !origin_warns(tree, c, ctx, path),
+{
+    assert forall|o: Seq<u8>| !#[trigger] allowed(tree, ctx, o) by {
+        if allowed(tree, ctx, o) {
+            let v = ctx[first].value as int;
+            assert(lists(tree, v, o));
+            let k = choose|k: int|
+                0 <= k < vals_of(tree, v).len() && is_text(
+                    #[trigger] val_at(tree, vals_of(tree, v)[k]),
+                    o,
+                );
+            assert(kept(tree, ctx, val_at(tree, vals_of(tree, v)[k])));
+        }
     }
 }
 

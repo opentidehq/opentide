@@ -95,7 +95,7 @@ pub fn read_path(s: &[u8]) -> PathRead {
         r matches Class::Broken { at } ==> at <= s@.len() && (s@.len() > 0 ==> at < s@.len()),
         r matches Class::Unusual { at } ==> at <= s@.len(),
 )]
-fn classify(s: &[u8]) -> Class {
+pub(crate) fn classify(s: &[u8]) -> Class {
     if skip_space(s) == s.len() {
         return Class::Broken { at: 0 };
     }
@@ -359,7 +359,7 @@ fn unusual(s: &[u8]) -> Option<usize> {
 
 /// A byte that starts a member name: a letter, `_` or part of a non-ASCII character.
 #[verus_spec(r => ensures r == name_first(b))]
-fn starts_name(b: u8) -> bool {
+pub(crate) fn starts_name(b: u8) -> bool {
     (b'a' <= b && b <= b'z') || (b'A' <= b && b <= b'Z') || b == b'_' || b >= 0x80
 }
 
@@ -382,7 +382,7 @@ fn is_hex(b: u8) -> bool {
         r == name_end(s@, i as int),
         i <= r <= s@.len(),
 )]
-fn name_stop(s: &[u8], i: usize) -> usize {
+pub(crate) fn name_stop(s: &[u8], i: usize) -> usize {
     let mut j = i;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
