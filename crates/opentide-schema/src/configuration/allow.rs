@@ -143,8 +143,7 @@ pub struct Allow {
 }
 
 /// The allow comments of `document`, in order.
-// unproved(library): the comments are read between saphyr-parser's scalars
-// (`Document::comments`); what one says is `parse`'s
+// unproved(pending #5427)
 #[must_use]
 pub fn read(document: &Document) -> Vec<Allow> {
     // Most files have none: nothing of theirs is read.
@@ -301,8 +300,7 @@ fn stands_for(code: &str) -> impl Iterator<Item = &'static str> {
 /// `looked_for` says whether the run looked for a code where a comment is: a
 /// comment on a code that is off, or whose check did not run, is not called
 /// unused.
-// unproved(library): the codes are looked up in the catalogue, an `IndexMap`; which findings are
-// allowed is `split`'s, which is proved
+// unproved(pending #5427)
 #[must_use]
 pub fn judge(
     comments: &[Allow],

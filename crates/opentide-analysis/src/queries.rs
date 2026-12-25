@@ -2280,6 +2280,80 @@ mod tests {
         }
     }
 
+    /// A dataset nobody declared is about the workspace: one name in one system,
+    /// in any case for Splunk, and what to add for it unless a name is suggested.
+    #[test]
+    fn a_dataset_nobody_declared_is_about_the_workspace() {
+        let found = |code: &str, platform: PlatformId, name: &str, suggestion: Option<&str>| {
+            let item = Finding {
+                code: code.to_owned(),
+                severity: EngineSeverity::Warning,
+                suggestion: suggestion.map(str::to_owned),
+                undeclared: Some(opentide_core::datasets::UndeclaredDataset {
+                    platform,
+                    name: name.to_owned(),
+                }),
+                ..at(1)
+            };
+            let found = lint_finding(&item, Path::new("/ws/a.yaml"), "a.yaml", Some("id"));
+            assert_eq!(
+                (found.severity(), found.entry.uuid.as_deref()),
+                ("warning", Some("id"))
+            );
+            (
+                found.subject.map(|subject| (subject.key, subject.needs)),
+                found.entry.help.unwrap(),
+            )
+        };
+        let declare = |name: &str, system: &str| {
+            format!(
+                "declare it once: a [[logsources]] entry with name = {name} and system = \"{system}\" in visibility.toml"
+            )
+        };
+        assert_eq!(
+            found("kql_unknown_table", PlatformId::Sentinel, "Mine_CL", None),
+            (
+                Some(("sentinel::Mine_CL".to_owned(), 1)),
+                declare("\"Mine_CL\"", "sentinel")
+            )
+        );
+        assert_eq!(
+            found(
+                "spl_dataset_not_declared",
+                PlatformId::Splunk,
+                "WinEvt",
+                None
+            ),
+            (
+                Some(("splunk::winevt".to_owned(), 1)),
+                declare("\"WinEvt\"", "splunk")
+            )
+        );
+        let (subject, help) = found(
+            "kql_unknown_table",
+            PlatformId::Sentinel,
+            "Min_CL",
+            Some("Mine_CL"),
+        );
+        assert_eq!(subject.unwrap().0, "sentinel::Min_CL");
+        assert!(
+            help.contains("Mine_CL") && !help.contains("logsources"),
+            "{help}"
+        );
+        // A misspelt table is judged in its own block: the fix is in the query.
+        let (subject, help) = found(
+            "kql_table_misspelt",
+            PlatformId::Sentinel,
+            "SecurityEvnt",
+            Some("SecurityEvent"),
+        );
+        assert_eq!(subject, None);
+        assert!(help.contains("SecurityEvent"), "{help}");
+        let note = lint_finding(&at(1), Path::new("/ws/a.yaml"), "a.yaml", None);
+        assert_eq!(note.severity(), "info");
+        assert_eq!(note.subject, None);
+    }
+
     #[test]
     fn a_finding_in_a_marked_stand_in_is_the_placeholders_check_s() {
         let text = "a:\n  query: ...  # opentide:placeholder\n  b: |  # opentide:placeholder\n    \
