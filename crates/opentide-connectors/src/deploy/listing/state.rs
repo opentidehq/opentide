@@ -17,7 +17,9 @@ use super::clock::{Begun, Loads, Moment, Since};
 use super::lock::{Guarded, History};
 #[cfg(verus_keep_ghost)]
 use super::lock::{Locked, was};
-use super::rules::*;
+use super::rules::{Listed, ListedRule, Named, holds, owned_value};
+#[cfg(verus_keep_ghost)]
+use super::rules::{Keyed, Rules, Text, alike, keys_of, lemma_pushed, lemma_without, listed, name_of, without};
 
 /// A rule this run created.
 #[verus_verify(reject_recursive_types(T))]
@@ -139,6 +141,10 @@ impl<T: Listed> State<T> {
                 &&& old(self).served() matches Some(kept) ==> old(self).stale() || kept.0.count() <= moment.count()
             },
     )]
+    #[expect(
+        clippy::collapsible_if,
+        reason = "Verus has no `if let` chains"
+    )]
     pub(super) fn serve(&mut self, moment: Moment, clock: &Since<'_>) -> Served<T> {
         if !self.stale {
             if let Some((begun, listing)) = &self.listing {
@@ -189,6 +195,10 @@ impl<T: Listed> State<T> {
             final(self).stale() ==> exists|name: Seq<char>, moment: Moment| #[trigger]
                 deferred(final(self).log(), name, moment) && moment.count() >= begun.count()
                     && listed(*r, name),
+    )]
+    #[expect(
+        clippy::mem_replace_with_default,
+        reason = "Verus has no specification of `mem::take`"
     )]
     pub(super) fn finish(&mut self, begun: Begun, load: T) -> Arc<T> {
         proof_decl! {
@@ -478,6 +488,10 @@ impl<T: Listed> State<T> {
                 && listed(kept.1, name_of::<T>(id@)) && !old(self).contradicts()
                 && forall|name: Seq<char>, moment: Moment| #[trigger] stands(old(self).log(), name, moment) && kept.0.count() > moment.count() ==> !listed(kept.1, name)),
     )]
+    #[expect(
+        clippy::collapsible_if,
+        reason = "Verus has no `if let` chains"
+    )]
     pub(super) fn doubt(&mut self, id: &str, clock: &Since<'_>) {
         if !self.stale {
             if let Some((begun, listing)) = &self.listing {
@@ -562,6 +576,10 @@ impl<T: Listed> State<T> {
             old(self).contradicts() ==> final(self).contradicts(),
             r is Listed && final(self).served() is Some && final(self).served()->Some_0.0 == begun
                 ==> final(self).contradicts(),
+    )]
+    #[expect(
+        clippy::collapsible_if,
+        reason = "Verus has no `if let` chains"
     )]
     pub(super) fn judge(
         &mut self,
@@ -890,7 +908,7 @@ where
 )]
 pub(super) fn now(clock: &Since<'_>) -> Moment {
     proof_with! { Ghost(clock.past()) }
-    let now = clock.lock().run(
+    clock.lock().run(
         #[cfg_attr(verus_keep_ghost, verus_spec(r =>
             requires
                 old(loads).wf(),
@@ -900,8 +918,7 @@ pub(super) fn now(clock: &Since<'_>) -> Moment {
                 r.count() == count(final(loads).log()),
         ))]
         |loads: &mut Loads| -> Moment { loads.now() },
-    );
-    now
+    )
 }
 
 /// Drops from *items* those *drop* names, and no other.
@@ -955,7 +972,7 @@ fn drop_each<X, F: Fn(&X) -> bool>(items: &mut Vec<X>, drop: F) {
 )]
 fn begin(clock: &Since<'_>) -> Begun {
     proof_with! { Ghost(clock.past()) }
-    let begun = clock.lock().run(
+    clock.lock().run(
         #[cfg_attr(verus_keep_ghost, verus_spec(r =>
             requires
                 old(loads).wf(),
@@ -965,8 +982,7 @@ fn begin(clock: &Since<'_>) -> Begun {
                 r.count() == count(final(loads).log()),
         ))]
         |loads: &mut Loads| -> Begun { loads.begin() },
-    );
-    begun
+    )
 }
 #[cfg(verus_keep_ghost)]
 use super::clock::{Step, count};

@@ -250,8 +250,7 @@ impl<T: Listed> Listings<T> {
         proof! { use_type_invariant(self); }
         proof_with! { Ghost(self.start@) }
         let clock = Since::new(&self.begun);
-        let now = state::now(&clock);
-        now
+        state::now(&clock)
     }
 
     /// *tenant*'s listing of the run: the kept one, else *load*'s.
@@ -426,9 +425,7 @@ impl<T: Listed> Listings<T> {
             r is None ==> self.unread(tenant@),
     )]
     pub fn kept(&self, tenant: &str) -> Option<Arc<T>> {
-        let Some(slot) = self.tenants.known(tenant) else {
-            return None;
-        };
+        let slot = self.tenants.known(tenant)?;
         proof! { use_type_invariant(&*slot); }
         proof_with! { Ghost(slot.start@) }
         let kept = slot.turns.state().run(
@@ -509,14 +506,15 @@ impl<T: Listed> Listings<T> {
         proof_decl! { let ghost missed = slot.when_missed(name_of::<T>(gone@), answered); }
         proof_with! { Ghost(missed) }
         let seen = Seen::new(slot.turns.state());
-        let mut from = Moment::start();
-        let mut read = match self.read(&slot, &seen, from, &load).await {
+        let start = Moment::start();
+        proof_decl! { let ghost mut from = start; }
+        let mut read = match self.read(&slot, &seen, start, &load).await {
             Ok(read) => read,
             Err(error) => return Err(error),
         };
         let mut verdict = self.judge(&slot, &read, gone, answered);
         if let Verdict::ListAgain(moment) = verdict {
-            from = moment;
+            proof! { from = moment; }
             read = match self.read(&slot, &seen, moment, &load).await {
                 Ok(read) => read,
                 Err(error) => return Err(error),
@@ -593,7 +591,7 @@ impl<T: Listed> Listings<T> {
         proof_with! { Ghost(self.start@) }
         let clock = Since::new(&self.begun);
         proof_with! { Ghost(slot.start@) }
-        let now = slot.turns.state().run(
+        slot.turns.state().run(
             #[cfg_attr(verus_keep_ghost, verus_spec(r =>
                 requires
                     old(state).wf(),
@@ -612,8 +610,7 @@ impl<T: Listed> Listings<T> {
                 }
                 now
             },
-        );
-        now
+        )
     }
 
     /// [`State::judge`] on *slot*: what *read* says of the rule *id*, answered
@@ -639,7 +636,7 @@ impl<T: Listed> Listings<T> {
         }
         let (begun, listing) = (read.0, &read.1);
         proof_with! { Ghost(past) }
-        let verdict = slot.turns.state().run(
+        slot.turns.state().run(
             #[cfg_attr(verus_keep_ghost, verus_spec(r =>
                 requires
                     old(state).wf(),
@@ -661,8 +658,7 @@ impl<T: Listed> Listings<T> {
                 }
                 state.judge(begun, listing.as_ref(), id, answered)
             },
-        );
-        verdict
+        )
     }
 
     /// *made*, created on *tenant* by this run under *id*: a later lookup of
@@ -772,7 +768,7 @@ impl<T: Listed> Listings<T> {
                         exists|now: Moment| #[trigger] deferred(final(state).log(), name_of::<T>(id@), now) && taken(clock.at(), clock.past(), now),
                 ))]
                 |state: &mut State<T>| -> () {
-                    let _done = state.doubt(id, &clock);
+                    state.doubt(id, &clock);
                     proof! {
                         let now = state.log().last()->Doubted_1;
                         assert(state.log()[state.log().len() - 1] == Event::<T>::Doubted(name_of::<T>(id@), now));

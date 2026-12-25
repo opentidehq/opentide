@@ -1199,8 +1199,7 @@ pub(crate) fn failure(code: &'static str, message: String) -> DeployFailure {
 /// The event *name* of the rule *id*, its `rule_id`.
 #[verus_spec(r => ensures names_rule(r, name@, id@))]
 pub(crate) fn rule_event(name: &str, id: &str) -> DeployEvent {
-    let mut fields = Vec::new();
-    fields.push(("rule_id".to_owned(), id.to_owned()));
+    let fields = vec![("rule_id".to_owned(), id.to_owned())];
     DeployEvent {
         name: name.to_owned(),
         fields,

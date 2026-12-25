@@ -115,6 +115,10 @@ impl ListedRule for YaraFile {
     }
 
     #[verus_spec]
+    #[expect(
+        clippy::manual_map,
+        reason = "Verus reads the `match`, not the closure"
+    )]
     fn again(&self) -> Self {
         Self {
             id: match &self.id {

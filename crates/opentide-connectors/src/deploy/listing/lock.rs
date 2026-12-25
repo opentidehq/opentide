@@ -203,6 +203,7 @@ pub(super) proof fn axiom_ordered<S: History>(at: &Locked<S>, a: S, b: S)
 {
 }
 
+#[cfg_attr(not(verus_keep_ghost), expect(clippy::elidable_lifetime_names, reason = "a type invariant names it"))]
 impl<'l, S> Seen<'l, S> {
     #[verifier::type_invariant]
     spec fn held(self) -> bool {
