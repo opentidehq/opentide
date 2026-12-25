@@ -3124,6 +3124,24 @@ mod tests {
         assert_eq!(kinds("FROM a | eval ??a, ?1, ?")[4].0, K::PARAM);
     }
 
+    /// #5359: a `/` joins whatever follows it but `*` and `/`, which start a comment
+    /// (`'/' ~[*/]` in Elasticsearch's `UNQUOTED_SOURCE_PART`), so a blank, a line
+    /// break or a `|` after it is part of the index pattern, as Elastic's parser
+    /// reads it.
+    #[test]
+    fn a_slash_of_a_source_takes_the_character_after_it() {
+        for (source, expected) in [
+            ("FROM a */\n| LIMIT 1", &["a", "*/\n", "|"][..]),
+            ("FROM a/ | LIMIT 1", &["a/ ", "|"]),
+            ("FROM a/| LIMIT 1", &["a/|", "LIMIT"]),
+            ("FROM a//c\n| LIMIT 1", &["a", "//c", "|"]),
+            ("FROM a/* c */| LIMIT 1", &["a", "/* c */", "|"]),
+        ] {
+            let texts: Vec<&str> = kinds(source).iter().map(|&(_, t)| t).collect();
+            assert_eq!(&texts[1..=expected.len()], expected, "{source:?}");
+        }
+    }
+
     #[test]
     fn a_command_picks_the_mode_of_its_operands() {
         // Index patterns, clusters, selectors and METADATA fields are source text.
