@@ -29,6 +29,9 @@ mod catalog;
 mod catalog_model;
 mod check;
 mod ecs;
+#[cfg(verus_keep_ghost)]
+#[doc(hidden)]
+pub mod grammar;
 mod highlight;
 // The lexer, the comment pre-scan, the parser and the kinds: public but hidden, as the typed
 // AST, for the crate's corpus, tree and conformance tests (`tests/`). Not an API.

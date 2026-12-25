@@ -2,7 +2,8 @@
 //! [`kinds!`](crate::kinds) declares the enum of kinds and the list of them,
 //! [`kind_plumbing!`](crate::kind_plumbing) the conversions and the rowan language.
 //!
-//! Verus: out of scope (rule 4): rowan kinds and language glue
+//! Proved in part (docs/internal/proofs.md): `raw`; `from_raw` and `set` have contracts a grammar's
+//! proof trusts. The rest is out of Verus's scope (rule 4): rowan kinds and language glue
 
 /// Declares a language's enum of kinds, and the list of its kinds in declaration order that
 /// [`kind_plumbing!`](crate::kind_plumbing) turns a raw kind back into a variant with. The enum
@@ -24,6 +25,7 @@ macro_rules! kinds {
         $all_vis:vis const $ALL:ident;
     ) => {
         $(#[$meta])*
+        #[$crate::vstd::prelude::verus_verify]
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
         #[repr(u16)]
         $vis enum $Kind {
@@ -93,41 +95,74 @@ macro_rules! kind_plumbing {
         $(#[$meta:meta])*
         $vis:vis enum $Lang:ident {}
     ) => {
-        impl $Kind {
-            /// The raw rowan kind.
-            #[must_use]
-            $fn_vis const fn raw(self) -> $crate::rowan::SyntaxKind {
-                $crate::rowan::SyntaxKind(self as u16)
-            }
+        const _: () = {
+            use $crate::vstd::prelude::*;
 
-            /// The kind of a raw rowan kind (the error kind for one that is none of ours).
-            #[must_use]
-            $fn_vis fn from_raw(raw: $crate::rowan::SyntaxKind) -> Self {
-                $ALL.get(usize::from(raw.0)).copied().unwrap_or(Self::$error)
-            }
+            verus! {
 
-            /// A set of token kinds.
-            ///
-            /// Call it in a `const` (an item or a `const { }` block): a node kind
-            /// there fails the build instead of a run.
-            #[must_use]
-            $fn_vis const fn set(kinds: &[Self]) -> $crate::TokenSet {
-                let mut set = $crate::TokenSet::EMPTY;
-                let mut i = 0;
-                while i < kinds.len() {
-                    assert!(
-                        (kinds[i] as u16) < Self::$first_node as u16,
-                        "a node kind in a token set"
-                    );
-                    let Some(kind) = $crate::TokenKind::new(kinds[i].raw()) else {
-                        panic!("a token kind past TokenSet::CAPACITY");
-                    };
-                    set = set.with(kind);
-                    i += 1;
+            impl $Kind {
+                /// Whether `raw` is the number of no kind of the language.
+                $fn_vis open spec fn foreign(raw: u16) -> bool {
+                    forall|k: Self| #[trigger] k.code() != raw
                 }
-                set
+
+                /// The number of the kind: its place in the list.
+                $fn_vis open spec fn code(self) -> u16 {
+                    self as u16
+                }
             }
-        }
+
+            } // verus!
+
+            #[verus_verify]
+            impl $Kind {
+                /// The raw rowan kind.
+                #[must_use]
+                #[verus_spec(r => ensures r.0 == self.code())]
+                $fn_vis const fn raw(self) -> $crate::rowan::SyntaxKind {
+                    $crate::rowan::SyntaxKind(self as u16)
+                }
+
+                /// The kind of a raw rowan kind (the error kind for one that is none of ours).
+                #[must_use]
+                #[verus_verify(external_body)]
+                #[verus_spec(r =>
+                    ensures
+                        r.code() == raw.0 || r == Self::$error && Self::foreign(raw.0),
+                )]
+                $fn_vis fn from_raw(raw: $crate::rowan::SyntaxKind) -> Self {
+                    $ALL.get(usize::from(raw.0)).copied().unwrap_or(Self::$error)
+                }
+
+                /// A set of token kinds.
+                ///
+                /// Call it in a `const` (an item or a `const { }` block): a node kind
+                /// there fails the build instead of a run.
+                #[must_use]
+                #[verus_verify(external_body)]
+                #[verus_spec(r =>
+                    ensures
+                        forall|k: u16| #[trigger] r@.contains(k)
+                            == (exists|i: int| 0 <= i < kinds@.len() && (#[trigger] kinds@[i]).code() == k),
+                )]
+                $fn_vis const fn set(kinds: &[Self]) -> $crate::TokenSet {
+                    let mut set = $crate::TokenSet::EMPTY;
+                    let mut i = 0;
+                    while i < kinds.len() {
+                        assert!(
+                            (kinds[i] as u16) < Self::$first_node as u16,
+                            "a node kind in a token set"
+                        );
+                        let Some(kind) = $crate::TokenKind::new(kinds[i].raw()) else {
+                            panic!("a token kind past TokenSet::CAPACITY");
+                        };
+                        set = set.with(kind);
+                        i += 1;
+                    }
+                    set
+                }
+            }
+        };
 
         $(#[$meta])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
