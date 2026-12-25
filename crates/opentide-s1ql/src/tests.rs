@@ -1635,6 +1635,36 @@ fn prefixes_and_methods_of_a_hunt_leave_their_levels() {
     }
 }
 
+/// A method follows a field with an accessor, a call and a group in a rule body as in a hunt (#5101).
+#[test]
+fn a_method_follows_any_operand_it_touches() {
+    for (source, links) in [
+        ("a[*].name.len() > 3", 1),
+        ("a[*].len() > 3", 1),
+        ("a[*].foo('x','y') = 1", 1),
+        ("a[*].foo('x').bar(2) = 1", 2),
+        ("(a + b).len() > 3", 1),
+        ("not (a + b).len()", 1),
+        ("x and (a).b.len() > 3", 1),
+        ("f(a).len().b", 1),
+    ] {
+        let rule = crate::debug_tree_as(source, false);
+        assert!(crate::debug_errors(source).is_empty(), "{source}: {rule}");
+        assert_eq!(
+            rule.matches("METHOD_CALL").count(),
+            links,
+            "{source}: {rule}"
+        );
+        assert_eq!(rule, crate::debug_tree_as(source, true), "{source}");
+    }
+    // What does not touch the operand is a term of its own, and a `(` that does not is a group.
+    for source in ["a[*] .len()", "a[*].b (c)", "(a) .b"] {
+        let rule = crate::debug_tree_as(source, false);
+        assert!(crate::debug_errors(source).is_empty(), "{source}: {rule}");
+        assert!(!rule.contains("METHOD_CALL"), "{source}: {rule}");
+    }
+}
+
 /// A modifier the operator does not take is reported at the operator, not after it.
 #[test]
 fn a_bad_modifier_is_reported_where_it_stands() {

@@ -1240,7 +1240,7 @@ fn signed_literal(p: &mut Parser<'_>) {
         !old(stack).ctx.search && r is None ==> final(p)@.cut(),
         kept(*final(stack), *old(stack)),
         takes(final(p)@, old(p)@, old(stack).ctx.search, g::prefix(old(p)@.toks, old(p)@.pos)),
-    decreases old(p)@.left(), 3nat,
+    decreases old(p)@.left(), 4nat,
 )]
 fn prefix(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
     if !(on_any(p, 0, PREFIXES) || (stack.ctx.search && on(p, 0, K::PLUS))) {
@@ -1276,9 +1276,33 @@ fn prefix(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
         !old(stack).ctx.search && r is None ==> final(p)@.cut(),
         kept(*final(stack), *old(stack)),
         takes(final(p)@, old(p)@, old(stack).ctx.search, g::prefix(old(p)@.toks, old(p)@.pos)),
-    decreases old(p)@.left(), 2nat,
+    decreases old(p)@.left(), 3nat,
 )]
 fn primary(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
+    let done = atom(p, stack);
+    if segment(p) {
+        postfix(p, stack, done)
+    } else {
+        done
+    }
+}
+
+/// An operand of [`primary`] without what follows it.
+#[inline]
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        settled(old(stack).ctx),
+        old(p)@.cut() || !g::on_any(old(p)@.toks, old(p)@.pos, g::prefixes()),
+    ensures
+        ready(*final(p)),
+        !old(stack).ctx.search && r is None ==> final(p)@.cut(),
+        kept(*final(stack), *old(stack)),
+        takes(final(p)@, old(p)@, old(stack).ctx.search, g::primary(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 2nat,
+)]
+fn atom(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
     if on(p, 0, K::L_PAREN) {
         paren_expr(p, stack)
     } else if on(p, 0, K::IDENT) && on(p, 1, K::L_PAREN) && p.touches(0) {
@@ -1305,7 +1329,7 @@ fn primary(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
             K::L_PAREN,
         ) && !g::calls(old(p)@.toks, old(p)@.pos) ==> final(p)@.reads(
             old(p)@,
-            g::prefix(old(p)@.toks, old(p)@.pos),
+            g::primary(old(p)@.toks, old(p)@.pos),
         ),
         final(p)@.follows(old(p)@),
         final(p)@.left() < old(p)@.left(),
@@ -1360,7 +1384,7 @@ fn is_field_set_name(name: &str) -> bool {
         ready(*final(p)),
         !old(stack).ctx.search && r is None ==> final(p)@.cut(),
         kept(*final(stack), *old(stack)),
-        takes(final(p)@, old(p)@, old(stack).ctx.search, g::prefix(old(p)@.toks, old(p)@.pos)),
+        takes(final(p)@, old(p)@, old(stack).ctx.search, g::primary(old(p)@.toks, old(p)@.pos)),
     decreases old(p)@.left(), 1nat,
 )]
 fn paren_expr(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
@@ -1465,8 +1489,9 @@ fn field(p: &mut Parser<'_>, ctx: Ctx) -> CompletedMarker {
             break;
         }
         open = false;
-        // `resources[*].name`: the next segment touches the bracket.
-        if segment(p) && !(ctx.search && on(p, 1, K::L_PAREN) && p.touches(0)) {
+        // `resources[*].name`: the next segment touches the bracket. `resources[*].len()` has a
+        // method there ([`postfix`]).
+        if segment(p) && !(on(p, 1, K::L_PAREN) && p.touches(0)) {
             open = ctx.search && pipeline::ends_in_dot(p);
             p.bump();
         }
@@ -1647,6 +1672,68 @@ fn call(p: &mut Parser<'_>, stack: &mut Stack) -> Option<CompletedMarker> {
     Chain::finish(stack)
 }
 
+/// The methods and paths after an operand that is no plain name: `(a + b).len()`,
+/// `resources[*].name.len()`, `array_get(resources, 0).name`. Each touches what it follows.
+#[inline(never)]
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+        settled(old(stack).ctx),
+        !old(stack).ctx.search && done is None ==> old(p)@.cut(),
+    ensures
+        ready(*final(p)),
+        !old(stack).ctx.search && r is None ==> final(p)@.cut(),
+        kept(*final(stack), *old(stack)),
+        final(p)@.follows(old(p)@),
+        !old(stack).ctx.search ==> final(p)@.reads(
+            old(p)@,
+            g::links(old(p)@.toks, old(p)@.pos),
+        ),
+    decreases old(p)@.left(), 2nat,
+)]
+fn postfix(
+    p: &mut Parser<'_>,
+    stack: &mut Stack,
+    done: Option<CompletedMarker>,
+) -> Option<CompletedMarker> {
+    let done = done?;
+    Chain::postfix(stack, done);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            0 <= old(p)@.depth,
+            settled(stack.ctx),
+            settled(old(stack).ctx),
+            calling(*stack, *old(stack)),
+            p@.follows(old(p)@),
+        invariant_except_break
+            stack.chains@.last().open is None || p@.left() < old(p)@.left(),
+            stack.chains@.last().sound(stack.ctx.search),
+            !stack.ctx.search ==> stands(
+                p@,
+                old(p)@,
+                g::links(old(p)@.toks, old(p)@.pos),
+                stack.chains@.last().rest(p@.toks, p@.pos),
+            ),
+            !stack.ctx.search ==> p@.cut() || p@.depth == old(p)@.depth
+                + stack.chains@.last().levels(),
+        ensures
+            stack.chains@.last().done is Some,
+            !stack.ctx.search ==> stands(
+                p@,
+                old(p)@,
+                g::links(old(p)@.toks, old(p)@.pos),
+                Some(p@.pos),
+            ),
+            !stack.ctx.search ==> p@.level(old(p)@),
+        decreases p@.left(),
+    ))]
+    while Chain::step(p, stack) {
+        expr(p, stack);
+    }
+    Chain::finish(stack)
+}
+
 /// A call or an operand and the calls chained after it, between two of their arguments. It waits in
 /// [`Stack::chains`], as a binary call waits in [`Stack::levels`], and [`Chain::step`] reads all that
 /// stands between two arguments and has returned before the next one is parsed: a call costs the
@@ -1662,7 +1749,7 @@ struct Chain {
     /// How many links have entered a level: each link of a chain is one, so that a chain past the
     /// limit is one error, not a deep tree.
     links: u32,
-    /// Whether the chain follows any operand of a hunt, where a link can be a path
+    /// Whether the chain follows any operand ([`postfix`]), where a link can be a path
     /// (`METHOD_CALL`), and not a call.
     postfix: bool,
 }
@@ -1786,6 +1873,7 @@ impl Chain {
                 &&& final(stack).chains@.last().sound(old(stack).ctx.search)
                 &&& final(stack).chains@.last().open is Some
                 &&& final(stack).chains@.last().open->0.first
+                &&& !final(stack).chains@.last().postfix
                 &&& final(stack).chains@.last().links == 0
                 &&& final(p)@.cut() || {
                     &&& final(p)@.depth == old(p)@.depth + 1
@@ -1811,8 +1899,19 @@ impl Chain {
         true
     }
 
-    /// Opens the chain of what follows the operand `done` of a hunt.
+    /// Opens the chain of what follows the operand `done`.
     #[inline(never)]
+    #[verus_spec(
+        requires
+            settled(old(stack).ctx),
+        ensures
+            calling(*final(stack), *old(stack)),
+            settled(final(stack).ctx),
+            final(stack).chains@.last().sound(old(stack).ctx.search),
+            final(stack).chains@.last().open is None,
+            final(stack).chains@.last().postfix,
+            final(stack).chains@.last().links == 0,
+    )]
     fn postfix(stack: &mut Stack, done: CompletedMarker) {
         stack.chains.push(Self {
             done: Some(done),
@@ -1820,6 +1919,7 @@ impl Chain {
             links: 0,
             postfix: true,
         });
+        proof! { assert(stack.chains@.drop_last() =~= old(stack).chains@); }
     }
 
     /// The node of the innermost chain, which is over.
@@ -1896,6 +1996,8 @@ impl Chain {
                 kept(*stack, *old(stack)),
                 p@.follows(old(p)@),
                 self.sound(old(stack).ctx.search),
+                self.postfix == old(self).postfix,
+                old(self).open is None ==> self.open is None || p@.left() < old(p)@.left(),
                 !stack.ctx.search ==> {
                     &&& stands(
                         p@,
@@ -1951,14 +2053,15 @@ impl Chain {
             ready(*final(p)),
             kept(*final(stack), *old(stack)),
             final(self).sound(old(stack).ctx.search),
+            final(self).postfix == old(self).postfix,
             final(p)@.follows(old(p)@),
             r ==> final(p)@.left() < old(p)@.left(),
             !r ==> final(self).links == old(self).links && final(self).open is None,
-            !old(stack).ctx.search && !old(self).postfix ==> {
+            !old(stack).ctx.search ==> {
                 &&& stands(
                     final(p)@,
                     old(p)@,
-                    g::methods(old(p)@.toks, old(p)@.pos),
+                    old(self).goes_on(old(p)@.toks, Some(old(p)@.pos)),
                     if r {
                         final(self).rest(final(p)@.toks, final(p)@.pos)
                     } else {
@@ -1967,7 +2070,7 @@ impl Chain {
                 )
                 &&& final(p)@.cut() || if r {
                     &&& final(p)@.depth == old(p)@.depth + 1
-                    &&& final(self).open is Some
+                    &&& final(self).open is Some || old(self).postfix
                     &&& old(p)@.depth >= old(self).links ==> final(self).links == old(self).links
                         + 1
                 } else {
@@ -2280,7 +2383,7 @@ impl Chain {
     /// What holds of a chain between two steps.
     spec fn sound(self, search: bool) -> bool {
         &&& self.open is Some || self.done is Some
-        &&& !search ==> !self.postfix && (self.open is Some ==> self.open->0.clause is None)
+        &&& !search && self.open is Some ==> self.open->0.clause is None
     }
 
     /// How many levels of nesting the chain is in.
@@ -2295,8 +2398,8 @@ impl Chain {
     /// The rule that reads what is left of the chain.
     spec fn rest(self, t: Seq<Tok>, i: int) -> Option<int> {
         match self.open {
-            Some(open) => Self::goes_on(t, open.rest(t, i)),
-            None => g::methods(t, i),
+            Some(open) => self.goes_on(t, open.rest(t, i)),
+            None => self.goes_on(t, Some(i)),
         }
     }
 
@@ -2304,6 +2407,8 @@ impl Chain {
     /// next when it `found` one, else the chain is over.
     spec fn steps(self, old: Cursor, new: Self, at: Cursor, found: bool, search: bool) -> bool {
         &&& new.sound(search)
+        &&& new.postfix == self.postfix
+        &&& found && self.open is None ==> at.left() < old.left()
         &&& found ==> at.live() && new.open is Some && !new.open->0.first
         &&& !found ==> new.done is Some
         &&& !search ==> stands(
@@ -2311,7 +2416,7 @@ impl Chain {
             old,
             self.rest(old.toks, old.pos),
             if found {
-                Self::goes_on(at.toks, g::arguments(at.toks, at.pos))
+                self.goes_on(at.toks, g::arguments(at.toks, at.pos))
             } else {
                 Some(at.pos)
             },
@@ -2325,9 +2430,13 @@ impl Chain {
     }
 
     /// Where a chain ends, whose call or link so far ends at `end`.
-    spec fn goes_on(t: Seq<Tok>, end: Option<int>) -> Option<int> {
+    spec fn goes_on(self, t: Seq<Tok>, end: Option<int>) -> Option<int> {
         match end {
-            Some(e) => g::methods(t, e),
+            Some(e) => if self.postfix {
+                g::links(t, e)
+            } else {
+                g::methods(t, e)
+            },
             None => None,
         }
     }

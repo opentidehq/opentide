@@ -151,8 +151,9 @@ lambda     = "func" "(" name,* ")" "->" expr                 // an argument of a
   `group` and `filter` stay field names in an expression, and a clause word is one only where its
   command has that clause and an operand could not stand.
 - The last argument of a call may end in `where expr` (`avg(size where size > 0)`), a prefix may be
-  `+` (`timeshift(+queryspan())`), and a method may follow a call or a parenthesised expression
-  (`s.substr(12).len()`).
+  `+` (`timeshift(+queryspan())`).
+- A method or a path follows any operand it touches, in a rule body too: `s.substr(12).len()`,
+  `(a + b).len()`, `resources[*].name.len()`, `array_get(tags, 0).name`.
 - `any(a, b)` and `all(a, b)` are field sets in a filter and calls of the aggregate elsewhere.
 - A run of stages is flat, as a run of `and` is. A branch, a subquery and a group are each a level
   of `MAX_DEPTH`.

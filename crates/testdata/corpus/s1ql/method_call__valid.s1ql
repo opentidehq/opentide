@@ -1,0 +1,3 @@
+// prod:method_call valid
+resources[*].name.len() > 40 and (src.process.cmdline + ' ').len() > 3
+tags[*].name.contains('a', 'b') or array_get(tags, 0).name = 'prod'
