@@ -200,7 +200,7 @@ fn an_entry_on_a_platform_that_compiles_none_fails_all_but_a_deletion() {
     let root = folder.path();
     write(
         root,
-        ".opentide/configurations/platforms/crowdstrike.toml",
+        ".opentide/configurations/platforms/harfanglab.toml",
         "[platform]\nenabled = true\n\n[[tenants]]\nname = \"lab\"\ndescription = \"d\"\n\
          strategies = [\"RELEASE\"]\n",
     );
@@ -210,7 +210,7 @@ fn an_entry_on_a_platform_that_compiles_none_fails_all_but_a_deletion() {
         &format!(
             "[[exclusions]]\nname = \"scanner\"\nreason = \"r\"\nowner = \"soc\"\n\
              expires = 2999-01-01\n[exclusions.conditions]\nrules = [\"{RULE_A}\"]\n\
-             [[exclusions.match.crowdstrike]]\nfield = \"aid\"\nis = \"a\"\n"
+             [[exclusions.match.harfanglab]]\nfield = \"Image\"\nis = \"a\"\n"
         ),
     );
     let diagnostics = |status: &str| {
@@ -219,7 +219,7 @@ fn an_entry_on_a_platform_that_compiles_none_fails_all_but_a_deletion() {
             &format!("objects/rules/{RULE_A}.yaml"),
             &format!(
                 "name: R\nmetadata:\n  uuid: {RULE_A}\n  schema: rule::1.0\ndescription: d\n\
-                 configurations:\n  crowdstrike:\n    status: {status}\n    query: T\n"
+                 configurations:\n  harfanglab:\n    status: {status}\n    sigma: {{}}\n"
             ),
         );
         commit(root);

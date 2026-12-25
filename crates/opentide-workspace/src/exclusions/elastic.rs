@@ -31,7 +31,7 @@ pub(super) fn assemble<'q>(base: &'q str, terms: &[Term<'_>]) -> Stitched<'q> {
         .enumerate()
         .filter_map(|(at, term)| match term {
             Term::Clause(clause) => Some((at, clause.to_compact())),
-            Term::Matched(_) | Term::Raw(_) => None,
+            Term::Matched(_) | Term::Stage(_) | Term::Raw(_) => None,
         });
     let around = Json::object([
         (

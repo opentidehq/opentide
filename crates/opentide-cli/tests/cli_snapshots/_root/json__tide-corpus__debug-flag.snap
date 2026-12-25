@@ -96,7 +96,7 @@ exit: 0
       "enabled": true,
       "exclusions": {
         "mode": "inline",
-        "state": "pending"
+        "state": "available"
       },
       "name": "crowdstrike",
       "tenants": []

@@ -83,20 +83,20 @@ exit: 1
         "code": "exclusion_unsupported",
         "column": 20,
         "context": {},
-        "end_column": 31,
+        "end_column": 30,
         "end_line": 45,
         "explain": "opentide explain exclusion_unsupported",
         "field_path": [
           "exclusions",
           "3",
           "match",
-          "crowdstrike"
+          "harfanglab"
         ],
         "file_path": "<WS>/.opentide/configurations/exclusions.toml",
         "fix": null,
         "help": null,
         "line": 45,
-        "message": "exclusion `on-crowdstrike`: this opentide does not compile the exclusions of crowdstrike yet, so it would not apply to 00000000-0000-4000-8003-000000000006",
+        "message": "exclusion `on-harfanglab`: this opentide does not compile the exclusions of harfanglab yet, so it would not apply to 00000000-0000-4000-8003-000000000007",
         "object_type": "",
         "object_uuid": "",
         "path": ".opentide/configurations/exclusions.toml",
