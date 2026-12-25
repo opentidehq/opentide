@@ -710,7 +710,7 @@ impl Lowering<'_> {
 
     /// The answer of a function does not depend on this argument. In a macro its
     /// place is that of the whole call, which has other parts: nothing is said.
-    fn unread(&mut self, of: &Node, because: &'static str) {
+    fn needless(&mut self, of: &Node, because: &'static str) {
         let (at, via) = self.place(of);
         if via.is_empty() {
             self.session.leave_out(at, because);
@@ -738,7 +738,7 @@ impl Lowering<'_> {
             ("cidrmatch", [net, ip]) => {
                 let net = self.value(net, table);
                 if net.literal().is_some_and(|n| !n.contains('/')) {
-                    self.unread(ip, "no address is in what is no network");
+                    self.needless(ip, "no address is in what is no network");
                     return Some(Made::Test(Predicate::literal(Truth::False)));
                 }
                 net.literal()?;
@@ -764,7 +764,7 @@ impl Lowering<'_> {
                 let made = self.value(of, table);
                 let test = typed(name, &made)?;
                 if under(test.draft(), "lit").is_some() {
-                    self.unread(of, "what is no field has one type, whatever it says");
+                    self.needless(of, "what is no field has one type, whatever it says");
                 }
                 Made::Test(test)
             }
@@ -804,7 +804,7 @@ impl Lowering<'_> {
                     _ => None,
                 };
                 if many.is_some_and(|n| n < 0) {
-                    self.unread(of, "a negative length gives null, whatever the text is");
+                    self.needless(of, "a negative length gives null, whatever the text is");
                 }
                 let of = self.value(of, table);
                 Val::made(cut(&of.plain(), start, many), Kind::Str).into()

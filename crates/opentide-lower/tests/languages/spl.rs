@@ -176,6 +176,32 @@ fn a_field_named_by_a_value_is_a_box() {
     }
 }
 
+/// A test the lowering does not know is a box, never a test of something else: Splunk drops a backslash
+/// in a directive, and what it makes of the rest was not measured.
+#[test]
+fn a_word_that_is_not_known_is_a_box() {
+    let boxed = |query: &str| {
+        let lowered = lower(query, &Context::default()).unwrap();
+        lowered.module.write().contains("\"unsupported\"")
+    };
+    for query in [
+        "index=a TERM(b\\)c)",
+        "index=a CASE(b\\.c)",
+        "index=a TERM(b```c```)",
+        "index=a TERM(\"b\"c)",
+        "index=a \"f\"()",
+        "index=a x=\"f\"()",
+        "index=a x=\"f\"()g",
+        "index=a x=TERM(b)",
+        "index=a x IN (TERM(b))",
+    ] {
+        assert!(boxed(query), "{query}");
+    }
+    for query in ["index=a TERM(b)", "index=a \"f\"", "index=a x=\"f\""] {
+        assert!(!boxed(query), "{query}");
+    }
+}
+
 fn levels(of: &serde_json::Value) -> usize {
     match of {
         serde_json::Value::Array(all) => 1 + all.iter().map(levels).max().unwrap_or(0),

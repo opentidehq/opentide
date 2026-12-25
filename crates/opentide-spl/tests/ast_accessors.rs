@@ -148,7 +148,7 @@ accessors! {
         SourceFile => [pipeline],
         Pipeline => [stages, pipe_token],
         Stage => [],
-        BareSearch => [search_items],
+        BareSearch => [search_items, comma_token],
         SearchCommand => [search_token, search_expression],
         WhereCommand => [where_token, predicate],
         EvalCommand => [eval_token, assignments, exprs, comma_token],
@@ -180,20 +180,20 @@ accessors! {
         SearchBoolean => [and_token, or_token, not_token],
         SearchGroup => [l_paren_token, search_expression, r_paren_token],
         InClause => [field, in_token, value_list, macro_call],
-        TermClause => [term_token, l_paren_token, term_text, macro_call, r_paren_token],
-        CaseClause => [case_token, l_paren_token, term_text, macro_call, r_paren_token],
+        TermClause => [term_token, l_paren_token, term_texts, macro_calls, subsearches, r_paren_token],
+        CaseClause => [case_token, l_paren_token, term_texts, macro_calls, subsearches, r_paren_token],
         Subsearch => [l_brack_token, pipeline, r_brack_token],
         FieldValue => [field, operator, value],
         Str => [string_token],
         Glob => [glob_token, star_token, dot_token, ident_token, number_token, field_word_token, search_word_token, l_paren_token, r_paren_token],
         Identifier => [ident_token, number_token, bool_token, field_word_token, dynamic_name_token, token_name_token, template_name_token, prefix_field_token, search_word_token],
         Number => [dot_token, number_token],
-        SearchWord => [search_word_token, call_word_token, field_word_token],
+        SearchWord => [search_word_token, call_word_token, field_word_token, ident_token, number_token, string_token, glob_token, l_paren_token, r_paren_token],
         FieldRef => [field_target],
         ValueList => [l_paren_token, values, comma_token, r_paren_token],
         Value => [],
-        TermText => [term_text_token],
-        PrefixClause => [prefix_token, l_paren_token, term_text, macro_call, r_paren_token],
+        TermText => [term_text_token, l_paren_token],
+        PrefixClause => [prefix_token, l_paren_token, term_texts, macro_calls, subsearches, r_paren_token],
         FieldValueRhs => [field_value_rhs_item],
         FieldTarget => [],
         FieldValueRhsItem => [],
@@ -285,8 +285,8 @@ fn every_accessor_reaches_a_child_of_its_node() {
     let (mut casts, mut bad, mut nodes) = (Vec::new(), Vec::new(), 0);
     let (mut unreached, mut clean_trees) = (Vec::new(), 0);
     for source in corpus() {
-        let (root, _) = parse(&source);
-        let clean = is_clean(&root);
+        let (root, parsed) = parse(&source);
+        let clean = parsed.errors.is_empty() && is_clean(&root);
         clean_trees += usize::from(clean);
         for node in root.descendants() {
             nodes += 1;
