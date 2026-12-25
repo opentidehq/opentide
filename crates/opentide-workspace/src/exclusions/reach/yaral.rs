@@ -159,8 +159,9 @@ impl Rule {
     }
 
     /// The event variables an entry is taken on: `None` for every one of
-    /// `events`, else those that are; why, when no entry is taken.
-    pub(super) fn takes_on(&self) -> Result<Option<Vec<String>>, Unsafe> {
+    /// `events`, else those that are, with why another is not; why, when no
+    /// entry is taken.
+    pub(super) fn takes_on(&self) -> Result<Option<(Vec<String>, Unsafe)>, Unsafe> {
         let tokens = tokens(&self.condition);
         let mut taken = Vec::new();
         let mut refused = None;
@@ -174,7 +175,7 @@ impl Rule {
         }
         match refused {
             Some(why) if taken.is_empty() => Err(why),
-            Some(_) => Ok(Some(taken)),
+            Some(why) => Ok(Some((taken, why))),
             // No event variable to tell apart: the condition alone decides.
             None if self.events.is_empty() => self.read(None, &tokens).map(|()| None),
             None => Ok(None),
