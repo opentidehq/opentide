@@ -425,16 +425,17 @@ pub(crate) fn skip_hidden_own(source: &str, i: usize, end: usize) -> Option<usiz
     if i >= end {
         return None;
     }
-    // A comment ends after the whole run of backticks that closes it; one that never closes is
-    // no comment (its backticks are read one by one, as the lexer does).
+    // A comment ends at the first three backticks after its opening three; one that never closes
+    // is no comment (its backticks are read one by one, as the lexer does).
     if bytes[i..end].starts_with(b"```")
         && let Some(at) = bytes[i + 3..end].windows(3).position(|run| run == b"```")
     {
-        let mut close = i + 3 + at + 3;
-        while close < end && bytes[close] == b'`' {
-            close += 1;
-        }
-        return Some(close);
+        return Some(i + 3 + at + 3);
+    }
+    // A quote or a backtick that a backslash escapes is text (#5020).
+    let slashes = bytes[..i].iter().rev().take_while(|b| **b == b'\\').count();
+    if slashes % 2 == 1 {
+        return None;
     }
     match bytes[i] {
         b'"' | b'\'' => {
@@ -442,10 +443,6 @@ pub(crate) fn skip_hidden_own(source: &str, i: usize, end: usize) -> Option<usiz
             let mut j = i + 1;
             while j < end {
                 if bytes[j] == b'\\' {
-                    // A backslash takes no line feed: unclosed (#2916).
-                    if bytes.get(j + 1) == Some(&b'\n') {
-                        return Some(end);
-                    }
                     j += 2;
                     continue;
                 }
@@ -456,25 +453,23 @@ pub(crate) fn skip_hidden_own(source: &str, i: usize, end: usize) -> Option<usiz
             }
             Some(end)
         }
-        // A macro is a name, then a closing backtick or `(` arguments ending in `)` and a closing
-        // backtick; any other backtick hides nothing.
+        // A macro is a name, maybe `(` arguments ending in `)`, and a closing backtick, with
+        // spaces and tabs at both ends; any other backtick hides nothing.
         b'`' => {
-            let name = bytes[i + 1..end]
-                .iter()
-                .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
-                .count();
-            let after = i + 1 + name;
-            if name == 0 || after >= end {
-                return None;
-            }
-            match bytes[after] {
-                b'`' => Some(after + 1),
-                b'(' => {
-                    let close = bytes[after..end].iter().position(|b| *b == b'`')? + after;
-                    (close > after + 1 && bytes[close - 1] == b')').then_some(close + 1)
-                }
-                _ => None,
-            }
+            let mut escaped = false;
+            let close = i
+                + 1
+                + bytes[i + 1..end].iter().position(|b| {
+                    let closes = *b == b'`' && !escaped;
+                    escaped = *b == b'\\' && !escaped;
+                    closes
+                })?;
+            let call = source.get(i + 1..close)?.trim_matches([' ', '\t']);
+            let name = call.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+            let (name, args) = call.split_at(name.unwrap_or(call.len()));
+            let called =
+                args.is_empty() || (args.len() > 1 && args.starts_with('(') && args.ends_with(')'));
+            (!name.is_empty() && called).then_some(close + 1)
         }
         _ => None,
     }

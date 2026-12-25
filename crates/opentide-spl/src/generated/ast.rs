@@ -558,7 +558,7 @@ impl WhereCommand {
     }
 }
 
-/// `EvalCommand = 'eval' (Assignment | ',')*`
+/// `EvalCommand = 'eval' (Assignment | Expr | ',')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct EvalCommand {
     syntax: SyntaxNode,
@@ -585,6 +585,22 @@ impl EvalCommand {
             self.assignments(),
             &[SyntaxKind::ASSIGNMENT as u16],
         );
+        probe.nodes(
+            "exprs",
+            self.exprs(),
+            &[
+                SyntaxKind::MACRO_CALL as u16,
+                SyntaxKind::SUBSEARCH as u16,
+                SyntaxKind::STR as u16,
+                SyntaxKind::IDENTIFIER as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::BIN_EXPR as u16,
+                SyntaxKind::UNARY_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+            ],
+        );
         probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
     }
     /// The token child.
@@ -593,6 +609,10 @@ impl EvalCommand {
     }
     /// The `Assignment` children.
     pub fn assignments(&self) -> AstChildren<Assignment> {
+        support::children(&self.syntax)
+    }
+    /// The `Expr` children.
+    pub fn exprs(&self) -> AstChildren<Expr> {
         support::children(&self.syntax)
     }
     /// The token child.
@@ -6205,11 +6225,23 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::EVAL_COMMAND as u16,
         name: "EvalCommand",
-        text: "'eval' (Assignment | ',')*",
+        text: "'eval' (Assignment | Expr | ',')*",
         rule: Rule::Seq(&[
             Rule::Kind(T![eval] as u16),
             Rule::Rep(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::ASSIGNMENT as u16),
+                Rule::Alt(&[
+                    Rule::Kind(SyntaxKind::BIN_EXPR as u16),
+                    Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
+                    Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                    Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+                    Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+                    Rule::Kind(SyntaxKind::SUBSEARCH as u16),
+                    Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                    Rule::Kind(SyntaxKind::STR as u16),
+                    Rule::Kind(SyntaxKind::NUMBER as u16),
+                    Rule::Kind(SyntaxKind::BOOLEAN as u16),
+                ]),
                 Rule::Kind(T![,] as u16),
             ])),
         ]),
