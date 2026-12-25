@@ -246,3 +246,30 @@ fn a_sentinel_rule_on_no_tenant_is_compiled_for_the_preview_tenant() {
     assert!(shown.get("bodies").is_none(), "{shown:?}");
     assert!(shown.get("api_request").is_some(), "{shown:?}");
 }
+
+#[test]
+fn a_read_back_is_compared_with_the_body_sent_with_the_recorded_ids() {
+    const NAMED: &str = "99999999-2222-4333-8444-555555555555";
+    let rule = datadog_rule("PRODUCTION").replace(
+        "- query: source:x\n",
+        &format!("- query: source:x\n        from: signals\n        rules: [{NAMED}]\n"),
+    );
+    let ws = workspace("datadog", DATADOG_TENANTS, &rule);
+    let owned = Owned::new(&Vocabularies::bundled(), &ws.configuration().resolved).unwrap();
+    let index = ws.index().clone();
+    let cx = owned.context(&index);
+    let object = index
+        .get("rule", "11111111-2222-4333-8444-555555555555")
+        .unwrap();
+    let rule = Rule::new(object.root().unwrap(), None);
+    let ids = [(NAMED.to_owned(), "q7x-2mf-k9d".to_owned())].into();
+    let shown = entry(&ws, "datadog", &["eu"], &[]);
+    let dry = bodies(&shown)["eu"].get("body").unwrap().to_compact();
+    assert!(dry.contains(&format!("<rule:{NAMED}>")), "{dry}");
+    let sent = preview::datadog_body(&cx, &rule, "eu", &ids).map(|body| body.to_compact());
+    assert_eq!(
+        sent,
+        Some(dry.replace(&format!("<rule:{NAMED}>"), "q7x-2mf-k9d"))
+    );
+    assert_eq!(preview::datadog_body(&cx, &rule, "other", &ids), None);
+}
