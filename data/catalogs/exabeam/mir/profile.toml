@@ -12,13 +12,13 @@ language = "exabeam"
 
 [[answer]]
 to = "letter case"
-says = "A field match, a wildcard in a value, free text, WLDi, RGXi and a context table lookup ignore case. `==`, a backtick keyword, WLD and RGX compare case. Exabeam does not say how letters outside ASCII are folded: a value that has one is open between Unicode simple folding and ASCII folding. One row of the same page says a loose keyword match is `not case-insensitive`, and lists `weB` as a result of `Web`; the query syntax page says it is case-insensitive. Field names take the catalogue's spelling. Whether GROUP-BY and DISTINCT ignore case is not stated: open."
+says = "A field match, a wildcard in a value, free text, WLDi, RGXi and a context table lookup ignore case. `==`, a backtick keyword, WLD and RGX compare case. Exabeam does not say how letters outside ASCII are folded: a value of a match that has one is open between Unicode simple folding and ASCII folding. RGXi folds as RE2 does, and what a context table or `@field` brings folds simply. Both rows of the same page on a loose keyword match say it is `not case-insensitive`, and its row on AND that the syntax is case sensitive; they list `weB` as a result of `Web`, and `WEB like Application` of `web application`, so case is ignored. Field names take the catalogue's spelling. Whether GROUP-BY and DISTINCT ignore case is not stated: open."
 status = "documented"
 source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
 
 [[answer]]
 to = "missing"
-says = "The filter has two values. Every test but `null` is false on a field with no value: a match, a comparison, a range, a CIDR block, a regular expression and a context table lookup. So NOT of one of them keeps the event: the guide asks for `NOT field:null` beside a NOT to leave such events out. Every NOT is written `not(settle(p))`. `field:null` is the absence itself. COUNT of a field skips nulls. What a null key does in GROUP-BY is not stated: open."
+says = "The filter has two values. Every test but `null` is false on a field with no value: a match, a comparison, a range, a CIDR block, a regular expression and a context table lookup. So NOT of one of them keeps the event: the guide asks for `NOT field:null` beside a NOT to leave such events out. The sentence before says that a NOT itself ensures that null values are not returned, which its own advice speaks against (#5456). Every NOT is written `not(settle(p))`. `field:null` is the absence itself. COUNT of a field skips nulls. What a null key does in GROUP-BY is not stated: open."
 status = "documented"
 source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
 
@@ -30,7 +30,7 @@ source = "https://docs.exabeam.com/search/performing-searches/advanced-search/qu
 
 [[answer]]
 to = "conversion"
-says = "Fields have the types of the Common Information Model (data/catalogs/exabeam/fields.toml). A number field compares by value, a boolean field as a boolean, a time field as an instant, and a comparison or a range compares numbers, quoted or not. A custom field, `c_`, is text. A test of text reads another type as its text. What an unquoted number means on a text field, or on a field the catalogue does not have, is open between a word of its text and a number; an unquoted address, between words and an address."
+says = "Fields have the types of the Common Information Model (data/catalogs/exabeam/fields.toml). A number field compares by value, a boolean field as a boolean, a time field as an instant, and a comparison or a range compares numbers, quoted or not. A custom field, `c_`, is text. A test of text reads another type as its text. What an unquoted number means on a text field, or on a field the catalogue does not have, is open between a word of its text and a number; an address that is unquoted, or on a field of addresses, between words and an address."
 status = "documented"
 source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
 
@@ -86,7 +86,7 @@ reason = "The guide says `{ }` leaves the ends of a range out, and its table rea
 
 [[open]]
 name = "regex_backslash"
-reason = "The guide says a backslash is reserved in the query and in the pattern, and not whether RE2 is given `\\\\` as one backslash or as two."
+reason = "The guide escapes a backslash of a pattern with a second one, so RE2 is given both; the rules that Exabeam publishes read as if it were given one."
 
 [[open]]
 name = "slash_case"
@@ -117,8 +117,8 @@ name = "unquoted_number"
 reason = "The field is text, or its type is not known: an unquoted number may match its words or its value."
 
 [[open]]
-name = "unquoted_address"
-reason = "The guide groups addresses with strings, which match by words, and ranges show they are stored as addresses."
+name = "address"
+reason = "The guide groups addresses with strings, which match by words, and ranges show they are stored as addresses: an unquoted address, or any on an address field, may match either way."
 
 [[open]]
 name = "wildcard_across"
@@ -130,7 +130,7 @@ reason = "The guide says `WLD(\"MiCrO*\")` matches MiCrO and what follows, and n
 
 [[open]]
 name = "slash_value"
-reason = "A value between slashes may be a regular expression or a literal path: the guide has both."
+reason = "The guide has a value between slashes as a regular expression; the rules that Exabeam publishes have literal paths there."
 
 [[open]]
 name = "wildcard_escape"
@@ -328,6 +328,7 @@ status = "documented"
 source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-advanced-query-language-operators"
 
 # Filter functions. Their argument is a pattern; a value and a free term take them.
+# The guide leaves line ends out of the `?` of WLD, which `glob` cannot say (#5456).
 
 [[row]]
 of = "function"
@@ -427,7 +428,7 @@ source = "https://docs.exabeam.com/search/performing-searches/advanced-search/qu
 [[row]]
 of = "value"
 names = ["wildcard"]
-code = "`glob` over the words of the field, ignoring case: `*` is any run of characters and `?` one, a line break too. In a quoted value with a space, wildcards are not wildcards. Whether a word holds `-` and `_` is open."
+code = "`glob` over the words of the field, ignoring case: `*` is any run of characters and `?` one. In a quoted value with a space, tab or line break, wildcards are not wildcards: it is a phrase. Whether a word holds `-` and `_` is open."
 status = "documented"
 source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-by-field-and-value"
 
@@ -441,7 +442,7 @@ source = "https://docs.exabeam.com/search/performing-searches/advanced-search/qu
 [[row]]
 of = "value"
 names = ["free_text"]
-code = "A test over every value of the event. Its words may be anywhere, in any order; a wildcard matches a word; a backtick keyword is literal text. RGX and WLD without a field are matched against the raw log, which an event need not have among its fields: a box."
+code = "A test over every value of the event: the guide says that it is performed across all fields, and also that it is performed against the raw log, which an event need not have (#5456). Its words may be anywhere, in any order; a wildcard matches a word; a backtick keyword is literal text. RGX and WLD without a field are matched against the raw log, which an event need not have among its fields: a box."
 status = "documented"
 source = "https://docs.exabeam.com/search/performing-searches/advanced-search/free-text-search"
 

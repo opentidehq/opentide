@@ -385,9 +385,11 @@ fn worded(holds: Holds, value: &Scalar) -> Reading {
         }
         _ => {}
     }
-    if !value.quoted && (is_ipv4(&value.text) || is_ipv6(&value.text)) {
+    if (!value.quoted || matches!(holds, Holds::Address))
+        && (is_ipv4(&value.text) || is_ipv6(&value.text))
+    {
         return Reading::Either(
-            "unquoted_address",
+            "address",
             Sought::Words(text),
             Sought::Address(value.text.clone()),
         );
@@ -1079,7 +1081,7 @@ mod tests {
             (
                 Holds::Address,
                 "10.0.0.1",
-                "Either(\"unquoted_address\", Words(\"10.0.0.1\"), Address(\"10.0.0.1\"))",
+                "Either(\"address\", Words(\"10.0.0.1\"), Address(\"10.0.0.1\"))",
                 "Is(Text(\"10.0.0.1\"))",
             ),
             (

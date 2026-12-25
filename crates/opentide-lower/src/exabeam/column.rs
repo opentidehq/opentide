@@ -289,8 +289,25 @@ mod tests {
         ] {
             assert_eq!(told(&Column::of_event(written)), (name, holds, None));
         }
-        assert_eq!(Column::of_event("SRC_IP").name, "src_ip");
-        assert_eq!(Column::of_event("SRC_IP").holds, Holds::Address);
+    }
+
+    /// One field of each type that the Common Information Model has.
+    #[test]
+    fn a_field_holds_what_the_catalogue_says() {
+        for (written, holds) in [
+            ("Access", Holds::Text),
+            ("DEST_PORT", Holds::Number),
+            ("is_executable", Holds::Bool),
+            ("start_time", Holds::Time),
+            ("SRC_IP", Holds::Address),
+            ("added_permissions", Holds::List),
+        ] {
+            let column = Column::of_event(written);
+            assert_eq!(
+                (column.name, column.holds),
+                (written.to_ascii_lowercase(), holds)
+            );
+        }
     }
 
     #[test]

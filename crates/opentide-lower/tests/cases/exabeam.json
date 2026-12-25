@@ -5095,33 +5095,68 @@
   ]
  },
  {
-  "name": "a_question_mark_of_wld_is_a_line_break_too",
-  "query": "user:WLD(\"a?b\")",
-  "covers": [
-   "function::WLD"
-  ],
+  "name": "a_quoted_address_on_an_address_field_0",
+  "query": "src_ip:\"10.1.0.2\"",
+  "covers": [],
   "says": "hand",
-  "source": "no page speaks of line breaks",
+  "source": "the guide groups addresses with strings, and ranges show they are stored as addresses",
   "events": [
    {
     "fields": {
-     "user": "a\nb"
+     "src_ip": "10.1.0.2"
     }
    },
    {
     "fields": {
-     "user": "a-b"
+     "src_ip": "10.2.0.1"
     }
    },
    {
     "fields": {
-     "user": "ab"
+     "src_ip": "10.1.0.20"
     }
    }
   ],
+  "environment": {
+   "open": {
+    "exabeam:address": 0
+   }
+  },
   "ids": [
    "a",
    "b"
+  ]
+ },
+ {
+  "name": "a_quoted_address_on_an_address_field_1",
+  "query": "src_ip:\"10.1.0.2\"",
+  "covers": [],
+  "says": "hand",
+  "source": "the guide groups addresses with strings, and ranges show they are stored as addresses",
+  "events": [
+   {
+    "fields": {
+     "src_ip": "10.1.0.2"
+    }
+   },
+   {
+    "fields": {
+     "src_ip": "10.2.0.1"
+    }
+   },
+   {
+    "fields": {
+     "src_ip": "10.1.0.20"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:address": 1
+   }
+  },
+  "ids": [
+   "a"
   ]
  }
 ]

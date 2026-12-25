@@ -5,7 +5,7 @@
 //! every text. Whether a text is an address is the standard library's to say.
 
 use opentide_exabeam::check::parse_ip;
-use opentide_mir::{Value as Read, read_number};
+use opentide_mir::{Value as Read, read_number, time};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Value;
 use vstd::prelude::*;
@@ -294,9 +294,9 @@ pub fn end(holds: Holds, of: &Scalar) -> Option<End> {
         if !matches!(holds, Holds::Time) {
             return Some(End::At(As::Number, Bound::Number(n)));
         }
-        // Fewer digits would be a day of 1970, or a number of seconds.
+        // Fewer digits are no instant to Exabeam's own checks.
         return match n {
-            Num::Int(ms) if characters(&of.text).len() >= 10 => {
+            Num::Int(ms) if ms >= 1_000_000_000 => {
                 let at = ms.checked_mul(1_000_000)?;
                 Some(End::At(As::Time, Bound::Time(at)))
             }
@@ -306,8 +306,8 @@ pub fn end(holds: Holds, of: &Scalar) -> Option<End> {
     if is_ipv4(&of.text) {
         Some(End::At(As::Ip, Bound::Text(of.text.clone())))
     } else {
-        let time = zoned(&of.text)?;
-        Some(End::At(As::Time, Bound::Text(time)))
+        let at = time(&zoned(&of.text)?)?;
+        Some(End::At(As::Time, Bound::Time(at)))
     }
 }
 
@@ -357,6 +357,20 @@ mod tests {
     }
 
     #[test]
+    fn an_address_is_of_one_version() {
+        for (of, four, six) in [
+            ("10.0.0.1", true, false),
+            ("fe80::1", false, true),
+            ("::ffff:10.0.0.1", false, true),
+            ("10.0.0", false, false),
+            ("10.0.0.0/8", false, false),
+            ("", false, false),
+        ] {
+            assert_eq!((is_ipv4(of), is_ipv6(of)), (four, six), "{of}");
+        }
+    }
+
+    #[test]
     fn a_network_has_its_address_before_the_slash() {
         assert_eq!(before_slash("10.0.0.0/8").as_deref(), Some("10.0.0.0"));
         assert_eq!(before_slash("/").as_deref(), Some(""));
@@ -375,7 +389,14 @@ mod tests {
             at(Holds::Time, "1700000000000"),
             Some(End::At(As::Time, Bound::Time(1_700_000_000_000_000_000)))
         ));
-        for token in ["170000000", "1700000000000.5", "99999999999999", "x"] {
+        for token in [
+            "170000000",
+            "-1700000000000",
+            "2026-99-99T99:99:99",
+            "1700000000000.5",
+            "99999999999999",
+            "x",
+        ] {
             assert!(at(Holds::Time, token).is_none(), "{token}");
         }
         assert!(matches!(
@@ -384,7 +405,7 @@ mod tests {
         ));
         assert!(matches!(
             at(Holds::Time, "'2026-01-02T03:04:05'"),
-            Some(End::At(As::Time, Bound::Text(of))) if of == "2026-01-02T03:04:05Z"
+            Some(End::At(As::Time, Bound::Time(1_767_323_045_000_000_000)))
         ));
     }
 }

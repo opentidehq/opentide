@@ -1088,6 +1088,37 @@ mod tests {
             .count()
     }
 
+    /// The session is told of every connective, so a plan that has none of a query's
+    /// is not taken for it.
+    #[test]
+    fn a_plan_without_the_connectives_is_no_module_of_the_query() {
+        for (query, lost) in [
+            (r#"user:"a" OR host:"b""#, true),
+            (r#"user:"a" AND host:"b""#, true),
+            (r#"NOT user:"a""#, true),
+            (r#"user:"a""#, false),
+        ] {
+            let tree = syntax_tree(query).unwrap();
+            let mut told = Lowering {
+                session: Session::new(profile().unwrap(), query),
+                profile: profile().unwrap(),
+                query,
+                each: None,
+                shown: Shown::default(),
+                tables: Vec::new(),
+                order: None,
+                named: None,
+                limited: false,
+            };
+            told.outline(&tree);
+            let all = ByteSpan::new(0, query.len());
+            let none = Predicate::literal(crate::words::Truth::False);
+            let plan = told.placed_plan(events().filter(none), all);
+            let done = told.session.finish_boxing(plan).unwrap();
+            assert_eq!(done.gave_up.is_some(), lost, "{query}");
+        }
+    }
+
     /// The events, the filter, and for a search the limit of what it returns.
     #[test]
     fn a_query_of_one_filter_reads_filters_and_limits() {

@@ -365,6 +365,22 @@ mod tests {
             ("a:RGXi(\"b\")", r#"a Loose Call("RGXi", ["\"b\""])"#),
             ("RGX(\"b\")", r#"RGX["\"b\""]"#),
             ("user IN \"T\".\"C\"", r#"user in ["T", "C"]"#),
+            ("a==\"b\"", r#"a Exact One("\"b\"")"#),
+            ("a:<5", r#"a Lt One("5")"#),
+            ("a != 5", r#"a Unequal One("5")"#),
+            ("a:[1 to 5]", r#"a Loose Range(false, false, ["1", "5"])"#),
+            ("a:[1 TO 5}", r#"a Loose Range(false, true, ["1", "5"])"#),
+            (
+                "a:RGX(\"b\", \"c\")",
+                r#"a Loose Call("RGX", ["\"b\"", "\"c\""])"#,
+            ),
+            ("a:(\"b\", \"b\")", r#"a Loose List(["\"b\"", "\"b\""])"#),
+            // The first term of parentheses is joined as they are.
+            ("\"z\" (\"a\" AND \"b\")", r#"["z" ~ ("a") & ("b")]"#),
+            (
+                "\"a\" OR \"b\" OR \"c\" OR \"d\" OR \"e\"",
+                r#"["a" | "b" | "c" | "d" | "e"]"#,
+            ),
         ] {
             assert_eq!(line(&of(query)), parts, "{query}");
         }

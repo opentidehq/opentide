@@ -4,7 +4,11 @@
 //!
 //! An event is found or it is not. What stands in quotation marks is the guide's
 //! or the profile's. Where Exabeam's pages do not say what a form finds, the
-//! profile lists what it may be: `other` is the second of two.
+//! profile lists what it may be: `other` is the second of two. Where they say two
+//! things, or a module cannot say what they do, #5456 lists it.
+//!
+//! It is of a query that Exabeam's own checks accept (`opentide_exabeam::check`). Of
+//! one that they refuse it says what the lowering makes, which nobody runs.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -29,7 +33,8 @@ use opentide_semantics::number::is_finite;
 use opentide_semantics::test::{converted, in_network};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
-    Asks as Matches, Piece, contains, cut, fold, glob, joined, read_number, regex_matches, words,
+    Asks as Matches, Piece, contains, cut, fits, fold, glob, joined, read_number, read_time,
+    regex_matches, words,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{
@@ -112,7 +117,7 @@ pub open spec fn unsaid_of(q: Asked, name: Text, form: Text) -> bool {
 }
 
 // ---- Fields
-/// A name in lower case: "the console takes a field in any case".
+/// A name in lower case: the guide writes one field as `product` and `Product`.
 pub open spec fn lower(name: Text) -> Text {
     fold(Case::Ascii, name)
 }
@@ -329,8 +334,8 @@ pub open spec fn keyword(of: Text) -> Option<Text> {
     }
 }
 
-/// Whether they are around a part of it. "The guide has them around a whole value
-/// only."
+/// Whether they are around a part of it: the guide has them around a whole value
+/// only.
 pub open spec fn part_keyword(of: Text) -> bool {
     quoted(of) && ticks(body(of)) > 0 && keyword(of) is None
 }
@@ -459,7 +464,8 @@ pub open spec fn field_words(q: Asked) -> Cut {
     }
 }
 
-/// The same of free text: "`-` separates, whether `_` does is open".
+/// The same of free text, where `web` finds `web-north`; whether `_` separates is
+/// open.
 pub open spec fn text_words(q: Asked) -> Cut {
     if other(q, "text_underscore"@) {
         Cut::Underscore
@@ -481,7 +487,8 @@ pub open spec fn has_words(of: Cut, case: Case, s: Text, value: Text) -> bool {
 }
 
 /// What a character of a pattern asks for: "`*` represents zero or more characters",
-/// "`?` represents a match for any 1 character".
+/// "`?` represents a match for any 1 character (besides line terminators)". A
+/// module's `?` takes a line end too (#5456).
 pub open spec fn piece(of: Glyph, case: Case) -> Piece {
     match of {
         Glyph::Wild('*') => Piece::Run,
@@ -584,9 +591,10 @@ pub open spec fn is_worded(q: Asked, of: Named, value: Text, at: ByteSpan) -> bo
         } else {
             is_word_match(q, of, text)
         }
-    } else if !quoted(value) && (is_ipv4(text) || is_ipv6(text)) {
-        // "An unquoted address, between words and an address."
-        if other(q, "unquoted_address"@) {
+    } else if (!quoted(value) || of.holds is Address) && (is_ipv4(text) || is_ipv6(text)) {
+        // The guide "groups addresses with strings, which match by words, and ranges
+        // show they are stored as addresses".
+        if other(q, "address"@) {
             is_value(q, of, As::Ip, Value::Str(text))
         } else {
             is_word_match(q, of, text)
@@ -621,8 +629,8 @@ pub open spec fn is_loosely(q: Asked, of: Named, value: Text, at: ByteSpan) -> b
         } else if part_keyword(value) {
             unsaid(q, "`"@, at)
         } else if slashed(value) is Some && !other(q, "slash_value"@) {
-            // "A value between slashes may be a regular expression or a literal
-            // path: the guide has both."
+            // The guide has a regular expression between slashes, and rules that Exabeam
+            // publishes have a literal path there.
             is_regex_match(q, of, slashed(value)->0, None, at)
         } else {
             is_worded(q, of, value, at)
@@ -891,9 +899,9 @@ pub open spec fn end_of(of: Named, bound: Text) -> Option<End> {
             Some(End::At(As::Number, n))
         } else {
             match n {
-                // Fewer digits would be a day of 1970, or a number of seconds.
-                Value::Int(ms) if text.len() >= 10 && -0x8000_0000_0000_0000 <= ms * 1_000_000
-                    <= 0x7fff_ffff_ffff_ffff => Some(
+                // Fewer than ten digits are no instant to Exabeam's own checks, which
+                // `opentide_exabeam::check` follows.
+                Value::Int(ms) if ms >= 1_000_000_000 && fits(ms * 1_000_000) => Some(
                     End::At(As::Time, Value::Time(ms * 1_000_000)),
                 ),
                 _ => None,
@@ -903,7 +911,11 @@ pub open spec fn end_of(of: Named, bound: Text) -> Option<End> {
         Some(End::At(As::Ip, Value::Str(text)))
     } else {
         match zoned(text) {
-            Some(time) => Some(End::At(As::Time, Value::Str(time))),
+            // One that names no real day, or that a module cannot hold, is none.
+            Some(time) => match read_time(time) {
+                Some(at) if fits(at) => Some(End::At(As::Time, Value::Time(at))),
+                _ => None,
+            },
             None => None,
         }
     }
@@ -1079,8 +1091,9 @@ pub open spec fn all_values(q: Asked) -> Seq<Value> {
     leaves(Value::Map(q.row.filter(|c: (Text, Value)| !own(c.0))))
 }
 
-/// "The search is performed across all fields being analyzed": the text of the
-/// event, one value behind the other. Its words may be in different ones.
+/// The search is performed "across all fields being analyzed": the text of the event,
+/// one value behind the other. Its words may be in different ones. The page also has
+/// "against the raw log data", which an event need not have among its fields (#5456).
 pub open spec fn event_text(q: Asked) -> Text {
     joined(all_values(q).map_values(|v: Value| as_text(v)->0), " "@)
 }
