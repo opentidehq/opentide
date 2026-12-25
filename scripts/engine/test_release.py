@@ -1155,21 +1155,20 @@ class ReleaseWorkflowTest(unittest.TestCase):
         builds = {"native", "wasm", "sources"}
         self.assertEqual(needs("assemble"), builds)
         # vscode-extension's tests run on the assembled assets (#4099, #4885).
-        for job in ("smoke", "vscode-extension", "av-scan", "av-defender"):
+        # `vscode-extension-owed` reports what that repository has to change (#4907).
+        after_assemble = (
+            "smoke",
+            "vscode-extension",
+            "vscode-extension-owed",
+            "av-scan",
+            "av-defender",
+        )
+        for job in after_assemble:
             self.assertEqual(needs(job), {"assemble"}, job)
         self.assertEqual(needs("smoke-sources"), {"sources"})
         self.assertEqual(
             set(built),
-            {
-                "plan",
-                *builds,
-                "assemble",
-                "smoke",
-                "smoke-sources",
-                "vscode-extension",
-                "av-scan",
-                "av-defender",
-            },
+            {"plan", *builds, "assemble", "smoke-sources", *after_assemble},
         )
         # Each of the six platforms; then the sdist and the crate packages,
         # built from source; the PyPI dist's shape in `assemble`.

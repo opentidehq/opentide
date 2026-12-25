@@ -388,6 +388,14 @@ strip = "symbols"
 inherits = "release"
 opt-level = "s"
 
+# The browser module (`scripts/engine/build-wasm.sh browser`, the release's `opentide-wasm-web`): a page
+# downloads it and the `.vsix` carries it, so it is optimised for size too. Against opt-level 3 it is
+# 16% smaller (16.8 to 14.2 MB, 7.35 to 6.20 MB deflated). On a 265-object workspace under Node, reading
+# the workspace and checking it takes the same time within noise and an edit 4 ms longer (42 to 46 ms).
+[profile.wasm-web]
+inherits = "release"
+opt-level = "s"
+
 # The WASI build of the command line (`scripts/engine/build-wasm.sh cli`), the
 # one module the VS Code extension runs (ADR 0007's amendment): optimised for
 # size, as the `.vsix` is held to 15 MiB, and `s`, not `z`, because the extension's

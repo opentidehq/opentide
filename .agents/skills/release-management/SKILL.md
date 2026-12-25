@@ -115,6 +115,14 @@ Its notes are `.github/release-notes/v1.0.0-rc.N.md` when that file exists (a sh
 
 **A build to test, nothing published.** release-check.yml's `release` job (`release-pipeline.yml`; nightly, release PR, Run workflow on release-check.yml) keeps the wheels (`wheels-<platform>`) and npm tarballs (`npm-packages`) of a development version for 14 days: `gh run download <run-id> -R opentidehq/opentide -n wheels-linux-x64`, then `uv pip install opentide-*.whl`; `npm install ./2-package/opentide-opentide-*.tgz ./1-native/opentide-opentide-<platform>-*.tgz`. With a Rust toolchain: `uv tool install "git+https://github.com/opentidehq/opentide@<ref>"`.
 
+**The repositories that follow a release.** Before Step 1, read what the last nightly said of them, in its issue ("Nightly CI failure") or its run's summary. The run must hold what the release ships; else Run **Nightly** on `development`. Each red job below is answered before the release, never after it:
+
+| Job | A failure is | Do |
+|-----|--------------|----|
+| `vscode-extension (<suite>, <platform>)` | A defect here, or a test of the extension that a deliberate change broke | It blocks Publish. Fix it here, or merge the test's change into the extension |
+| `What vscode-extension owes this build` | A change the extension has to make; its summary lists each | It does not block Publish, so nothing else will stop you: open the pull request on opentidehq/vscode-extension, merge it, and run the job again |
+| `Companions (opentidehq/skills)`, `(opentidehq/library)`, `(opentidehq/explorer)` | A defect here, or a change that repository has to make | Fix the defect here. For a change, open the pull request there. One its CI can take on the published version merges now; one it cannot (skills: use the platform's `next` in `coverage.json`) says so and merges right after the release |
+
 ### Step 1 — Prepare notes PR (must merge to `development` first)
 
 Create a `docs:` (or `chore:`) PR against `development`.

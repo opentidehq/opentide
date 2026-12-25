@@ -80,8 +80,9 @@ module it runs.
   module and each licence file match their digests, and the module is WebAssembly. It fails when the
   extension's licence set (`WASI_LICENCES`) and the script's differ. Every release build
   runs it against the extension's main (release-pipeline.yml's `vscode-extension`), then the
-  extension's tests on the assets it prepared, under every host it has: VS Code for the Web, both
-  values of `opentide.wasi.host`, and the browser engine.
+  extension's tests on the assets it prepared and the run's wheel, on Linux, macOS and Windows, under
+  every host it has: VS Code for the Web, the command line, both values of `opentide.wasi.host`, and
+  the browser engine.
 - **A new release is a new pin**: the URL's tag and the digest change together, and nothing else
   about the module's name does.
 
