@@ -2,7 +2,7 @@
 //! `state`" (specs/mir.md, "Plans").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::{all_held, lemma_plan};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::plan;
 use vstd::prelude::*;
@@ -60,7 +60,7 @@ use crate::table::lines_of;
 #[cfg(verus_keep_ghost)]
 use crate::value::record_of;
 #[cfg(verus_keep_ghost)]
-use crate::view::{columns_of, keyed_of, ordering_of, plan_of};
+use crate::view::{columns_of, keyed_of, module_of, ordering_of, plan_of};
 
 verus! {
 
@@ -229,6 +229,7 @@ fn of_partition(
     let Plan::Scan { order, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let found = rows_ordered(w, order, ways, table, rows, at);
     proof_decl! {
         let ghost given = to_stood(found);
@@ -350,6 +351,7 @@ fn scan_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result<
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let how = how_keyed(w, partition)?;
     let ways = ways(w, order)?;
     let found = grouped(w, partition, how, rows, at);
@@ -424,6 +426,7 @@ pub(crate) fn scan(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, E
     let Plan::Scan { input, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     proof! { lemma_scan_node(*w, at, *p); }
     let rows = match table(w, input, at) {
         Ok(rows) => rows,

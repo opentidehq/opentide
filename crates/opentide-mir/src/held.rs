@@ -999,6 +999,16 @@ pub proof fn lemma_alert(m: means::Module, rule: Alert)
     }
 }
 
+/// What has parts of a module that are held is a well-formed one.
+pub proof fn lemma_well_formed(m: means::Module, of: Parts)
+    requires
+        are_parts(m, of),
+    ensures
+        well_formed(m),
+{
+    reveal(are_parts);
+}
+
 /// What the evaluator uses of these.
 pub broadcast group held_parts {
     lemma_both,

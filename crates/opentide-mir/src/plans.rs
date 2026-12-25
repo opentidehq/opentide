@@ -1,7 +1,10 @@
 //! The table of a plan (specs/mir.md, "Plans").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::{
+    all_held, lemma_both, lemma_each_column, lemma_each_plan, lemma_each_row, lemma_named,
+    lemma_plan, lemma_well_formed,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::{
     one_predicate, one_term, plan, plans_under, reach_terms, set_terms,
@@ -13,7 +16,7 @@ use opentide_semantics::env::{Fate, Scope as Sees, Table, Tuple, each, each_row,
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::*;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::formed::extends;
+use opentide_semantics::formed::{extends, rows_well};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::lineage::each_same;
 #[cfg(verus_keep_ghost)]
@@ -390,6 +393,7 @@ fn filtered(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
     let Plan::Filter { input, condition } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     proof! { lemma_filter_node(*w, at, plan_of(*p)); }
     let rows = match table(w, input, at) {
         Ok(rows) => rows,
@@ -443,6 +447,7 @@ fn with_columns(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ende
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     proof! { lemma_map_node(*w, at, plan_of(*p)); }
     proof_decl! {
         let ghost node = map_node(columns_of(*set), naming_if(*keep), naming_of(*drop));
@@ -475,6 +480,7 @@ fn united(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
     let Plan::Union { inputs, tag } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     proof! { lemma_union_plan(*w, at, plan_of(*p)); }
     let of = tables(w, inputs, at)?;
     union(&of, tag)
@@ -494,6 +500,7 @@ fn written(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
     let Plan::Write { input, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let r = table(w, input, at);
     proof! {
         assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
@@ -578,6 +585,9 @@ fn window_of(w: &Here<'_>, window: &Reach, at: Scope<'_>) -> Result<(Value, Valu
         Reach::Run => Ok((time(w.times.start), time(w.times.end), w.edges)),
         Reach::All => Ok((Value::Missing, Value::Missing, Edges::RightOpen)),
         Reach::Between(from, to) => {
+            proof! {
+                lemma_both(module_of(*w.module), one_term(term_of(*from)), one_term(term_of(*to)));
+            }
             let from = term(w, from, at)?;
             let to = term(w, to, at)?;
             Ok((from, to, Edges::RightOpen))
@@ -596,6 +606,7 @@ fn window_of(w: &Here<'_>, window: &Reach, at: Scope<'_>) -> Result<(Value, Valu
     decreases w.left, *p, 0nat,
 )]
 fn events(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let mut one: Vec<String> = Vec::new();
     let (names, clock, window) = match p {
         Plan::Source {
@@ -731,6 +742,11 @@ fn referred(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
     };
     let found = plan_named(w.module, plan);
     proof! {
+        // The module is well formed, so the name is one of its plans.
+        let m = module_of(*w.module);
+        lemma_plan(m, *p);
+        lemma_well_formed(m, opentide_semantics::part::plan(plan_of(*p)));
+        lemma_named(m, plan@);
         assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies #[trigger] formal::table(
             f,
             plan_of(*p),
@@ -1038,6 +1054,7 @@ fn expand(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     proof! { lemma_expand_node(*w, at, plan_of(*p)); }
     proof_decl! {
         let ghost of = Expands {
@@ -1148,6 +1165,7 @@ fn hop(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     proof! { lemma_hop_node(*w, at, plan_of(*p)); }
     proof_decl! {
         let ghost of = Hops {
@@ -1386,6 +1404,7 @@ pub(crate) fn set_values(
         decreases set@.len() - i,
     ))]
     while i < set.len() {
+        proof! { broadcast use lemma_each_column; }
         let made = term(w, &set[i].1, at);
         proof! {
             assert(columns_of(*set)[i as int] == (set@[i as int].0@, term_of(set@[i as int].1)));
@@ -1567,6 +1586,14 @@ fn values(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
         decreases rows@.len() - i,
     ))]
     while i < rows.len() {
+        proof! {
+            // A row of the node has as many terms as there are columns.
+            let m = module_of(*w.module);
+            lemma_plan(m, *p);
+            reveal(rows_well);
+            assert(rows_of(*rows)[i as int] == terms_of(rows@[i as int]));
+            lemma_each_row(m, *rows, i as int);
+        }
         if rows[i].len() != columns.len() {
             return Err(Ended::Lacks(Lacks::Module));
         }
@@ -1634,6 +1661,7 @@ pub(crate) fn tables(w: &Here<'_>, xs: &Vec<Plan>, at: Scope<'_>) -> Result<Vec<
         decreases xs@.len() - i,
     ))]
     while i < xs.len() {
+        proof! { broadcast use lemma_each_plan; }
         let made = table(w, &xs[i], at);
         proof! {
             assert(plans_of(*xs)[i as int] == plan_of(xs@[i as int]));
