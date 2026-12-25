@@ -1,0 +1,10 @@
+[[known]]
+target = "lower"
+input = "known/lower/kql-nested-arguments-without-a-type"
+issue = 5403
+
+[[class]]
+target = "lower"
+code = "lower_size"
+issue = 5403
+reason = "a function that writes an argument more than once doubles the module at each level of nesting"

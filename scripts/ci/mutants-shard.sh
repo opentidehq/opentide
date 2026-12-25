@@ -62,7 +62,8 @@ case "${kind}" in
     ;;
   *) die "MUTANTS_KIND ${kind} is neither tests nor spec" ;;
 esac
-python3 scripts/ci/nightly_mutants.py exclude-args ${select[@]+"${select[@]}"} > "${RUNNER_TEMP}/mutants-proved.txt" \
+python3 scripts/ci/nightly_mutants.py exclude-args --diff mutants-plan/mutants.diff \
+  ${select[@]+"${select[@]}"} > "${RUNNER_TEMP}/mutants-proved.txt" \
   || die "the proved functions could not be listed"
 mapfile -t proved < "${RUNNER_TEMP}/mutants-proved.txt"
 if [ "${kind}" = spec ] && [ "${#proved[@]}" -eq 0 ]; then

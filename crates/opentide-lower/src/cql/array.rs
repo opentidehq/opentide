@@ -365,6 +365,8 @@ impl Lowerer<'_> {
         if !call.only(&["field", "strip"])
             || call.flag(self.query, "strip", false) != Some(false)
             || field.is_empty()
+            // A field that is no name would be read as `_events`.
+            || (call.get("field").is_some() && call.literal(self.query, "field").is_none())
             || self.of_objects(&field)
         {
             return self.box_call(call, flow, at);

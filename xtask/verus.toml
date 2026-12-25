@@ -65,7 +65,8 @@ verified = [
   # `parser`: accepts exactly the queries `grammar` does (#5188).
   "opentide-esql",
   # `check`: the tables' scopes, each node's parent and the functions over
-  # it, read from an abstract preorder (#2671).
+  # it, read from an abstract preorder (#2671);
+  # `parser`: accepts exactly the queries `grammar` does (#5185).
   "opentide-kql",
   # `lexer`: the memo's scans answer as the scans without it do, and end
   # after their start on a char boundary (#2639).

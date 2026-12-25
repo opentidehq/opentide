@@ -461,6 +461,9 @@ impl Lower<'_> {
                 after.push((name, made));
             }
         }
+        if !super::pipeline::named_once(&names) {
+            return self.boxed_stage(table, "group", Why::Unsupported, at);
+        }
         let by: Vec<String> = keys.iter().map(|(name, _)| name.clone()).collect();
         let grouped = !keys.is_empty();
         let keys = group_keys(keys);

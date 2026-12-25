@@ -1,10 +1,10 @@
 ---
 source: crates/opentide-lower/tests/common/mod.rs
 ---
-1112 queries: 886 with neither, 5 with a box, 221 with an open value
-   207  open eql:ties
-    18  open eql:unmapped
+1121 queries: 867 with neither, 8 with a box, 249 with an open value
+   231  open eql:ties
+    22  open eql:unmapped
+     5  box string (unsupported)
      3  box substring (unsupported)
      1  box indexOf (unsupported)
-     1  box string (unsupported)
      1  open eql:until

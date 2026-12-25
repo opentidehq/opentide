@@ -382,7 +382,11 @@ impl<'r> Rules<'r> {
         let Some(at) = condition.aggregation else {
             return plan;
         };
-        let of = Boxed::new("aggregation", Why::Unsupported, Vec::new());
+        let of = Boxed::new(
+            "aggregation",
+            Why::Unsupported,
+            vec![Argument::Of(Term::text(session.written(at)))],
+        );
         Plan::boxed(of, vec![plan], crate::words::BoxRows::Any).at(session.place(at), session.via())
     }
 
