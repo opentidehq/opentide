@@ -175,7 +175,7 @@ type Held<'a> = &'a dyn Fn(&Path) -> Option<&'a Document>;
 
 /// The documents `index` holds for the files `keep` takes, by path: a
 /// duplicate's displaced file's over its object's, the last of each when
-/// several name a file, as [`Sources`] reads the index.
+/// several name a file.
 pub fn documents(
     index: &Index,
     keep: &dyn Fn(&Path) -> bool,

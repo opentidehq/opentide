@@ -2930,7 +2930,9 @@ mod tests {
             },
         )
         .unwrap();
-        let file = PathBuf::from("/ws/objects/rules/rule-0007.yaml");
+        // In the middle: a walk from either end goes over half the files.
+        const EDITED: usize = RULES / 2;
+        let file = PathBuf::from(format!("/ws/objects/rules/rule-{EDITED:04}.yaml"));
         let selection = Selection {
             files: vec![file.to_string_lossy().into_owned()],
             ..Selection::default()
@@ -2942,17 +2944,20 @@ mod tests {
         });
         let findings = ws.editor_lint(Some(std::slice::from_ref(&file)));
         assert!(!findings.is_empty(), "no finding to place");
-        // Each key after the first: lint goes over the files twice (is the
-        // file one of them, and which are reported on). A finding's file is
-        // looked up, not looked for among them all, which was 1 ms of a key at
-        // 5,000 objects.
+        // Each key after the first: lint goes over the files up to the edited
+        // one (is it one of them), then over all (which are reported on). Any
+        // other file is looked up, not looked for among them all, which was
+        // 1 ms of a key at 5,000 objects (#5197).
         let first = CALLS.get();
-        assert_eq!(
-            ws.editor_lint(Some(std::slice::from_ref(&file))).len(),
-            findings.len()
-        );
+        let again = ws.editor_lint(Some(std::slice::from_ref(&file)));
+        assert_eq!(again.len(), findings.len());
         let linted = CALLS.get() - first;
-        assert!(linted <= 2 * RULES + 4, "{linted} comparisons by lint");
+        let walks = EDITED + 1 + RULES;
+        assert!(linted <= walks + 4, "{linted} comparisons by lint");
+        let first = CALLS.get();
+        let held = ws.held(&HashSet::from([file.clone()]));
+        assert_eq!(held, std::slice::from_ref(&file));
+        assert_eq!(CALLS.get(), first, "`held` looks its files up");
         assert_eq!(validation.report.stats.objects_checked, 1);
         assert!(
             findings.iter().all(|finding| finding
