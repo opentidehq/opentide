@@ -627,6 +627,7 @@ fn helpers_read_multi_byte_text() {
     assert!(occurs_delimited("é😀 x é😀", "é😀"));
     assert_eq!(leading_bool_op(" \u{a0}and x"), Some((3, 6)));
     assert_eq!(leading_bool_op("\t and (x"), Some((2, 5)));
+    assert_eq!(leading_bool_op("\u{8} or\u{8}x"), Some((2, 4)));
 }
 
 mod event_code_tests {

@@ -747,6 +747,73 @@ fn many_divisions_lack_budget() {
     ));
 }
 
+/// This many columns, each the same call of an event's text or time.
+fn calls_on_events(many: usize, of: &Json, text: &str, budget: u64) -> Result<(), Lacks> {
+    let set: Vec<Json> = (0..many).map(|i| json!([format!("c{i}"), of])).collect();
+    let map = json!({"node": "map", "input": source(), "set": set});
+    let trace = events(20, |i| {
+        vec![
+            (
+                "at".to_owned(),
+                Value::Time(i64::try_from(i).unwrap() * MINUTE),
+            ),
+            ("t".to_owned(), Value::Str(text.to_owned())),
+        ]
+    });
+    given(&json!({"main": map}), &trace, Some(budget)).map(|_| ())
+}
+
+/// A digest reads every byte many times over, and a format is read again for
+/// each date. A row of an ordinary rule has a few of each.
+#[test]
+fn digests_and_dates_take_the_steps_they_need() {
+    let long = "4a4a".repeat(2_500);
+    let days = "%A".repeat(500);
+    let named = "%B".repeat(500);
+    let month = "January".repeat(500);
+    let zone = "Europe/Paris";
+    let on = |name: &str, with: &Json| {
+        let mut of =
+            json!({"call": name, "args": [field(if name == "format_time" { "at" } else { "t" })]});
+        of.as_object_mut()
+            .unwrap()
+            .extend(with.as_object().unwrap().clone());
+        of
+    };
+    let digest = on("hash", &json!({"algorithm": "sha512"}));
+    let hexadecimal = on("hex_decode", &json!({}));
+    let written = on("format_time", &json!({"format": days, "zone": zone}));
+    let read = on("parse_time", &json!({"format": named, "zone": zone}));
+    for (of, text, budget) in [
+        (&digest, &long, 150_000),
+        (&hexadecimal, &long, 100_000),
+        (&written, &long, 200_000),
+        (&read, &month, 200_000),
+    ] {
+        let many = calls_on_events(100, of, text, budget);
+        assert!(matches!(many, Err(Lacks::Budget)), "{:.80}", of.to_string());
+        let few = calls_on_events(5, of, text, budget);
+        assert!(few.is_ok(), "{:.80}", of.to_string());
+    }
+}
+
+/// The hours of a rule are in a zone, whose file each run reads for each of them.
+#[test]
+fn many_hours_in_which_no_run_is_lack_budget() {
+    let never = json!({"days": [1, 2, 3, 4, 5, 6, 7], "from": "03:00", "to": "03:01", "zone": "Europe/Paris"});
+    let plans = json!({"main": source()});
+    let mut trace = events(1, scattered);
+    let end = trace.times[0];
+    trace.times = (0..100).map(|run| end + run).collect();
+    for (hours, enough) in [(1, true), (200, false)] {
+        let alert = json!({"schedule": {"every": "1m", "lookback": "1m"}, "unit": "row",
+            "active": vec![never.clone(); hours]});
+        let r = raised(&plans, &alert, &trace, Some(20_000));
+        assert_eq!(r.is_ok(), enough, "{hours} hours");
+        assert!(enough || matches!(r, Err(Lacks::Budget)));
+    }
+}
+
 /// Later runs compare every event with every alert that they know.
 #[test]
 fn events_that_known_alerts_consume_lack_budget() {

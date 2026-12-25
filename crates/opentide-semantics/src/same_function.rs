@@ -1,5 +1,4 @@
 //! Each function that a term calls reads the same in the canonical form.
-
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -350,6 +349,17 @@ same! {
         lemma_only(j, call_keys(keys));
     }
 }
+verus! {
+
+/// A character set, which is a text.
+proof fn lemma_charset()
+    ensures
+        forall|v: Json| a_charset(v) is Some ==> #[trigger] a_charset(canonical(v)) == a_charset(v),
+{
+    reveal(a_charset);
+}
+
+} // verus!
 same! {
     /// `url_decode`.
     lemma_url_decode(r, q, j) of [url_decode_form(r, j)] => [url_decode_form(q, canonical(j))],
@@ -362,6 +372,7 @@ same! {
         lemma_only(j, call_keys(keys));
         letters!["url_decode" "cast"];
         lemma_on_fail(j);
+        lemma_charset();
     }
 }
 same! {
@@ -375,6 +386,7 @@ same! {
         lemma_only(j, call_keys(keys));
         letters!["base64_decode" "cast"];
         lemma_on_fail(j);
+        lemma_charset();
     }
 }
 same! {
@@ -389,6 +401,7 @@ same! {
         lemma_only(j, call_keys(keys));
         letters!["hex_decode" "cast"];
         lemma_on_fail(j);
+        lemma_charset();
     }
 }
 same! {

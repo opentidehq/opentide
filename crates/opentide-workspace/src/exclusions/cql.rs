@@ -82,7 +82,12 @@ pub(super) fn assemble<'q>(base: &'q str, terms: &[Term<'_>]) -> Stitched<'q> {
         });
     for (at, stage) in networks.chain(raws) {
         query = query.glue(pipe).entry(at, stage);
-        pipe = "\n| ";
+        // A `raw` may end with `|` too.
+        pipe = if opentide_cql::ending(stage).trailing_pipe {
+            "\n"
+        } else {
+            "\n| "
+        };
     }
     query
 }
@@ -211,4 +216,151 @@ pub(super) fn errors(query: &str) -> Vec<(String, String)> {
         .filter(|diagnostic| diagnostic.severity == Severity::Error)
         .map(|diagnostic| (diagnostic.code, diagnostic.message))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use opentide_core::codes;
+    use opentide_core::json::Json;
+    use opentide_schema::platforms::PlatformId;
+
+    use super::{errors, raw_fault};
+    use crate::exclusions::{Target, compile_written};
+
+    fn compiled(entries: &str) -> Result<String, Vec<String>> {
+        let entries = entries.replace("{\"name", "{\"reason\": \"r\", \"owner\": \"o\", \"name");
+        let entries = Json::parse(&entries).expect("json");
+        let target = Target::of(PlatformId::Crowdstrike, None, "rule r");
+        compile_written(
+            "#event_simpleName=ProcessRollup2\n",
+            Some(&entries),
+            &target,
+            "prod",
+            jiff::civil::date(2026, 1, 1),
+        )
+        .map_err(|findings| findings.into_iter().map(|f| f.message).collect())
+    }
+
+    #[test]
+    fn the_matches_are_one_negated_filter_then_each_network_and_raw_is_a_stage() {
+        let entries = r#"[
+            {"name": "a", "raw": " | UserName=svc "},
+            {"name": "b", "match": [{"field": "aip", "cidr": ["10.0.0.0/8", "192.0.2.1"]}]},
+            {"name": "c", "match": [
+                {"field": "f", "is": ["a/b.exe", 4]},
+                {"field": "g", "contains": "x"}]},
+            {"name": "d", "match": [
+                {"field": "h", "starts_with": "y"},
+                {"field": "i", "ends_with": "z"}]}
+        ]"#;
+        assert_eq!(
+            compiled(entries),
+            Ok(concat!(
+                "#event_simpleName=ProcessRollup2\n",
+                r"| !(((f=/^a\/b\.exe$/i or f=4) and g=/x/i) or (h=/^y/i and i=/z$/i))",
+                "\n| !cidr(aip, subnet=[\"10.0.0.0/8\", \"192.0.2.1/32\"])",
+                "\n| UserName=svc",
+            )
+            .into())
+        );
+    }
+
+    #[test]
+    fn a_raw_that_ends_with_a_pipe_takes_no_second_one_from_the_next() {
+        let entries = r#"[{"name": "a", "raw": "| x=1 |"}, {"name": "b", "raw": "| y=2"}]"#;
+        assert_eq!(
+            compiled(entries),
+            Ok("#event_simpleName=ProcessRollup2\n| x=1 |\ny=2".into())
+        );
+    }
+
+    #[test]
+    fn a_network_beside_another_condition_is_refused() {
+        let entries = r#"[{"name": "a", "match": [
+            {"field": "aip", "cidr": ["10.0.0.0/8"]}, {"field": "f", "is": "x"}]}]"#;
+        assert_eq!(
+            compiled(entries),
+            Err(vec![
+                "exclusion `a`: crowdstrike cannot compile `cidr` beside another condition: CQL \
+                 joins no function to a filter, so a network is the one condition of its entry"
+                    .into()
+            ])
+        );
+    }
+
+    #[test]
+    fn a_raw_of_filters_and_filter_functions_is_taken() {
+        for raw in [
+            "| a=1",
+            "| a=1 b=2",
+            "| a=1 or b=2",
+            "| not a=1",
+            "| (a=1)",
+            "| \"text\"",
+            "| true",
+            "| in(a, values=[x, y])",
+            "| CIDR(aip, subnet=\"10.0.0.0/8\")",
+            "| !in(a, values=[x])",
+            "| a =~ in(values=[x])",
+            "| a =~ !in(values=[x])",
+            "  | a=1 | in(b, values=[x]) |",
+        ] {
+            assert_eq!(raw_fault(raw), None, "{raw}");
+        }
+    }
+
+    #[test]
+    fn a_raw_stage_that_does_more_than_remove_events_is_named() {
+        for (raw, verb) in [
+            ("| count()", "count"),
+            ("| a=1 | groupBy(a)", "groupBy"),
+            ("| x := 1", "x"),
+            ("| !sample()", "!sample"),
+            ("| a =~ lower()", "a"),
+            ("| a=1 | [count()]", "[count"),
+        ] {
+            assert_eq!(
+                raw_fault(raw),
+                Some((
+                    codes::EXCLUSION_NOT_A_FILTER,
+                    format!(
+                        "holds `{verb}`: only filters and filter functions (`in`, `cidr`, \
+                         `match`, `regex`) only remove events"
+                    )
+                )),
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_raw_that_starts_no_stage_or_does_not_parse_says_which() {
+        assert_eq!(
+            raw_fault("a=1"),
+            Some((
+                codes::EXCLUSION_NOT_A_FILTER,
+                "does not start with `|`, so it continues the query's last stage".into()
+            ))
+        );
+        assert_eq!(
+            raw_fault("| (a=1"),
+            Some((
+                codes::EXCLUSION_QUERY,
+                "does not parse as CQL stages".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn the_language_check_reports_the_errors_of_a_query_and_of_no_other() {
+        assert_eq!(errors("a=1"), Vec::new());
+        let found = errors("(a=1");
+        assert_eq!(
+            found
+                .iter()
+                .map(|(code, message)| (code.as_str(), message.as_str()))
+                .collect::<Vec<_>>(),
+            [("cql_parse_error", "CQL syntax error: missing `)`")]
+        );
+    }
 }

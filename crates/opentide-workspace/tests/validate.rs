@@ -4824,10 +4824,11 @@ configurations:
             if !path.ends_with("exclusions.toml") {
                 return Committed::Absent;
             }
-            // Laid out unlike the workspace's: only what it says is compared.
+            // Laid out and ordered unlike the workspace's: only what each
+            // entry says is compared.
             let text = [
-                shared("shared", "2999-01-01", "b"),
                 shared("wide", "2999-01-01", "b"),
+                shared("shared", "2999-01-01", "b"),
             ]
             .join("\n# base\n\n");
             Committed::Text(text)

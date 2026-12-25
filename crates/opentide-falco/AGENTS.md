@@ -18,7 +18,9 @@ them: `loader.rs` (Falco's rule loader: list expansion and where a list or macro
 (libsinsp's compiler rules), `exceptions.rs` (rule exceptions), `lower.rs` (the tree to libsinsp's
 AST) and `expr.rs` (libsinsp's AST and its string escaping, a public module). The grammar on
 opentide-parse is `cst.rs` (ADR 0017 §4a); the port of libsinsp's parser that `parser.rs` held is
-gone (#1612). Beside the canonical tests: `tests/libsinsp_parser.rs`, `tests/libsinsp_compiler.rs`,
+gone (#1612). `grammar.rs` is libsinsp's grammar as a specification, read by a proof run alone:
+`cst.rs` (its contracts' words in `cst/states.rs`) is proved to refuse exactly what it does (#4821, `docs/internal/proofs.md`), so a change to
+the grammar changes both. Beside the canonical tests: `tests/libsinsp_parser.rs`, `tests/libsinsp_compiler.rs`,
 `tests/lowering.rs`, `tests/tree_agreement.rs`, `tests/tree_verdicts.rs`, `tests/list_expansion.rs`,
 `tests/output_operands.rs`, `tests/captures.rs` and `tests/linear_ranges.rs`.
 

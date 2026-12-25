@@ -228,13 +228,9 @@ fn lacks(of: &Lacks) -> String {
         Lacks::Pick => "pick".to_owned(),
         Lacks::Estimate => "estimate".to_owned(),
         Lacks::Order(id) => format!("order {id}"),
+        Lacks::Zone(zone) => format!("zone {zone}"),
         Lacks::Function(of) => match of {
-            Kernel::Regex
-            | Kernel::Zone
-            | Kernel::DateFormat
-            | Kernel::Hash
-            | Kernel::Decoding
-            | Kernel::RealFunction => {
+            Kernel::Regex | Kernel::RealFunction => {
                 format!("{of:?}")
             }
         },
