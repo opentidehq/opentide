@@ -1023,11 +1023,15 @@ fn data(answer: &Answer, tenant: &str) -> Result<Data, ConnectorError> {
     Ok(data)
 }
 
-/// A deployment-state id as the integer STAR rule id.
+/// A deployment-state id as the integer STAR rule id: only an id written
+/// exactly as the console writes it. One that is padded, signed or zero-led
+/// is refused, never read as another rule's id: whose rule an id is, is
+/// checked on its text.
 pub fn rule_id(text: &str) -> Result<i64, SentinelOneError> {
-    text.trim()
-        .parse::<i64>()
-        .map_err(|_| SentinelOneError::BadId(text.to_owned()))
+    text.parse::<i64>()
+        .ok()
+        .filter(|id| *id > 0 && id.to_string() == text)
+        .ok_or_else(|| SentinelOneError::BadId(text.to_owned()))
 }
 
 /// The members of a STAR rule's `data` that a deploy writes
@@ -1298,6 +1302,16 @@ fn names_id(text: &str, id: &str) -> bool {
     })
 }
 
+/// Whether an answer's `errors` says that nothing went wrong: it is missing,
+/// `null` or an empty list. Any other form (an object, a text) is an error.
+fn no_errors(errors: Option<&Json>) -> bool {
+    match errors {
+        None | Some(Json::Null) => true,
+        Some(Json::Array(errors)) => errors.is_empty(),
+        Some(_) => false,
+    }
+}
+
 /// The rule the tenant answered a read of *rule_id* with, as drift reads it:
 /// `Ok(Some(rule))` the item of `data` whose `id` is *rule_id*; `Ok(None)` a
 /// rule the tenant does not hold: a 2xx whose `data` omits the id with no
@@ -1316,9 +1330,7 @@ pub fn held_rule(
     body: Option<&Json>,
     rule_id: &str,
 ) -> Result<Option<Json>, AuditError> {
-    let errors = body
-        .and_then(|body| body.get("errors"))
-        .and_then(Json::as_array);
+    let errors = body.and_then(|body| body.get("errors"));
     match status {
         200..=299 => {
             let unreadable = || AuditError::with_status(AuditFailure::Unreadable, status);
@@ -1341,7 +1353,7 @@ pub fn held_rule(
                 .and_then(|body| body.get("pagination"))
                 .and_then(|pagination| pagination.get("nextCursor"))
                 .is_some_and(|cursor| !cursor.is_null());
-            let clean = errors.is_none_or(|errors| errors.is_empty());
+            let clean = no_errors(errors);
             match named.as_slice() {
                 [one] if clean => Ok(Some((*one).clone())),
                 [] if clean && !more_pages => Ok(None),
@@ -1349,7 +1361,7 @@ pub fn held_rule(
             }
         }
         404 => {
-            let names_the_rule = errors.is_some_and(|errors| {
+            let names_the_rule = errors.and_then(Json::as_array).is_some_and(|errors| {
                 errors.iter().any(|error| {
                     ["detail", "title"].iter().any(|member| {
                         error
@@ -1576,8 +1588,8 @@ pub fn audit_held(request: &AuditRequest, held: Option<&Json>) -> Audit {
 
 impl SentinelOne {
     /// Reads the rule *rule_id* (`GET ?ids=`, one id) as drift does:
-    /// [`held_rule`] of the answer. Nothing is written. An id that is not a
-    /// whole number is refused before any request, as a deploy refuses it.
+    /// [`held_rule`] of the answer. Nothing is written. An id that is not
+    /// exactly a rule's is refused before any request, as a deploy refuses it.
     pub async fn get_rule(
         &self,
         cx: TenantContext<'_>,
@@ -1694,10 +1706,8 @@ struct ListedPage {
 fn listed_page(body: &Json, scope_id: &str) -> Option<ListedPage> {
     let body = body.as_object()?;
     let items = body.get("data")?.as_array()?;
-    match body.get("errors") {
-        None | Some(Json::Null) => {}
-        Some(Json::Array(errors)) if errors.is_empty() => {}
-        Some(_) => return None,
+    if !no_errors(body.get("errors")) {
+        return None;
     }
     let pagination = body.get("pagination")?.as_object()?;
     let next = match pagination.get("nextCursor") {
@@ -2028,11 +2038,7 @@ impl SentinelOne {
         // in canonical form (padded, zero-led, signed) is left, never
         // normalised into another rule's id.
         let text = request.id();
-        let id = text
-            .parse::<i64>()
-            .ok()
-            .filter(|id| *id > 0 && id.to_string() == text);
-        if id.is_none() {
+        if rule_id(text).is_err() {
             return Ok(Retired::Left(format!(
                 "{text:?} is not a SentinelOne rule id (a whole number, as recorded)"
             )));
@@ -2781,6 +2787,10 @@ mod tests {
         let neighbour = held_of(200, r#"{"data":[{"id":1900000000000000002}]}"#);
         assert_eq!(neighbour.unwrap(), None);
         assert_eq!(held_of(200, r#"{"data":[]}"#).unwrap(), None);
+        for clean in ["null", "[]"] {
+            let text = format!(r#"{{"data":[],"errors":{clean}}}"#);
+            assert_eq!(held_of(200, &text).unwrap(), None, "{text}");
+        }
         // Not the envelope, an item without a readable id, two items for one id,
         // an omitted id with an error or a next page: unreadable, never a pass.
         for text in [
@@ -2793,6 +2803,11 @@ mod tests {
             r#"{"data":[{"id":"1900000000000000001"},{"id":1900000000000000001}]}"#,
             r#"{"data":[],"errors":[{"detail":"denied"}]}"#,
             r#"{"data":[{"id":"1900000000000000001"}],"errors":[{"detail":"x"}]}"#,
+            // An error in any form, not only a list of them.
+            r#"{"data":[],"errors":{"detail":"denied"}}"#,
+            r#"{"data":[],"errors":{}}"#,
+            r#"{"data":[],"errors":"denied"}"#,
+            r#"{"data":[{"id":"1900000000000000001"}],"errors":{"detail":"x"}}"#,
             r#"{"data":[],"pagination":{"nextCursor":"abc"}}"#,
         ] {
             let error = held_of(200, text).unwrap_err();

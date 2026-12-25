@@ -3116,12 +3116,13 @@ fn allow_actions(
     uri: &lsp::Uri,
     findings: &[Finding],
 ) -> Vec<lsp::CodeActionOrCommand> {
-    let Some(doc) = session.docs.get(uri.as_str()) else {
+    let Some(doc) = session
+        .docs
+        .get(uri.as_str())
+        .filter(|doc| !findings.is_empty() && doc.language == LanguageId::TideYaml)
+    else {
         return Vec::new();
     };
-    if findings.is_empty() || doc.language != LanguageId::TideYaml {
-        return Vec::new();
-    }
     let Ok(document) = opentide_schema::node::load(&doc.text) else {
         return Vec::new();
     };

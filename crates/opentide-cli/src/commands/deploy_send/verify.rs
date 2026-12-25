@@ -1167,4 +1167,20 @@ mod tests {
             [Duration::from_secs(3), Duration::from_secs(5)]
         );
     }
+
+    /// The wait between two reads ends at once when the run is interrupted,
+    /// and says so.
+    #[test]
+    fn an_interrupted_wait_ends_and_says_so() {
+        let started = std::time::Instant::now();
+        let went_on = super::Pace::default().wait(std::time::Duration::from_secs(5), &|| true);
+        assert!(!went_on);
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_pace_says_whether_it_was_set() {
+        assert_eq!(format!("{:?}", super::Pace::default()), "Pace");
+        assert_eq!(format!("{:?}", super::Pace::new(|_| {})), "Pace(set)");
+    }
 }

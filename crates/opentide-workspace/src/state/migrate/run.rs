@@ -560,4 +560,17 @@ mod tests {
         }
         assert_eq!(crate::state::state_platforms().len(), 9);
     }
+
+    /// A rules folder outside the workspace: a file has no relative name, so
+    /// the report gives its whole path.
+    #[test]
+    fn a_rule_outside_the_workspace_is_named_by_its_whole_path() {
+        let dir = workspace();
+        let rules = tempfile::tempdir().unwrap();
+        let path = rules.path().join("a.yaml");
+        std::fs::write(&path, rule_text()).unwrap();
+        let migration = migrate(&OsFs, dir.path(), rules.path());
+        let files: Vec<&str> = migration.rules.iter().map(|r| r.file.as_str()).collect();
+        assert_eq!(files, [path.display().to_string()]);
+    }
 }

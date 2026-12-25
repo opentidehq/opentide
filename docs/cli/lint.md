@@ -199,7 +199,7 @@ Write the comment in one of three places:
 | Alone on a line | The next line that is neither blank nor a comment |
 | On the key that holds a query | The whole query |
 
-- Name several codes with commas: `# opentide:allow kql_wildcard_table, kql_leading_wildcard -- <reason>`. A [group](#groups) is not accepted.
+- Name several codes with commas: `# opentide:allow kql_unscoped_search, kql_leading_wildcard -- <reason>`. A [group](#groups) is not accepted.
 - A comment without a reason allows nothing, and is `allow_reason_missing`. A misspelt code is `allow_code_unknown`.
 - `allow_unused` tells you when the finding is gone, so you can delete the comment. It is not reported when the lint did not run.
 - A finding about something absent is at the nearest key: `metadata` for a missing author, the first line for a missing `response`. One about the file's name is at `name`, and `--fix` does not rename a file whose comment allows it.
