@@ -198,6 +198,24 @@ impl<'s> Input<'s> {
         self.significant(pos + n).map(|l| l.range)
     }
 
+    /// Whether the `n`th significant token after `pos` ends where the one after
+    /// it starts; `false` when there are not two.
+    #[inline]
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            pos <= tokens_of(*self).len(),
+            n < 0xffff,
+        ensures
+            r == touching(tokens_of(*self), pos + n),
+    )]
+    pub(crate) fn touching_after(&self, pos: usize, n: usize) -> bool {
+        match (self.significant(pos + n), self.significant(pos + n + 1)) {
+            (Some(a), Some(b)) => a.range.end() == b.range.start(),
+            _ => false,
+        }
+    }
+
     /// The kind of lexeme `i` (the error kind past the last).
     #[verus_verify(external_body)]
     pub(crate) fn kind_at(&self, i: usize) -> SyntaxKind {
@@ -723,6 +741,15 @@ pub open spec fn range_in(toks: Seq<Tok>, i: int) -> Option<TextRange> {
     } else {
         None
     }
+}
+
+/// Whether one place ends where another starts. Trusted, as [`token_in`]: a
+/// `TextRange` is opaque.
+pub uninterp spec fn meets(a: TextRange, b: TextRange) -> bool;
+
+/// Whether nothing is between tokens `i` and `i + 1` of `toks`.
+pub open spec fn touching(toks: Seq<Tok>, i: int) -> bool {
+    0 <= i && i + 1 < toks.len() && meets(toks[i].range, toks[i + 1].range)
 }
 
 /// The texts of `input`'s first `n` lexemes, in order: with `n` the count,

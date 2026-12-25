@@ -80,8 +80,8 @@ pub use input::{
 #[cfg(verus_keep_ghost)]
 pub use input::{
     Tok, eof_of, kind_in, lemma_tiled_rekinded, lemma_tiles_push, lemma_tokens_in, lexeme_kind,
-    lexeme_span, max_depth_of, range_in, stream_at, stream_text, text_in, tiled, tiles, token_in,
-    tokens_in, tokens_of, unread,
+    lexeme_span, max_depth_of, meets, range_in, stream_at, stream_text, text_in, tiled, tiles,
+    token_in, tokens_in, tokens_of, touching, unread,
 };
 pub use memo::{LastParse, MEMO_MAX};
 pub use parser::{CompletedMarker, ErrorKind, Event, Marker, Parser, TREE_BUDGET};

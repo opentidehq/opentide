@@ -70,16 +70,9 @@ kinds! {
     ],
 }
 
-impl SyntaxKind {
-    /// Whether a value of this kind may follow on from the token before it with no space
-    /// between: the characters a term, a value or a field glues together.
-    pub(crate) fn is_term_piece(self) -> bool {
-        TERM_PIECES.contains(self.raw())
-    }
-}
-
 /// The tokens a term is made of when they touch: `web-*`, `waiting\ un*`, `a:b:c` (in a value),
 /// `foo!bar` (refused by a check, not by the grammar), `service\:"web-store"`.
+#[verus_spec(ensures TERM_PIECES@ =~= crate::grammar::term_pieces())]
 pub(crate) const TERM_PIECES: TokenSet = SyntaxKind::set(&[
     SyntaxKind::WORD,
     SyntaxKind::NUMBER,

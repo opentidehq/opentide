@@ -350,7 +350,7 @@ fn in_set(set: &TokenSet, kind: K) -> bool {
 
 /// The tokens up to one of `stop`, in one error node.
 #[inline(never)]
-#[verus_spec(requires ready(*old(p)), ensures ready(*final(p)), fails(final(p)@, old(p)@))]
+#[verus_spec(requires ready(*old(p)), ensures ready(*final(p)), final(p)@.fails(old(p)@))]
 fn skip_until(p: &mut Parser<'_>, stop: &TokenSet) {
     p.err_until(UNEXPECTED, *stop);
 }
@@ -375,7 +375,7 @@ fn at(p: &mut Parser<'_>, kind: K) -> bool {
         kind.code() < K::EOF.code(),
     ensures
         ready(*final(p)),
-        r ==> live(*old(p)) && steps(final(p)@, old(p)@) && g::on(
+        r ==> live(*old(p)) && final(p)@.steps(old(p)@) && g::on(
             old(p)@.toks,
             old(p)@.pos,
             kind,
@@ -396,12 +396,12 @@ fn eat(p: &mut Parser<'_>, kind: K) -> bool {
         kind.code() < K::EOF.code(),
     ensures
         ready(*final(p)),
-        r ==> live(*old(p)) && steps(final(p)@, old(p)@) && g::on(
+        r ==> live(*old(p)) && final(p)@.steps(old(p)@) && g::on(
             old(p)@.toks,
             old(p)@.pos,
             kind,
         ),
-        !r ==> fails(final(p)@, old(p)@) && (final(p)@.cut() || !g::on(
+        !r ==> final(p)@.fails(old(p)@) && (final(p)@.cut() || !g::on(
             old(p)@.toks,
             old(p)@.pos,
             kind,
@@ -442,7 +442,7 @@ fn current(p: &Parser<'_>) -> K {
 }
 
 /// The current token in a node of its own.
-#[verus_spec(requires ready(*old(p)), ensures ready(*final(p)), steps(final(p)@, old(p)@))]
+#[verus_spec(requires ready(*old(p)), ensures ready(*final(p)), final(p)@.steps(old(p)@))]
 fn leaf(p: &mut Parser<'_>, kind: K) -> CompletedMarker {
     let m = p.start();
     p.bump();
@@ -455,12 +455,12 @@ fn leaf(p: &mut Parser<'_>, kind: K) -> CompletedMarker {
         ready(*old(p)),
     ensures
         ready(*final(p)),
-        r ==> live(*old(p)) && steps(final(p)@, old(p)@) && g::on(
+        r ==> live(*old(p)) && final(p)@.steps(old(p)@) && g::on(
             old(p)@.toks,
             old(p)@.pos,
             K::WORD,
         ),
-        !r ==> fails(final(p)@, old(p)@) && (final(p)@.cut() || !g::on(
+        !r ==> final(p)@.fails(old(p)@) && (final(p)@.cut() || !g::on(
             old(p)@.toks,
             old(p)@.pos,
             K::WORD,
@@ -483,7 +483,7 @@ fn identifier(p: &mut Parser<'_>) -> bool {
         ready(*old(p)),
     ensures
         ready(*final(p)),
-        reads(final(p)@, old(p)@, g::query(old(p)@.toks, old(p)@.pos)),
+        final(p)@.reads(old(p)@, g::query(old(p)@.toks, old(p)@.pos)),
 )]
 fn query(p: &mut Parser<'_>) {
     match current(p) {
@@ -504,7 +504,7 @@ fn query(p: &mut Parser<'_>) {
         ready(*old(p)),
     ensures
         ready(*final(p)),
-        reads(final(p)@, old(p)@, g::event_filter(old(p)@.toks, old(p)@.pos)),
+        final(p)@.reads(old(p)@, g::event_filter(old(p)@.toks, old(p)@.pos)),
     decreases old(p)@.left(), 4nat,
 )]
 fn event_filter(p: &mut Parser<'_>) {
@@ -532,7 +532,7 @@ fn event_filter(p: &mut Parser<'_>) {
         live(*old(p)),
     ensures
         ready(*final(p)),
-        reads(final(p)@, old(p)@, g::sequence(old(p)@.toks, old(p)@.pos + 1)),
+        final(p)@.reads(old(p)@, g::sequence(old(p)@.toks, old(p)@.pos + 1)),
 )]
 fn sequence(p: &mut Parser<'_>) {
     let m = p.start();
@@ -562,7 +562,7 @@ fn sequence(p: &mut Parser<'_>) {
         g::on(old(p)@.toks, old(p)@.pos, K::WITH_KW),
     ensures
         ready(*final(p)),
-        reads(final(p)@, old(p)@, g::params(old(p)@.toks, old(p)@.pos)),
+        final(p)@.reads(old(p)@, g::params(old(p)@.toks, old(p)@.pos)),
 )]
 fn sequence_params(p: &mut Parser<'_>) {
     let m = p.start();
@@ -588,7 +588,7 @@ fn sequence_params(p: &mut Parser<'_>) {
         live(*old(p)),
     ensures
         ready(*final(p)),
-        reads(final(p)@, old(p)@, g::sample(old(p)@.toks, old(p)@.pos + 1)),
+        final(p)@.reads(old(p)@, g::sample(old(p)@.toks, old(p)@.pos + 1)),
 )]
 fn sample(p: &mut Parser<'_>) {
     let m = p.start();
@@ -606,7 +606,7 @@ fn sample(p: &mut Parser<'_>) {
         live(*old(p)),
     ensures
         ready(*final(p)),
-        reads(final(p)@, old(p)@, g::join(old(p)@.toks, old(p)@.pos + 1)),
+        final(p)@.reads(old(p)@, g::join(old(p)@.toks, old(p)@.pos + 1)),
 )]
 fn join(p: &mut Parser<'_>) {
     let m = p.start();
@@ -630,7 +630,7 @@ fn join(p: &mut Parser<'_>) {
         ready(*old(p)),
     ensures
         ready(*final(p)),
-        reads(final(p)@, old(p)@, g::terms(old(p)@.toks, old(p)@.pos, kind is SEQUENCE_TERM)),
+        final(p)@.reads(old(p)@, g::terms(old(p)@.toks, old(p)@.pos, kind is SEQUENCE_TERM)),
         final(p)@.cut() || (g::term(old(p)@.toks, old(p)@.pos, kind is SEQUENCE_TERM) matches Some(
             e,
         ) ==> r == g::opens(old(p)@.toks, e)),
@@ -977,7 +977,7 @@ fn expr_bp(p: &mut Parser<'_>, min: u8) {
                     OR <= level <= MULTIPLICATIVE,
                     level != 3,
                     level != COMPARISON,
-                    live_at(before),
+                    before.live(),
                     before.toks == t,
                     before.left() <= begun.left(),
                     p@.follows(before),
@@ -993,7 +993,7 @@ fn expr_bp(p: &mut Parser<'_>, min: u8) {
                 ensures
                     ready(*p),
                     p@.left() < before.left(),
-                    reads(p@, before, g::run(t, before.pos, level as int)),
+                    p@.reads(before, g::run(t, before.pos, level as int)),
                 decreases p@.left(),
             ))]
             loop {
@@ -1118,7 +1118,7 @@ fn next_is(p: &Parser<'_>, kind: K) -> bool {
         ready(*old(p)),
     ensures
         ready(*final(p)),
-        reads(final(p)@, old(p)@, g::predicate(old(p)@.toks, old(p)@.pos)),
+        final(p)@.reads(old(p)@, g::predicate(old(p)@.toks, old(p)@.pos)),
     decreases old(p)@.left(), 1nat,
 )]
 fn predicate(p: &mut Parser<'_>, subject: CompletedMarker) -> CompletedMarker {
@@ -1209,10 +1209,7 @@ fn tilde_kind(text: &str) -> Option<K> {
         ready(*old(p)),
     ensures
         ready(*final(p)),
-        reads(
-            final(p)@,
-            old(p)@,
-            if g::on(old(p)@.toks, old(p)@.pos, K::L_PAREN) {
+        final(p)@.reads(old(p)@, if g::on(old(p)@.toks, old(p)@.pos, K::L_PAREN) {
                 g::then(
                     old(p)@.toks,
                     if expressions {
@@ -1224,8 +1221,7 @@ fn tilde_kind(text: &str) -> Option<K> {
                 )
             } else {
                 None
-            },
-        ),
+            }),
     decreases old(p)@.left(), 0nat,
 )]
 fn parenthesized_list(p: &mut Parser<'_>, expressions: bool) {
@@ -1280,7 +1276,7 @@ fn parenthesized_list(p: &mut Parser<'_>, expressions: bool) {
         kind.code() < K::EOF.code(),
     ensures
         ready(*final(p)),
-        reads(final(p)@, old(p)@, g::then(old(p)@.toks, Some(old(p)@.pos), kind)),
+        final(p)@.reads(old(p)@, g::then(old(p)@.toks, Some(old(p)@.pos), kind)),
 )]
 fn close(p: &mut Parser<'_>, kind: K) {
     if !at(p, kind) && !p.at_eof() && !p.at_set(CLOSE_STOP) {
@@ -1328,7 +1324,7 @@ fn constant(p: &mut Parser<'_>) -> Option<CompletedMarker> {
 
 /// An error before the current token, which is wrapped in an error node unless a rule above
 /// takes it.
-#[verus_spec(requires ready(*old(p)), ensures ready(*final(p)), fails(final(p)@, old(p)@))]
+#[verus_spec(requires ready(*old(p)), ensures ready(*final(p)), final(p)@.fails(old(p)@))]
 fn fail(p: &mut Parser<'_>, message: &str) {
     p.err_recover(message, RECOVERY);
 }
@@ -1394,7 +1390,7 @@ fn at_call(p: &Parser<'_>) -> bool {
 
 /// "an expression is missing", expecting what may start one at level `min`.
 #[inline(never)]
-#[verus_spec(requires ready(*old(p)), ensures ready(*final(p)), fails(final(p)@, old(p)@))]
+#[verus_spec(requires ready(*old(p)), ensures ready(*final(p)), final(p)@.fails(old(p)@))]
 fn missing_expression(p: &mut Parser<'_>, min: u8) {
     p.at_set(if min > COMPARISON {
         OPERAND_START
@@ -1550,44 +1546,13 @@ spec fn ready(p: Parser<'_>) -> bool {
 
 /// The parser is at a token, and will consume it.
 spec fn live(p: Parser<'_>) -> bool {
-    live_at(p@)
+    p@.live()
 }
 
-spec fn live_at(at: Cursor) -> bool {
-    !at.halted && at.pos < at.toks.len()
-}
-
-/// `new` is one token past `old`, if one was left.
-spec fn steps(new: Cursor, old: Cursor) -> bool {
-    &&& new.follows(old)
-    &&& live_at(old) ==> new.left() < old.left()
-    &&& new.cut() || new.errors == old.errors && new.pos == if live_at(old) {
-        old.pos + 1
-    } else {
-        old.pos
-    }
-}
-
-/// `new` is what the parser is after reading a rule from `old`: at the end the
-/// grammar gives it, with no error, or with an error when the grammar has
-/// none. A limit that cuts the parse short leaves both open.
-spec fn reads(new: Cursor, old: Cursor, end: Option<int>) -> bool {
-    &&& new.follows(old)
-    &&& new.cut() || match end {
-        Some(e) => new.pos == e && new.errors == old.errors,
-        None => new.errors.len() > old.errors.len(),
-    }
-}
-
-/// [`reads`], of a rule that is never empty.
+/// [`Cursor::reads`], of a rule that is never empty.
 spec fn eats(new: Cursor, old: Cursor, end: Option<int>) -> bool {
-    &&& reads(new, old, end)
+    &&& new.reads(old, end)
     &&& new.cut() || (end matches Some(e) ==> old.pos < e)
-}
-
-/// `new` has an error more than `old`.
-spec fn fails(new: Cursor, old: Cursor) -> bool {
-    new.follows(old) && (new.cut() || new.errors.len() > old.errors.len())
 }
 
 /// After an expression of the list that `begun` starts, whose end is `whole`.
