@@ -363,11 +363,13 @@ fn pipelines(nodes: &[SyntaxNode], clean: bool) -> Vec<perf::Pipeline> {
                 first.insert(op.syntax().text_range());
             }
             let at = span(op.syntax());
-            let next = ordered.partition_point(|call| call.start < at.start);
+            let next = ordered.partition_point(|call| (..at.start).contains(&call.start));
             ops.push(perf::Op {
                 kind: legacy_kind(kind),
                 span: at,
-                ordered: ordered.get(next).is_some_and(|call| call.start < at.end),
+                ordered: ordered
+                    .get(next)
+                    .is_some_and(|call| (..at.end).contains(&call.start)),
             });
         }
         // Read only for a filter that is late: most queries have none.
@@ -2825,6 +2827,27 @@ mod tests {
             ),
             vec!["D".to_string()]
         );
+    }
+
+    /// A `partition` binds its key, not every name of the query.
+    #[test]
+    fn a_partition_binds_its_key_alone() {
+        assert_eq!(
+            unknown_tables(
+                "SigninLogs\n| partition by AppId (where AppId == toscalar(AppId))\n| union NopeTable"
+            ),
+            ["NopeTable"]
+        );
+    }
+
+    /// The tables pass allocates its layers and reads partition keys only
+    /// when the query has a node that needs them.
+    #[test]
+    fn holds_finds_a_kind_the_query_has() {
+        let root = SyntaxNode::new_root(parse_once("T | take 1").green);
+        let nodes: Vec<SyntaxNode> = root.descendants().collect();
+        assert!(holds(&nodes, K::TABLE_REF));
+        assert!(!holds(&nodes, K::PARTITION_OPERATOR));
     }
 
     /// Hover at many offsets of one text runs the column pass once (#1424),

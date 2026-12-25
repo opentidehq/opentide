@@ -535,7 +535,7 @@ mod tests {
         reason = "a test: a slice off a char boundary panics, and a panic is a failed test"
     )]
 
-    use super::within;
+    use super::{BOUNDED_MAX, bounded_osa, within};
     use crate::catalog::Catalog;
 
     #[test]
@@ -618,5 +618,18 @@ mod tests {
         assert!(within("abc", "xyz", usize::MAX));
         assert!(within("abc", "xyz", 300));
         assert!(!within("abc", "xyz", 2));
+    }
+
+    /// The longest remainders the table is for are measured in it.
+    #[test]
+    fn a_remainder_of_the_longest_length_fits_the_table() {
+        let left = [b'a'; BOUNDED_MAX];
+        let mut right = left;
+        assert!(bounded_osa(&left, &right, 2));
+        right[0] = b'b';
+        right[20] = b'b';
+        assert!(bounded_osa(&left, &right, 2));
+        right[40] = b'b';
+        assert!(!bounded_osa(&left, &right, 2));
     }
 }
