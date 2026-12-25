@@ -12,6 +12,10 @@ use opentide_semantics::nodes::{Link, chains, longer};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Key, keys};
 
+use crate::budget::Budget;
+use crate::given::Ended;
+#[cfg(verus_keep_ghost)]
+use crate::given::Lacks;
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{are_rows, ints_of};
 #[cfg(verus_keep_ghost)]
@@ -208,7 +212,7 @@ fn follows(links: &Vec<Linked>, chain: &Vec<usize>, j: usize) -> bool {
 
 /// Puts the chains that are one link longer with those still to go on from.
 #[verus_verify(spinoff_prover)]
-#[verus_spec(
+#[verus_spec(r =>
     with
         Ghost(max): Ghost<Option<nat>>,
     requires
@@ -217,8 +221,9 @@ fn follows(links: &Vec<Linked>, chain: &Vec<usize>, j: usize) -> bool {
         are_rows(chain@, links@.len() as int),
         are_chains(old(open)@, links@.len() as int),
     ensures
-        are_chains(final(open)@, links@.len() as int),
-        to_do(links_of(links@), max, all_matches(final(open)@)) == longer(
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget),
+        r is Ok ==> are_chains(final(open)@, links@.len() as int),
+        r is Ok ==> to_do(links_of(links@), max, all_matches(final(open)@)) == longer(
             links_of(links@),
             ints_of(chain@),
             max,
@@ -226,7 +231,13 @@ fn follows(links: &Vec<Linked>, chain: &Vec<usize>, j: usize) -> bool {
             links@.len(),
         ) + to_do(links_of(links@), max, all_matches(old(open)@)),
 )]
-fn go_on(open: &mut Vec<Vec<usize>>, links: &Vec<Linked>, chain: &Vec<usize>) {
+fn go_on(
+    open: &mut Vec<Vec<usize>>,
+    links: &Vec<Linked>,
+    chain: &Vec<usize>,
+    budget: &Budget,
+) -> Result<(), Ended> {
+    budget.compare(links.len())?;
     let mut j = links.len();
     proof_decl! {
         let ghost all = links_of(links@);
@@ -267,6 +278,7 @@ fn go_on(open: &mut Vec<Vec<usize>>, links: &Vec<Linked>, chain: &Vec<usize>) {
             assert(low + Seq::<Seq<int>>::empty() =~= low);
         }
         if on {
+            budget.spend(chain.len() as u64)?;
             let mut one = chain.clone();
             one.push(j);
             proof! { assert(ints_of(one@) =~= own.push(j as int)); }
@@ -283,6 +295,7 @@ fn go_on(open: &mut Vec<Vec<usize>>, links: &Vec<Linked>, chain: &Vec<usize>) {
         assert(Seq::<Seq<int>>::empty() + to_do(all, max, all_matches(open@)) =~= to_do(
             all, max, all_matches(open@)));
     }
+    Ok(())
 }
 
 /// The links a chain starts with, the last first.
@@ -359,10 +372,17 @@ fn firsts(links: &Vec<Linked>, max: Option<u64>) -> Vec<Vec<usize>> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     ensures
-        are_chains(r@, links@.len() as int),
-        all_matches(r@) == first_chains(links_of(links@), most_of(max), links@.len()),
+        match r {
+            Ok(r) => are_chains(r@, links@.len() as int) && all_matches(r@) == first_chains(
+                links_of(links@), most_of(max), links@.len()),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
 )]
-pub(crate) fn all_chains(links: &Vec<Linked>, max: Option<u64>) -> Vec<Vec<usize>> {
+pub(crate) fn all_chains(
+    links: &Vec<Linked>,
+    max: Option<u64>,
+    budget: &Budget,
+) -> Result<Vec<Vec<usize>>, Ended> {
     let mut open = firsts(links, max);
     let mut out: Vec<Vec<usize>> = Vec::new();
     proof_decl! {
@@ -407,7 +427,7 @@ pub(crate) fn all_chains(links: &Vec<Linked>, max: Option<u64>) -> Vec<Vec<usize
             };
         if !ended {
             proof_with! { Ghost(most) }
-            go_on(&mut open, links, &chain);
+            go_on(&mut open, links, &chain, budget)?;
         }
         out.push(chain);
         proof! {
@@ -420,5 +440,5 @@ pub(crate) fn all_chains(links: &Vec<Linked>, max: Option<u64>) -> Vec<Vec<usize
         }
     }
     proof! { assert(all_matches(out@) + Seq::<Seq<int>>::empty() =~= all_matches(out@)); }
-    out
+    Ok(out)
 }

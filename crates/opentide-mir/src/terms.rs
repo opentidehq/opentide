@@ -23,6 +23,7 @@ use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value as Means, column, listed, over};
 
+use crate::budget::deeper;
 use crate::called::{Ready, call, ready, takes};
 #[cfg(verus_keep_ghost)]
 use crate::called::{is_ready, left_of};
@@ -146,6 +147,20 @@ proof fn lemma_over(v: Fate<Means>, name: Text, p: Says, s: Sees)
 } // verus!
 
 /// The value of a term.
+#[verus_spec(r =>
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> is_fate(
+            *w.env,
+            r,
+            #[trigger] formal::term(f, term_of(*x), s),
+        ),
+    decreases w.left, *x, 1nat, 1nat,
+)]
+pub(crate) fn term(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
+    term_here(w, x, deeper(w, at)?)
+}
+
+/// The same, where it is counted.
 #[verus_verify(spinoff_prover, rlimit(30))]
 #[verus_spec(r =>
     ensures
@@ -154,9 +169,9 @@ proof fn lemma_over(v: Fate<Means>, name: Text, p: Says, s: Sees)
             r,
             #[trigger] formal::term(f, term_of(*x), s),
         ),
-    decreases w.left, *x, 1nat,
+    decreases w.left, *x, 1nat, 0nat,
 )]
-pub(crate) fn term(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
+fn term_here(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
     proof! {
         broadcast use {lemma_field, lemma_const, lemma_choose, lemma_bool, lemma_param, lemma_element, lemma_run};
     }
@@ -955,6 +970,7 @@ fn first_case(
     decreases w.left, *p, 2nat,
 )]
 pub(crate) fn pred(w: &Here<'_>, p: &Predicate, at: Scope<'_>) -> Result<Truth, Ended> {
+    let at = deeper(w, at)?;
     proof! {
         assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies #[trigger] formal::pred(
             f,

@@ -11,6 +11,7 @@ use opentide_semantics::reading::each_row_same;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::sequence::{self as formal, Found};
 
+use crate::budget::deeper;
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
 use crate::fits::{allowed, fits};
@@ -214,6 +215,37 @@ fn put_together<'a>(
 }
 
 /// "`every`: all occurrences" that begin with these rows.
+#[verus_spec(r =>
+    requires
+        is_ready(*w, *h, *p),
+        found@.len() <= h.wanted@.len(),
+        all_met(*h, found@),
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+            *w,
+            to_founds(r),
+            #[trigger] formal::every(search(*h, *p, f, s), found_of(found@)),
+        ),
+        r matches Ok(r) ==> all_whole(*h, r@),
+    decreases w.left, *p, 5nat + 2 * (h.wanted@.len() - found@.len()) as nat, 1nat,
+)]
+pub(crate) fn every<'a>(
+    w: &Here<'_>,
+    h: &Hunt<'a>,
+    p: &Plan,
+    found: &Vec<Met<'a>>,
+    at: Scope<'_>,
+) -> Result<Vec<Vec<Met<'a>>>, Ended> {
+    let on = deeper(w, at)?;
+    w.budget.spend(found.len() as u64)?;
+    if found.len() < h.wanted.len() {
+        let step = h.slots[h.wanted[found.len()]].step;
+        w.budget.compare(h.tables[step].len())?;
+    }
+    every_here(w, h, p, found, on)
+}
+
+/// The same, where it is counted.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
@@ -227,9 +259,9 @@ fn put_together<'a>(
             #[trigger] formal::every(search(*h, *p, f, s), found_of(found@)),
         ),
         r matches Ok(r) ==> all_whole(*h, r@),
-    decreases w.left, *p, 5nat + 2 * (h.wanted@.len() - found@.len()) as nat,
+    decreases w.left, *p, 5nat + 2 * (h.wanted@.len() - found@.len()) as nat, 0nat,
 )]
-pub(crate) fn every<'a>(
+fn every_here<'a>(
     w: &Here<'_>,
     h: &Hunt<'a>,
     p: &Plan,

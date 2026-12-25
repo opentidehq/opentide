@@ -711,6 +711,8 @@ fn add_points(
         decreases grid.many - k,
     ))]
     while k < grid.many {
+        w.budget.make(1)?;
+        w.budget.compare(there.len())?;
         let here = point(&grid.from, &grid.step, k);
         let made = if has_value(&there, &here) {
             Ok(Vec::new())

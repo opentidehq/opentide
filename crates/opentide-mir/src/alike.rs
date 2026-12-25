@@ -166,6 +166,7 @@ pub(crate) fn alone(row: &Row) -> Scope<'_> {
         of: &Sides::Nothing,
         params: &Bound::Nothing,
         elements: &Bound::Nothing,
+        deep: 0,
     }
 }
 

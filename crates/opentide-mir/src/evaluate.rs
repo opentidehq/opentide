@@ -18,6 +18,7 @@ use opentide_semantics::value::{Record, Text, Value as Means, own, place, value_
 #[cfg(verus_keep_ghost)]
 use vstd::multiset::Multiset;
 
+use crate::budget;
 #[cfg(verus_keep_ghost)]
 use crate::check::named_once;
 use crate::checked::Checked;
@@ -276,6 +277,7 @@ fn of_query(
     }
     let turn = &turns[0];
     let events = arrived(t, turn.times.now);
+    let budget = budget::of(env);
     let w = Here {
         module: m,
         env,
@@ -283,6 +285,7 @@ fn of_query(
         events: &events,
         edges: turn.edges,
         left: m.plans.len(),
+        budget: &budget,
     };
     let by = match turn.by {
         Some(k) => Some(&t.events[k].id),

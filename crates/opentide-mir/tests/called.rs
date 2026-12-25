@@ -12,6 +12,7 @@ fn nothing() -> Environment {
         open: Vec::new(),
         pick: None,
         exact: false,
+        budget: None,
     }
 }
 

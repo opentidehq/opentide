@@ -1,0 +1,25 @@
+{
+  "about": "Google SecOps: a second run reads the same window later, and finds the event that arrived in between; the one it finds again is not raised again",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "source", "name": "events"}},
+    "alert": {
+      "schedule": {"every": "10m", "lookback": "10m", "reruns": ["5m"]},
+      "unit": "event",
+      "dedup": {"by": "events", "for": null}
+    }
+  },
+  "trace": {
+    "now": "2026-01-01T00:20:00Z",
+    "runs": ["2026-01-01T00:10:00Z", "2026-01-01T00:20:00Z"],
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T00:05:00Z", "fields": {}},
+      {"id": "late", "source": "events", "time": "2026-01-01T00:06:00Z", "arrived": "2026-01-01T00:12:00Z", "fields": {}},
+      {"id": "later", "source": "events", "time": "2026-01-01T00:07:00Z", "arrived": "2026-01-01T00:16:00Z", "fields": {}},
+      {"id": "b", "source": "events", "time": "2026-01-01T00:15:00Z", "fields": {}}
+    ]
+  },
+  "expect": [{"alerts": [{"at": "2026-01-01T00:10:00Z", "events": ["a"]}, {"at": "2026-01-01T00:15:00Z", "events": ["late"]}, {"at": "2026-01-01T00:20:00Z", "events": ["b"]}]}]
+}

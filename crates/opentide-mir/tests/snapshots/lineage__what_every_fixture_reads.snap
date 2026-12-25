@@ -65,6 +65,9 @@ alert-runs-cap-folds
 alert-runs-cap-per
   reads events: every column
   decides events: n
+alert-runs-cap-ranks
+  reads events: every column
+  decides events: n
 alert-runs-cap-rest
   reads events: every column
   decides events: n
@@ -77,6 +80,12 @@ alert-runs-dedup
 alert-runs-dedup-ends
   reads events: every column
   decides events: u
+alert-runs-dedup-then-suppressed-first
+  reads events: every column
+  decides events: d s
+alert-runs-dedup-then-suppressed-last
+  reads events: every column
+  decides events: d s
 alert-runs-failed
   reads events: every column
   decides events: n
@@ -101,6 +110,9 @@ alert-runs-open-for
 alert-runs-open-for-not-raised
   reads events: every column
   decides events: n u
+alert-runs-reruns
+  reads events: every column
+  decides events: no column
 alert-runs-suppression
   reads events: every column
   decides events: u
@@ -110,6 +122,12 @@ alert-runs-suppression-of-the-rule
 alert-stream
   reads events: u
   decides events: u
+alert-stream-delay
+  reads events: every column
+  decides events: no column
+alert-stream-guardrail
+  reads events: every column
+  decides events: no column
 alert-stream-sources
   reads own: every column
   decides own: u

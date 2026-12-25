@@ -393,7 +393,7 @@ fn over_frame(
 }
 
 /// What an aggregate of a `window` gives a row of a part.
-#[verus_verify(spinoff_prover)]
+#[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
     requires
         p matches Plan::Window { order, aggs, .. } && all_run(*w, ordering_of(*order), ways@) && nth

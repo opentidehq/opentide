@@ -1,0 +1,25 @@
+{
+  "about": "a guardrail on a plan counts, in a run that an event starts, the rows that event stands behind, so each event counts once: three do not cross it, and the fourth does",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "source", "name": "events"}, "all": {"node": "source", "name": "events"}},
+    "alert": {
+      "schedule": {"stream": true, "lookback": "1h"},
+      "unit": "row",
+      "guardrails": [{"n": 3, "per": "1d", "of": "all"}]
+    }
+  },
+  "trace": {
+    "now": "2026-01-01T01:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T00:10:00Z", "fields": {}},
+      {"id": "b", "source": "events", "time": "2026-01-01T00:11:00Z", "fields": {}},
+      {"id": "c", "source": "events", "time": "2026-01-01T00:12:00Z", "fields": {}},
+      {"id": "d", "source": "events", "time": "2026-01-01T00:13:00Z", "fields": {}},
+      {"id": "e", "source": "events", "time": "2026-01-01T00:14:00Z", "fields": {}}
+    ]
+  },
+  "expect": [{"alerts": [{"at": "2026-01-01T00:10:00Z", "events": ["a"]}, {"at": "2026-01-01T00:11:00Z", "events": ["b"]}, {"at": "2026-01-01T00:12:00Z", "events": ["c"]}, {"at": "2026-01-01T00:13:00Z", "events": ["d"]}]}]
+}
