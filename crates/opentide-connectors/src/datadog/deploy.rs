@@ -44,7 +44,7 @@ use opentide_core::json::{Json, Object};
 use opentide_spec::std_specs::trimmed;
 #[cfg(verus_keep_ghost)]
 use opentide_workspace::state::delete::may_delete;
-use opentide_workspace::state::delete::{Identity, Refusal};
+use opentide_workspace::state::delete::{DeletePermit, Identity, Refusal};
 use vstd::prelude::*;
 
 use super::body::{disable_body, update_body, version};
@@ -207,14 +207,28 @@ fn read(url: &str) -> Call {
     }
 }
 
-/// The delete of the rule at *url*.
-#[verus_spec(r => ensures r@ == (Sent { verb: Verb::Delete, url: url@, body: None }))]
-fn delete(url: &str) -> Call {
-    Call {
+/// The delete of the rule *permit* is for.
+///
+/// # Errors
+///
+/// Its id cannot be a segment of a path.
+#[verus_spec(r => ensures r matches Ok(call) ==> call@ == removal(org.at@, permit@))]
+fn delete(org: &Org<'_>, permit: DeletePermit) -> Result<Call, Failure> {
+    let id = permit.spend();
+    let url = address(org, id.as_str())?;
+    Ok(Call {
         verb: Verb::Delete,
-        url: url.to_owned(),
+        url,
         body: None,
-    }
+    })
+}
+
+/// *permit*, for the same rule.
+// unproved(library): the derived `Clone`
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r@ == permit@)]
+fn again(permit: &DeletePermit) -> DeletePermit {
+    permit.clone()
 }
 
 /// The validation of *body*.
@@ -470,6 +484,14 @@ async fn create(
     let Some(tag) = tag(&rule.body) else {
         return Ok(Did::Failed(why));
     };
+    // A rule made with no such tag, as it is written, is never found by it.
+    let tagged = match rule_tags(&rule.body) {
+        Ok(tags) => holds(&tags, tag.as_str()),
+        Err(()) => false,
+    };
+    if !tagged {
+        return Ok(Did::Failed(why));
+    }
     notes.calls.push("GET rules");
     let held = match listed_after(org, moment).await {
         Ok(held) => held,
@@ -656,8 +678,8 @@ async fn gone(
 #[verus_spec(r =>
     requires
         allows(old(wire).license(), order_of(*rule), org.at@),
-        rule.action matches Action::Delete(permit) && permit@ == id@,
-        url@ == rule_url(org.at@, id@),
+        order_of(*rule).aim == Aim::Delete(permit@),
+        permit@ == id@,
         old(wire).log().len() > 0,
         shows(org.at@, old(wire).log().last(), id@, *stored),
         no_create(org.at@, old(wire).log()),
@@ -671,7 +693,7 @@ async fn remove(
     org: &Org<'_>,
     rule: &RuleDeploy,
     id: &str,
-    url: &str,
+    permit: DeletePermit,
     stored: &Json,
     notes: &mut Notes,
 ) -> Result<Did, Failure> {
@@ -682,7 +704,11 @@ async fn remove(
         assert(shows(org.at@, wire.log()[wire.log().len() - 1], id@, *stored));
         assert(may_send(order_of(*rule), org.at@, wire.log(), removal(org.at@, id@)));
     }
-    let answer = match wire.send(delete(url)).await {
+    let call = match delete(org, permit) {
+        Ok(call) => call,
+        Err(failure) => return ended(failure),
+    };
+    let answer = match wire.send(call).await {
         Ok(answer) => answer,
         Err(failure) => return ended(failure),
     };
@@ -882,8 +908,8 @@ async fn run(
     }
     proof_decl! { let ghost by = wire.log().last(); }
     proof! { assert(shows(org.at@, by, id@, stored)); }
-    if let Action::Delete(_) = &rule.action {
-        return remove(wire, org, rule, id, url.as_str(), &stored, notes).await;
+    if let Action::Delete(permit) = &rule.action {
+        return remove(wire, org, rule, id, again(permit), &stored, notes).await;
     }
     let changed = unlike(&rule.body, rule.disable, &stored);
     if changed.is_empty() {
@@ -981,6 +1007,9 @@ pub(super) async fn deploy(org: &Org<'_>, rule: Rule<'_>) -> Result<DeployOutcom
         Ok(body) => body,
         Err(error) => return Err(error),
     };
+    if !tagged_as_itself(&rule, &body) {
+        return Err(another_tag(org, &rule));
+    }
     proof_with! { Ghost(deploys(*rule.ask, org.at@)) }
     let mut wire = Wire::open(org.line);
     let uuid = looked_for(&rule);
@@ -993,6 +1022,7 @@ pub(super) async fn deploy(org: &Org<'_>, rule: Rule<'_>) -> Result<DeployOutcom
         invariant
             wire.license() == deploys(*rule.ask, org.at@),
             body == body_in(*rule.ask),
+            own_tag(*rule.ask),
             uuid matches Some(uuid) ==> uuid@ == uuid_of(*rule.ask) && (rule.ask.adopt
                 ==> shaped(uuid@, false)),
             step.sound(*rule.ask),
@@ -1303,9 +1333,12 @@ async fn clean(
         Ok(permit) => permit,
         Err(why) => return Ok(Cleaned::Kept(why)),
     };
-    let _ = permit.spend();
+    let call = match delete(org, permit) {
+        Ok(call) => call,
+        Err(failure) => return Err(Unclean::Failed(failure)),
+    };
     proof! { assert(clears(*copy, org.at@, by, rule)); }
-    let answer = match wire.send(delete(url.as_str())).await {
+    let answer = match wire.send(call).await {
         Ok(answer) => answer,
         Err(failure) => return Err(Unclean::Failed(failure)),
     };
@@ -1340,6 +1373,32 @@ async fn clean(
     proof! { lemma_goes(gone, org.at@, id@); }
     forget(org, id, gone);
     Ok(Cleaned::Deleted)
+}
+
+/// Whether *body*, the compiled one of *rule*, if it is to be written, does not
+/// carry the tag of another rule: a create that was not confirmed is looked for by it.
+#[verus_spec(r =>
+    requires
+        *body == body_in(*rule.ask),
+    ensures
+        r == own_tag(*rule.ask),
+)]
+fn tagged_as_itself(rule: &Rule<'_>, body: &Json) -> bool {
+    if !matches!(rule.ask.operation, Operation::Create | Operation::Update) {
+        return true;
+    }
+    let uuid = if rule.ask.adopt {
+        rule.ask.rule_id
+    } else {
+        match rule.ask.uuid {
+            Some(uuid) => uuid,
+            None => return true,
+        }
+    };
+    match tag(body) {
+        Some(tag) => tag.as_str() == marker(uuid).as_str(),
+        None => true,
+    }
 }
 
 /// The compiled body of *rule*; none for a delete that has none.
@@ -1446,6 +1505,7 @@ fn lowered(text: &str) -> String {
 }
 
 /// The rule's `opentide_uuid:<uuid>` tag, lower case, as the body carries it.
+/// None when it names two rules: which one it is, the body does not say.
 // unproved(library): the standard library's Unicode tables
 #[verus_verify(external_body)]
 #[verus_spec(r =>
@@ -1458,9 +1518,12 @@ pub(super) fn tag(body: &Json) -> Option<String> {
         return None;
     };
     let head = format!("{UUID_TAG}:");
-    tags.iter()
+    let mut found = tags
+        .iter()
         .map(|tag| tag.to_text().trim().to_lowercase())
-        .find(|tag| tag.len() > head.len() && tag.starts_with(&head))
+        .filter(|tag| tag.len() > head.len() && tag.starts_with(&head));
+    let tag = found.next()?;
+    found.all(|other| other == tag).then_some(tag)
 }
 
 /// The properties opentide owns that differ on the rule *stored*
@@ -2126,6 +2189,23 @@ fn lookup_failed(org: &Org<'_>, uuid: &str, why: &str) -> DeployError {
     ))
 }
 
+/// The compiled body is tagged as another rule: nothing is sent.
+// unproved(no-promise): it only chooses the words of a failure
+#[verus_verify(external_body)]
+fn another_tag(org: &Org<'_>, rule: &Rule<'_>) -> DeployError {
+    DeployError::rule(placed(
+        &org.label.tenant,
+        DeployFailure::new(
+            RULE_LOOKUP_FAILED,
+            format!(
+                "the compiled body of rule {:?} has the {UUID_TAG} tag of another rule, so a \
+                 lookup would find that one; nothing was sent",
+                rule.request.rule_id
+            ),
+        ),
+    ))
+}
+
 /// Why a request whose UUID names no tag is not looked up: an adoption is
 /// decided by its tag alone. Never an empty listing, which would say the org
 /// was read.
@@ -2212,6 +2292,24 @@ pub(super) open(super) spec fn marker_of(uuid: Seq<char>) -> Seq<char> {
 
 /// The tag of its rule that `body` carries.
 pub(super) uninterp spec fn tag_of(body: Json) -> Option<Seq<char>>;
+
+/// The tag of its rule that a rule made from `body` is listed with.
+pub(super) open(super) spec fn carried(body: Json) -> Option<Seq<char>> {
+    match (tag_of(body), tags_in(body)) {
+        (Some(tag), Some(tags)) => if tags.contains(tag) {
+            Some(tag)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// The body `ask` writes, if it does, is not tagged as another rule than the
+/// one it names.
+pub(super) open(super) spec fn own_tag(ask: Ask<'_>) -> bool {
+    named(ask) && (ask.operation is Create || ask.operation is Update) ==> (tag_of(body_in(ask)) matches Some(tag) ==> tag == marker_of(uuid_of(ask)))
+}
 
 /// `body`, written.
 pub(super) uninterp spec fn bytes_of(body: Json) -> Seq<u8>;
@@ -2337,7 +2435,7 @@ pub(super) open(super) spec fn nowhere(at: Seq<char>, body: Json, ended: nat, se
     &&& seen.sound()
     &&& seen.at == at
     &&& ended <= seen.begun
-    &&& tag_of(body) matches Some(tag) && forall|id: Seq<char>|
+    &&& carried(body) matches Some(tag) && forall|id: Seq<char>|
         !#[trigger] marks_one(seen.rules(), tag, id)
 }
 
@@ -2537,7 +2635,7 @@ pub(super) open(super) spec fn may_deploy(
     log: Seq<Exchange>,
     sent: Sent,
 ) -> bool {
-    sent.verb is Get || exists|target: Target| #[trigger]
+    sent.verb is Get || own_tag(ask) && exists|target: Target| #[trigger]
         right(ask, at, target) && may_send(asked(ask, target), at, log, sent)
 }
 
@@ -2600,7 +2698,7 @@ pub(super) open(super) spec fn found_as(
 ) -> bool {
     &&& seen.sound()
     &&& seen.at == at
-    &&& tag_of(body) matches Some(tag) && marks_one(seen.rules(), tag, id) && forall|
+    &&& carried(body) matches Some(tag) && marks_one(seen.rules(), tag, id) && forall|
         other: Seq<char>,
     | #[trigger]
         marks_one(seen.rules(), tag, other) ==> other == id
@@ -3083,6 +3181,7 @@ proof fn lemma_licensed(
     requires
         grounded(ask, target, grounds),
         grounds_hold(ask, at, grounds, seen),
+        own_tag(ask),
     ensures
         right(ask, at, target),
         allows(deploys(ask, at), asked(ask, target), at),
@@ -3117,6 +3216,7 @@ proof fn lemma_reported(
         grounded(ask, target, grounds),
         grounds_hold(ask, at, grounds, seen),
         answers(ask, at, target, answer),
+        own_tag(ask),
     ensures
         answer matches Ok(Answered::Done(sent)) ==> forall|done: DeployOutcome| #[trigger]
             names(grounds, sent, done) ==> reported(ask, at, done),
@@ -3248,6 +3348,15 @@ mod tests {
                 Some("opentide_uuid:ab-1"),
             ),
             (r#"{"tags": ["opentide_uuid:"]}"#, None),
+            // The block's own tag names another rule than compile's.
+            (
+                r#"{"tags": ["opentide_uuid:ab-2", "opentide_uuid:ab-1"]}"#,
+                None,
+            ),
+            (
+                r#"{"tags": ["opentide_uuid:ab-1", "opentide_uuid:AB-1"]}"#,
+                Some("opentide_uuid:ab-1"),
+            ),
             (r#"{"tags": ["source:okta"]}"#, None),
             (r#"{"tags": "opentide_uuid:a"}"#, None),
             ("{}", None),
