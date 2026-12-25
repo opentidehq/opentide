@@ -210,6 +210,19 @@ fn a_harfanglab_rule_is_explained_as_its_sigma() {
     );
     assert!(one["module"].to_string().contains("cmd.exe"), "{one}");
     assert_eq!(one["module"]["alert"]["unit"], "event", "{one}");
+
+    // An exclusion is named in the module, and the query is the author's.
+    let path = ws.join(rule);
+    let written = std::fs::read_to_string(&path).unwrap();
+    let entry = "    exclusions:\n      - {name: lab, reason: r, owner: o, \
+                 match: [{field: User, is: x}]}\n    sigma:\n";
+    std::fs::write(&path, written.replace("    sigma:\n", entry)).unwrap();
+    let (document, ended) = self::document(&ws, &["--file", rule]);
+    assert_eq!(ended, 0, "{document}");
+    let excluded = &document["queries"][0];
+    assert_eq!(excluded["query"], one["query"], "{excluded}");
+    let module = excluded["module"].to_string();
+    assert!(module.contains("exclusion::lab"), "{excluded}");
 }
 
 /// The definition of a macro on the one tenant the rule deploys to.

@@ -20,6 +20,7 @@ use opentide_compile::rule_query::{RuleQuery, rule_queries};
 use opentide_compile::{Owned, plan};
 use opentide_schema::configuration::exclusions::WorkspaceExclusion;
 use opentide_schema::objects::platform::Exclusion;
+use opentide_schema::objects::platform::harfanglab::document::sigma;
 use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_workspace::Workspace;
 use opentide_workspace::state::exclusions::{Record, Source};
@@ -495,20 +496,25 @@ fn reaching(
     .collect()
 }
 
-/// The `events` of a Google SecOps block as `tenant` is sent them, and why
-/// they are not.
-fn secops_events(
+/// The `events` of a Google SecOps block, or the Sigma document of a HarfangLab
+/// one, as `tenant` is sent them, and why they are not.
+fn beside_queries(
     owned: &Owned,
     rule: &Rule,
     platform: PlatformId,
     tenant: &str,
 ) -> Option<(Json, Option<String>)> {
-    if platform != PlatformId::GoogleSecops {
-        return None;
-    }
     let name = platform.as_str();
     let block = rule.block(name)?;
-    let base = block.get("events").and_then(Json::as_str)?;
+    let (label, base) = match platform {
+        PlatformId::GoogleSecops => ("events", block.get("events")?.as_str()?.to_owned()),
+        PlatformId::Harfanglab if compiled::refusal(name, Some(block)).is_none() => {
+            let mut document = String::new();
+            sigma::write(rule.node.node(), None, &mut document)?;
+            ("sigma", document)
+        }
+        _ => return None,
+    };
     let own = compiled::read(
         block.get("exclusions").filter(|list| !list.is_null()),
         platform,
@@ -517,15 +523,15 @@ fn secops_events(
     let written = own.and_then(|own| {
         let shared: Vec<_> = shared?.into_iter().map(|entry| entry.exclusion).collect();
         let target = compiled::target(rule, platform);
-        compiled::compile_with(base, &own, &shared, &target, tenant, owned.today)
+        compiled::compile_with(&base, &own, &shared, &target, tenant, owned.today)
     });
     let (text, error) = match written {
         Ok(text) => (Json::Str(text), None),
         Err(findings) => (Json::Null, Some(compiled::described(&findings))),
     };
     let row = Json::object([
-        ("label", Json::str("events")),
-        ("base", Json::str(base)),
+        ("label", Json::str(label)),
+        ("base", Json::Str(base)),
         ("compiled", text),
     ]);
     Some((row, error))
@@ -576,8 +582,9 @@ fn explain_platform(
             ])
         })
         .collect();
-    // A Google SecOps rule is no query, but its `events` take the entries.
-    if let Some((row, failed)) = secops_events(owned, rule, platform, tenant) {
+    // A Google SecOps rule is no query, but its `events` take the entries, and a
+    // HarfangLab rule's Sigma document does.
+    if let Some((row, failed)) = beside_queries(owned, rule, platform, tenant) {
         queries.push(row);
         error = failed;
         note = None;

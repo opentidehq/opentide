@@ -10,8 +10,9 @@
 
 use super::{
     DISPLAY, HarfangLabConfig, PLATFORM, StatusStrategy, document, hl_status, kind_source,
-    refuse_sigma_name, sigma, sigma_source, typed,
+    refuse_sigma_name, sigma, sigma_source, typed, written_exclusions,
 };
+use crate::Context;
 use crate::config::Tenant;
 use crate::json::{Json, Object};
 use crate::rule::{CompileCode, CompileError, Rule};
@@ -64,12 +65,12 @@ pub struct SigmaCheck {
 
 impl SigmaCheck {
     /// The check of *rule* on *tenant*: the body deploy sends there under `DISABLEMENT`, whatever
-    /// the rule's status and action.
+    /// the rule's status and action, with the exclusions that apply there.
     ///
     /// # Errors
     ///
     /// The rule has no Sigma block, or deploy could not compile it for the tenant.
-    pub fn of_rule(rule: &Rule, tenant: &Tenant) -> Result<Self, CompileError> {
+    pub fn of_rule(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Self, CompileError> {
         let no_sigma = || {
             CompileError::new(
                 CompileCode::MissingField,
@@ -112,7 +113,8 @@ impl SigmaCheck {
             .ok_or_else(|| {
                 CompileError::failed(DISPLAY, "the block's Sigma rule cannot be written")
             })?;
-        body.insert("content".into(), content.text.into());
+        let content = written_exclusions(cx, rule, &content.text, &tenant.name)?.query;
+        body.insert("content".into(), content.into());
         Ok(Self::new(id, body))
     }
 

@@ -24,10 +24,11 @@ use opentide_compile::json::Json;
 use opentide_core::stitched::{Piece, Stitched, Whose};
 use opentide_lower::exclusions::Named;
 use opentide_lower::session::Lowered;
+use opentide_schema::objects::platform::harfanglab::document::sigma;
 use opentide_schema::platforms::PlatformId;
 use serde_json::{Value, json};
 
-const FILES: [(PlatformId, &str); 11] = [
+const FILES: [(PlatformId, &str); 12] = [
     (
         PlatformId::Crowdstrike,
         include_str!("fixtures/exclusions/crowdstrike.yaml"),
@@ -73,7 +74,46 @@ const FILES: [(PlatformId, &str); 11] = [
         PlatformId::GoogleSecops,
         include_str!("fixtures/exclusions/google_secops.yaml"),
     ),
+    (
+        PlatformId::Harfanglab,
+        include_str!("fixtures/exclusions/harfanglab.yaml"),
+    ),
 ];
+
+/// The Sigma document of a rule whose `detection` is this map, as deploy writes it.
+fn sigma_document(detection: &serde_json::Value) -> String {
+    let mut selections = Vec::new();
+    for (name, fields) in detection.as_object().unwrap() {
+        for (key, value) in fields.as_object().into_iter().flatten() {
+            let mut key = key.split('|');
+            selections.push(serde_json::json!({
+                "name": name,
+                "field": key.next(),
+                "modifiers": key.collect::<Vec<_>>(),
+                "value": value,
+            }));
+        }
+    }
+    let sigma = serde_json::json!({
+        "logsource": { "category": "network_connection", "product": "windows" },
+        "selections": selections,
+        "condition": detection["condition"],
+    });
+    let rule = serde_json::json!({ "configurations": { "harfanglab": { "sigma": sigma } } });
+    let rule = opentide_schema::node::load(&rule.to_string()).unwrap();
+    let mut document = String::new();
+    sigma::write(rule.root_node().unwrap(), None, &mut document).unwrap();
+    document
+}
+
+/// A golden's base as text: for HarfangLab, whose goldens are the `detection`,
+/// the document that has it.
+fn base_text(platform: PlatformId, base: &Value) -> String {
+    if platform == PlatformId::Harfanglab {
+        return sigma_document(base);
+    }
+    base.as_str().unwrap().to_owned()
+}
 
 fn lower(platform: PlatformId, query: &str) -> Lowered {
     let lowered = match platform {
@@ -109,6 +149,13 @@ fn lower(platform: PlatformId, query: &str) -> Lowered {
         }
         PlatformId::SentinelOne => opentide_lower::s1ql::lower(query),
         PlatformId::GoogleSecops => opentide_lower::yaral::lower(query),
+        PlatformId::Harfanglab => {
+            let context = opentide_lower::sigma::Context {
+                dialect: opentide_sigma::Dialect::HarfangLab,
+                files: &[],
+            };
+            opentide_lower::sigma::lower(query, &context)
+        }
         other => panic!("{} has no lowering here", other.as_str()),
     }
     .unwrap_or_else(|error| panic!("{query}: {error}"));
@@ -216,8 +263,9 @@ fn cases() -> Vec<Case> {
             if platform == PlatformId::Elastic && case["part"] != "esql" {
                 continue;
             }
-            let own = case["base"].as_str();
-            let base = own.or_else(|| goldens["base"].as_str()).unwrap();
+            // A rule that takes no exclusion has an empty base.
+            let own = case.get("base").filter(|base| **base != "");
+            let base = &base_text(platform, own.unwrap_or(&goldens["base"]));
             for last_is_shared in [false, true] {
                 // An entry of the file has a `match`, never a `raw`.
                 let last = case["exclusions"].as_array().unwrap().last().unwrap();
@@ -444,6 +492,10 @@ fn without_defaults(part: &Value) -> Value {
     }
 }
 
+/// `1 of them` reads the selections an exclusion adds too, so the author's part is written
+/// longer. It means the same: what such a selection matches is then taken out.
+const ONE_OF_THEM: &str = "harfanglab/\"one-of-them\"";
+
 /// Without the exclusions the module is the one the author's query lowers to, with the
 /// same places.
 #[test]
@@ -451,6 +503,7 @@ fn the_rest_is_the_author_s_query() {
     for case in cases()
         .into_iter()
         .filter(|case| !LOOKUPS.contains(&case.name.as_str()))
+        .filter(|case| case.name != ONE_OF_THEM)
     {
         let own = lower(case.platform, &case.base);
         let expected: Vec<_> = own.left_out.iter().map(|one| one.at).collect();
@@ -480,7 +533,7 @@ fn no_exclusion_changes_nothing() {
         }
         let document = opentide_schema::node::load(file).unwrap();
         let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
-        let base = goldens["base"].as_str().unwrap();
+        let base = &base_text(platform, &goldens["base"]);
         let own = lower(platform, base);
         let expected = value(&own);
         let found = named(own, &Written::alone(base)).unwrap();

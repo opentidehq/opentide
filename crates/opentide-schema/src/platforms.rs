@@ -495,7 +495,7 @@ pub exec const PLATFORMS: &[Platform]
             offline_languages: &["yara", "sigma"],
             query_file_suffixes: &["yar", "yara", "sigma", "yml", "yaml"],
             backtest: BacktestSupport::Unsupported,
-            exclusions: ExclusionSupport::Pending(ExclusionMode::Inline),
+            exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
         },
         Platform {
             id: "carbon_black_cloud",

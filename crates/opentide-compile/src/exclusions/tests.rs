@@ -1153,3 +1153,151 @@ fn a_sentinel_one_sub_query_keeps_its_length_limit() {
     assert_eq!(findings[0].code, codes::EXCLUSION_QUERY);
     assert!(findings[0].message.contains("8192"), "{}", findings[0]);
 }
+
+/// A HarfangLab document as deploy writes it, its `detection` this YAML.
+fn sigma_document(detection: &str) -> String {
+    format!(
+        "title: T\ndescription: |-\n    a\n    condition: none\nlogsource:\n    category: network_connection\n    \
+         product: windows\ndetection:\n{detection}level: high\n"
+    )
+}
+
+fn harfanglab(detection: &str, entries: &str) -> Result<Written, Vec<Finding>> {
+    let target = Target::of(PlatformId::Harfanglab, None, "r");
+    let entries = read(Some(&list(entries)), PlatformId::Harfanglab)?;
+    written_with(
+        &sigma_document(detection),
+        &entries,
+        &[],
+        &target,
+        "lab",
+        DAY,
+    )
+}
+
+const LAB: &str = "- {name: lab-host, reason: r, owner: o, match: [{field: Image, is: 'C:\\a*'}]}";
+
+/// The rest of the document stays as it is, and the author's condition is
+/// written whole, however YAML holds it.
+#[test]
+fn a_harfanglab_condition_keeps_the_author_s() {
+    let own = "    a:\n        Image: x.exe\n    b:\n        Image: y.exe\n";
+    let added = "    opentide_exclusion_lab_host:\n        Image: C:\\\\a\\*\n";
+    let not = "and not 1 of opentide_exclusion_*";
+    for (condition, compiled, pieces) in [
+        ("a or b\n", format!("(a or b) {not}\n"), &["a or b"][..]),
+        ("\"a or b\"\n", format!("(a or b) {not}\n"), &["a or b"]),
+        (
+            "|-\n        a\n        or b\n",
+            format!("|-\n        (a\n        or b) {not}\n"),
+            &["a", "or b"],
+        ),
+        // It ends in a line break: the bracket closes on a line of its own.
+        (
+            "|\n        a\n        or b\n",
+            format!("|-\n        (a\n        or b\n        ) {not}\n"),
+            &["a", "or b"],
+        ),
+    ] {
+        let base = format!("{own}    condition: {condition}");
+        let written = harfanglab(&base, LAB).unwrap();
+        assert_eq!(
+            written.query,
+            sigma_document(&format!("{own}{added}    condition: {compiled}")),
+            "{condition}"
+        );
+        let document = sigma_document(&base);
+        let end = written.query.find("    opentide").unwrap();
+        let of = |piece: &Piece| {
+            written
+                .query
+                .get(piece.start..piece.end)
+                .unwrap()
+                .to_owned()
+        };
+        let texts: Vec<String> = written
+            .pieces
+            .iter()
+            .filter(|piece| matches!(piece.of, Whose::Query(_)))
+            .map(of)
+            .collect();
+        assert_eq!(
+            texts.first().unwrap(),
+            document.get(..end).unwrap(),
+            "{condition}"
+        );
+        assert_eq!(texts.last().unwrap(), "level: high\n", "{condition}");
+        assert_eq!(texts[1..texts.len() - 1], *pieces, "{condition}");
+    }
+}
+
+/// `all of them` would ask for the exclusion's selection too: the rule would
+/// alert on nothing, or, under a `not`, on more. `1 of them` stays true to the
+/// rule, since an event the exclusion takes is dropped anyway.
+#[test]
+fn a_harfanglab_condition_that_asks_for_every_selection_takes_none() {
+    let own = |condition: &str| {
+        format!(
+            "    a:\n        Image: x.exe\n    other:\n        Image: y.exe\n    condition: {condition}\n"
+        )
+    };
+    for (condition, asks) in [
+        ("all of them", "all of them"),
+        ("not all of them", "all of them"),
+        ("a or (other and not all of *)", "all of *"),
+        ("all of o*", "all of o*"),
+    ] {
+        let findings = harfanglab(&own(condition), LAB).unwrap_err();
+        assert_eq!(findings[0].code, codes::EXCLUSION_QUERY, "{condition}");
+        assert_eq!(findings[0].index, Some(0), "{condition}");
+        let message = &findings[0].message;
+        assert!(message.contains(&format!("`{asks}`")), "{message}");
+    }
+    for condition in ["1 of them", "not 1 of them", "all of a*", "all of other*"] {
+        harfanglab(&own(condition), LAB).unwrap();
+    }
+}
+
+#[test]
+fn harfanglab_refuses_what_a_selection_does_not_hold() {
+    let own = "    a:\n        Image: x.exe\n    condition: a\n";
+    let entry = |conditions: &str| {
+        harfanglab(
+            own,
+            &format!("- {{name: x, reason: r, owner: o, match: [{conditions}]}}"),
+        )
+    };
+    for (conditions, code) in [
+        (
+            "{field: Image, is: a}, {field: Image, is: b}",
+            codes::EXCLUSION_INVALID,
+        ),
+        (
+            "{field: Image, is: [true, a]}",
+            codes::EXCLUSION_OPERATOR_UNSUPPORTED,
+        ),
+        ("{field: 'a b', is: x}", codes::EXCLUSION_FIELD),
+        ("{field: 'Image|re', is: x}", codes::EXCLUSION_FIELD),
+        // A field the product refuses on every log source.
+        ("{field: Computer, is: x}", codes::EXCLUSION_QUERY),
+    ] {
+        assert_eq!(codes_of(entry(conditions).map(|w| w.query)), [code]);
+    }
+    // One field with two operators is two keys; an address alone is its network.
+    let two = entry("{field: Image, contains: a}, {field: Image, is: true}").unwrap();
+    assert!(
+        two.query
+            .contains("Image|contains: a\n        Image: true\n")
+    );
+    let alone = entry("{field: DestinationIp, cidr: [10.0.0.1, '2001:db8::1']}").unwrap();
+    assert!(
+        alone.query.contains("- 10.0.0.1/32\n") && alone.query.contains("2001:db8::1/128"),
+        "{}",
+        alone.query
+    );
+    let taken = own.replace("a:\n", "opentide_exclusion_y:\n");
+    let findings = harfanglab(&taken.replace("n: a", "n: opentide_exclusion_y"), LAB).unwrap_err();
+    assert_eq!(findings[0].code, codes::EXCLUSION_DUPLICATE);
+    let message = &findings[0].message;
+    assert!(message.contains("\"opentide_exclusion_y\""), "{message}");
+}

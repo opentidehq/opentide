@@ -243,17 +243,17 @@ fn a_rule_whose_own_file_changed_goes_to_every_tenant() {
     assert_eq!(planned(root), on(RULE_A, &["lab", "prod"]));
 }
 
-/// A platform that compiles none fails the rule an entry applies to, as its
-/// deploy does; a rule to delete is not sent, so nothing holds it back.
+/// A rule that takes none, a YARA rule of HarfangLab, fails when an entry
+/// applies to it, as its deploy does; a rule to delete is not sent, so nothing holds it back.
 #[test]
-fn an_entry_on_a_platform_that_compiles_none_fails_all_but_a_deletion() {
+fn an_entry_on_a_rule_that_takes_none_fails_all_but_a_deletion() {
     let folder = repository();
     let root = folder.path();
     write(
         root,
         ".opentide/configurations/platforms/harfanglab.toml",
         "[platform]\nenabled = true\n\n[[tenants]]\nname = \"lab\"\ndescription = \"d\"\n\
-         strategies = [\"RELEASE\"]\n",
+         strategies = [\"RELEASE\"]\n[tenants.setup]\nyara_source_id = \"s\"\n",
     );
     write(
         root,
@@ -270,13 +270,15 @@ fn an_entry_on_a_platform_that_compiles_none_fails_all_but_a_deletion() {
             &format!("objects/rules/{RULE_A}.yaml"),
             &format!(
                 "name: R\nmetadata:\n  uuid: {RULE_A}\n  schema: rule::1.0\ndescription: d\n\
-                 configurations:\n  harfanglab:\n    status: {status}\n    sigma: {{}}\n"
+                 configurations:\n  harfanglab:\n    status: {status}\n    \
+                 yara:\n      signature: 'rule r {{ condition: true }}'\n"
             ),
         );
         commit(root);
         format!("{:?}", plan(root).payload.get("diagnostics"))
     };
-    assert!(diagnostics("PRODUCTION").contains("exclusion_unsupported"));
+    let found = diagnostics("PRODUCTION");
+    assert!(found.contains("exclusion_unsupported"), "{found}");
     assert!(!diagnostics("REMOVED").contains("exclusion_unsupported"));
     // The rule is planned all the same.
     assert_eq!(planned(root), on(RULE_A, &["lab"]));

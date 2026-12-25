@@ -1738,7 +1738,7 @@ fn check_batches(
                 } else if built_in == Some(PlatformId::Datadog) {
                     datadog(batches, timeout, cx, compile, root, &refusals, &mut report).await
                 } else if platform == harfanglab::PLATFORM {
-                    harfanglab::check(batches, timeout, cx, &refusals, &mut report).await
+                    harfanglab::check(batches, timeout, cx, compile, &refusals, &mut report).await
                 } else {
                     generic(
                         platform,

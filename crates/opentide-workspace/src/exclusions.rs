@@ -36,6 +36,7 @@ mod falco;
 mod kql;
 mod lucene;
 mod s1ql;
+mod sigma;
 mod spl;
 mod yaral;
 
@@ -81,18 +82,7 @@ pub fn refusal(platform: &str, block: Option<&Json>) -> Option<String> {
             "{platform} is a plugin platform, which cannot take exclusions"
         ));
     };
-    let text = |key: &str| block.and_then(|block| block.get(key)?.as_str());
-    let kind = match PlatformId::parse(platform) {
-        Some(PlatformId::Harfanglab)
-            if block.is_some_and(|block| block.get("yara").is_some_and(Json::is_filled)) =>
-        {
-            Some("a YARA rule")
-        }
-        Some(PlatformId::Elastic) if text("type") == Some("machine_learning") => {
-            Some("a machine_learning rule")
-        }
-        _ => None,
-    };
+    let kind = PlatformId::parse(platform).and_then(|platform| takes_none(platform, block));
     match (row.exclusions, kind) {
         (ExclusionSupport::Unsupported, _) => Some(format!("{platform} cannot take exclusions")),
         (_, Some(kind)) => Some(format!("{kind} of {platform} cannot take exclusions")),
@@ -100,6 +90,23 @@ pub fn refusal(platform: &str, block: Option<&Json>) -> Option<String> {
             "this opentide does not compile the exclusions of {platform} yet"
         )),
         (ExclusionSupport::Available(_), None) => None,
+    }
+}
+
+/// The kind of rule `block` is when it takes no exclusion, though rules of the
+/// platform do.
+fn takes_none(platform: PlatformId, block: Option<&Json>) -> Option<&'static str> {
+    let block = block?;
+    match platform {
+        PlatformId::Harfanglab if block.get("yara").is_some_and(Json::is_filled) => {
+            Some("a YARA rule")
+        }
+        PlatformId::Elastic
+            if block.get("type").and_then(Json::as_str) == Some("machine_learning") =>
+        {
+            Some("a machine_learning rule")
+        }
+        _ => None,
     }
 }
 
@@ -111,8 +118,8 @@ pub fn raw_fault(target: &Target, raw: &str) -> Option<(&'static str, String)> {
 
 /// What a block's entries compile into: its query, or, for an Elastic rule
 /// that is not `esql`, its `filters`, or, for a Sysdig rule, its
-/// `exceptions`; and which entries the rule's form takes
-/// ([`Reach`]).
+/// `exceptions`, or, for a HarfangLab rule, its Sigma document; and which
+/// entries the rule's form takes ([`Reach`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     platform: PlatformId,
@@ -133,8 +140,8 @@ enum Part {
     Filters,
     /// The exceptions of a Falco rule.
     Exceptions,
-    /// The rule takes no exclusion (Elastic `machine_learning`).
-    Nothing,
+    /// The rule takes no exclusion: it is of this kind ([`takes_none`]).
+    Nothing(&'static str),
 }
 
 impl Target {
@@ -150,9 +157,11 @@ impl Target {
             holder.get("type")?.as_str()
         });
         let part = match (platform, kind) {
+            _ if takes_none(platform, block).is_some() => {
+                Part::Nothing(takes_none(platform, block).unwrap_or_default())
+            }
             (PlatformId::SentinelOne, Some("Correlation")) => Part::SubQueries,
             (PlatformId::Elastic, Some("esql")) => Part::Query,
-            (PlatformId::Elastic, Some("machine_learning")) => Part::Nothing,
             (PlatformId::Elastic, _) => Part::Filters,
             (PlatformId::Sysdig, _) => Part::Exceptions,
             _ => Part::Query,
@@ -515,8 +524,8 @@ struct Assembled {
 /// What [`assembled`] says of a block no language writes exclusions for.
 fn uncompiled(target: &Target) -> Assembled {
     let platform = target.platform.as_str();
-    let why = if target.part == Part::Nothing {
-        format!("a machine_learning rule of {platform} cannot take exclusions")
+    let why = if let Part::Nothing(kind) = target.part {
+        format!("{kind} of {platform} cannot take exclusions")
     } else {
         refusal(platform, None).unwrap_or_default()
     };
@@ -560,7 +569,7 @@ fn assembled(
     findings.extend(let_findings(&own));
     findings.extend(shadowed_lets(base, &own));
     findings.extend(raw_faults(language, &own));
-    findings.extend(target.falco.reserved().map(|message| Finding {
+    findings.extend(language.reserved(base).map(|message| Finding {
         code: codes::EXCLUSION_DUPLICATE,
         index: None,
         message,
@@ -671,7 +680,7 @@ fn culprit(index: Option<usize>, entry: &Exclusion) -> Culprit {
 /// One entry, written for its platform.
 #[derive(Debug, Clone)]
 enum Term<'e> {
-    /// Its `match`, one bracketed conjunction.
+    /// Its `match`, one bracketed conjunction, or one Sigma selection.
     Matched(String),
     /// Its `match`, a stage of its own, without its `|`: a CQL network.
     Stage(String),
@@ -720,6 +729,8 @@ enum Language<'t> {
     Cql,
     S1ql(opentide_s1ql::Context),
     Falco(&'t falco::Rule),
+    /// The Sigma document HarfangLab is sent.
+    Sigma,
 }
 
 impl<'t> Language<'t> {
@@ -727,7 +738,7 @@ impl<'t> Language<'t> {
     fn of(target: &'t Target) -> Option<Self> {
         let platform = target.platform;
         match platform {
-            _ if target.part == Part::Nothing => None,
+            _ if matches!(target.part, Part::Nothing(_)) => None,
             PlatformId::Elastic if target.part == Part::Filters => Some(Self::ElasticFilters),
             PlatformId::Elastic => Some(Self::Esql),
             PlatformId::Sentinel | PlatformId::MicrosoftDefender => Some(Self::Kql(platform)),
@@ -742,7 +753,8 @@ impl<'t> Language<'t> {
             }
             PlatformId::SentinelOne => Some(Self::S1ql(opentide_s1ql::Context::RULE)),
             PlatformId::Sysdig => Some(Self::Falco(&target.falco)),
-            _ => None,
+            PlatformId::Harfanglab => Some(Self::Sigma),
+            PlatformId::Bitdefender => None,
         }
     }
 
@@ -759,6 +771,16 @@ impl<'t> Language<'t> {
             Self::Cql => "CQL",
             Self::S1ql(_) => "S1QL",
             Self::Falco(_) => "Falco",
+            Self::Sigma => "Sigma",
+        }
+    }
+
+    /// Why a name `base` holds is one that opentide writes for exclusions.
+    fn reserved(self, base: &str) -> Option<String> {
+        match self {
+            Self::Falco(rule) => rule.reserved(),
+            Self::Sigma => sigma::reserved(base),
+            _ => None,
         }
     }
 
@@ -781,6 +803,9 @@ impl<'t> Language<'t> {
         if let (Self::Falco(rule), Some(_)) = (self, &entry.r#match) {
             return rule.exception(entry).map(Term::Clause).map(Some);
         }
+        if matches!(self, Self::Sigma) && entry.r#match.is_some() {
+            return Ok(sigma::selection(entry)?.map(Term::Matched));
+        }
         if let Some(conditions) = entry.r#match.as_deref() {
             let written = conditions
                 .iter()
@@ -796,7 +821,8 @@ impl<'t> Language<'t> {
                 | Self::ElasticFilters
                 | Self::Exabeam
                 | Self::S1ql(_)
-                | Self::Falco(_) => " AND ",
+                | Self::Falco(_)
+                | Self::Sigma => " AND ",
             };
             return Ok(Some(Term::Matched(format!("({})", written.join(and)))));
         }
@@ -815,7 +841,7 @@ impl<'t> Language<'t> {
             Self::S1ql(_) => s1ql::predicate(condition),
             Self::Esql => esql::predicate(condition),
             // `term` builds theirs itself.
-            Self::ElasticFilters | Self::Falco(_) => Ok(String::new()),
+            Self::ElasticFilters | Self::Falco(_) | Self::Sigma => Ok(String::new()),
         }
     }
 
@@ -857,6 +883,7 @@ impl<'t> Language<'t> {
             Self::Esql => esql::assemble(base, terms),
             Self::ElasticFilters => elastic::assemble(base, terms),
             Self::Falco(_) => falco::assemble(base, terms),
+            Self::Sigma => sigma::assemble(base, terms),
         }
     }
 
@@ -884,6 +911,7 @@ impl<'t> Language<'t> {
                 "is not taken by sysdig, whose exceptions are a structure: write `match`"
                     .to_owned(),
             )),
+            Self::Sigma => Some(sigma::raw_fault()),
         }
     }
 
@@ -899,6 +927,7 @@ impl<'t> Language<'t> {
             Self::Cql => cql::errors(query),
             Self::S1ql(context) => s1ql::errors(query, context),
             Self::Esql => esql::errors(query),
+            Self::Sigma => sigma::errors(query),
             // Built as a structure, which has no query text to check; Falco's
             // reading of an exception is `term`'s.
             Self::ElasticFilters | Self::Falco(_) => Vec::new(),

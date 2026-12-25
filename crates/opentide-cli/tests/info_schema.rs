@@ -46,11 +46,11 @@ fn info_json_validates_against_the_published_output_schema() {
         sentinel["backtest"],
         serde_json::json!({"state": "available", "fidelity": "replayed"})
     );
-    // The three states of a platform's exclusions, beside each other.
+    // The modes of a platform's exclusions, beside each other.
     for (name, mode, state) in [
         ("sentinel", "inline", "available"),
         ("sysdig", "native", "available"),
-        ("harfanglab", "inline", "pending"),
+        ("harfanglab", "inline", "available"),
         ("bitdefender", "unsupported", "unsupported"),
     ] {
         let row = platforms.iter().find(|p| p["name"] == name).unwrap();

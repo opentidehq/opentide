@@ -501,7 +501,10 @@ impl Of<'_> {
                 let mut document = String::new();
                 sigma::write(sent.node.node(), None, &mut document)
                     .ok_or("the block has no Sigma rule that a deploy can write")?;
-                Ok(vec![one("sigma", document)])
+                let cx = self.owned.context(self.workspace.index());
+                let written = harfanglab::written_exclusions(&cx, sent, &document, self.tenant())
+                    .map_err(|error| error.reason)?;
+                Ok(vec![excluded(one("sigma", document), written)])
             }
             _ => {
                 let name = self.platform.as_str();

@@ -1457,7 +1457,8 @@ fn lsp_diagnostic(
             codes::DUPLICATE_ID => duplicates(session, root, path, d),
             codes::EXCLUSION_QUERY
             | codes::EXCLUSION_OPERATOR_UNSUPPORTED
-            | codes::EXCLUSION_FIELD => session.exclusion_related(root, path, d),
+            | codes::EXCLUSION_FIELD
+            | codes::EXCLUSION_INVALID => session.exclusion_related(root, path, d),
             codes::EXCLUSION_ADDS_ALERTS => session.refusing_form_related(root, path, d),
             _ => Vec::new(),
         })

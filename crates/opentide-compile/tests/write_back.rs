@@ -2445,6 +2445,11 @@ fn no_platform_writes_a_query_with_compiled_exclusions_back() {
             assert!(!expressible(Kind::Rule, "sysdig", "details.exceptions"));
             continue;
         }
+        // HarfangLab holds an assembled document, never written back
+        // (`a_harfanglab_sigma_rule_is_not_written_back_from_its_yaml`).
+        if platform == PlatformId::Harfanglab {
+            continue;
+        }
         let name = platform.as_str();
         let paths: Vec<&str> = held
             .iter()
