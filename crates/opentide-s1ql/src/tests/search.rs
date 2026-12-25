@@ -448,6 +448,11 @@ fn a_query_in_parentheses_has_no_name() {
         codes::S1QL_NAMED_SUBQUERY,
         "(b = 1 | columns c)",
     );
+    refused(
+        "a = 1 | group x = (b = 1 | columns c)",
+        codes::S1QL_NAMED_SUBQUERY,
+        "(b = 1 | columns c)",
+    );
     accepted("a = 1 | let x = (b + 1)");
     accepted("| join x = (b = 1 | columns c), y = (d = 1 | columns c) on c");
 }

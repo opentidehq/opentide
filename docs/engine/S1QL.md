@@ -127,8 +127,8 @@ stage      = ( "filter" | "where" ) expr
            | "group" items [ "by" items ]
            | "sort" ( [ "+" | "-" ] expr ),+
            | "limit" [ number ]  |  "nolimit"
-           | "parse" string [ "from" expr ]  |  "parse" "from" expr string
-           | "lookup" items "from" table [ "by" key,+ ]      // key = column ( "=" [ ":anycase" | ":anyof" | ":wildcard" | ":cidr" ] ) expr
+           | "parse" string [ "from" value ]  |  "parse" "from" value string   // value = arithmetic: a string after it is the format
+           | "lookup" ( [ column "=" ] column ),+ "from" table [ "by" key,+ ]      // key = column ( "=" [ ":anycase" | ":anyof" | ":wildcard" | ":cidr" ] ) expr
            | "dataset" string
            | "savelookup" string [ "," string ]
            | "datasource" name [ "from" name ]

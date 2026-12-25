@@ -1,0 +1,3 @@
+#### `opentide-s1ql`
+- **A hunt's subquery may start with a literal.** `a in (5 > 3 | group 1 by a)` and `a in ('x' contains 'y' | group 1 by a)` were `s1ql_parse_error`, because the parser took the parentheses for a list; so was one that starts with a `+` or an operator word. A list in a hunt with a comma missing (`a in ('x' 'y')`) says what a list and what a subquery look like ([#5196](https://github.com/opentidehq/opentide/issues/5196)).
+- **A named subquery in a `group` is `s1ql_named_subquery`.** `| group n = (a = 1 | group 1 by b)` was `s1ql_parse_error`, where `let` and `columns` gave the check's own code ([#5196](https://github.com/opentidehq/opentide/issues/5196)).

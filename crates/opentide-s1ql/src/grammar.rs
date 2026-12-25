@@ -468,36 +468,19 @@ pub open spec fn comparison(x: Ctx, t: Seq<Tok>, s: int, i: int) -> Option<int>
 }
 
 /// Whether the `(` at `i`, after `in`, opens a subquery and not a list: a list is a
-/// literal and then `,` or `)`.
+/// literal and then `,` or `)`, and a filter never goes on with either.
 #[verifier::opaque]
 pub open spec fn opens_subquery(t: Seq<Tok>, i: int) -> bool {
-    let signed = if on(t, i + 1, K::MINUS) {
-        1int
+    let first = if on(t, i + 1, K::MINUS) && on_any(t, i + 2, literals()) {
+        i + 2
     } else {
-        0
+        i + 1
     };
-    if on(t, i + 1, K::PIPE) {
-        true
-    } else if on_any(t, i + 1 + signed, literals()) {
-        on_any(t, i + 2 + signed, after_literal())
-    } else {
-        on_any(t, i + 1, operands()) && i + 2 < t.len() && !on(t, i + 2, K::COMMA) && !on(
-            t,
-            i + 2,
-            K::R_PAREN,
-        )
-    }
-}
-
-/// What goes on after the literal a subquery starts with.
-pub open spec fn after_literal() -> ISet<u16> {
-    ISet::new(
-        |k: u16|
-            k == K::PIPE.code() || k == K::AND_KW.code() || k == K::OR_KW.code() || k
-                == K::AMP_AMP.code() || k == K::PIPE_PIPE.code() || k == K::IDENT.code() || k
-                == K::SHORTCUT.code() || k == K::STAR.code() || k == K::L_PAREN.code() || k
-                == K::BANG.code() || k == K::NOT_KW.code(),
-    )
+    on(t, i + 1, K::PIPE) || (on_any(t, i + 1, operands()) || on(t, i + 1, K::PLUS) || on_any(
+        t,
+        i + 1,
+        words(),
+    )) && first + 1 < t.len() && !on(t, first + 1, K::COMMA) && !on(t, first + 1, K::R_PAREN)
 }
 
 /// `"(" expr? stage+ ")"`, at the `(`.
@@ -987,7 +970,7 @@ pub open spec fn within(node: K) -> Ctx {
             _ => Words::Nothing,
         },
         computes: node != K::FILTER_STAGE && node != K::JOIN_STAGE,
-        names: node == K::COLUMNS_STAGE || node == K::LET_STAGE,
+        names: node == K::COLUMNS_STAGE || node == K::LET_STAGE || node == K::GROUP_STAGE,
     }
 }
 

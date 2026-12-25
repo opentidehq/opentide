@@ -32,13 +32,28 @@ fn a_hunt_is_read_by_the_rule_of_the_place_it_stands_in() {
         "a = 1 | let y = f(count(x where y = 1))",
         // A check says why this is no value, not the grammar.
         "a = 1 | let y = (x | limit 1)",
+        "a = 1 | group y = (x | limit 1)",
         "a in (x = 1 | group 1 by a)",
+        // A subquery whose filter starts with a literal, a sign or an operator word.
+        "a in ('foo' contains 'f' | group 1 by a)",
+        "a in (5 > 3 | group 1 by a)",
+        "a in (-5 < x | group 1 by a)",
+        "a in (true ? x : y | group 1 by a)",
+        "a in ('foo' 'bar' | group 1 by a)",
+        "a in (+x = 5 | group 1 by a)",
+        "a in (contains = 1 | group 1 by a)",
+        "a in (-5, 'b')",
+        "a in (-5)",
     ] {
         assert!(parses_search(query), "{query}");
     }
     for query in [
-        // A pipeline in a group, anywhere but in `let` and `columns`.
-        "a = 1 | group y = (x | limit 1)",
+        // A pipeline in a group, anywhere but in `let`, `columns` and `group`.
+        "a = 1 | compare y = (x | limit 1)",
+        "a in ('foo' 'bar')",
+        "a in ('foo' + 'bar')",
+        "a in (x)",
+        "a in (x, y)",
         // The left side of a subquery is one field name.
         r#"a.b"k" in (x = 1 | group 1 by a)"#,
     ] {
