@@ -151,6 +151,17 @@ pub struct Member {
     pub name: String,
     /// The directory that holds its `Cargo.toml`.
     pub dir: PathBuf,
+    /// The files a build of it starts from.
+    pub targets: Vec<Target>,
+}
+
+/// A root file of a crate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    /// Its path.
+    pub path: PathBuf,
+    /// Whether it is a test, a bench or an example.
+    pub test: bool,
 }
 
 /// The part of `cargo metadata --format-version 1 --no-deps` the gate reads.
@@ -165,6 +176,14 @@ struct Package {
     id: String,
     name: String,
     manifest_path: PathBuf,
+    #[serde(default)]
+    targets: Vec<PackageTarget>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PackageTarget {
+    kind: Vec<String>,
+    src_path: PathBuf,
 }
 
 /// The workspace members `cargo metadata` lists, by name.
@@ -185,6 +204,17 @@ pub fn members(metadata_json: &str) -> Result<Vec<Member>, serde_json::Error> {
                 .parent()
                 .map(Path::to_path_buf)
                 .unwrap_or_default(),
+            targets: package
+                .targets
+                .into_iter()
+                .map(|target| Target {
+                    path: source::normal(&target.src_path),
+                    test: target
+                        .kind
+                        .iter()
+                        .any(|kind| ["test", "bench", "example"].contains(&kind.as_str())),
+                })
+                .collect(),
         })
         .collect();
     members.sort_by(|a, b| a.name.cmp(&b.name));

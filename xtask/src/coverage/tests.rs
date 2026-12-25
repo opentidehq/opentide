@@ -1,7 +1,7 @@
 //! The policy, the gate, the counted lines and the added ones.
 
 use super::added::{NewLines, judge};
-use super::counted::{Files, all_reasons, check, count, count_all, measured};
+use super::counted::{all_reasons, check, count, count_all, measured};
 use super::fuzz::LcovFile;
 use super::*;
 
@@ -9,6 +9,7 @@ fn member(name: &str, dir: &str) -> Member {
     Member {
         name: name.to_owned(),
         dir: PathBuf::from(dir),
+        targets: Vec::new(),
     }
 }
 
@@ -303,12 +304,21 @@ fn the_policy_refuses_what_it_cannot_hold() {
 fn cargo_metadata_and_the_llvm_cov_export_are_read() {
     let members = members(
         r#"{"packages":[{"id":"b 1","name":"b","manifest_path":"/w/b/Cargo.toml"},
-            {"id":"a 1","name":"a","manifest_path":"/w/a/Cargo.toml"},
+            {"id":"a 1","name":"a","manifest_path":"/w/a/Cargo.toml","targets":[
+                {"kind":["lib"],"src_path":"/w/a/src/lib.rs"},
+                {"kind":["test"],"src_path":"/w/a/src/../it.rs"}]},
             {"id":"dep 1","name":"dep","manifest_path":"/r/dep/Cargo.toml"}],
             "workspace_members":["b 1","a 1"]}"#,
     )
     .unwrap();
-    assert_eq!(members, [member("a", "/w/a"), member("b", "/w/b")]);
+    let mut a = member("a", "/w/a");
+    a.targets = [("/w/a/src/lib.rs", false), ("/w/a/it.rs", true)]
+        .map(|(path, test)| Target {
+            path: path.into(),
+            test,
+        })
+        .into();
+    assert_eq!(members, [a, member("b", "/w/b")]);
     let files = files(
         r#"{"data":[{"files":[{"filename":"/w/a/src/lib.rs",
             "summary":{"lines":{"count":9,"covered":7,"percent":77.7}}}]}]}"#,
@@ -396,6 +406,25 @@ fn a_reason_may_stand_above_a_block_whose_condition_runs() {
 }
 
 #[test]
+fn a_reason_excuses_the_middle_of_a_statement_whose_ends_run_and_none_in_a_string() {
+    let got = counted(
+        "\
++fn f() {
+     // uncovered(machine): the disk has to be full
++    g(|| {
+-        stop();
++    }, x);
++    let text = \"
++    // uncovered(machine): the disk has to be full
++    \";
++}
+",
+    );
+    assert_eq!(got.excused, [4].into());
+    assert_eq!(messages(&got), []);
+}
+
+#[test]
 fn a_reason_that_excuses_nothing_or_a_line_that_runs_is_wrong() {
     let got = counted(
         "\
@@ -477,6 +506,7 @@ impl Tree {
             .map(|name| Member {
                 name: name.to_owned(),
                 dir: self.path("crates").join(name),
+                targets: Vec::new(),
             })
             .into()
     }
@@ -534,7 +564,8 @@ fn counts_of_several_reports_add_up_and_move_to_this_workspace() {
         ),
         (
             "b.info",
-            "SF:/there/crates/core/src/lib.rs\nDA:1,2\nDA:3,0\nend_of_record\n",
+            "SF:/there/crates/core/src/lib.rs\nDA:1,2\nend_of_record\n\
+             SF:/there/crates/schema/../core/src/lib.rs\nDA:3,0\nend_of_record\n",
         ),
         ("empty.info", ""),
     ]);
@@ -545,6 +576,7 @@ fn counts_of_several_reports_add_up_and_move_to_this_workspace() {
     let got = read(&["a.info", "b.info"], Some(Path::new("/there"))).unwrap();
     let lines = &got[Path::new("/w/crates/core/src/lib.rs")].lines;
     assert_eq!(*lines, [(1, 2), (2, 1), (3, 0)].into());
+    assert_eq!(got.len(), 1, "one file under two names");
     let same = read(&["a.info"], None).unwrap();
     assert!(same.contains_key(Path::new("/there/crates/core/src/lib.rs")));
     let error = read(&["a.info", "empty.info"], None)
@@ -553,42 +585,70 @@ fn counts_of_several_reports_add_up_and_move_to_this_workspace() {
     assert!(error.ends_with("empty.info holds no counts"), "{error}");
 }
 
-/// The files of `tree` with every line in `lines` measured as not run.
-fn missed(tree: &Tree, files: &[(&str, &[u32])]) -> Files {
-    let measured = files
-        .iter()
-        .map(|(path, lines)| {
-            let lines = lines.iter().map(|&line| (line, 0)).collect();
-            (tree.path(path), LcovFile { lines })
-        })
-        .collect();
-    count_all(&tree.members(), &measured).unwrap()
-}
-
 #[test]
-fn files_of_test_code_are_left_out() {
+fn files_of_test_code_are_left_out_however_they_are_declared() {
+    // The root has declarations only, so no run counts a line of it.
     let tree = Tree::new(&[
         (
             "crates/core/src/lib.rs",
-            "#[cfg(test)]\nmod checks;\nfn f() {}\n",
+            "#[cfg(test)]\nmod checks;\nmod kept;\n#[cfg(test)]\n#[path = \"../../schema/src/shared.rs\"]\nmod shared;\n#[cfg(windows)]\nmod os;\n",
         ),
-        ("crates/core/src/checks.rs", "fn t() {}\n"),
+        ("crates/core/src/checks.rs", "mod deep;\nfn t() {}\n"),
         ("crates/core/src/checks/deep.rs", "fn t() {}\n"),
-        ("crates/core/tests/it.rs", "fn t() {}\n"),
+        ("crates/core/src/checks/orphan.rs", "fn f() {}\n"),
+        ("crates/core/src/kept.rs", "fn f() {}\n"),
+        ("crates/core/src/os.rs", "fn f() {}\n"),
+        ("crates/core/src/it.rs", "mod helper;\nfn t() {}\n"),
+        ("crates/core/src/helper.rs", "fn t() {}\n"),
+        ("crates/core/src/bin/tool.rs", "mod part;\n"),
+        ("crates/core/src/bin/part.rs", "fn f() {}\n"),
+        (
+            "crates/core/tests/it.rs",
+            "#[path = \"../src/only.rs\"]\nmod only;\n",
+        ),
+        ("crates/core/src/only.rs", "fn t() {}\n"),
+        ("crates/core/tests/broken.rs", "fn ("),
+        ("crates/schema/src/lib.rs", "mod shared;\n"),
+        ("crates/schema/src/shared.rs", "fn f() {}\n"),
     ]);
-    let files = missed(
-        &tree,
-        &[
-            ("crates/core/src/lib.rs", &[3]),
-            ("crates/core/src/checks.rs", &[1]),
-            ("crates/core/src/checks/deep.rs", &[1]),
-            ("crates/core/tests/it.rs", &[1]),
-        ],
-    );
-    let counted: Vec<&PathBuf> = files.counted.keys().collect();
-    assert_eq!(counted, [&tree.path("crates/core/src/lib.rs")]);
-    assert!(files.is_test(&tree.members(), &tree.path("crates/core/src/checks.rs")));
-    assert!(!files.is_test(&tree.members(), &tree.path("crates/core/src/checked.rs")));
+    let mut members = tree.members();
+    members[0].targets = [("it", true), ("bin/tool", false)]
+        .map(|(name, test)| Target {
+            path: tree.path(&format!("crates/core/src/{name}.rs")),
+            test,
+        })
+        .into();
+    let tests = ["checks", "checks/deep", "it", "helper", "only"];
+    let code = ["kept", "checks/orphan", "bin/part"];
+    let lcov = tests
+        .iter()
+        .chain(&code)
+        .map(|name| tree.path(&format!("crates/core/src/{name}.rs")))
+        .chain([tree.path("crates/schema/src/shared.rs")])
+        .map(|path| {
+            let lines = [(1, 0), (2, 0)].into();
+            (path, LcovFile { lines })
+        })
+        .collect();
+    let files = count_all(&members, &lcov).unwrap();
+    let mut expected: Vec<PathBuf> = code
+        .iter()
+        .map(|name| tree.path(&format!("crates/core/src/{name}.rs")))
+        .chain([tree.path("crates/schema/src/shared.rs")])
+        .collect();
+    expected.sort();
+    assert_eq!(files.counted.keys().cloned().collect::<Vec<_>>(), expected);
+    for name in tests {
+        let path = tree.path(&format!("crates/core/src/{name}.rs"));
+        assert!(files.is_test(&members, &path), "{name}");
+    }
+    assert!(files.has_counts(&tree.path("crates/core/src/kept.rs")));
+    assert!(files.has_counts(&tree.path("crates/core/src/checks/orphan.rs")));
+    for name in ["os", "lib", "nowhere"] {
+        let path = tree.path(&format!("crates/core/src/{name}.rs"));
+        assert!(!files.has_counts(&path), "{name}");
+        assert!(!files.is_test(&members, &path), "{name}");
+    }
 }
 
 #[test]
@@ -598,6 +658,15 @@ fn counts_of_a_file_that_is_not_here_are_an_error() {
     let error = count_all(&tree.members(), &measured).unwrap_err();
     assert!(
         format!("{error:#}").contains("another checkout"),
+        "{error:#}"
+    );
+
+    // One that no run measured may declare another a test: it is not passed over.
+    let unread = tree.path("crates/core/src/lib.rs");
+    std::fs::write(&unread, b"\xff").unwrap();
+    let error = count_all(&tree.members(), &BTreeMap::new()).unwrap_err();
+    assert!(
+        format!("{error:#}").contains(&*unread.to_string_lossy()),
         "{error:#}"
     );
 }
@@ -638,6 +707,8 @@ fn each_added_line_is_judged_and_a_changed_crate_without_counts_fails() {
             ("crates/core/build.rs", &[1]),
             ("crates/core/tests/it.rs", &[1]),
             ("scripts/x.rs", &[1]),
+            // Only lines removed.
+            ("crates/schema/src/lib.rs", &[]),
         ]),
         &files,
     );
@@ -657,7 +728,7 @@ fn each_added_line_is_judged_and_a_changed_crate_without_counts_fails() {
         text.starts_with(
             "coverage new: 4 added lines of code: 2 ran in a test, 1 have a reason, 1 have \
              neither\n\
-             note: no line of crates/core/src/types.rs was measured: it has no code, or none \
+             note: no line of crates/core/src/types.rs was measured: it has no function, or none \
              compiled here\n\
              error: crates/core/src/lib.rs: no test runs line 5\n\
              Test each line, or delete it."

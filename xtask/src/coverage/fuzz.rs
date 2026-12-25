@@ -127,7 +127,8 @@ pub fn parse_lcov(text: &str) -> Result<BTreeMap<PathBuf, LcovFile>> {
                 bail!("lcov line {}: a DA: line before any SF:", number + 1);
             };
             if let Some(file) = files.get_mut(path) {
-                *file.lines.entry(line_number).or_default() += count;
+                let times = file.lines.entry(line_number).or_default();
+                *times = times.saturating_add(count);
             }
         } else if line == "end_of_record" {
             current = None;
@@ -917,6 +918,7 @@ mod tests {
         Member {
             name: name.to_owned(),
             dir: PathBuf::from(dir),
+            targets: Vec::new(),
         }
     }
 
@@ -1003,6 +1005,9 @@ end_of_record
             files[Path::new("/a.rs")].lines,
             BTreeMap::from([(1, 3), (2, 0)])
         );
+        let full = format!("SF:/a.rs\nDA:1,{}\nDA:1,1\n", u64::MAX);
+        let files = parse_lcov(&full).unwrap();
+        assert_eq!(files[Path::new("/a.rs")].lines[&1], u64::MAX);
         assert!(parse_lcov("SF:/a.rs\nDA:x,1\n").is_err());
         assert!(parse_lcov("SF:/a.rs\nDA:1\n").is_err());
         assert!(parse_lcov("DA:1,1\n").is_err());

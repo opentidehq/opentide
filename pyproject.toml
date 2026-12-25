@@ -216,10 +216,11 @@ precision = 1
 # Replaces coverage's own list, so that `pragma: no cover` excuses nothing: a reason is the only way.
 exclude_lines = [
     # `# uncovered(<cause>): <reason>`, the comment lines after it and the line it stands above (the
-    # whole block when that line opens one). `cargo xtask coverage reasons` checks the cause.
-    '^[ \t]*# uncovered\([a-z-]+\): .+\n(?:[ \t]*#.*\n)*.*$',
+    # whole block when that line opens one). The causes are those of `cargo xtask coverage reasons`,
+    # and tests/test_package/test_coverage_reasons.py counts the reasons.
+    '^[ \t]*#[ \t]*uncovered\([ \t]*(?:unreachable|process-ends|machine)[ \t]*\):.*\n(?:[ \t]*#.*\n)*.*$',
     # Imports for the type checker, which no run reaches.
-    "if TYPE_CHECKING:",
+    '^[ \t]*if TYPE_CHECKING:$',
 ]
 
 [tool.coverage.html]
