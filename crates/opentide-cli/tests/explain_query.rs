@@ -104,6 +104,23 @@ fn the_document_has_the_module_and_places_in_characters() {
     );
 }
 
+/// A stage that no module can say is a box. Its reason is in `missing`, once
+/// however many stages share it.
+#[test]
+fn a_part_that_became_a_box_is_said_with_why() {
+    let (_scratch, ws) = corpus();
+    let says = "a part of the query, which is a box: \
+                a name is expected, a text that is not empty";
+    for query in [
+        r#"index=a | stats count as "" by x"#,
+        r#"index=a | eval ""=m | eval c=1 | eval ""=n"#,
+    ] {
+        let (document, code) = document(&ws, &["--platform", "splunk", query]);
+        assert_eq!(code, 0, "{document}");
+        assert_eq!(document["queries"][0]["missing"], json!([says]), "{query}");
+    }
+}
+
 #[test]
 fn a_rule_has_its_alert_level() {
     let (_scratch, ws) = corpus();

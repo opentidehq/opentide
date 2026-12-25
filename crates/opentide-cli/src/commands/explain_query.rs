@@ -854,11 +854,7 @@ fn explain(mut asked: Asked) -> Explained {
             }
         }
     };
-    if let Some(why) = &lowered.gave_up {
-        asked
-            .missing
-            .push(format!("the query, which is one box: {why}"));
-    }
+    say_boxes(&lowered, &mut asked.missing);
     let whole = level.map(|level| lowered.with_alert(level.alert));
     let module = match &whole {
         Some(Ok(module)) => module,
@@ -885,6 +881,19 @@ fn explain(mut asked: Asked) -> Explained {
         left_out_of_exclusions,
         reason: None,
         asked,
+    }
+}
+
+/// Says why the whole query or a part of it is a box, each reason once.
+fn say_boxes(lowered: &Lowered, missing: &mut Vec<String>) {
+    if let Some(why) = &lowered.gave_up {
+        missing.push(format!("the query, which is one box: {why}"));
+    }
+    for why in &lowered.mended {
+        let says = format!("a part of the query, which is a box: {why}");
+        if !missing.contains(&says) {
+            missing.push(says);
+        }
     }
 }
 

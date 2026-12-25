@@ -55,7 +55,11 @@ pub fn filtered(
     let excluded = Excluded::of(&names, tests);
     over_sources(&mut draft, &|source| excluded.over(source));
     let module = Checked::of(draft).map_err(|problems| super::unchecked(&problems))?;
-    Ok(Lowered { module, ..lowered })
+    Ok(Lowered {
+        module,
+        as_drafted: false,
+        ..lowered
+    })
 }
 
 /// The module `lowered` of a Falco condition with the exclusions of its rule: each
@@ -91,7 +95,11 @@ pub fn excepted(
     let main = main.ok_or("the module has no plan")?;
     *main = excluded.over(copy(main));
     let module = Checked::of(draft).map_err(|problems| super::unchecked(&problems))?;
-    Ok(Lowered { module, ..lowered })
+    Ok(Lowered {
+        module,
+        as_drafted: false,
+        ..lowered
+    })
 }
 
 /// The filter of some exclusions.

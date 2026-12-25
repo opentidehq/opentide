@@ -37,6 +37,9 @@ fn by(of: &Node) -> Option<Vec<String>> {
         match part.kind() {
             K::IDENTIFIER | K::STR => {
                 let name = tree::name(&part);
+                if name.is_empty() {
+                    return None;
+                }
                 if !names.contains(&name) {
                     names.push(name);
                 }
@@ -287,7 +290,13 @@ impl Lowering<'_> {
             }
         }
         let split = split.unwrap_or(names.len());
-        if split == 0 || names.contains(&count) || names.contains(&percent) {
+        // A field that is named twice gives a column twice.
+        let twice = (names.iter().enumerate()).any(|(i, name)| names[..i].contains(name));
+        let unnamed = [&count, &percent]
+            .into_iter()
+            .chain(&names)
+            .any(String::is_empty);
+        if split == 0 || unnamed || twice || names.contains(&count) || names.contains(&percent) {
             return Err(table);
         }
         let per: Vec<String> = names.split_off(split);
@@ -361,7 +370,7 @@ impl Lowering<'_> {
     /// `tstats`: a `stats` over a data model, or over what the index holds of
     /// each event.
     pub(super) fn tstats(&mut self, of: &Node, table: Table) -> Result<Table, Table> {
-        let Some(names) = by(of) else {
+        let Some(names) = by(of).filter(|names| !names.iter().any(String::is_empty)) else {
             return Err(table);
         };
         // A macro among the options may be any of them.

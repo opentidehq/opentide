@@ -89,8 +89,12 @@ pub(super) enum Root {
 /// Which root a path reads, and the path below it.
 pub(super) fn root_of(raw: &[Raw]) -> (Root, &[Raw]) {
     match raw.first() {
-        Some(Raw::Name(n)) if n == "udm" => (Root::Event, raw.get(1..).unwrap_or_default()),
-        Some(Raw::Name(n)) if n == "graph" => (Root::Entity, raw.get(1..).unwrap_or_default()),
+        Some(Raw::Name(n)) if n == "udm" && raw.len() > 1 => {
+            (Root::Event, raw.get(1..).unwrap_or_default())
+        }
+        Some(Raw::Name(n)) if n == "graph" && raw.len() > 1 => {
+            (Root::Entity, raw.get(1..).unwrap_or_default())
+        }
         Some(Raw::Name(n)) if n == "detection" && raw.len() > 1 => {
             (Root::Detection, raw.get(1..).unwrap_or_default())
         }
