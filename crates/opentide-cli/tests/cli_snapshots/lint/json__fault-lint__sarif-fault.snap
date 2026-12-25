@@ -19,7 +19,6 @@ findings: 207
   microsoft_defender_unprojected_output | info | objects/rules/covert-exfiltration-rule-0263.yaml | 57 | 9
   microsoft_defender_unprojected_output | info | objects/rules/covert-implant-rule-0016.yaml | 36 | 9
   kql_join_summarize_before_project | warning | objects/rules/covert-implant-rule-0169.yaml | 54 | 9
-  spl_unknown_function | warning | objects/rules/covert-implant-rule-0199.yaml | 40 | 27
   microsoft_defender_unprojected_output | info | objects/rules/covert-implant-rule-0590.yaml | 57 | 9
   microsoft_defender_unprojected_output | info | objects/rules/covert-injection-rule-0226.yaml | 51 | 9
   lucene_kuery_syntax | warning | objects/rules/covert-injection-rule-0226.yaml | 68 | 19
@@ -41,7 +40,7 @@ findings: 207
   microsoft_defender_unprojected_output | info | objects/rules/elevated-implant-rule-0578.yaml | 63 | 9
   microsoft_defender_unprojected_output | info | objects/rules/elevated-loader-rule-0452.yaml | 54 | 9
   microsoft_defender_unprojected_output | info | objects/rules/elevated-spray-rule-0011.yaml | 63 | 9
-  spl_wildcard | warning | objects/rules/elevated-spray-rule-0227.yaml | 51 | 7
+  spl_unknown_command | warning | objects/rules/elevated-spray-rule-0227.yaml | 51 | 20
   microsoft_defender_unprojected_output | info | objects/rules/elevated-tunnel-rule-0361.yaml | 59 | 9
   microsoft_defender_unprojected_output | info | objects/rules/elevated-tunnel-rule-0445.yaml | 52 | 9
   microsoft_defender_unprojected_output | info | objects/rules/encoded-beacon-rule-0422.yaml | 40 | 9
@@ -63,7 +62,7 @@ findings: 207
   microsoft_defender_unprojected_output | info | objects/rules/encoded-spray-rule-0158.yaml | 60 | 9
   microsoft_defender_unprojected_output | info | objects/rules/encoded-tunnel-rule-0431.yaml | 56 | 9
   microsoft_defender_unprojected_output | info | objects/rules/hidden-beacon-rule-0619.yaml | 102 | 9
-  spl_dataset_not_declared | warning | objects/rules/hidden-downgrade-rule-0241.yaml | 41 | 18
+  spl_wildcard | warning | objects/rules/hidden-downgrade-rule-0241.yaml | 41 | 7
   microsoft_defender_unprojected_output | info | objects/rules/hidden-downgrade-rule-0366.yaml | 54 | 9
   microsoft_defender_unprojected_output | info | objects/rules/hidden-downgrade-rule-0394.yaml | 45 | 9
   microsoft_defender_unprojected_output | info | objects/rules/hidden-dropper-rule-0172.yaml | 63 | 9
@@ -100,7 +99,7 @@ findings: 207
   ecs_unknown_field | warning | objects/rules/persistent-beacon-rule-0338.yaml | 59 | 7
   esql_metadata_id | warning | objects/rules/persistent-dropper-rule-0317.yaml | 69 | 7
   kuery_free_text | info | objects/rules/persistent-harvest-rule-0148.yaml | 64 | 7
-  spl_unknown_command | warning | objects/rules/persistent-harvest-rule-0213.yaml | 45 | 20
+  spl_unknown_function | warning | objects/rules/persistent-harvest-rule-0213.yaml | 45 | 27
   lucene_lowercase_operator | warning | objects/rules/persistent-harvest-rule-0246.yaml | 41 | 28
   falco_field_as_value | warning | objects/rules/persistent-implant-rule-0443.yaml | 47 | 39
   falco_unknown_rule | warning | objects/rules/persistent-injection-rule-0583.yaml | 68 | 21
@@ -145,6 +144,7 @@ findings: 207
   microsoft_defender_unprojected_output | info | objects/rules/remote-loader-rule-0450.yaml | 61 | 9
   microsoft_defender_unprojected_output | info | objects/rules/remote-loader-rule-0697.yaml | 49 | 9
   microsoft_defender_unprojected_output | info | objects/rules/remote-pivot-rule-0046.yaml | 57 | 9
+  spl_dataset_not_declared | warning | objects/rules/remote-pivot-rule-0255.yaml | 35 | 18
   eql_maxspan_window | warning | objects/rules/remote-spray-rule-0479.yaml | 89 | 29
   microsoft_defender_unprojected_output | info | objects/rules/remote-tunnel-rule-0072.yaml | 36 | 9
   microsoft_defender_unprojected_output | info | objects/rules/renamed-1.yaml | 74 | 9
@@ -248,7 +248,6 @@ findings: 207
   microsoft_defender_unprojected_output | note | objects/rules/covert-exfiltration-rule-0263.yaml | 57 | 9
   microsoft_defender_unprojected_output | note | objects/rules/covert-implant-rule-0016.yaml | 36 | 9
   kql_join_summarize_before_project | warning | objects/rules/covert-implant-rule-0169.yaml | 54 | 9
-  spl_unknown_function | warning | objects/rules/covert-implant-rule-0199.yaml | 40 | 27
   microsoft_defender_unprojected_output | note | objects/rules/covert-implant-rule-0590.yaml | 57 | 9
   microsoft_defender_unprojected_output | note | objects/rules/covert-injection-rule-0226.yaml | 51 | 9
   lucene_kuery_syntax | warning | objects/rules/covert-injection-rule-0226.yaml | 68 | 19
@@ -270,7 +269,7 @@ findings: 207
   microsoft_defender_unprojected_output | note | objects/rules/elevated-implant-rule-0578.yaml | 63 | 9
   microsoft_defender_unprojected_output | note | objects/rules/elevated-loader-rule-0452.yaml | 54 | 9
   microsoft_defender_unprojected_output | note | objects/rules/elevated-spray-rule-0011.yaml | 63 | 9
-  spl_wildcard | warning | objects/rules/elevated-spray-rule-0227.yaml | 51 | 7
+  spl_unknown_command | warning | objects/rules/elevated-spray-rule-0227.yaml | 51 | 20
   microsoft_defender_unprojected_output | note | objects/rules/elevated-tunnel-rule-0361.yaml | 59 | 9
   microsoft_defender_unprojected_output | note | objects/rules/elevated-tunnel-rule-0445.yaml | 52 | 9
   microsoft_defender_unprojected_output | note | objects/rules/encoded-beacon-rule-0422.yaml | 40 | 9
@@ -292,7 +291,7 @@ findings: 207
   microsoft_defender_unprojected_output | note | objects/rules/encoded-spray-rule-0158.yaml | 60 | 9
   microsoft_defender_unprojected_output | note | objects/rules/encoded-tunnel-rule-0431.yaml | 56 | 9
   microsoft_defender_unprojected_output | note | objects/rules/hidden-beacon-rule-0619.yaml | 102 | 9
-  spl_dataset_not_declared | warning | objects/rules/hidden-downgrade-rule-0241.yaml | 41 | 18
+  spl_wildcard | warning | objects/rules/hidden-downgrade-rule-0241.yaml | 41 | 7
   microsoft_defender_unprojected_output | note | objects/rules/hidden-downgrade-rule-0366.yaml | 54 | 9
   microsoft_defender_unprojected_output | note | objects/rules/hidden-downgrade-rule-0394.yaml | 45 | 9
   microsoft_defender_unprojected_output | note | objects/rules/hidden-dropper-rule-0172.yaml | 63 | 9
@@ -329,7 +328,7 @@ findings: 207
   ecs_unknown_field | warning | objects/rules/persistent-beacon-rule-0338.yaml | 59 | 7
   esql_metadata_id | warning | objects/rules/persistent-dropper-rule-0317.yaml | 69 | 7
   kuery_free_text | note | objects/rules/persistent-harvest-rule-0148.yaml | 64 | 7
-  spl_unknown_command | warning | objects/rules/persistent-harvest-rule-0213.yaml | 45 | 20
+  spl_unknown_function | warning | objects/rules/persistent-harvest-rule-0213.yaml | 45 | 27
   lucene_lowercase_operator | warning | objects/rules/persistent-harvest-rule-0246.yaml | 41 | 28
   falco_field_as_value | warning | objects/rules/persistent-implant-rule-0443.yaml | 47 | 39
   falco_unknown_rule | warning | objects/rules/persistent-injection-rule-0583.yaml | 68 | 21
@@ -374,6 +373,7 @@ findings: 207
   microsoft_defender_unprojected_output | note | objects/rules/remote-loader-rule-0450.yaml | 61 | 9
   microsoft_defender_unprojected_output | note | objects/rules/remote-loader-rule-0697.yaml | 49 | 9
   microsoft_defender_unprojected_output | note | objects/rules/remote-pivot-rule-0046.yaml | 57 | 9
+  spl_dataset_not_declared | warning | objects/rules/remote-pivot-rule-0255.yaml | 35 | 18
   eql_maxspan_window | warning | objects/rules/remote-spray-rule-0479.yaml | 89 | 29
   microsoft_defender_unprojected_output | note | objects/rules/remote-tunnel-rule-0072.yaml | 36 | 9
   microsoft_defender_unprojected_output | note | objects/rules/renamed-1.yaml | 74 | 9

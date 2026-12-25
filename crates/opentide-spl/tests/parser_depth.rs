@@ -60,10 +60,7 @@ fn constructs(n: usize) -> Vec<(&'static str, String)> {
             "rename calls",
             format!("| rename {} as x", nested("f(", ")", "y")),
         ),
-        (
-            "tojson calls",
-            format!("| tojson {}", nested("f(", ")", "x")),
-        ),
+        ("head calls", format!("| head {}", nested("f(", ")", "x"))),
         ("foreach bodies", nested("| foreach * [ ", " ]", "eval x=1")),
         ("join bodies", nested("| join a [ ", " ]", "search b")),
         ("not chain", format!("{}a", "NOT ".repeat(n))),

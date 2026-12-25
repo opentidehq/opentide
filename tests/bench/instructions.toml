@@ -53,14 +53,14 @@ hover-attack-technique = 28213209
 hover-attack-technique_allocations = 38360
 kql-defender = 20392462
 kql-defender_allocations = 24936
-kql-sentinel = 31150565
-kql-sentinel_allocations = 57138
-lucene-carbon-black = 1884323
-lucene-carbon-black_allocations = 706
-spl = 6179531
-spl_allocations = 8060
-tide-field-catalog = 268489557
-tide-field-catalog_allocations = 613948
+kql-sentinel = 31127914
+kql-sentinel_allocations = 57098
+lucene-carbon-black = 1884515
+lucene-carbon-black_allocations = 709
+spl = 6183842
+spl_allocations = 8079
+tide-field-catalog = 268487264
+tide-field-catalog_allocations = 613947
 tide-vocab-attack = 83555022
 tide-vocab-attack_allocations = 11621
 tide-yaml = 12400529
@@ -171,14 +171,14 @@ parse_external = 17149960
 parse_external_allocations = 12055
 
 [spl]
-analyze_corpus = 7268389
-analyze_corpus_allocations = 16638
-analyze_external = 6702252
-analyze_external_allocations = 8185
-parse_corpus = 3074791
-parse_corpus_allocations = 5303
-parse_external = 2490711
-parse_external_allocations = 1878
+analyze_corpus = 7507338
+analyze_corpus_allocations = 17588
+analyze_external = 6995542
+analyze_external_allocations = 9242
+parse_corpus = 3110000
+parse_corpus_allocations = 5653
+parse_external = 2504176
+parse_external_allocations = 1965
 
 [yara]
 analyze_corpus = 15759757

@@ -1,0 +1,881 @@
+# Searches put to `search/parser` of Splunk 10.6.1 (#5109): `+` it takes, `-` it refuses.
+- | makeresults | accum 
++ | makeresults | accum "a b"
+- | makeresults | accum "a b" 'a'
++ | makeresults | accum "a"
+- | makeresults | accum "a" 'a'
++ | makeresults | accum "a" as a
++ | makeresults | accum 'a'
++ | makeresults | accum *
+- | makeresults | accum * as
++ | makeresults | accum * as a*
+- | makeresults | accum * x
++ | makeresults | accum _time
++ | makeresults | accum a
+- | makeresults | accum a a
+- | makeresults | accum a as
++ | makeresults | accum a as *
+- | makeresults | accum a b
+- | makeresults | accum a x
++ | makeresults | accum a*
++ | makeresults | accum a* as a
++ | makeresults | accum a* as b
++ | makeresults | accum a*b*
++ | makeresults | accum a.b
++ | makeresults | accum ab
++ | makeresults | accum ab as a
++ | makeresults | accum b
+- | makeresults | accum b 'a'
+- | makeresults | accum b as
++ | makeresults | accum b as b
++ | makeresults | accum b as x
++ | makeresults | accum c
+- | makeresults | accum c as
++ | makeresults | accum c as a*
++ | makeresults | accum c as b
++ | makeresults | accum count
++ | makeresults | accum x
++ | makeresults | accum x as b
+- | makeresults | autoregress 
+- | makeresults | autoregress  p=0
+- | makeresults | autoregress  p=1-3
+- | makeresults | autoregress  p=2
+- | makeresults | autoregress  p=x
++ | makeresults | autoregress "a b"
++ | makeresults | autoregress "a"
+- | makeresults | autoregress "a" c
++ | makeresults | autoregress "a" p=2
+- | makeresults | autoregress 'a' b
++ | makeresults | autoregress 'a' p=2
+- | makeresults | autoregress 'a' x
+- | makeresults | autoregress * as
++ | makeresults | autoregress * as a
+- | makeresults | autoregress * p=0
++ | makeresults | autoregress * p=1-3
+- | makeresults | autoregress * p=x
++ | makeresults | autoregress _time
+- | makeresults | autoregress a as
++ | makeresults | autoregress a p=1-3
++ | makeresults | autoregress a*
+- | makeresults | autoregress a* as
++ | makeresults | autoregress a* p=2
++ | makeresults | autoregress a.b
++ | makeresults | autoregress a.b p=2
++ | makeresults | autoregress ab
++ | makeresults | autoregress ab as x
++ | makeresults | autoregress ab p=2
++ | makeresults | autoregress b
+- | makeresults | autoregress b as * p=1-3
+- | makeresults | autoregress b as a* p=1-3
++ | makeresults | autoregress b p=1-3
++ | makeresults | autoregress b p=2
++ | makeresults | autoregress c
+- | makeresults | autoregress c as
++ | makeresults | autoregress c as a*
+- | makeresults | autoregress c as a.b p=1-3
++ | makeresults | autoregress c p=1-3
++ | makeresults | autoregress c p=2
++ | makeresults | autoregress count
++ | makeresults | autoregress x
+- | makeresults | autoregress x ab
+- | makeresults | autoregress x as 'a' p=1-3
++ | makeresults | autoregress x p=2
+- | makeresults | chart avg("a") as 'a' over b foo=1
+- | makeresults | chart avg(*) as y, dc(b), mean(eval(a+1)) as a over count useother=x
+- | makeresults | chart avg(*) by a a
++ | makeresults | chart avg(c) as y
++ | makeresults | chart avg(x) by a
+- | makeresults | chart avg, c(a.b) by _time limit=x
+- | makeresults | chart bins=10 count by x
++ | makeresults | chart c
+- | makeresults | chart c() c() as count over c
+- | makeresults | chart c() over a*
+- | makeresults | chart c(*) as y
+- | makeresults | chart c(a*b*) values(ab) as x by x
+- | makeresults | chart c(a.b) by a.b ab a*
+- | makeresults | chart c(ab), c(a*b*) as ab by c allnum=t
++ | makeresults | chart c(c)
++ | makeresults | chart count
++ | makeresults | chart count as "a"
+- | makeresults | chart count as x p95(a) as x over c
+- | makeresults | chart count as y over a*b* by a
++ | makeresults | chart count by 'a'
+- | makeresults | chart count(a.b) perc(c) by a* current=f
+- | makeresults | chart dc
+- | makeresults | chart dc(a) by 'a' "a" *
+- | makeresults | chart dc(a*), avg('a') as a*b*, p100(eval(a="x")) as count by 'a' "a"
++ | makeresults | chart dc(ab)
+- | makeresults | chart dc(eval(a.b>1)) as x by a, b
+- | makeresults | chart dc(eval(len(1))) as _time
+- | makeresults | chart distinct_count(*), c(_time), dc(*)
+- | makeresults | chart foo=1 p100 as a p95 by c a*b* limit=x
+- | makeresults | chart limit=x values(a*) as a*b* mean(*) p95(a*)
++ | makeresults | chart list(a)
+- | makeresults | chart list(x) by * b
++ | makeresults | chart max(b)
++ | makeresults | chart mean(a*)
++ | makeresults | chart mean(b)
+- | makeresults | chart mean(eval(a="x"))
++ | makeresults | chart median("a")
++ | makeresults | chart median('a')
++ | makeresults | chart median(a)
+- | makeresults | chart p100
+- | makeresults | chart p100(a*b*)
+- | makeresults | chart p100(x)
++ | makeresults | chart p95("a b")
++ | makeresults | chart p95(_time)
+- | makeresults | chart p95(a*b*) as a*b* dc(eval(a>1)) as a.b by a*b*
++ | makeresults | chart p95(a.b)
+- | makeresults | chart perc()
+- | makeresults | chart perc(*)
+- | makeresults | chart perc(ab)
+- | makeresults | chart perc(eval(a.b>1)) by a "a b" 'a'
+- | makeresults | chart perc(eval(len(a)))
+- | makeresults | chart perc95
+- | makeresults | chart perc95() as b over x foo=1
+- | makeresults | chart perc95() by x
++ | makeresults | chart perc95(a.b)
+- | makeresults | chart perc95(a.b), p95(a.b)
++ | makeresults | chart perc95(ab)
++ | makeresults | chart perc95(b)
+- | makeresults | chart perc95(eval(a.b>1)) as _time by a*
+- | makeresults | chart span=1h sum(*)
++ | makeresults | chart sparkline
+- | makeresults | chart stdev(eval(len(1)))
++ | makeresults | chart sum("a b")
++ | makeresults | chart sum('a')
+- | makeresults | chart sum(*) over a* by ab
+- | makeresults | chart sum(eval(a>1))
+- | makeresults | chart values
++ | makeresults | chart values(a*b*)
+- | makeresults | chart values(ab) as "a b" c(eval(len(1))) as x by 'a'
+- | makeresults | chart values(c), perc, distinct_count(x) useother=x
+- | makeresults | chart values(eval(a="x")) as b, c('a') by 'a', 'a'
+- | makeresults | chart values(x) mean(a*b*) by a* *
+- | makeresults | chart window=3 median("a") as a*b* by count limit=x
++ | makeresults | dedup "a b"
++ | makeresults | dedup "a b" a
+- | makeresults | dedup 'a' keepempty=x
++ | makeresults | dedup 'a', x
+- | makeresults | dedup 0 * x
+- | makeresults | dedup 0 a.b
+- | makeresults | dedup 0 b
+- | makeresults | dedup 0 b keepempty=x
+- | makeresults | dedup 0 c
+- | makeresults | dedup 0 x keepempty=x
++ | makeresults | dedup 1 "a"
++ | makeresults | dedup 1 'a'
++ | makeresults | dedup 1 a
+- | makeresults | dedup 1 a 'a' 'a'
++ | makeresults | dedup 1 a* 'a'
+- | makeresults | dedup 1 a.b, a.b
++ | makeresults | dedup 1 b * a
++ | makeresults | dedup 1 b a*
++ | makeresults | dedup 1 c, ab
++ | makeresults | dedup 1 count
++ | makeresults | dedup 2 "a"
++ | makeresults | dedup 2 "a" c
+- | makeresults | dedup 2 'a', "a b", ab, 'a'
++ | makeresults | dedup 2 *, ab
++ | makeresults | dedup 2 a* b
+- | makeresults | dedup 2 a*, b, b
+- | makeresults | dedup 2 a.b c c
++ | makeresults | dedup 2 x
++ | makeresults | dedup a*
+- | makeresults | dedup a* ab a*
++ | makeresults | dedup a*, *, b
++ | makeresults | dedup a*b*
++ | makeresults | dedup a*b* 'a'
++ | makeresults | dedup a.b
++ | makeresults | dedup a.b a*
++ | makeresults | dedup ab
+- | makeresults | dedup b keepempty=x
++ | makeresults | dedup c, b
++ | makeresults | dedup c, x
+- | makeresults | delta 
+- | makeresults | delta  p=0
+- | makeresults | delta  p=2
+- | makeresults | delta  p=x
++ | makeresults | delta "a b"
+- | makeresults | delta "a b" as
++ | makeresults | delta "a b" p=2
++ | makeresults | delta "a" as x
++ | makeresults | delta 'a'
++ | makeresults | delta 'a' as b
++ | makeresults | delta 'a' p=2
+- | makeresults | delta * ab
+- | makeresults | delta * as p=2
+- | makeresults | delta * p=0
++ | makeresults | delta * p=2
++ | makeresults | delta _time
++ | makeresults | delta a
++ | makeresults | delta a p=2
+- | makeresults | delta a p=x
++ | makeresults | delta a*
++ | makeresults | delta a* as *
++ | makeresults | delta a* p=2
++ | makeresults | delta a*b*
++ | makeresults | delta a*b* p=2
++ | makeresults | delta a.b
+- | makeresults | delta a.b *
+- | makeresults | delta a.b ab
+- | makeresults | delta a.b c
++ | makeresults | delta a.b p=2
++ | makeresults | delta ab
+- | makeresults | delta ab as
++ | makeresults | delta ab p=2
++ | makeresults | delta b
+- | makeresults | delta b as
++ | makeresults | delta b p=2
++ | makeresults | delta c
++ | makeresults | delta c p=2
++ | makeresults | delta count
++ | makeresults | delta x
+- | makeresults | delta x 'a'
+- | makeresults | eventstats allnum=t values(x) as c, sparkline(eval(a)) as c
++ | makeresults | eventstats avg
+- | makeresults | eventstats avg by a * cont=f
+- | makeresults | eventstats avg() as "" by b
++ | makeresults | eventstats avg(ab)
+- | makeresults | eventstats avg(b) as a by * "a"
+- | makeresults | eventstats avg(eval(a.b>1))
+- | makeresults | eventstats c as a avg(*) as by
+- | makeresults | eventstats c as count count
++ | makeresults | eventstats c(*)
+- | makeresults | eventstats c(*) by b limit=x
++ | makeresults | eventstats c(_time)
++ | makeresults | eventstats c(c) as b
+- | makeresults | eventstats count by b b c
+- | makeresults | eventstats count by count
++ | makeresults | eventstats count("a")
+- | makeresults | eventstats count(a.b), perc95 by count count a.b
+- | makeresults | eventstats count(eval(a))
++ | makeresults | eventstats count, perc95()
+- | makeresults | eventstats dc(a) as a*
+- | makeresults | eventstats dc(a*) as by, c(eval(a.b>1)), list("a") as a by c, a*b*, b
+- | makeresults | eventstats dc(ab) as a*b*
+- | makeresults | eventstats dc(c) p95(eval(if(a>1,1,0))) list(a*b*) as by
+- | makeresults | eventstats dc(count) as "a" by c "a" a.b
+- | makeresults | eventstats dc(eval(a>1)) as ""
++ | makeresults | eventstats distinct_count
+- | makeresults | eventstats distinct_count(x) as by by a*
+- | makeresults | eventstats earliest(eval(a.b>1))
+- | makeresults | eventstats foo(ab) as a*b*
++ | makeresults | eventstats limit=5 list(c)
+- | makeresults | eventstats list as "a", mean
++ | makeresults | eventstats list by a
++ | makeresults | eventstats list by a.b 'a'
++ | makeresults | eventstats list("a b")
++ | makeresults | eventstats list(_time) as x
++ | makeresults | eventstats list(ab)
+- | makeresults | eventstats max(a*) sum(a.b) as "" by c, "a", a
+- | makeresults | eventstats max(eval(len(1)))
+- | makeresults | eventstats max(eval(len(1))), avg(c)
++ | makeresults | eventstats mean("a b")
+- | makeresults | eventstats mean() limit=x
+- | makeresults | eventstats mean(_time) sum() by a "a" a*b*
++ | makeresults | eventstats mean(a*b*)
++ | makeresults | eventstats mean(x)
++ | makeresults | eventstats mean(x) by b
++ | makeresults | eventstats median(b) as x
+- | makeresults | eventstats p100
+- | makeresults | eventstats p100 by a* a
+- | makeresults | eventstats p100 window=3
+- | makeresults | eventstats p100(a*)
+- | makeresults | eventstats p100(count)
++ | makeresults | eventstats p95(*) by count
++ | makeresults | eventstats p95(_time)
++ | makeresults | eventstats p95(a*b*)
+- | makeresults | eventstats p95(eval(if(a>1,1,0))) sum(a*) perc(a) as by
+- | makeresults | eventstats p95(eval(len(a))) as ""
+- | makeresults | eventstats per_day
+- | makeresults | eventstats perc(b) as by by x
+- | makeresults | eventstats perc(eval(a+1)) limit=x
+- | makeresults | eventstats perc(eval(a="x")) by x *
++ | makeresults | eventstats perc95
+- | makeresults | eventstats perc95 list distinct_count('a') as a*
+- | makeresults | eventstats perc95(eval(len(a)))
++ | makeresults | eventstats perc95(x)
+- | makeresults | eventstats span=5 dc
+- | makeresults | eventstats sparkline(ab) as y avg as x* p100(a*b*) as a by "a", c, ab
+- | makeresults | eventstats sparkline(eval("x")) by "a b" a* a*b*
+- | makeresults | eventstats sparkline(eval(len(1))) by * ab
+- | makeresults | eventstats stdev(eval(if(a>1,1,0)))
++ | makeresults | eventstats sum
+- | makeresults | eventstats values() as x, count(), p95 limit=x
+- | makeresults | eventstats values(a*b*) p95(a) as by by ab a
+- | makeresults | eventstats values(c) as x by x
+- | makeresults | eventstats values(count) stdev(x) as c c by x
++ | makeresults | head 
+- | makeresults | head  null=x
+- | makeresults | head "a"
+- | makeresults | head "a" 5
++ | makeresults | head (a > 1) limit=3
++ | makeresults | head (a=1 OR b=2)
+- | makeresults | head (a>1) 5
++ | makeresults | head (a>1) limit=3
++ | makeresults | head (not a=1)
+- | makeresults | head 0
+- | makeresults | head 0 5
+- | makeresults | head 0 null=x
+- | makeresults | head 1.5
+- | makeresults | head 1.5 5
++ | makeresults | head 5
+- | makeresults | head 5 5
++ | makeresults | head 5 keeplast=t
+- | makeresults | head 5 limit=3
+- | makeresults | head 5 null=x
+- | makeresults | head a null=x
++ | makeresults | head a.b="x"
+- | makeresults | head a.b=1
+- | makeresults | head a.b=1 5
+- | makeresults | head a.b=1 limit=3
++ | makeresults | head a="x y"
++ | makeresults | head a=1
+- | makeresults | head a=1 5
++ | makeresults | head a>1
+- | makeresults | head a>1 5
++ | makeresults | head a>1 keeplast=t
++ | makeresults | head a>1 limit=3
++ | makeresults | head isnull(a)
++ | makeresults | head len(a)>1
++ | makeresults | head limit=5 
++ | makeresults | head limit=5 (a>1)
+- | makeresults | head limit=5 0
+- | makeresults | head limit=5 5
+- | makeresults | head limit=5 a
++ | makeresults | head limit=5 a>1
++ | makeresults | head null=t 
+- | makeresults | head null=t  null=x
++ | makeresults | head null=t (a > 1)
+- | makeresults | head null=t 0
+- | makeresults | head null=t 0 keeplast=t
+- | makeresults | head null=t 0 null=x
++ | makeresults | head null=t 5
+- | makeresults | head null=t 5 null=x
+- | makeresults | head null=t a null=x
++ | makeresults | head null=t a.b="x"
+- | makeresults | head null=t a.b=1
++ | makeresults | head null=t a="x y"
++ | makeresults | head null=t a=1
++ | makeresults | head true() limit=3
+- | makeresults | rename "" as ""
+- | makeresults | rename "" as *
+- | makeresults | rename "" as a
++ | makeresults | rename "a" as *
++ | makeresults | rename "a" as a
++ | makeresults | rename "a" as b
++ | makeresults | rename "a" as y
+- | makeresults | rename "a" as y*, a*b* as 'a'
+- | makeresults | rename 'a b' as *
+- | makeresults | rename 'a b' as a*
+- | makeresults | rename 'a b' as b
+- | makeresults | rename 'a b' as y*
++ | makeresults | rename 'a' as a
++ | makeresults | rename 'a' as b
++ | makeresults | rename 'a' as x
+- | makeresults | rename * as ab
+- | makeresults | rename * as c
++ | makeresults | rename * as y*
++ | makeresults | rename a as "a"
++ | makeresults | rename a as 'a'
++ | makeresults | rename a as c
++ | makeresults | rename a as x
++ | makeresults | rename a as y
+- | makeresults | rename a* as 'a' 'a' as y
+- | makeresults | rename a* as 'a', a as 'a'
+- | makeresults | rename a* as a
+- | makeresults | rename a* as b
++ | makeresults | rename ab as a
++ | makeresults | rename ab as b
++ | makeresults | rename ab as y
+- | makeresults | rename b as _time * as 'a' 'a' as _time
++ | makeresults | rename b as b
++ | makeresults | rename b as x
++ | makeresults | rename b as y
++ | makeresults | rename c as *
++ | makeresults | rename c as y
+- | makeresults | rename x as ""
++ | makeresults | rename x as a
++ | makeresults | rename x as ab
++ | makeresults | rename x as b
++ | makeresults | rename x as y
+- | makeresults | sichart avg(*) as 'a' by x, b
++ | makeresults | sichart avg(b) as b over _time
++ | makeresults | sichart avg(b) sum(count)
+- | makeresults | sichart avg(eval(a)) over "a b"
+- | makeresults | sichart avg(eval(a.b>1))
++ | makeresults | sichart c as ab
+- | makeresults | sichart c by b, count, b
++ | makeresults | sichart c over x by "a"
+- | makeresults | sichart c(*) as "a b" over 'a' by a* x limit=x
++ | makeresults | sichart c(*) over 'a'
++ | makeresults | sichart c(_time)
++ | makeresults | sichart c(count)
++ | makeresults | sichart c(count) as 'a' over a
++ | makeresults | sichart cont=f sum(_time) as b
++ | makeresults | sichart count as ""
+- | makeresults | sichart count by ab, c, a*
++ | makeresults | sichart count values(a*b*)
++ | makeresults | sichart count('a')
+- | makeresults | sichart count('a') as b, c(count) as _time over _time by 'a'
+- | makeresults | sichart count, list() by a*b*, c limit=x
+- | makeresults | sichart dc("a b") p100(*) as "" values(eval(if(a>1,1,0))) over * useother=x
+- | makeresults | sichart dc("a b"), mean(eval(a.b>1)) as "a b", sum("a b") as "a b" over "a b"
+- | makeresults | sichart dc() by c, count
+- | makeresults | sichart dc, mean
+- | makeresults | sichart distinct_count(eval(a.b>1)) by ab, a*b*
+- | makeresults | sichart earliest(eval(len(1)))
+- | makeresults | sichart foo(a*b*)
++ | makeresults | sichart limit=5 avg(x) as a.b
+- | makeresults | sichart limit=5 p95
+- | makeresults | sichart limit=x count as a* list as by over ab by a, c, ab
+- | makeresults | sichart limit=x dc as x, perc95(eval(a)) as by
+- | makeresults | sichart list(ab) as y over b by x 'a'
++ | makeresults | sichart list(b)
++ | makeresults | sichart mean(*) by ab, a.b
++ | makeresults | sichart mean(a) as _time
++ | makeresults | sichart mean(a*b*) max(_time)
++ | makeresults | sichart mean(x)
++ | makeresults | sichart mean(x) mean(a.b)
+- | makeresults | sichart p100 by a.b
+- | makeresults | sichart p100(a) by ab count 'a'
+- | makeresults | sichart p100(c) list(*) by a*b*
+- | makeresults | sichart p95
+- | makeresults | sichart p95 as "a", distinct_count useother=x
++ | makeresults | sichart p95("a b") over b
+- | makeresults | sichart p95() by a.b x 'a'
++ | makeresults | sichart p95(b) as 'a'
++ | makeresults | sichart p95(count)
+- | makeresults | sichart per_day("a")
+- | makeresults | sichart perc('a')
+- | makeresults | sichart perc('a') by a* "a"
+- | makeresults | sichart perc(b)
++ | makeresults | sichart perc95("a") by b
+- | makeresults | sichart perc95('a') as a* by b count
+- | makeresults | sichart perc95(ab) as * by x
++ | makeresults | sichart perc95(b) as c, count
+- | makeresults | sichart perc95(x) over count by _time, 'a'
+- | makeresults | sichart sep="x" avg(*) as a*b*, avg(x) as "" by x window=3
+- | makeresults | sichart sep="x" count as a*, count as a.b by ab, 'a'
++ | makeresults | sichart stdev(a.b)
+- | makeresults | sichart sum('a') as c values(a*b*) over c by "a b"
+- | makeresults | sichart sum(eval("x"))
+- | makeresults | sichart values("a b") by *, x useother=x
+- | makeresults | sichart values() p100("a b")
+- | makeresults | sichart window=3 values("a") over "a"
+- | makeresults | sistats avg list(eval(a.b>1))
+- | makeresults | sistats avg("a") as x*
+- | makeresults | sistats avg() as by c("a") sum(x) as _time by count 'a' x
+- | makeresults | sistats avg() as x by a.b
++ | makeresults | sistats avg(a*b*)
+- | makeresults | sistats avg(a*b*) as y
++ | makeresults | sistats avg(ab)
+- | makeresults | sistats avg(c) as "" median(*) as ab by * 'a'
+- | makeresults | sistats bins=10 avg
++ | makeresults | sistats c
++ | makeresults | sistats c by "a b" ab
+- | makeresults | sistats c by b * b
+- | makeresults | sistats c by count, count
+- | makeresults | sistats c() as "", sum by "a", x, "a"
+- | makeresults | sistats c(*) as a* by a*, "a b", a*b*
+- | makeresults | sistats c(a*) foo=1
+- | makeresults | sistats c(eval(a.b>1)), median
++ | makeresults | sistats count
++ | makeresults | sistats count as _time
++ | makeresults | sistats count(*) c
+- | makeresults | sistats count(c) as ab p100(_time) by count a limit=x
++ | makeresults | sistats dc(a.b)
+- | makeresults | sistats dc(ab) as by
+- | makeresults | sistats dc(count) as a.b count as "" by ab
+- | makeresults | sistats dc(eval(a.b>1)) by count
++ | makeresults | sistats dc(x)
+- | makeresults | sistats distinct_count by c, "a", "a"
+- | makeresults | sistats foo(), avg(c)
+- | makeresults | sistats limit=x count('a') by a ab
+- | makeresults | sistats limit=x p95()
+- | makeresults | sistats limit=x sum(eval(a)) by c
++ | makeresults | sistats list by b, a
+- | makeresults | sistats list(a.b) as b by a, b
+- | makeresults | sistats list(eval(a+1)) as a.b perc(c) by b, a.b
+- | makeresults | sistats list(eval(a>1)) count
++ | makeresults | sistats list, sum
++ | makeresults | sistats mean
+- | makeresults | sistats mean dc(eval(a.b>1)) by x
+- | makeresults | sistats mean('a') as a*b*, perc() by "a", b, x
++ | makeresults | sistats mean(_time)
+- | makeresults | sistats mean(a*b*), c by a* c "a"
++ | makeresults | sistats mean(b)
+- | makeresults | sistats mean, perc(*)
++ | makeresults | sistats median
++ | makeresults | sistats median(x) by x
++ | makeresults | sistats median, p95()
+- | makeresults | sistats p100(a) by a*b*
++ | makeresults | sistats p95
+- | makeresults | sistats p95 as by, perc("a b")
++ | makeresults | sistats p95 perc95(b)
+- | makeresults | sistats p95(a*b*) as by, perc('a'), values(count)
+- | makeresults | sistats p95(eval(a="x"))
++ | makeresults | sistats p95, list
+- | makeresults | sistats perc
+- | makeresults | sistats perc("a b")
+- | makeresults | sistats perc() as "" median('a')
+- | makeresults | sistats perc(eval(a+1)) by b
+- | makeresults | sistats perc95 as b, sum(a.b) as y, values('a') as by
++ | makeresults | sistats perc95(ab)
+- | makeresults | sistats rate p95 by a "a"
++ | makeresults | sistats sparkline
+- | makeresults | sistats sparkline(b) as ab, p100, mean(eval(len(1))) as x by a*, 'a', a*b*
++ | makeresults | sistats sum by b
+- | makeresults | sistats sum("a") as by list(a*) perc() by a.b, a.b, _time
+- | makeresults | sistats sum(a*b*) as a*
+- | makeresults | sistats sum(eval(a+1))
+- | makeresults | sistats values('a') as x* c perc95(*) by a*b* "a" "a b"
++ | makeresults | sistats values()
++ | makeresults | sistats values(b) avg
+- | makeresults | sistats window=3 p95(x)
++ | makeresults | sort +"a b"
++ | makeresults | sort +"a"
++ | makeresults | sort +ab
++ | makeresults | sort +b
++ | makeresults | sort +x ab
++ | makeresults | sort - a d
++ | makeresults | sort - ab
++ | makeresults | sort - c d
++ | makeresults | sort -_time
++ | makeresults | sort -count
++ | makeresults | sort 0 - b
++ | makeresults | sort 0 -c d
++ | makeresults | sort 0 a.b
++ | makeresults | sort 0 c d
++ | makeresults | sort 5 +b
++ | makeresults | sort 5 -ab
++ | makeresults | sort 5 a
++ | makeresults | sort 5 c d
++ | makeresults | sort 5 x d
++ | makeresults | sort a
++ | makeresults | sort a, b
++ | makeresults | sort a.b d
++ | makeresults | sort b
++ | makeresults | sort count
+- | makeresults | sort limit=x - x
+- | makeresults | sort limit=x -a*
+- | makeresults | sort limit=x -ab
+- | makeresults | sort limit=x ab
++ | makeresults | sort x
++ | makeresults | stats avg
+- | makeresults | stats avg as _time
++ | makeresults | stats avg by b
+- | makeresults | stats avg("a b") as by
++ | makeresults | stats avg("a")
++ | makeresults | stats avg('a')
+- | makeresults | stats avg(*) by "a", x, "a"
+- | makeresults | stats avg(a*b*) as by
++ | makeresults | stats avg(a.b)
++ | makeresults | stats avg(ab)
++ | makeresults | stats avg(b)
+- | makeresults | stats avg(count) as by by a
++ | makeresults | stats c
++ | makeresults | stats c as x
+- | makeresults | stats c by c _time a*
++ | makeresults | stats c(ab)
+- | makeresults | stats c(eval(a>1))
+- | makeresults | stats c(eval(len(1)))
++ | makeresults | stats count
+- | makeresults | stats count as *
++ | makeresults | stats count p95
+- | makeresults | stats count(a*b*) count as by by "a b" *
++ | makeresults | stats count(x)
+- | makeresults | stats dc(_time) as "" by *, a
+- | makeresults | stats dc(eval(len(1))) by a
+- | makeresults | stats earliest(*) as a* by _time, a*
+- | makeresults | stats foo('a'), sum(_time), distinct_count(x) as "" by _time ab _time
+- | makeresults | stats limit=5 sum(*) as by by b
+- | makeresults | stats limit=x median(b)
+- | makeresults | stats limit=x p100(_time), c(count), p95 as x*
++ | makeresults | stats list
+- | makeresults | stats list by "a" 'a' limit=x
+- | makeresults | stats list(_time) by 'a', 'a'
+- | makeresults | stats list(ab) as c by a a
++ | makeresults | stats mean
+- | makeresults | stats mean as count
++ | makeresults | stats mean(a.b)
++ | makeresults | stats mean(b)
+- | makeresults | stats mean(eval("x"))
+- | makeresults | stats p100
+- | makeresults | stats p100 as "" by a*b*
+- | makeresults | stats p100 as a*b*
+- | makeresults | stats p100(eval(a+1))
+- | makeresults | stats p100(x)
++ | makeresults | stats p95
+- | makeresults | stats p95 useother=x
++ | makeresults | stats p95()
+- | makeresults | stats p95(a*) by *, *
+- | makeresults | stats p95(ab) as by, sum(eval(len(a)))
++ | makeresults | stats p95(c)
+- | makeresults | stats p95(eval(a>1))
+- | makeresults | stats per_day("a b")
+- | makeresults | stats perc
+- | makeresults | stats perc(c)
+- | makeresults | stats perc(eval(len(1))) by c
++ | makeresults | stats perc95
+- | makeresults | stats perc95('a') avg(eval(a+1)) as b limit=x
++ | makeresults | stats perc95(b)
++ | makeresults | stats perc95(c)
+- | makeresults | stats perc95(c) as x p100(_time) as a by b, x
+- | makeresults | stats span=5 c()
+- | makeresults | stats span=5 values
+- | makeresults | stats sum as "" by ab _time
+- | makeresults | stats sum as by
+- | makeresults | stats sum("a"), p100('a') as a*, p95('a') by 'a'
+- | makeresults | stats sum(a*b*) avg(*) as "" by 'a' ab
++ | makeresults | stats sum(b)
+- | makeresults | stats sum(eval(a.b>1)) as ab
++ | makeresults | stats values
+- | makeresults | stats values by 'a' c c
+- | makeresults | stats values(c), c, c as a.b by c count
+- | makeresults | stats values(eval(a+1)) as by
++ | makeresults | streamstats avg
+- | makeresults | streamstats avg(*) by c "a" a
+- | makeresults | streamstats avg(_time), values as "" by c *
++ | makeresults | streamstats avg(c)
+- | makeresults | streamstats avg, median(eval(a+1))
++ | makeresults | streamstats c by ab b
++ | makeresults | streamstats c p95
+- | makeresults | streamstats c("a") count by count a* _time
+- | makeresults | streamstats c('a') as ""
+- | makeresults | streamstats c() foo(a) as ab
++ | makeresults | streamstats c(*) by c
++ | makeresults | streamstats c(a*) by a
++ | makeresults | streamstats c(b)
+- | makeresults | streamstats c(eval(a+1)) by count
+- | makeresults | streamstats c(eval(a.b>1)) as x* perc95(c)
++ | makeresults | streamstats count
++ | makeresults | streamstats count as b
++ | makeresults | streamstats count as x
++ | makeresults | streamstats count by c, x
+- | makeresults | streamstats count(a*b*), dc(a) by _time c _time
+- | makeresults | streamstats count(eval(a.b>1)) as x* foo("a") c
++ | makeresults | streamstats dc
++ | makeresults | streamstats dc as *
++ | makeresults | streamstats dc(a)
+- | makeresults | streamstats dc(eval("x")) as "a b" by *, "a b", "a"
+- | makeresults | streamstats distinct_count by x, x
+- | makeresults | streamstats foo as x
+- | makeresults | streamstats foo('a') list(x) by a*b* "a" _time
+- | makeresults | streamstats foo(*) as by by a, count, x
+- | makeresults | streamstats foo(eval(a.b>1)) sum(count) as a*b*
+- | makeresults | streamstats limit=x avg(a) by count a
+- | makeresults | streamstats limit=x list(), count as * by a*, b
+- | makeresults | streamstats limit=x p100 as "", avg(a.b) as c, mean() as a
+- | makeresults | streamstats limit=x stdev(eval(a>1))
++ | makeresults | streamstats list
+- | makeresults | streamstats list as x foo=1
+- | makeresults | streamstats list("a b") as by
++ | makeresults | streamstats list()
+- | makeresults | streamstats list(x) as by
+- | makeresults | streamstats mean(c) p95(x) as by
+- | makeresults | streamstats median as by, list(a) by c
+- | makeresults | streamstats median(a.b) as "" by "a" "a"
+- | makeresults | streamstats p100
+- | makeresults | streamstats p100('a') as x*
+- | makeresults | streamstats p100(a*b*)
+- | makeresults | streamstats p100(eval(a.b>1)) count(c)
+- | makeresults | streamstats p95 as "a b"
++ | makeresults | streamstats p95(b)
+- | makeresults | streamstats p95(eval(a+1))
+- | makeresults | streamstats p95(eval(if(a>1,1,0)))
++ | makeresults | streamstats p95(x)
+- | makeresults | streamstats perc as count
+- | makeresults | streamstats perc("a b") as "", list() by "a b"
+- | makeresults | streamstats perc("a")
+- | makeresults | streamstats perc(c)
+- | makeresults | streamstats perc95('a') as *, perc(b) by ab x *
+- | makeresults | streamstats perc95(a*b*), perc95(a.b) as by
+- | makeresults | streamstats perc95(x) count as x count by x a*
++ | makeresults | streamstats rate
++ | makeresults | streamstats rate(x) as x
+- | makeresults | streamstats span=1h perc('a')
+- | makeresults | streamstats sparkline(eval(a.b>1)) as _time by a c
+- | makeresults | streamstats sparkline(eval(a>1)) as b avg p95() by a.b c a*
++ | makeresults | streamstats stdev("a")
+- | makeresults | streamstats sum as y by x
++ | makeresults | streamstats sum()
++ | makeresults | streamstats sum(ab)
+- | makeresults | streamstats sum(count) sum(eval(a)) as by by * *
+- | makeresults | streamstats useother=x earliest
+- | makeresults | streamstats values(), p95(*) as a*, values(eval(a)) by a* c
++ | makeresults | streamstats values(c)
++ | makeresults | streamstats values(x)
+- | makeresults | streamstats window=3 list(count) by 'a' 'a' 'a'
++ | makeresults | tail 
+- | makeresults | tail 0
+- | makeresults | tail 1.5
++ | makeresults | tail 5
+- | makeresults | tail limit=0
++ | makeresults | tail limit=5
+- | makeresults | tail x
+- | makeresults | timechart allnum=t dc(a) by a*
++ | makeresults | timechart avg(_time)
++ | makeresults | timechart avg(ab)
++ | makeresults | timechart avg(b) as a.b
++ | makeresults | timechart c
+- | makeresults | timechart c by ab b b
+- | makeresults | timechart c() by b
++ | makeresults | timechart c(a)
++ | makeresults | timechart c(a) dc(a)
++ | makeresults | timechart c(count)
+- | makeresults | timechart c(eval(a="x"))
++ | makeresults | timechart count
++ | makeresults | timechart count as ""
+- | makeresults | timechart count as _time
+- | makeresults | timechart count by "a", a
+- | makeresults | timechart count by _time
+- | makeresults | timechart dc(a*) by c *
+- | makeresults | timechart dc(eval(a+1)) as 'a', dc(eval(a+1)) as a*b*
+- | makeresults | timechart earliest
+- | makeresults | timechart earliest('a') as *, p95(a*b*)
+- | makeresults | timechart earliest(*), p95("a b") by _time
+- | makeresults | timechart foo=1 median(c)
+- | makeresults | timechart foo=1 p100() by a*b*
+- | makeresults | timechart limit=5 avg(b) as _time, p95(*) as a*b* by x
+- | makeresults | timechart limit=x dc("a") as a.b, c() by "a b"
+- | makeresults | timechart limit=x p100('a') by a*, count, ab
+- | makeresults | timechart limit=x p100, perc95(*)
+- | makeresults | timechart limit=x sum(a*) by ab a* a.b
+- | makeresults | timechart list
++ | makeresults | timechart list(a)
+- | makeresults | timechart list(a*b*) by _time
++ | makeresults | timechart list(ab)
+- | makeresults | timechart list(eval(len(a)))
+- | makeresults | timechart mean("a b") as b by a, 'a'
++ | makeresults | timechart mean() as *
++ | makeresults | timechart mean(_time)
+- | makeresults | timechart mean(_time), avg('a'), dc(_time) as c by c
+- | makeresults | timechart mean(a*) window=3
++ | makeresults | timechart mean(ab)
++ | makeresults | timechart mean(b)
++ | makeresults | timechart mean(x) by ab
+- | makeresults | timechart median('a') as x* useother=x
+- | makeresults | timechart median() as y
++ | makeresults | timechart median(_time)
+- | makeresults | timechart median(c) by a*
++ | makeresults | timechart median(count)
+- | makeresults | timechart median(x) by *
+- | makeresults | timechart p100(*)
+- | makeresults | timechart p100(a*)
+- | makeresults | timechart p100(ab)
++ | makeresults | timechart p95("a")
+- | makeresults | timechart p95(*) as 'a'
+- | makeresults | timechart p95(*) by * a
++ | makeresults | timechart p95(ab)
++ | makeresults | timechart p95(c)
+- | makeresults | timechart p95(c) as ab median(ab) as _time by count
+- | makeresults | timechart perc()
+- | makeresults | timechart perc(ab)
+- | makeresults | timechart perc(eval(a="x"))
+- | makeresults | timechart perc(x) by *, 'a'
+- | makeresults | timechart perc95(), p95(*)
++ | makeresults | timechart perc95(a)
+- | makeresults | timechart perc95(a*b*) by b 'a' 'a'
++ | makeresults | timechart perc95(ab)
++ | makeresults | timechart perc95(c)
+- | makeresults | timechart perc95(count) as "a" by _time
+- | makeresults | timechart perc95(eval(a+1)) as "" by a*
+- | makeresults | timechart perc95(eval(a+1)) count
+- | makeresults | timechart rate
+- | makeresults | timechart span=5 list(eval("x")) by a* span=5
+- | makeresults | timechart sparkline(a)
++ | makeresults | timechart sum(a)
+- | makeresults | timechart sum(eval(len(1))) as 'a', median('a')
+- | makeresults | timechart sum, mean
+- | makeresults | timechart useother=x mean(eval(a+1)) list
+- | makeresults | timechart useother=x median values(_time)
+- | makeresults | timechart useother=x p100(*)
+- | makeresults | timechart values('a') as x* span=1h
+- | makeresults | timechart values(*) as a by c 'a'
+- | tstats avg
+- | tstats avg(_time), perc95("a")
++ | tstats avg(a.b) by _time
++ | tstats avg(ab)
++ | tstats avg(c) as b
+- | tstats avg(eval(a.b>1)), p95(x) as x
++ | tstats c
+- | tstats c() by a*, "a"
+- | tstats c(a*)
+- | tstats c(a*b*)
++ | tstats c(b)
+- | tstats c(x) list(a.b) as c where index=i
+- | tstats c, p100('a') as c
++ | tstats count
++ | tstats count as "a"
++ | tstats count as a
+- | tstats count perc95(c) where index=i by b count b
+- | tstats count where index=i by _time _time
++ | tstats count(ab) by 'a'
+- | tstats dc("a b") by a*, "a"
+- | tstats dc(), list(b) by a.b
+- | tstats dc(ab) count where index=i by count, 'a'
++ | tstats dc(c) c where index=i
+- | tstats dc(eval(a)) p95(a.b) as ab
+- | tstats distinct_count(c) as by
+- | tstats distinct_count(eval(len(a))) as by
+- | tstats list("a") as by where index=i by ab, "a"
+- | tstats list() as x mean(eval(if(a>1,1,0)))
+- | tstats list(a), c as by where index=i
+- | tstats list(a.b) as count, list(eval(a)) as a.b
+- | tstats list(c)
+- | tstats list(eval(if(a>1,1,0)))
+- | tstats list(x) as "" where index=i
+- | tstats max
++ | tstats mean("a b") by a
+- | tstats mean() as x
++ | tstats mean(a) where index=i
++ | tstats mean(x) as "a b"
++ | tstats mean(x) by _time a
+- | tstats median() as 'a'
++ | tstats median(ab)
++ | tstats median(c) as x
+- | tstats p100("a b") as by by c, a.b
+- | tstats p100("a") where index=i
+- | tstats p100('a') where index=i
+- | tstats p100(x)
+- | tstats p100, p100(eval(a>1)) as by where index=i by "a" a.b a
+- | tstats p95
+- | tstats p95("a") as by p95(eval(a)) as "a b" values as "a b" by ab
+- | tstats p95("a") by c, a*
+- | tstats p95(a) where index=i by _time, _time
+- | tstats p95(a*) as x
+- | tstats p95(eval(a)) as ab
+- | tstats p95(eval(a>1)) where index=i
+- | tstats per_day(a) as ab
+- | tstats perc() where index=i by a.b
+- | tstats perc(_time)
+- | tstats perc(a) as *
+- | tstats perc(b) by ab
+- | tstats perc(b), rate(ab) by count "a b"
+- | tstats perc(x) distinct_count(_time) by 'a'
+- | tstats perc(x), values
+- | tstats perc95() where index=i by a
+- | tstats perc95(), p100(count) where index=i by x "a" count
+- | tstats perc95(ab), mean() as x by "a"
++ | tstats perc95(b) as _time
+- | tstats perc95(c) values() by a
+- | tstats perc95(x), distinct_count("a") as "" where index=i by x, c
++ | tstats rate("a b")
+- | tstats rate(_time) where index=i
++ | tstats rate(count) by a, x
+- | tstats stdev() where index=i
+- | tstats sum
++ | tstats sum("a b") by a.b
+- | tstats sum()
+- | tstats sum() by a*b* a*b*
+- | tstats sum() where index=i
+- | tstats sum(_time), p100() where index=i by count
+- | tstats sum(a), c, values(count) as b where index=i by "a b" c
++ | tstats sum(c) where index=i
++ | tstats sum(count) by a
++ | tstats values("a")
+- | tstats values() as y where index=i by count
++ | tstats values(a.b) avg(x)
++ | tstats values(c), c('a')
