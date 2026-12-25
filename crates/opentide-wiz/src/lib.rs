@@ -6,7 +6,9 @@
 //! - [`filter`]: the typed check of `filters` against the catalogue (V4);
 //! - [`marker`]: the staging marker, the description's last line (V1);
 //! - [`staging`]: create, adopt or refuse, from one full listing (V2);
-//! - [`exclusion`]: exclusions compiled into the rule's own filters (V3).
+//! - [`exclusion`]: exclusions compiled into the rule's own filters (V3);
+//! - [`path`]: the class and tokens of a raw record path (V7);
+//! - [`regex`]: the class and tokens of a regular expression (V8).
 //!
 //! [`check_filters`] and [`exclusion_json`] read and write [`Json`]; they hold no decision.
 // Verus refuses a loop's `verus_spec` on the stable build without it, so only a Verus run
@@ -18,8 +20,11 @@ mod catalog_model;
 pub mod exclusion;
 pub mod filter;
 pub mod marker;
+pub mod path;
+pub mod regex;
 pub mod staging;
 pub mod time;
+pub mod token;
 mod transport;
 
 pub use transport::{Problem, check_filters, exclusion_json};

@@ -106,6 +106,14 @@ pub enum Code {
     FilterValue,
     /// `wiz_filter_value_open`: a value of an open enum (a warning).
     ValueOpen,
+    /// `wiz_filter_path`: a raw record path no dialect takes (V7, not found by [`check`]).
+    Path,
+    /// `wiz_filter_path_unusual`: a path Wiz may not take (a warning).
+    PathUnusual,
+    /// `wiz_filter_regex`: a pattern no dialect takes (V8, not found by [`check`]).
+    Regex,
+    /// `wiz_filter_regex_unusual`: a pattern Wiz may not take (a warning).
+    RegexUnusual,
 }
 
 impl Code {
@@ -118,13 +126,20 @@ impl Code {
             Code::FilterOperator => "wiz_filter_operator",
             Code::FilterValue => "wiz_filter_value",
             Code::ValueOpen => "wiz_filter_value_open",
+            Code::Path => "wiz_filter_path",
+            Code::PathUnusual => "wiz_filter_path_unusual",
+            Code::Regex => "wiz_filter_regex",
+            Code::RegexUnusual => "wiz_filter_regex_unusual",
         }
     }
 
     /// Whether the finding is a warning, not an error.
     #[must_use]
     pub fn is_warning(self) -> bool {
-        matches!(self, Code::ValueOpen)
+        matches!(
+            self,
+            Code::ValueOpen | Code::PathUnusual | Code::RegexUnusual
+        )
     }
 }
 
