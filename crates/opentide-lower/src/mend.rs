@@ -39,8 +39,10 @@ pub fn mended(draft: &Json, language: &str, query: &str) -> Option<(Json, Vec<St
             pulled += 1;
             continue;
         }
+        let broken = node_at(&draft, &inner)?;
         let way = way_to(&draft, inner, language)?;
-        box_it(at_way(&mut draft, &way)?, language, query)?;
+        let made = boxed(node_at(&draft, &way)?, broken, language, query)?;
+        *at_way(&mut draft, &way)? = made;
         broke.push(match &problem.name {
             Some(name) => format!("{}: {name}", problem.says),
             None => problem.says.to_owned(),
@@ -147,6 +149,10 @@ fn breaks(draft: &Json, node: &Json, problem: &Problem) -> bool {
     })
 }
 
+fn node_at<'j>(draft: &'j Json, way: &[usize]) -> Option<&'j Json> {
+    way.iter().try_fold(draft, |at, &step| below(at).nth(step))
+}
+
 fn at_way<'j>(draft: &'j mut Json, way: &[usize]) -> Option<&'j mut Json> {
     way.iter().try_fold(draft, |at, &step| match &mut at.kind {
         Is::List(all) => all.get_mut(step),
@@ -155,7 +161,7 @@ fn at_way<'j>(draft: &'j mut Json, way: &[usize]) -> Option<&'j mut Json> {
     })
 }
 
-/// Whether this is a node that can become a box of `box_it`: not one already. A
+/// Whether this is a node that can become a box of `boxed`: not one already. A
 /// box that a lowering wrote can, for what it is given may break a rule: a
 /// column without a name.
 fn is_open(of: &Json, language: &str) -> bool {
@@ -171,14 +177,17 @@ fn below(of: &Json) -> Box<dyn Iterator<Item = &Json> + '_> {
     }
 }
 
-/// Makes a stage a box over the rows it reads, with the text at its place, and
+/// A stage as a box over the rows it reads, with the text at its place, and
 /// that of the query: a name in the stage may stand for something that another
 /// part defines, a `let` say, and only the query's text says what.
-fn box_it(stage: &mut Json, language: &str, query: &str) -> Option<()> {
+///
+/// Rows that hold what is broken have no stage of their own that could be the
+/// box, a table without a name say, and are not read by this one.
+fn boxed(stage: &Json, broken: &Json, language: &str, query: &str) -> Option<Json> {
     let written = under(stage, "at").map(copy)?;
     let place = span(&written)?;
     let mut inputs = Vec::new();
-    reads(stage, place, &mut inputs);
+    reads(stage, place, broken, &mut inputs);
     let of = Boxed::new(
         language,
         Why::Unsupported,
@@ -192,8 +201,12 @@ fn box_it(stage: &mut Json, language: &str, query: &str) -> Option<()> {
     if let Some(via) = under(stage, "via") {
         made = made.with("via", copy(via));
     }
-    *stage = made.json();
-    Some(())
+    Some(made.json())
+}
+
+/// Whether a value is this one, or holds it.
+fn holds(of: &Json, this: &Json) -> bool {
+    std::ptr::eq(of, this) || below(of).any(|one| holds(one, this))
 }
 
 fn span(place: &Json) -> Option<(usize, usize)> {
@@ -210,7 +223,7 @@ fn span(place: &Json) -> Option<(usize, usize)> {
 /// What a stage reads: the plans below its nodes that are not at its place. The
 /// plan that it runs for each row is a part of it and stays in its text, for it
 /// may read names that only this stage gives.
-fn reads(node: &Json, place: (usize, usize), into: &mut Vec<Json>) {
+fn reads(node: &Json, place: (usize, usize), broken: &Json, into: &mut Vec<Json>) {
     let Is::Object(members) = &node.kind else {
         return;
     };
@@ -223,8 +236,8 @@ fn reads(node: &Json, place: (usize, usize), into: &mut Vec<Json>) {
         };
         for one in of {
             if under(one, "at").and_then(span) == Some(place) {
-                reads(one, place, into);
-            } else {
+                reads(one, place, broken, into);
+            } else if !holds(one, broken) {
                 into.push(copy(one));
             }
         }

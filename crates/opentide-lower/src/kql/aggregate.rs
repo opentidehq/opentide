@@ -124,7 +124,11 @@ impl Kql<'_> {
         // An accuracy is a number or a name of one, and it is not lowered:
         // anything else there would be read by nobody.
         let odd_accuracy = which == "dcount"
-            && (args.get(1)).is_some_and(|a| !matches!(a, Expr::Literal(_) | Expr::NameRef(_)));
+            && match args.get(1) {
+                None | Some(Expr::Literal(_)) => false,
+                Some(name @ Expr::NameRef(_)) => whole_of(&self.term(name, env, row).0).is_none(),
+                Some(_) => true,
+            };
         if args.len() > most || odd_accuracy {
             let made = self.unread_aggregate(name, call, env, row);
             return (made, found);

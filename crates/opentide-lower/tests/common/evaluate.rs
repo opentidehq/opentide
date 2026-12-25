@@ -402,7 +402,7 @@ fn differs(case: &Case, alerts: &[RaisedAlert]) -> Option<String> {
     let rows = alerts.iter().flat_map(|alert| &alert.rows);
     let (gives, says): (Vec<Json>, Vec<Json>) = if let Some(ids) = &case.ids {
         let behind = rows.map(|row| {
-            let ids: BTreeSet<&String> = row.behind.iter().collect();
+            let ids: BTreeSet<String> = row.behind.names().into_iter().collect();
             json!(ids)
         });
         (behind.collect(), ids.iter().map(|id| json!([id])).collect())
