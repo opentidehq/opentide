@@ -32,7 +32,7 @@ use crate::columns::{column_of_row, columns, leaves};
 use crate::family::{
     Family, agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops,
 };
-use crate::given::{Ended, Kernel, Lacks, Row};
+use crate::given::{Ended, Lacks, Row};
 #[cfg(verus_keep_ghost)]
 use crate::given::{ends, given_of, is_fate, lacking};
 use crate::keyed::{again, one};
@@ -1082,12 +1082,9 @@ fn tested(w: &Here<'_>, p: &Test, at: Scope<'_>) -> Result<Truth, Ended> {
     }
     let v = term(w, &p.test, at)?;
     let values = terms(w, &p.values, at)?;
-    let of = testing(w.env, p)?;
+    let of = testing(w.env, &w.module.tokenizers, p)?;
     hold_test(w.budget, of.by, &v, &values)?;
-    match test(of, &v, &values) {
-        Some(t) => Ok(t),
-        None => Err(Ended::Lacks(Lacks::Function(Kernel::LetterCase))),
-    }
+    Ok(test(of, &v, &values))
 }
 
 /// What an open one says.

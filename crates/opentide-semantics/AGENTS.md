@@ -19,6 +19,7 @@ with it.
 | `alert` | the entry: `meaning`, `rows`, `runs`, `eval_term`, `eval_pred`, and the alert level |
 | `meaning`, `nodes`, `sequence`, `aggregate`, `keys` | what a plan, predicate and term give |
 | `function`, `test`, `number`, `text`, `value`, `truth` | the functions, tests and values |
+| `unicode`, `breaks` | what characters are to Unicode, named and not defined, since its tables are data; letter case by them; and the word boundaries of UAX #29, rule by rule |
 | `env` | traces, environments, runs, scopes, and what stops a row or a run |
 | `module`, `words` | a module, with every default filled in |
 | `part`, `given`, `formed` | the parts of a module: `position`, `well_formed` (every name a term reads is given), `admits`, `extends` |

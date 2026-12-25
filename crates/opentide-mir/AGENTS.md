@@ -6,8 +6,8 @@ written, run and reviewed: [`.agents/skills/verus/SKILL.md`](../../.agents/skill
 
 ## Place
 
-foundation, tier 1: depends on `opentide-semantics` (what it is proved against), `opentide-spec` and
-`opentide-real` (what it takes as given), and `vstd`. No other dependency: a crate that is not proved
+foundation, tier 1: depends on `opentide-semantics` (what it is proved against), `opentide-spec`,
+`opentide-real` and `opentide-unicode` (what it takes as given), and `vstd`. No other dependency: a crate that is not proved
 would be a hole in this one.
 
 ## Where things are
@@ -49,8 +49,10 @@ would be a hole in this one.
 | `sums`, `lists` | sums and means, exact in any order; order, repeats, extremes and slices of lists |
 | `texts`, `wording` | lengths, parts, joins, splits and replacements of characters, and the functions of values on them |
 | `sized` | whole numbers from others: `absolute`, `floor`, `ceil`, `round`, `power` of whole numbers, `bits` |
+| `unicode` | what a character is in Unicode's tables, and the letter case of texts |
+| `worded` | texts cut into words by each tokenizer the specification names, and the parts a `word` test asks for: `Tokenizer`, `all_words` |
 | `matching` | texts that start with, end with or contain another, or match a pattern with wildcards, in time that grows with the text's length times the pattern's |
-| `compared`, `tested` | one value with one other: `compare`; a whole test, its options taken: `test`. `None` where the letter case needs Unicode's tables, which have no proved kernel yet |
+| `compared`, `tested` | one value with one other: `compare`; a whole test, its options taken: `test` |
 | `check` | all of it together: `check`, `Fault` (M3) |
 | `evaluate` | what a module means over a trace, in an environment: `evaluate`, `RaisedAlert` (M9) |
 | `given`, `option`, `picks` | the environment as it is given: `Environment`, and `Lacks`, what a module asks of it that it does not say; options taken; the order the engine picks |
@@ -86,7 +88,7 @@ would be a hole in this one.
 - A proof over the whole module goes by a lemma that `hide`s what it does not need, and a loop by a
   small function of its own: `check`'s functions run into the solver's limit otherwise.
 
-- A function that needs Unicode's tables, a time zone, a hash or a regular expression, and has no
+- A function that needs a time zone, a hash or a regular expression, and has no
   proved kernel, ends the evaluation with `Lacks::Function` and its name. It never guesses.
 
 ## Test
