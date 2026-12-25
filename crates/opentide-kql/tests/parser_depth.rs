@@ -211,7 +211,7 @@ fn a_table_in_an_expression_takes_three_levels() {
 /// takes an error that names one as an answer: this holds that none comes early.
 #[test]
 fn a_long_flat_run_hits_no_limit() {
-    let runs: [(&str, &str, &str, &str); 11] = [
+    let runs: [(&str, &str, &str, &str); 17] = [
         ("or", "T | where a", " or a", ""),
         ("sum", "T | where 1 == 1", " + 1", ""),
         ("product", "T | where 1 == 1", " * 1", ""),
@@ -228,6 +228,17 @@ fn a_long_flat_run_hits_no_limit() {
             ")); T",
         ),
         ("typeof", "T | evaluate f(typeof(*", ", a: int", "))"),
+        ("statements", "let a = 1;", "let a = 1;", "T"),
+        ("queries", "T;", "T;", "T"),
+        (
+            "declarations",
+            "declare query_parameters(a: int);",
+            "declare query_parameters(a: int);",
+            "T",
+        ),
+        ("parameters", "let f = (a: int", ", a: int", ") { T }; f(1)"),
+        ("body", "let f = () {", "let a = 1;", " a }; f()"),
+        ("operators", "T", " | take 1", ""),
     ];
     on_small_stack(move || {
         // Each member and index is around the one before it: a tree as deep.

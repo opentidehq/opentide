@@ -4,7 +4,7 @@
 use super::reserved::{self, Place};
 use super::{P, expr, statement};
 #[cfg(verus_keep_ghost)]
-use super::{bad, reads, ready};
+use super::{bad, reads, ready, within};
 #[cfg(verus_keep_ghost)]
 use crate::grammar as g;
 use crate::syntax::SyntaxKind as K;
@@ -111,7 +111,6 @@ fn list_until(p: &mut P<'_>, close: K, of: Item) {
 }
 
 /// `source | operator | operator`
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -125,35 +124,79 @@ pub(super) fn tabular_expression(p: &mut P<'_>) {
         let s = p.start();
         source(p);
         p.done(s, K::TABULAR_SOURCE);
-        while p.at(K::PIPE) {
-            p.bump();
-            operator(p);
-        }
+        stages(p);
         p.exit();
     }
     p.done(m, K::TABULAR_EXPRESSION);
 }
 
+/// `| operator | operator`, or nothing.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        within(final(p)@, old(p)@, g::stages(old(p)@.toks, old(p)@.pos), Some(final(p)@.pos)),
+)]
+fn stages(p: &mut P<'_>) {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant_except_break
+            ready(*p),
+            within(p@, old(p)@, g::stages(old(p)@.toks, old(p)@.pos), g::stages(p@.toks, p@.pos)),
+        ensures
+            ready(*p),
+            within(p@, old(p)@, g::stages(old(p)@.toks, old(p)@.pos), Some(p@.pos)),
+        decreases p@.left(),
+    ))]
+    loop {
+        if !p.at(K::PIPE) {
+            break;
+        }
+        p.bump();
+        operator(p);
+    }
+}
+
+#[verus_verify]
 const MATERIALIZE_OUTSIDE_LET: &str = "`materialize(...)` must be the whole value of a `let`: name it first, as in `let x = materialize(T);`, then use `x`";
 
 /// `materialize(...)`, the whole value of a `let`: the one place Kusto takes it
 /// in (#5370). An operator after it, or `materialize` as any other table, is an
 /// error, and still read, so that nothing after it is noise.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::MATERIALIZE_KW),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos + 1, K::L_PAREN),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::materialized(old(p)@.toks, old(p)@.pos)),
+)]
 pub(super) fn materialized(p: &mut P<'_>) {
     let m = p.start();
     let s = p.start();
     materialize_call(p);
     p.done(s, K::TABULAR_SOURCE);
-    if p.current() == K::PIPE {
+    if matches!(p.current(), K::PIPE) {
         p.error(MATERIALIZE_OUTSIDE_LET);
-        while p.at(K::PIPE) {
-            p.bump();
-            operator(p);
-        }
+        stages(p);
     }
     p.done(m, K::TABULAR_EXPRESSION);
 }
 
+/// `materialize ( table )`, from its keyword.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::MATERIALIZE_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, if g::on(old(p)@.toks, old(p)@.pos + 1, K::L_PAREN) {
+            g::then(old(p)@.toks, g::table(old(p)@.toks, old(p)@.pos + 2), K::R_PAREN)
+        } else {
+            None
+        }),
+)]
 fn materialize_call(p: &mut P<'_>) {
     let m = p.start();
     p.bump();
@@ -165,6 +208,13 @@ fn materialize_call(p: &mut P<'_>) {
 
 /// A scalar expression already parsed, as the source of the pipeline that
 /// follows it: `a and b | project c` (the current token is the `|`).
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        within(final(p)@, old(p)@, g::stages(old(p)@.toks, old(p)@.pos), Some(final(p)@.pos)),
+)]
 pub(super) fn pipe_scalar(p: &mut P<'_>, value: CompletedMarker) {
     let scalar = p.precede(value);
     let scalar = p.done(scalar, K::SCALAR_SOURCE);
@@ -172,10 +222,7 @@ pub(super) fn pipe_scalar(p: &mut P<'_>, value: CompletedMarker) {
     let source = p.done(source, K::TABULAR_SOURCE);
     let m = p.precede(source);
     if p.enter() {
-        while p.at(K::PIPE) {
-            p.bump();
-            operator(p);
-        }
+        stages(p);
         p.exit();
     }
     p.done(m, K::TABULAR_EXPRESSION);
@@ -205,6 +252,14 @@ fn paren_subquery(p: &mut P<'_>) {
 
 /// A table, a call, a parenthesised pipeline, or a source operator.
 /// Also what a `join` or `lookup` reads on its right.
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::source(old(p)@.toks, old(p)@.pos)),
+)]
 fn source(p: &mut P<'_>) {
     if at_scalar_source(p) {
         let m = p.start();
@@ -288,33 +343,92 @@ const SCOPES: [&str; 6] = ["cluster", "database", "workspace", "app", "arg", "ad
 
 /// The index of the token after the table in another scope that starts here
 /// (`database("d").T`, `cluster("c").database("d").f(1)`), if one does.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r matches Some(n) ==> p@.pos + n <= p@.toks.len(),
+        p@.cut() || match r {
+            Some(n) => g::after_qualified(p@.toks, p@.pos) == Some(p@.pos + n),
+            None => g::after_qualified(p@.toks, p@.pos) is None,
+        },
+)]
 pub(super) fn after_qualified_table(p: &P<'_>) -> Option<usize> {
-    let scope =
-        |n: usize| p.call_at(n) && SCOPES.contains(&crate::schema::unquote_name(p.nth_text(n)));
-    if !scope(0) {
+    proof! { p.0.lemma_length(); }
+    if !at_scope(p, 0) {
         return None;
     }
     let mut n = p.after_group(1);
-    if p.nth(n) != K::DOT {
+    if !matches!(p.nth(n), K::DOT) {
         return None;
     }
     // `cluster(...)` names the cluster a `database(...)` is in.
-    if crate::schema::unquote_name(p.nth_text(0)) == "cluster" {
-        if !scope(n + 1) {
+    if is_cluster(p.nth_text(0)) {
+        if !at_scope(p, n + 1) {
             return None;
         }
         n = p.after_group(n + 2);
-        if p.nth(n) != K::DOT {
+        if !matches!(p.nth(n), K::DOT) {
             return None;
         }
     }
     // `.['T']`: the name is three tokens after a dot.
-    n += if p.nth(n + 1) == K::L_BRACKET { 4 } else { 2 };
-    Some(if p.nth(n) == K::L_PAREN {
+    let mut left: usize = if matches!(p.nth(n + 1), K::L_BRACKET) {
+        4
+    } else {
+        2
+    };
+    proof_decl! { let ghost end = g::within_text(p@.toks, p@.pos + n + left); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            p@.pos + n <= p@.toks.len() <= usize::MAX,
+            p@.cut() || g::within_text(p@.toks, p@.pos + n + left) == end,
+        ensures
+            p@.cut() || p@.pos + n == end,
+        decreases left,
+    ))]
+    loop {
+        if left == 0 || matches!(p.nth(n), K::EOF) {
+            break;
+        }
+        n += 1;
+        left -= 1;
+    }
+    Some(if matches!(p.nth(n), K::L_PAREN) {
         p.after_group(n)
     } else {
         n
     })
+}
+
+/// Whether a scope is called at the token `n` ahead: `database("d")`.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+        p@.pos + n <= p@.toks.len(),
+    ensures
+        r ==> p@.pos + n + 1 < p@.toks.len(),
+        p@.cut() || r == g::scope(p@.toks, p@.pos + n),
+)]
+fn at_scope(p: &P<'_>, n: usize) -> bool {
+    proof! { p.0.lemma_length(); }
+    p.any_name_at(n) && matches!(p.nth(n + 1), K::L_PAREN) && is_scope(p.nth_text(n))
+}
+
+/// Whether `name`, bracketed or not, is one of [`SCOPES`]. Trusted: the grammar
+/// takes the list as it is.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == g::scope_name(name@))]
+pub(super) fn is_scope(name: &str) -> bool {
+    SCOPES.contains(&crate::schema::unquote_name(name))
+}
+
+/// Whether `name`, bracketed or not, is `cluster`. Trusted, as [`is_scope`].
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == g::cluster_name(name@))]
+pub(super) fn is_cluster(name: &str) -> bool {
+    crate::schema::unquote_name(name) == "cluster"
 }
 
 /// A table by name, quoted (`['My Table']`) or not, or "expected a name".
@@ -385,6 +499,14 @@ fn call_or_qualified_table(p: &mut P<'_>, patterns: bool) {
 }
 
 /// One operator after a pipe.
+#[verus_verify(external_body)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::stage(old(p)@.toks, old(p)@.pos)),
+)]
 fn operator(p: &mut P<'_>) {
     // These two are nodes of their own, not wrapped.
     if p.current() == K::UNION_KW {
