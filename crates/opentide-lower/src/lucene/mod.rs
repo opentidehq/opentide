@@ -113,7 +113,7 @@ pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
         ecs: !context.indices.is_empty() && opentide_ecs::indices_are_ecs(context.indices),
     };
     let plan = Plan::source(&names).filter(lower.whole(&node));
-    s.finish(plan)
+    s.finish_boxing(plan)
 }
 
 /// A query within a query of another language, which Elasticsearch reads: whether

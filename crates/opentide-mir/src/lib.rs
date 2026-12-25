@@ -258,6 +258,7 @@ pub use missing::{InPlace, missing_in_place};
 pub use module::*;
 pub use moment::{duration, time};
 pub use part::{Own, Part, parts, parts_of_alert};
+pub use pattern::is_pattern_read;
 pub use position::{MOST_POSITIONS, TooMany, position};
 pub use printed::{Layout, format_number};
 pub use provenance::{Origin, provenance};
