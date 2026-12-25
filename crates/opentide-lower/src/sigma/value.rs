@@ -1842,9 +1842,10 @@ fn as_digits(of: &[u8]) -> Vec<char> {
 pub(super) fn base64(of: &[u8]) -> String {
     let digits = as_digits(of);
     let mut out = some_of(&digits, 0, digits.len());
-    if of.len() % 3 > 0 {
+    let last = of.len() % 3;
+    if last > 0 {
         out.push('=');
-        if of.len() % 3 == 1 {
+        if last == 1 {
             out.push('=');
         }
     }
