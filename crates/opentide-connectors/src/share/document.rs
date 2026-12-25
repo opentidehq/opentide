@@ -1,11 +1,14 @@
-//! A Tide object as sharing reads it: the file's
-//! text as it is (the `opentide-object` attribute and the ledger's content
-//! hash are its bytes) and the mapping it parses to, read for the event's
-//! envelope only.
+//! A Tide object as sharing reads it: the text it publishes (the
+//! `opentide-object` attribute and the ledger's content hash are its bytes)
+//! and the mapping it parses to, read for the event's envelope only. The text
+//! is the file's as it is, but for a rule's exclusions: those that name
+//! `tenants`, and the `ticket` of the others, are taken out as the file is
+//! read ([`shared::rule`]), so nothing after can publish them.
 
 use std::path::{Path, PathBuf};
 
 use opentide_compile::json::{Json, Object};
+use opentide_schema::migration::shared;
 use opentide_workspace::Workspace;
 
 use super::OBJECT_FAMILIES;
@@ -13,7 +16,8 @@ use super::OBJECT_FAMILIES;
 /// One threat, objective or rule document (`TideDocument`).
 #[derive(Clone, Debug)]
 pub struct TideDocument {
-    /// The file's text.
+    /// The text that is published: the file's, without a rule's private exclusions. Empty when
+    /// they could not be taken out ([`Self::unshareable`]).
     pub text: String,
     /// The parsed mapping; empty when the file did not parse.
     pub body: Object,
@@ -21,6 +25,8 @@ pub struct TideDocument {
     pub path: Option<PathBuf>,
     /// Why the file did not parse: `missing`, `encoding`, `yaml` or `root`.
     pub parse_error: Option<&'static str>,
+    /// Why a rule's private exclusions could not be taken out of its text: it is not shared.
+    pub unshareable: Option<String>,
     /// For an objective of a workspace: the objectives that own the signals it binds, lower
     /// case, ascending, never itself ([`opentide_workspace::coverage::bound_owners`]). The
     /// event's `opentide-relation`s name them; only the workspace's library knows them, so a
@@ -35,6 +41,7 @@ impl TideDocument {
             body: Object::new(),
             path,
             parse_error: Some(error),
+            unshareable: None,
             bound_owners: Vec::new(),
         }
     }
@@ -105,7 +112,7 @@ impl TideDocument {
     }
 }
 
-/// Parses `raw` without changing the text kept.
+/// Parses `raw`; the text kept is the file's, but for a rule's private exclusions.
 pub fn load(raw: &[u8], path: Option<PathBuf>) -> TideDocument {
     let Ok(text) = std::str::from_utf8(raw) else {
         return TideDocument::failed(String::new(), path, "encoding");
@@ -115,15 +122,32 @@ pub fn load(raw: &[u8], path: Option<PathBuf>) -> TideDocument {
         return TideDocument::failed(text, path, "yaml");
     };
     match document.root_node().map(Json::from_node) {
-        Some(Json::Object(body)) => TideDocument {
+        Some(Json::Object(body)) => public(TideDocument {
             text,
             body,
             path,
             parse_error: None,
+            unshareable: None,
             bound_owners: Vec::new(),
-        },
+        }),
         _ => TideDocument::failed(text, path, "root"),
     }
+}
+
+/// `document` as it is published: a rule without its private exclusions.
+fn public(mut document: TideDocument) -> TideDocument {
+    if document.family() != Some("rule") {
+        return document;
+    }
+    match shared::rule(&document.text) {
+        Ok(None) => {}
+        Ok(Some(text)) => document.text = text,
+        Err(reason) => {
+            document.text.clear();
+            document.unshareable = Some(reason);
+        }
+    }
+    document
 }
 
 /// `path` resolved through its links where it

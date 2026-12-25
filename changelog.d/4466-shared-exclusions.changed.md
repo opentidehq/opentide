@@ -1,0 +1,1 @@
+- **A shared rule no longer carries a tenant's exclusions.** `opentide share` takes out each exclusion that names `tenants`, with the comments above it, and the `ticket` of the others; `exclusions.toml` is never exported. Run `opentide share push` once, without `--changed`, to replace events sent before ([#4466](https://github.com/opentidehq/opentide/issues/4466)).

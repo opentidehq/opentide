@@ -666,6 +666,16 @@ fn split_local<'d>(
             ));
             continue;
         }
+        if let Some(reason) = &document.unshareable {
+            local.push(Record::failed(
+                uuid,
+                block,
+                "private_exclusions",
+                Kind::Other,
+                vec![reason.clone()],
+            ));
+            continue;
+        }
         shareable.push(*document);
     }
     (local, shareable)
@@ -1772,6 +1782,31 @@ mod tests {
     /// MCP caller), a TLP the gate cannot place under `max_tlp` (not one of
     /// the five names, in another case, absent or not text) is refused, never
     /// passed on as shareable; a known one above the ceiling is still skipped.
+    /// A rule whose private exclusions cannot be taken out of its text is never sent, and the
+    /// record says why.
+    #[test]
+    fn a_rule_that_would_publish_a_tenant_s_exclusion_is_not_shared() {
+        let text = format!(
+            "{}configurations:\n  sentinel:\n    exclusions: &a\n      - {{name: a, tenants: [x]}}\n    query: T\n  splunk:\n    exclusions: *a\n    search: x\n",
+            rule("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "green")
+        );
+        let documents = documents_for_test(&[("a.yaml", &text)]);
+        assert_eq!(documents[0].parse_error, None);
+        assert_eq!(documents[0].text, "");
+        let mut block = block("t");
+        block.max_tlp = "green".into();
+        let (local, shareable) = split_local(&[&documents[0]], &block, None);
+        assert!(shareable.is_empty());
+        assert_eq!(local.len(), 1);
+        assert_eq!(local[0].action.as_str(), "failed");
+        assert_eq!(local[0].reason.as_deref(), Some("private_exclusions"));
+        assert!(
+            local[0].notes[0].contains("`tenants`"),
+            "{:?}",
+            local[0].notes
+        );
+    }
+
     #[test]
     fn a_tlp_outside_the_known_list_fails_closed_without_a_validator() {
         let mut block = block("t");
