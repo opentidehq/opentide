@@ -1123,12 +1123,19 @@ pub open spec fn compared(q: Asked, v: Value, all: Several, sort: Sort, exact: b
     }
 }
 
+/// The kinds that some things are of.
+pub open spec fn sorts_of(of: Several) -> spec_fn(Sort) -> bool {
+    |sort: Sort| exists|w: What| #[trigger] of(w) && sort_of(w) == sort
+}
+
+/// What the things of each kind say.
+pub open spec fn by_sort(q: Asked, v: Value, of: Several, exact: bool) -> spec_fn(Sort) -> Truth {
+    |sort: Sort| compared(q, v, of, sort, exact)
+}
+
 /// What comparing a field with some things says: one of them.
 pub open spec fn is_one_of(q: Asked, v: Value, of: Several, exact: bool) -> Truth {
-    some(
-        |sort: Sort| exists|w: What| #[trigger] of(w) && sort_of(w) == sort,
-        |sort: Sort| compared(q, v, of, sort, exact),
-    )
+    some(sorts_of(of), by_sort(q, v, of, exact))
 }
 
 /// The last comparison of size among some modifiers.

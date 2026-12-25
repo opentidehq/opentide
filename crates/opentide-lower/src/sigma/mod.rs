@@ -20,6 +20,7 @@ mod column;
 mod correlation;
 mod field;
 #[cfg(verus_keep_ghost)]
+mod kinds;
 mod like;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
