@@ -134,6 +134,12 @@ fn the_exclusion_tools_list_and_explain_what_is_on_disk() {
         compiled.ends_with("| where not((Computer =~ \"a\"))"),
         "{compiled}"
     );
+    assert_eq!(explained["platforms"][0]["lands"], "rows", "{explained}");
+    assert_eq!(
+        explained["platforms"][0]["takes"],
+        json!({"kind": "every"}),
+        "{explained}"
+    );
     let unknown = call(
         &server,
         "explain_exclusions",

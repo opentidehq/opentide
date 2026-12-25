@@ -1,0 +1,1 @@
+- **`opentide exclusions explain` says what a rule takes before you write an entry** ([#5012](https://github.com/opentidehq/opentide/issues/5012)). Each platform's row, and the MCP tool `explain_exclusions`, gives `lands` (`rows` or `events`: where the filter acts) and `takes` (`every`, `keys` with the fields, or `none` with the reason).

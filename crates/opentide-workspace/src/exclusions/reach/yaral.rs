@@ -158,6 +158,29 @@ impl Rule {
         Some(why)
     }
 
+    /// The event variables an entry is taken on: `None` for every one of
+    /// `events`, else those that are; why, when no entry is taken.
+    pub(super) fn takes_on(&self) -> Result<Option<Vec<String>>, Unsafe> {
+        let tokens = tokens(&self.condition);
+        let mut taken = Vec::new();
+        let mut refused = None;
+        for event in &self.events {
+            match self.read(Some(event), &tokens) {
+                Ok(()) => taken.push(event.clone()),
+                Err(why) => {
+                    refused.get_or_insert(why);
+                }
+            }
+        }
+        match refused {
+            Some(why) if taken.is_empty() => Err(why),
+            Some(_) => Ok(Some(taken)),
+            // No event variable to tell apart: the condition alone decides.
+            None if self.events.is_empty() => self.read(None, &tokens).map(|()| None),
+            None => Ok(None),
+        }
+    }
+
     /// The event variables, other than `not`, that the condition reads and an
     /// entry on would be taken on: what an entry could be on instead.
     fn takes(&self, not: Option<&str>, tokens: &[Token<'_>]) -> Vec<String> {

@@ -734,7 +734,7 @@ One rule's exclusions on one tenant and the query deploy would send, as [`openti
 | `tenant` | string | required | The tenant to compile for |
 | `platform` | string | `""` | Only this platform of the rule |
 
-Returns `{uuid, rule, tenant, platforms}`; a platform whose entries cannot be compiled has `error`. An unknown rule or tenant is data: `{error, code}`.
+Returns `{uuid, rule, tenant, platforms}`. Each platform has `lands` (`rows` or `events`: where the filter acts) and `takes` (`every`, `keys` with `fields`, or `none` with `reason`), [as the command gives them](../cli/exclusions.md#explain); read them before you write an entry. A platform whose entries cannot be compiled has `error`. An unknown rule or tenant is data: `{error, code}`.
 
 ## Agent workflows
 
