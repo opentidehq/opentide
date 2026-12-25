@@ -18,6 +18,9 @@ mod sigma;
 mod spl;
 mod yaral;
 
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
 /// The files of a directory of `crates/testdata` with their texts, those whose
 /// name ends as asked.
 fn queries(directory: &str, wanted: impl Fn(&str) -> bool) -> Vec<(String, String)> {
@@ -58,29 +61,171 @@ fn corpus_of(language: &str, parses: impl Fn(&str) -> bool) -> Vec<(String, Stri
         .collect()
 }
 
-/// Lowers the rules of one language in the file that `OPENTIDE_ELASTIC_RULES`
-/// names.
+/// A query of one of Elastic's public rules, with what the rule says beside it.
+struct Rule {
+    /// The rule's file in the checkout, and the key of the query in it.
+    name: String,
+    query: String,
+    /// The index patterns the rule reads; none when nobody says, as for a
+    /// hunt, or for a rule over a data view, whose indices are Kibana's.
+    indices: Vec<String>,
+    category: Option<String>,
+    timestamp: Option<String>,
+    tiebreaker: Option<String>,
+}
+
+/// The `.toml` files below a directory of the checkout.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic fails the test")]
+fn rule_files(directory: &Path, out: &mut Vec<PathBuf>) {
+    let entries =
+        std::fs::read_dir(directory).unwrap_or_else(|e| panic!("{}: {e}", directory.display()));
+    for entry in entries {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            rule_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "toml") {
+            out.push(path);
+        }
+    }
+}
+
+/// The language of a rule's query, by its `type` and `language`, as
+/// `opentide_analysis::tide::elastic_query_language` reads them.
+fn language_of(rule_type: Option<&str>, language: Option<&str>) -> Option<&'static str> {
+    match rule_type? {
+        "esql" => Some("esql"),
+        "eql" => Some("eql"),
+        "query" | "threshold" | "new_terms" | "threat_match" => match language {
+            None | Some("kuery") => Some("kuery"),
+            Some("lucene") => Some("lucene"),
+            Some(_) => None,
+        },
+        _ => None,
+    }
+}
+
+/// The queries of one language in a rule's file: the rule's query, its threat
+/// query, and those of a hunt that lists exactly one language.
+fn queries_of(language: &str, name: &str, file: &toml::Table, out: &mut Vec<Rule>) {
+    let empty = toml::Table::new();
+    let rule = file.get("rule").and_then(toml::Value::as_table);
+    let rule = rule.unwrap_or(&empty);
+    let text = |key: &str| rule.get(key).and_then(toml::Value::as_str);
+    let owned = |key: &str| text(key).map(str::to_owned);
+    let strings = |key: &str| -> Vec<String> {
+        let all = rule.get(key).and_then(toml::Value::as_array);
+        let all = all.into_iter().flatten();
+        all.filter_map(toml::Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    };
+    let index = if text("data_view_id").is_some() {
+        Vec::new()
+    } else {
+        strings("index")
+    };
+    let mut add = |key: &str, query: &str, indices: Vec<String>| {
+        out.push(Rule {
+            name: format!("{name}#{key}"),
+            query: query.to_owned(),
+            indices,
+            category: owned("event_category_override"),
+            timestamp: owned("timestamp_field"),
+            tiebreaker: owned("tiebreaker_field"),
+        });
+    };
+    if language_of(text("type"), text("language")) == Some(language)
+        && let Some(query) = text("query")
+    {
+        add("query", query.trim_end(), index);
+    }
+    if text("type") == Some("threat_match")
+        && language_of(text("type"), text("threat_language")) == Some(language)
+        && let Some(query) = text("threat_query")
+    {
+        add("threat_query", query.trim_end(), strings("threat_index"));
+    }
+    let Some(hunt) = file.get("hunt").and_then(toml::Value::as_table) else {
+        return;
+    };
+    let list = |key: &str| hunt.get(key).and_then(toml::Value::as_array);
+    let languages: Vec<&str> = list("language")
+        .into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_str)
+        .collect();
+    let of_hunt = match languages.as_slice() {
+        ["ES|QL"] => "esql",
+        ["EQL"] => "eql",
+        _ => return,
+    };
+    if of_hunt == language {
+        let queries = list("query").into_iter().flatten();
+        for (at, query) in queries.filter_map(toml::Value::as_str).enumerate() {
+            add(&format!("hunt.query.{at}"), query.trim(), Vec::new());
+        }
+    }
+}
+
+/// Lowers the queries of one language of Elastic's public rules, read from the
+/// `elastic/detection-rules` checkout that `OPENTIDE_DETECTION_RULES` names.
+/// Their licence keeps them out of this repository. The nightly pins the
+/// commit, which the snapshot of each language counts: a new pin records them
+/// again. A count below the minimum of `scripts/ci/minimums.toml` fails.
 #[expect(clippy::unwrap_used, reason = "a test helper: a panic fails the test")]
 fn elastic_rules(
     language: &str,
     profile: &opentide_lower::profile::Profile,
-    lower: impl Fn(&str) -> Result<opentide_lower::session::Lowered, opentide_lower::session::Refused>,
+    lower: impl Fn(&Rule) -> Result<opentide_lower::session::Lowered, opentide_lower::session::Refused>,
 ) {
-    #[derive(serde::Deserialize)]
-    struct Rule {
-        id: String,
-        lang: String,
-        query: String,
+    let root = std::env::var_os("OPENTIDE_DETECTION_RULES").map_or_else(
+        || panic!("OPENTIDE_DETECTION_RULES names the checkout"),
+        PathBuf::from,
+    );
+    let mut files = Vec::new();
+    for directory in ["rules", "rules_building_block", "hunting"] {
+        rule_files(&root.join(directory), &mut files);
     }
-    let path = std::env::var("OPENTIDE_ELASTIC_RULES").unwrap();
-    let queries: Vec<(String, String)> = std::fs::read_to_string(path)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str::<Rule>(line).unwrap())
-        .filter(|rule| rule.lang == language)
-        .map(|rule| (rule.id, rule.query))
-        .collect();
-    common::corpus_as(profile, "rules", &queries, lower);
+    files.sort();
+    let mut rules = Vec::new();
+    for path in &files {
+        let text = std::fs::read_to_string(path).unwrap();
+        let file: toml::Table = text
+            .parse()
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let name = path.strip_prefix(&root).unwrap_or(path);
+        queries_of(language, &name.to_string_lossy(), &file, &mut rules);
+    }
+    if !rules.is_empty() {
+        let queries: Vec<(&str, &str)> = rules
+            .iter()
+            .map(|rule| (rule.name.as_str(), rule.query.as_str()))
+            .collect();
+        let by_name: BTreeMap<&str, &Rule> = rules
+            .iter()
+            .map(|rule| (rule.name.as_str(), rule))
+            .collect();
+        common::corpus_as(profile, "rules", &queries, |name, query| {
+            let rule = by_name.get(name).unwrap();
+            // A query cut short is lowered with what its rule says too.
+            lower(&Rule {
+                name: name.to_owned(),
+                query: query.to_owned(),
+                indices: rule.indices.clone(),
+                category: rule.category.clone(),
+                timestamp: rule.timestamp.clone(),
+                tiebreaker: rule.tiebreaker.clone(),
+            })
+        });
+    }
+    let status = std::process::Command::new("python3")
+        .arg("-I")
+        .arg(common::root().join("scripts/ci/compared.py"))
+        .arg(format!("lower.elastic.{language}"))
+        .arg(rules.len().to_string())
+        .status()
+        .unwrap();
+    assert!(status.success(), "too few {language} rules lowered");
 }
 
 /// The runner itself: a case that is wrong is found, so that one that passes

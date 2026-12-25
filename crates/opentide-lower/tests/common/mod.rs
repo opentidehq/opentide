@@ -404,22 +404,27 @@ pub fn corpus(
     queries: &[(String, String)],
     lower: impl Fn(&str) -> Result<Lowered, Refused>,
 ) {
-    corpus_as(profile, "corpus", queries, lower);
+    let named: Vec<(&str, &str)> = queries
+        .iter()
+        .map(|(name, query)| (name.as_str(), query.as_str()))
+        .collect();
+    corpus_as(profile, "corpus", &named, |_, query| lower(query));
 }
 
-/// [`corpus`], whose snapshot has another name.
+/// [`corpus`], whose snapshot has another name, and whose lowering is told the
+/// name of the query it reads.
 pub fn corpus_as(
     profile: &Profile,
     name: &str,
-    queries: &[(String, String)],
-    lower: impl Fn(&str) -> Result<Lowered, Refused>,
+    queries: &[(&str, &str)],
+    lower: impl Fn(&str, &str) -> Result<Lowered, Refused>,
 ) {
     assert!(!queries.is_empty(), "no queries");
     let mut wrong = Vec::new();
     let mut parts: BTreeMap<String, usize> = BTreeMap::new();
     let (mut boxed, mut open, mut whole) = (0, 0, 0);
-    for (name, query) in queries {
-        match lower(query) {
+    for &(name, query) in queries {
+        match lower(name, query) {
             Err(refused) => wrong.push(format!("{name}: {refused}")),
             Ok(Lowered {
                 gave_up: Some(why), ..
@@ -438,7 +443,7 @@ pub fn corpus_as(
         for cut in cuts(query) {
             if let Ok(Lowered {
                 gave_up: Some(why), ..
-            }) = lower(cut)
+            }) = lower(name, cut)
             {
                 wrong.push(format!("{name}, cut to {} bytes: {why}", cut.len()));
             }

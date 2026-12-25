@@ -53,11 +53,11 @@ fn every_query_lowers() {
     });
 }
 
-/// Elastic's public rules, whose licence keeps them out of this repository:
-/// a file of `{"lang", "id", "query"}` lines that `OPENTIDE_ELASTIC_RULES`
-/// names.
+/// Elastic's public rules: see `elastic_rules`.
 #[test]
-#[ignore = "needs the rules: OPENTIDE_ELASTIC_RULES"]
+#[ignore = "needs an elastic/detection-rules checkout (OPENTIDE_DETECTION_RULES)"]
 fn every_public_rule_lowers() {
-    crate::elastic_rules("esql", profile(), |query| lower(query, Context::default()));
+    crate::elastic_rules("esql", profile(), |rule| {
+        lower(&rule.query, Context::default())
+    });
 }

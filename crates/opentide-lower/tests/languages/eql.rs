@@ -53,13 +53,18 @@ fn every_query_lowers() {
     });
 }
 
-/// Elastic's public rules: see the same test of `esql`.
+/// Elastic's public rules: see `elastic_rules`.
 #[test]
-#[ignore = "needs the rules: OPENTIDE_ELASTIC_RULES"]
+#[ignore = "needs an elastic/detection-rules checkout (OPENTIDE_DETECTION_RULES)"]
 fn every_public_rule_lowers() {
-    let context = Context {
-        indices: &["logs-*"],
-        ..Context::default()
-    };
-    crate::elastic_rules("eql", profile(), |query| lower(query, context));
+    crate::elastic_rules("eql", profile(), |rule| {
+        let indices: Vec<&str> = rule.indices.iter().map(String::as_str).collect();
+        let context = Context {
+            indices: &indices,
+            category: rule.category.as_deref(),
+            timestamp: rule.timestamp.as_deref(),
+            tiebreaker: rule.tiebreaker.as_deref(),
+        };
+        lower(&rule.query, context)
+    });
 }

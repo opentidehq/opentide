@@ -1,0 +1,6 @@
+---
+source: crates/opentide-lower/tests/common/mod.rs
+---
+1 queries: 0 with neither, 1 with a box, 1 with an open value
+     1  box regexp (unsupported)
+     1  open lucene:mapping

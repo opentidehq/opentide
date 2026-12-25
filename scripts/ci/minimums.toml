@@ -81,3 +81,10 @@
 
 # Graylog (graylog/probes.py, run by hand): probes validated.
 "oracle.graylog" = 47 # 59
+
+# Elastic's public rules that the lowerings read from a detection-rules
+# checkout (crates/opentide-lower/tests/languages, the nightly): queries lowered.
+"lower.elastic.eql" = 900 # 1121
+"lower.elastic.esql" = 370 # 465
+"lower.elastic.kuery" = 710 # 893
+"lower.elastic.lucene" = 1 # 1
