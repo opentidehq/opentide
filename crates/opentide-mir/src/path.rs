@@ -707,10 +707,10 @@ fn path_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result<
     }
     let r = match links {
         Err(why) => Err(why),
-        Ok(links) => {
-            let all = all_chains(&links, max);
-            told(p, rows, &links, min, &all)
-        }
+        Ok(links) => match all_chains(&links, max, w.budget) {
+            Ok(all) => told(p, rows, &links, min, &all),
+            Err(why) => Err(why),
+        },
     };
     proof! {
         assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(

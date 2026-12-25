@@ -1011,7 +1011,7 @@ fn from_rows(
         return Err(Ended::Lacks(Lacks::Module));
     };
     proof_decl! { let ghost options = t; }
-    let slots = slots(p, steps, &t.times);
+    let slots = slots(p, steps, &t.times, w.budget)?;
     let wanted = wanted(&slots);
     let one = broken(w.env, ways, tables, until)?;
     proof_with! { Ghost(ways@.len()) }

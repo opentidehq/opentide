@@ -15,6 +15,7 @@ use opentide_semantics::words::{Edge, Edges, ListKey, MissingKey, PickKind, Step
 
 #[cfg(verus_keep_ghost)]
 use crate::apart::end_of as limit_of;
+use crate::budget::Budget;
 use crate::by_key::how_missing;
 #[cfg(verus_keep_ghost)]
 use crate::by_key::missing_if;
@@ -437,9 +438,12 @@ pub(crate) fn told(w: &Here<'_>, p: &Plan) -> Result<Told, Ended> {
         p matches Plan::Sequence { steps: own, .. } && *own == *steps,
         times@.len() == steps@.len(),
     ensures
-        forall|q: SequenceOf| #[trigger] has_times(q, *p, times@) ==> formal::slots(q, steps@.len())
-            == slots_of(r@),
-        forall|i: int| 0 <= i < r@.len() ==> (#[trigger] r@[i]).step < steps@.len(),
+        match r {
+            Ok(r) => (forall|q: SequenceOf| #[trigger] has_times(q, *p, times@) ==> formal::slots(
+                q, steps@.len()) == slots_of(r@)) && forall|i: int| 0 <= i < r@.len() ==> (
+                #[trigger] r@[i]).step < steps@.len(),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
 )]
 pub(crate) fn slots(
     #[cfg_attr(
@@ -449,7 +453,8 @@ pub(crate) fn slots(
     p: &Plan,
     steps: &Vec<Step>,
     times: &Vec<u64>,
-) -> Vec<Slotted> {
+    budget: &Budget,
+) -> Result<Vec<Slotted>, Ended> {
     let mut out: Vec<Slotted> = Vec::new();
     let mut i: usize = 0;
     proof! { assert(slots_of(out@) =~= Seq::empty()); }
@@ -466,6 +471,7 @@ pub(crate) fn slots(
     while i < steps.len() {
         let forbid = steps[i].forbid;
         let many = if forbid { 1 } else { times[i] };
+        budget.spend(many)?;
         let mut k: u64 = 0;
         proof_decl! { let ghost was = slots_of(out@); }
         proof! {
@@ -504,7 +510,7 @@ pub(crate) fn slots(
         }
         i += 1;
     }
-    out
+    Ok(out)
 }
 
 verus! {

@@ -72,6 +72,9 @@ pub struct Environment {
     pub pick: Option<Picks>,
     /// Whether an estimate is taken for the exact value.
     pub exact: bool,
+    /// How many steps an evaluation may take: [`DEFAULT_BUDGET`](crate::DEFAULT_BUDGET)
+    /// when left out.
+    pub budget: Option<u64>,
 }
 
 /// A function of this spec that has no proved kernel yet.
@@ -119,8 +122,12 @@ pub enum Lacks {
     Order(String),
     /// A function.
     Function(Kernel),
-    /// A way to read a text as JSON that nests this deep, if it is JSON at all.
+    /// Room for something that nests this deep: a text read as JSON, or a
+    /// module's plans, terms and tests, each inside the next
+    /// ([`MOST_NESTED`](crate::MOST_NESTED)).
     Depth,
+    /// Steps: it takes more than the budget allows.
+    Budget,
     /// A time or a number that 64 bits hold: this one is past them.
     Range,
     /// A module that [`check`](crate::check) accepts: this is none.
@@ -249,7 +256,12 @@ pub open spec fn lacking(of: Environment, what: Lacks) -> bool {
         Lacks::Reference(name) => !given_of(of).references.contains_key(name@),
         Lacks::Pick => of.pick is None,
         Lacks::Estimate => !of.exact,
-        Lacks::Order(_) | Lacks::Function(_) | Lacks::Depth | Lacks::Range | Lacks::Module => true,
+        Lacks::Order(_)
+        | Lacks::Function(_)
+        | Lacks::Depth
+        | Lacks::Budget
+        | Lacks::Range
+        | Lacks::Module => true,
     }
 }
 
@@ -565,6 +577,7 @@ impl Ended {
                 Lacks::Order(id) => Lacks::Order(id.clone()),
                 Lacks::Function(kernel) => Lacks::Function(*kernel),
                 Lacks::Depth => Lacks::Depth,
+                Lacks::Budget => Lacks::Budget,
                 Lacks::Range => Lacks::Range,
                 Lacks::Module => Lacks::Module,
             }),

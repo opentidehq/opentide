@@ -14,6 +14,7 @@ use opentide_semantics::value::{
 };
 use opentide_semantics::words::{DropKeep, Maps};
 
+use crate::budget::Budget;
 use crate::columns::column_of_row;
 use crate::constant::set;
 use crate::given::{Ended, Lacks, Row};
@@ -548,7 +549,7 @@ pub(crate) struct Grid {
                 (time_of(times.start), time_of(times.end)),
                 (names.0@, names.1@),
             ),
-            Err(why) => why == Ended::Lacks(Lacks::Range),
+            Err(why) => why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Budget),
         },
 )]
 pub(crate) fn hop_row(
@@ -557,6 +558,7 @@ pub(crate) fn hop_row(
     grid: Grid,
     times: Times,
     names: (&str, &str),
+    budget: &Budget,
 ) -> Result<Vec<Line>, Ended> {
     let mut out: Vec<Line> = Vec::new();
     proof! { assert(lines_of(out@) =~= Seq::empty()); }
@@ -606,6 +608,7 @@ pub(crate) fn hop_row(
         decreases high + 1 - k,
     ))]
     while k <= high {
+        budget.spend(1)?;
         proof! {
             reveal(Seq::filter);
             assert(all.take(k - low + 1).drop_last() =~= all.take(k - low));
@@ -626,6 +629,7 @@ pub(crate) fn hop_row(
             let (Ok(start), Ok(end)) = (i64::try_from(start), i64::try_from(end)) else {
                 return Err(Ended::Lacks(Lacks::Range));
             };
+            budget.make(1)?;
             let mut one = same_line(of);
             set(&mut one.row, names.0.to_owned(), Value::Time(start));
             set(&mut one.row, names.1.to_owned(), Value::Time(end));
