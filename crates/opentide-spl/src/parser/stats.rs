@@ -59,6 +59,21 @@ pub(super) fn at_option(p: &Parser<'_>) -> bool {
     at_field(p) && p.nth(1) == K::EQ.raw()
 }
 
+/// `"Display Name"`: a field name in double quotes. In single quotes a name with a space is two
+/// words to a command's arguments (`'Display` and `Name'`), so such a string is none.
+pub(super) fn at_quoted_name(p: &Parser<'_>) -> bool {
+    p.current() == K::STRING_TOKEN.raw() && p.current_text().starts_with('"')
+}
+
+/// The name before an option's `=`: a word, or a field in quotes.
+pub(super) fn option_name(p: &mut Parser<'_>) {
+    if p.current() == K::STRING_TOKEN.raw() {
+        leaf(p, K::STR, K::STRING_TOKEN);
+    } else {
+        name_leaf(p);
+    }
+}
+
 /// An option in a stats command, where `by`, `over`, `from` and `where` are
 /// keywords: `by=1` is not an option.
 fn at_stats_option(p: &Parser<'_>) -> bool {
@@ -86,6 +101,18 @@ fn at_prefix_in_another_case(p: &Parser<'_>) -> bool {
 
 pub(super) fn commas(p: &mut Parser<'_>) {
     while p.eat(K::COMMA.raw()) {}
+}
+
+/// The commas of a list that may also start with one. Before its first item (`any` is false) a
+/// comma is valid, but not worth naming in an error's expected set, so a miss is not recorded.
+pub(super) fn list_commas(p: &mut Parser<'_>, any: bool) {
+    if any {
+        commas(p);
+    } else {
+        while p.current() == K::COMMA.raw() {
+            p.bump();
+        }
+    }
 }
 
 /// The current field name as an identifier node.
@@ -189,7 +216,7 @@ fn kind_of(raw: rowan::SyntaxKind) -> K {
 /// `name=value`.
 pub(super) fn command_option(p: &mut Parser<'_>) {
     let m = p.start();
-    name_leaf(p);
+    option_name(p);
     p.bump();
     if !option_value(p) {
         p.error("missing the value of the option");
@@ -328,6 +355,7 @@ fn by_clause(p: &mut Parser<'_>, chart: bool, leading_options: bool) {
         command_option(p);
         p.eat(K::COMMA.raw());
     }
+    list_commas(p, false);
     if !by_field(p) {
         p.error("expected a field after `by`");
     }

@@ -1062,7 +1062,7 @@ impl SortCommand {
     }
 }
 
-/// `HeadCommand = 'head' Number? CommandOption*`
+/// `HeadCommand = 'head' Number? (CommandOption | ',')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct HeadCommand {
     syntax: SyntaxNode,
@@ -1090,6 +1090,7 @@ impl HeadCommand {
             self.command_options(),
             &[SyntaxKind::COMMAND_OPTION as u16],
         );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
     }
     /// The token child.
     pub fn head_token(&self) -> Option<SyntaxToken> {
@@ -1102,6 +1103,10 @@ impl HeadCommand {
     /// The `CommandOption` children.
     pub fn command_options(&self) -> AstChildren<CommandOption> {
         support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
     }
 }
 
@@ -1139,7 +1144,7 @@ impl TailCommand {
     }
 }
 
-/// `JoinCommand = 'join' (CommandOption | Identifier | ',')* Subsearch`
+/// `JoinCommand = 'join' (CommandOption | Identifier | Str | ',')* Subsearch`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct JoinCommand {
     syntax: SyntaxNode,
@@ -1171,6 +1176,7 @@ impl JoinCommand {
             self.identifiers(),
             &[SyntaxKind::IDENTIFIER as u16],
         );
+        probe.nodes("strs", self.strs(), &[SyntaxKind::STR as u16]);
         probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
         probe.node(
             "subsearch",
@@ -1188,6 +1194,10 @@ impl JoinCommand {
     }
     /// The `Identifier` children.
     pub fn identifiers(&self) -> AstChildren<Identifier> {
+        support::children(&self.syntax)
+    }
+    /// The `Str` children.
+    pub fn strs(&self) -> AstChildren<Str> {
         support::children(&self.syntax)
     }
     /// The token child.
@@ -1279,7 +1289,7 @@ impl LookupCommand {
     }
 }
 
-/// `MakemvCommand = 'makemv' (CommandOption | 'delim' | '=' | Str | Identifier)*`
+/// `MakemvCommand = 'makemv' (CommandOption | 'delim' | '=' | Str | Identifier | ',')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MakemvCommand {
     syntax: SyntaxNode,
@@ -1314,6 +1324,7 @@ impl MakemvCommand {
             self.identifiers(),
             &[SyntaxKind::IDENTIFIER as u16],
         );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
     }
     /// The token child.
     pub fn makemv_token(&self) -> Option<SyntaxToken> {
@@ -1339,9 +1350,13 @@ impl MakemvCommand {
     pub fn identifiers(&self) -> AstChildren<Identifier> {
         support::children(&self.syntax)
     }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
+    }
 }
 
-/// `MvexpandCommand = 'mvexpand' (CommandOption | Identifier | Str | '(' | ')')*`
+/// `MvexpandCommand = 'mvexpand' (CommandOption | Identifier | Str | '(' | ')' | ',')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MvexpandCommand {
     syntax: SyntaxNode,
@@ -1380,6 +1395,7 @@ impl MvexpandCommand {
         probe.nodes("strs", self.strs(), &[SyntaxKind::STR as u16]);
         probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
         probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
     }
     /// The token child.
     pub fn mvexpand_token(&self) -> Option<SyntaxToken> {
@@ -1404,6 +1420,10 @@ impl MvexpandCommand {
     /// The token child.
     pub fn r_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![')'])
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
     }
 }
 
@@ -1642,7 +1662,7 @@ impl ForeachCommand {
     }
 }
 
-/// `SpathCommand = 'spath' (CommandOption | Identifier | Str | MacroCall | Subsearch)*`
+/// `SpathCommand = 'spath' (CommandOption | Identifier | Str | MacroCall | Subsearch | ',')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SpathCommand {
     syntax: SyntaxNode,
@@ -1685,6 +1705,7 @@ impl SpathCommand {
             self.subsearches(),
             &[SyntaxKind::SUBSEARCH as u16],
         );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
     }
     /// The token child.
     pub fn spath_token(&self) -> Option<SyntaxToken> {
@@ -1709,6 +1730,10 @@ impl SpathCommand {
     /// The `Subsearch` children.
     pub fn subsearches(&self) -> AstChildren<Subsearch> {
         support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
     }
 }
 
@@ -4420,7 +4445,7 @@ impl DedupOption {
     }
 }
 
-/// `SortItem = ('+' | '-')? (Identifier | FunctionCall)`
+/// `SortItem = ('+' | '-')? (Identifier | Str | FunctionCall)`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SortItem {
     syntax: SyntaxNode,
@@ -4448,6 +4473,7 @@ impl SortItem {
             self.identifier(),
             &[SyntaxKind::IDENTIFIER as u16],
         );
+        probe.node("str", self.str(), &[SyntaxKind::STR as u16]);
         probe.node(
             "function_call",
             self.function_call(),
@@ -4464,6 +4490,10 @@ impl SortItem {
     }
     /// The `Identifier` child.
     pub fn identifier(&self) -> Option<Identifier> {
+        support::child(&self.syntax)
+    }
+    /// The `Str` child.
+    pub fn str(&self) -> Option<Str> {
         support::child(&self.syntax)
     }
     /// The `FunctionCall` child.
@@ -5048,7 +5078,7 @@ impl ArgumentList {
     }
 }
 
-/// `Comparison = field:Identifier operator:('!=' | '<' | '>' | '<=' | '>=') value:OptionValue`
+/// `Comparison = field:NameOrString operator:('!=' | '<' | '>' | '<=' | '>=') value:OptionValue`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Comparison {
     syntax: SyntaxNode,
@@ -5069,7 +5099,11 @@ impl AstNode for Comparison {
 
 impl Comparison {
     fn probe(&self, probe: &mut Probe<Lang>) {
-        probe.node("field", self.field(), &[SyntaxKind::IDENTIFIER as u16]);
+        probe.node(
+            "field",
+            self.field(),
+            &[SyntaxKind::STR as u16, SyntaxKind::IDENTIFIER as u16],
+        );
         probe.token(
             "operator",
             self.operator(),
@@ -5099,8 +5133,8 @@ impl Comparison {
             ],
         );
     }
-    /// The `Identifier` child.
-    pub fn field(&self) -> Option<Identifier> {
+    /// The `NameOrString` child.
+    pub fn field(&self) -> Option<NameOrString> {
         support::child(&self.syntax)
     }
     /// The token child.
@@ -6380,11 +6414,14 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::HEAD_COMMAND as u16,
         name: "HeadCommand",
-        text: "'head' Number? CommandOption*",
+        text: "'head' Number? (CommandOption | ',')*",
         rule: Rule::Seq(&[
             Rule::Kind(T![head] as u16),
             Rule::Opt(&Rule::Kind(SyntaxKind::NUMBER as u16)),
-            Rule::Rep(&Rule::Kind(SyntaxKind::COMMAND_OPTION as u16)),
+            Rule::Rep(&Rule::Alt(&[
+                Rule::Kind(SyntaxKind::COMMAND_OPTION as u16),
+                Rule::Kind(T![,] as u16),
+            ])),
         ]),
     },
     NodeRule {
@@ -6399,12 +6436,13 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::JOIN_COMMAND as u16,
         name: "JoinCommand",
-        text: "'join' (CommandOption | Identifier | ',')* Subsearch",
+        text: "'join' (CommandOption | Identifier | Str | ',')* Subsearch",
         rule: Rule::Seq(&[
             Rule::Kind(T![join] as u16),
             Rule::Rep(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::COMMAND_OPTION as u16),
                 Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(SyntaxKind::STR as u16),
                 Rule::Kind(T![,] as u16),
             ])),
             Rule::Kind(SyntaxKind::SUBSEARCH as u16),
@@ -6433,7 +6471,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::MAKEMV_COMMAND as u16,
         name: "MakemvCommand",
-        text: "'makemv' (CommandOption | 'delim' | '=' | Str | Identifier)*",
+        text: "'makemv' (CommandOption | 'delim' | '=' | Str | Identifier | ',')*",
         rule: Rule::Seq(&[
             Rule::Kind(T![makemv] as u16),
             Rule::Rep(&Rule::Alt(&[
@@ -6442,13 +6480,14 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(T![=] as u16),
                 Rule::Kind(SyntaxKind::STR as u16),
                 Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(T![,] as u16),
             ])),
         ]),
     },
     NodeRule {
         kind: SyntaxKind::MVEXPAND_COMMAND as u16,
         name: "MvexpandCommand",
-        text: "'mvexpand' (CommandOption | Identifier | Str | '(' | ')')*",
+        text: "'mvexpand' (CommandOption | Identifier | Str | '(' | ')' | ',')*",
         rule: Rule::Seq(&[
             Rule::Kind(T![mvexpand] as u16),
             Rule::Rep(&Rule::Alt(&[
@@ -6457,6 +6496,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::STR as u16),
                 Rule::Kind(T!['('] as u16),
                 Rule::Kind(T![')'] as u16),
+                Rule::Kind(T![,] as u16),
             ])),
         ]),
     },
@@ -6531,7 +6571,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::SPATH_COMMAND as u16,
         name: "SpathCommand",
-        text: "'spath' (CommandOption | Identifier | Str | MacroCall | Subsearch)*",
+        text: "'spath' (CommandOption | Identifier | Str | MacroCall | Subsearch | ',')*",
         rule: Rule::Seq(&[
             Rule::Kind(T![spath] as u16),
             Rule::Rep(&Rule::Alt(&[
@@ -6540,6 +6580,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::STR as u16),
                 Rule::Kind(SyntaxKind::MACRO_CALL as u16),
                 Rule::Kind(SyntaxKind::SUBSEARCH as u16),
+                Rule::Kind(T![,] as u16),
             ])),
         ]),
     },
@@ -7037,7 +7078,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::SORT_ITEM as u16,
         name: "SortItem",
-        text: "('+' | '-')? (Identifier | FunctionCall)",
+        text: "('+' | '-')? (Identifier | Str | FunctionCall)",
         rule: Rule::Seq(&[
             Rule::Opt(&Rule::Alt(&[
                 Rule::Kind(T![+] as u16),
@@ -7045,6 +7086,7 @@ pub static RULES: &[NodeRule] = &[
             ])),
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(SyntaxKind::STR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
             ]),
         ]),
@@ -7134,9 +7176,12 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::COMPARISON as u16,
         name: "Comparison",
-        text: "field:Identifier operator:('!=' | '<' | '>' | '<=' | '>=') value:OptionValue",
+        text: "field:NameOrString operator:('!=' | '<' | '>' | '<=' | '>=') value:OptionValue",
         rule: Rule::Seq(&[
-            Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(SyntaxKind::STR as u16),
+            ]),
             Rule::Alt(&[
                 Rule::Kind(T![!=] as u16),
                 Rule::Kind(T![<] as u16),

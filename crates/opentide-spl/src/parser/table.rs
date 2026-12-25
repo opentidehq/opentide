@@ -6,8 +6,8 @@
 use super::expr;
 use super::search;
 use super::stats::{
-    at_bare_boolean, at_call, at_field, at_option, at_stage_end, command_option, commas, kw,
-    name_leaf,
+    at_bare_boolean, at_call, at_field, at_option, at_quoted_name, at_stage_end, command_option,
+    kw, list_commas, name_leaf,
 };
 use super::{at_name, at_word, leaf};
 use crate::syntax::SyntaxKind as K;
@@ -66,6 +66,7 @@ pub(super) fn command(p: &mut Parser<'_>, name: &str) {
         K::SORT_COMMAND => sort(p),
         K::HEAD_COMMAND => {
             number(p);
+            list_commas(p, false);
             while at_option(p) {
                 command_option(p);
             }
@@ -103,14 +104,12 @@ fn field_name(p: &mut Parser<'_>) -> bool {
     true
 }
 
-/// `a, b*, "c"`: one or more fields, a comma (or several, or a trailing
-/// one) between them but none leading.
+/// `a, b*, "c"`: one or more fields, with any number of commas before,
+/// between and after them, as Splunk takes them (#5084).
 fn field_list(p: &mut Parser<'_>) -> bool {
     let mut any = false;
     loop {
-        if any {
-            commas(p);
-        }
+        list_commas(p, any);
         if at_stage_end(p) || !field_name(p) {
             break;
         }
@@ -123,9 +122,7 @@ fn field_list(p: &mut Parser<'_>) -> bool {
 fn rename(p: &mut Parser<'_>) {
     let mut any = false;
     loop {
-        if any {
-            commas(p);
-        }
+        list_commas(p, any);
         if at_stage_end(p) {
             break;
         }
@@ -230,18 +227,8 @@ fn dedup(p: &mut Parser<'_>) {
     }
     let mut any = false;
     loop {
-        // One comma at most between fields, none leading or trailing.
-        let comma = any && p.eat(K::COMMA.raw());
-        if at_stage_end(p) || at_word(p, "sortby") || at_dedup_option(p) {
-            if comma {
-                p.error("expected a field after the comma");
-            }
-            break;
-        }
-        if !field_name(p) {
-            if comma {
-                p.error("expected a field after the comma");
-            }
+        list_commas(p, any);
+        if at_stage_end(p) || at_word(p, "sortby") || at_dedup_option(p) || !field_name(p) {
             break;
         }
         any = true;
@@ -256,11 +243,8 @@ fn dedup(p: &mut Parser<'_>) {
         p.bump_as(K::SORTBY_KW.raw());
         let mut keys = false;
         loop {
-            let comma = keys && p.eat(K::COMMA.raw());
+            list_commas(p, keys);
             if !sort_item(p) {
-                if comma {
-                    p.error("expected a sort key after the comma");
-                }
                 break;
             }
             keys = true;
@@ -271,7 +255,7 @@ fn dedup(p: &mut Parser<'_>) {
     }
 }
 
-/// `+x`, `-x`, `x`, `num(x)`; a sign wants its key.
+/// `+x`, `-x`, `x`, `"x y"`, `num(x)`; a sign wants its key.
 fn sort_item(p: &mut Parser<'_>) -> bool {
     let m = p.start();
     let signed = p.current() == K::PLUS.raw() || p.current() == K::MINUS.raw();
@@ -284,6 +268,8 @@ fn sort_item(p: &mut Parser<'_>) -> bool {
         expr::name_or_call(p);
     } else if at_field(p) {
         name_leaf(p);
+    } else if at_quoted_name(p) {
+        leaf(p, K::STR, K::STRING_TOKEN);
     } else if signed {
         p.error("expected a field after the sign");
     } else {
@@ -303,17 +289,13 @@ fn sort(p: &mut Parser<'_>) {
     }
     let mut keys = 0;
     loop {
-        // One comma at most between keys, none leading or trailing.
-        let comma = keys > 0 && p.eat(K::COMMA.raw());
+        list_commas(p, keys > 0);
         if at_stage_end(p)
             || at_option(p)
             // After a key, `desc` and `d` are the order, not more keys.
             || (keys > 0 && (kw(p, "desc") || kw(p, "d")))
             || !sort_item(p)
         {
-            if comma {
-                p.error("expected a sort key after the comma");
-            }
             break;
         }
         keys += 1;
@@ -401,7 +383,9 @@ fn mvexpand(p: &mut Parser<'_>) {
             p.error("missing `)`");
         }
     } else {
+        list_commas(p, false);
         expanded_field(p);
+        list_commas(p, false);
     }
     while at_option(p) {
         command_option(p);
@@ -428,11 +412,15 @@ fn makemv(p: &mut Parser<'_>) {
             break;
         }
     }
+    list_commas(p, false);
     if at_field(p) {
         name_leaf(p);
+    } else if at_quoted_name(p) {
+        leaf(p, K::STR, K::STRING_TOKEN);
     } else {
         p.error("expected a field");
     }
+    list_commas(p, false);
 }
 
 #[cfg(test)]
@@ -445,6 +433,49 @@ mod tests {
         assert!(render("| table").contains("expected a field"));
         assert!(render("| fields - a, b").ends_with("--\n"));
         assert!(render("| fields").ends_with("--\n"));
+    }
+
+    /// Splunk 10.6.1 runs each of these (#5084).
+    #[test]
+    fn quoted_names_and_extra_commas() {
+        for valid in [
+            r#"| sort "Display Name""#,
+            r#"| sort 0 - "Display Name", +b"#,
+            r#"| sort -"Display Name" desc"#,
+            "| sort a,",
+            "| sort ,a,,b",
+            "| dedup a, b,",
+            "| dedup ,a sortby -b,,c,",
+            "| table ,a",
+            "| fields - ,a",
+            "| rename ,a as b",
+            "| mvexpand a,",
+            r#"| makemv delim="," "Display Name""#,
+            "| makemv a,",
+            "| head 10,",
+            "| spath a,",
+            "| stats count by ,a",
+            r#"| join "Display Name", b [ search c ]"#,
+            r#"| regex "Display Name"="x""#,
+            r#"| regex "Display Name"!="x""#,
+            r#"| fieldformat "Display Name"="x""#,
+        ] {
+            let out = render(valid);
+            assert!(out.ends_with("--\n"), "{valid}: {out}");
+        }
+        // Splunk runs these too, as something else than they say.
+        for refused in [
+            "| sort 'b c'",
+            "| join 'b c' [ search c ]",
+            "| stats count by a*",
+            "| eval ,a=1",
+            "| eval a=1,,b=2",
+            "| table ,",
+            "| sort ,",
+        ] {
+            let out = render(refused);
+            assert!(!out.ends_with("--\n"), "{refused}: {out}");
+        }
     }
 
     #[test]
