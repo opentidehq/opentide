@@ -869,6 +869,32 @@ fn a_recorded_rule_that_is_updated_is_never_looked_up() {
     assert_eq!(outcome.warnings, []);
 }
 
+/// A recorded id that only reads as a rule's names none: written another way
+/// it would pass the checks of whose rule it is, which compare text, and act
+/// on another rule.
+#[test]
+fn a_recorded_id_that_is_not_exactly_a_rules_is_refused_and_nothing_is_sent() {
+    let run = Run::new();
+    run.console.hold("7", UUID);
+    for id in [
+        "007",
+        "+7",
+        " 7",
+        "7 ",
+        "-7",
+        "0",
+        "7.0",
+        "",
+        "9223372036854775808",
+    ] {
+        for operation in [Operation::Update, Operation::Disable, Operation::Delete] {
+            let error = run.send(&recorded(id, operation)).unwrap_err();
+            assert_eq!(error.failure.code, "deployment_id_invalid", "{id:?}");
+        }
+    }
+    assert_eq!(calls(&run), strings(&[]));
+}
+
 #[test]
 fn a_lost_rule_of_a_request_that_names_no_marker_fails_without_a_lookup() {
     let run = Run::new();
