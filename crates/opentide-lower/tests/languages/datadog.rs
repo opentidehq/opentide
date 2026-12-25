@@ -255,3 +255,48 @@ fn a_field_that_no_page_describes_is_a_box() {
         assert_eq!(names, [name], "{query}");
     }
 }
+
+/// A wildcard word long enough makes a pattern that a module does not read,
+/// and so does `?` beside an escaped `<`: its part is a box, and the rest of
+/// the query stays.
+#[test]
+fn a_pattern_that_is_not_read_is_a_box_of_its_part() {
+    // Each `?` is written in some 25 characters and a pattern is read up to
+    // 65,536 of them.
+    let long = "a?".repeat(5_000);
+    for (query, unread) in [
+        (format!("@a:{long} @b:1"), 1),
+        (format!("@a:(x OR {long}) @b:1"), 1),
+        (format!("{long} @b:1"), 1),
+        // One box for the word and one for the value.
+        (format!("{long} -@a:{long} @b:1"), 2),
+        (r"@a:?\<* @b:1".to_owned(), 1),
+    ] {
+        let lowered = lower(&query, Surface::Rule).unwrap();
+        assert_eq!(lowered.gave_up, None, "{}", query.len());
+        assert_eq!(lowered.unread.len(), unread, "{}", query.len());
+        let mut of = Vec::new();
+        boxes(&module(&query), &mut of);
+        let names: Vec<&str> = of.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, vec!["regex"; unread], "{}", query.len());
+    }
+}
+
+/// What `alerting` says holds where no pattern is unread: so it is of the
+/// patterns that wildcards are written as, each kind of them, in text of any
+/// script and with control characters.
+#[test]
+fn the_patterns_of_wildcards_are_read() {
+    let odd = "é\u{1}\u{7f}\u{85}ß中𝔸\u{301}\\(\\)\\[\\]\\{\\}\\|\\^\\$\\.\\+\\\\\\*\\?\\-\\ ";
+    for query in [
+        format!("@a:?{odd}* *:{odd}?* ?{odd}** {odd}?\\ {odd}*"),
+        format!("@a:(y OR ?{odd}) \"{odd}*?\""),
+        "a?b**c @a:x*?y a*\\ b?".to_owned(),
+        format!("@a:{}", "a?".repeat(1_000)),
+        format!("{}b", "*".repeat(1_000)),
+    ] {
+        let lowered = lower(&query, Surface::Rule).unwrap();
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.unread.is_empty(), "{query}: {:?}", lowered.unread);
+    }
+}

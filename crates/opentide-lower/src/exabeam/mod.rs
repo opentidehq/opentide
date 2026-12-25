@@ -170,7 +170,7 @@ fn unreadable(query: &str, runs: Runs) -> Refused {
 /// [`Refused`] for a text the parser does not read, for a rule with no query,
 /// and for one too long to say places in.
 // unproved(library): it walks the parser's tree, and hands a query that is one
-// filter to `searched`, asking of it what `tables` and `cuts` ensure
+// filter to `filtering`
 pub fn lower(query: &str, runs: Runs) -> Result<Lowered, Refused> {
     let profile = profile().map_err(|wrong| Refused::Syntax(None, wrong.0.clone()))?;
     if u32::try_from(query.len()).is_err() {
@@ -214,15 +214,39 @@ pub fn lower(query: &str, runs: Runs) -> Result<Lowered, Refused> {
             tables(of, &mut lowering.tables);
         }
         lowering.table_bounds();
-        // `searched` asks for the tokenizers that a filter is lowered with.
-        if found.is_some() {
-            cuts(&mut lowering.session);
-        }
-        let filter = found.as_ref().map(|(of, at)| (of, *at));
-        return searched(lowering.session, query, runs, filter, &lowering.tables);
+        return match &found {
+            Some((of, at)) => filtering(lowering.session, query, runs, of, *at),
+            None => searched(lowering.session, query, runs, None, &[]),
+        };
     }
     let plan = lowering.file(&file, runs);
     lowering.session.finish_boxing(plan)
+}
+
+/// The module of a query that is one filter, whose words the session declares here
+/// or has declared already.
+#[verus_spec(r =>
+    requires
+        s.cuts() == Map::<Text, Text>::empty() || declared(s.cuts()),
+    ensures
+        r matches Ok(it) ==> it.gave_up is None && it.unread@.len() == 0 ==> {
+            &&& it.module@.plans.dom().contains("main"@)
+            &&& declared(it.module@.tokenizers)
+            &&& keeps(it.module@.plans["main"@], query@, runs, Some((of, at)))
+        },
+)]
+fn filtering(
+    s: Session<'_>,
+    query: &str,
+    runs: Runs,
+    of: &reading::Part,
+    at: ByteSpan,
+) -> Result<Lowered, Refused> {
+    let mut s = s;
+    let mut looked: Vec<Table> = Vec::new();
+    tables(of, &mut looked);
+    cuts(&mut s);
+    searched(s, query, runs, Some((of, at)), &looked)
 }
 
 /// The module of a query that is one filter, or none: the events that it finds, and

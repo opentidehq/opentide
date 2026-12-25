@@ -323,7 +323,7 @@ source = "https://docs.exabeam.com/search/performing-searches/advanced-search/qu
 [[row]]
 of = "keyword"
 names = ["FOREACH"]
-code = "An `apply`: for each distinct value of the field in the result so far, the sub-query over the events, `@field` being that value, compared as `:` compares a whole value: its text, ignoring case. At most 100000 values."
+code = "An `apply`: for each distinct value of the field in the result so far, the sub-query over the events, `@field` being that value: `:` asks for the words of its text, and `==` for the text itself. At most 100000 values."
 status = "documented"
 source = "https://docs.exabeam.com/search/performing-searches/advanced-search/query-using-advanced-query-language-operators"
 
