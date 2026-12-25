@@ -307,7 +307,10 @@ mod lint {
     fn a_comment_on_a_lint_that_may_be_skipped_is_not_unused() {
         for (code, expected) in [
             ("kql_table_not_declared", None),
+            // `validate` reports it, `lint` never does.
+            ("microsoft_defender_column_not_in_output", None),
             ("name_missing", Some("allow_unused")),
+            ("nested_object_file", Some("allow_unused")),
         ] {
             let fs = workspace();
             fs.write(
@@ -1151,6 +1154,39 @@ mod lint {
             .unwrap()
             .starts_with("objects/rules/team/r.yaml is in a subfolder of objects/rules and is not an object instance"));
         assert_eq!(report.summary.unwrap().files, 0);
+    }
+
+    /// Only its place is looked at: a comment on another lint is not unused.
+    #[test]
+    fn a_comment_allows_a_file_in_a_subfolder() {
+        let fs = workspace();
+        let text = rule(U1, "R");
+        let path = "objects/rules/team/r.yaml";
+        fs.write(
+            "/ws/objects/rules/team/r.yaml",
+            format!("# opentide:allow nested_object_file, name_missing -- kept here\n{text}"),
+        );
+        let report = run(&fs, &LintConfig::default(), &options());
+        assert_eq!(codes(&report), []);
+        assert_eq!(report.allowed.len(), 1);
+        assert_eq!(report.allowed[0].finding.path(), path);
+        assert_eq!(report.allowed[0].finding.code(), "nested_object_file");
+        assert_eq!(report.allowed[0].comment_line, 1);
+        // On the first line of the object, where the finding is.
+        assert_eq!(entry(&report.allowed[0].finding)["line"], 2);
+
+        // The check that looks for it did not run.
+        let checks = vec![LintCheck::Rules];
+        let report = run(
+            &fs,
+            &LintConfig::default(),
+            &LintOptions {
+                checks,
+                ..options()
+            },
+        );
+        assert_eq!(codes(&report), []);
+        assert_eq!(report.allowed.len(), 0);
     }
 
     #[test]

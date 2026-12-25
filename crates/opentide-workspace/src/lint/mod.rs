@@ -804,6 +804,9 @@ struct Record {
     placeholders: Vec<Marked>,
     /// Its allow comments.
     comments: Vec<Allow>,
+    /// Whether it is in a subfolder of an object folder, where only
+    /// [`codes::NESTED`] is looked for.
+    nested: bool,
     text: Option<String>,
     /// `text`'s parse, kept until the queries check of the record's chunk
     /// has read it (#1233).
@@ -1058,6 +1061,16 @@ fn lint_with(
     };
     judge.engine(&mut engine, &objects);
     let engine_at = findings.len();
+    let mut commented: Vec<&Record> = shown.iter().map(|&index| &records[index]).collect();
+    let nested: Vec<Record> = nested
+        .iter()
+        .filter(|_| selected.contains(&LintCheck::Filenames))
+        .map(|path| Record {
+            nested: true,
+            ..load_record(fs, &target, path, None, false)
+        })
+        .collect();
+    commented.extend(&nested);
     if selected.contains(&LintCheck::Filenames) {
         let naming = Naming {
             stems: kept_stems.unwrap_or_else(|| made_stems(&records, config, cache)),
@@ -1075,7 +1088,7 @@ fn lint_with(
         named.extend(
             nested
                 .iter()
-                .map(|path| nested_finding(&target, folders, path)),
+                .map(|record| nested_finding(&target, folders, record)),
         );
         judge.drafts(&mut named, &objects);
         findings.extend(named);
@@ -1085,7 +1098,7 @@ fn lint_with(
     // is there now is read.
     let held = writer.map_or(parses, |_| Parses::new());
     let all = finish_findings(fs, held, &target, findings, engine, engine_at);
-    let all = allow::settle(fs, &target, all, (&records, &shown), &selected, &judge);
+    let all = allow::settle(fs, &target, all, &commented, &selected, &judge);
     let files = shown.len() + queried;
     let mut result = report(fs, &target, selected, all, scope, files, options);
     result.skipped = unjudged(config);
@@ -2686,22 +2699,26 @@ fn rewrite_renamed_paths(findings: &mut [Draft]) {
 
 /// One YAML file in a subfolder of an object folder.
 // unproved(pending #5360)
-fn nested_finding(root: &Path, folders: &[ObjectFolder], path: &Path) -> Draft {
+fn nested_finding(root: &Path, folders: &[ObjectFolder], record: &Record) -> Draft {
     // The innermost, where one object folder lies in another.
     let folder = folders
         .iter()
         .map(|folder| folder.path.as_path())
-        .filter(|folder| path.starts_with(folder))
+        .filter(|folder| record.path.starts_with(folder))
         .max_by_key(|folder| folder.components().count())
         .map(|folder| shown_folder(root, folder))
         .unwrap_or_default();
-    let relative = relative(root, path);
+    let relative = &record.relative;
     let message = format!(
         "{relative} is in a subfolder of {folder} and is not an object instance: it is not \
          indexed, validated, shared, documented or deployed (opentide reads only files \
          directly in {folder}; see {NESTED_OBJECTS_ISSUE})"
     );
-    Draft::bare(relative, message, codes::NESTED)
+    let line = record.key_lines.values().next().copied();
+    Draft {
+        uuid: None,
+        ..Draft::new(record, message, codes::NESTED, None, line)
+    }
 }
 
 fn plural(count: usize, noun: &str) -> String {

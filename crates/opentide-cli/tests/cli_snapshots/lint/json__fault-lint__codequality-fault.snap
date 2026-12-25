@@ -214,7 +214,7 @@ findings: 207
   yaml_parse | error | objects/rules/encoded-tunnel-rule-0030.yaml | 70 | 1
   filename_mismatch | warning | objects/rules/renamed-1.yaml | 1 | -
   name_missing | error | objects/rules/scheduled-exfiltration-rule-0027.yaml | 1 | -
-  nested_object_file | warning | objects/rules/nested/rapid-tunnel-rule-0018.yaml | - | -
+  nested_object_file | warning | objects/rules/nested/rapid-tunnel-rule-0018.yaml | 1 | -
 count: 207
 exit_code: 0
 fixed: 0

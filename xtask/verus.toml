@@ -289,11 +289,11 @@ enforce = false
 # reason; `cargo xtask verify-scope --update-baseline` lowers one.
 [functions.no]
 opentide-cli = 8
-opentide-core = 5
+opentide-core = 3
 opentide-esql = 3
 opentide-kql = 4
 opentide-lsp = 7
-opentide-schema = 14
+opentide-schema = 12
 opentide-workspace = 16
 
 # Source files of the verified crates that hold no proof and carry no

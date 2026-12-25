@@ -9,7 +9,7 @@ use super::offsets::{CharOffsets, block_text, scalar_end, value_start};
 #[cfg(verus_keep_ghost)]
 use super::offsets::{is_line_break, is_space};
 use super::{Document, Form};
-use crate::tree::Value;
+use crate::tree::{Node, Value};
 
 /// A comment of a document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,8 +26,8 @@ pub struct Comment<'a> {
     /// The first line it is about: its own, or for a comment alone on its line the next one that
     /// is neither blank nor a comment.
     pub first: usize,
-    /// The last line it is about: `first`, or the last line of the block scalar whose header
-    /// (`|`, `>-`) is on that line.
+    /// The last line it is about: `first`, or the last line of the block scalar whose key or
+    /// header (`|`, `>-`) is on that line.
     pub last: usize,
 }
 
@@ -35,10 +35,20 @@ pub struct Comment<'a> {
 struct Scalars {
     /// The text of each, in order, none empty.
     spans: Vec<(usize, usize)>,
-    /// Each block scalar's header and the end of its text.
-    blocks: Vec<(usize, usize)>,
+    /// Each block scalar.
+    blocks: Vec<Block>,
     /// The spans that are no block's.
     flow: Vec<(usize, usize)>,
+}
+
+/// Where a block scalar is, in bytes.
+struct Block {
+    /// The key that holds it, or its header in a list.
+    from: usize,
+    /// Its header.
+    header: usize,
+    /// The end of its text.
+    to: usize,
 }
 
 /// The comments of `bytes`, whose scalars are at `scalars`: each from its `#` to the end of its
@@ -168,8 +178,7 @@ spec fn held(comments: Seq<(usize, usize)>, p: int) -> bool {
 
 impl Document {
     /// The document's comments, in order.
-    // unproved(library): where the scalars are is saphyr-parser's answer; the comments between
-    // them are proved ([`between`])
+    // unproved(pending #5427)
     #[must_use]
     pub fn comments(&self) -> Vec<Comment<'_>> {
         let source = self.source();
@@ -194,8 +203,10 @@ impl Document {
                 let last = scalars
                     .blocks
                     .iter()
-                    .find(|(header, _)| self.line_at(*header) == first)
-                    .map_or(first, |(_, end)| self.line_at(end.saturating_sub(1)));
+                    .find(|block| {
+                        self.line_at(block.from) <= first && first <= self.line_at(block.header)
+                    })
+                    .map_or(first, |block| self.line_at(block.to.saturating_sub(1)));
                 Some(Comment {
                     text: source.get(from..to)?,
                     line: at + 1,
@@ -212,16 +223,16 @@ impl Document {
     /// line of the header of the block scalar that `line` is text of. `None` where YAML takes no
     /// comment, before the last line of a quoted or a plain scalar, and for a blank line, where it
     /// could be read as the last text of a block scalar above.
-    // unproved(library): where the scalars are is saphyr-parser's answer
+    // unproved(pending #5427)
     #[must_use]
     pub fn comment_line(&self, line: usize) -> Option<usize> {
         let at = line.checked_sub(1)?;
         let (_, end) = *self.tree.lines.get(at)?;
         let scalars = self.scalars();
-        if let Some((header, _)) = scalars.blocks.iter().find(|(header, to)| {
-            self.line_at(*header) < at && at <= self.line_at(to.saturating_sub(1))
+        if let Some(block) = scalars.blocks.iter().find(|block| {
+            self.line_at(block.header) < at && at <= self.line_at(block.to.saturating_sub(1))
         }) {
-            return Some(self.line_at(*header) + 1);
+            return Some(self.line_at(block.header) + 1);
         }
         let open = scalars
             .flow
@@ -258,16 +269,25 @@ impl Document {
             flow: Vec::new(),
         };
         let mut seen = std::collections::HashSet::new();
-        let mut open: Vec<_> = self.root_node().into_iter().collect();
-        while let Some(node) = open.pop() {
+        // Each node, with the key that holds it.
+        let mut open: Vec<_> = self
+            .root_node()
+            .map(|root| (root, None))
+            .into_iter()
+            .collect();
+        while let Some((node, key)) = open.pop() {
             // An alias is its anchor's node, met again.
             if !seen.insert(node.id()) {
                 continue;
             }
             match node.value() {
-                Value::Seq(items) => open.extend(items.iter()),
+                Value::Seq(items) => open.extend(items.iter().map(|item| (item, None))),
                 Value::Map(entries) => {
-                    open.extend(entries.iter().flat_map(|entry| [entry.key, entry.value]));
+                    open.extend(
+                        entries
+                            .iter()
+                            .flat_map(|entry| [(entry.key, None), (entry.value, Some(entry.key))]),
+                    );
                 }
                 _ => {
                     let end = offsets.byte(node.end().index());
@@ -278,7 +298,12 @@ impl Document {
                             found.flow.push((start, end));
                         }
                     } else if let Some((from, to)) = block_text(source, start, end) {
-                        found.blocks.push((start, to));
+                        found.blocks.push(Block {
+                            from: key
+                                .map_or(start, |key: Node<'_>| offsets.byte(key.start().index())),
+                            header: start,
+                            to,
+                        });
                         found.spans.push((from, to));
                     }
                 }
@@ -357,6 +382,10 @@ mod tests {
                 "{header}"
             );
         }
+        // On the key with the header below it, which YAML takes, and between the two.
+        let found = read("a: 1\nq: # key\n  # between\n  !!str |\n  one\n  two\nb: 2 # b\n");
+        let lines: Vec<(usize, usize)> = found.iter().map(|c| (c.4, c.5)).collect();
+        assert_eq!(lines, [(2, 6), (4, 6), (7, 7)]);
         // Above the key, in a list, and on a block without text.
         let found = read("# why\nq: |\n  one\n  two\nl:\n  - | # item\n    x\nz: | # none\n");
         let lines: Vec<(usize, usize)> = found.iter().map(|c| (c.4, c.5)).collect();
