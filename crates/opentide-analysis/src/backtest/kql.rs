@@ -930,9 +930,9 @@ mod tests {
         assert_eq!(shape("T | where a == toscalar(5)"), Aggregating);
         assert_eq!(shape("T | where a == toscalar(U)"), Aggregating);
         assert_eq!(shape("T | where a == toscalar(U | project a)"), Aggregating);
-        assert_eq!(shape("materialize(T)"), Aggregating);
+        assert_eq!(shape("let x = materialize(T); x"), Aggregating);
         assert_eq!(
-            shape("materialize(T | project a) | where a == 1"),
+            shape("let x = materialize(T | project a); x | where a == 1"),
             Aggregating
         );
         assert_eq!(shape("T | mv-apply x = a on (project x)"), Aggregating);

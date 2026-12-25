@@ -36,6 +36,34 @@ tokens = [
 length = 4
 
 [[kql]]
+name = "operator words"
+frames = [
+  "T | where a {} b", "T | where a {} (b)", "T | where a {} (b, b)", "T | where * {} b",
+  "T | where {}(a, b)", "T | where {} == b",
+]
+tokens = [
+  "has", "!has", "has_cs", "!has_cs", "contains", "!contains", "contains_cs", "!contains_cs",
+  "containscs", "!containscs", "notcontains", "!notcontains", "notcontainscs", "!notcontainscs",
+  "startswith", "!startswith", "startswith_cs", "!startswith_cs", "endswith", "!endswith",
+  "endswith_cs", "!endswith_cs", "hasprefix", "!hasprefix", "hasprefix_cs", "!hasprefix_cs",
+  "hassuffix", "!hassuffix", "hassuffix_cs", "!hassuffix_cs", "like", "!like", "likecs",
+  "!likecs", "notlike", "!notlike", "notlikecs", "!notlikecs", "has_any", "!has_any", "has_all",
+  "!has_all", "has_ipv4", "!has_ipv4", "has_ipv4_prefix", "!has_ipv4_prefix", "has_any_ipv4",
+  "!has_any_ipv4", "has_any_ipv4_prefix", "!has_any_ipv4_prefix", "in", "!in", "in~", "!in~",
+  "between", "!between", "matches", "!matches",
+]
+length = 1
+
+[[kql]]
+name = "materialize"
+frames = [
+  "{}", "let x = {}; x", "let x = ({}); x", "let f = () {{ {} }}; f()", "T | join ({}) on a",
+  "T | where a in ({})", "print toscalar({})", "union ({}), U",
+]
+tokens = ["materialize", "(", ")", "T", "| take 1", ", 1", "materialize(T)"]
+length = 4
+
+[[kql]]
 name = "sorting"
 frames = [
   "T | sort {}",
