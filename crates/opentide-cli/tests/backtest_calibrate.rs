@@ -1137,6 +1137,119 @@ fn a_calibration_reuses_a_gate_runs_measurements() {
     );
 }
 
+// ---- what history and the run leave out ------------------------------------------------
+
+#[test]
+fn a_checkout_with_no_commit_is_history_unavailable() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path();
+    write(
+        ws,
+        ".opentide/configurations/platforms/sentinel.toml",
+        SENTINEL,
+    );
+    write(
+        ws,
+        "objects/rules/a.yaml",
+        &rule(1, &block("PRODUCTION", 4688)),
+    );
+    git(ws, &["init", "-q"], None);
+    let scripted = Scripted::new(&[(4688, 2)], true);
+    let report = run_in(ws, &scripted, &calibrate());
+    assert_eq!(left_out(&report), vec![(1, "history_unavailable".into())]);
+    assert_eq!(scripted.searches(), 0);
+}
+
+/// The version in force at the start of the window is the one compared: one
+/// that does not read is left out, whatever the file holds now.
+#[test]
+fn a_version_in_force_that_does_not_read_is_left_out() {
+    let good = rule(1, &block("PRODUCTION", 4688));
+    let ws = repo(&[("a", format!("{good}broken: [\n"))]);
+    write(ws.path(), "objects/rules/a.yaml", &good);
+    let scripted = Scripted::new(&[(4688, 2)], true);
+    let report = run_in(ws.path(), &scripted, &calibrate());
+    assert_eq!(left_out(&report), vec![(1, "version_unreadable".into())]);
+    assert_eq!(scripted.searches(), 0);
+}
+
+#[test]
+fn ctrl_c_once_the_store_is_asked_ends_the_calibration() {
+    let ws = repo(&[("a", rule(1, &block("PRODUCTION", 4688)))]);
+    let scripted = Scripted::new(&[(4688, 2)], true);
+    scripted.real(1, Ok(28));
+    let env = Env::from_pairs([("AZURE_CLIENT_SECRET", SECRET)]);
+    let asked = Arc::clone(&scripted.asked);
+    let stop = move || !asked.lock().unwrap().is_empty();
+    let repo = ws.path().to_string_lossy().into_owned();
+    let report = run_with(
+        &calibrate(),
+        &Context {
+            repo: Some(&repo),
+            env: &env,
+            cwd: ws.path(),
+            proxy: None,
+            version: "9.9.9",
+            interrupted: &stop,
+            now: NOW.parse().unwrap(),
+        },
+        &scripted.registry(),
+    );
+    let failure = report.outcome.failure.as_ref().unwrap();
+    assert_eq!(failure.code, "interrupted");
+    assert!(!report.outcome.data.contains_key("rules"), "no report");
+}
+
+#[test]
+fn the_calibration_is_printed_as_json_and_markdown_names_what_it_left_out() {
+    let ws = repo(&[
+        ("a", rule(1, &block("PRODUCTION", 4688))),
+        ("b", rule(2, &block("DEVELOPMENT", 4689))),
+    ]);
+    let scripted = Scripted::new(&[(4688, 2), (4689, 2)], true);
+    scripted.real(1, Ok(28));
+    let as_format = |format: &str| Args {
+        format: Some(format.into()),
+        tenants: Vec::new(),
+        ..calibrate()
+    };
+    let report = run_in(ws.path(), &scripted, &as_format("json"));
+    let printed = report.whole_stdout.clone().unwrap();
+    assert_eq!(
+        Json::parse(&printed).unwrap(),
+        Json::Object(report.outcome.data.clone())
+    );
+    let report = run_in(ws.path(), &scripted, &as_format("markdown"));
+    let printed = report.whole_stdout.clone().unwrap();
+    assert!(
+        printed.ends_with("\nLeft out: not_enabled 1.\n"),
+        "{printed}"
+    );
+}
+
+#[test]
+fn a_calibration_that_cannot_be_written_fails_naming_the_file() {
+    let ws = repo(&[("a", rule(1, &block("PRODUCTION", 4688)))]);
+    std::fs::create_dir(ws.path().join("taken")).unwrap();
+    let scripted = Scripted::new(&[(4688, 2)], true);
+    let report = run_in(
+        ws.path(),
+        &scripted,
+        &Args {
+            output: Some("taken".into()),
+            ..calibrate()
+        },
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    let failure = report.outcome.failure.as_ref().unwrap();
+    assert_eq!(failure.code, "output_not_written");
+    assert!(
+        failure.message.starts_with("taken could not be written: "),
+        "{}",
+        failure.message
+    );
+}
+
 // ---- the arguments ------------------------------------------------------------------
 
 /// `--calibrate` with `--changed`, `--plan`, `--no-base` or `--samples`, or a
@@ -1179,6 +1292,21 @@ fn calibrate_refuses_what_it_does_not_mean() {
         format: Some("sarif".into()),
         ..calibrate()
     });
+    let report = run_in(
+        ws.path(),
+        &scripted,
+        &Args {
+            exclusions: true,
+            ..calibrate()
+        },
+    );
+    let failure = report.outcome.failure.as_ref().unwrap();
+    assert_eq!(failure.argument.as_deref(), Some("--calibrate"));
+    assert_eq!(
+        failure.message,
+        "--calibrate cannot be combined with --exclusions: a calibration compares the rule \
+         as deployed"
+    );
 }
 
 /// Counts only: the report holds the rule's name and counts, no query text.

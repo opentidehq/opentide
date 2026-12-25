@@ -1056,4 +1056,25 @@ mod tests {
         let quoted = Redactor::new(["qu\"ote-token".to_owned()], Vec::<String>::new());
         assert_eq!(quoted.literals(), ["qu\"ote-token", "qu\\\"ote-token"]);
     }
+
+    #[test]
+    fn a_secret_name_with_no_value_is_left_and_a_later_secret_is_still_masked() {
+        let masked = redact_assignments("token: , password=hunter2");
+        assert_eq!(masked, "token: , password=***");
+    }
+
+    #[test]
+    fn a_parse_error_says_where_and_never_what() {
+        let at = |line, column, too_deep| {
+            toml_position(&opentide_schema::configuration::toml::ParseError {
+                message: "token = hunter2".to_owned(),
+                line,
+                column,
+                too_deep,
+            })
+        };
+        assert_eq!(at(Some(3), Some(7), false), "line 3, column 7");
+        assert_eq!(at(Some(3), None, false), "position unknown");
+        assert_eq!(at(Some(3), Some(7), true), "nested too deep");
+    }
 }

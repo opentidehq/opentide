@@ -161,7 +161,7 @@ pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
 /// for.
 #[verus_spec(r =>
     ensures
-        r matches Ok(it) ==> it.gave_up is None && s.named().len() == 0 ==> {
+        r matches Ok(it) ==> it.gave_up is None && it.unread@.len() == 0 && s.named().len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& keeps(it.module@.plans["main"@], context, *part)
         },
@@ -176,10 +176,10 @@ fn alerting(s: Session<'_>, context: Context<'_>, part: &Part) -> Result<Lowered
     let names = sources(context.indices);
     let plan = lower.alerts(&names, part);
     proof_decl! { let ghost (named, main) = (s.named(), plan.formal()); }
-    let r = s.finish(plan);
+    let r = s.finish_boxing(plan);
     proof! {
         assert(lower.within(context, names@));
-        if r is Ok && r->Ok_0.gave_up is None && named.len() == 0 {
+        if r is Ok && r->Ok_0.gave_up is None && r->Ok_0.unread@.len() == 0 && named.len() == 0 {
             let it = r->Ok_0;
             assert(named.push(("main"@, main)) =~= seq![("main"@, main)]);
             lemma_member_of_one("main"@, main);

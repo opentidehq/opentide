@@ -149,7 +149,8 @@ pub fn git_scope_also(
 ) -> Result<(Scope, Option<String>), ScopeError> {
     let source = crate::git::diff_source(env);
     let (changed, note) = crate::git::changed_paths_noted(workspace, cwd, env, source)?;
-    let (top, nested) = crate::git::split_rule_paths(&changed, folder);
+    let folder = crate::git::folder_in_checkout(workspace, cwd, env, rules, folder);
+    let (top, nested) = crate::git::split_rule_paths(&changed, &folder);
     let files = top
         .iter()
         .filter_map(|path| Path::new(path).file_name().map(|name| rules.join(name)))

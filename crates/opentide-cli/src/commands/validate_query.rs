@@ -607,7 +607,8 @@ fn changed_scope(
             | opentide_compile::git::GitError::Refused(message) => message,
         },
     })?;
-    let (top, nested) = opentide_compile::git::split_rule_paths(&changed, folder);
+    let folder = opentide_compile::git::folder_in_checkout(&workspace, cwd, &lookup, rules, folder);
+    let (top, nested) = opentide_compile::git::split_rule_paths(&changed, &folder);
     let files: Vec<std::path::PathBuf> = top
         .iter()
         .filter_map(|path| Path::new(path).file_name().map(|name| rules.join(name)))
@@ -1736,6 +1737,14 @@ mod tests {
             rerun(&Args::default(), QueriesMode::Error),
             "opentide validate query"
         );
+        let changed = Args {
+            changed: true,
+            ..Args::default()
+        };
+        assert_eq!(
+            rerun(&changed, QueriesMode::Error),
+            "opentide validate query --changed"
+        );
     }
 
     #[test]
@@ -1873,6 +1882,302 @@ mod tests {
         let caught = crate::app::catch_panic(|| run(&files)).err().unwrap();
         assert!(format!("{caught:?}").contains("boom-000"), "{caught:?}");
     }
+
+    /// A workspace of `files` (path, text).
+    fn workspace(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, text) in files {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        dir
+    }
+
+    /// `validate query` of `args` on the workspace `root`, run from `cwd`.
+    fn run_from(args: &Args, root: &Path, cwd: &Path, env: &Env) -> Report {
+        let terminal = Terminal::plain(crate::mode::Mode::Plain);
+        let never = || false;
+        run(
+            args,
+            &Context {
+                repo: Some(root.to_str().unwrap()),
+                env,
+                cwd,
+                terminal: &terminal,
+                proxy: None,
+                interrupted: &never,
+            },
+        )
+    }
+
+    fn splunk() -> Args {
+        Args {
+            platform: Some("splunk".into()),
+            ..Args::default()
+        }
+    }
+
+    const SPLUNK_RULE: &str = "name: R\nmetadata:\n  uuid: \
+                               00000000-0000-4000-8000-000000000001\n  schema: rule::1.0\n\
+                               configurations:\n  splunk:\n    query: index=main\n";
+
+    #[test]
+    fn live_options_that_cannot_work_are_usage_errors_that_say_why() {
+        let env = Env::from_pairs([(CHECK_TIMEOUT_ENV, "soon")]);
+        let timeout = |value: &str| Args {
+            check_timeout: Some(value.into()),
+            ..Args::default()
+        };
+        let plan = Args {
+            plan: Some("PRODUCTION".into()),
+            ..Args::default()
+        };
+        let off = Args {
+            queries: Some(QueriesMode::Off),
+            ..Args::default()
+        };
+        let removed = opentide_compile::strategy::removed_plan_message(Some("PRODUCTION"), true);
+        for (args, argument, failure_code, message) in [
+            (plan, "--plan", code::USAGE_INVALID_VALUE, removed.as_str()),
+            (
+                off,
+                "--queries",
+                code::USAGE_ERROR,
+                "--queries off skips the queries check, which is all validate query runs",
+            ),
+            (
+                timeout("0"),
+                "--check-timeout",
+                code::USAGE_INVALID_VALUE,
+                "--check-timeout must be a positive number of seconds, got \"0\"",
+            ),
+            (
+                timeout("inf"),
+                "--check-timeout",
+                code::USAGE_INVALID_VALUE,
+                "--check-timeout must be a positive number of seconds, got \"inf\"",
+            ),
+            (
+                Args::default(),
+                CHECK_TIMEOUT_ENV,
+                code::USAGE_INVALID_VALUE,
+                "OPENTIDE_QUERY_CHECK_TIMEOUT must be a positive number of seconds, got \"soon\"",
+            ),
+        ] {
+            let report = live_usage(&args, &env).unwrap();
+            assert_eq!(report.outcome.exit_code, ExitCode::Usage, "{message}");
+            let failure = report.outcome.failure.unwrap();
+            assert_eq!(
+                (
+                    failure.code.as_str(),
+                    failure.argument.as_deref(),
+                    failure.message.as_str()
+                ),
+                (failure_code, Some(argument), message)
+            );
+        }
+        assert!(live_usage(&timeout(" 2.5 "), &env).is_none());
+        assert!(live_usage(&Args::default(), &Env::default()).is_none());
+    }
+
+    #[test]
+    fn a_platform_the_registry_does_not_hold_has_no_query_check() {
+        let dir = workspace(&[]);
+        let args = Args {
+            platform: Some("acme_siem".into()),
+            ..Args::default()
+        };
+        let report = run_from(&args, dir.path(), dir.path(), &Env::default());
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        assert_eq!(
+            report.outcome.message,
+            "query validation not supported for acme_siem"
+        );
+        assert_eq!(
+            Json::Object(report.outcome.data),
+            Json::object([
+                ("platform", Json::str("acme_siem")),
+                ("valid", Json::Null),
+                ("supported", Json::Bool(false)),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_workspace_with_no_rule_is_skipped_and_says_so() {
+        let dir = workspace(&[]);
+        let report = run_from(&splunk(), dir.path(), dir.path(), &Env::default());
+        assert_eq!(report.outcome.status, Status::Skipped);
+        assert_eq!(
+            report.outcome.message,
+            "No rule has a splunk query the engine checks"
+        );
+    }
+
+    #[test]
+    fn progress_events_count_the_queries_when_asked_for() {
+        let dir = workspace(&[("objects/rules/r.yaml", SPLUNK_RULE)]);
+        let env = Env::from_pairs([("OPENTIDE_PROGRESS", "json")]);
+        let report = run_from(&splunk(), dir.path(), dir.path(), &env);
+        assert_eq!(
+            report.stderr_first,
+            crate::render::progress::event_line(&crate::render::progress::progress_event(
+                "queries",
+                1,
+                Some(1)
+            ))
+        );
+        let report = run_from(&splunk(), dir.path(), dir.path(), &Env::default());
+        assert_eq!(report.stderr_first, "");
+    }
+
+    /// `--changed` in CI on a checkout with no commit checks nothing: it fails.
+    #[test]
+    fn a_changed_run_in_ci_with_no_commit_fails_with_gits_reason() {
+        let dir = workspace(&[("objects/rules/r.yaml", SPLUNK_RULE)]);
+        // macOS links the temp folder; git names the folder the link leads to.
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(&root)
+            .status()
+            .unwrap();
+        assert!(init.success());
+        let checkout = root.to_str().unwrap().to_owned();
+        let env = Env::from_pairs([
+            ("GITHUB_ACTIONS".to_owned(), "true".to_owned()),
+            ("GITHUB_EVENT_NAME".to_owned(), "push".to_owned()),
+            ("GITHUB_WORKSPACE".to_owned(), checkout),
+        ]);
+        let args = Args {
+            changed: true,
+            ..splunk()
+        };
+        let report = run_from(&args, &root, &root, &env);
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        assert_eq!(
+            report.outcome.message,
+            format!(
+                "The git repository at {} has no commits yet",
+                root.display()
+            )
+        );
+    }
+
+    /// The load errors logged for `root`, read from `cwd`.
+    #[cfg(unix)]
+    fn load_log(root: &Path, cwd: &Path) -> Vec<(String, String)> {
+        use std::io::Write;
+        use std::sync::{Arc, Mutex};
+        #[derive(Clone, Default)]
+        struct Buffer(Arc<Mutex<Vec<u8>>>);
+        impl Write for Buffer {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let env = Env::default();
+        let (_, options) = placement(Some(root.to_str().unwrap()), &env, root);
+        let ws = super::super::open(options).unwrap();
+        crate::logging::keep_callsites_enabled();
+        let buffer = Buffer::default();
+        let sink: crate::logging::Sink = Arc::new(Mutex::new(buffer.clone()));
+        let layer = crate::logging::LogLayer::new(
+            crate::logging::Config {
+                debug: false,
+                quiet: false,
+                json_lines: true,
+                colour: crate::render::text::Colour::None,
+            },
+            sink,
+            crate::redact::Redactor::new(Vec::new(), Vec::new()),
+            String::new,
+        );
+        tracing::subscriber::with_default(crate::logging::subscriber(layer), || {
+            log_load_errors(&ws, cwd);
+        });
+        let text = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+        text.lines()
+            .map(|line| {
+                let event: serde_json::Value = serde_json::from_str(line).unwrap();
+                let text = |key: &str| event[key].as_str().unwrap().to_owned();
+                (text("event"), text("path"))
+            })
+            .collect()
+    }
+
+    /// A rule file that cannot be read is logged apart from one that does not
+    /// parse, by its path in the working directory or else in full.
+    #[cfg(unix)]
+    #[test]
+    fn rule_files_that_cannot_be_loaded_are_logged_by_where_they_are() {
+        let dir = workspace(&[("objects/rules/broken.yaml", "name: [unclosed\n")]);
+        std::os::unix::fs::symlink("loop.yaml", dir.path().join("objects/rules/loop.yaml"))
+            .unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for (cwd, shown) in [
+            (root.clone(), PathBuf::new()),
+            (elsewhere.path().to_path_buf(), root.clone()),
+        ] {
+            let path = |name: &str| {
+                shown
+                    .join("objects/rules")
+                    .join(name)
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            let mut logged = load_log(&root, &cwd);
+            logged.sort();
+            assert_eq!(
+                logged,
+                [
+                    ("malformed_object_yaml".to_owned(), path("broken.yaml")),
+                    ("unreadable_object_file".to_owned(), path("loop.yaml")),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn a_diagnostics_fix_is_listed_edit_by_edit() {
+        let diagnostic: Diagnostic = serde_json::from_value(serde_json::json!({
+            "code": "kql_parse_error",
+            "severity": "error",
+            "message": "m",
+            "field_path": [],
+            "notes": [],
+            "fix": {"safe": false, "edits": [
+                {"line": 2, "column": 3, "end_column": 4, "replacement": "a"},
+                {"line": 5, "column": 6, "end_column": 7, "end_line": 8, "replacement": "b"},
+            ]},
+        }))
+        .unwrap();
+        let edit = |line: usize, column: usize, end_line: usize, end_column: usize, new: &str| {
+            Json::object([
+                ("line", Json::from(line)),
+                ("column", Json::from(column)),
+                ("end_line", Json::from(end_line)),
+                ("end_column", Json::from(end_column)),
+                ("replacement", Json::str(new)),
+            ])
+        };
+        assert_eq!(
+            diagnostic_json(&diagnostic).get("fix"),
+            Some(&Json::object([
+                ("safe", Json::Bool(false)),
+                (
+                    "edits",
+                    Json::Array(vec![edit(2, 3, 2, 4, "a"), edit(5, 6, 8, 7, "b")])
+                ),
+            ]))
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1895,6 +2200,18 @@ mod from_cli_tests {
                 None => panic!("not validate query"),
             },
             other => panic!("not a validate command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_position_is_read_as_the_place_the_query_is_checked_as() {
+        for (word, position) in [
+            ("rule", super::QueryPosition::Rule),
+            ("search", super::QueryPosition::Search),
+        ] {
+            let args = parse(&["validate", "query", "--position", word])
+                .unwrap_or_else(|problem| panic!("{problem}"));
+            assert_eq!(args.position, Some(position), "{word}");
         }
     }
 

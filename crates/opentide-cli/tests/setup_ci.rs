@@ -2046,3 +2046,19 @@ fn the_staging_cleanup_file_follows_the_staging_job() {
     let gitlab = std::fs::read_to_string(ws.join(".gitlab-ci.yml")).unwrap();
     assert!(gitlab.contains("\nstaging_cleanup:\n"), "{gitlab}");
 }
+
+/// With no terminal to confirm at, `setup ci` asks for `--yes` and writes
+/// nothing.
+#[test]
+fn a_write_nobody_can_confirm_asks_for_yes() {
+    let scratch = tempfile::tempdir().unwrap();
+    let (code, stdout, stderr) = opentide(scratch.path(), &["setup", "ci", "github"]);
+    assert_eq!(code, 2, "{stdout}{stderr}");
+    assert!(
+        stderr.contains(
+            "error: Interactive setup requires a terminal. Add --yes to confirm this write.\n"
+        ),
+        "{stderr}"
+    );
+    assert!(!scratch.path().join(".github").exists());
+}

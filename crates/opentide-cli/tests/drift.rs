@@ -1238,3 +1238,147 @@ fn a_tenant_no_platform_in_scope_configures_is_a_usage_error() {
     let report = run(ws.path(), &args, &Registry::new());
     assert_ne!(report.outcome.exit_code, ExitCode::Usage);
 }
+
+/// A Datadog whose read, or the notes read after it, panics.
+struct Panicking {
+    in_notes: bool,
+}
+
+impl Auditor for Panicking {
+    fn audit<'a>(
+        &'a self,
+        _: TenantContext<'a>,
+        _: &'a AuditRequest,
+    ) -> BoxFuture<'a, Result<Audit, AuditError>> {
+        let in_notes = self.in_notes;
+        Box::pin(async move {
+            assert!(in_notes, "a read that panics");
+            Ok(Audit::without_held(
+                AuditState::Drifted,
+                vec![Difference {
+                    path: "isEnabled".into(),
+                    kind: Kind::Changed,
+                    expected: Some(Json::Bool(false)),
+                    observed: Some(Json::Bool(true)),
+                }],
+            ))
+        })
+    }
+
+    fn notes<'a>(
+        &'a self,
+        _: TenantContext<'a>,
+        _: &'a AuditRequest,
+    ) -> BoxFuture<'a, Vec<&'static str>> {
+        Box::pin(async { panic!("notes that panic") })
+    }
+}
+
+impl Platform for Panicking {
+    fn id(&self) -> &'static str {
+        "datadog"
+    }
+    fn auditor(&self) -> Option<&dyn Auditor> {
+        Some(self)
+    }
+}
+
+/// Each distinct (state, reason) of the findings.
+fn outcomes(report: &opentide_cli::commands::Report) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = report.outcome.data["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            let text = |key: &str| at(row, key).as_str().unwrap_or_default().to_owned();
+            (text("state"), text("reason"))
+        })
+        .collect();
+    rows.sort();
+    rows.dedup();
+    rows
+}
+
+#[test]
+fn a_read_that_panics_is_an_unreadable_object_and_notes_that_panic_are_none() {
+    let ws = workspace();
+    let check = |in_notes: bool| {
+        let mut registry = Registry::new();
+        registry.register(Box::new(Panicking { in_notes })).unwrap();
+        run(ws.path(), &Args::default(), &registry)
+    };
+    let row = |state: &str, reason: &str| (state.to_owned(), reason.to_owned());
+    assert_eq!(
+        outcomes(&check(false)),
+        [
+            row("not_deployed", ""),
+            row("unreadable", "read stopped unexpectedly")
+        ]
+    );
+    // The verdict stands, with no note beside it.
+    let report = check(true);
+    assert_eq!(
+        outcomes(&report),
+        [row("drifted", ""), row("not_deployed", "")]
+    );
+    for found in report.outcome.data["findings"].as_array().unwrap() {
+        assert_eq!(
+            found.get("notes"),
+            Some(&Json::Array(Vec::new())),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
+fn ctrl_c_before_a_tenant_is_opened_leaves_its_rules_not_reached() {
+    let ws = workspace();
+    let env = env();
+    let pressed = || true;
+    let repo = ws.path().to_string_lossy().into_owned();
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(Panicking { in_notes: false }))
+        .unwrap();
+    let report = output_schema::checked(run_with(
+        &Args::default(),
+        &Context {
+            repo: Some(&repo),
+            env: &env,
+            cwd: ws.path(),
+            proxy: None,
+            version: "9.9.9",
+            interrupted: &pressed,
+            now: jiff::Timestamp::now(),
+        },
+        &registry,
+    ));
+    assert_eq!(
+        outcomes(&report),
+        [("not_reached".to_owned(), "interrupted".to_owned())]
+    );
+}
+
+#[test]
+fn a_record_of_applied_exclusions_that_does_not_read_is_a_warning() {
+    let ws = workspace();
+    let platform = Panicking { in_notes: true };
+    // A directory is where the record of the drifted rule would be.
+    let uuid = "00000000-0000-4000-8051-000000000002";
+    std::fs::create_dir_all(opentide_workspace::state::exclusions::path(ws.path(), uuid)).unwrap();
+    let mut registry = Registry::new();
+    registry.register(Box::new(platform)).unwrap();
+    let report = run(ws.path(), &Args::default(), &registry);
+    let said: Vec<&String> = report
+        .warnings
+        .iter()
+        .filter(|warning| warning.contains("applied exclusions"))
+        .collect();
+    assert!(
+        said.iter().any(|warning| warning.starts_with(
+            "Datadog disabled on one tenant: its record of applied exclusions does not read: "
+        )),
+        "{:?}",
+        report.warnings
+    );
+}

@@ -1213,4 +1213,426 @@ mod tests {
             "2  1 own · 1 inherited"
         );
     }
+
+    use std::collections::HashMap;
+
+    use super::super::model::Entry;
+    use super::super::text::plain;
+
+    fn texts(lines: &[Line<'_>]) -> Vec<String> {
+        lines.iter().map(plain).collect()
+    }
+
+    fn owned(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    fn entry(catalogue: &mut Catalogue, kind: Kind, uuid: &str, name: &str) {
+        catalogue.entries.insert(
+            uuid.to_owned(),
+            Entry {
+                uuid: uuid.to_owned(),
+                kind,
+                name: name.to_owned(),
+                path: None,
+                parents: Vec::new(),
+            },
+        );
+    }
+
+    #[test]
+    fn a_technique_no_known_rule_detects_says_no_rule() {
+        let mut catalogue = Catalogue::default();
+        entry(&mut catalogue, Kind::Threat, "t", "Actor");
+        let row = TechniqueCoverage {
+            technique: "T1059".into(),
+            rules: Vec::new(),
+            referenced_by: owned(&["t"]),
+            own: Vec::new(),
+            inherited: Vec::new(),
+        };
+        assert_eq!(
+            texts(&coverage_cells(&catalogue, &row)),
+            ["T1059", "0", "no rule", "Actor"]
+        );
+    }
+
+    #[test]
+    fn the_tiles_say_why_there_is_no_log_source() {
+        let mut report = Visibility::default();
+        assert_eq!(
+            texts(&visibility_tiles(&report)),
+            [
+                "This workspace has no .opentide/configurations/visibility.toml: \
+              no log source is declared."
+            ]
+        );
+        report.problem = Some("visibility.toml: line 2".into());
+        let lines = visibility_tiles(&report);
+        assert_eq!(texts(&lines), ["visibility.toml: line 2"]);
+        assert_eq!(lines[0].style.fg, Some(Color::Red));
+    }
+
+    fn undeclared(system_declares: bool) -> Undeclared {
+        Undeclared {
+            system: "splunk".into(),
+            name: "index=web".into(),
+            rules: owned(&["r1", "r2"]),
+            system_declares,
+        }
+    }
+
+    #[test]
+    fn a_dataset_read_and_not_declared_has_its_row_and_its_detail() {
+        let mut catalogue = Catalogue::default();
+        entry(&mut catalogue, Kind::Rule, "r1", "First");
+        let report = Visibility {
+            undeclared: vec![undeclared(false)],
+            ..Visibility::default()
+        };
+        let rows = visibility_rows(&report, "web");
+        assert_eq!(rows, [VisibilityRow::Undeclared(&report.undeclared[0])]);
+        assert_eq!(rows[0].rules(), ["r1", "r2"]);
+        assert_eq!(
+            texts(&visibility_cells(rows[0])),
+            ["index=web", "splunk", "—", "2", "read, not declared", ""]
+        );
+        // A rule the catalogue does not have is named by its UUID.
+        assert_eq!(
+            texts(&visibility_detail(Some(rows[0]), &catalogue, &report)),
+            [
+                "index=web  splunk",
+                "Read by rules, declared by no log source",
+                "splunk declares no log source, so the query checks do not warn about it.",
+                "Rules: First, r2",
+            ]
+        );
+        let declaring = undeclared(true);
+        assert_eq!(
+            texts(&visibility_detail(
+                Some(VisibilityRow::Undeclared(&declaring)),
+                &catalogue,
+                &report
+            )),
+            [
+                "index=web  splunk",
+                "Read by rules, declared by no log source",
+                "Rules: First, r2",
+            ]
+        );
+    }
+
+    #[test]
+    fn with_no_row_highlighted_the_detail_says_what_is_not_known() {
+        let catalogue = Catalogue::default();
+        let mut report = Visibility::default();
+        assert_eq!(
+            texts(&visibility_detail(None, &catalogue, &report)),
+            ["Highlight a log source to see its columns and the detections that use it."]
+        );
+        report.reads_unavailable = Some("the engine failed".into());
+        assert_eq!(
+            texts(&visibility_detail(None, &catalogue, &report)),
+            ["Datasets queries read are not known: the engine failed"]
+        );
+    }
+
+    #[test]
+    fn a_log_source_without_a_description_says_so_and_names_its_tenants() {
+        let source = LogSource {
+            name: "Syslog".into(),
+            system: "sentinel".into(),
+            tenants: owned(&["lab", "prod"]),
+            ..LogSource::default()
+        };
+        assert_eq!(
+            texts(&visibility_detail(
+                Some(VisibilityRow::Declared(&source)),
+                &Catalogue::default(),
+                &Visibility::default()
+            )),
+            [
+                "Syslog  sentinel",
+                "No description.",
+                "Tenants: lab, prod",
+                "Read by queries: none",
+                "Rules through signals: none",
+                "Objectives: none",
+                "No columns declared: the column checks cannot run on this source.",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tenant_box_names_six_rules_and_says_when_no_strategy_is_accepted() {
+        let card = PlatformCard {
+            platform: "splunk".into(),
+            enabled: true,
+            tenants: vec![TenantCard {
+                name: "lab".into(),
+                strategies: Vec::new(),
+                manual: false,
+                credentials: Vec::new(),
+                rules: (1..=8).map(|n| format!("r{n}")).collect(),
+            }],
+            rules: owned(&["r1"]),
+        };
+        assert_eq!(
+            texts(&platform_card(&card, None))[2..6],
+            [
+                "│ ╭─ lab ─",
+                "│ │ strategies  none",
+                "│ │ rules (8)   r1, r2, r3, r4, r5, r6 and 2 more",
+                "│ ╰─",
+            ]
+        );
+    }
+
+    fn finding(severity: &str, path: &[&str], message: &str) -> ConfigFinding {
+        ConfigFinding {
+            code: "code".into(),
+            severity: severity.into(),
+            message: message.into(),
+            field_path: owned(path),
+        }
+    }
+
+    #[test]
+    fn every_finding_of_a_setting_is_under_it_in_its_severity_s_colour() {
+        let item = ConfigFile {
+            key: "lint.toml".into(),
+            settings: vec![Setting {
+                path: "style".into(),
+                key: "style".into(),
+                shown: "stem".into(),
+                set_here: true,
+                description: String::new(),
+                secret: false,
+                variable: None,
+                variable_set: None,
+            }],
+            findings: vec![
+                finding("warning", &["style"], "first"),
+                finding("note", &["style"], "second"),
+            ],
+            ..ConfigFile::default()
+        };
+        let lines = file_view(&item, None, None);
+        assert_eq!(
+            texts(&lines)[4..],
+            [
+                "style  stem  set here",
+                "       ╰─ warning[code]: first",
+                "       ╰─ note[code]: second",
+            ]
+        );
+        assert_eq!(lines[5].spans[2].style, bold().fg(Color::Yellow));
+        assert_eq!(lines[6].spans[2].style, bold());
+    }
+
+    #[test]
+    fn a_configuration_that_could_not_be_read_shows_why_and_no_file_shows_nothing() {
+        let mut view = ConfigurationView::default();
+        assert!(configuration_detail(&view, None, false, None).is_empty());
+        assert!(configuration_detail(&view, Some("lint.toml"), true, None).is_empty());
+        view.problem = Some("deployment.toml: not a table".into());
+        let lines = configuration_detail(&view, Some("lint.toml"), false, None);
+        assert_eq!(texts(&lines), ["deployment.toml: not a table"]);
+        assert_eq!(lines[0].style.fg, Some(Color::Red));
+    }
+
+    #[test]
+    fn each_relation_stage_has_its_colour() {
+        assert_eq!(stage_style("sequence"), bold().fg(Color::White));
+        assert_eq!(stage_style("atomicity"), Style::new().fg(Color::Magenta));
+        assert_eq!(stage_style("support"), Style::new().fg(Color::Cyan));
+        assert_eq!(stage_style("other"), Style::new());
+    }
+
+    fn link(source: &str, target: &str, stage: &str, label: &'static str) -> ChainEdge {
+        ChainEdge {
+            source: source.into(),
+            target: target.into(),
+            stage: stage.into(),
+            label,
+            relations: Vec::new(),
+            descriptions: Vec::new(),
+            merged: false,
+            missing: false,
+            directed: true,
+        }
+    }
+
+    /// Threats `names`, chained by `edges`.
+    fn chained(names: &[(&str, &str)], edges: Vec<ChainEdge>) -> Catalogue {
+        let mut catalogue = Catalogue::default();
+        for (uuid, name) in names {
+            entry(&mut catalogue, Kind::Threat, uuid, name);
+        }
+        catalogue.chains = edges;
+        catalogue
+    }
+
+    #[test]
+    fn the_chain_is_drawn_around_the_first_threat_that_has_a_link() {
+        let names = [("a", "Alpha"), ("b", "Bravo"), ("c", "Charlie")];
+        let mut chains = Chains::default();
+        chains.show(
+            &chained(&names, vec![link("c", "b", "sequence", "then")]),
+            None,
+        );
+        assert_eq!(chains.focus.as_deref(), Some("b"));
+        let mut chains = Chains::default();
+        chains.show(&chained(&names, Vec::new()), None);
+        assert_eq!(chains.focus.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn the_hops_stay_between_one_and_the_most_and_l_takes_each_stage_in_turn() {
+        let catalogue = chained(&[("a", "Alpha")], Vec::new());
+        let mut chains = Chains::default();
+        chains.show(&catalogue, None);
+        let hops: Vec<usize> = [true, true, true, true, false, false, false, false]
+            .into_iter()
+            .map(|more| {
+                chains.change_hops(&catalogue, more);
+                chains.hops
+            })
+            .collect();
+        assert_eq!(hops, [2, 3, 4, 4, 3, 2, 1, 1]);
+        let stages: Vec<Option<&str>> = (0..4)
+            .map(|_| {
+                chains.cycle_stage(&catalogue);
+                chains.stage
+            })
+            .collect();
+        assert_eq!(
+            stages,
+            [Some("sequence"), Some("atomicity"), Some("support"), None]
+        );
+    }
+
+    #[test]
+    fn with_nothing_drawn_centre_and_the_arrows_do_nothing() {
+        let catalogue = chained(&[("a", "Alpha")], Vec::new());
+        let mut chains = Chains::default();
+        chains.centre(&catalogue);
+        chains.step(&catalogue, 1);
+        assert_eq!(chains, Chains::default());
+        chains.selected = Some("a".into());
+        chains.centre(&catalogue);
+        assert_eq!(chains.focus.as_deref(), Some("a"));
+    }
+
+    /// The neighbourhood of `focus`, `hops` links out: `a` has two
+    /// techniques, one covered; `b` one rule and its one technique covered.
+    fn around(focus: &str, edges: &[ChainEdge], hops: usize) -> Neighbourhood {
+        let names = [("a", "Alpha"), ("b", "Bravo"), ("c", "Charlie")]
+            .map(|(uuid, name)| (uuid.to_owned(), name.to_owned()))
+            .into_iter()
+            .collect();
+        neighbourhood(
+            focus,
+            edges,
+            Facts {
+                names: &names,
+                rules: &HashMap::from([("b".to_owned(), 1), ("c".to_owned(), 2)]),
+                techniques: &HashMap::from([("a".to_owned(), (1, 2)), ("b".to_owned(), (1, 1))]),
+            },
+            hops,
+            None,
+        )
+    }
+
+    #[test]
+    fn the_header_counts_what_is_beyond_and_says_when_nothing_is_linked() {
+        let edges = [
+            link("a", "b", "sequence", "then"),
+            link("b", "c", "sequence", "then"),
+            link("b", "d", "support", "enables"),
+        ];
+        let chains = Chains::default();
+        assert_eq!(
+            texts(&chains_header(&around("a", &edges[..2], 1), &chains))[1],
+            "sequence 1  atomicity 0  support 0   1 more threat beyond"
+        );
+        assert_eq!(
+            texts(&chains_header(&around("a", &edges, 1), &chains))[1],
+            "sequence 1  atomicity 0  support 0   2 more threats beyond"
+        );
+        assert_eq!(
+            texts(&chains_header(&around("a", &[], 1), &chains)),
+            [
+                "Alpha   1 hop (+/-)   relations: all (l)",
+                "sequence 0  atomicity 0  support 0",
+                "This threat chains to no other at this distance.",
+            ]
+        );
+        assert_eq!(
+            texts(&chains_links(&around("a", &[], 1), None)),
+            ["No chaining links at this distance."]
+        );
+    }
+
+    #[test]
+    fn links_say_when_both_ends_wrote_them_and_when_one_names_no_threat() {
+        let mut both = link("a", "b", "support", "synergizes with");
+        both.merged = true;
+        both.directed = false;
+        let mut dangling = link("a", "d", "atomicity", "implemented by");
+        dangling.missing = true;
+        assert_eq!(
+            texts(&chains_links(&around("a", &[both, dangling], 1), None)),
+            [
+                "",
+                "atomicity (1)",
+                "Alpha  ─implemented by─▶  d  (names no threat)",
+                "",
+                "support (1)",
+                "Alpha  ─synergizes with◀─▶  Bravo  (written from both ends)",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_shorter_column_is_padded_and_what_is_outside_the_sequence_is_beside() {
+        // `a` then `b` and `c`; `d`, no threat of the catalogue, supports `a`.
+        let edges = [
+            link("a", "b", "sequence", "then"),
+            link("a", "c", "sequence", "then"),
+            link("d", "a", "support", "enables"),
+        ];
+        let lines = chains_flow(&around("a", &edges, 1), Some("c"));
+        assert_eq!(
+            texts(&lines),
+            [
+                "╭─Alpha──────────────────────╮     ╭─Bravo──────────────────────╮",
+                "│ 0 rules                    │ ──▶ │ 1 rule                     │",
+                "│ 1/2 techniques             │     │ 1/1 techniques             │",
+                "╰────────────────────────────╯     ╰────────────────────────────╯",
+                "                                   ╭─Charlie────────────────────╮",
+                "                                   │ 2 rules                    │",
+                "                                   │                            │",
+                "                                   ╰────────────────────────────╯",
+                "Linked, outside the sequence",
+                "╭─d──────────────────────────╮",
+                "│ not in the catalogue       │",
+                "│                            │",
+                "╰────────────────────────────╯",
+            ]
+        );
+        // Some techniques uncovered are yellow, all covered green; a step no
+        // rule detects is red, the highlighted box yellow.
+        let styled = |row: usize, text: &str| {
+            lines[row]
+                .spans
+                .iter()
+                .find(|span| span.content == text)
+                .map(|span| span.style.fg)
+        };
+        assert_eq!(styled(2, "1/2 techniques"), Some(Some(Color::Yellow)));
+        assert_eq!(styled(2, "1/1 techniques"), Some(Some(Color::Green)));
+        assert_eq!(lines[1].spans[0].style.fg, Some(Color::Red));
+        assert_eq!(lines[4].spans[2].style.fg, Some(Color::Yellow));
+    }
 }
