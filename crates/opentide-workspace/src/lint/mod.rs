@@ -832,6 +832,9 @@ struct Record {
     placeholders: Vec<Marked>,
     /// Its allow comments.
     comments: Vec<Allow>,
+    /// Whether it is in a subfolder of an object folder, where only
+    /// [`codes::NESTED`] is looked for.
+    nested: bool,
     text: Option<String>,
     /// `text`'s parse, kept until the queries check of the record's chunk
     /// has read it (#1233).
@@ -1033,7 +1036,8 @@ fn lint_with(
             .as_deref()
             .is_none_or(|files| crate::paths::any_is(files, path))
     };
-    let nested: Vec<&PathBuf> = nested.iter().filter(|p| in_scope(p)).collect();
+    let nested = nested.iter().filter(|p| in_scope(p));
+    let nested = nested_records(fs, &target, nested, &selected);
     let every = reported.is_none() || selected.contains(&LintCheck::Filenames);
     let recommended = selected.contains(&LintCheck::Recommended);
     let query_check = options
@@ -1065,15 +1069,7 @@ fn lint_with(
         Ok(queried) => queried,
         Err(refused) => return refused_with_warnings(*refused, selected, config),
     };
-    // A run that read every object file forgets the ones that are gone. One
-    // that read only the files it reports on keeps the others: a kept record
-    // stands only for the document it was made from, so one of a file gone
-    // is never used, and the next run over every file forgets it.
-    if let Some(cache) = cache
-        && candidates.len() == object_files.len()
-    {
-        cache.retain(parses);
-    }
+    forget_gone(cache, parses, candidates.len() == object_files.len());
     let shown: Vec<usize> = (0..records.len())
         .filter(|&index| in_scope(&records[index].path))
         .collect();
@@ -1086,10 +1082,9 @@ fn lint_with(
     };
     let engine_at = findings.len();
     if selected.contains(&LintCheck::Filenames) {
-        let naming = Naming {
-            stems: kept_stems.unwrap_or_else(|| made_stems(&records, config, cache)),
-            filenames: &config.filenames,
-        };
+        let stems = kept_stems.unwrap_or_else(|| made_stems(&records, config, cache));
+        let filenames = &config.filenames;
+        let naming = Naming { stems, filenames };
         let mut named = filename_findings(
             fs,
             writer.filter(|_| options.fix),
@@ -1099,8 +1094,7 @@ fn lint_with(
             &naming,
             reported,
         );
-        let nested = nested.iter();
-        named.extend(nested.map(|path| nested_finding(&target, folders, path)));
+        named.extend(nested.iter().map(|it| nested_finding(&target, folders, it)));
         judge.drafts(&mut named, &objects);
         findings.extend(named);
         rewrite_renamed_paths(&mut findings, &mut engine, &target);
@@ -1109,7 +1103,12 @@ fn lint_with(
     // is there now is read.
     let held = writer.map_or(parses, |_| Parses::new());
     let all = finish_findings(fs, held, &target, findings, engine, engine_at);
-    let mut all = allow::settle(fs, &target, all, (&records, &shown), &selected, &judge);
+    let commented: Vec<&Record> = shown
+        .iter()
+        .map(|&at| &records[at])
+        .chain(&nested)
+        .collect();
+    let mut all = allow::settle(fs, &target, all, &commented, &selected, &judge);
     all.findings = match loading.whole(all.findings, object_files, &selected, config) {
         Ok(findings) => findings,
         Err(report) => return *report,
@@ -1119,6 +1118,35 @@ fn lint_with(
     result.skipped = unjudged(config);
     warn_first(&mut result, config);
     result
+}
+
+/// Has `cache` forget the object files that are gone, after a run that read
+/// `every` one. One that read only the files it reports on keeps the others: a
+/// kept record stands only for the document it was made from, so one of a file
+/// gone is never used, and the next run over every file forgets it.
+// unproved(no-decision): one call, for a run over every file
+fn forget_gone(cache: Option<&RecordCache>, parses: Parses<'_>, every: bool) {
+    if let Some(cache) = cache.filter(|_| every) {
+        cache.retain(parses);
+    }
+}
+
+/// The files of `paths`, each in a subfolder of an object folder, when a check
+/// of `selected` looks for them.
+// unproved(no-decision): each file is loaded by `load_record`
+fn nested_records<'p>(
+    fs: &dyn FileSystem,
+    target: &Path,
+    paths: impl Iterator<Item = &'p PathBuf>,
+    selected: &[LintCheck],
+) -> Vec<Record> {
+    paths
+        .filter(|_| selected.contains(&LintCheck::Filenames))
+        .map(|path| Record {
+            nested: true,
+            ..load_record(fs, target, path, None, false)
+        })
+        .collect()
 }
 
 /// How the files of a run are to be named.
@@ -1416,9 +1444,10 @@ impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
         let mut found = engine_findings(checked, target, selected, config)?;
         found.retain(|finding| finding.subject.is_some());
         let found = judge.engine(found, &facts_of(&records, &every));
+        let commented: Vec<&Record> = records.iter().collect();
         // No check: what is wrong with a comment there is not this run's to say, and `fold`
         // would leave it out, as it is about no subject.
-        let settled = allow::settle(fs, target, found, (&records, &every), &[], judge);
+        let settled = allow::settle(fs, target, found, &commented, &[], judge);
         Ok(settled.findings)
     }
 }
@@ -2778,22 +2807,26 @@ fn rewrite_renamed_paths(findings: &mut [Draft], engine: &mut [LintFinding], roo
 
 /// One YAML file in a subfolder of an object folder.
 // unproved(pending #5360)
-fn nested_finding(root: &Path, folders: &[ObjectFolder], path: &Path) -> Draft {
+fn nested_finding(root: &Path, folders: &[ObjectFolder], record: &Record) -> Draft {
     // The innermost, where one object folder lies in another.
     let folder = folders
         .iter()
         .map(|folder| folder.path.as_path())
-        .filter(|folder| path.starts_with(folder))
+        .filter(|folder| record.path.starts_with(folder))
         .max_by_key(|folder| folder.components().count())
         .map(|folder| shown_folder(root, folder))
         .unwrap_or_default();
-    let relative = relative(root, path);
+    let relative = &record.relative;
     let message = format!(
         "{relative} is in a subfolder of {folder} and is not an object instance: it is not \
          indexed, validated, shared, documented or deployed (opentide reads only files \
          directly in {folder}; see {NESTED_OBJECTS_ISSUE})"
     );
-    Draft::bare(relative, message, codes::NESTED)
+    let line = record.key_lines.values().next().copied();
+    Draft {
+        uuid: None,
+        ..Draft::new(record, message, codes::NESTED, None, line)
+    }
 }
 
 fn plural(count: usize, noun: &str) -> String {

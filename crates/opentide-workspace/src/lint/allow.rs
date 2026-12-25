@@ -82,7 +82,10 @@ pub(super) fn looks_for(
         return false;
     };
     let platform = platform.filter(|_| lint.judged == Judged::Block);
+    // The queries check leaves an error to `validate`.
+    let of_validate = lint.check == LintCheck::Queries.name() && lint.level == Level::Error;
     lint.is_reported()
+        && !of_validate
         && LintCheck::parse(&lint.check).is_some_and(|check| checks.contains(&check))
         && [false, true]
             .into_iter()
@@ -90,22 +93,21 @@ pub(super) fn looks_for(
 }
 
 /// Takes the findings that a comment allows out of `findings`, and adds those
-/// about the comments of the `reported` ones of `records` when the run has the `rules` check.
+/// about the comments of `records`, the files the run reports on, when the run has the `rules` check.
 // unproved(library): the findings are grouped by the path of their file; which are allowed is
 // `opentide_schema::configuration::allow::split`'s, which is proved
 pub(super) fn settle(
     fs: &dyn FileSystem,
     target: &Path,
     findings: Vec<LintFinding>,
-    (records, reported): (&[Record], &[usize]),
+    records: &[&Record],
     checks: &[LintCheck],
     rule: &Judge<'_>,
 ) -> Settled {
     let mut by: Vec<Option<(String, usize)>> = vec![None; findings.len()];
     let mut sources = Sources::files(fs);
     let mut faults: Vec<LintFinding> = Vec::new();
-    let records = reported.iter().filter_map(|&at| records.get(at));
-    for record in records.filter(|record| !record.comments.is_empty()) {
+    for record in records.iter().filter(|record| !record.comments.is_empty()) {
         // Where `--fix` left the file.
         let path = findings
             .iter()
@@ -127,12 +129,13 @@ pub(super) fn settle(
             })
             .unzip();
         let judged = judge(&record.comments, &own, |code, comment| {
-            looks_for(
-                checks,
-                code,
-                comment.platform.as_deref(),
-                |platform, note| rule.level(code, platform, note, &record.facts),
-            )
+            (!record.nested || code == super::codes::NESTED)
+                && looks_for(
+                    checks,
+                    code,
+                    comment.platform.as_deref(),
+                    |platform, note| rule.level(code, platform, note, &record.facts),
+                )
         });
         for (at, comment) in places.into_iter().zip(judged.allowed) {
             by[at] = comment
