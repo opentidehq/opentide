@@ -30,6 +30,8 @@ use opentide_compile::backtest::{
 };
 use opentide_core::mask::mask_secrets;
 
+use crate::commands::slow_query::SlowQuery;
+
 /// What a redacted value becomes.
 pub const REDACTED: &str = "***";
 
@@ -75,6 +77,8 @@ pub struct Report {
     /// Every result, in the order the report lists them. Results at level
     /// `off` are in the JSON only.
     pub results: Vec<BacktestResult>,
+    /// The slow queries the run measured, in the order of the results.
+    pub lints: Vec<SlowQuery>,
     /// The UTC date of the run: an exception to merge expires `max_exception_days`
     /// after it.
     pub today: Date,
@@ -86,6 +90,47 @@ pub struct Report {
     pub version: String,
 }
 
+impl Report {
+    /// The slow queries, by platform, tenant and rule, with every secret
+    /// masked: the free texts are the rule's name, its path and its UUID.
+    pub fn masked_lints(&self) -> Vec<SlowQuery> {
+        let secrets = usable(&self.secrets);
+        let mut lints = self.lints.clone();
+        for lint in &mut lints {
+            lint.name = mask(&lint.name, &secrets);
+            let entry = &mut lint.finding.entry;
+            entry.path = mask(&entry.path, &secrets);
+            entry.uuid = entry.uuid.as_ref().map(|uuid| mask(uuid, &secrets));
+        }
+        lints.sort_by(|a, b| {
+            let key = |lint: &SlowQuery| {
+                let entry = &lint.finding.entry;
+                (
+                    entry.field_path.clone(),
+                    lint.tenant.clone(),
+                    entry.uuid.clone(),
+                )
+            };
+            key(a).cmp(&key(b))
+        });
+        lints
+    }
+}
+
+/// What a slow query says in a line: what it is on, and how long it ran.
+pub fn slow_text(lint: &SlowQuery) -> &str {
+    &lint.finding.diagnostic.message
+}
+
+/// The secrets a text can hold: an empty one would mask everything.
+fn usable(secrets: &[String]) -> Vec<&str> {
+    secrets
+        .iter()
+        .map(String::as_str)
+        .filter(|secret| !secret.is_empty())
+        .collect()
+}
+
 /// The report as text in `format`.
 pub fn emit(format: Format, report: &Report) -> String {
     let mut sorted = report.results.clone();
@@ -94,11 +139,12 @@ pub fn emit(format: Format, report: &Report) -> String {
         (a.platform, &a.tenant, &a.rule.uuid).cmp(&(b.platform, &b.tenant, &b.rule.uuid))
     });
     let results = redacted(&sorted, &report.secrets);
+    let lints = report.masked_lints();
     match format {
-        Format::Table => table::render(&results),
-        Format::Json => json::render(&report.window, &results),
-        Format::Markdown => markdown::render(report, &results),
-        Format::Sarif => sarif::render(report, &results),
+        Format::Table => table::render(&results, &lints),
+        Format::Json => json::render(&report.window, &results, &lints),
+        Format::Markdown => markdown::render(report, &results, &lints),
+        Format::Sarif => sarif::render(report, &results, &lints),
     }
 }
 
@@ -141,11 +187,7 @@ fn mask(text: &str, secrets: &[&str]) -> String {
 /// exception's name and owner, the override names a budget cites, the
 /// grouping keys, the cause) has its secrets masked. The tenant's name stays.
 pub fn redacted(results: &[BacktestResult], secrets: &[String]) -> Vec<BacktestResult> {
-    let secrets: Vec<&str> = secrets
-        .iter()
-        .map(String::as_str)
-        .filter(|secret| !secret.is_empty())
-        .collect();
+    let secrets = usable(secrets);
     results
         .iter()
         .map(|result| {

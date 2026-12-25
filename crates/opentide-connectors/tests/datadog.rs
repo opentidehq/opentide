@@ -2053,14 +2053,16 @@ async fn the_live_check_of_a_search_keeps_the_event_it_read() {
         .and(path(SEARCH))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "data": [event("e1")],
+            "meta": {"elapsed": 132, "status": "done"},
         })))
         .expect(1)
         .mount(&stand.server)
         .await;
     let request = QueryRequest::new("source:okta", "datadog", window());
-    let check = datadog::check_query(&stand.session(), &request)
+    let (check, run_time) = datadog::check_query(&stand.session(), &request)
         .await
         .unwrap();
+    assert_eq!(run_time, Some(std::time::Duration::from_millis(132)));
     let result = check.result.expect("the search's answer");
     assert_eq!(result.language.as_deref(), Some("datadog"));
     assert_eq!(result.rows.len(), 1);

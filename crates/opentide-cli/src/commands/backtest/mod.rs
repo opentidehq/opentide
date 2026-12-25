@@ -23,6 +23,7 @@ use opentide_schema::configuration::backtest::BacktestConfig;
 use opentide_schema::vocab::Vocabularies;
 
 use super::result::ExitCode;
+use super::slow_query::{self, Measured, SlowQuery};
 use super::{Report, placement};
 use crate::env::Env;
 use crate::envelope::{Failure, code};
@@ -517,17 +518,51 @@ fn run_measure(
         Err(error) => return Err(Box::new(Report::error(COMMAND, error.to_string()))),
     };
     let missing = samples_missing(request.samples, &results);
+    let lints = slow_queries(workspace, selected, &routed.entries, &results);
     let mut report = report::report(
         args,
         request,
         window,
         results,
+        lints,
         secrets(owned, routed, &environment),
         config.backtest.max_exception_days,
         cx,
     );
     report.warnings.extend(missing);
     Ok(report)
+}
+
+/// The `query_slow_measured` findings of `results`, which are those of
+/// `entries` in their order: a run of the rule that the platform says took
+/// longer than the team's `max_runtime`.
+fn slow_queries(
+    workspace: &opentide_workspace::Workspace,
+    selected: &select::Selected,
+    entries: &[route::Entry],
+    results: &[opentide_compile::backtest::BacktestResult],
+) -> Vec<SlowQuery> {
+    let Some(budget) = slow_query::budget(workspace) else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .zip(results)
+        .filter_map(|(entry, result)| {
+            let platform = result.platform.as_str();
+            let rule = selected.rules.get(entry.candidate)?.rule()?;
+            budget.finding(&Measured {
+                path: result.rule.path.clone(),
+                line: super::validate_live::query_line(rule, platform),
+                uuid: Some(result.rule.uuid.clone()),
+                name: result.rule.name.clone(),
+                platform: platform.to_owned(),
+                in_block: true,
+                tenant: result.tenant.clone(),
+                run_time: result.measurement.slowest_run?,
+            })
+        })
+        .collect()
 }
 
 /// The warnings of a run that asked for grouping keys (`--samples N`) and

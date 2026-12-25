@@ -348,6 +348,8 @@ impl ExabeamBacktest {
             observations,
             truncated: gathered.extent.truncated(),
             partial: gathered.extent.partial(),
+            // The API documents no run time.
+            run_time: None,
         })
     }
 
@@ -421,6 +423,8 @@ impl ExabeamBacktest {
                 .collect(),
             truncated: gathered.extent.truncated(),
             partial: gathered.extent.partial(),
+            // The API documents no run time.
+            run_time: None,
         })
     }
 

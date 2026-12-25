@@ -112,6 +112,7 @@ use crate::connector::{BoxFuture, TenantContext, TimeWindow};
 use crate::entra;
 use crate::error::ConnectorError;
 use crate::retry::Attempt;
+use crate::run_time::{self, Total};
 use crate::segment::seg;
 use crate::sentinel::{CREDENTIALS, LOGS_ENDPOINT, LOGS_SCOPE, PLATFORM, serialize_iso};
 use crate::token::TokenCache;
@@ -256,6 +257,7 @@ impl SentinelBacktest {
                 .map_err(|_| unreadable(&tenant))?,
             truncated: joined.extent.truncated(),
             partial: joined.extent.partial(),
+            run_time: joined.run_time.get(),
         })
     }
 
@@ -279,6 +281,7 @@ impl SentinelBacktest {
                 .map_err(|_| unreadable(&tenant))?,
             truncated: joined.extent.truncated(),
             partial: joined.extent.partial(),
+            run_time: joined.run_time.get(),
         })
     }
 
@@ -412,7 +415,8 @@ impl SentinelBacktest {
             .header("Accept", "application/json")
             .secret_header("Authorization", format!("Bearer {}", token.expose()))
             .header("Content-Type", "application/json")
-            .header("Prefer", format!("wait={wait}"))
+            // The statistics hold how long the query ran.
+            .header("Prefer", format!("wait={wait}, include-statistics=true"))
             .body(bytes.to_vec())
             .build()
             .map_err(|error| ConnectorError::Setup {
@@ -469,10 +473,12 @@ impl SentinelBacktest {
         let mut table = Table::default();
         let parts = chunks(span, chunk);
         let mut read = Parts::new(parts.len());
+        let mut run_time = Total::new();
         for part in parts {
             let text = build(part).ok_or_else(|| unplaceable(&cx.tenant.label.tenant))?;
             let reply = self.query(cx, &text, Some(api_span(clock, part))).await?;
             let extent = reply.extent();
+            run_time.add(run_time::sentinel(reply.statistics.as_ref()));
             let mut answered = reply.into_table();
             if table.columns.is_empty() {
                 table.columns = std::mem::take(&mut answered.columns);
@@ -488,6 +494,7 @@ impl SentinelBacktest {
         Ok(Joined {
             table,
             extent: read.extent(),
+            run_time,
         })
     }
 }
@@ -497,6 +504,7 @@ impl SentinelBacktest {
 struct Joined {
     table: Table,
     extent: Extent,
+    run_time: Total,
 }
 
 /// What one query came to: an answer, or the server's own limit (a `504`, or
@@ -587,6 +595,8 @@ struct Reply {
     error: Option<Json>,
     #[serde(default)]
     tables: Vec<Json>,
+    #[serde(default)]
+    statistics: Option<Json>,
     /// The server's own limit cut the query (a `504`, or the request's
     /// timeout): no table at all, and the count is a lower bound.
     #[serde(skip)]
@@ -835,6 +845,7 @@ mod tests {
         Reply {
             error: error.map(|text| serde_json::from_str(text).unwrap()),
             tables: Vec::new(),
+            statistics: None,
             gateway_cut: false,
         }
     }

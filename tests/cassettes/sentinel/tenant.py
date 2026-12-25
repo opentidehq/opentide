@@ -26,7 +26,9 @@ ones the Python suite mocks (``tests/test_platforms/test_sentinel_deployer.py``,
 - Log Analytics ``query``: one table of the columns a ``| project`` names; a
   ``// partial`` query answers with its rows and an error (a partial result),
   ``// tables`` with two tables, ``whre`` is a syntax error (400) with the parser's
-  message nested in ``innererror``, ``// forbidden`` a 403.
+  message nested in ``innererror``, ``// forbidden`` a 403. A request that prefers
+  ``include-statistics=true`` also gets how long the query ran (#5138): 120.5
+  seconds for one of ``SecurityEvent``, a quarter of a second for the others.
 
 Standard library only; deterministic answers.
 """
@@ -414,6 +416,9 @@ class Handler(BaseHTTPRequestHandler):
                         {"code": "EngineError", "message": "Query result set exceeded the limit."}
                     ],
                 }
+            if "include-statistics=true" in self.headers.get("Prefer", ""):
+                seconds = 120.5 if "SecurityEvent" in text else 0.25
+                answer["statistics"] = {"query": {"executionTime": seconds}}
             self._send(200, answer)
             return
         rule = re.search(r"/providers/Microsoft\.SecurityInsights/alertRules(?:/([^/]+))?$", path)

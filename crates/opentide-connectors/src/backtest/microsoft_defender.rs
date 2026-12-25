@@ -470,6 +470,8 @@ impl DefenderBacktest {
                 .map_err(|_| unreadable(&tenant))?,
             truncated: joined.extent.truncated(),
             partial: joined.extent.partial(),
+            // The API documents no run time.
+            run_time: None,
         })
     }
 
@@ -493,6 +495,8 @@ impl DefenderBacktest {
                 .map_err(|_| unreadable(&tenant))?,
             truncated: joined.extent.truncated(),
             partial: joined.extent.partial(),
+            // The API documents no run time.
+            run_time: None,
         })
     }
 

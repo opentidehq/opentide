@@ -113,6 +113,7 @@ use crate::answer::Answer;
 use crate::connector::{BoxFuture, TenantContext, TimeWindow, utc_z};
 use crate::elastic::{Client, Elastic, PLATFORM, client, utc_ms};
 use crate::error::{ConnectorError, is_inconclusive};
+use crate::run_time;
 use crate::segment::seg;
 
 /// What this file's code must not contain: the names of the platform's write
@@ -988,6 +989,7 @@ async fn native(
         );
         let preview = read(&answer, tenant, "rule preview").map_err(|error| refusal.of(error))?;
         let found = scan_logs(&preview);
+        out.slowest_run = out.slowest_run.max(found.slowest_run);
         if let Some(error) = found.error(tenant, &refusal) {
             return Err(error);
         }
@@ -1056,6 +1058,8 @@ struct Logs {
     /// Any other warning: an index pattern that matches nothing, a shard
     /// failure, a job that is not started.
     other_warning: bool,
+    /// The longest `duration` of a run.
+    slowest_run: Option<Duration>,
 }
 
 impl Logs {
@@ -1124,6 +1128,7 @@ fn scan_logs(preview: &Value) -> Logs {
         .and_then(Value::as_array)
         .map_or(&[][..], Vec::as_slice);
     for log in logs {
+        found.slowest_run = found.slowest_run.max(run_time::elastic_preview(log));
         let list = |key: &str| {
             log.get(key)
                 .and_then(Value::as_array)
@@ -1463,6 +1468,7 @@ async fn rows(cx: TenantContext<'_>, request: &RowsRequest) -> Result<Rows, Conn
         // only sign of a cut one: a count at the cap is a lower bound.
         let mut rows = observations(hits, request, limit, tenant, request_partial(&value))?;
         rows.truncated |= hits.len() >= limit;
+        rows.run_time = run_time::elastic(&value);
         return Ok(rows);
     }
     // `size` may not pass Elasticsearch's `max_result_window` (10,000, `limit`
@@ -1485,6 +1491,7 @@ async fn rows(cx: TenantContext<'_>, request: &RowsRequest) -> Result<Rows, Conn
         .and_then(Value::as_array)
         .ok_or_else(|| unreadable(tenant, "Lucene replay"))?;
     let mut rows = observations(hits, request, limit, tenant, request_partial(&value))?;
+    rows.run_time = run_time::elastic(&value);
     let total = value.pointer("/hits/total/value").and_then(Value::as_u64);
     rows.truncated |= total.is_some_and(|total| total > u64::try_from(limit).unwrap_or(u64::MAX));
     Ok(rows)
@@ -1525,6 +1532,7 @@ fn observations(
         observations,
         truncated: hits.len() > limit,
         partial,
+        run_time: None,
     })
 }
 
@@ -1581,6 +1589,7 @@ fn esql_rows(
         observations,
         truncated: values.len() > limit,
         partial: request_partial(value),
+        run_time: run_time::elastic(value),
     })
 }
 
@@ -1706,6 +1715,7 @@ fn lucene_bins(value: &Value, request: &BinsRequest, tenant: &str) -> Result<Bin
         bins: out,
         truncated,
         partial: request_partial(value),
+        run_time: run_time::elastic(value),
     })
 }
 
@@ -1751,6 +1761,7 @@ fn esql_bins(value: &Value, request: &BinsRequest, tenant: &str) -> Result<Bins,
         bins,
         truncated: values.len() > cap,
         partial: request_partial(value),
+        run_time: run_time::elastic(value),
     })
 }
 
@@ -1982,6 +1993,7 @@ mod tests {
             scan_logs(&preview),
             Logs {
                 privilege: true,
+                slowest_run: Some(Duration::ZERO),
                 ..Logs::default()
             }
         );

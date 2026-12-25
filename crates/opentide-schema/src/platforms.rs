@@ -200,6 +200,20 @@ pub enum BacktestSupport {
     Available(Fidelity),
 }
 
+/// Which checks on a tenant learn how long a query of a rule ran, from the
+/// platform's own answer (the `query_slow_measured` lint).
+#[verus_verify]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunTime {
+    /// The platform's documented answers hold no run time.
+    Unreported,
+    /// `opentide backtest` alone: no tenant check, or one that does not run
+    /// the rule.
+    Backtest,
+    /// `opentide validate query --live` and `opentide backtest`.
+    LiveAndBacktest,
+}
+
 /// How a platform realises an exclusion (exclusions 1.0, "Modes per
 /// platform").
 #[verus_verify]
@@ -281,6 +295,8 @@ pub struct Platform {
     /// covers one kind of rule only (HarfangLab's Sigma, not YARA; Elastic's,
     /// not machine learning) says that mode.
     pub exclusions: ExclusionSupport,
+    /// Which checks on a tenant learn how long a rule's query ran.
+    pub run_time: RunTime,
 }
 
 #[verus_verify]
@@ -398,6 +414,7 @@ pub exec const PLATFORMS: &[Platform]
             query_file_suffixes: &["kql"],
             backtest: BacktestSupport::Available(Fidelity::Replayed),
             exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
+            run_time: RunTime::LiveAndBacktest,
         },
         Platform {
             id: "microsoft_defender",
@@ -415,6 +432,7 @@ pub exec const PLATFORMS: &[Platform]
             query_file_suffixes: &["kql"],
             backtest: BacktestSupport::Available(Fidelity::Replayed),
             exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
+            run_time: RunTime::Unreported,
         },
         Platform {
             id: "splunk",
@@ -432,6 +450,7 @@ pub exec const PLATFORMS: &[Platform]
             query_file_suffixes: &["spl"],
             backtest: BacktestSupport::Available(Fidelity::Replayed),
             exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
+            run_time: RunTime::Backtest,
         },
         Platform {
             id: "sentinel_one",
@@ -453,6 +472,7 @@ pub exec const PLATFORMS: &[Platform]
             query_file_suffixes: &["s1ql"],
             backtest: BacktestSupport::Available(Fidelity::Estimated),
             exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
+            run_time: RunTime::Unreported,
         },
         Platform {
             id: "crowdstrike",
@@ -470,6 +490,7 @@ pub exec const PLATFORMS: &[Platform]
             query_file_suffixes: &["cql"],
             backtest: BacktestSupport::Available(Fidelity::Replayed),
             exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
+            run_time: RunTime::Backtest,
         },
         Platform {
             id: "harfanglab",
@@ -496,6 +517,7 @@ pub exec const PLATFORMS: &[Platform]
             query_file_suffixes: &["yar", "yara", "sigma", "yml", "yaml"],
             backtest: BacktestSupport::Unsupported,
             exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
+            run_time: RunTime::Unreported,
         },
         Platform {
             id: "carbon_black_cloud",
@@ -513,6 +535,7 @@ pub exec const PLATFORMS: &[Platform]
             query_file_suffixes: &["lucene"],
             backtest: BacktestSupport::Available(Fidelity::Estimated),
             exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
+            run_time: RunTime::Unreported,
         },
         Platform {
             id: "elastic",
@@ -530,6 +553,7 @@ pub exec const PLATFORMS: &[Platform]
             query_file_suffixes: &["esql", "eql", "kuery", "lucene"],
             backtest: BacktestSupport::Available(Fidelity::Native),
             exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
+            run_time: RunTime::LiveAndBacktest,
         },
         Platform {
             id: "sysdig",
@@ -548,6 +572,7 @@ pub exec const PLATFORMS: &[Platform]
             query_file_suffixes: &["falco"],
             backtest: BacktestSupport::Unsupported,
             exclusions: ExclusionSupport::Available(ExclusionMode::Native),
+            run_time: RunTime::Unreported,
         },
         Platform {
             id: "bitdefender",
@@ -571,6 +596,7 @@ pub exec const PLATFORMS: &[Platform]
             query_file_suffixes: &["yar", "yara"],
             backtest: BacktestSupport::Unsupported,
             exclusions: ExclusionSupport::Unsupported,
+            run_time: RunTime::Unreported,
         },
         Platform {
             id: "graylog",
@@ -597,6 +623,7 @@ pub exec const PLATFORMS: &[Platform]
             query_file_suffixes: &["lucene"],
             backtest: BacktestSupport::Available(Fidelity::Replayed),
             exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
+            run_time: RunTime::Unreported,
         },
         Platform {
             id: "exabeam",
@@ -627,6 +654,7 @@ pub exec const PLATFORMS: &[Platform]
             query_file_suffixes: &["exabeam"],
             backtest: BacktestSupport::Available(Fidelity::Replayed),
             exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
+            run_time: RunTime::Unreported,
         },
         Platform {
             id: "google_secops",
@@ -655,6 +683,7 @@ pub exec const PLATFORMS: &[Platform]
             query_file_suffixes: &["yaral", "yl2"],
             backtest: BacktestSupport::Available(Fidelity::Native),
             exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
+            run_time: RunTime::Unreported,
         },
         Platform {
             id: "datadog",
@@ -679,6 +708,7 @@ pub exec const PLATFORMS: &[Platform]
             query_file_suffixes: &["datadog"],
             backtest: BacktestSupport::Available(Fidelity::Estimated),
             exclusions: ExclusionSupport::Available(ExclusionMode::Inline),
+            run_time: RunTime::Backtest,
         },
     ]
 }
@@ -1056,6 +1086,26 @@ pub fn query_file_suffixes_of(id: Option<&str>) -> Vec<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    /// The platforms that say how long a query ran, as the page of
+    /// `query_slow_measured` lists them.
+    #[test]
+    fn the_platforms_that_report_a_run_time_are_the_lint_pages() {
+        use super::RunTime;
+        let of = |run_time: RunTime| -> Vec<&str> {
+            let rows = super::PLATFORMS.iter();
+            rows.filter(|platform| platform.run_time == run_time)
+                .map(|platform| platform.id)
+                .collect()
+        };
+        let mut both = of(RunTime::LiveAndBacktest);
+        both.sort_unstable();
+        assert_eq!(both, ["elastic", "sentinel"]);
+        let mut backtest = of(RunTime::Backtest);
+        backtest.sort_unstable();
+        assert_eq!(backtest, ["crowdstrike", "datadog", "splunk"]);
+        assert_eq!(of(RunTime::Unreported).len(), 9);
+    }
+
     /// Each variant names its own row, in the table's order, and only the
     /// table's identifiers parse.
     #[test]

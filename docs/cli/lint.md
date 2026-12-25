@@ -150,6 +150,8 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
 
 `skipped` lists what the run could not judge, such as an override whose condition it cannot read yet, with the reason. In text, `--verbose` prints it.
 
+`lint` asks no tenant, so it lists `query_slow_measured` there too: once per `platform`, with the number of `blocks`. [`validate query --live`](./validate-query.md#slow-queries-and-timeouts) and [`backtest`](./backtest.md#output) report it.
+
 A filename mismatch adds `expected`, the path the file should have. Under `--fix` it adds `fixed`, and `from` when renamed. `fixed` is `false` if a file already exists at `expected`.
 
 <details>
@@ -200,7 +202,7 @@ enabled = true
 | `enabled` | Every check | `false` skips the check, unless `--check` names it |
 | `severity` | Every check | `error`, `warning`, `advisory` or `info` for all its findings |
 | `codes` | `[codes]`, `[<check>.codes]` | A [level per code](#level-per-code) or group |
-| `max_runtime` | `[queries]` | A duration such as `"60s"`. No check reads it yet |
+| `max_runtime` | `[queries]` | A duration such as `"60s"`. [`query_slow_measured`](./diagnostics.md#query_slow_measured) reports a query that ran longer on a tenant |
 | `overrides` | `[[overrides]]` | [Levels for some objects only](#levels-for-some-objects) |
 | `style`, `pattern` | `[filenames]` | The [filename convention](#filename-convention) |
 | `style`, `pattern` | `[filenames.<kind>]` | A [convention for one kind](#a-convention-per-object-kind) |

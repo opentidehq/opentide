@@ -687,6 +687,8 @@ impl CarbonBlackBacktest {
             observations,
             truncated: extent.truncated(),
             partial: extent.partial(),
+            // The API documents no run time.
+            run_time: None,
         })
     }
 }

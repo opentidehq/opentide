@@ -543,7 +543,42 @@ pub fn query_summary(result: &Json, message: Option<&str>) -> String {
         lines.extend(table(&["Tenant", "Queries"], &shown, rows.len()));
     }
     rejected_table(result, &mut lines);
+    slow_table(result, &mut lines);
     lines.join("\n") + "\n"
+}
+
+/// The queries that ran longer than the team's `max_runtime`: the query's file
+/// and line, the tenant and how long it ran.
+fn slow_table(result: &Json, lines: &mut Vec<String>) {
+    let Some(Json::Array(items)) = result.get("lints") else {
+        return;
+    };
+    let rows: Vec<Vec<String>> = items
+        .iter()
+        .map(|item| {
+            let field = |key: &str| item.get(key).and_then(Json::as_str).unwrap_or_default();
+            // `yaml_line` counts from 0, a reader from 1.
+            let place = match item.get("yaml_line").and_then(Json::as_u64) {
+                Some(line) => format!("{}:{}", field("path"), line + 1),
+                None => field("path").to_owned(),
+            };
+            vec![
+                cell(&place),
+                cell(field("tenant")),
+                cell(field("severity")),
+                cell(field("message")),
+            ]
+        })
+        .collect();
+    lines.push(String::new());
+    lines.push("**Slow queries**".to_owned());
+    lines.push(String::new());
+    let shown: Vec<Vec<String>> = rows.iter().take(MAX_ROWS).cloned().collect();
+    lines.extend(table(
+        &["Query", "Tenant", "Level", "Run time"],
+        &shown,
+        rows.len(),
+    ));
 }
 
 /// The queries a tenant rejected: the rule's file and line, the tenant and
@@ -833,6 +868,29 @@ mod tests {
         );
         let clean = Json::parse(r#"{"platform": "splunk", "status": "passed"}"#).unwrap();
         assert!(!query_summary(&clean, None).contains("Rejected"));
+        assert!(!query_summary(&clean, None).contains("Slow"));
+    }
+
+    #[test]
+    fn a_query_summary_lists_the_slow_queries_with_their_place() {
+        let result = Json::parse(
+            r#"{"platform": "sentinel", "status": "passed", "lints": [
+                {"path": "rules/a.yaml", "yaml_line": 8, "tenant": "lab",
+                 "severity": "advisory", "message": "The query ran for 2m"},
+                {"path": "b.kql", "yaml_line": null, "tenant": "<x>",
+                 "severity": "error", "message": "slow"}]}"#,
+        )
+        .unwrap();
+        let markdown = query_summary(&result, None);
+        assert!(
+            markdown.ends_with(
+                "\n**Slow queries**\n\n| Query | Tenant | Level | Run time |\n\
+                 |---|---|---|---|\n\
+                 | rules/a.yaml:9 | lab | advisory | The query ran for 2m |\n\
+                 | b.kql | &lt;x&gt; | error | slow |\n"
+            ),
+            "{markdown}"
+        );
     }
 
     #[test]

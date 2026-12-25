@@ -47,6 +47,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::query::{Configured, http_settings, log_unset, unset_credentials};
 use super::result::{CommandResult, ExitCode, Status};
+use super::slow_query::{self, Measured, SlowQuery};
 use super::validate_query::{Args, COMMAND};
 use super::{Report, placement};
 use crate::env::Env;
@@ -122,8 +123,8 @@ pub struct Live {
     pub result: CommandResult,
     /// The checklist's step, when the run reached the tenants.
     pub step: Option<Step>,
-    /// A `query_rejected` finding for each query a tenant refused, where
-    /// the rule is written, for the CI annotations.
+    /// A `query_rejected` finding for each query a tenant refused, and each
+    /// slow query, where the rule is written, for the CI annotations.
     pub findings: Vec<Diagnostic>,
 }
 
@@ -497,7 +498,7 @@ fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Conte
         Err(result) => return Live::of(*result),
     };
     if super::validate_query::live_searches(args) {
-        return searches::run(args, &owned.config, cx);
+        return searches::run(args, &owned.config, workspace, cx);
     }
     let runs = match run_strategies(args, platform, &owned) {
         Ok(runs) => runs,
@@ -561,16 +562,14 @@ fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Conte
     let (mut report, checked, refused) =
         check_batches(platform, &batches, timeout, cx, &compile_cx, root);
     step.seconds = started.elapsed().as_secs_f64();
-    let findings: Vec<Diagnostic>;
+    let mut findings = rejections(&report, workspace, cx.env);
     let mut result = match checked {
         Err(early) => {
             step.status = StepStatus::Failed;
-            findings = rejections(&report, workspace, cx.env);
             stopped_result(platform, early, &report, &reach, &refused)
         }
         Ok(()) => {
             report.refused = refused;
-            findings = rejections(&report, workspace, cx.env);
             // A run that rejected a query, or that a tenant refused, is no
             // tick (#1658, E8).
             step.status = if !report.refused.is_empty()
@@ -586,6 +585,8 @@ fn with_workspace(args: &Args, platform: &str, workspace: &Workspace, cx: &Conte
             }
         }
     };
+    let slow = slow_queries(platform, &report, workspace);
+    findings.extend(report_slow(&mut result, &slow, root, root, cx.env));
     harfanglab::say_unchecked(&mut result, yara);
     scoped(
         Live {
@@ -1092,6 +1093,54 @@ fn rejections(report: &CheckReport, workspace: &Workspace, env: &Env) -> Vec<Dia
         .collect()
 }
 
+/// A `query_slow_measured` finding for each query that the platform says ran
+/// longer than the team's `max_runtime`, logged as it is found.
+fn slow_queries(platform: &str, report: &CheckReport, workspace: &Workspace) -> Vec<SlowQuery> {
+    let Some(budget) = slow_query::budget(workspace) else {
+        return Vec::new();
+    };
+    let measured = report.checks.iter().filter_map(|check| {
+        let ran = check.ran?;
+        Some(Measured {
+            path: check.place.file.clone()?,
+            line: check.place.line,
+            uuid: ran.of_rule.then(|| check.rule.clone()),
+            name: check.name.clone(),
+            platform: platform.to_owned(),
+            in_block: ran.in_block,
+            tenant: check.tenant.clone(),
+            run_time: ran.time,
+        })
+    });
+    let found: Vec<SlowQuery> = measured
+        .filter_map(|measured| budget.finding(&measured))
+        .collect();
+    for lint in &found {
+        tracing::warn!(
+            detail = format!("{} on {}", lint.name, lint.tenant).as_str(),
+            warning = lint.finding.diagnostic.message.as_str(),
+            "query_slow_measured"
+        );
+    }
+    found
+}
+
+/// Puts the slow queries in `result`, and gives them as annotations of their
+/// files under `base`, redacted as [`rejections`] are.
+fn report_slow(
+    result: &mut CommandResult,
+    slow: &[SlowQuery],
+    base: &Path,
+    root: &Path,
+    env: &Env,
+) -> Vec<Diagnostic> {
+    slow_query::insert(&mut result.data, slow);
+    let redactor = crate::redact::workspace_redactor(&[root.to_path_buf()], env);
+    slow.iter()
+        .map(|lint| slow_query::annotation(lint, base, &redactor.redact(&lint.name)))
+        .collect()
+}
+
 /// The checks a tenant rejected, each with its rule's file and line, as
 /// `rejected`; `None` when no query was rejected.
 fn rejected_json(platform: &str, report: &CheckReport) -> Option<Json> {
@@ -1282,6 +1331,11 @@ impl Place {
     }
 }
 
+/// The line of the query of `rule` on `platform`, from 1.
+pub(crate) fn query_line(rule: &opentide_compile::Rule, platform: &str) -> Option<usize> {
+    Place::of(rule, platform).line
+}
+
 /// One rule's query, checked on one tenant (`RuleCheck`).
 #[derive(Clone, Debug)]
 struct RuleCheck {
@@ -1294,6 +1348,29 @@ struct RuleCheck {
     errors: Vec<String>,
     warnings: Vec<String>,
     code: Option<&'static str>,
+    /// How long the platform says the query ran.
+    ran: Option<Ran>,
+}
+
+/// A query's run on the tenant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Ran {
+    time: Duration,
+    /// Whether the query is a rule's, not a query file's.
+    of_rule: bool,
+    /// Whether it is the query of the rule's block, not of one of its hunts.
+    in_block: bool,
+}
+
+impl Ran {
+    /// The run of a block's query.
+    const fn block(time: Duration) -> Self {
+        Self {
+            time,
+            of_rule: true,
+            in_block: true,
+        }
+    }
 }
 
 impl RuleCheck {
@@ -1809,6 +1886,8 @@ enum Met<'b> {
         label: Option<String>,
         text: String,
         found: Box<Result<LiveCheck, ConnectorError>>,
+        /// How long the platform says the query ran.
+        run_time: Option<Duration>,
     },
 }
 
@@ -1902,17 +1981,22 @@ impl Asking<'_> {
                     cancel: &self.cancel,
                 };
                 let found = watched(
-                    self.validator.validate(context, &request),
+                    self.validator.validate_timed(context, &request),
                     &self.cancel,
                     self.cx.interrupted,
                 )
                 .await;
+                let (found, run_time) = match found {
+                    Ok((check, run_time)) => (Ok(check), run_time),
+                    Err(error) => (Err(error), None),
+                };
                 let step = streak.step(&found, platform, &tenant.name);
                 met.push(Met::Asked {
                     rule,
                     label: item.label.clone(),
                     text: request.text,
                     found: Box::new(found),
+                    run_time,
                 });
                 match step {
                     Ok(()) => {}
@@ -2001,7 +2085,7 @@ fn replay(
     let host = tenant_host(platform, tenant);
     let mut streak = Streak::new(platform, &tenant.name, &host, timeout);
     for met in met {
-        let (rule, label, text, found) = match met {
+        let (rule, label, text, found, run_time) = match met {
             Met::Unreadable { rule, error } => {
                 report
                     .checks
@@ -2017,7 +2101,8 @@ fn replay(
                 label,
                 text,
                 found,
-            } => (rule, label, text, found),
+                run_time,
+            } => (rule, label, text, found, run_time),
         };
         validating(rule, &tenant.name);
         let asked = Asked {
@@ -2028,7 +2113,10 @@ fn replay(
             timeout,
         };
         match asked.outcome(*found, &text, &mut streak) {
-            Ok(check) => report.checks.push(check),
+            Ok(check) => report.checks.push(RuleCheck {
+                ran: run_time.map(Ran::block),
+                ..check
+            }),
             // The tenant refused the check itself: its other rules
             // were not sent, the next tenant is checked (#1658, E8).
             Err(Early::Refused(refused)) => {
@@ -2248,6 +2336,7 @@ fn answered(
         errors: found.errors,
         warnings: found.warnings,
         code: None,
+        ran: None,
     }
 }
 
@@ -2318,6 +2407,7 @@ fn google_secops_outcome(
                 errors: check.errors,
                 warnings: check.warnings,
                 code: None,
+                ran: None,
             });
         }
         Err(refused @ ConnectorError::Authentication { .. }) => {
@@ -2505,6 +2595,7 @@ fn datadog_outcome(
                 errors: check.errors,
                 warnings: check.warnings,
                 code: None,
+                ran: None,
             });
         }
         Err(refused @ ConnectorError::Authentication { .. }) => {
@@ -2717,6 +2808,7 @@ fn rejected(
         errors: vec![error.to_owned()],
         warnings: Vec::new(),
         code: None,
+        ran: None,
     }
 }
 
@@ -2747,6 +2839,7 @@ fn unverified(
         errors: vec![error.to_owned()],
         warnings: Vec::new(),
         code: Some(QUERY_UNVERIFIED),
+        ran: None,
     }
 }
 
@@ -2780,6 +2873,7 @@ fn timed_out(
         errors: vec![error],
         warnings,
         code: Some(QUERY_CHECK_TIMEOUT),
+        ran: None,
     }
 }
 
@@ -2948,9 +3042,9 @@ async fn elastic_rule(
     compile: &opentide_compile::Context<'_>,
     now: jiff::Timestamp,
     warnings: &mut Vec<String>,
-) -> Result<(), RuleFailure> {
+) -> Result<Option<Duration>, RuleFailure> {
     let Some(raw) = rule.block("elastic") else {
-        return Ok(());
+        return Ok(None);
     };
     let block = opentide_compile::preview::config_dump(
         opentide_schema::platforms::PlatformId::Elastic,
@@ -3046,7 +3140,7 @@ async fn elastic_rule(
             errors.join("; ")
         )));
     }
-    Ok(())
+    Ok(preview.slowest_run())
 }
 
 /// What one Elastic rule's check came to: an answer, a refusal of the
@@ -3054,12 +3148,12 @@ async fn elastic_rule(
 fn elastic_outcome(
     run: &mut TenantRun<'_>,
     rule: &opentide_compile::Rule,
-    outcome: Result<(), RuleFailure>,
+    outcome: Result<Option<Duration>, RuleFailure>,
     warnings: Vec<String>,
     report: &mut CheckReport,
 ) -> Result<Next, Early> {
     match outcome {
-        Ok(()) => {
+        Ok(run_time) => {
             run.streak.answered();
             if rule.block("elastic").is_some() {
                 report.checks.push(RuleCheck {
@@ -3071,6 +3165,7 @@ fn elastic_outcome(
                     errors: Vec::new(),
                     warnings,
                     code: None,
+                    ran: run_time.map(Ran::block),
                 });
             }
         }
@@ -3107,6 +3202,7 @@ fn elastic_outcome(
                 errors: vec![error.clone()],
                 warnings,
                 code: None,
+                ran: None,
             });
             tracing::error!(
                 rule = rule.name.as_str(),
@@ -3310,6 +3406,7 @@ mod tests {
             errors: vec!["bad command".into()],
             warnings: Vec::new(),
             code: None,
+            ran: None,
         }
     }
 

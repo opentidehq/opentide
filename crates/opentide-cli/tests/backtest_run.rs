@@ -167,6 +167,8 @@ struct Scripted {
     refusing: Arc<Mutex<Vec<String>>>,
     /// How long each request takes.
     delay: Duration,
+    /// How long the tenant says a query of each event id ran.
+    run_times: HashMap<u32, Duration>,
     /// How many retention requests were asked.
     retention_calls: Arc<std::sync::atomic::AtomicUsize>,
     /// The sources each retention request was asked for.
@@ -191,6 +193,7 @@ impl Scripted {
             refused_text: None,
             refusing: Arc::default(),
             delay: Duration::ZERO,
+            run_times: HashMap::new(),
             retention_calls: Arc::default(),
             retention_asked: Arc::default(),
             reads_sources: false,
@@ -230,6 +233,14 @@ impl Scripted {
     fn retention_calls(&self) -> usize {
         self.retention_calls
             .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// How long the tenant says the query `text` ran.
+    fn run_time(&self, text: &str) -> Option<Duration> {
+        self.run_times
+            .iter()
+            .find(|(id, _)| text.contains(&id.to_string()))
+            .map(|(_, time)| *time)
     }
 
     /// Records the request, or the refusal.
@@ -353,6 +364,7 @@ impl Backtester for Scripted {
             tokio::time::sleep(self.delay).await;
             let per_day = self.serve(&cx, "rows", &request.text)?;
             Ok(Rows {
+                run_time: self.run_time(&request.text),
                 observations: events(per_day, &request.span)
                     .into_iter()
                     .map(|at| {
@@ -385,6 +397,7 @@ impl Backtester for Scripted {
                     .or_default() += 1;
             }
             Ok(Bins {
+                run_time: self.run_time(&request.text),
                 bins: counts
                     .into_iter()
                     .map(|(start, count)| Bin {
@@ -3179,4 +3192,82 @@ fn hygiene_measures_only_when_asked_and_goes_on_without_a_backtest() {
     let report = hygiene(ws.path(), &scripted, Some("400d"));
     assert_eq!(report.outcome.exit_code, ExitCode::Usage);
     assert_eq!(scripted.total(), 0);
+}
+
+// ---- slow queries (`query_slow_measured`) ----
+
+/// Two rules measured run by run on `prod`: a run of the first took 10
+/// seconds, one of the second two minutes.
+fn timed(lint: &str, args: Args) -> opentide_cli::commands::Report {
+    let ws = workspace(
+        &[
+            ("a", rule(1, &aggregating_block("PRODUCTION", 4688))),
+            ("b", rule(2, &aggregating_block("PRODUCTION", 4689))),
+        ],
+        "",
+    );
+    write(ws.path(), ".opentide/configurations/lint.toml", lint);
+    let scripted = Scripted {
+        run_times: HashMap::from([
+            (4688, Duration::from_secs(10)),
+            (4689, Duration::from_mins(2)),
+        ]),
+        ..Scripted::new(&[(4688, 2), (4689, 2)])
+    };
+    run(
+        ws.path(),
+        &scripted,
+        &Args {
+            tenants: vec!["prod".into()],
+            ..args
+        },
+    )
+}
+
+/// The lint's page: a run of two minutes is found with a `max_runtime` of 30
+/// seconds, on its own rule, and the run's results and exit code are as before.
+#[test]
+fn a_run_longer_than_max_runtime_is_a_slow_query() {
+    let report = timed("[queries]\nmax_runtime = \"30s\"\n", all());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(
+        rows(&report),
+        vec![
+            row(1, "prod", "within", "off"),
+            row(2, "prod", "within", "off")
+        ]
+    );
+    let lints = report.outcome.data["lints"].as_array().unwrap();
+    assert_eq!(lints.len(), 1, "{lints:?}");
+    let found = &lints[0];
+    assert_eq!(text(found, "code"), "query_slow_measured");
+    assert_eq!(text(found, "severity"), "advisory");
+    assert_eq!(text(found, "path"), "objects/rules/b.yaml");
+    assert_eq!(text(found, "uuid"), uuid(2));
+    assert_eq!(text(found, "tenant"), "prod");
+    assert_eq!(
+        text(found, "message"),
+        "The query ran for 2m, over the `max_runtime` of 30s"
+    );
+    // The line of the block's `query`, from 0.
+    assert_eq!(found.get("yaml_line"), Some(&Json::Int(14)));
+    assert_eq!(
+        found.get("field_path"),
+        Some(&Json::Array(vec![
+            Json::str("configurations"),
+            Json::str("sentinel")
+        ]))
+    );
+    assert_eq!(found.get("run_time_ms"), Some(&Json::Int(120_000)));
+    assert_eq!(found.get("max_runtime_ms"), Some(&Json::Int(30_000)));
+}
+
+/// The page's accepted example, and a workspace with no budget.
+#[test]
+fn runs_within_max_runtime_or_with_none_set_are_no_finding() {
+    for lint in ["[queries]\nmax_runtime = \"5m\"\n", ""] {
+        let report = timed(lint, all());
+        assert_eq!(rows(&report).len(), 2);
+        assert!(!report.outcome.data.contains_key("lints"), "{lint}");
+    }
 }

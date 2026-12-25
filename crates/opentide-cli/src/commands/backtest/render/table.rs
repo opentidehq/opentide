@@ -18,17 +18,20 @@ use opentide_compile::backtest::{BacktestResult, Breach};
 
 use super::{
     breached, effect_text, flat, key_text, limit_text, listed, mean_text, measured, reproduce,
+    slow_text,
 };
+use crate::commands::slow_query::SlowQuery;
 use crate::render::table::{Column, Table};
 
 /// The table, its footer and the samples, as text ending in a newline.
-pub fn render(results: &[BacktestResult]) -> String {
+pub fn render(results: &[BacktestResult], slow: &[SlowQuery]) -> String {
     let rows: Vec<&BacktestResult> = results.iter().filter(|result| listed(result)).collect();
     if rows.is_empty() {
+        let plural = if results.len() == 1 { "" } else { "s" };
         return format!(
-            "Nothing to report: {} result{} at level off.\n",
+            "Nothing to report: {} result{plural} at level off.\n{}",
             results.len(),
-            if results.len() == 1 { "" } else { "s" }
+            slow_lines(slow)
         );
     }
     let mut table = Table {
@@ -102,6 +105,25 @@ pub fn render(results: &[BacktestResult]) -> String {
     }
     let mut text = lines.join("\n");
     text.push('\n');
+    text.push_str(&slow_lines(slow));
+    text
+}
+
+/// The slow queries, a line each, after an empty one; nothing without one.
+fn slow_lines(lints: &[SlowQuery]) -> String {
+    if lints.is_empty() {
+        return String::new();
+    }
+    let mut text = "\nSlow queries:\n".to_owned();
+    for lint in lints {
+        text.push_str(&format!(
+            "  {} on {}: {} ({})\n",
+            flat(&lint.name),
+            flat(&lint.tenant),
+            slow_text(lint),
+            lint.finding.severity()
+        ));
+    }
     text
 }
 
