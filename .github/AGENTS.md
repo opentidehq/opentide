@@ -95,6 +95,7 @@ filter, or move it to the nightly.
 | `deny` | Supply chain | `cargo deny` ([`supply-chain.md`](../docs/internal/supply-chain.md)) |
 | `throughput` | Throughput (not required) | Instruction and allocation counts against their budgets ([`THROUGHPUT.md`](../docs/engine/THROUGHPUT.md)): over fails, under is a notice to record the gain. Outside the gate because it is slow; it still fails visibly |
 | `gate` | **PR gate** | Every job above but `throughput` succeeded or was not needed |
+| `push-report` | Report | On a push to `development` alone: opens or closes the issue "CI failure on development" |
 
 ### The Python job
 

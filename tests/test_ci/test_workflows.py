@@ -96,7 +96,8 @@ def ci_jobs() -> dict[str, Any]:
 
 
 #: Jobs that report beside `PR gate`, over its ten-minute budget: the instruction counts
-#: (`throughput`, a p90 of 12.8 min), and what follows a push's (`push-report`). Fuzzing and mutation testing run in the nightly only.
+#: (`throughput`, a p90 of 12.8 min), and what follows it on a push
+#: (`push-report`). Fuzzing and mutation testing run in the nightly only.
 OUTSIDE_THE_GATE: set[str] = {"throughput", "push-report"}
 
 
@@ -210,7 +211,7 @@ def test_the_changes_jobs_outputs_are_what_changes_py_writes() -> None:
 
 #: The groups a pull request's checks are shown in: GitHub sorts them by name. The rest stand alone.
 GROUPS = ("Lint", "Tests", "API", "Packages")
-ALONE = ("Plan", "Docs", "Supply chain", "Throughput (not required)")
+ALONE = ("Plan", "Docs", "Supply chain", "Throughput (not required)", "Report")
 
 
 def test_the_checks_are_named_in_groups_and_listed_in_their_order() -> None:
