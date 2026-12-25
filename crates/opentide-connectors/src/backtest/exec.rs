@@ -446,7 +446,7 @@ pub async fn read_retention(
         deadline: budget.map(deadline_after),
     };
     let job = Job::Retention { sources, now };
-    // A read starts no job that may remain: there is nothing to name.
+    // Only a historical job is ever named, and a read starts none.
     let (answered, _) = settled_run(backtester, ctx.dispatch(0, &job, true)).await;
     match answered {
         Ok(Answer::Retention(found)) => Ok(found),

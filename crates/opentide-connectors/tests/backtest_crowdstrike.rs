@@ -1856,6 +1856,18 @@ async fn executed(
     execute(&backtester, cx, &plan, input).await
 }
 
+/// How many jobs were polled.
+async fn polled_jobs(stand: &Stand) -> usize {
+    let polled: std::collections::BTreeSet<String> = stand
+        .requests()
+        .await
+        .into_iter()
+        .filter(|(method, path)| method == "GET" && path.starts_with(JOBS))
+        .map(|(_, path)| path)
+        .collect();
+    polled.len()
+}
+
 /// Every job that was started was stopped, once.
 async fn assert_each_job_stopped_once(stand: &Stand) {
     let requests = stand.requests().await;
@@ -1883,7 +1895,9 @@ async fn execute_cancelled_during_a_poll_stops_the_job_before_it_returns() {
         .await;
     let token = stand.cancel.clone();
     let canceller = async {
-        while stand.gets().await == 0 {
+        // Both jobs (the retention's and the query's) are known by then: one
+        // whose start is in flight cannot be stopped.
+        while polled_jobs(&stand).await < 2 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         stand.cancel.cancel();
@@ -1903,15 +1917,34 @@ async fn execute_past_its_deadline_during_a_poll_stops_the_job_before_it_returns
     stand
         .polled_with(ResponseTemplate::new(200).set_body_json(fixture("running")))
         .await;
-    let measured = executed(
-        &stand,
-        &stand.cancel.clone(),
-        Some(Duration::from_millis(1_500)),
-    )
-    .await
-    .unwrap();
+    let measured = executed(&stand, &stand.cancel.clone(), Some(Duration::from_secs(3)))
+        .await
+        .unwrap();
     assert!(measured.lower_bound.contains(&LowerBound::TimedOut));
     assert!(stand.gets().await > 0, "the job was being polled");
+    assert_each_job_stopped_once(&stand).await;
+}
+
+/// A caller that drops the whole run (a timeout around it) leaves no job
+/// either, though nobody settles the run.
+#[tokio::test]
+async fn a_dropped_execute_stops_its_jobs() {
+    let stand = Stand::new().await;
+    stand
+        .polled_with(ResponseTemplate::new(200).set_body_json(fixture("running")))
+        .await;
+    let token = stand.cancel.clone();
+    tokio::select! {
+        _ = executed(&stand, &token, None) => panic!("the job never ends"),
+        () = async {
+            while polled_jobs(&stand).await < 2 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        } => {}
+    }
+    while stand.stops().await < 2 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     assert_each_job_stopped_once(&stand).await;
 }
 
@@ -1927,7 +1960,7 @@ async fn a_retention_read_past_its_deadline_stops_its_job() {
         &stand.backtester(),
         stand.cx(),
         at("2026-12-04T01:00:00Z"),
-        Some(Duration::from_millis(1_000)),
+        Some(Duration::from_secs(3)),
         &[],
     )
     .await;

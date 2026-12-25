@@ -72,8 +72,8 @@
 //! polls fail, and when the tenant cancelled it. It is not stopped after it
 //! answered. The stop is sent even when the run was cancelled. The executor
 //! drops a request in flight when the run is cancelled or out of time: the
-//! job is then stopped by [`Backtester::settle`], which the run awaits before
-//! it returns.
+//! job is then stopped by a task of its own, and the run awaits that task
+//! ([`Backtester::settle`]) before it returns.
 //!
 //! # What a failure says
 //!
@@ -106,7 +106,8 @@ use jiff::Timestamp;
 use opentide_compile::Json;
 use opentide_core::LanguageId;
 use serde::Deserialize;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::extent::{Extent, Parts};
@@ -184,8 +185,9 @@ const YEAR_HOURS: u64 = 8_760;
 pub const FIRST_POLL_DELAY: Duration = Duration::from_millis(500);
 /// The longest wait between two polls.
 pub const MAX_POLL_DELAY: Duration = Duration::from_secs(5);
-/// How long stopping a job may take once the run gave up on it.
-pub const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long stopping a job may take once the run gave up on it: less than the
+/// 5 seconds the command has to end after a first Ctrl-C.
+pub const STOP_TIMEOUT: Duration = Duration::from_secs(4);
 /// How far back the oldest event is looked for.
 pub const RETENTION_LOOKBACK: Duration = Duration::from_hours(24 * 400);
 
@@ -218,7 +220,7 @@ pub struct Endpoints {
 pub struct Pace {
     starts: Pacer,
     requests: Pacer,
-    slots: Semaphore,
+    slots: Arc<Semaphore>,
 }
 
 impl Default for Pace {
@@ -243,69 +245,79 @@ impl Pace {
         Self {
             starts,
             requests,
-            slots: Semaphore::new(slots.min(TENANT_SEARCHES)),
+            slots: Arc::new(Semaphore::new(slots.min(TENANT_SEARCHES))),
         }
     }
 }
 
 /// The CrowdStrike backtester: sends to the tenant's Next-Gen SIEM.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct CrowdstrikeBacktest {
     tokens: Arc<TokenCache>,
     endpoints: Endpoints,
-    pace: Pace,
+    pace: Arc<Pace>,
     job: Duration,
     polling: (Duration, Duration),
-    abandoned: Mutex<Vec<Abandoned>>,
+    stops: Stops,
 }
 
-/// A job whose request was dropped before the job ended or was stopped.
-#[derive(Debug)]
-struct Abandoned {
-    /// The `execute` call it belongs to.
-    run: u64,
+/// The stops still running, by the `execute` call each belongs to.
+type Stops = Arc<Mutex<Vec<(u64, JoinHandle<()>)>>>;
+
+/// A job on the tenant, and its slot. Dropped before [`Running::ended`]
+/// (the run was cancelled, or its time is up), it is stopped by a task of
+/// its own, which keeps the slot until then.
+struct Running(Option<Job>);
+
+/// What stopping a job takes, with nothing borrowed from the run.
+struct Job {
+    backtest: CrowdstrikeBacktest,
     tenant: Tenant,
     http: HttpClient,
     base: String,
     url: String,
+    _slot: OwnedSemaphorePermit,
 }
 
-/// A job on the tenant: [`Backtester::settle`] stops it when the future that
-/// holds this is dropped before [`Running::ended`].
-struct Running<'a> {
-    abandoned: &'a Mutex<Vec<Abandoned>>,
-    cx: TenantContext<'a>,
-    base: &'a str,
-    url: &'a str,
-    ended: bool,
-}
-
-impl Running<'_> {
+impl Running {
     /// The job answered, or its stop was sent: nothing is left to do.
     fn ended(mut self) {
-        self.ended = true;
+        self.0 = None;
     }
 }
 
-impl Drop for Running<'_> {
+impl Drop for Running {
     // unproved(pending #5281)
     fn drop(&mut self) {
-        if !self.ended {
-            lock(self.abandoned).push(Abandoned {
-                run: super::run_id(),
-                tenant: self.cx.tenant.clone(),
-                http: self.cx.http.clone(),
-                base: self.base.to_owned(),
-                url: self.url.to_owned(),
-            });
-        }
+        let Some(job) = self.0.take() else {
+            return;
+        };
+        // Outside a runtime there is nothing left to send with.
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let stops = Arc::clone(&job.backtest.stops);
+        let stopping = runtime.spawn(async move {
+            // `stop` waits on a token of its own.
+            let cancel = CancellationToken::new();
+            let cx = TenantContext {
+                tenant: &job.tenant,
+                http: &job.http,
+                cancel: &cancel,
+            };
+            job.backtest.stop(cx, &job.base, &job.url).await;
+        });
+        let mut stops = lock(&stops);
+        // A run that nobody settled leaves its finished stops here.
+        stops.retain(|(_, stop)| !stop.is_finished());
+        stops.push((super::run_id(), stopping));
     }
 }
 
 /// The list, whatever a panic elsewhere did: a push or a take never leaves it
 /// half-written.
-fn lock(abandoned: &Mutex<Vec<Abandoned>>) -> MutexGuard<'_, Vec<Abandoned>> {
-    abandoned.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock<T>(stops: &Mutex<Vec<T>>) -> MutexGuard<'_, Vec<T>> {
+    stops.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Default for CrowdstrikeBacktest {
@@ -313,10 +325,10 @@ impl Default for CrowdstrikeBacktest {
         Self {
             tokens: Arc::default(),
             endpoints: Endpoints::default(),
-            pace: Pace::default(),
+            pace: Arc::default(),
             job: MAX_JOB,
             polling: (FIRST_POLL_DELAY, MAX_POLL_DELAY),
-            abandoned: Mutex::default(),
+            stops: Stops::default(),
         }
     }
 }
@@ -341,7 +353,7 @@ impl CrowdstrikeBacktest {
     /// The same backtester on `pace`.
     #[must_use]
     pub fn paced(mut self, pace: Pace) -> Self {
-        self.pace = pace;
+        self.pace = Arc::new(pace);
         self
     }
 
@@ -531,8 +543,8 @@ impl CrowdstrikeBacktest {
     ) -> Result<Done, ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
         let base = self.base(cx)?;
-        let _slot = tokio::select! {
-            slot = self.pace.slots.acquire() => slot.map_err(|_| ConnectorError::Cancelled)?,
+        let slot = tokio::select! {
+            slot = Arc::clone(&self.pace.slots).acquire_owned() => slot.map_err(|_| ConnectorError::Cancelled)?,
             () = cx.cancel.cancelled() => return Err(ConnectorError::Cancelled),
         };
         let jobs = format!(
@@ -585,13 +597,14 @@ impl CrowdstrikeBacktest {
                 )
             })?;
         let url = format!("{jobs}/{}", seg(&cx.tenant.label, &id)?);
-        let running = Running {
-            abandoned: &self.abandoned,
-            cx,
-            base: &base,
-            url: &url,
-            ended: false,
-        };
+        let running = Running(Some(Job {
+            backtest: self.clone(),
+            tenant: cx.tenant.clone(),
+            http: cx.http.clone(),
+            base: base.clone(),
+            url: url.clone(),
+            _slot: slot,
+        }));
         let polled = self.poll(cx, &base, &url).await;
         // Stopped unless it answered.
         if !matches!(polled, Ok((_, false))) {
@@ -601,23 +614,16 @@ impl CrowdstrikeBacktest {
         polled.map(|(done, _)| done)
     }
 
-    /// Stops the jobs of this run whose request was dropped.
+    /// Waits for the stops of this run's dropped jobs, which run at once: no
+    /// longer than [`STOP_TIMEOUT`].
     // unproved(pending #5281)
-    async fn stop_abandoned(&self) {
+    async fn wait_for_stops(&self) {
         let run = super::run_id();
-        let mine: Vec<Abandoned> = lock(&self.abandoned)
-            .extract_if(.., |job| job.run == run)
+        let mine: Vec<_> = lock(&self.stops)
+            .extract_if(.., |(of, _)| *of == run)
             .collect();
-        // `stop` waits on a token of its own.
-        let cancel = CancellationToken::new();
-        // At most `CONCURRENCY` of them, each bounded by `STOP_TIMEOUT`.
-        for job in &mine {
-            let cx = TenantContext {
-                tenant: &job.tenant,
-                http: &job.http,
-                cancel: &cancel,
-            };
-            self.stop(cx, &job.base, &job.url).await;
+        for (_, stopping) in mine {
+            let _ended = stopping.await;
         }
     }
 
@@ -725,7 +731,17 @@ impl CrowdstrikeBacktest {
             kind: Kind::Stop,
         };
         let stopping = self.call(cx, base, &call);
-        let _ = tokio::time::timeout(STOP_TIMEOUT, stopping).await;
+        // Gone already (404) is stopped too.
+        let stopped = matches!(
+            tokio::time::timeout(STOP_TIMEOUT, stopping).await,
+            Ok(Ok(Fetched::Answer(answer))) if answer.status < 300 || answer.status == 404
+        );
+        if !stopped {
+            tracing::warn!(
+                tenant = %cx.tenant.label.tenant,
+                "a CrowdStrike search could not be stopped: it runs on until the tenant ends it"
+            );
+        }
     }
 
     /// The events of the job of each chunk of `span`, joined: the text of a
@@ -1131,7 +1147,9 @@ pub fn age(oldest: Timestamp, now: Timestamp) -> Duration {
 impl Backtester for CrowdstrikeBacktest {
     fn settle(&self) -> BoxFuture<'_, Vec<String>> {
         Box::pin(async {
-            self.stop_abandoned().await;
+            self.wait_for_stops().await;
+            // A job whose stop failed is not named: nobody polls it, so the
+            // tenant ends it within a minute.
             Vec::new()
         })
     }
