@@ -48,12 +48,17 @@ const OPERATORS: &[(&str, &str)] = &[
 /// Hover at byte `offset` of `source` (an LSP host converts the editor's
 /// UTF-16 position once, with `opentide_core::position_to_offset`).
 pub fn hover(source: &str, offset: usize) -> Option<String> {
+    operator_hover(source, offset, Dialect::Elastic)
+}
+
+/// Hover on an operator of `source`, as `dialect` reads it.
+fn operator_hover(source: &str, offset: usize, dialect: Dialect) -> Option<String> {
     let offset = offset.min(source.len());
     // An offset inside a character (a decoded escape) has nothing to show.
     if !source.is_char_boundary(offset) {
         return None;
     }
-    let tree = Tree::parse(source);
+    let tree = Tree::parse_in(source, dialect);
     let node = tree.root().at_offset(offset)?;
     let word = node.text(source);
     if node.kind() == K::Boost {
@@ -96,7 +101,7 @@ pub fn hover_dialect(source: &str, offset: usize, dialect: Dialect) -> Option<St
     }
     if dialect == Dialect::CarbonBlack {
         let offset = offset.min(source.len());
-        let tree = Tree::parse(source);
+        let tree = Tree::parse_in(source, dialect);
         // A field name is a `term` (or a wildcard) under `field_name`.
         let mut node = tree.root().at_offset(offset);
         while let Some(n) = node {
@@ -109,7 +114,7 @@ pub fn hover_dialect(source: &str, offset: usize, dialect: Dialect) -> Option<St
             node = n.parent();
         }
     }
-    hover(source, offset)
+    operator_hover(source, offset, dialect)
 }
 
 /// Completion in a dialect: a Carbon Black query is offered its process

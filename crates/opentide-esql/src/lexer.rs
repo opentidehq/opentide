@@ -2474,11 +2474,6 @@ proof fn lemma_backquoted_rest(b: Seq<u8>, i: int, any: bool, end: Option<int>)
     }
 }
 
-// The kinds, as they are: `token` names them.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-pub struct ExSyntaxKind(K);
-
 // The modes, opaque: `token` reads their mode, `follow` moves them on.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]

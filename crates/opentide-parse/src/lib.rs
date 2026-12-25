@@ -79,14 +79,17 @@ pub use input::{
 };
 #[cfg(verus_keep_ghost)]
 pub use input::{
-    Tok, eof_of, kind_in, lemma_tiled_rekinded, lemma_tiles_push, lexeme_kind, lexeme_span,
-    max_depth_of, range_in, stream_at, stream_text, text_in, tiled, tiles, token_in, tokens_in,
-    tokens_of,
+    Tok, eof_of, kind_in, lemma_tiled_rekinded, lemma_tiles_push, lemma_tokens_in, lexeme_kind,
+    lexeme_span, max_depth_of, range_in, stream_at, stream_text, text_in, tiled, tiles, token_in,
+    tokens_in, tokens_of, unread,
 };
 pub use memo::{LastParse, MEMO_MAX};
 pub use parser::{CompletedMarker, ErrorKind, Event, Marker, Parser, TREE_BUDGET};
 #[cfg(verus_keep_ghost)]
-pub use parser::{Cursor, lemma_limited_follows, lemma_limited_push, limited};
+pub use parser::{
+    Cursor, group_follows, lemma_at, lemma_follows_trans, lemma_limited_follows,
+    lemma_limited_push, limited,
+};
 pub use quote::{ByteSet, Escape, QuoteRule, Skip, quote_end, quoted_body};
 // The verified twin `#[verus_spec]` writes for a function with ghost parameters: a caller in
 // another crate names it through `proof_with!` in a proof run alone.
@@ -108,6 +111,9 @@ pub use walk::{Ancestors, walk_once};
 
 pub use logos;
 pub use rowan;
+/// For the macros of `kinds`: the attributes their proofs carry.
+#[doc(hidden)]
+pub use vstd;
 
 #[cfg(test)]
 pub(crate) mod tests {
