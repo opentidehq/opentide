@@ -95,13 +95,6 @@ pub struct Selected {
     pub trusted: Option<Vec<(String, Vec<u8>)>>,
 }
 
-/// Whether `path` (relative to the git top level) is in a workspace's
-/// `.opentide/configurations/` folder.
-fn in_configurations(path: &str) -> bool {
-    const FOLDER: &str = ".opentide/configurations/";
-    path.starts_with(FOLDER) || path.contains(&format!("/{FOLDER}"))
-}
-
 /// The rule `text` holds, as the file at `path`; `None` when it is not a rule
 /// document.
 pub fn parse_rule(text: &str, path: &str) -> Option<Rule> {
@@ -208,13 +201,18 @@ fn changed(workspace: &Workspace, cx: &Context<'_>) -> Result<Selected, Box<Repo
     let lookup = |name: &str| cx.env.get(name).map(str::to_owned);
     let source = git::diff_source(&lookup);
     let root = opentide_workspace::OsFs.resolve(workspace.root());
+    let placed =
+        |at: &Path, spelled: &str| git::folder_in_checkout(&root, cx.cwd, &lookup, at, spelled);
+    let rules = placed(&rules_dir, &folder);
+    let configurations = placed(&root.join(super::trusted::FOLDER), super::trusted::FOLDER);
+    let in_configurations = |path: &str| configurations.below(path).is_some();
     let is_rule = |path: &str| {
-        !git::split_rule_paths(&[path.to_owned()], &folder)
+        !git::split_rule_paths(&[path.to_owned()], &rules)
             .0
             .is_empty()
     };
     let (changed, note) = git::changed_rules(&root, cx.cwd, &lookup, source, &|path| {
-        is_rule(path) || path_is_nested(path, &folder) || in_configurations(path)
+        is_rule(path) || path_is_nested(path, &rules) || in_configurations(path)
     })
     .map_err(|error| refused_by_git(&error, "--changed"))?;
     let trusted = git::base_files(&root, cx.cwd, &lookup, source, super::trusted::FOLDER)
@@ -222,7 +220,7 @@ fn changed(workspace: &Workspace, cx: &Context<'_>) -> Result<Selected, Box<Repo
     let mut selected = Selected {
         trusted,
         config_changed: changed.iter().any(|file| in_configurations(&file.path)),
-        head_config: head_config(&changed),
+        head_config: head_config(&changed, &configurations),
         ..Selected::default()
     };
     let nested: Vec<&str> = changed
@@ -322,15 +320,13 @@ fn trust_warnings(selected: &mut Selected) {
 }
 
 /// The head's text of `backtest.toml` when the change touches it.
-fn head_config(changed: &[git::ChangedRule]) -> Option<String> {
+fn head_config(
+    changed: &[git::ChangedRule],
+    configurations: &git::CheckoutFolder,
+) -> Option<String> {
     changed
         .iter()
-        .find(|file| {
-            in_configurations(&file.path)
-                && Path::new(&file.path)
-                    .file_name()
-                    .is_some_and(|name| name == "backtest.toml")
-        })
+        .find(|file| configurations.below(&file.path) == Some("backtest.toml"))
         .and_then(|file| file.head.clone())
 }
 
@@ -371,7 +367,7 @@ fn pair_renames(rules: &mut Vec<Candidate>) {
 const NO_COMMITS_ADVICE: &str = "commit the rules, or use --all to measure every rule";
 
 /// Whether `path` is a rule file in a subfolder of the rules folder.
-fn path_is_nested(path: &str, folder: &str) -> bool {
+fn path_is_nested(path: &str, folder: &git::CheckoutFolder) -> bool {
     !git::split_rule_paths(&[path.to_owned()], folder)
         .1
         .is_empty()
@@ -417,11 +413,26 @@ mod tests {
             changed(".opentide/configurations/platforms/splunk.toml", "splunk"),
             changed(
                 "ws/.opentide/configurations/backtest.toml",
+                "another workspace's",
+            ),
+            changed(
+                ".opentide/configurations/backtest.toml",
                 "the configuration",
             ),
         ];
-        assert_eq!(head_config(&files).as_deref(), Some("the configuration"));
-        assert_eq!(head_config(&files[..2]), None);
+        let dir = tempfile::tempdir().unwrap();
+        let folder = git::folder_in_checkout(
+            dir.path(),
+            dir.path(),
+            &|_| None,
+            &dir.path().join(super::super::trusted::FOLDER),
+            super::super::trusted::FOLDER,
+        );
+        assert_eq!(
+            head_config(&files, &folder).as_deref(),
+            Some("the configuration")
+        );
+        assert_eq!(head_config(&files[..3], &folder), None);
     }
 
     fn rule(uuid: &str, name: &str) -> Rule {
