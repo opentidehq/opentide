@@ -346,7 +346,7 @@ pub(super) fn letter_case(ignored: bool, by_character: bool) -> Choice<Case> {
     ensures
         constant_is(r, number_of(*of)),
 )]
-fn number(of: &Scalar) -> Term {
+pub(super) fn number(of: &Scalar) -> Term {
     let n = match of {
         Scalar::Int(n) => Constant::Int(*n),
         Scalar::Real(x) => Constant::Real(*x),

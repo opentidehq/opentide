@@ -652,7 +652,7 @@ pub(super) fn one_dash(of: Term) -> Term {
 /// A part of the time that a field holds, on the clock of the log.
 #[verus_spec(r =>
     ensures
-        forall|q: Asked, w: World, at: Scope, v: Value| w.env == q.env && #[trigger] worth(w, of, at, v) ==> as_one(w, r, at, #[trigger] each_read(v, part_read(q, part))),
+        forall|q: Asked, w: World, at: Scope, v: Value| w.env == q.env && #[trigger] as_one(w, of, at, v) ==> as_one(w, r, at, #[trigger] each_read(v, part_read(q, part))),
 )]
 pub(super) fn part_in(of: Term, part: DatePart) -> Term {
     let time = as_time(of);
@@ -663,7 +663,10 @@ pub(super) fn part_in(of: Term, part: DatePart) -> Term {
     let r = each_of("date_part", args, more);
     proof! {
         assert(options =~= seq![("part"@, part.formal()), ("zone"@, zone.formal())]);
-        assert forall|q: Asked, w: World, at: Scope, v: Value| w.env == q.env && #[trigger] worth(w, of, at, v) implies as_one(w, r, at, #[trigger] each_read(v, part_read(q, part))) by {
+        assert forall|q: Asked, w: World, at: Scope, v: Value| w.env == q.env && #[trigger] as_one(w, of, at, v) implies as_one(w, r, at, #[trigger] each_read(v, part_read(q, part))) by {
+            let had = v;
+            let v = choose|u: Value| #[trigger] worth(w, of, at, u) && one(u) == one(had) && is_there(u) == is_there(had);
+            lemma_read_one(had, v, part_read(q, part));
             let t = each_read(v, to_time());
             assert(worth(w, time, at, t));
             let u = each_read(t, of_time(q, part));

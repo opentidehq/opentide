@@ -26,6 +26,7 @@ pub mod meaning;
 pub mod modifier;
 mod other;
 mod search;
+mod size;
 mod sort;
 mod test;
 mod value;
