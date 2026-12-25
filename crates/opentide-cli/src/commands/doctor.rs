@@ -544,9 +544,11 @@ fn options_for(options: &RootOptions) -> RootOptions {
     }
 }
 
-/// `path` made absolute and resolved, as far as it exists.
+/// `path` made absolute and resolved, as far as it exists. Never in Windows'
+/// `\\?\` form: a path that does not exist has none, so the two would not
+/// compare, and the report shows these paths.
 fn resolve(path: &Path) -> PathBuf {
-    if let Ok(real) = std::fs::canonicalize(path) {
+    if let Ok(real) = dunce::canonicalize(path) {
         return real;
     }
     let absolute = if path.is_absolute() {
@@ -4251,7 +4253,7 @@ mod tests {
             ".opentide/configurations/paths.toml",
             "[paths.objects]\nsnippet_file = \"../shared.code-snippets\"\n",
         );
-        let outside = std::fs::canonicalize(dir.path())
+        let outside = dunce::canonicalize(dir.path())
             .unwrap()
             .join("shared.code-snippets");
         assert_eq!(
