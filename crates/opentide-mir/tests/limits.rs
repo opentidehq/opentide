@@ -732,10 +732,10 @@ fn long_values_read_again_lack_budget() {
     }
 }
 
-/// Whole numbers that are divided are rounded with numbers of any size.
+/// A quotient that is rounded down is made with numbers of any size.
 #[test]
 fn many_divisions_lack_budget() {
-    let divide = json!({"call": "divide", "args": [field("u"), {"const": 7}], "result": "real"});
+    let divide = json!({"call": "divide", "args": [field("u"), {"const": 7}], "result": "floor"});
     let set: Vec<Json> = (0..100).map(|i| json!([format!("c{i}"), divide])).collect();
     let map = json!({"node": "map", "input": source(), "set": set});
     assert!(matches!(
@@ -790,4 +790,62 @@ fn a_day_of_deduplicated_alerts_is_evaluated() {
     }
     trace.times = (1..=288).map(|run| run * 5 * MINUTE).collect();
     assert!(raised(&json!({"main": source()}), &alert, &trace, None).is_ok());
+}
+
+/// Ordinary rules on many events, each at the default budget.
+#[test]
+fn ordinary_rules_on_many_events_are_evaluated() {
+    let words: Vec<Json> = (0..100)
+        .map(|i| json!({"const": format!("word{i}")}))
+        .collect();
+    let keywords = json!({"node": "filter", "input": source(), "where": {"test": field("t"),
+        "op": "contains", "values": words, "case": "ascii", "missing": false}});
+    let running = json!({"node": "window", "input": source(), "partition": [], "order": by_time(),
+        "frame": {"rows": [null, 0]},
+        "aggs": [{"name": "s", "agg": "sum", "of": field("n")}]});
+    let step = |name: &str, times: u32| {
+        json!({"name": name, "input": source(),
+        "by": [field("u")], "times": times})
+    };
+    let mut sequence = sequence(&json!([step("a", 10), step("b", 1)]), "one");
+    sequence["within"] = json!("1h");
+    sequence["edge"] = json!("stays");
+    let rows = |i: usize| {
+        vec![
+            ("t".to_owned(), Value::Str("x".repeat(500))),
+            ("n".to_owned(), Value::Int(i64::try_from(i).unwrap())),
+            ("u".to_owned(), Value::Int(i64::try_from(i % 100).unwrap())),
+        ]
+    };
+    for (what, plan, many) in [
+        ("keywords", keywords, 500),
+        ("a running sum", running, 4_000),
+        ("a sequence", sequence, 1_000),
+    ] {
+        let got = given(&json!({"main": plan}), &events(many, rows), None);
+        assert!(got.is_ok(), "{what}");
+    }
+}
+
+/// A stream rule reads for each event only what its lookback holds.
+#[test]
+fn a_stream_over_many_events_is_evaluated() {
+    let alert = json!({"schedule": {"stream": true, "lookback": "1h"}, "unit": "row"});
+    let plans = json!({"main": source()});
+    let got = raised(&plans, &alert, &events(3_000, user), None);
+    assert!(got.is_ok_and(|all| !all.is_empty()));
+}
+
+/// One occurrence of a sequence nests as deep as the rows it takes.
+#[test]
+fn a_step_of_many_rows_lacks_depth() {
+    let steps = json!([{"name": "a", "input": source(), "by": [], "times": 400}]);
+    assert!(matches!(
+        given(
+            &json!({"main": sequence(&steps, "one")}),
+            &events(1_000, user),
+            None
+        ),
+        Err(Lacks::Depth)
+    ));
 }

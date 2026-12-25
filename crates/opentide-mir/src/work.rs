@@ -8,6 +8,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::iter::IteratorSpec;
 
+use opentide_semantics::words::{Clock, Edges};
+
 use crate::alike::Keys as Alike;
 use crate::budget::{Budget, MOST_NESTED};
 use crate::entered::Entered;
@@ -16,7 +18,7 @@ use crate::module::{Alert, Dedup, Naming};
 use crate::past::{Found, Past};
 use crate::read::characters;
 use crate::size::{bytes_of_all, parts};
-use crate::source::Event;
+use crate::source::{Event, begun, not_over};
 use crate::table::Line;
 use crate::value::Value;
 
@@ -39,7 +41,8 @@ fn letters(of: &Vec<String>) -> u64 {
     sum
 }
 
-/// Takes the steps of comparing the source of each event with these names.
+/// Takes the steps of comparing the source of each event of a window with these
+/// names, and of finding which events those are.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
@@ -48,21 +51,32 @@ pub(crate) fn search_sources(
     budget: &Budget,
     names: &Vec<String>,
     events: &Vec<&Event>,
+    clock: Clock,
+    (from, to, edges): (&Value, &Value, Edges),
 ) -> Result<(), Ended> {
-    let mut sum: u64 = 0;
+    let (mut some, mut sum): (u64, u64) = (0, 0);
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= events@.len(),
+            some <= i,
         decreases events@.len() - i,
     ))]
     while i < events.len() {
-        sum = sum.saturating_add(events[i].source.as_str().len() as u64);
+        let at = match clock {
+            Clock::Time => events[i].time,
+            Clock::Arrived => events[i].arrived,
+        };
+        if begun(from, at, edges) && not_over(to, at, edges) {
+            some += 1;
+            sum = sum.saturating_add(events[i].source.as_str().len() as u64);
+        }
         i += 1;
     }
-    let each = (names.len() as u64).saturating_mul(events.len() as u64) / 8;
+    let each = (names.len() as u64).saturating_mul(some) / 8;
     let long = letters(names).saturating_mul(sum) / 256;
-    budget.spend(each.saturating_add(long))
+    let read = events.len() as u64 / 128;
+    budget.spend(each.saturating_add(long).saturating_add(read))
 }
 
 /// The steps of comparing one column's name with those of a `map`, 256 of
@@ -444,7 +458,7 @@ fn alert_weight(of: &Found, by_events: bool) -> Result<u64, Ended> {
         decreases rows@.len() - i,
     ))]
     while by_events && i < rows.len() {
-        sum = sum.saturating_add((rows[i].behind.len() as u64).saturating_mul(256));
+        sum = sum.saturating_add((rows[i].behind.len() as u64).saturating_mul(64));
         i += 1;
     }
     let Alike {
@@ -468,25 +482,12 @@ fn alert_weight(of: &Found, by_events: bool) -> Result<u64, Ended> {
     Ok(sum)
 }
 
-/// Takes the steps of comparing the alerts of a run with each other and with
-/// those that earlier runs left, where the rule asks.
+/// How much comparing each of some alerts with one other reads.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
 )]
-pub(crate) fn compare_alerts(
-    budget: &Budget,
-    rule: &Alert,
-    of: &Vec<Found>,
-    past: &Past,
-) -> Result<(), Ended> {
-    let by_events = matches!(rule.dedup, Some(Dedup::SameEvents(_)));
-    // Those of this run are looked through for each part, and those that are open
-    // are copied.
-    let own = (of.len() as u64).saturating_mul(4);
-    let others = own
-        .saturating_add(past.known.len() as u64 / 2)
-        .saturating_add((past.open.len() as u64).saturating_mul(4));
+fn alert_weights(of: &Vec<Found>, by_events: bool) -> Result<u64, Ended> {
     let mut sum: u64 = 0;
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -498,5 +499,59 @@ pub(crate) fn compare_alerts(
         sum = sum.saturating_add(alert_weight(&of[i], by_events)?);
         i += 1;
     }
-    budget.spend(sum.saturating_mul(others) / 1024)
+    Ok(sum)
+}
+
+/// Takes the steps of comparing the alerts of a run with each other and with
+/// those that are open, where the rule asks.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+pub(crate) fn compare_alerts(
+    budget: &Budget,
+    rule: &Alert,
+    of: &Vec<Found>,
+    past: &Past,
+) -> Result<(), Ended> {
+    let by_events = matches!(rule.dedup, Some(Dedup::SameEvents(_)));
+    let others = (of.len() as u64).saturating_add(past.open.len() as u64);
+    budget.spend(alert_weights(of, by_events)?.saturating_mul(others) / 256)
+}
+
+/// Takes the steps of comparing the alerts of a run with those that earlier
+/// runs raised: only the time is read of one that lasts no longer.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+pub(crate) fn compare_raised(
+    budget: &Budget,
+    dedup: &Dedup,
+    of: &Vec<Found>,
+    past: &Past,
+    limit: Option<i64>,
+    now: i64,
+) -> Result<(), Ended> {
+    let mut lasting: u64 = 0;
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= past.known@.len(),
+            lasting <= i,
+        decreases past.known@.len() - i,
+    ))]
+    while i < past.known.len() {
+        let lasts = match limit {
+            Some(limit) => i128::from(now) < i128::from(past.known[i].at) + i128::from(limit),
+            None => true,
+        };
+        if lasts {
+            lasting += 1;
+        }
+        i += 1;
+    }
+    let times = (of.len() as u64).saturating_mul(past.known.len() as u64) / 256;
+    let read = alert_weights(of, matches!(dedup, Dedup::SameEvents(_)))?;
+    budget.spend(times.saturating_add(read.saturating_mul(lasting) / 256))
 }

@@ -63,7 +63,7 @@ use crate::value::Value;
 use crate::value::values_of;
 #[cfg(verus_keep_ghost)]
 use crate::view::{alert_of, cap_of, dedup_of, keyed_of, module_of, span_of, terms_of};
-use crate::work::compare_alerts;
+use crate::work::{compare_alerts, compare_raised};
 
 /// Some rows again.
 #[verus_spec(r =>
@@ -388,6 +388,7 @@ fn after_dedup(
                 Dedup::SameEvents(limit) | Dedup::SameValues(_, limit) => span_if(w.env, limit)?,
                 Dedup::Joins(..) => None,
             };
+            compare_raised(w.budget, dedup, all, past, limit, w.times.now)?;
             proof_with! { Ghost(formal_rule) }
             let kept = fresh(w, dedup, past, all, waited, limit);
             Ok((None, kept))

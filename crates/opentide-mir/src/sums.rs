@@ -18,7 +18,7 @@ use crate::arithmetic::{duration, int, operand, time};
 use crate::big::Big;
 #[cfg(verus_keep_ghost)]
 use crate::nearest::lemma_nearest_times;
-use crate::ratio::{Signed, as_int, down, fraction, real_value, signed};
+use crate::ratio::{Signed, as_int, down, fraction, real_value, signed, wide};
 #[cfg(verus_keep_ghost)]
 use crate::ratio::{ratio_of, signed_of};
 #[cfg(verus_keep_ghost)]
@@ -234,7 +234,63 @@ proof fn lemma_whole_sum(of: Seq<Meant>)
     }
 }
 
+/// One whole number more.
+proof fn lemma_one_more(of: Seq<Meant>, i: int, was: int, n: int)
+    requires
+        0 <= i < of.len(),
+        sum(of.take(i)) == (was, 1int),
+        numbers::fraction(of[i]) == (n, 1int),
+    ensures
+        sum(of.take(i + 1)) == (was + n, 1int),
+{
+    let next = of.take(i + 1);
+    assert(next.drop_last() =~= of.take(i));
+    assert(next.last() == of[i]);
+}
+
 } // verus!
+
+/// The sum of whole numbers, while it is far from the largest of 128 bits.
+#[verus_spec(r =>
+    requires
+        forall|i: int| 0 <= i < of@.len() ==> adds(#[trigger] of@[i]) && !(of@[i] is Real),
+    ensures
+        r matches Some(r) ==> r == sum(values_of(*of)).0 && r > i128::MIN,
+)]
+fn small_sum(of: &Vec<Value>) -> Option<i128> {
+    const MOST: i128 = 1 << 100;
+    proof! { assert(1i128 << 100 == 0x10_0000_0000_0000_0000_0000_0000i128) by (compute); }
+    let mut out: i128 = 0;
+    let mut i: usize = 0;
+    proof_decl! { let ghost all = values_of(*of); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            all == values_of(*of),
+            all.len() == of@.len(),
+            MOST == 0x10_0000_0000_0000_0000_0000_0000,
+            forall|i: int| 0 <= i < of@.len() ==> adds(#[trigger] of@[i]) && !(of@[i] is Real),
+            sum(all.take(i as int)) == (out as int, 1int),
+            -MOST - 0x1_0000_0000_0000_0000 <= out <= MOST + 0x1_0000_0000_0000_0000,
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        if out > MOST || out < -MOST {
+            return None;
+        }
+        let (Value::Int(n) | Value::Time(n) | Value::Duration(n)) = &of[i] else {
+            return None;
+        };
+        proof! {
+            assert(all[i as int] == value_of(of@[i as int]));
+            lemma_one_more(all, i as int, out as int, *n as int);
+        }
+        out += i128::from(*n);
+        i += 1;
+    }
+    proof! { assert(all.take(i as int) =~= all); }
+    Some(out)
+}
 
 /// The sum of some values, or their mean.
 #[verus_spec(r =>
@@ -284,7 +340,10 @@ pub(crate) fn summed(of: &Vec<Value>, middle: bool) -> Value {
         }
         lemma_whole_sum(all);
     }
-    let top = added_up(of, &Big::of(1));
+    let top = match small_sum(of) {
+        Some(top) => wide(top),
+        None => added_up(of, &Big::of(1)),
+    };
     proof! {
         assert(signed_of(top) == sum(all).0) by {
             assert(signed_of(top) * 1 == signed_of(top));

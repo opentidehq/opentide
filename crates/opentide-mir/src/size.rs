@@ -6,7 +6,7 @@
 
 use vstd::prelude::*;
 
-use opentide_semantics::words::{Case, ListKey, Maps};
+use opentide_semantics::words::{Case, ListKey, Maps, Quotient};
 
 use crate::alike::Keys;
 use crate::budget::{Budget, MOST_NESTED};
@@ -14,8 +14,9 @@ use crate::columns::column_of_row;
 use crate::compared::{Comparison, Operator};
 use crate::given::{Answer, Answers, Ended, Environment, Lacks, Row};
 use crate::hunt::Met;
-use crate::module::Function;
+use crate::module::{Choice, Function};
 use crate::past::{Known, Opened, Past};
+use crate::quick::is_quick;
 use crate::read::characters;
 use crate::schedule::Trace;
 use crate::table::Line;
@@ -530,8 +531,8 @@ pub(crate) fn hold_tables(budget: &Budget, of: &Vec<Vec<Line>>) -> Result<(), En
     Ok(())
 }
 
-/// Takes the steps of comparing a value with each of these. A search may start
-/// at every character; the others read both sides once. What converts them reads
+/// Takes the steps of comparing a value with each of these. A pattern may
+/// start at every character; the others read both sides once. What converts them reads
 /// each as a number first.
 #[verus_spec(r =>
     ensures
@@ -543,13 +544,19 @@ pub(crate) fn hold_test(
     tested: &Value,
     values: &Vec<Value>,
 ) -> Result<(), Ended> {
-    let searches = matches!(by.op, Operator::Contains | Operator::Glob(_));
     let plain =
         matches!(by.op, Operator::Eq) && by.convert.is_none() && matches!(by.case, Case::Exact);
     let converts = by.convert.is_some() || matches!(by.op, Operator::Cidr);
     let elements = many(tested);
     let whole = long(tested);
-    let mut sum: u64 = 0;
+    // A text that is searched is copied once for all of them, and a list of
+    // texts for each.
+    let once = matches!(tested, Value::Str(_))
+        && matches!(
+            by.op,
+            Operator::Contains | Operator::Glob(_) | Operator::Prefix | Operator::Suffix
+        );
+    let mut sum: u64 = if once { whole / 128 } else { 0 };
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -557,21 +564,24 @@ pub(crate) fn hold_test(
         decreases values@.len() - i,
     ))]
     while i < values.len() {
-        let one = long(&values[i]);
+        let looked = long(&values[i]);
         let pairs = elements.saturating_mul(many(&values[i]));
         let read = if plain {
             // It ends where they differ.
-            whole.min(one)
+            whole.min(looked)
+        } else if once {
+            looked
         } else {
             // Each is copied for each of the other.
             whole
                 .saturating_mul(many(&values[i]))
-                .saturating_add(one.saturating_mul(elements))
+                .saturating_add(looked.saturating_mul(elements))
         };
-        let tried = if searches {
-            whole.saturating_mul(one)
-        } else {
-            0
+        let tried = match by.op {
+            Operator::Glob(_) => whole.saturating_mul(looked),
+            // It reads each character at most twice.
+            Operator::Contains => whole.saturating_mul(many(&values[i])).saturating_mul(4),
+            _ => 0,
         };
         sum = sum
             .saturating_add(pairs / if converts { 2 } else { 4 })
@@ -911,16 +921,20 @@ pub(crate) fn hold_call(
     }
     // A double is made with whole numbers of any size.
     let doubles = has_real(args);
-    let once = match of {
-        Function::Divide { .. } => {
-            if doubles {
-                100
-            } else {
-                16
-            }
-        }
-        of if doubles && is_arithmetic(of) => 90,
-        _ => 0,
+    let quick = !each_element && args.len() == 2 && is_quick(&args[0], &args[1]);
+    let plain = match of {
+        Function::Add | Function::Subtract | Function::Multiply => true,
+        Function::Divide { result } => matches!(result, Choice::Set(Quotient::Real)),
+        _ => false,
+    };
+    let once = if quick && plain {
+        1
+    } else if matches!(of, Function::Divide { .. }) {
+        if doubles { 100 } else { 16 }
+    } else if doubles && is_arithmetic(of) {
+        90
+    } else {
+        0
     };
     let times = if each_element { first } else { 1 };
     budget.spend(times.saturating_mul(once))?;

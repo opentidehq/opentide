@@ -67,6 +67,42 @@ fn a_text_starts_with_ends_with_or_contains_another() {
     }
 }
 
+/// Every text of `a` and `b` up to a length.
+fn texts(longest: usize) -> Vec<String> {
+    let mut all = vec![String::new()];
+    let mut from = 0;
+    for _ in 0..longest {
+        let to = all.len();
+        for i in from..to {
+            for c in ["a", "b"] {
+                let longer = format!("{}{c}", all[i]);
+                all.push(longer);
+            }
+        }
+        from = to;
+    }
+    all
+}
+
+/// A search that starts again inside what it has read misses nothing.
+#[test]
+fn a_text_that_repeats_itself_is_found() {
+    for whole in texts(8) {
+        for looked in texts(5) {
+            let is = if whole.contains(&looked) { '+' } else { '-' };
+            assert_eq!(
+                gives(
+                    plain(Operator::Contains),
+                    &text(&whole),
+                    vec![text(&looked)]
+                ),
+                is,
+                "{looked} in {whole}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_pattern_has_wildcards_and_escapes() {
     let star = Wildcards::StarMark;

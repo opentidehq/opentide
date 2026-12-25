@@ -17,9 +17,9 @@ use opentide_semantics::value::{Text, Value as Means, one as formal_one};
 use opentide_semantics::words::Case;
 use opentide_semantics::words::{Elements, Quantor};
 
+use crate::compared::{Comparison, compare_ready, ready};
 #[cfg(verus_keep_ghost)]
-use crate::compared::is_of;
-use crate::compared::{Comparison, compare};
+use crate::compared::{is_of, is_ready};
 use crate::keyed::{again, all_again, one};
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
@@ -182,6 +182,7 @@ proof fn lemma_one_more(
                 e, own, p, value_of(*tested), values_of(*against))),
 )]
 fn matching(by: Comparison, how: Quantor, tested: &Value, against: &Vec<Value>) -> Option<Truth> {
+    let folded = ready(by, tested);
     let mut out = none(how);
     let mut i: usize = 0;
     proof_decl! {
@@ -198,6 +199,7 @@ fn matching(by: Comparison, how: Quantor, tested: &Value, against: &Vec<Value>) 
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= against@.len(),
+            folded matches Some(f) ==> is_ready(by, value_of(*tested), f@),
             t == value_of(*tested),
             all == values_of(*against),
             forall|e: Env, own: Map<Text, Text>, p: means::Test| #[trigger] is_of(by, e, p)
@@ -205,7 +207,7 @@ fn matching(by: Comparison, how: Quantor, tested: &Value, against: &Vec<Value>) 
         decreases against@.len() - i,
     ))]
     while i < against.len() {
-        let here = compare(by, tested, &against[i])?;
+        let here = compare_ready(by, &folded, tested, &against[i])?;
         proof_decl! { let ghost was = out; }
         out = two(how, out, here);
         proof! {
