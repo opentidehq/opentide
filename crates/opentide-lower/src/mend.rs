@@ -305,7 +305,7 @@ fn alone(draft: &Json, node: &Json) -> Json {
     }
 }
 
-/// Whether the first thing wrong with a node on its own is this.
+/// Whether a node on its own breaks this rule.
 fn breaks(draft: &Json, node: &Json, problem: &Problem) -> bool {
     checked(alone(draft, node)).is_err_and(|all| {
         all.iter()
