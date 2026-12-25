@@ -312,12 +312,7 @@ impl<'i> P<'i> {
     /// Whether a bracketed name starts here as the three tokens the lexer
     /// makes of it after a value or a dot, where a `[` is an index.
     pub(crate) fn at_open_name(&self) -> bool {
-        self.current() == K::L_BRACKET
-            && self.nth(1) == K::STRING
-            && self.nth(2) == K::R_BRACKET
-            && self.tokens_touch(0, 1)
-            && self.tokens_touch(1, 2)
-            && self.nth_text(1).starts_with(['\'', '"'])
+        self.current() == K::L_BRACKET && self.nth(1) == K::STRING && self.nth(2) == K::R_BRACKET
     }
 
     /// Consumes the three tokens of [`P::at_open_name`], when it holds.

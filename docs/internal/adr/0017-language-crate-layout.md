@@ -72,7 +72,7 @@ crates/opentide-<id>/
     check.rs           the one walk: the diagnostics, and each token's capture handed to the highlight
     highlight.rs       the capture of a token, from its kind and the node it stands in
     assist.rs          hover, completion and signature help
-    catalog.rs         Catalog::cached() (when data/catalogs/<id>/ exists)
+    catalog.rs         Catalog::cached() (when data/catalogs/<id>/ holds more than mir/)
     catalog_model.rs   the catalog files' serde model (likewise)
     tests.rs           the crate's unit tests, #[cfg(test)] mod tests; (optional)
   tests/
@@ -101,8 +101,8 @@ table (`LAYOUT` in `xtask/src/languages.rs`). "File or directory" accepts `<name
 | check | `src/check.rs` | file or directory | always |
 | highlight | `src/highlight.rs` | file or directory | always |
 | assist | `src/assist.rs` | file or directory | always |
-| catalog | `src/catalog.rs` | file or directory | when `data/catalogs/<id>/` exists |
-| catalog model | `src/catalog_model.rs` | file | when `data/catalogs/<id>/` exists |
+| catalog | `src/catalog.rs` | file or directory | when `data/catalogs/<id>/` holds more than `mir/` |
+| catalog model | `src/catalog_model.rs` | file | when `data/catalogs/<id>/` holds more than `mir/` |
 | lexer corpus | `tests/lexer_corpus.rs` | file | always |
 | parser corpus | `tests/parser_corpus.rs` | file | always |
 | ast conformance | `tests/ast_conformance.rs` | file | with a `.ungram` |

@@ -2827,6 +2827,27 @@ mod tests {
         );
     }
 
+    /// A `partition` binds its key, not every name of the query.
+    #[test]
+    fn a_partition_binds_its_key_alone() {
+        assert_eq!(
+            unknown_tables(
+                "SigninLogs\n| partition by AppId (where AppId == toscalar(AppId))\n| union NopeTable"
+            ),
+            ["NopeTable"]
+        );
+    }
+
+    /// The tables pass allocates its layers and reads partition keys only
+    /// when the query has a node that needs them.
+    #[test]
+    fn holds_finds_a_kind_the_query_has() {
+        let root = SyntaxNode::new_root(parse_once("T | take 1").green);
+        let nodes: Vec<SyntaxNode> = root.descendants().collect();
+        assert!(holds(&nodes, K::TABLE_REF));
+        assert!(!holds(&nodes, K::PARTITION_OPERATOR));
+    }
+
     /// Hover at many offsets of one text runs the column pass once (#1424),
     /// and a different text or profile runs it again.
     #[test]
@@ -2997,6 +3018,8 @@ mod tests {
             "union database(\"db\").T1, cluster(\"c\").database(\"db\").T2",
             "union workspace(\"w\").Sec*, SigninLogs",
             "cluster(\"c\").database(\"d\").['My Table'] | take 1",
+            "database(\"d\").[ 'T' ]",
+            "database(\"d\").[@'T']",
             "SecurityEvent | join (database(\"d\").T) on Key",
             "['SecurityEvent'] | take 1",
             "search in (['SecurityEvent'], Sec*) \"x\"",
@@ -3013,8 +3036,7 @@ mod tests {
             ["Nope2"]
         );
         // Not tables Kusto takes: a scope with no table, scopes out of order
-        // or in another case, a pattern outside a union, a quoted name that
-        // is not a plain string in touching brackets.
+        // or in another case, a pattern outside a union.
         for broken in [
             "cluster(\"c\").database(\"d\")",
             "cluster(\"c\").database(\"d\") | take 1",
@@ -3023,8 +3045,6 @@ mod tests {
             "workspace(\"w\").database(\"d\").T",
             "DATABASE(\"d\").T",
             "database(\"d\").Sec* | take 1",
-            "database(\"d\").[ 'T' ]",
-            "database(\"d\").[@'T']",
         ] {
             assert_eq!(codes_of(broken), [codes::KQL_PARSE_ERROR], "{broken}");
         }

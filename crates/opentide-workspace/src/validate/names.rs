@@ -206,6 +206,23 @@ mod tests {
         document_facts(&document).unwrap_or_else(|| panic!("no root"))
     }
 
+    /// A reference reads a rule's UUID and whether it has a Datadog block,
+    /// not its names.
+    #[test]
+    fn rules_are_referred_to_alike_by_uuid_and_datadog_block() {
+        let rule = |uuid: &str, title: &str, block: &str| {
+            facts(&format!("{title}\nmetadata:\n  uuid: {uuid}"), block)
+        };
+        let (one, two) = (
+            "00000000-0000-4000-8000-000000000001",
+            "00000000-0000-4000-8000-000000000002",
+        );
+        let first = rule(one, "One", "sentinel: {}");
+        assert!(first.refer_alike(&rule(one, "Two", "graylog: {}")));
+        assert!(!first.refer_alike(&rule(two, "One", "sentinel: {}")));
+        assert!(!first.refer_alike(&rule(one, "One", "datadog: {}")));
+    }
+
     /// Two rules share a name when one platform's table holds them under one:
     /// compared as that platform compares it, and never across platforms.
     #[test]

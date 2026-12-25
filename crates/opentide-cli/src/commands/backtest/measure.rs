@@ -19,12 +19,14 @@
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
+use opentide_compile::backtest::exclusions::{self, Effect};
 use opentide_compile::backtest::extract::Unsupported;
 use opentide_compile::backtest::gate::{GateContext, Graded, grade};
 use opentide_compile::backtest::{
     BacktestResult, Base, ExceptionRef, Measurement, NotModelled, Note, ResolvedBudget, RuleFacts,
     SkipReason, Status, Window,
 };
+use opentide_compile::config::Config;
 use opentide_compile::strategy::{StatusStrategy, Statuses};
 use opentide_compile::{Json, Owned, Rule, modifiers, preview};
 use opentide_connectors::backtest::Backtester;
@@ -144,6 +146,14 @@ pub enum Failed {
 }
 
 impl Failed {
+    /// The failure in words.
+    fn text(self) -> String {
+        match self {
+            Self::Unreachable(text) | Self::JobMayRemain(text) | Self::Unsupported(text) => text,
+            Self::Interrupted => "interrupted".to_owned(),
+        }
+    }
+
     /// What the failure does to a result: the gate's context says which
     /// status it is, the measurement carries its notes. Returns the cause.
     fn apply(self, context: &mut GateContext, measurement: &mut Measurement) -> String {
@@ -547,6 +557,13 @@ async fn one(
             measurement.notes.push(*note);
         }
     }
+    let exclusions = if measured && shared.args.exclusions {
+        effects(shared, entry, candidate, connection, &mut measurement).await
+    } else if shared.args.exclusions {
+        unmeasured(shared, entry, candidate, &context, cause.as_deref())
+    } else {
+        None
+    };
     // The grouping keys are the result's, not the measurement's.
     let samples = std::mem::take(&mut measurement.samples);
     BacktestResult {
@@ -563,7 +580,126 @@ async fn one(
         exception: graded.exception,
         samples,
         cause,
+        exclusions,
     }
+}
+
+/// What each exclusion that applies to the rule on the tenant removed
+/// (`--exclusions`): the rule measured again without it, everything else as
+/// deployed, over the same window. `None` when the rule cannot be read as it
+/// was measured.
+async fn effects(
+    shared: &Shared<'_>,
+    entry: &Entry,
+    candidate: &Candidate,
+    connection: &Result<Connection, String>,
+    with: &mut Measurement,
+) -> Option<Vec<Effect>> {
+    // Whether a job of one of these measurements may remain on the tenant,
+    // which the result then says as it does for its own.
+    let remains = std::sync::atomic::AtomicBool::new(false);
+    let connection = connection.as_ref().ok()?;
+    let head = candidate.head.as_ref()?;
+    let backtester = shared
+        .registry
+        .get(entry.platform.as_str())
+        .and_then(|platform| platform.backtester())?;
+    let applied = applied(shared, &shared.owned.config, entry, head).ok()?;
+    let without = |off: Vec<exclusions::Entry>| {
+        let (applied, remains) = (&applied, &remains);
+        async move {
+            let key = PlatformKey::from(entry.platform);
+            let rule = exclusions::turned_off(head, &key, &off);
+            let mut config = shared.owned.config.clone();
+            config.exclusions =
+                std::sync::Arc::new(exclusions::turned_off_in_file(&config.exclusions, &off));
+            // A modifier may write the block's `exclusions` over the rule's:
+            // the rule measured must be the one without `off`, and no other.
+            let left = self::applied(shared, &config, entry, &rule).map_err(Failed::text)?;
+            if !applied
+                .iter()
+                .filter(|entry| !off.contains(entry))
+                .eq(left.iter())
+            {
+                return Err("a modifier of the tenant sets the rule's exclusions".to_owned());
+            }
+            let found =
+                measure_with(shared, &config, entry, &rule, backtester, (connection, 0)).await;
+            if match &found {
+                Ok(measured) => measured.notes.contains(&Note::JobMayRemain),
+                Err(failed) => matches!(failed, Failed::JobMayRemain(_)),
+            } {
+                remains.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            found.map_err(Failed::text)
+        }
+    };
+    let mut effects = Vec::new();
+    for entry in &applied {
+        let measured = without(vec![entry.clone()]).await;
+        effects.push(Effect::of(
+            entry.clone(),
+            with,
+            measured.as_ref().map_err(Clone::clone),
+        ));
+    }
+    let idle = exclusions::to_settle(&effects);
+    if !idle.is_empty() {
+        let measured = without(idle).await;
+        exclusions::settle_together(&mut effects, with, measured.as_ref().map_err(Clone::clone));
+    }
+    if remains.into_inner() && !with.notes.contains(&Note::JobMayRemain) {
+        with.notes.push(Note::JobMayRemain);
+    }
+    Some(effects)
+}
+
+/// Each exclusion that applies to a rule that was not measured, as `unknown`:
+/// a reader of every result then knows which exclusions were not judged.
+/// `None` for a rule the change retires or leaves as it is, and when the
+/// tenant's block cannot be made.
+fn unmeasured(
+    shared: &Shared<'_>,
+    entry: &Entry,
+    candidate: &Candidate,
+    context: &GateContext,
+    cause: Option<&str>,
+) -> Option<Vec<Effect>> {
+    let why = match context.skip {
+        Some(SkipReason::Retired | SkipReason::Unchanged) => return None,
+        Some(SkipReason::NotCounted) => "the rule raises nothing that a backtest counts",
+        None => cause.unwrap_or("no count was made"),
+    };
+    let applied = applied(
+        shared,
+        &shared.owned.config,
+        entry,
+        candidate.head.as_ref()?,
+    )
+    .ok()?;
+    Some(
+        applied
+            .into_iter()
+            .map(|entry| Effect::unknown(entry, format!("the rule was not measured: {why}")))
+            .collect(),
+    )
+}
+
+/// The exclusions that apply to `rule` as the tenant is sent it under `config`.
+fn applied(
+    shared: &Shared<'_>,
+    config: &Config,
+    entry: &Entry,
+    rule: &Rule,
+) -> Result<Vec<exclusions::Entry>, Failed> {
+    let (released, _) = released_for(shared, config, entry, rule)?;
+    Ok(exclusions::applied(
+        &released,
+        entry.platform,
+        &entry.tenant,
+        shared.owned.today,
+        &config.exclusions,
+    ))
 }
 
 /// The base a result shows: its mean and busiest day, when it counted
@@ -681,16 +817,17 @@ fn connection_setup(shared: &Shared<'_>, entry: &Entry) -> Json {
         .map_or(Json::Null, |table| table.setup.clone())
 }
 
-/// `rule` as the tenant is sent it, compiled as released.
-fn compiled_for(
+/// `rule` as the tenant is sent it under `config`, as released, with the
+/// status it is released under when that is not its own.
+fn released_for(
     shared: &Shared<'_>,
+    config: &Config,
     entry: &Entry,
     rule: &Rule,
-) -> Result<(Json, Option<String>), Failed> {
+) -> Result<(Rule, Option<String>), Failed> {
     let key = PlatformKey::from(entry.platform);
-    let compile_cx = shared.owned.context(shared.workspace.index());
     let sent = modifiers::rule_for_tenant(
-        modifiers::of_platform(&shared.owned.config, &key),
+        modifiers::of_platform(config, &key),
         &key,
         rule,
         &entry.tenant,
@@ -706,6 +843,21 @@ fn compiled_for(
         Some(status) => modifiers::with_status(&sent, &key, status),
         None => sent.clone().into_owned(),
     };
+    Ok((released, status.map(str::to_owned)))
+}
+
+/// `rule` as the tenant is sent it, compiled as released.
+fn compiled_for(
+    shared: &Shared<'_>,
+    config: &Config,
+    entry: &Entry,
+    rule: &Rule,
+) -> Result<(Json, Option<String>), Failed> {
+    let (released, status) = released_for(shared, config, entry, rule)?;
+    let compile_cx = opentide_compile::Context {
+        config,
+        ..shared.owned.context(shared.workspace.index())
+    };
     preview::compile_tenant(
         &compile_cx,
         entry.platform,
@@ -713,7 +865,7 @@ fn compiled_for(
         &entry.tenant,
         &preview::Inputs::dry_run(None),
     )
-    .map(|compiled| (compiled, status.map(str::to_owned)))
+    .map(|compiled| (compiled, status))
     .map_err(|error| {
         Failed::Unreachable(format!(
             "the rule does not compile for the tenant: {}",
@@ -742,9 +894,29 @@ async fn measure_rule(
     entry: &Entry,
     rule: &Rule,
     backtester: &dyn Backtester,
+    connection: (&Connection, u32),
+) -> Result<Measurement, Failed> {
+    measure_with(
+        shared,
+        &shared.owned.config,
+        entry,
+        rule,
+        backtester,
+        connection,
+    )
+    .await
+}
+
+/// [`measure_rule`] under `config` in place of the workspace's.
+async fn measure_with(
+    shared: &Shared<'_>,
+    config: &Config,
+    entry: &Entry,
+    rule: &Rule,
+    backtester: &dyn Backtester,
     (connection, samples): (&Connection, u32),
 ) -> Result<Measurement, Failed> {
-    let (compiled, status) = compiled_for(shared, entry, rule)?;
+    let (compiled, status) = compiled_for(shared, config, entry, rule)?;
     let setup = connection_setup(shared, entry);
     let key = PlatformKey::from(entry.platform);
     let planning = |retention| {
@@ -758,8 +930,8 @@ async fn measure_rule(
             platform: entry.platform.as_str(),
             tenant: &entry.tenant,
             setup: &setup,
-            modifiers: modifiers::of_platform(&shared.owned.config, &key),
-            exclusions: &shared.owned.config.exclusions,
+            modifiers: modifiers::of_platform(config, &key),
+            exclusions: &config.exclusions,
             status: status.as_deref(),
             compiled: &compiled,
             window: shared.window,

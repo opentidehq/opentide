@@ -27,6 +27,7 @@ pub mod graylog_schema;
 mod highlight;
 mod lexer;
 mod parser;
+pub mod reading;
 pub mod regexp;
 mod scan;
 mod syntax;

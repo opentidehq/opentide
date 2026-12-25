@@ -7,7 +7,9 @@ use crate::commands::result::{ExitCode, Status};
 use crate::envelope::{INTERRUPTED_EXIT_CODE, Outcome};
 use crate::json::Object;
 use crate::mode::Mode;
-use crate::tree::{LspArgs, LspCommand, McpArgs, McpCommand, RootCommand};
+use crate::tree::{
+    ExplainArgs, ExplainCommand, LspArgs, LspCommand, McpArgs, McpCommand, RootCommand,
+};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -30,6 +32,13 @@ impl Run<'_> {
         err: &mut dyn Write,
     ) -> std::io::Result<Option<i32>> {
         let code = match command {
+            RootCommand::Explain(ExplainArgs {
+                command: Some(ExplainCommand::Query(args)),
+                ..
+            }) => {
+                let report = self.explain_query(args);
+                self.emit_report(&report, out, err)?
+            }
             RootCommand::Explain(args) => {
                 let report = crate::commands::explain::run(args.code.as_deref(), &self.terminal());
                 self.emit_report(&report, out, err)?

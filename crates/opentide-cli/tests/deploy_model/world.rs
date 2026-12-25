@@ -54,6 +54,8 @@ struct Staged {
     rule: Option<Rule>,
     /// The open pull requests that deployed it.
     by: BTreeSet<u64>,
+    /// Those of them whose jobs all met trouble: they may have deployed nothing.
+    unsure: BTreeSet<u64>,
     /// Those the inflight record lists on it, and whether it surely does.
     listed: BTreeMap<u64, bool>,
     /// It is production's own, or stands beside it: no pull request takes
@@ -575,6 +577,11 @@ impl World {
         }
         let deployed = settled && (moves == Some(false) || !shared);
         staged.rule = deployed.then_some(rule);
+        if settled {
+            staged.unsure.remove(&number);
+        } else if !staged.by.contains(&number) {
+            staged.unsure.insert(number);
+        }
         staged.by.insert(number);
         staged.listed.insert(number, deployed && listed);
     }
@@ -586,7 +593,8 @@ impl World {
     }
 
     /// Whether the copy pull requests deploy of *letter* on *tenant* is the one
-    /// production's shard binds, or replaces it when they merge.
+    /// production's shard binds, or replaces it when they merge; or stands beside
+    /// production's, which no shard binds.
     fn beside_production(&self, tenant: Tenant, letter: Letter) -> bool {
         let state = self.state_of(tenant, letter);
         let ids = |of: &'static str| {
@@ -597,10 +605,14 @@ impl World {
         };
         let production: BTreeSet<String> = ids("shard").map(|(id, _)| id).collect();
         let mut previews = ids("record");
-        !production.is_empty()
-            && previews.all(|(id, replaces)| {
-                production.contains(&id) || replaces.is_some_and(|id| production.contains(&id))
-            })
+        // Production's state is lost, or not written yet: its rule stands, and
+        // no pull request's rename may take another's copy away (#4943).
+        if production.is_empty() {
+            return tenant.takes_releases() && self.keeps(letter);
+        }
+        previews.all(|(id, replaces)| {
+            production.contains(&id) || replaces.is_some_and(|id| production.contains(&id))
+        })
     }
 
     /// Whether *ran*, the staging job of the pull request *number*, left
@@ -627,7 +639,11 @@ impl World {
             (*host, *rule) == (tenant.host, letter) && users.any(|user| *user != number)
         });
         let state = self.state_of(tenant, letter);
-        let production = state.iter().any(|(kind, ..)| *kind == "shard");
+        // Production's state may be lost, or not written yet (#4943).
+        let bound = state.iter().any(|(kind, ..)| *kind == "shard");
+        let production = bound || (tenant.takes_releases() && self.keeps(letter));
+        // One that merged stays listed as open until a production job runs.
+        let shared = shared || self.record_lists_another(tenant, number, letter);
         skipped && shared && production && self.pipeline.platform.keeps_names
     }
 
@@ -664,6 +680,27 @@ impl World {
         tenant.takes_releases() && renamed && !its_own
     }
 
+    /// Whether the inflight record lists another pull request than *number* on
+    /// *letter*'s binding for *tenant*.
+    fn record_lists_another(&self, tenant: Tenant, number: u64, letter: Letter) -> bool {
+        let platform = self.pipeline.platform.id;
+        let mut records = self.pipeline.repository.records(RECORDS).into_iter();
+        records.any(|record| {
+            tenant.names().any(|name| {
+                let changes = record["changes"][platform][name].as_array();
+                let mut listed = changes.into_iter().flatten();
+                let another = listed.any(|change| change["number"] != number);
+                another && record["object_uuid"] == letter.uuid()
+            })
+        })
+    }
+
+    /// Whether the default branch keeps *letter* on its tenants, on or off.
+    fn keeps(&self, letter: Letter) -> bool {
+        let rule = self.main.get(&letter);
+        rule.is_some_and(|rule| rule.status != Status::Removed)
+    }
+
     /// Whether a production job deploys *letter*, by the default branch.
     pub fn production_deploys(&self, letter: Letter) -> bool {
         let rule = self.main.get(&letter);
@@ -682,7 +719,7 @@ impl World {
             }
             staged.by.remove(&number);
             staged.listed.remove(&number);
-            if !staged.beside {
+            if !staged.beside || staged.by.is_subset(&staged.unsure) {
                 staged.rule = None;
             }
             (staged.beside || !settled) && staged.matters()
@@ -1050,20 +1087,22 @@ impl World {
     }
 
     /// The ids the default branch's deployment state names on *tenant*, and
-    /// the addresses its rules derive when the platform keeps no id.
+    /// the addresses its rules derive when the platform keeps no id. A rule the
+    /// branch retired derives none: no later job goes by its file.
     fn named(&self, tenant: Tenant) -> BTreeSet<String> {
         let mut named = self.recorded(tenant, &["platforms", "displaced", "duplicates"]);
         named.extend(self.replaced(tenant));
         named.extend(self.listed(SHARDS, tenant, &["platforms"]));
+        let kept = || (self.main.values()).filter(|rule| rule.status != Status::Removed);
         if let Address::Derived(address) = self.pipeline.platform.address
             && tenant.takes_releases()
         {
-            named.extend(self.main.values().map(address));
+            named.extend(kept().map(address));
         }
         if let Address::Mixed(address) = self.pipeline.platform.address
             && tenant.takes_releases()
         {
-            named.extend(self.main.values().filter_map(address));
+            named.extend(kept().filter_map(address));
         }
         named
     }

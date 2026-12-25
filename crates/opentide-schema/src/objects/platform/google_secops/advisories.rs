@@ -345,6 +345,11 @@ mod tests {
     }
 
     #[test]
+    fn yara_l_rule_names_compare_without_case() {
+        assert_eq!(name_key("Admin_Logon_É"), "admin_logon_é");
+    }
+
+    #[test]
     fn a_rule_without_a_risk_score_is_advised_at_its_outcome_or_block() {
         let none = advisories(
             (rule(

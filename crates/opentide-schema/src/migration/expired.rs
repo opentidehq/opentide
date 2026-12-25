@@ -35,19 +35,19 @@ pub fn expired(expires: &str, today: jiff::civil::Date) -> bool {
 }
 
 /// The lines of `text`, each with its line break.
-fn lines(text: &str) -> Vec<&str> {
+pub(super) fn lines(text: &str) -> Vec<&str> {
     text.split_inclusive('\n').collect()
 }
 
-fn indent(line: &str) -> usize {
+pub(super) fn indent(line: &str) -> usize {
     line.len() - line.trim_start_matches([' ', '\t']).len()
 }
 
-fn blank(line: &str) -> bool {
+pub(super) fn blank(line: &str) -> bool {
     line.trim().is_empty()
 }
 
-fn comment(line: &str) -> bool {
+pub(super) fn comment(line: &str) -> bool {
     line.trim_start().starts_with('#')
 }
 
@@ -66,7 +66,11 @@ fn place(text: &str, index: usize) -> (usize, &str) {
 
 /// The lines of the block sequence item whose value starts at the character
 /// `index`: from its dash to the last line indented past it.
-fn item_lines(text: &str, all: &[&str], index: usize) -> Result<Range<usize>, &'static str> {
+pub(super) fn item_lines(
+    text: &str,
+    all: &[&str],
+    index: usize,
+) -> Result<Range<usize>, &'static str> {
     const FLOW: &str = "the list is not written one `- ` entry after another";
     let (mut first, prefix) = place(text, index);
     let column = if prefix.trim() == "-" {
@@ -86,6 +90,12 @@ fn item_lines(text: &str, all: &[&str], index: usize) -> Result<Range<usize>, &'
     } else {
         return Err(FLOW);
     };
+    Ok(first..block_end(all, first, column))
+}
+
+/// The line after the last one that belongs to what starts on line `first` at
+/// `column`: the lines indented past it.
+pub(super) fn block_end(all: &[&str], first: usize, column: usize) -> usize {
     let mut end = first + 1;
     for (at, line) in all.iter().enumerate().skip(first + 1) {
         if blank(line) {
@@ -97,7 +107,7 @@ fn item_lines(text: &str, all: &[&str], index: usize) -> Result<Range<usize>, &'
             break;
         }
     }
-    Ok(first..end)
+    end
 }
 
 /// `all` without the lines of `ranges` (ascending, apart); a blank line left
@@ -124,7 +134,7 @@ fn without(all: &[&str], ranges: &[Range<usize>]) -> String {
     kept.concat()
 }
 
-fn pair<'t>(node: Node<'t>, key: &str) -> Option<(Node<'t>, Node<'t>)> {
+pub(super) fn pair<'t>(node: Node<'t>, key: &str) -> Option<(Node<'t>, Node<'t>)> {
     let Value::Map(pairs) = node.value() else {
         return None;
     };

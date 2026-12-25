@@ -866,7 +866,7 @@ fn splunk_macros(
 
 /// Whether the run has Splunk macros to deploy with no rule changed: a full
 /// `RELEASE` run reconciles them, and a run narrowed to macros (a drift
-/// fix's) sends them.
+/// fix's) sends them. Any other run plans none with no rule selected.
 fn splunk_macros_pending(
     args: &Args,
     cx: &Context<'_>,
@@ -874,20 +874,16 @@ fn splunk_macros_pending(
     owned: &opentide_compile::Owned,
     runs: &[StatusStrategy],
 ) -> bool {
-    (!args.splunk_macros.is_empty()
-        || (runs.contains(&StatusStrategy::Release)
-            && args.uuids.is_empty()
-            && args.files.is_empty()))
-        && splunk_macros(
-            args,
-            cx,
-            workspace,
-            owned,
-            runs,
-            &IndexMap::new(),
-            Ownership::StateFile,
-        )
-        .map_or(true, |run| !run.is_empty())
+    splunk_macros(
+        args,
+        cx,
+        workspace,
+        owned,
+        runs,
+        &IndexMap::new(),
+        Ownership::StateFile,
+    )
+    .map_or(true, |run| !run.is_empty())
 }
 
 /// A run outside a [`Sender`] (the dry run, the bulk guard), as the guards on
@@ -2545,6 +2541,7 @@ impl<'c> Sender<'_, 'c> {
             // run that may delete it reaches (row 3c, `unless_kept`).
             change: None,
             beside: &[],
+            pending: None,
         };
         let effect = apply_state(&target, &StateChange::Forget);
         self.render_effect(result, (platform, tenant), effect, &String::new);
@@ -3015,5 +3012,90 @@ mod tests {
             header_line("sentinel", None, None).as_plain(),
             "Deploying to sentinel"
         );
+    }
+}
+
+#[cfg(test)]
+mod ownership_tests {
+    use super::Ownership;
+    use crate::env::Env;
+    use opentide_workspace::state::fold::Merged;
+    use opentide_workspace::state::inflight::{Change, Forge};
+
+    /// A production run lets go of an entry whose changes all closed, unless
+    /// its own file defines the key.
+    #[test]
+    fn production_binds_a_closed_changes_entry_only_when_it_defines_the_key() {
+        let changes = [Change {
+            forge: Forge::GitHub,
+            number: 41,
+            url: "https://github.com/o/r/pull/41".to_owned(),
+            version: None,
+            recorded_at: "2026-12-21T10:15:00+00:00".to_owned(),
+            merged: false,
+        }];
+        let closed = |_: &Change| Merged::Closed;
+        let open = |_: &Change| Merged::Open;
+        assert!(!Ownership::Production(&closed).binds(&changes, false));
+        assert!(Ownership::Production(&closed).binds(&changes, true));
+        assert!(Ownership::Production(&open).binds(&changes, false));
+        assert!(Ownership::PullRequest.binds(&changes, false));
+        assert!(!Ownership::StateFile.binds(&changes, true));
+    }
+
+    /// Of two tenants of one Sysdig backend, a pull request reads
+    /// production's state for its `PREVIEW` tenant alone, and production reads
+    /// the staging record for its `RELEASE` tenant alone.
+    #[test]
+    fn another_tenants_entries_are_read_by_the_runs_side_of_the_backend() {
+        let fs = opentide_workspace::MemoryFs::new();
+        let tenant = |name: &str, strategies: &str| {
+            format!(
+                "[[tenants]]\nname = \"{name}\"\nstrategies = [{strategies}]\n[tenants.setup]\n\
+                 url = \"https://s.invalid\"\napi_token = \"$SYSDIG_TOKEN\"\n"
+            )
+        };
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+            format!(
+                "[platform]\nenabled = true\n\n{}\n{}",
+                tenant("prod", "\"RELEASE\""),
+                tenant("stage", "\"PREVIEW\"")
+            ),
+        );
+        let workspace = opentide_workspace::Workspace::open(
+            std::sync::Arc::new(fs),
+            opentide_workspace::Options {
+                roots: opentide_workspace::RootOptions {
+                    repo: Some("/ws".into()),
+                    cwd: "/ws".into(),
+                    ..Default::default()
+                },
+            },
+        )
+        .expect("the workspace opens");
+        let config = &workspace.configuration().resolved;
+        let owned =
+            opentide_compile::Owned::new(&opentide_schema::vocab::Vocabularies::bundled(), config)
+                .expect("the configuration reads");
+        let env = Env::from_pairs([("SYSDIG_TOKEN".to_owned(), "t".to_owned())]);
+        let read = |ownership: Ownership<'_>, release: bool, tenant: &str| {
+            let at = ("sysdig", tenant);
+            let across = ownership.across(release, (&owned.config, &env), at);
+            (across.states, across.records)
+        };
+        let none = (Vec::<String>::new(), Vec::<String>::new());
+        let closed = |_: &Change| Merged::Closed;
+        let production = Ownership::Production(&closed);
+        let prod = (vec!["prod".to_owned()], Vec::new());
+        assert_eq!(read(Ownership::PullRequest, false, "stage"), prod);
+        assert_eq!(read(Ownership::PreviewOnly, false, "stage"), prod);
+        assert_eq!(read(Ownership::PullRequest, true, "stage"), none);
+        assert_eq!(
+            read(production, true, "prod"),
+            (Vec::new(), vec!["stage".to_owned()])
+        );
+        assert_eq!(read(production, false, "prod"), none);
+        assert_eq!(read(Ownership::StateFile, true, "prod"), none);
     }
 }

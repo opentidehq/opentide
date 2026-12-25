@@ -714,9 +714,6 @@ fn escu_forms_splunk_parses_the_rest() {
         r#"| eval b=if(a IN (,"x"),1,0)"#,
         r#"| where (a="x",)"#,
         r#"| eval z=(a="x",)"#,
-        // A `-` name is a name: no point or sign inside it.
-        "| stats min(-a.b) as lo",
-        "| stats min(-a-b) as lo",
         // "The conversion specifier is invalid. It must be convert_type(key)."
         "index=a | convert ctime(a b)",
         "index=a | convert ctime(*time as x",

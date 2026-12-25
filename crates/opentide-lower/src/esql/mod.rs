@@ -94,8 +94,10 @@ pub fn profile() -> &'static Profile {
 /// What is known of a query beside its text.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Context {
-    /// The `LIMIT` the rule's platform puts after a query that has none. It
-    /// stands in the place of the engine's own.
+    /// The `LIMIT` the rule's platform puts after every query, one with a
+    /// `LIMIT` of its own too. Elastic Security's is the rule's `max_signals`
+    /// and one (Kibana 9.5: `<query> | limit <max_signals + 1>`). It stands in
+    /// the place of the engine's own.
     pub limit: Option<u32>,
 }
 
@@ -141,6 +143,7 @@ pub fn lower(source: &str, context: Context) -> Result<Lowered, Refused> {
         named: 0,
         narrow: false,
         carried: Vec::new(),
+        last_cut: context.limit.unwrap_or(DEFAULT_ROWS),
         choosing: false,
         several: false,
         under_not: false,
@@ -821,7 +824,7 @@ impl Lower<'_> {
             Some(K::FORK_COMMAND | K::JOIN_COMMAND) => {
                 Some("Nobody says that the next command keeps the order.")
             }
-            None if pipe.most.is_some_and(|most| most <= DEFAULT_ROWS) => {
+            None if pipe.most.is_some_and(|most| most <= self.last_cut) => {
                 Some("It orders the rows a result shows, and cuts none.")
             }
             _ => None,
@@ -912,8 +915,8 @@ impl Lower<'_> {
             .descendants()
             .any(|n| n.kind() == K::LIMIT_COMMAND && !has(&n, K::BY_KW));
         let (most, from) = match (context.limit, limited) {
-            (Some(most), false) => (most, From::Rule),
-            (_, true) => (MOST_ROWS, From::Engine),
+            (Some(most), _) if most <= MOST_ROWS => (most, From::Rule),
+            (Some(_), _) | (None, true) => (MOST_ROWS, From::Engine),
             (None, false) => (DEFAULT_ROWS, From::Default),
         };
         if pipe.most.is_some_and(|rows| rows <= most) {

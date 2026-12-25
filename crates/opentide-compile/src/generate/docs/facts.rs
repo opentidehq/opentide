@@ -23,6 +23,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use indexmap::IndexMap;
+use opentide_schema::platforms::PlatformId;
 use opentide_workspace::FileSystem;
 
 use super::platforms::platform_label;
@@ -68,7 +69,13 @@ pub struct Environment {
     pub states: HashMap<String, IndexMap<String, IndexMap<String, String>>>,
     /// `[deployment] default_responders`.
     pub default_responders: String,
+    /// How many exclusions each tenant has that a page counts and does not
+    /// show, by rule UUID and platform ([`crate::exclusions::per_tenant`]).
+    pub exclusions: HashMap<String, HashMap<&'static str, TenantCounts>>,
 }
+
+/// Each tenant and its count; `None` where its exclusions do not read.
+pub type TenantCounts = Vec<(String, Option<usize>)>;
 
 impl Environment {
     /// The environment of a typed configuration, the enabled platforms
@@ -109,7 +116,48 @@ impl Environment {
             tenants,
             states,
             default_responders: config.deployment.default_responders.clone(),
+            exclusions: HashMap::new(),
         }
+    }
+
+    /// With the exclusions of the rules of `index` counted per tenant, as
+    /// `config` has its tenants, modifiers and `exclusions.toml`.
+    #[must_use]
+    pub fn with_exclusions(mut self, config: &Config, index: &opentide_workspace::Index) -> Self {
+        let file = &config.exclusions;
+        let shared = !file.entries.is_empty() || file.fault().is_some();
+        for object in index.rules() {
+            let Some(root) = object.root() else {
+                continue;
+            };
+            let rule = crate::Rule::new(root, None);
+            let counts: HashMap<&'static str, TenantCounts> = PlatformId::ALL
+                .into_iter()
+                .filter(|platform| {
+                    rule.block(platform.as_str())
+                        .is_some_and(|block| shared || block.get("exclusions").is_some())
+                })
+                .map(|platform| {
+                    let mut counts = crate::exclusions::per_tenant(config, &rule, platform);
+                    counts.retain(|(_, count)| *count != Some(0));
+                    (platform.as_str(), counts)
+                })
+                .filter(|(_, counts)| !counts.is_empty())
+                .collect();
+            if !counts.is_empty() {
+                self.exclusions.insert(object.uuid.clone(), counts);
+            }
+        }
+        self
+    }
+
+    /// The tenants of `platform` with exclusions a page of the rule `uuid`
+    /// counts and does not show.
+    pub fn tenant_exclusions(&self, uuid: &str, platform: &str) -> &[(String, Option<usize>)] {
+        self.exclusions
+            .get(uuid)
+            .and_then(|platforms| platforms.get(platform))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Whether the workspace enables `platform`; `None` when unknown.

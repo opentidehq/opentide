@@ -15,8 +15,10 @@ use opentide_schema::objects::platform::exabeam::{
     ExabeamDays, ExabeamEvery, ExabeamOutcome, ExabeamRecurrence, ExabeamSequence, ExabeamValue,
     ExabeamValueItem, delay_minutes, duration, unit_name,
 };
+use opentide_schema::platforms::PlatformId;
 
 use crate::config::Tenant;
+use crate::deploy;
 use crate::elastic::rule_techniques;
 use crate::json::{Json, Object};
 use crate::rule::{CompileError, Rule};
@@ -25,7 +27,7 @@ use crate::typed::set;
 use crate::{Context, typed};
 
 /// The platform's identifier.
-pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Exabeam.as_str();
+pub const PLATFORM: &str = PlatformId::Exabeam.as_str();
 /// The platform's name in messages.
 pub const DISPLAY: &str = "Exabeam New-Scale SIEM";
 /// The correlation rules endpoint.
@@ -252,12 +254,30 @@ fn condition(sequence: &ExabeamSequence) -> Result<Object, CompileError> {
     Ok(condition)
 }
 
-fn sequence(sequence: &ExabeamSequence) -> Result<Json, CompileError> {
+/// The query of `sequence` as `tenant` is sent it: with the exclusions that
+/// apply there. A rule to delete is not sent, so no entry holds it back.
+fn sent_query(
+    cx: &Context<'_>,
+    rule: &Rule,
+    sequence: &ExabeamSequence,
+    strategy: StatusStrategy,
+    tenant: Option<&Tenant>,
+) -> Result<String, CompileError> {
+    let query = sequence.query.trim();
+    if strategy == StatusStrategy::Deletion {
+        return Ok(query.to_owned());
+    }
+    let tenant = tenant.map(deploy::tenant_name).unwrap_or_default();
+    crate::exclusions::compile_block(cx, rule, query, PlatformId::Exabeam, tenant)
+        .map_err(|findings| crate::exclusions::refused(DISPLAY, PLATFORM, &findings))
+}
+
+fn sequence(sequence: &ExabeamSequence, query: String) -> Result<Json, CompileError> {
     let mut entry = Object::new();
     if let Some(name) = set(sequence.name.as_ref()) {
         entry.insert("name".into(), name.into());
     }
-    entry.insert("query".into(), sequence.query.trim().into());
+    entry.insert("query".into(), query.into());
     entry.insert("condition".into(), Json::Object(condition(sequence)?));
     Ok(Json::Object(entry))
 }
@@ -339,15 +359,15 @@ fn recurrence(recurrence: &ExabeamRecurrence) -> Json {
 }
 
 /// The create and update body of `rule` under `strategy` (`compile_body`,
-/// exabeam-1.0, Compiled body). `tenant_test_mode` is the tenant's
-/// `test_mode`, the default of a block that does not set one.
+/// exabeam-1.0, Compiled body). `tenant` gives the `test_mode` of a block that
+/// does not set one, and says which exclusions apply.
 pub fn compile_body(
     cx: &Context<'_>,
     rule: &Rule,
     strategy: StatusStrategy,
-    tenant_test_mode: bool,
+    tenant: Option<&Tenant>,
 ) -> Result<Json, CompileError> {
-    body(cx, rule, &config_of(rule)?, strategy, tenant_test_mode)
+    body(cx, rule, &config_of(rule)?, strategy, tenant)
 }
 
 /// [`compile_body`] of the rule's block, read.
@@ -356,13 +376,16 @@ fn body(
     rule: &Rule,
     block: &ExabeamConfig,
     strategy: StatusStrategy,
-    tenant_test_mode: bool,
+    tenant: Option<&Tenant>,
 ) -> Result<Json, CompileError> {
     let name = exabeam_name(&rule.name, Some(&block.name)).to_owned();
     let sequences = block
         .sequences
         .iter()
-        .map(sequence)
+        .map(|written| {
+            let query = sent_query(cx, rule, written, strategy, tenant)?;
+            sequence(written, query)
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let count = sequences.len();
     let mut sequences_config = Object::new();
@@ -382,7 +405,7 @@ fn body(
         sequences_config.insert("commonProperties".into(), Json::Object(common));
     }
     sequences_config.insert("outcomes".into(), outcomes(block, &name));
-    let test_mode = block.test_mode.unwrap_or(tenant_test_mode);
+    let test_mode = block.test_mode.unwrap_or_else(|| tenant_test_mode(tenant));
     let mut body = Object::new();
     body.insert("name".into(), name.clone().into());
     body.insert("description".into(), derive_description(cx, rule).into());
@@ -471,7 +494,7 @@ fn exabeam_rule(
     strategy: StatusStrategy,
     tenant: Option<&Tenant>,
 ) -> Result<ExabeamRule, CompileError> {
-    let body = body(cx, rule, block, strategy, tenant_test_mode(tenant))?;
+    let body = body(cx, rule, block, strategy, tenant)?;
     let name = body
         .get("name")
         .and_then(Json::as_str)

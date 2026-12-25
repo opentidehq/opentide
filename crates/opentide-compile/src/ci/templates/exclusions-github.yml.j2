@@ -73,7 +73,7 @@ jobs:
 {% if ex.rearm %}
         env:
           GITHUB_TOKEN: ${{ github.token }}
-{% for name in credentials %}
+{% for name in exclusions_credentials %}
           [[ name | scalar(10) ]]: ${{ secrets.[[ name ]] }}
 {% endfor %}
 {% endif %}

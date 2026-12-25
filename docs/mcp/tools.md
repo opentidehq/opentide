@@ -42,6 +42,7 @@ Every tool and resource answers for the files as they are on disk at the call. T
 | `validation_report` | Validation report | true | false | true | false |
 | `explain` | Explain a diagnostic code | true | false | true | false |
 | `validate_query` | Validate a query | true | false | true | true |
+| `explain_query` | Explain a query | true | false | true | false |
 | `run_query` | Run a query on a tenant | false | false | false | true |
 | `deploy_rule` | Deploy a rule | false | true | false | true |
 | `deployment_status` | Deployment status | true | false | true | false |
@@ -57,6 +58,7 @@ A tool that ran and could not do what it was asked answers with MCP's tool-level
 | Tool | `isError: true` when | Still an answer (`isError: false`) |
 |------|----------------------|------------------------------------|
 | `validate_query` | nothing was checked: the platform is unsupported, an argument is refused (an unknown `stack`), or a live check could not run (no tenant configured, the tenant refused the credential or could not be reached; on the WASI build without [`OPENTIDE_FETCH`](../cli/mcp.md#tenant-requests-over-stdio-opentide_fetch), `network_unavailable`) | a verdict, whichever it is: the query is invalid (`valid: false`, with its diagnostics) or valid; and a live check every tenant answered, which adds `valid` to the command's document (`valid: false` when a tenant rejected a query, `status: "failed"`). The rejected queries are listed in `rejected`, each with the rule's `file` and `line`. A check that got no answer is not a rejection: a read timeout, a gateway's 502, 503 or 504, or a search still running at the deadline is listed in `timed_out`, the document has no `valid`, and the call failed. Nor is a server error or a rate limit, which says nothing about the query: it is listed in `unverified` (`code` `query_unverified`), the document has no `valid`, and the call failed |
+| `explain_query` | nothing was explained: an argument is refused, the rule is not in the catalogue, or no query has a module (it does not parse, or its language is not explained) | the explanation, also when one of a rule's queries has no module (`module: null` with its `reason`) |
 | `run_query` | the call did not run (not `live`, an unknown tenant, no query, an unknown platform) or `status` is `failed`: every tenant failed, or some did (the rows of the others are in the payload) | `status: "completed"` |
 | `deploy_rule` | `action` is `error`: the rule is missing, has no block for the platform, or could not be deployed (a tenant that refused the credential or could not be reached, a refused rule, `network_unavailable`) | a dry-run preview (including one that lists failing rules), a deploy that went through |
 | `validation_report` | `queries` is not one of the three (`{"ok": false, "error": ...}`) | the report, whatever it finds |
@@ -525,6 +527,27 @@ An empty `query` is refused and scans nothing (`valid: null`). With `live: true`
 
 Supported on the tenant: `carbon_black_cloud`, `microsoft_defender`, `elastic`, `datadog`, `exabeam`, `google_secops`, `graylog`, `sentinel`, `sentinel_one`, `splunk` (the registry's `live_check`; the tool description lists the same set). Offline: every platform, the registry's `offline_languages`. The live next action says that it contacts the tenant with the configured credentials: ask a person before following it.
 
+## explain_query
+
+Says what a query or a rule does, as `opentide explain query` ([a query or a rule](../cli/explain.md#a-query-or-a-rule)): the defaults and limits it does not write, what the vendor leaves undocumented, and its whole meaning as a module of the detection MIR. It contacts no tenant.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `query` | string | `""` | The query. Pass it with `platform`, or pass `rule` alone |
+| `platform` | string | `""` | Platform key: the query's product and language. With `rule`, only this platform's block |
+| `language` | string | `""` | The query's language, on a platform with several |
+| `rule` | string | `""` | A rule's UUID. It is explained as deploy sends it, with its schedule and what one alert is |
+| `tenant` | string | `""` | With `rule`: the tenant whose modifiers, exclusions and Splunk macros it gets |
+
+```json
+{
+  "query": "SigninLogs | where rand() > 0.5",
+  "platform": "sentinel"
+}
+```
+
+The result has `rule` (`null` for a query) and `queries`, each with `platform`, `language`, `label`, `query`, `reason`, `open`, `not_computed`, `limits`, `left_out`, `missing` and `module`. A query without a module has `module: null` and says why in `reason`.
+
 ## run_query
 
 Run a read-only query on a platform's tenants and return the rows: the MCP face of the [query command](../cli/query.md). Without `live: true` it refuses and contacts nothing; its next action is the live call. `live: true` uses the configured credentials: ask a person first.
@@ -575,6 +598,7 @@ The tool is listed in `tools/list` while a platform's backtest is available (the
 | `tenant` | string | `""` | Only these tenants, comma-separated; never adds one |
 | `window` | string | `""` | Whole days, `1d` to `90d`; `[backtest] window` when empty |
 | `as_deployed` | boolean | `false` | Measure the deployed version of the rule |
+| `exclusions` | boolean | `false` | Add [what each exclusion removed](../cli/backtest.md#what-each-exclusion-removes) to each result, at one more measurement for each |
 | `samples` | integer | `0` | Add up to this many grouping keys (the noisiest entities), at most `20`; the output goes to the agent, not to a pull-request comment |
 | `plan` | boolean | `false` | Return the plan only: what would be measured and where. Needs no `live`, and with `live` it is still a plan |
 | `live` | boolean | `false` | Measure. Without it, and without `plan`, the call refuses (`isError`), and the refusal carries the plan and the call that measures |

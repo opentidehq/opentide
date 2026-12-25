@@ -11,16 +11,18 @@ use opentide_core::codes;
 use opentide_schema::configuration::exclusions::WorkspaceExclusions;
 use opentide_schema::objects::platform::Exclusion;
 use opentide_schema::objects::platform::exclusion;
-use opentide_schema::platforms::PlatformId;
+use opentide_schema::platforms::{PlatformId, PlatformKey};
 use opentide_workspace::FileSystem;
 use opentide_workspace::state::exclusions::{self as state, Applied, Record};
 
 pub use opentide_workspace::exclusions::{
-    FileEntry, Finding, RULE_SOURCE, Status, Target, WORKSPACE_SOURCE, applies, compile,
+    FileEntry, Finding, RULE_SOURCE, Status, Target, WORKSPACE_SOURCE, Written, applies, compile,
     compile_with, compile_written, compiles, described, read, refusal, status, targeting,
+    written_with,
 };
 
 use crate::json::{Json, Object};
+use crate::{modifiers, plan};
 
 /// The UTC date of `at`: a run's date.
 pub fn day(at: jiff::Timestamp) -> jiff::civil::Date {
@@ -219,6 +221,90 @@ pub fn shared(
     )
 }
 
+/// The tenants of `platform` that `rule`'s block reaches, and the rule as each is
+/// sent it ([`modifiers::rule_for_tenant`]), in the configuration's order.
+/// Which runs a tenant takes is not asked.
+///
+/// The rule is an error where a modifier cannot apply to it.
+pub fn reached<'r>(
+    config: &crate::config::Config,
+    rule: &'r crate::rule::Rule,
+    platform: PlatformId,
+) -> Vec<(
+    String,
+    Result<std::borrow::Cow<'r, crate::rule::Rule>, String>,
+)> {
+    let key = PlatformKey::new(platform.as_str());
+    let mut found = Vec::new();
+    for tenant in plan::tenants(config, &key) {
+        let tenant = plan::Tenant::from_config(tenant);
+        let sent = modifiers::rule_for_tenant(
+            modifiers::of_platform(config, &key),
+            &key,
+            rule,
+            &tenant.name,
+        );
+        let block = sent
+            .as_ref()
+            .map_or(rule, |sent| sent)
+            .block(platform.as_str());
+        let listed = block.map(plan::listed_tenants).unwrap_or_default();
+        if block.is_none()
+            || plan::tenant_skip_reason(&tenant.name, tenant.manual, &listed).is_some()
+        {
+            continue;
+        }
+        let sent = sent.map_err(|error| {
+            format!(
+                "rule {} on tenant '{}': {}",
+                rule.uuid, tenant.name, error.reason
+            )
+        });
+        found.push((tenant.name, sent));
+    }
+    found
+}
+
+/// How many exclusions a page of `rule` keeps to itself, for each tenant its
+/// `platform` block reaches: the block's that name the tenant and those of
+/// `exclusions.toml` that target the block there. An entry with `enabled:
+/// false` is not counted. Its date is not asked, so a page changes when a file
+/// does and not overnight. `None` for a tenant whose entries do not read.
+pub fn per_tenant(
+    config: &crate::config::Config,
+    rule: &crate::rule::Rule,
+    platform: PlatformId,
+) -> Vec<(String, Option<usize>)> {
+    let count = |rule: &crate::rule::Rule, tenant: &String| {
+        let block = rule.block(platform.as_str());
+        let written = block
+            .and_then(|block| block.get("exclusions"))
+            .filter(|written| !written.is_null());
+        let names = |entry: &Exclusion| {
+            entry
+                .tenants
+                .as_ref()
+                .map(|tenants| tenants.contains(tenant))
+        };
+        let own = read(written, platform).ok()?;
+        let own = own
+            .iter()
+            .filter(|entry| entry.enabled && names(entry) == Some(true));
+        let file = targeting(&config.exclusions, &rule.uuid, block, platform.as_str()).ok()?;
+        let file = file
+            .iter()
+            .filter(|entry| entry.exclusion.enabled && names(&entry.exclusion) != Some(false));
+        Some(own.count() + file.count())
+    };
+    reached(config, rule, platform)
+        .into_iter()
+        .map(|(tenant, sent)| {
+            let found = sent.ok().and_then(|sent| count(&sent, &tenant));
+            (tenant, found)
+        })
+        .collect()
+}
+
 /// Why a deploy must not send `rule` to `tenant` of a `platform` whose
 /// exclusions do not compile ([`refusal`]), if it must not: an entry applies there, which would
 /// be dropped, or `exclusions.toml` is faulty (exclusions 1.0, "An entry that
@@ -338,8 +424,39 @@ pub fn target(rule: &crate::rule::Rule, platform: PlatformId) -> Target {
     )
 }
 
-/// [`compile_written`] of the block `rule` holds for `platform`, on the
-/// run's date ([`crate::Context::today`]).
+/// The module `lowered` of a query deploy writes, with each exclusion of `written` by
+/// its name and every place in the author's query (`specs/mir.md`, "Lowering").
+///
+/// # Errors
+///
+/// [`opentide_lower::exclusions::named`]'s: a bug, never the query's.
+pub fn named(
+    lowered: opentide_lower::session::Lowered,
+    written: &Written,
+) -> Result<opentide_lower::exclusions::Named, String> {
+    let entries: Vec<opentide_lower::exclusions::Entry> = written
+        .entries
+        .iter()
+        .map(|(home, name)| opentide_lower::exclusions::Entry {
+            name: name.clone(),
+            home: if *home == RULE_SOURCE {
+                "rule"
+            } else {
+                "workspace"
+            }
+            .to_owned(),
+        })
+        .collect();
+    opentide_lower::exclusions::named(
+        lowered,
+        &opentide_lower::exclusions::Added {
+            pieces: &written.pieces,
+            entries: &entries,
+        },
+    )
+}
+
+/// [`written_block`]'s query.
 pub(crate) fn compile_block(
     cx: &crate::Context<'_>,
     rule: &crate::rule::Rule,
@@ -347,13 +464,25 @@ pub(crate) fn compile_block(
     platform: PlatformId,
     tenant: &str,
 ) -> Result<String, Vec<Finding>> {
+    written_block(cx, rule, base, platform, tenant).map(|written| written.query)
+}
+
+/// [`written_with`] of the block `rule` holds for `platform`, on the
+/// run's date ([`crate::Context::today`]).
+pub(crate) fn written_block(
+    cx: &crate::Context<'_>,
+    rule: &crate::rule::Rule,
+    base: &str,
+    platform: PlatformId,
+    tenant: &str,
+) -> Result<Written, Vec<Finding>> {
     let entries = read(block_written(rule, platform), platform)?;
     let shared: Vec<Exclusion> = shared(cx, rule, platform.as_str())?
         .into_iter()
         .map(|entry| entry.exclusion)
         .collect();
     let target = target(rule, platform);
-    compile_with(base, &entries, &shared, &target, tenant, cx.today)
+    written_with(base, &entries, &shared, &target, tenant, cx.today)
 }
 
 /// The compile failure of `findings` for the `platform` block, at the first

@@ -279,7 +279,14 @@ pub(super) fn eval_command(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump_as(K::EVAL_KW.raw());
     loop {
-        assignment(p);
+        if p.current() == K::MACRO_TOKEN.raw() {
+            // A macro may stand for the whole assignment, for its name or for its start
+            // (`` eval `set_risk`, x=1 ``): only its expansion tells, so what it leads is read as
+            // an expression (#5018).
+            expression(p);
+        } else {
+            assignment(p);
+        }
         if !p.eat(K::COMMA.raw()) {
             break;
         }

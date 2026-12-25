@@ -417,6 +417,12 @@ source = "tests/golden/fixtures/deploy-bodies"
 about = "`deploy-bodies` whose first Datadog rule holds two exclusions that apply, a network and a number (datadog-1.0, \"Exclusions\")"
 edits = [{ path = "objects/rules/datadog-a-differs.yaml", find = "      - condition: a > 5\n        notify: [soc]\n", replace = "      - condition: a > 5\n        notify: [soc]\n    exclusions:\n      - name: scan-network\n        reason: The scan network\n        owner: soc\n        match: [{field: \"@network.client.ip\", cidr: 10.20.0.0/24}]\n      - name: health-checks\n        reason: The health checks\n        owner: soc\n        match: [{field: \"@http.status_code\", is: 204}]\n" }]
 
+[fixtures.deploy-exclusions-exabeam]
+kind = "dir"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` with an Exabeam tenant and rule, whose exclusions are in both of its sequences, the context table lookup in a group of its own (exabeam-1.0, \"Exclusions\")"
+edits = [{ path = ".opentide/configurations/platforms/exabeam.toml", find = "", replace = "[platform]\nenabled = true\nname = \"Exabeam\"\ndescription = \"Exabeam correlation rules.\"\n\n[[tenants]]\nname = \"lab\"\ndescription = \"Lab Exabeam\"\nstrategies = [\"RELEASE\"]\n[tenants.setup]\nregion = \"eu\"\nclient_id = \"golden\"\nclient_secret = \"$EXABEAM_CLIENT_SECRET\"\n" }, { path = "objects/rules/exabeam-a-create.yaml", find = "", replace = "name: Exabeam create rule\nmetadata:\n  uuid: 00000000-0000-4000-8047-0000000000a7\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: A rule whose exclusions compile into each sequence.\nresponse:\n  alert_severity: High\nconfigurations:\n  exabeam:\n    status: PRODUCTION\n    sequences:\n      - name: failed\n        query: activity_type:\"app-login\" AND outcome:\"fail\"\n      - name: succeeded\n        query: activity_type:\"app-login\" AND outcome:\"success\"\n    correlation:\n      within: 5m\n      group_by: [user]\n    exclusions:\n      - name: scanner-group\n        reason: The scanners\n        owner: soc\n        raw: src_ip IN \"Scanners\"\n      - name: service-accounts\n        reason: The service accounts\n        owner: soc\n        match: [{field: user, starts_with: svc_}]\n" }]
+
 [fixtures.deploy-exclusions-released]
 kind = "dir"
 source = "tests/golden/fixtures/deploy-tenants"
@@ -3036,6 +3042,12 @@ fixtures = ["deploy-exclusions-datadog"]
 
 [[case]]
 command = "deploy"
+variant = "dry-run-exclusions-exabeam"
+args = ["deploy", "--dry-run", "--platform", "exabeam", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-0000000000a7"]
+fixtures = ["deploy-exclusions-exabeam"]
+
+[[case]]
+command = "deploy"
 variant = "send-exclusions"
 args = ["deploy", "--no-verify", "--platform", "microsoft_defender", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-0000000000d1"]
 fixtures = ["deploy-exclusions"]
@@ -4199,6 +4211,25 @@ variant = "typo"
 args = ["explain", "vocab_unknwn"]
 fixtures = ["none"]
 
+# #4524: a query's module, a rule's with its alert level, and a language without one.
+[[case]]
+command = "explain query"
+variant = "query"
+args = ["explain", "query", "--platform", "sentinel", "SigninLogs | where rand() > 0.5 | take 5"]
+fixtures = ["none"]
+
+[[case]]
+command = "explain query"
+variant = "rule"
+args = ["explain", "query", "--rule", "{rule}"]
+fixtures = ["tide-corpus"]
+
+[[case]]
+command = "explain query"
+variant = "no-module"
+args = ["explain", "query", "--platform", "bitdefender", "rule a"]
+fixtures = ["none"]
+
 # #1015: a YARA code the engine only ever warns about, and a YARA error. The
 # page's text is what they test: human mode is the Markdown renderer's (the
 # example case's ledger entries, #827).
@@ -5212,6 +5243,20 @@ fixtures = ["tenants"]
 command = "setup ci"
 variant = "exclusions-options-github"
 args = ["setup", "ci", "github", "--default-branch", "main", "--exclusions", "--exclusions-schedule", "0 2 * * 1", "--no-exclusions-rearm", "--no-exclusions-pr", "--no-exclusions-issue", "--yes"]
+fixtures = ["tenants"]
+
+# --exclusions-unused backtests with the job's credentials: the window is in
+# the run, and with --no-exclusions-rearm it is a usage error (exit 2).
+[[case]]
+command = "setup ci"
+variant = "exclusions-unused-github"
+args = ["setup", "ci", "github", "--default-branch", "main", "--exclusions", "--exclusions-unused", "30d", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "exclusions-unused-without-credentials"
+args = ["setup", "ci", "github", "--default-branch", "main", "--exclusions", "--exclusions-unused", "30d", "--no-exclusions-rearm", "--yes"]
 fixtures = ["tenants"]
 
 # An --exclusions-* option without --exclusions, and a schedule that is no

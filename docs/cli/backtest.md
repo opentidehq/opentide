@@ -27,6 +27,7 @@ The idea, the budget and how to adopt the gate are in [Alert budgets and backtes
 | `--phases` | Replay at this many evenly spaced anchors and gate on the highest (default `1`) |
 | `--no-base` | Do not measure a changed rule's base version |
 | `--as-deployed` | Measure each rule where and as its own status deploys it |
+| `--exclusions` | Count the [alerts each exclusion removed](#what-each-exclusion-removes), at one more measurement for each |
 | `--plan` | Print what would be measured and how. No tenant, no credential, no network |
 | `--samples` | Add the top N grouping values (1 to 20) to the JSON and the table |
 | `--format`, `--output` | `table` (the default), `json`, `markdown` or `sarif`, and where to write it. `--plan` prints a table or JSON |
@@ -88,6 +89,35 @@ Without `--plan`, a run measures each rule on each tenant it reaches: it builds 
 - **The data retention** is read once per tenant, never once per rule, and only when a rule has to be measured: a run whose measurements are all cached sends nothing. A tenant that refuses it, answers it partly or cannot say leaves the retention unknown for the run: the rule is still measured, over the whole window, and each result carries the note `retention_unknown` (a retention the rule's own block states is used, and says nothing). Graylog keeps no retention to read: the age of the youngest of its streams' oldest messages (the rule's own streams, else the tenant's default; one search with no query filter for each) stands for it, so a rule whose data starts inside the window, because any one of its streams' does, is `clipped` and its rate is over the days from there (the age is rounded up to the hour). A search that cannot answer (refused, failed, cut, partial or unreadable) leaves the retention unknown: the rule is measured over the whole window and the result carries `retention_unknown`. Elastic keeps none to read either: the age of the youngest of the rule's index patterns' oldest events stands for it (the block's `index`, a data view's pattern, else the tenant's `index`; one size-1 search sorted ascending on `@timestamp` for each, within the last 91 days), so a rule whose data starts inside the window is `clipped` and its rate is over the days from there (the age is rounded up to the hour). A search that cannot answer (refused, failed, cut, partial or unreadable), or an event dated after now, leaves it unknown.
 - **`--samples N`** (1 to 20; more is a usage error, exit 2, the MCP tool's cap) adds the top `N` grouping values of each measured result: the values of the alert model's grouping columns that raised the most alerts, with their exact counts and nothing else (never a row). Most alerts first, ties by value. Only the table and the JSON carry them, so a run for `markdown` or `sarif` does not tally them. A result that has none to give (a platform's own backtest, a result extrapolated from a sample of runs, a rule whose alerts are not grouped by a column: the columns of a throttle or a deduplication decide which alerts are raised and name none) has no `samples`, never an empty list, and the report carries a warning that says why; a grouped rule that raised no alert has no `samples` and no warning. A cached measurement taken for fewer values than asked is not reused (the tenant is asked again), unless it held fewer values than it was taken for, which is the whole list. In the table, control characters and bidirectional overrides in a value are dropped.
 
+## What each exclusion removes
+
+A backtest measures a rule with its exclusions in it: the rule's own, and the entries of `exclusions.toml` that apply to it on the tenant. `--exclusions` also measures the rule without each one, everything else as deployed and over the same window, and reports the difference.
+
+```bash
+opentide backtest --uuid 9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40 --exclusions
+```
+
+```text
+Exclusions, Suspicious LSASS access on sentinel-prod:
+  backup-agent: removed 42 alerts
+  old-scanner: removed nothing: a candidate for removal
+```
+
+In the JSON, each result has `exclusions`: a list with the `name`, `source` (`rule` or `workspace`), `owner` and `expires` of each exclusion that applies, and what was found.
+
+| `outcome` | Meaning |
+|-----------|---------|
+| `removes` | The rule raises `alerts_removed` more alerts without it. `at_least` is `true` when the count without it was cut short, and `estimated` when the counts are sampled or estimated |
+| `removes_nothing` | The rule raises the same alerts without it, day by day: a candidate for removal |
+| `overlaps` | The rule raises the same alerts without it, but more without it and those in `overlaps_with`. Remove one, then measure again |
+| `unknown` | The counts do not tell, and `cause` says why. `alerts_removed` is `null` |
+
+- **`removes_nothing` needs evidence.** Both counts must be whole, over at least 3 days, of data known to be there: the rule raised an alert, or its source had events. A sampled count, a query that reads the clock, or a platform that did not say how far back it keeps its data (unless the rule raised an alert on the window's first day) is `unknown` instead.
+- **It says what happened in this window.** An exclusion for a yearly task removes nothing in most weeks. Use a longer `--window`, and ask the owner before you remove one. [`opentide exclusions hygiene --unused 30d`](./exclusions.md#exclusions-that-removed-nothing) lists the candidates of every rule, by owner.
+- **It costs one more measurement for each exclusion**, and one more when several removed nothing. They share the cache and `[backtest] timeout`, and `queries_sent` does not count them.
+- **It never changes the verdict.** The status, the level and the exit code are those of the rule with its exclusions. An exclusion that could not be measured is `unknown`.
+- When the rule itself was not measured, each of its exclusions is `unknown`. A retired or unchanged rule has no `exclusions`. SARIF does not carry them, `--plan` does not measure them, and `--calibrate` refuses the option.
+
 ## The cache
 
 A measurement is kept in `.opentide/cache/backtest/`, one file per compiled rule, alert model, tenant (its platform, name and non-secret settings with each `$NAME` read from the environment: pointing a name, or the variable it reads, at another workspace is a miss; a secret (a key the platform's models list as a credential) is never hashed, so tenants that differ only in a credential share entries) and window, so a re-run of the same rule on the same UTC day sends no query. A cached measurement keeps its notes, `retention_unknown` and `clipped` included, as it was taken. The folder holds a `.gitignore` of `*`, and `opentide setup` adds `.opentide/cache/` to the repository's own. A file that cannot be read is a miss, and a cache that cannot be written loses the cache, never the run. A measurement taken with `--samples` keeps the grouping values (entity names) in its file, so the files are readable by their owner only (mode 0600 on Unix); delete the folder to measure again.
@@ -122,10 +152,10 @@ A report carries **counts, never rows**. A result says how many alerts a rule ra
 
 | Format | For | Holds |
 |--------|-----|-------|
-| `table` | a person at a terminal | one row per result above level `off`, then `--samples` |
-| `json` | scripts, the MCP tool and the SDKs | every result, at every level, and `--samples` |
-| `markdown` | a pull-request comment or a CI step summary | results at `error`, then `warning`, then `info`; never `--samples` |
-| `sarif` | code scanning on the diff | one result on the rule's file for each result at `info` or above; never `--samples` |
+| `table` | a person at a terminal | one row per result above level `off`, then `--samples` and `--exclusions` |
+| `json` | scripts, the MCP tool and the SDKs | every result, at every level, `--samples` and `--exclusions` |
+| `markdown` | a pull-request comment or a CI step summary | results at `error`, then `warning`, then `info`, and `--exclusions`; never `--samples` |
+| `sarif` | code scanning on the diff | one result on the rule's file for each result at `info` or above; never `--samples` or `--exclusions` |
 
 ### Table
 

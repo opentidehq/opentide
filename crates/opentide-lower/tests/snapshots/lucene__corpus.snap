@@ -1,0 +1,13 @@
+---
+source: crates/opentide-lower/tests/languages/../common/mod.rs
+---
+13 queries: 0 with neither, 10 with a box, 11 with an open value
+    11  open lucene:mapping
+     7  box multi_match (unsupported)
+     1  box : (unsupported)
+     1  box >= (unsupported)
+     1  box fields (unsupported)
+     1  box fuzzy (unsupported)
+     1  box match_phrase (unsupported)
+     1  box range (unsupported)
+     1  box regexp (unsupported)

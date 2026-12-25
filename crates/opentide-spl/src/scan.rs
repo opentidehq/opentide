@@ -3,8 +3,9 @@
 //! authored text and never rewrite it.
 
 use super::Catalog;
+use crate::lexer::escaped_at;
 #[cfg(verus_keep_ghost)]
-use crate::lexer::{lemma_rule, rule_of};
+use crate::lexer::{escaped_quote, lemma_rule, open_tick, pad, pad_start, rule_of};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{QuoteRule, lemma_quoted, quoted_ref as kernel_quoted_ref, reach, res};
 #[cfg(verus_keep_ghost)]
@@ -107,7 +108,9 @@ fn within(bytes: &[u8], end: usize) -> usize {
 }
 
 /// The end of the hidden text (a comment, a quoted string, a macro) that
-/// starts at `i`, before `end`; `None` if none starts there.
+/// starts at `i`, before `end`; `None` if none starts there. A quote or a
+/// backtick that a backslash escapes is text (#5020); a comment's three
+/// backticks are not.
 #[verus_spec(r =>
     ensures
         opt(r) == skip_ref(source.spec_bytes(), i as int, end as int),
@@ -128,6 +131,9 @@ pub(crate) fn skip_hidden(source: &str, i: usize, end: usize) -> Option<usize> {
         return None;
     }
     if bytes[i] == b'"' || bytes[i] == b'\'' {
+        if escaped_at(bytes, i) {
+            return None;
+        }
         return Some(end_quoted(bytes, i, stop));
     }
     if bytes[i] == b'`' {
@@ -177,26 +183,8 @@ pub(crate) fn skip_comment(source: &str, i: usize, end: usize) -> Option<usize> 
             lemma_comment_close(bytes@, i + 3, stop as int);
         }
         if stop - j >= 3 {
-            // The closing run is one lexeme: it ends after its last backtick.
-            let mut k = j + 3;
-            proof! {
-                lemma_tick_run_end(bytes@, k as int, stop as int);
-            }
-            #[cfg_attr(verus_keep_ghost, verus_spec(
-                invariant
-                    j + 3 <= k <= stop,
-                    stop <= bytes@.len(),
-                    tick_run_end(bytes@, k as int, stop as int) == tick_run_end(
-                        bytes@,
-                        j as int + 3,
-                        stop as int,
-                    ),
-                decreases stop - k,
-            ))]
-            while k < stop && bytes[k] == b'`' {
-                k += 1;
-            }
-            return Some(k);
+            // Splunk ends a comment at the first three backticks: a fourth opens a macro (#5018).
+            return Some(j + 3);
         }
         // No closing run: no comment (the lexer reads none either).
         return None;
@@ -205,7 +193,7 @@ pub(crate) fn skip_comment(source: &str, i: usize, end: usize) -> Option<usize> 
 }
 
 /// The end of the quoted string that starts at `start` (its quote, `\`
-/// escaping the byte after it but a line feed), or `end` if it is not closed
+/// escaping the byte after it), or `end` if it is not closed
 /// before.
 #[verus_spec(r =>
     ensures
@@ -240,7 +228,7 @@ pub(crate) fn end_quoted(bytes: &[u8], start: usize, end: usize) -> usize {
     ))]
     while i < stop {
         if bytes[i] == b'\\' {
-            if stop - i <= 2 || bytes[i + 1] == b'\n' {
+            if stop - i <= 2 {
                 return stop;
             }
             i += 2;
@@ -253,9 +241,33 @@ pub(crate) fn end_quoted(bytes: &[u8], start: usize, end: usize) -> usize {
     stop
 }
 
+/// `pad_to`, read: past the spaces and tabs at `i`, no further than `stop`.
+#[verus_spec(r =>
+    requires
+        i <= stop <= bytes@.len(),
+    ensures
+        i <= r <= stop,
+        r == pad_to(bytes@, i as int, stop as int),
+)]
+fn pad_of(bytes: &[u8], i: usize, stop: usize) -> usize {
+    let mut j = i;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= j <= stop,
+            stop <= bytes@.len(),
+            pad_to(bytes@, j as int, stop as int) == pad_to(bytes@, i as int, stop as int),
+        decreases stop - j,
+    ))]
+    while j < stop && (bytes[j] == b' ' || bytes[j] == b'\t') {
+        j += 1;
+    }
+    j
+}
+
 /// The end of the macro that starts at the backtick at `start`, before `end`: the lexer's rule
 /// (a name, then a closing backtick or `(` arguments ending in `)` and a closing backtick).
-/// `None` for a backtick that opens no macro: the lexer reads it as a stray character.
+/// `None` for a backtick that opens no macro: the lexer reads it as a stray character, or as text
+/// where a backslash escapes it. An escaped backtick does not end the arguments either (#5020).
 #[verus_spec(r =>
     ensures
         opt(r) == macro_ref(bytes@, start as int, end as int),
@@ -266,20 +278,21 @@ pub(crate) fn macro_end(bytes: &[u8], start: usize, end: usize) -> Option<usize>
     proof! {
         lemma_macro_ref(bytes@, start as int, end as int);
     }
-    if start >= stop || bytes[start] != b'`' {
+    if start >= stop || bytes[start] != b'`' || escaped_at(bytes, start) {
         return None;
     }
-    let mut i = start + 1;
+    let from = pad_of(bytes, start + 1, stop);
+    let mut i = from;
     proof! {
         lemma_name_end(bytes@, i as int, stop as int);
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            start + 1 <= i <= stop,
+            from <= i <= stop,
             stop <= bytes@.len(),
             name_end(bytes@, i as int, stop as int) == name_end(
                 bytes@,
-                start as int + 1,
+                from as int,
                 stop as int,
             ),
         decreases stop - i,
@@ -291,14 +304,16 @@ pub(crate) fn macro_end(bytes: &[u8], start: usize, end: usize) -> Option<usize>
     {
         i += 1;
     }
-    if i == start + 1 || i >= stop {
+    if i == from || i >= stop {
         return None;
-    }
-    if bytes[i] == b'`' {
-        return Some(i + 1);
     }
     if bytes[i] != b'(' {
-        return None;
+        let bare = pad_of(bytes, i, stop);
+        return if bare < stop && bytes[bare] == b'`' {
+            Some(bare + 1)
+        } else {
+            None
+        };
     }
     let open = i;
     let mut j = open + 1;
@@ -316,10 +331,29 @@ pub(crate) fn macro_end(bytes: &[u8], start: usize, end: usize) -> Option<usize>
             ),
         decreases stop - j,
     ))]
-    while j < stop && bytes[j] != b'`' {
+    while j < stop && (bytes[j] != b'`' || escaped_at(bytes, j)) {
         j += 1;
     }
-    if j >= stop || bytes[j - 1] != b')' {
+    if j >= stop {
+        return None;
+    }
+    // Where the arguments end, without the padding before the backtick.
+    let mut last = j;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            open + 1 <= last <= j < stop,
+            stop <= bytes@.len(),
+            pad_start(bytes@, open as int + 1, last as int) == pad_start(
+                bytes@,
+                open as int + 1,
+                j as int,
+            ),
+        decreases last,
+    ))]
+    while last > open + 1 && (bytes[last - 1] == b' ' || bytes[last - 1] == b'\t') {
+        last -= 1;
+    }
+    if bytes[last - 1] != b')' {
         return None;
     }
     Some(j + 1)
@@ -1548,26 +1582,14 @@ pub open spec fn ticks(b: Seq<u8>, j: int) -> bool {
     0 <= j && j + 3 <= b.len() && b[j] == 0x60u8 && b[j + 1] == 0x60u8 && b[j + 2] == 0x60u8
 }
 
-/// The end of the run of backticks that starts at `j`, no further than `stop`.
-pub open spec fn tick_run_end(b: Seq<u8>, j: int, stop: int) -> int
-    decreases stop - j,
-{
-    if 0 <= j < stop && stop <= b.len() && b[j] == 0x60u8 {
-        tick_run_end(b, j + 1, stop)
-    } else {
-        j
-    }
-}
-
-/// The end of a comment's body from `j`: after the whole run of backticks
-/// that starts with the first three that end before `stop` (the lexer's
-/// closing run, `scan_tick`: `` ```a```` `` ends after all four), or `stop`.
+/// The end of a comment's body from `j`: after the first three backticks that end before `stop`
+/// (`tick_ref`), or `stop`.
 pub open spec fn comment_close(b: Seq<u8>, j: int, stop: int) -> int
     decreases stop - j,
 {
     if stop - j >= 3 && j >= 0 {
         if ticks(b, j) {
-            tick_run_end(b, j + 3, stop)
+            j + 3
         } else {
             comment_close(b, j + 1, stop)
         }
@@ -1604,18 +1626,16 @@ pub open spec fn comment_ref(b: Seq<u8>, i: int, end: int) -> Option<int> {
     }
 }
 
-/// The end of a quoted string's body from `j`, closed by `quote`, `\`
-/// escaping the byte after it but a line feed: before one the string is
-/// unclosed, as the lexer reads it (`opentide_parse::quoted_ref` under
-/// `lexer::DOUBLE` and `lexer::SINGLE`, #2916), and an unclosed string runs to
-/// `stop`.
+/// The end of a quoted string's body from `j`, closed by `quote`, `\` escaping the byte after it,
+/// as the lexer reads it (`opentide_parse::quoted_ref` under `lexer::DOUBLE` and `lexer::SINGLE`,
+/// #2916). An unclosed string runs to `stop`.
 pub open spec fn quote_close(b: Seq<u8>, j: int, stop: int, quote: u8) -> int
     decreases stop - j,
 {
     if j < 0 || j >= stop || stop > b.len() {
         stop
     } else if b[j] == 0x5Cu8 {
-        if stop - j <= 2 || b[j + 1] == 0x0Au8 {
+        if stop - j <= 2 {
             stop
         } else {
             quote_close(b, j + 2, stop, quote)
@@ -1654,12 +1674,12 @@ pub open spec fn name_end(b: Seq<u8>, j: int, stop: int) -> int
     }
 }
 
-/// The first backtick at or after `j` and before `stop`, or `stop`.
+/// The first backtick at or after `j` and before `stop` that no backslash escapes, or `stop`.
 pub open spec fn first_tick(b: Seq<u8>, j: int, stop: int) -> int
     decreases stop - j,
 {
     if 0 <= j < stop && stop <= b.len() {
-        if b[j] == 0x60u8 {
+        if open_tick(b, j) {
             j
         } else {
             first_tick(b, j + 1, stop)
@@ -1669,28 +1689,45 @@ pub open spec fn first_tick(b: Seq<u8>, j: int, stop: int) -> int
     }
 }
 
-/// The reference macro scan at the backtick at `start`, the lexer's rule (`scan_tick`): a name
-/// (`[A-Za-z0-9_]+`), then a closing backtick, or `(` arguments with no backtick that end in `)`
-/// and a closing backtick. `None` where the lexer reads no macro (a stray backtick).
+/// The first byte at or after `j` and before `stop` that is no space and no tab, or `stop`.
+pub open spec fn pad_to(b: Seq<u8>, j: int, stop: int) -> int
+    decreases stop - j,
+{
+    if 0 <= j < stop && stop <= b.len() && pad(b[j]) {
+        pad_to(b, j + 1, stop)
+    } else {
+        j
+    }
+}
+
+/// The reference macro scan at the backtick at `start`, the lexer's rule (`tick_ref`): a name
+/// (`[A-Za-z0-9_]+`), maybe `(` arguments with no backtick but an escaped one that end in `)`, and
+/// a closing backtick, with spaces and tabs allowed before the name and before the closing backtick. `None`
+/// where the lexer reads no macro (a stray backtick).
 pub open spec fn macro_ref(b: Seq<u8>, start: int, end: int) -> Option<int> {
     let stop = stop_at(b, end);
-    if start < 0 || start >= stop || b[start] != 0x60u8 {
+    if start < 0 || start >= stop || !open_tick(b, start) {
         None
     } else {
-        let n = name_end(b, start + 1, stop);
-        if n == start + 1 || n >= stop {
+        let from = pad_to(b, start + 1, stop);
+        let n = name_end(b, from, stop);
+        if n == from || n >= stop {
             None
-        } else if b[n] == 0x60u8 {
-            Some(n + 1)
         } else if b[n] == 0x28u8 {
             let c = first_tick(b, n + 1, stop);
-            if c < stop && c > n + 1 && b[c - 1] == 0x29u8 {
+            let last = pad_start(b, n + 1, c);
+            if c < stop && last > n + 1 && b[last - 1] == 0x29u8 {
                 Some(c + 1)
             } else {
                 None
             }
         } else {
-            None
+            let bare = pad_to(b, n, stop);
+            if bare < stop && b[bare] == 0x60u8 {
+                Some(bare + 1)
+            } else {
+                None
+            }
         }
     }
 }
@@ -1701,6 +1738,8 @@ pub open spec fn skip_ref(b: Seq<u8>, i: int, end: int) -> Option<int> {
     if comment_ref(b, i, end) is Some {
         comment_ref(b, i, end)
     } else if i < 0 || i >= stop {
+        None
+    } else if (b[i] == 0x22u8 || b[i] == 0x27u8) && escaped_quote(b, i) {
         None
     } else if b[i] == 0x22u8 || b[i] == 0x27u8 {
         Some(quoted_ref(b, i, stop))
@@ -1719,18 +1758,6 @@ pub open spec fn opt(r: Option<usize>) -> Option<int> {
     }
 }
 
-proof fn lemma_tick_run_end(b: Seq<u8>, j: int, stop: int)
-    requires
-        0 <= j <= stop,
-    ensures
-        j <= tick_run_end(b, j, stop) <= stop,
-    decreases stop - j,
-{
-    if j < stop && stop <= b.len() && b[j] == 0x60u8 {
-        lemma_tick_run_end(b, j + 1, stop);
-    }
-}
-
 proof fn lemma_comment_close(b: Seq<u8>, j: int, stop: int)
     requires
         0 <= j <= stop,
@@ -1741,9 +1768,6 @@ proof fn lemma_comment_close(b: Seq<u8>, j: int, stop: int)
 {
     if stop - j >= 3 && !ticks(b, j) {
         lemma_comment_close(b, j + 1, stop);
-    }
-    if stop - j >= 3 && stop <= b.len() && ticks(b, j) {
-        lemma_tick_run_end(b, j + 3, stop);
     }
 }
 
@@ -1795,10 +1819,8 @@ pub(crate) proof fn lemma_quote_close_kernel(b: Seq<u8>, j: int, stop: int, quot
         if b[j] == 0x5Cu8 {
             if j + 1 < stop {
                 assert(w[j + 1] == b[j + 1]);
-                assert(rule_of(quote).unescaped@.contains(w[j + 1]) == (b[j + 1] == 0x0Au8));
-                if b[j + 1] != 0x0Au8 {
-                    lemma_quote_close_kernel(b, j + 2, stop, quote);
-                }
+                assert(!rule_of(quote).unescaped@.contains(w[j + 1]));
+                lemma_quote_close_kernel(b, j + 2, stop, quote);
             }
         } else if b[j] != quote {
             lemma_quote_close_kernel(b, j + 1, stop, quote);
@@ -1867,8 +1889,20 @@ proof fn lemma_first_tick(b: Seq<u8>, j: int, stop: int)
         j <= first_tick(b, j, stop) <= stop,
     decreases stop - j,
 {
-    if j < stop && stop <= b.len() && b[j] != 0x60u8 {
+    if j < stop && stop <= b.len() && !open_tick(b, j) {
         lemma_first_tick(b, j + 1, stop);
+    }
+}
+
+proof fn lemma_pad_to(b: Seq<u8>, j: int, stop: int)
+    requires
+        0 <= j <= stop,
+    ensures
+        j <= pad_to(b, j, stop) <= stop,
+    decreases stop - j,
+{
+    if j < stop && stop <= b.len() && pad(b[j]) {
+        lemma_pad_to(b, j + 1, stop);
     }
 }
 
@@ -1879,10 +1913,13 @@ proof fn lemma_macro_ref(b: Seq<u8>, start: int, end: int)
 {
     let stop = stop_at(b, end);
     if 0 <= start < stop && b[start] == 0x60u8 {
-        lemma_name_end(b, start + 1, stop);
-        let n = name_end(b, start + 1, stop);
-        if n < stop && n > start + 1 && b[n] == 0x28u8 {
+        lemma_pad_to(b, start + 1, stop);
+        let from = pad_to(b, start + 1, stop);
+        lemma_name_end(b, from, stop);
+        let n = name_end(b, from, stop);
+        if n < stop && n > from {
             lemma_first_tick(b, n + 1, stop);
+            lemma_pad_to(b, n, stop);
         }
     }
 }

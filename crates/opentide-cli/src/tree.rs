@@ -701,6 +701,56 @@ pub struct ExplainArgs {
         value_name = "code"
     )]
     pub code: Option<String>,
+    #[command(subcommand)]
+    pub command: Option<ExplainCommand>,
+}
+
+/// The subcommands of `opentide explain`.
+#[derive(Debug, Subcommand)]
+pub enum ExplainCommand {
+    #[command(
+        name = "query",
+        about = "Explain what the engine does with a query or a rule",
+        long_about = "Explain what the engine does with a query or a rule\n\nReads the query as the platform does and says what is not in its text: what\nthe vendor does not document, what cannot be computed, and each limit that\nthe engine adds. Then it prints what the query does, stage by stage. --json\ngives the query's module (mir::1.0). It contacts no tenant.",
+        after_help = "Examples:\n  $ opentide explain query --platform sentinel 'SigninLogs | where ResultType != \"0\" | take 10'\n  $ opentide explain query --rule <rule-uuid>\n  $ opentide explain query --query-file hunting/lsass.kql"
+    )]
+    Query(ExplainQueryArgs),
+}
+
+/// `opentide explain query`.
+#[derive(Debug, Args)]
+pub struct ExplainQueryArgs {
+    #[arg(
+        help = "The query, in the platform's language. '-' reads it from stdin",
+        value_name = "query"
+    )]
+    pub query: Option<String>,
+    #[arg(
+        long = "platform",
+        help = "The platform the query runs on; with --rule or --file, explain only this platform's block",
+        value_name = "PLATFORM",
+        value_parser = PlatformName
+    )]
+    pub platform: Option<PlatformValue>,
+    #[arg(
+        long = "language",
+        help = "The query's language, where the platform has several or --platform is not given"
+    )]
+    pub language: Option<String>,
+    #[arg(
+        long = "rule",
+        help = "Explain the queries of this rule (by UUID), with when it runs and what it raises"
+    )]
+    pub rule: Option<String>,
+    #[arg(long = "file", help = "Explain the queries of the rule in this file")]
+    pub file: Option<String>,
+    #[arg(long = "query-file", help = "Read the query from this file")]
+    pub query_file: Option<String>,
+    #[arg(
+        long = "tenant",
+        help = "With --rule or --file: explain the rule as this tenant gets it, with its modifiers and exclusions"
+    )]
+    pub tenant: Option<String>,
 }
 
 /// `opentide tui`.
@@ -875,6 +925,11 @@ pub struct BacktestArgs {
     )]
     pub as_deployed: bool,
     #[arg(
+        long = "exclusions",
+        help = "Count the alerts each exclusion removed: one more measurement for each"
+    )]
+    pub exclusions: bool,
+    #[arg(
         long = "plan",
         help = "Print what would be measured and how, with no tenant, credential or network"
     )]
@@ -917,8 +972,8 @@ pub enum ExclusionsCommand {
     #[command(
         name = "hygiene",
         about = "Find expired exclusions, re-arm the tenants and clean up the files",
-        long_about = "Find expired exclusions, re-arm the tenants and clean up the files\n\nCompares the record of applied exclusions with the entries that apply today,\nand reports the stale rules and tenants, and the entries near or past their\nexpires. --rearm deploys each stale rule to its tenant in the RELEASE\nstrategy; it creates, deletes and promotes nothing. --remove-expired deletes\nthe expired entries from the rule files and exclusions.toml. --forget drops\nfrom the record a target no deploy reaches, after a person removed the\nexclusion on the tenant. Without these it writes nothing. Exits 1 when a target is stale or could not be re-armed, and\n2 when it could not judge.",
-        after_help = "Examples:\n  $ opentide exclusions hygiene\n  $ opentide --json exclusions hygiene --rearm --format markdown --output exclusions.md\n  $ opentide exclusions hygiene --remove-expired"
+        long_about = "Find expired exclusions, re-arm the tenants and clean up the files\n\nCompares the record of applied exclusions with the entries that apply today,\nand reports the stale rules and tenants, and the entries near or past their\nexpires. --rearm deploys each stale rule to its tenant in the RELEASE\nstrategy; it creates, deletes and promotes nothing. --remove-expired deletes\nthe expired entries from the rule files and exclusions.toml. --forget drops\nfrom the record a target no deploy reaches, after a person removed the\nexclusion on the tenant. Without these it writes nothing. --unused also\nmeasures what each exclusion removed and lists those that removed no alert. Exits 1 when a target is stale or could not be re-armed, and\n2 when it could not judge.",
+        after_help = "Examples:\n  $ opentide exclusions hygiene\n  $ opentide --json exclusions hygiene --rearm --format markdown --output exclusions.md\n  $ opentide exclusions hygiene --remove-expired\n  $ opentide exclusions hygiene --unused 30d"
     )]
     Hygiene(ExclusionsHygieneArgs),
     #[command(
@@ -1013,6 +1068,12 @@ pub struct ExclusionsHygieneArgs {
         value_name = "TARGET"
     )]
     pub forget: Vec<String>,
+    #[arg(
+        long = "unused",
+        help = "Backtest the deployed rules over this window (1d to 90d) and list the exclusions that removed no alert; reads the tenants",
+        value_name = "WINDOW"
+    )]
+    pub unused: Option<String>,
     #[arg(
         long = "format",
         help = "Report format: text, markdown (an issue's body) or json (the report alone)",
@@ -1245,6 +1306,12 @@ pub struct SetupPipelineFields {
     pub exclusions_pr: Toggle<ExclusionsPr>,
     #[command(flatten)]
     pub exclusions_issue: Toggle<ExclusionsIssue>,
+    #[arg(
+        long = "exclusions-unused",
+        help = "With --exclusions, backtest the deployed rules over this window (1d to 90d) each night and list the exclusions that removed no alert in the issue. Omit to keep what the existing pipeline records",
+        value_name = "WINDOW"
+    )]
+    pub exclusions_unused: Option<String>,
     #[arg(
         long = "default-branch",
         help = "Branch that deploys and receives inflight shards (default: origin/HEAD, then the checked-out branch, then init.defaultBranch, then main; GitLab uses $CI_DEFAULT_BRANCH)"
@@ -2520,7 +2587,9 @@ pub enum RootCommand {
         name = "explain",
         about = "Explain a diagnostic code and how to fix it",
         long_about = "Explain a diagnostic code and how to fix it\n\nPrints what the code means, an example, and how to fix it.",
-        after_help = "Examples:\n  $ opentide explain vocab_unknown\n  $ opentide explain"
+        after_help = "Examples:\n  $ opentide explain vocab_unknown\n  $ opentide explain\n  $ opentide explain query --platform sentinel 'SecurityEvent | take 10'",
+        args_conflicts_with_subcommands = true,
+        subcommand_value_name = "COMMAND"
     )]
     Explain(ExplainArgs),
     #[command(

@@ -585,6 +585,91 @@ exit: 0
       "title": "BacktestException",
       "type": "object"
     },
+    "BacktestExclusion": {
+      "additionalProperties": false,
+      "description": "One exclusion that applies to the rule on the tenant, and the alerts it removed.",
+      "properties": {
+        "alerts_removed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Alerts Removed"
+        },
+        "at_least": {
+          "title": "At Least",
+          "type": "boolean"
+        },
+        "cause": {
+          "title": "Cause",
+          "type": "string"
+        },
+        "estimated": {
+          "title": "Estimated",
+          "type": "boolean"
+        },
+        "expires": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Expires"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "removes",
+            "removes_nothing",
+            "overlaps",
+            "unknown"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "overlaps_with": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Overlaps With",
+          "type": "array"
+        },
+        "owner": {
+          "title": "Owner",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "rule",
+            "workspace"
+          ],
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "owner",
+        "expires",
+        "outcome",
+        "alerts_removed",
+        "at_least",
+        "estimated"
+      ],
+      "title": "BacktestExclusion",
+      "type": "object"
+    },
     "BacktestInert": {
       "additionalProperties": true,
       "description": "A rule block whose status deploys nothing.",
@@ -1134,6 +1219,14 @@ exit: 0
             }
           ],
           "title": "Exception"
+        },
+        "exclusions": {
+          "description": "Present with `--exclusions`, but for a rule that is skipped as retired or unchanged",
+          "items": {
+            "$ref": "#/$defs/BacktestExclusion"
+          },
+          "title": "Exclusions",
+          "type": "array"
         },
         "fidelity": {
           "anyOf": [
@@ -5018,6 +5111,10 @@ exit: 0
           },
           "type": "array"
         },
+        "unused": {
+          "$ref": "#/$defs/ExclusionsUnused",
+          "description": "With --unused, when the backtest ran"
+        },
         "warnings": {
           "description": "Present when the command has warnings",
           "items": {
@@ -5519,6 +5616,158 @@ exit: 0
       "title": "ExclusionsTenantRow",
       "type": "object"
     },
+    "ExclusionsUnused": {
+      "additionalProperties": false,
+      "description": "The exclusions that removed no alert over the window, wherever they apply.",
+      "properties": {
+        "not_judged": {
+          "description": "How many exclusions that apply the backtest did not settle",
+          "title": "Not Judged",
+          "type": "integer"
+        },
+        "owners": {
+          "items": {
+            "$ref": "#/$defs/ExclusionsOwner"
+          },
+          "title": "Owners",
+          "type": "array"
+        },
+        "window": {
+          "description": "The window of --unused, such as 30d",
+          "title": "Window",
+          "type": "string"
+        }
+      },
+      "required": [
+        "window",
+        "owners",
+        "not_judged"
+      ],
+      "title": "ExclusionsUnused",
+      "type": "object"
+    },
+    "ExplainQueryResult": {
+      "additionalProperties": true,
+      "description": "``opentide explain query``: what each query does, and its module.",
+      "properties": {
+        "command": {
+          "description": "The command that ran, such as 'validate query'",
+          "title": "Command",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Wall time of the command",
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On a failure: the error message",
+          "title": "Error"
+        },
+        "exit_code": {
+          "description": "The process exit code",
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null exactly when exit_code is 0"
+        },
+        "message": {
+          "description": "The outcome in one sentence",
+          "title": "Message",
+          "type": "string"
+        },
+        "next_actions": {
+          "description": "Commands worth running next",
+          "items": {
+            "$ref": "#/$defs/NextActionModel"
+          },
+          "title": "Next Actions",
+          "type": "array"
+        },
+        "ok": {
+          "description": "false when the command failed",
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "queries": {
+          "description": "The queries, in the order deploy sends them",
+          "items": {
+            "$ref": "#/$defs/QueryExplained"
+          },
+          "type": "array"
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExplainedRule"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null for a query given as text"
+        },
+        "schema_version": {
+          "const": 1,
+          "description": "Version of the envelope",
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "status": {
+          "description": "completed, passed, issues, skipped or failed",
+          "title": "Status",
+          "type": "string"
+        },
+        "summary": {
+          "additionalProperties": true,
+          "description": "Counts behind the outcome line",
+          "title": "Summary",
+          "type": "object"
+        },
+        "warnings": {
+          "description": "Present when the command has warnings",
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "message",
+        "schema_version",
+        "command",
+        "duration_ms",
+        "exit_code",
+        "summary",
+        "next_actions",
+        "failure",
+        "rule",
+        "queries"
+      ],
+      "title": "ExplainQueryResult",
+      "type": "object"
+    },
     "ExplainResult": {
       "additionalProperties": true,
       "description": "``opentide explain``: one code's page, or every code with no argument.",
@@ -5671,6 +5920,24 @@ exit: 0
         "failure"
       ],
       "title": "ExplainResult",
+      "type": "object"
+    },
+    "ExplainedRule": {
+      "additionalProperties": true,
+      "description": "The rule whose queries are explained.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "uuid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "uuid"
+      ],
+      "title": "ExplainedRule",
       "type": "object"
     },
     "ExportResult": {
@@ -9154,6 +9421,407 @@ exit: 0
         "failure"
       ],
       "title": "QueryCommandResult",
+      "type": "object"
+    },
+    "QueryExplained": {
+      "additionalProperties": true,
+      "description": "One query, explained.",
+      "properties": {
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which of a rule's several queries it is"
+        },
+        "language": {
+          "type": "string"
+        },
+        "left_out": {
+          "description": "What the module leaves out",
+          "items": {
+            "$ref": "#/$defs/QueryLeftOut"
+          },
+          "type": "array"
+        },
+        "limits": {
+          "description": "The limits that the query does not write",
+          "items": {
+            "$ref": "#/$defs/QueryLimit"
+          },
+          "type": "array"
+        },
+        "missing": {
+          "description": "What of the rule the module does not say",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "module": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The query's module, a `mir::1.0` document"
+        },
+        "not_computed": {
+          "description": "What cannot be computed",
+          "items": {
+            "$ref": "#/$defs/QueryNotComputed"
+          },
+          "type": "array"
+        },
+        "open": {
+          "description": "What the vendor does not say",
+          "items": {
+            "$ref": "#/$defs/QueryOpenValue"
+          },
+          "type": "array"
+        },
+        "platform": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The platform it runs on, when it is known"
+        },
+        "query": {
+          "description": "Its text: for a rule, as deploy sends it",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why it has no module"
+        }
+      },
+      "required": [
+        "platform",
+        "language",
+        "label",
+        "query",
+        "reason",
+        "open",
+        "not_computed",
+        "limits",
+        "left_out",
+        "missing",
+        "module"
+      ],
+      "title": "QueryExplained",
+      "type": "object"
+    },
+    "QueryLeftOut": {
+      "additionalProperties": true,
+      "description": "A part of the query that the module leaves out.",
+      "properties": {
+        "column": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its first character on that line, from 1"
+        },
+        "end_column": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The character after it on that line"
+        },
+        "end_line": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its last line"
+        },
+        "line": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its first line in `query`, from 1"
+        },
+        "reason": {
+          "description": "Why it changes nothing",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "line",
+        "column",
+        "end_line",
+        "end_column"
+      ],
+      "title": "QueryLeftOut",
+      "type": "object"
+    },
+    "QueryLimit": {
+      "additionalProperties": true,
+      "description": "A limit that the query does not write.",
+      "properties": {
+        "column": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its first character on that line, from 1"
+        },
+        "end_column": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The character after it on that line"
+        },
+        "end_line": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its last line"
+        },
+        "from": {
+          "description": "Who sets it: engine or default",
+          "type": "string"
+        },
+        "line": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its first line in `query`, from 1"
+        },
+        "of": {
+          "description": "What it limits",
+          "type": "string"
+        },
+        "value": {
+          "description": "Its value, in JSON",
+          "type": "string"
+        }
+      },
+      "required": [
+        "of",
+        "value",
+        "from",
+        "line",
+        "column",
+        "end_line",
+        "end_column"
+      ],
+      "title": "QueryLimit",
+      "type": "object"
+    },
+    "QueryNotComputed": {
+      "additionalProperties": true,
+      "description": "A call that nobody can compute from the query.",
+      "properties": {
+        "column": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its first character on that line, from 1"
+        },
+        "conversion": {
+          "description": "It only makes one type of another",
+          "type": "boolean"
+        },
+        "end_column": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The character after it on that line"
+        },
+        "end_line": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its last line"
+        },
+        "line": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its first line in `query`, from 1"
+        },
+        "name": {
+          "description": "The call, as the vendor names it",
+          "type": "string"
+        },
+        "why": {
+          "description": "Why, in the words of `mir::1.0`",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "why",
+        "conversion",
+        "line",
+        "column",
+        "end_line",
+        "end_column"
+      ],
+      "title": "QueryNotComputed",
+      "type": "object"
+    },
+    "QueryOpenValue": {
+      "additionalProperties": true,
+      "description": "What the vendor does not say of a query.",
+      "properties": {
+        "column": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its first character on that line, from 1"
+        },
+        "end_column": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The character after it on that line"
+        },
+        "end_line": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its last line"
+        },
+        "id": {
+          "description": "The value, as `platform::name`",
+          "type": "string"
+        },
+        "line": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its first line in `query`, from 1"
+        },
+        "reason": {
+          "description": "What is not said",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "reason",
+        "line",
+        "column",
+        "end_line",
+        "end_column"
+      ],
+      "title": "QueryOpenValue",
       "type": "object"
     },
     "QueryRuleRef": {
@@ -18178,7 +18846,7 @@ exit: 0
       "deprecated": false,
       "example": "opentide exclusions hygiene",
       "group": false,
-      "help": "Find expired exclusions, re-arm the tenants and clean up the files\n\nCompares the record of applied exclusions with the entries that apply today,\nand reports the stale rules and tenants, and the entries near or past their\nexpires. --rearm deploys each stale rule to its tenant in the RELEASE\nstrategy; it creates, deletes and promotes nothing. --remove-expired deletes\nthe expired entries from the rule files and exclusions.toml. --forget drops\nfrom the record a target no deploy reaches, after a person removed the\nexclusion on the tenant. Without these it writes nothing. Exits 1 when a target is stale or could not be re-armed, and\n2 when it could not judge.",
+      "help": "Find expired exclusions, re-arm the tenants and clean up the files\n\nCompares the record of applied exclusions with the entries that apply today,\nand reports the stale rules and tenants, and the entries near or past their\nexpires. --rearm deploys each stale rule to its tenant in the RELEASE\nstrategy; it creates, deletes and promotes nothing. --remove-expired deletes\nthe expired entries from the rule files and exclusions.toml. --forget drops\nfrom the record a target no deploy reaches, after a person removed the\nexclusion on the tenant. Without these it writes nothing. --unused also\nmeasures what each exclusion removed and lists those that removed no alert. Exits 1 when a target is stale or could not be re-armed, and\n2 when it could not judge.",
       "name": "hygiene",
       "options": [
         {
@@ -18237,6 +18905,21 @@ exit: 0
           "is_flag": false,
           "multiple": true,
           "name": "forget",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--unused"
+          ],
+          "help": "Backtest the deployed rules over this window (1d to 90d) and list the exclusions that removed no alert; reads the tenants",
+          "is_flag": false,
+          "multiple": false,
+          "name": "unused",
           "required": false,
           "secondary_flags": [],
           "type": "string"
@@ -18653,6 +19336,21 @@ exit: 0
           "is_flag": true,
           "multiple": false,
           "name": "as_deployed",
+          "required": false,
+          "secondary_flags": [],
+          "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": false,
+          "envvars": [],
+          "flags": [
+            "--exclusions"
+          ],
+          "help": "Count the alerts each exclusion removed: one more measurement for each",
+          "is_flag": true,
+          "multiple": false,
+          "name": "exclusions",
           "required": false,
           "secondary_flags": [],
           "type": "boolean"
@@ -20064,6 +20762,21 @@ exit: 0
           "default": null,
           "envvars": [],
           "flags": [
+            "--exclusions-unused"
+          ],
+          "help": "With --exclusions, backtest the deployed rules over this window (1d to 90d) each night and list the exclusions that removed no alert in the issue. Omit to keep what the existing pipeline records",
+          "is_flag": false,
+          "multiple": false,
+          "name": "exclusions_unused",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
             "--default-branch"
           ],
           "help": "Branch that deploys and receives inflight shards (default: origin/HEAD, then the checked-out branch, then init.defaultBranch, then main; GitLab uses $CI_DEFAULT_BRANCH)",
@@ -21092,6 +21805,21 @@ exit: 0
             "--no-exclusions-issue"
           ],
           "type": "boolean"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--exclusions-unused"
+          ],
+          "help": "With --exclusions, backtest the deployed rules over this window (1d to 90d) each night and list the exclusions that removed no alert in the issue. Omit to keep what the existing pipeline records",
+          "is_flag": false,
+          "multiple": false,
+          "name": "exclusions_unused",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
         },
         {
           "choices": null,
@@ -22262,7 +22990,7 @@ exit: 0
       ],
       "deprecated": false,
       "example": "opentide explain vocab_unknown",
-      "group": false,
+      "group": true,
       "help": "Explain a diagnostic code and how to fix it\n\nPrints what the code means, an example, and how to fix it.",
       "name": "explain",
       "options": [],
@@ -22278,8 +23006,150 @@ exit: 0
       },
       "path": "explain",
       "runs_alone": true,
-      "subcommands": [],
+      "subcommands": [
+        "query"
+      ],
       "summary": "Explain a diagnostic code and how to fix it"
+    },
+    {
+      "arguments": [
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "help": "The query, in the platform's language. '-' reads it from stdin",
+          "multiple": false,
+          "name": "query",
+          "required": false,
+          "type": "string"
+        }
+      ],
+      "deprecated": false,
+      "example": "opentide explain query --platform sentinel 'SigninLogs | where ResultType != \"0\" | take 10'",
+      "group": false,
+      "help": "Explain what the engine does with a query or a rule\n\nReads the query as the platform does and says what is not in its text: what\nthe vendor does not document, what cannot be computed, and each limit that\nthe engine adds. Then it prints what the query does, stage by stage. --json\ngives the query's module (mir::1.0). It contacts no tenant.",
+      "name": "query",
+      "options": [
+        {
+          "choices": [
+            "sentinel",
+            "microsoft_defender",
+            "splunk",
+            "sentinel_one",
+            "crowdstrike",
+            "harfanglab",
+            "carbon_black_cloud",
+            "elastic",
+            "sysdig",
+            "bitdefender",
+            "graylog",
+            "exabeam",
+            "google_secops",
+            "datadog"
+          ],
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--platform"
+          ],
+          "help": "The platform the query runs on; with --rule or --file, explain only this platform's block",
+          "is_flag": false,
+          "multiple": false,
+          "name": "platform",
+          "required": false,
+          "secondary_flags": [],
+          "type": "choice"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--language"
+          ],
+          "help": "The query's language, where the platform has several or --platform is not given",
+          "is_flag": false,
+          "multiple": false,
+          "name": "language",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--rule"
+          ],
+          "help": "Explain the queries of this rule (by UUID), with when it runs and what it raises",
+          "is_flag": false,
+          "multiple": false,
+          "name": "rule",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--file"
+          ],
+          "help": "Explain the queries of the rule in this file",
+          "is_flag": false,
+          "multiple": false,
+          "name": "file",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--query-file"
+          ],
+          "help": "Read the query from this file",
+          "is_flag": false,
+          "multiple": false,
+          "name": "query_file",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--tenant"
+          ],
+          "help": "With --rule or --file: explain the rule as this tenant gets it, with its modifiers and exclusions",
+          "is_flag": false,
+          "multiple": false,
+          "name": "tenant",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        }
+      ],
+      "output_schema": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ExplainQueryResult"
+          },
+          {
+            "$ref": "#/$defs/CommandError"
+          }
+        ]
+      },
+      "path": "explain query",
+      "runs_alone": true,
+      "subcommands": [],
+      "summary": "Explain what the engine does with a query or a rule"
     },
     {
       "arguments": [],
@@ -22658,15 +23528,15 @@ exit: 0
       "type": "boolean"
     }
   ],
-  "message": "72 commands",
+  "message": "73 commands",
   "next_actions": [],
   "ok": true,
   "program": "opentide",
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "commands": 72,
-    "groups": 18
+    "commands": 73,
+    "groups": 19
   },
   "version": "0.28.1"
 }

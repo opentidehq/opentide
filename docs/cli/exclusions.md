@@ -47,6 +47,7 @@ A platform whose entries that apply cannot be compiled has an `error`, the query
 opentide exclusions hygiene
 opentide exclusions hygiene --rearm
 opentide exclusions hygiene --remove-expired
+opentide exclusions hygiene --unused 30d
 opentide --json exclusions hygiene --rearm --format markdown --output opentide-reports/exclusions.md
 ```
 
@@ -58,10 +59,11 @@ A (rule, platform, tenant) is **stale** when the record in `.opentide/states/exc
 | `--allow-bulk` | With `--rearm`, deploy more rules than [`max_changed_rules`](../usage/configuration.md) allows. For the first run after an upgrade, when no record exists yet. Without `--rearm` it is a usage error |
 | `--remove-expired` | Delete the expired entries from the rule files and from `exclusions.toml`, leaving the rest of each file as written. It commits nothing |
 | `--forget <platform>/<tenant>/<rule uuid>` | Drop from the record the expired entries of a target that no `RELEASE` deploy reaches, [once you removed them on the tenant](#a-target-no-deploy-reaches). It changes the record only, never a tenant. Repeatable |
+| `--unused <window>` | [List the exclusions that removed nothing](#exclusions-that-removed-nothing) over the last `1d` to `90d`. It backtests every deployed rule, so it reads the tenants and needs their credentials |
 | `--format` | `text` (the default), `markdown` or `json`, as `drift` |
 | `--output` | Write the report to a file |
 
-Without `--rearm`, `--remove-expired` and `--forget` the command only reports, and reads no tenant.
+Without `--rearm`, `--remove-expired` and `--forget` the command only reports. It reads a tenant only with `--rearm` or `--unused`.
 
 ### A target no deploy reaches
 
@@ -73,9 +75,18 @@ A target is `left` when the record holds an expired entry that no `RELEASE` depl
 
 A target a deploy does reach is refused (exit `2`): `--rearm` brings it up to date.
 
+### Exclusions that removed nothing
+
+`--unused 30d` runs [`opentide backtest --all --as-deployed --exclusions`](./backtest.md#what-each-exclusion-removes) over the window and lists, by owner, the exclusions whose rules raise the same alerts without them. Each is a candidate for deletion.
+
+- **An exclusion is listed only when every rule and tenant it applies to says so.** If it removed an alert anywhere, or covers the same alerts as another exclusion, it is left out. If one tenant could not be measured, it is counted in `not_judged` instead.
+- **It says what happened in this window.** An exclusion for a yearly task removes nothing in most months. Nothing is deleted: ask the owner, then delete the entry or keep it.
+- **It costs one backtest of every rule, and one more for each exclusion.** They stop at `[backtest] timeout`, and what was not reached is not judged. The re-arm runs first and does not wait for them.
+- **It changes neither the status nor the exit code.** When the backtest cannot start, a warning says why and the rest of the report is written.
+
 ### The report
 
-`targets` lists each stale (rule, platform, tenant) with its `differences` (`added`, `removed`, `changed`) and its `result`: `stale` (not deployed, without `--rearm`), `rearmed`, `failed` (with the `error`) or `left`. `expiring` (entries within `warn_before`), `over_lifetime` (further away than `max_lifetime` allows) and `expired` are grouped by `owner`. `open_issue` says whether anything needs a person. `removed` lists the entries `--remove-expired` took out, by file, and `forgotten` those `--forget` dropped, by target.
+`targets` lists each stale (rule, platform, tenant) with its `differences` (`added`, `removed`, `changed`) and its `result`: `stale` (not deployed, without `--rearm`), `rearmed`, `failed` (with the `error`) or `left`. `expiring` (entries within `warn_before`), `over_lifetime` (further away than `max_lifetime` allows) and `expired` are grouped by `owner`. With `--unused`, `unused` holds the `window`, the exclusions that removed nothing under `owners`, and the number `not_judged`. `open_issue` says whether anything needs a person, an exclusion that removed nothing included. `removed` lists the entries `--remove-expired` took out, by file, and `forgotten` those `--forget` dropped, by target.
 
 ### The clean-up branch
 

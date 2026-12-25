@@ -20,6 +20,7 @@ impl From<&SetupPipelineFields> for ExclusionsFlags {
             rearm: pipeline.exclusions_rearm.get(),
             pr: pipeline.exclusions_pr.get(),
             issue: pipeline.exclusions_issue.get(),
+            unused: pipeline.exclusions_unused.clone(),
         }
     }
 }

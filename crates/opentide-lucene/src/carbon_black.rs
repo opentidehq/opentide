@@ -198,7 +198,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_command_line_fields_are_tokenized() {
+    fn the_tokenized_fields_are_those_the_vendor_marks() {
         let tokenized: Vec<&str> = fields()
             .iter()
             .filter(|f| f.tokenized)
@@ -206,9 +206,28 @@ mod tests {
             .collect();
         assert_eq!(
             tokenized,
-            ["process_cmdline", "parent_cmdline", "childproc_cmdline"]
+            [
+                "process_name",
+                "process_cmdline",
+                "process_username",
+                "process_original_filename",
+                "process_product_name",
+                "process_company_name",
+                "process_file_description",
+                "parent_name",
+                "parent_cmdline",
+                "childproc_name",
+                "childproc_cmdline",
+                "modload_name",
+                "filemod_name",
+                "regmod_name",
+                "netconn_domain",
+                "netconn_location",
+                "device_name",
+                "device_os_version",
+            ]
         );
-        assert!(!field("process_name").unwrap().tokenized);
+        assert!(!field("process_guid").unwrap().tokenized);
     }
 
     #[test]

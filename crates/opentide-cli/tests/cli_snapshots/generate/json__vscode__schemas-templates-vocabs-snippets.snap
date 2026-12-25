@@ -3590,6 +3590,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: src_ip
+            #cidr: 10.20.0.0/24
     #sequences:
       #- query: |
           #...
@@ -4525,6 +4535,16 @@ configurations:
       #- 
     #contributors:
       #- 
+    #exclusions:
+      #- name: vulnerability-scanner
+        #reason: Sign-ins of the authorised scanner are expected.
+        #owner: detection-engineering
+        #expires: 2027-01-31
+        #tenants:
+          #- tenant-name
+        #match:
+          #- field: src_ip
+            #cidr: 10.20.0.0/24
     #sequences:
       #- query: |
           #...
@@ -5697,6 +5717,16 @@ threat:
             "      #- ",
             "    #contributors:",
             "      #- ",
+            "    #exclusions:",
+            "      #- name: vulnerability-scanner",
+            "        #reason: Sign-ins of the authorised scanner are expected.",
+            "        #owner: detection-engineering",
+            "        #expires: 2027-01-31",
+            "        #tenants:",
+            "          #- tenant-name",
+            "        #match:",
+            "          #- field: src_ip",
+            "            #cidr: 10.20.0.0/24",
             "    #sequences:",
             "      #- query: |",
             "          #...",

@@ -39,7 +39,7 @@ Hand-written examples below pin `pip install 'opentide==1.5.1'` so a pipeline ca
 | `--staging` / `--no-staging` | staging on | Include the staging deploy stage |
 | `--backtest` / `--no-backtest` | backtest on | One backtest step per enabled platform that can backtest, on pull requests ([Backtest on pull requests](#backtest-on-pull-requests)) |
 | `--drift` / `--no-drift` | drift off | A nightly `opentide drift` run that opens one issue while a tenant is out of step and closes it when it is back in sync ([Nightly drift](#nightly-drift)); `--drift-strategy`, `--drift-platform`, `--drift-schedule`, `--drift-issue` and `--drift-fix-pr` shape it ([Drift options](#drift-options)) |
-| `--exclusions` / `--no-exclusions` | exclusions off | A nightly `opentide exclusions hygiene` run ([Nightly exclusions](#nightly-exclusions)); `--exclusions-schedule`, `--exclusions-rearm`, `--exclusions-pr` and `--exclusions-issue` shape it |
+| `--exclusions` / `--no-exclusions` | exclusions off | A nightly `opentide exclusions hygiene` run ([Nightly exclusions](#nightly-exclusions)); `--exclusions-schedule`, `--exclusions-rearm`, `--exclusions-pr`, `--exclusions-issue` and `--exclusions-unused` shape it |
 | `--sharing` / `--no-sharing` | sharing off | On the default branch, after the production deploy, run `opentide share push --changed` on the branch tip |
 | `--promotion` / `--no-promotion` | omit (keep the repository's setting) | Whether `opentide deploy` promotes rules; `--no-promotion` writes `[promotion] enabled = false` to `.opentide/configurations/deployment.toml` |
 | `--promotion-target` | omit (keep the repository's setting) | Status `deploy` promotes rules to; another status is written to the same `[promotion]` table |
@@ -300,6 +300,8 @@ An [exclusion](../concepts/exclusions.md) that expired keeps applying on a tenan
 | GitLab | an `opentide-exclusions` job in `.gitlab-ci.yml`, in the production deploy's `resource_group` | a pipeline schedule you create with the variable `OPENTIDE_EXCLUSIONS=true` | the GitLab API with the CI/CD variable `OPENTIDE_EXCLUSIONS_TOKEN` (`api`, and `write_repository` for the merge request) |
 
 The job deploys with the production credentials. A required reviewer on the `production` environment makes a person approve each run, and an expired exclusion keeps applying until they do. With `--no-exclusions-rearm` the job holds no credential, environment or lock and only reports. On GitHub, the clean-up pull request needs the repository setting *Allow GitHub Actions to create and approve pull requests*, and one opened with `GITHUB_TOKEN` starts no workflow.
+
+With `--exclusions-unused 30d` the job also backtests the deployed rules over the last 30 days, and the issue lists the [exclusions that removed nothing](../../cli/exclusions.md#exclusions-that-removed-nothing) as candidates for deletion. The issue then stays open while there is one. On Azure they are a warning in the run, which they do not fail. The job maps the tenants' [backtest credentials](../configuration.md#a-read-only-credential-for-backtests) too, and it holds the production deploy's lock while it measures: `[backtest] timeout` in `backtest.toml` (30 minutes by default) is the most it takes.
 
 Each option is recorded in the `regenerate with` line of the generated header, and a regenerate keeps it.
 

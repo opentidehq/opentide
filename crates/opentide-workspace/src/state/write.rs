@@ -1023,11 +1023,16 @@ pub fn inflight_unbound(
 
 /// A pull or merge request run that took the shard's rule back from the rule
 /// of its own the inflight id record binds (sysdig-1.1 1.28) takes *change*
-/// off that binding's list, and the binding with it once no change is left
-/// ([`DeploymentRecord::release`]); the id it held, `None` when the record
-/// lists no such change there. The run retired that rule, unless the shard's
-/// binding still replaces one: then it left it on the tenant (sysdig-1.1
-/// 1.31), and the record lists it for the staging cleanup.
+/// off that binding's list ([`DeploymentRecord::release`]); the id it held,
+/// `None` when the record lists no such change there.
+///
+/// *pending* is the rule production's binding still `replaces`, on this
+/// tenant or another of its backend. Without one the run retired its rule,
+/// unless another open change lists it: the binding goes once no change is
+/// left, or only merged ones (#4942). With one, the run left its rule on the
+/// tenant (sysdig-1.1 1.31): the binding goes with its last change, and the
+/// record lists the rule for the staging cleanup, unless it is *pending*
+/// itself, which the production run retires.
 ///
 /// # Errors
 ///
@@ -1036,24 +1041,29 @@ pub fn inflight_released(
     fs: &dyn WriteFs,
     workspace: &Path,
     object_uuid: &str,
-    platform: &str,
-    tenant: &str,
+    (platform, tenant): (&str, &str),
+    pending: Option<&str>,
     change: &Change,
 ) -> Result<Option<String>, StateError> {
-    // A shard that cannot be read was refused before the run deployed.
-    let unfinished = (platform == super::sysdig::PLATFORM)
-        .then(|| Shard::load(fs, workspace, object_uuid).ok())
-        .flatten()
-        .and_then(|shard| shard.sysdig_binding(tenant))
-        .filter(|shards| shards.recorded.replaces.is_some());
     inflight_write(fs, workspace, object_uuid, |record| {
         let own = record.sysdig_binding(tenant);
         let released = record.release(platform, tenant, change);
-        if let (Some(own), Some(_)) = (own, &unfinished)
+        if released.is_none() {
+            return Ok(None);
+        }
+        let Some(pending) = pending else {
+            let mut held = record.changes_of(platform, tenant).iter();
+            if held.all(|held| held.merged) {
+                record.unbind(platform, tenant);
+            }
+            return Ok(released);
+        };
+        if let Some(mut own) = own.filter(|own| own.id != pending)
             && record.get(platform, tenant).is_none()
         {
-            let ended = OffTenant::default();
-            list_left(record, tenant, &own, unfinished.as_ref(), &ended)?;
+            // The rule it replaced is production's, which the run took back.
+            own.recorded.replaces = None;
+            list_left(record, tenant, &own, None, &OffTenant::default())?;
         }
         Ok(released)
     })
@@ -2122,12 +2132,12 @@ mod inflight_tests {
         let path = record_dir(ws).join(format!("{UUID}.json"));
         let before = std::fs::read_to_string(&path).unwrap();
         assert_eq!(
-            inflight_released(&OsFs, ws, UUID, "sysdig", "lab", &change(7)).unwrap(),
+            inflight_released(&OsFs, ws, UUID, ("sysdig", "lab"), None, &change(7)).unwrap(),
             None
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
         assert_eq!(
-            inflight_released(&OsFs, ws, UUID, "sysdig", " lab ", &change(41))
+            inflight_released(&OsFs, ws, UUID, ("sysdig", " lab "), None, &change(41))
                 .unwrap()
                 .as_deref(),
             Some("43")
@@ -2136,7 +2146,7 @@ mod inflight_tests {
         assert_eq!(record.sysdig_binding("lab"), Some(bound));
         assert_eq!(record.changes_of("sysdig", "lab"), [change(52)]);
         assert_eq!(
-            inflight_released(&OsFs, ws, UUID, "sysdig", "lab", &change(52))
+            inflight_released(&OsFs, ws, UUID, ("sysdig", "lab"), None, &change(52))
                 .unwrap()
                 .as_deref(),
             Some("43")
@@ -2144,25 +2154,75 @@ mod inflight_tests {
         assert!(!path.exists());
     }
 
+    /// #4942: merged changes hold no released binding, whose rule the run
+    /// retired. It stays for an open one, and while the shard's binding still
+    /// replaces a rule, since the run then left its own on the tenant.
+    #[test]
+    fn a_released_sysdig_binding_goes_with_its_merged_changes() {
+        use super::super::sysdig::Replaced;
+        use super::{inflight_released, inflight_sysdig};
+        for (open, pending, kept) in [
+            (None, None, &[][..]),
+            (Some(52), None, &[41, 52]),
+            (None, Some("41"), &[41]),
+        ] {
+            let case = format!("{open:?} {pending:?}");
+            let dir = tempfile::tempdir().unwrap();
+            let ws = dir.path();
+            let mut shard = Shard::load(&OsFs, ws, UUID).unwrap();
+            let mut production = sysdig("42", vec![101]);
+            production.recorded.replaces = pending.map(|id| Replaced::new(id, "Older"));
+            shard.set_sysdig("lab", &production).unwrap();
+            shard.save(&OsFs).unwrap();
+            let mut bound = sysdig("43", vec![102]);
+            bound.recorded.replaces = Some(Replaced::new("42", "Old"));
+            let mut merged = change(41);
+            merged.merged = true;
+            let changes = [Some(merged), open.map(change), Some(change(60))];
+            for change in changes.into_iter().flatten() {
+                let ended = OffTenant::default();
+                inflight_sysdig(&OsFs, ws, UUID, "lab", &bound, &ended, &change).unwrap();
+            }
+            let released =
+                inflight_released(&OsFs, ws, UUID, ("sysdig", "lab"), pending, &change(60));
+            assert_eq!(released.unwrap().as_deref(), Some("43"), "{case}");
+            let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();
+            let held = record.changes_of("sysdig", "lab").iter();
+            assert_eq!(held.map(|it| it.number).collect::<Vec<_>>(), kept, "{case}");
+            assert_eq!(
+                record.sysdig_binding("lab").is_some(),
+                !kept.is_empty(),
+                "{case}"
+            );
+            assert!(
+                super::sysdig_duplicates(&record, "lab").is_empty(),
+                "{case}"
+            );
+        }
+    }
+
     /// sysdig-1.1 1.31 (#4603): while the shard's binding still replaces a
     /// rule, the one a released binding named was left on the tenant: it is
-    /// listed once no change holds it, unless the shard names it.
+    /// listed once no change holds it, unless the shard names it. The
+    /// shard may bind production's rule on another entry for the tenant (#4942).
     #[test]
     fn a_released_sysdig_rule_production_may_still_run_is_listed() {
         use super::super::sysdig::Replaced;
         use super::{inflight_released, inflight_sysdig};
-        for (own, pending, listed) in [
-            ("44", Some("42"), true),
-            ("42", Some("42"), false),
-            ("44", None, false),
+        for (entry, own, pending, listed) in [
+            ("lab", "44", Some("42"), true),
+            ("production", "44", Some("42"), true),
+            ("lab", "42", Some("42"), false),
+            ("production", "42", Some("42"), false),
+            ("lab", "44", None, false),
         ] {
-            let case = format!("{own} {pending:?}");
+            let case = format!("{entry} {own} {pending:?}");
             let dir = tempfile::tempdir().unwrap();
             let ws = dir.path();
             let mut shard = Shard::load(&OsFs, ws, UUID).unwrap();
             let mut production = sysdig("43", vec![101]);
             production.recorded.replaces = pending.map(|id| Replaced::new(id, "Old"));
-            shard.set_sysdig("lab", &production).unwrap();
+            shard.set_sysdig(entry, &production).unwrap();
             shard.save(&OsFs).unwrap();
             let mut bound = sysdig(own, vec![102]);
             bound.recorded.replaces = Some(Replaced::new("43", "New"));
@@ -2172,7 +2232,7 @@ mod inflight_tests {
             }
             let release = |number| {
                 let change = change(number);
-                inflight_released(&OsFs, ws, UUID, "sysdig", "lab", &change).unwrap()
+                inflight_released(&OsFs, ws, UUID, ("sysdig", "lab"), pending, &change).unwrap()
             };
             let lists = || {
                 let record = DeploymentRecord::load(&OsFs, ws, UUID).unwrap();

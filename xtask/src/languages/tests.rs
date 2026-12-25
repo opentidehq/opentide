@@ -290,6 +290,22 @@ fn the_catalog_is_required_by_its_data() {
     });
     assert_eq!(report.violations, []);
     assert_eq!(report.found, Artefact::every().len() - 2);
+    // A profile of the language's meaning is no catalog, alone or beside one.
+    for alone in [true, false] {
+        let report = run_edited(|krate| {
+            let root = krate.parent().and_then(Path::parent).unwrap();
+            let data = root.join("data/catalogs/demo");
+            if alone {
+                fs::remove_dir_all(&data).unwrap();
+            }
+            fs::create_dir_all(data.join("mir")).unwrap();
+            fs::write(data.join("mir/answers.toml"), "").unwrap();
+            fs::remove_file(krate.join("src/catalog.rs")).unwrap();
+            fs::remove_file(krate.join("src/catalog_model.rs")).unwrap();
+        });
+        let missing = if alone { 0 } else { 2 };
+        assert_eq!(report.violations.len(), missing, "{:?}", report.violations);
+    }
     // A catalog exception without the data waives nothing.
     let root = tempfile::tempdir().unwrap();
     write(root.path(), None, &[]);

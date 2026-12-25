@@ -191,22 +191,6 @@ fn head_captures(key_scope: &str) -> serde_json::Map<String, Value> {
     captures
 }
 
-/// The keys every row of the catalog gives `capture`, so that a key name
-/// that is a keyword on one path and a property on another is a property.
-fn keys_all_rows_have(capture: &str) -> Vec<String> {
-    let catalog = tide_catalog();
-    let mut by_name: BTreeMap<&str, bool> = BTreeMap::new();
-    for field in &catalog.fields {
-        let all = by_name.entry(field.name.as_str()).or_insert(true);
-        *all &= field.capture == capture;
-    }
-    by_name
-        .into_iter()
-        .filter(|(_, all)| *all)
-        .map(|(name, _)| name.to_string())
-        .collect()
-}
-
 fn alternation(items: &[String]) -> String {
     let mut sorted: Vec<&String> = items.iter().collect();
     sorted.sort_by_key(|item| std::cmp::Reverse(item.len()));
@@ -375,11 +359,9 @@ fn block_scalar_rules(spec: &HighlightSpec, property: &str, block_text: &str) ->
 /// enumerated values, keys with their values, and list items.
 pub(crate) fn structure_rules(spec: &HighlightSpec) -> Vec<Value> {
     let property = construct_scope("tide.property").unwrap_or_default();
-    let keyword = construct_scope("tide.keyword").unwrap_or_default();
     let enum_member = construct_scope("boolean").unwrap_or_default();
     let plain = plain_value_scope();
     let block_text = block_text_scope();
-    let keyword_keys = keys_all_rows_have("tide.keyword");
     let mut rules = Vec::new();
 
     rules.extend(block_scalar_rules(spec, &property, &block_text));
@@ -387,12 +369,7 @@ pub(crate) fn structure_rules(spec: &HighlightSpec) -> Vec<Value> {
     // The value of an enumerated key: `tlp: amber`.
     for (key, values) in enumerated_keys() {
         let values: Vec<String> = values.into_iter().collect();
-        let key_scope = if keyword_keys.contains(&key) {
-            &keyword
-        } else {
-            &property
-        };
-        let mut captures = head_captures(key_scope);
+        let mut captures = head_captures(&property);
         captures.insert("8".into(), name(&enum_member));
         rules.push(json!({
             "comment": format!("tide:enum:{key}"),
@@ -414,22 +391,10 @@ pub(crate) fn structure_rules(spec: &HighlightSpec) -> Vec<Value> {
         "captures": { "2": name(LIST_DASH_SCOPE), "4": name(&enum_member) },
     }));
 
-    // Keys that are keywords, then every other key, each with a plain value.
+    // Every other key, with a plain value.
     let value = format!("(?:([ \\t]+){}{PLAIN_VALUE})?", not_plain());
-    let value_captures = |captures: &mut serde_json::Map<String, Value>| {
-        captures.insert("8".into(), name(&plain));
-    };
-    if !keyword_keys.is_empty() {
-        let mut captures = head_captures(&keyword);
-        value_captures(&mut captures);
-        rules.push(json!({
-            "comment": "capture:tide.keyword",
-            "match": format!("{}(?=\\s|$){value}", head(&alternation(&keyword_keys))),
-            "captures": captures,
-        }));
-    }
     let mut captures = head_captures(&property);
-    value_captures(&mut captures);
+    captures.insert("8".into(), name(&plain));
     rules.push(json!({
         "comment": "capture:tide.property",
         "match": format!("{}(?=\\s|$){value}", head(KEY)),
@@ -442,4 +407,27 @@ pub(crate) fn structure_rules(spec: &HighlightSpec) -> Vec<Value> {
         "captures": { "2": name(LIST_DASH_SCOPE), "4": name(&plain) },
     }));
     rules
+}
+
+#[cfg(test)]
+mod tests {
+    use super::enumerated_keys;
+
+    /// A key is enumerated only when every row that has its name is, and then
+    /// with every value any of them allows.
+    #[test]
+    fn enumerated_keys_hold_every_value_of_every_row() {
+        let keys = enumerated_keys();
+        let values = |key: &str| {
+            keys.get(key)
+                .map(|values| values.iter().map(String::as_str).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            values("tlp"),
+            Some(vec!["amber", "amber+strict", "clear", "green", "red"])
+        );
+        assert_eq!(values("direction"), Some(vec!["after", "before"]));
+        // `severity` is free text on some paths.
+        assert_eq!(values("severity"), None);
+    }
 }

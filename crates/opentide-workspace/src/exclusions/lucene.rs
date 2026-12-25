@@ -13,6 +13,7 @@
 //! Verus: out of scope (rule 5): writes each value as Graylog's and Carbon Black's undocumented search syntax is read today, held by the spec's goldens
 
 use opentide_core::Severity;
+use opentide_core::stitched::Stitched;
 use opentide_lucene::Dialect;
 use opentide_schema::objects::platform::exclusion::{Condition, Literal, Operator};
 use opentide_schema::platforms::PlatformId;
@@ -39,7 +40,7 @@ const CB_IPV6_FIELDS: [&str; 4] = [
     "netconn_proxy_ipv6",
 ];
 
-pub(super) fn assemble(base: &str, terms: &[Term<'_>]) -> String {
+pub(super) fn assemble<'q>(base: &'q str, terms: &[Term<'_>]) -> Stitched<'q> {
     super::expression(base, "AND NOT (", terms)
 }
 

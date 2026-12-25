@@ -858,6 +858,26 @@ mod tests {
     }
 
     #[test]
+    fn completion_knows_the_severities_and_what_each_action_takes() {
+        let block = "configurations:\n  bitdefender:\n";
+        let labels = |rest: &str| {
+            let source = format!("{block}{rest}");
+            complete(&source, &source)
+        };
+        assert_eq!(labels("    severity: "), SEVERITIES);
+        assert_eq!(
+            labels("    actions:\n      antimalware_scan: "),
+            ["quick", "full"]
+        );
+        assert_eq!(labels("    actions:\n      isolate: "), ["true"]);
+        for action in ["kill_process", "quarantine"] {
+            let rest =
+                format!("    actions:\n      {action}:\n        include_parent: true\n        ");
+            assert_eq!(labels(&rest), ["include_children"], "{action}");
+        }
+    }
+
+    #[test]
     fn completion_offers_keys_and_filters_actions() {
         let labels = |source: &str, at: &str| complete(source, at);
         let yara = "configurations:

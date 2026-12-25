@@ -23,6 +23,7 @@
 //! | [`extract`] | a block's schedule and alert model, one file per platform | 04a to 04c |
 //! | [`simulate`] | rows to alerts; `signal` and `correlate` | 05a, 05b |
 //! | [`sample`] | a sample of runs extrapolated to the window, with its 90% interval | 08 |
+//! | [`exclusions`] | what each exclusion of a rule removed | #4467 |
 //! | [`budget`] | `resolve` | 02 |
 //! | [`catalogue`] | `validate`'s catalogue checks of `backtest.toml` | 02 |
 //! | [`gate`] | `grade`, `exit_code` | 03 |
@@ -101,6 +102,7 @@ pub mod alert_model;
 pub mod budget;
 pub mod budget_types;
 pub mod catalogue;
+pub mod exclusions;
 pub mod extract;
 pub mod gate;
 pub mod keys;

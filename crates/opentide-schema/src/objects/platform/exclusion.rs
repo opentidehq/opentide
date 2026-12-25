@@ -757,6 +757,7 @@ pub(crate) fn field_fault(platform: &str, condition: &Condition) -> Option<Strin
             }
             ("a Datadog", is_datadog_field(field))
         }
+        "exabeam" => ("an Exabeam", is_exabeam_field(field)),
         "google_secops" => ("a YARA-L event", is_udm_field(field)),
         _ => return None,
     };
@@ -800,6 +801,16 @@ fn is_datadog_field(field: &str) -> bool {
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
         })
+}
+
+/// `[A-Za-z_][\w-]*(\.[A-Za-z_][\w-]*)*`.
+fn is_exabeam_field(field: &str) -> bool {
+    field.split('.').all(|part| {
+        starts_as_a_name(part)
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+    })
 }
 
 /// `(any )?\$[A-Za-z_]\w*(\.[A-Za-z_]\w*(\["[^"\\]+"\])?)+`: a field of an

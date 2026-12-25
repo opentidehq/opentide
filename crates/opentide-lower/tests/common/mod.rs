@@ -174,7 +174,7 @@ fn run_part(cases: &[(&Case, Value)]) -> Vec<String> {
         })
         .collect();
     let mut child = Command::new("python3")
-        .arg("-I")
+        .args(["-I", "-X", "utf8"])
         .arg(root().join("crates/opentide-lower/tests/common/run_cases.py"))
         .arg(reference)
         .stdin(Stdio::piped())

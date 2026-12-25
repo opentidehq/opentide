@@ -386,6 +386,10 @@ pub struct BacktestResult {
     /// never a secret. The JSON key (`cause`) is provisional until the spec
     /// names it.
     pub cause: Option<String>,
+    /// What each exclusion removed, when the run asked (`--exclusions`): each
+    /// `unknown` for a rule that was not measured, and empty for one no
+    /// exclusion applies to. `None` for a retired or unchanged rule.
+    pub exclusions: Option<Vec<super::exclusions::Effect>>,
 }
 
 impl Base {
@@ -450,8 +454,8 @@ impl BacktestResult {
     /// `platform`, `tenant`, `status`, `level`, `reason`, `fidelity`, `plan`,
     /// `window`, `schedule`, `alerts`, `daily_mean`, `daily_peak`, `daily`,
     /// `interval`, `source_events`, `lower_bound`, `notes`, `queries_sent`,
-    /// `base`, `budget`, `breaches`, `exception`, then `samples` and `cause`
-    /// when set.
+    /// `base`, `budget`, `breaches`, `exception`, then `samples`, `cause`
+    /// and `exclusions` when set.
     ///
     /// `daily_mean` is rounded to one decimal, as the sample prints it. Counts,
     /// never rows: nothing here is data from the tenant.
@@ -545,7 +549,12 @@ impl BacktestResult {
                 .as_ref()
                 .map_or(Json::Null, ExceptionRef::to_json),
         );
-        // Not in the spec's sample: present only when asked for or known.
+        self.insert_extras(&mut object);
+        Json::Object(object)
+    }
+
+    /// The keys not in the spec's sample: present only when asked for or known.
+    fn insert_extras(&self, object: &mut Object) {
         if !self.samples.is_empty() {
             object.insert(
                 "samples".into(),
@@ -555,7 +564,17 @@ impl BacktestResult {
         if let Some(cause) = &self.cause {
             object.insert("cause".into(), Json::Str(cause.clone()));
         }
-        Json::Object(object)
+        if let Some(exclusions) = &self.exclusions {
+            object.insert(
+                "exclusions".into(),
+                Json::Array(
+                    exclusions
+                        .iter()
+                        .map(super::exclusions::Effect::to_json)
+                        .collect(),
+                ),
+            );
+        }
     }
 }
 
@@ -740,6 +759,7 @@ mod tests {
             exception: None,
             samples: Vec::new(),
             cause: None,
+            exclusions: None,
         }
     }
 

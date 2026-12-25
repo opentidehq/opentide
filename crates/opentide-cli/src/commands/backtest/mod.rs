@@ -79,6 +79,8 @@ pub struct Args {
     pub no_base: bool,
     /// `--as-deployed`.
     pub as_deployed: bool,
+    /// `--exclusions`: count what each exclusion of a rule removed.
+    pub exclusions: bool,
     /// `--plan`.
     pub plan: bool,
     /// `--calibrate`.
@@ -306,6 +308,12 @@ impl Args {
             return refuse(
                 "--calibrate",
                 "--samples: a calibration reports counts only",
+            );
+        }
+        if self.exclusions {
+            return refuse(
+                "--calibrate",
+                "--exclusions: a calibration compares the rule as deployed",
             );
         }
         if self.phases.is_some() {

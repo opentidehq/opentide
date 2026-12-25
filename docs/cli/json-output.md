@@ -265,6 +265,7 @@ opentide writes UTF-8 on every stream (the Windows console through its wide API)
 | `exception` | object or null | `name`, `owner` and `expires` of the exception that applies or is noted |
 | `samples` | list | With `--samples N` only: up to N `{key, alerts}`, the noisiest grouping keys. Never in Markdown or SARIF |
 | `cause` | str | An `unreachable` result only: why, and the variables to set. Never a secret and never what the platform answered |
+| `exclusions` | list | With `--exclusions` only, but for a retired or unchanged rule: one object per exclusion that applies, with its `name`, `source`, `owner` and `expires`, the `outcome` (`removes`, `removes_nothing`, `overlaps` or `unknown`), `alerts_removed` (`null` when not known), `at_least` and `estimated`, then `overlaps_with` and `cause` when set. See [What each exclusion removes](./backtest.md#what-each-exclusion-removes) |
 
 A report holds counts, never rows. See [Output](./backtest.md#output) for the table, Markdown and SARIF.
 

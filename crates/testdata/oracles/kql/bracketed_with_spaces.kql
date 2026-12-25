@@ -1,0 +1,7 @@
+let [ 'local' ] = dynamic([ 'a' ]);
+[ // the table
+  "SigninLogs"
+]
+| where [ @'Identity' ] in ([ 'local' ])
+| parse Location with 'x' [ 'code' ] 'y' [h'rest']
+| project ['code' ], [ 'rest'], Extra = todynamic(DeviceDetail)[ 'browser' ]

@@ -36,7 +36,7 @@ pub struct GateContext {
 
 /// Fewer whole days than this in an effective window is `incomplete`, and a
 /// base measured over fewer grandfathers nothing.
-const MIN_DAYS: u32 = 3;
+pub(super) const MIN_DAYS: u32 = 3;
 
 /// The verdict on one result.
 #[derive(Debug, Clone, PartialEq, Eq)]

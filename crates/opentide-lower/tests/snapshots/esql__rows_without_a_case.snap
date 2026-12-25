@@ -1,13 +1,11 @@
 ---
-source: crates/opentide-lower/tests/common/mod.rs
+source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
 command::dedup
 function::earliest
 function::field_extract
-function::kql
 function::latest
 function::now
-function::qstr
 function::to_text
 function::to_version
 type::aggregate_metric_double
