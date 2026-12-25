@@ -4128,6 +4128,7 @@ dependencies = [
  "lsp-server",
  "lsp-types",
  "opentide-analysis",
+ "opentide-compile",
  "opentide-core",
  "opentide-highlight",
  "opentide-schema",

@@ -25,6 +25,7 @@ use gix_hash::ObjectId;
 use gix_object::{Find as _, FindExt as _};
 use gix_ref::file::ReferenceExt as _;
 use gix_revision::spec::parse::delegate;
+use opentide_workspace::validate::{BaseRevision, Committed};
 
 /// Which commits the changed files come from (`DiffSource`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -401,6 +402,11 @@ struct Repo {
 fn open_with(start: &Path, env: OsEnv<'_>) -> Result<Repo, GitError> {
     let (top, git_dir) =
         discover_with(start, env).ok_or_else(|| GitError::MissingCheckout(start.to_path_buf()))?;
+    open_at(&top, git_dir)
+}
+
+/// Opens the checkout at `top` whose git directory is `git_dir`.
+fn open_at(top: &Path, git_dir: PathBuf) -> Result<Repo, GitError> {
     // A linked worktree's git directory names the repository it shares.
     let common =
         match gix_discover::path::from_plain_file_relative_to_file(&git_dir.join("commondir")) {
@@ -1486,6 +1492,159 @@ pub fn head_date(workspace: &Path, env: Env<'_>) -> Option<jiff::civil::Date> {
     let seconds = repo.seconds(head);
     let at = jiff::Timestamp::from_second(seconds).ok()?;
     (seconds > 0).then(|| crate::exclusions::day(at))
+}
+
+/// The merge base of HEAD with the default branch of the checkout at
+/// `workspace`, which `exclusion_lifetime` judges an entry against, as
+/// `validate` and the language server read it from the process's environment
+/// (git's own `GIT_DIR` and `GIT_CONFIG_*`, and the CI's variables): the check
+/// is given no environment of the run.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "git places the checkout by the process's variables, as `RootOptions::from_env` does the workspace"
+)]
+pub fn lifetime_base(workspace: &Path) -> Option<Box<dyn BaseRevision>> {
+    base_revision(workspace, &|name| std::env::var(name).ok())
+}
+
+/// The merge base of HEAD with the default branch: the one the CI (or
+/// `OPENTIDE_DEFAULT_BRANCH`) names, else `origin/HEAD`'s, else the first of
+/// [`DEFAULT_BRANCH_NAMES`]; its copy on `origin` before the local one. `None`
+/// without a checkout or a commit, without such a branch, and where the
+/// history does not reach the merge base (a shallow clone).
+pub fn base_revision(workspace: &Path, env: Env<'_>) -> Option<Box<dyn BaseRevision>> {
+    let os = os_env(env);
+    let (top, git_dir) = discover_with(workspace, &os)?;
+    let repo = open_at(&top, git_dir.clone()).ok()?;
+    let head = head_commit(&repo)?;
+    let names: Vec<String> = match default_branch(ci(env), env) {
+        Some(name) => vec![name],
+        None => remote_default_branch(&repo)
+            .into_iter()
+            .chain(DEFAULT_BRANCH_NAMES.map(str::to_owned))
+            .collect(),
+    };
+    let target = names
+        .iter()
+        .map(|name| format!("origin/{name}"))
+        .chain(names.iter().cloned())
+        .find_map(|name| commit_id(&repo, &name))?;
+    let base = merge_base(&repo, head, target)?;
+    let head_date = head_date(workspace, env)?;
+    let top = dunce::canonicalize(&top).unwrap_or(top);
+    let root = dunce::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    let prefix = slashed(root.strip_prefix(&top).unwrap_or(Path::new("")));
+    Some(Box::new(DefaultBase {
+        git_dir,
+        top,
+        prefix,
+        base,
+        head_date,
+    }))
+}
+
+/// A relative path as git names it.
+fn slashed(path: &Path) -> String {
+    path.components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// [`base_revision`]'s base commit, read on demand.
+struct DefaultBase {
+    /// The checkout's git directory. The repository is opened for each read:
+    /// its handles stay on one thread.
+    git_dir: PathBuf,
+    /// The checkout's top level, canonical.
+    top: PathBuf,
+    /// The workspace below it, as git names it; empty for the top level.
+    prefix: String,
+    base: ObjectId,
+    head_date: jiff::civil::Date,
+}
+
+impl std::fmt::Debug for DefaultBase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DefaultBase")
+            .field("base", &self.base)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DefaultBase {
+    fn open(&self) -> Result<Repo, GitError> {
+        open_at(&self.top, self.git_dir.clone())
+    }
+}
+
+impl BaseRevision for DefaultBase {
+    fn head_date(&self) -> jiff::civil::Date {
+        self.head_date
+    }
+
+    fn file(&self, path: &Path) -> Committed {
+        // The file may not be saved yet (an editor's new buffer): its folder
+        // is what is resolved then.
+        let real = dunce::canonicalize(path).ok().or_else(|| {
+            let folder = dunce::canonicalize(path.parent()?).ok()?;
+            Some(folder.join(path.file_name()?))
+        });
+        let Some(relative) = real
+            .as_deref()
+            .and_then(|real| real.strip_prefix(&self.top).ok())
+            .map(slashed)
+        else {
+            return Committed::Unknown;
+        };
+        let (folder, name) = relative.rsplit_once('/').unwrap_or(("", &relative));
+        let Ok(repo) = self.open() else {
+            return Committed::Unknown;
+        };
+        let Ok(entries) = tree_entries(&repo, self.base, folder) else {
+            return Committed::Unknown;
+        };
+        match entries
+            .into_iter()
+            .find(|(found, _, blob)| *blob && found == name)
+        {
+            Some((_, id, _)) => blob_text(&repo, &id).map_or(Committed::Unknown, Committed::Text),
+            None => Committed::Absent,
+        }
+    }
+
+    fn holding(&self, needle: &str) -> Vec<String> {
+        let Ok(repo) = self.open() else {
+            return Vec::new();
+        };
+        let Ok(changes) = tree_changes(&repo, None, self.base) else {
+            return Vec::new();
+        };
+        let below = if self.prefix.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", self.prefix)
+        };
+        changes
+            .into_iter()
+            .filter_map(|change| match change {
+                gix_diff::tree::recorder::Change::Addition {
+                    entry_mode,
+                    path,
+                    oid,
+                    ..
+                } if entry_mode.is_blob() => {
+                    let path = String::from_utf8_lossy(&path).into_owned();
+                    let yaml = Path::new(&path)
+                        .extension()
+                        .is_some_and(|extension| extension == "yaml" || extension == "yml");
+                    (yaml && path.starts_with(&below)).then(|| blob_text(&repo, &oid).ok())?
+                }
+                _ => None,
+            })
+            .filter(|text| text.contains(needle))
+            .collect()
+    }
 }
 
 /// One revision of a file on the branch: the commit that made the file what it

@@ -217,7 +217,7 @@ opentide checks that a `raw` text only filters (`exclusion_not_a_filter`) and th
 
 - `exclusion_expiring` (warning) from `warn_before` (14 days) before the last day.
 - `exclusion_expired` (warning) after it.
-- `exclusion_lifetime` (error) when `expires` is further than `max_lifetime` (365 days) after the date of the HEAD commit.
+- `exclusion_lifetime` (error) when an `expires` you add or change is further than `max_lifetime` (365 days) after the date of the head commit. The base is the merge base with the default branch, and an unchanged entry is not checked again. With no base to compare with (no git checkout, no default branch, or a shallow clone without the merge base), every entry is compared with today's date, as a warning.
 
 Both durations are settings of `exclusions.toml`:
 

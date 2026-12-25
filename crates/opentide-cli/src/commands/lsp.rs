@@ -61,12 +61,6 @@ impl opentide_workspace::validate::DriftPolicyCheck for EditorDriftPolicy {
     }
 }
 
-/// The date of the HEAD commit of the checkout at `root`, as `validate`
-/// reads it.
-fn head_date(root: &std::path::Path) -> Option<jiff::civil::Date> {
-    opentide_compile::git::head_date(root, &|name| std::env::var(name).ok())
-}
-
 /// Serves the language server on stdio with `serve`, after preparing the
 /// process for it; the exit code.
 pub fn start(
@@ -79,7 +73,7 @@ pub fn start(
     }
     opentide_lsp::set_host_info(crate::catalog::PROGRAM, host.version);
     opentide_lsp::set_drift_policy_check(&EditorDriftPolicy);
-    opentide_lsp::set_head_date(head_date);
+    opentide_lsp::set_read_base(opentide_compile::git::lifetime_base);
     err.flush()?;
     match serve() {
         // 0 after `shutdown` then `exit`, 1 otherwise.

@@ -3437,3 +3437,76 @@ fn falco_modifiers_over_stdio_follow_the_block() {
         "{hover}"
     );
 }
+
+/// The standalone binary judges an exclusion's lifetime as `opentide validate`
+/// does: an entry added against the merge base with the default branch is held
+/// to the head commit's date, and a merged one is not checked again.
+#[test]
+fn an_added_exclusions_lifetime_counts_from_the_head_commit() {
+    let scratch = Scratch::new("lifetime");
+    let root = scratch.0.canonicalize().unwrap();
+    let platforms = root.join(".opentide/configurations/platforms");
+    std::fs::create_dir_all(&platforms).unwrap();
+    std::fs::write(
+        platforms.join("sentinel.toml"),
+        "[platform]\nenabled = true\n\n[[tenants]]\nname = \"alpha\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+    let file = root.join("objects/rules/a.yaml");
+    let entry = |name: &str| {
+        format!(
+            "      - name: {name}\n        reason: r\n        owner: o\n        \
+             tenants: [alpha]\n        expires: 2999-01-01\n        \
+             match: [{{field: Computer, is: a}}]\n"
+        )
+    };
+    let written = |entries: &str| {
+        format!(
+            "name: Scanner\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000001\n  \
+             schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  \
+             modified: 2026-01-02\n  tlp: clear\ndescription: d\nstatus: STAGING\n\
+             configurations:\n  sentinel:\n    status: STAGING\n    query: SecurityEvent\n    \
+             exclusions:\n{entries}"
+        )
+    };
+    std::fs::write(&file, written(&entry("merged"))).unwrap();
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(&root)
+            .env("GIT_COMMITTER_DATE", "2020-01-01T00:00:00Z")
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "--quiet", "--initial-branch=main"]);
+    git(&["add", "."]);
+    git(&["commit", "--quiet", "-m", "rules"]);
+    let text = written(&format!("{}{}", entry("merged"), entry("added")));
+    std::fs::write(&file, &text).unwrap();
+
+    let mut lsp = Lsp::spawn();
+    lsp.request(
+        "initialize",
+        json!({ "capabilities": {}, "rootUri": file_uri(&root) }),
+    );
+    lsp.notify("initialized", json!({}));
+    let uri = file_uri(&file);
+    lsp.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": {
+            "uri": uri, "languageId": "opentide-yaml", "version": 1, "text": text } }),
+    );
+    let lifetime: Vec<String> = published_for(&mut lsp, &uri)
+        .iter()
+        .filter(|d| d["code"] == "exclusion_lifetime")
+        .map(|d| d["message"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        lifetime,
+        ["exclusion `added` expires 2999-01-01, more than 365 days after 2020-01-01"]
+    );
+}

@@ -262,20 +262,21 @@ static HOST: RwLock<Option<(String, String)>> = RwLock::new(None);
 static DRIFT_POLICY: RwLock<Option<&'static dyn opentide_workspace::validate::DriftPolicyCheck>> =
     RwLock::new(None);
 
-/// The host's reader of a checkout's HEAD date, process-wide.
-static HEAD_DATE: RwLock<Option<opentide_workspace::validate::HeadDate>> = RwLock::new(None);
+/// The host's reader of a checkout's base revision, process-wide.
+static READ_BASE: RwLock<Option<opentide_workspace::validate::ReadBase>> = RwLock::new(None);
 
-/// Register the host's reader of a checkout's HEAD date, which an exclusion's
-/// longest lifetime counts from as in `opentide validate`; without one the
-/// server counts from today. It reads a git repository, which is above this
-/// crate: `opentide lsp start` registers its own.
-pub fn set_head_date(read: opentide_workspace::validate::HeadDate) {
-    *HEAD_DATE.write().unwrap_or_else(|p| p.into_inner()) = Some(read);
+/// Register the host's reader of the merge base with the default branch,
+/// which an exclusion's longest lifetime is judged against as in `opentide
+/// validate`; without one every entry is held to it by today's date, as a
+/// warning. It reads a git repository, which is above this crate:
+/// `opentide lsp start` and `opentide-lsp` register `opentide-compile`'s.
+pub fn set_read_base(read: opentide_workspace::validate::ReadBase) {
+    *READ_BASE.write().unwrap_or_else(|p| p.into_inner()) = Some(read);
 }
 
-/// The registered reader of the HEAD date.
-pub(crate) fn head_date() -> Option<opentide_workspace::validate::HeadDate> {
-    *HEAD_DATE.read().unwrap_or_else(|p| p.into_inner())
+/// The registered reader of the base revision.
+pub(crate) fn read_base() -> Option<opentide_workspace::validate::ReadBase> {
+    *READ_BASE.read().unwrap_or_else(|p| p.into_inner())
 }
 
 /// Register the host's check of the drift policy (`drift.toml`), which an open

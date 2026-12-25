@@ -5979,9 +5979,11 @@ Give each binding one name and one scalar value.
 
 An exclusion's `expires` is too far ahead to be reviewed.
 
-Severity: error. Reported by `opentide validate` (check `schema`).
+Severity: error; a warning with no base to compare with. Reported by `opentide validate` (check `schema`) and the language server.
 
-The limit is `max_lifetime` of `exclusions.toml` (365 days by default) after the date of the workspace's HEAD commit, or after today where there is none, as in the language server.
+The limit is `max_lifetime` of `exclusions.toml` (365 days by default). Only an entry you add, or whose `expires` you change, against the merge base with the default branch is checked, and it is compared with the date of the head commit, so a commit validates the same on any day. An unchanged entry is not checked again.
+
+With no base to compare with (no git checkout, no default branch, or a shallow clone without the merge base), every entry is compared with today's date, and the finding is a warning. In CI, check out the full history to get the error.
 
 ### Example
 

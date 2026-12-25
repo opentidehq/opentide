@@ -3266,3 +3266,52 @@ fn debug_files_are_not_rule_paths() {
     assert_eq!(top, ["objects/rules/a.yaml"]);
     assert_eq!(nested, ["objects/rules/team/b.yml"]);
 }
+
+/// `exclusion_lifetime`'s base (exclusions, "Expiry"): the merge base of HEAD
+/// with the default branch, as `origin` or the clone holds it.
+#[test]
+fn the_lifetime_base_is_the_merge_base_with_the_default_branch() {
+    use opentide_workspace::validate::Committed;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let none = |_: &str| None;
+    assert!(git::base_revision(&root, &none).is_none(), "no checkout");
+    git_cmd(&root, &["init", "-q", "-b", "trunk"]);
+    assert!(git::base_revision(&root, &none).is_none(), "no commit");
+    write(&root, "rules/a.yaml", "needle: one\n");
+    write(&root, "rules/b.txt", "needle\n");
+    git_cmd(&root, &["add", "-A"]);
+    git_cmd(&root, &["commit", "-q", "-m", "a"]);
+    assert!(
+        git::base_revision(&root, &none).is_none(),
+        "no default branch"
+    );
+    // On the default branch the base is HEAD.
+    git_cmd(&root, &["branch", "-m", "main"]);
+    let base = git::base_revision(&root, &none).expect("main");
+    assert_eq!(
+        base.file(&root.join("rules/a.yaml")),
+        Committed::Text("needle: one\n".to_owned())
+    );
+    // Commits of a branch are not in the base.
+    git_cmd(&root, &["switch", "-q", "-c", "feature"]);
+    write(&root, "rules/a.yaml", "needle: two\n");
+    write(&root, "rules/c.yaml", "needle: new\n");
+    git_cmd(&root, &["add", "-A"]);
+    git_cmd(&root, &["commit", "-q", "-m", "b"]);
+    let base = git::base_revision(&root, &none).expect("merge base");
+    assert_eq!(
+        base.file(&root.join("rules/a.yaml")),
+        Committed::Text("needle: one\n".to_owned())
+    );
+    assert_eq!(base.file(&root.join("rules/c.yaml")), Committed::Absent);
+    assert_eq!(base.file(&root.join("new/d.yaml")), Committed::Unknown);
+    assert_eq!(
+        base.file(root.parent().unwrap().join("e.yaml").as_path()),
+        Committed::Unknown
+    );
+    assert_eq!(base.holding("needle"), ["needle: one\n"]);
+    // A default branch the CI names, and the checkout does not hold.
+    let named = |name: &str| (name == git::DEFAULT_BRANCH_ENV).then(|| "release".to_owned());
+    assert!(git::base_revision(&root, &named).is_none());
+}

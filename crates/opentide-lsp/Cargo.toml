@@ -67,6 +67,12 @@ opentide-spec.workspace = true
 [target.'cfg(target_os = "wasi")'.dependencies]
 rustix = { workspace = true, features = ["std", "event", "fs"] }
 
+# The checkout's merge base with the default branch, for the `opentide-lsp`
+# binary (`src/main.rs`): an exclusion's longest lifetime is judged against it
+# as `opentide validate` judges it. The browser build reads no repository.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+opentide-compile.workspace = true
+
 [dev-dependencies]
 proptest.workspace = true
 # The command-line cases (tests/cli.rs, crates/testdata/cmd_cases.rs).

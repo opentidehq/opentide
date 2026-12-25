@@ -7,8 +7,8 @@
 //! (`compiled_issues`), with [`crate::exclusions`], deploy's compiler. The
 //! language server publishes these findings as they are.
 //!
-//! The dates: `exclusion_lifetime` compares `expires` with the reference date
-//! (the HEAD commit's, so a commit validates the same on any day), and the
+//! The dates: `exclusion_lifetime` compares an added or changed `expires` with
+//! the head commit's date (`lifetime`), and the
 //! warnings `exclusion_expiring` and `exclusion_expired` compare it with
 //! today. No date ever makes an entry that was valid an error.
 //!
@@ -32,8 +32,9 @@ use opentide_schema::platforms::PlatformId;
 use opentide_schema::tree::{Node, Value};
 use opentide_schema::vocab::quote;
 
+use super::lifetime::{Base, Written};
 use super::objects::Subject;
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, Severity};
 use crate::exclusions::{self as compiler, Culprit, Unsafe, Variant};
 
 /// What the checks read besides the rule.
@@ -41,8 +42,8 @@ use crate::exclusions::{self as compiler, Culprit, Unsafe, Variant};
 pub struct Context {
     /// Today (UTC), which the warnings compare with.
     pub today: jiff::civil::Date,
-    /// The date `max_lifetime` counts from: the HEAD commit's, else today.
-    pub reference: jiff::civil::Date,
+    /// What `max_lifetime` judges an entry against.
+    pub base: Arc<Base>,
     /// The tenants configured for each enabled platform; a platform that is
     /// not enabled has no entry, and its tenant names are not judged.
     pub tenants: BTreeMap<String, Vec<String>>,
@@ -57,7 +58,7 @@ impl Default for Context {
         let today = opentide_schema::configuration::backtest::today_utc();
         Self {
             today,
-            reference: today,
+            base: Arc::default(),
             tenants: BTreeMap::new(),
             file: Arc::default(),
             sysdig_rule_sources: Arc::default(),
@@ -240,8 +241,21 @@ impl Block<'_> {
         let (index, name) = (*index, &exclusion.name);
         let expires = exclusion.expires.as_deref().and_then(exclusion::date);
         let settings = context.file.settings;
-        if let Some(message) = beyond_lifetime(name, expires, context.reference, settings) {
-            self.error(codes::EXCLUSION_LIFETIME, index, Some("expires"), message);
+        if let Some(expires) = expires {
+            let at = Written::Rule {
+                path: self.subject.path,
+                uuid: self.subject.uuid,
+                platform: self.platform,
+            };
+            let (today, days) = (context.today, settings.max_lifetime_days);
+            let code = codes::EXCLUSION_LIFETIME;
+            match context.base.judge(at, name, expires, today, days) {
+                Some((Severity::Error, message)) => {
+                    self.error(code, index, Some("expires"), message);
+                }
+                Some((_, message)) => self.warning(code, index, Some("expires"), message),
+                None => {}
+            }
         }
         let live = expires.is_none_or(|expires| context.today <= expires);
         let applies = exclusion.enabled && live;
@@ -269,23 +283,6 @@ impl Block<'_> {
             self.warning(code, index, Some("expires"), message);
         }
     }
-}
-
-/// `exclusion_lifetime`'s sentence, when `expires` is further than
-/// `max_lifetime` after the reference date.
-fn beyond_lifetime(
-    name: &str,
-    expires: Option<jiff::civil::Date>,
-    reference: jiff::civil::Date,
-    settings: Settings,
-) -> Option<String> {
-    // TODO(#4451): check only entries new or changed since the base
-    // revision, which `validate` does not know. With a fixed horizon an
-    // entry that passed once keeps passing.
-    let (expires, days) = (expires?, settings.max_lifetime_days);
-    (days_between(reference, expires) > days).then(|| {
-        format!("exclusion `{name}` expires {expires}, more than {days} days after {reference}")
-    })
 }
 
 /// The warning an `expires` earns on `today`, if any.
@@ -562,11 +559,19 @@ pub(super) fn file_issues<'r>(
                 .map(|found| placed(found, &["conditions", "tenants"])),
         );
         let expires = entry.expires.as_deref().and_then(exclusion::date);
-        if let Some(message) = beyond_lifetime(name, expires, context.reference, file.settings) {
-            errors.push(placed(
-                Diagnostic::error(codes::EXCLUSION_LIFETIME, message),
-                &["expires"],
-            ));
+        if let Some((expires, path)) = expires.zip(path.as_deref()) {
+            let at = Written::File { path };
+            let (today, days) = (context.today, file.settings.max_lifetime_days);
+            let code = codes::EXCLUSION_LIFETIME;
+            match context.base.judge(at, name, expires, today, days) {
+                Some((Severity::Error, message)) => {
+                    errors.push(placed(Diagnostic::error(code, message), &["expires"]));
+                }
+                Some((_, message)) => {
+                    warnings.push(placed(Diagnostic::warning(code, message), &["expires"]));
+                }
+                None => {}
+            }
         }
         if let Some((code, message)) = expires
             .filter(|_| entry.enabled)
@@ -707,7 +712,7 @@ pub(super) fn issues(
 }
 
 /// The days from `from` to `to`, negative when `to` is earlier.
-fn days_between(from: jiff::civil::Date, to: jiff::civil::Date) -> i32 {
+pub(super) fn days_between(from: jiff::civil::Date, to: jiff::civil::Date) -> i32 {
     from.until(to).map_or(0, |span| span.get_days())
 }
 

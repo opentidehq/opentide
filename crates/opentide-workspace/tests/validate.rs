@@ -15,7 +15,8 @@ mod validate {
     use opentide_workspace::diagnostic::ContextValue;
     use opentide_workspace::validate::objects::merge_reference_findings;
     use opentide_workspace::validate::{
-        Check, Options, QueriesMode, QueryCheck, QueryFindings, QueryObject, Selection, Validation,
+        BaseRevision, Check, Committed, Options, QueriesMode, QueryCheck, QueryFindings,
+        QueryObject, Selection, Validation,
     };
     use opentide_workspace::{Diagnostic, FileSystem, MemoryFs, RootOptions, Severity, Workspace};
 
@@ -4764,11 +4765,6 @@ configurations:
                 "0",
             ),
             (
-                entry("a", "        expires: 2027-06-02\n"),
-                "exclusion_lifetime",
-                "0.expires",
-            ),
-            (
                 "      - name: a\n        reason: r\n        owner: o\n        \
                  raw: \"| where A\"\n        let: {L: [1]}\n"
                     .to_owned(),
@@ -4783,12 +4779,107 @@ configurations:
                 "{entries}"
             );
         }
-        // 365 days after the reference date is the last that is allowed.
+    }
+
+    /// With no base to compare, every entry is held to `max_lifetime` by the
+    /// run's date, and only as a warning.
+    #[test]
+    fn with_no_base_a_lifetime_is_a_warning_on_the_runs_date() {
+        const AT: &str = "configurations.sentinel.exclusions.0.expires";
+        // 365 days after the run's date is the last that is allowed.
         let last = entry("a", "        expires: 2027-06-01\n");
         assert_eq!(
             exclusion_codes(&on_pinned_day(&excluding("sentinel", &last))),
             []
         );
+        let beyond = entry("a", "        expires: 2027-06-02\n");
+        assert_eq!(
+            exclusion_codes(&on_pinned_day(&excluding("sentinel", &beyond))),
+            [("exclusion_lifetime", Severity::Warning, AT.to_owned())]
+        );
+    }
+
+    /// A base whose head commit is of 2020-01-01: the rule with `a` (expires
+    /// 2999-01-01) and `b` (2999-01-02), at a path the rule has moved from,
+    /// and no `exclusions.toml`.
+    #[derive(Debug)]
+    struct Old;
+
+    impl BaseRevision for Old {
+        fn head_date(&self) -> jiff::civil::Date {
+            jiff::civil::date(2020, 1, 1)
+        }
+
+        fn file(&self, _: &Path) -> Committed {
+            Committed::Absent
+        }
+
+        fn holding(&self, _: &str) -> Vec<String> {
+            let entries = [
+                entry("a", "        expires: 2999-01-01\n"),
+                entry("b", "        expires: 2999-01-02\n"),
+            ]
+            .concat();
+            vec![format!(
+                "{}configurations:\n  sentinel:\n    exclusions:\n{entries}",
+                rule(U1, "A")
+            )]
+        }
+    }
+
+    fn old_base(_: &Path) -> Option<Box<dyn BaseRevision>> {
+        Some(Box::new(Old))
+    }
+
+    /// Only an `expires` that is added or changed against the base is checked,
+    /// against the head commit's date, as an error.
+    #[test]
+    fn only_an_added_or_changed_lifetime_is_checked_against_the_head_date() {
+        let entries = [
+            // Unchanged: not checked again, however far.
+            entry("a", "        expires: 2999-01-01\n"),
+            // Changed.
+            entry("b", "        expires: 2999-01-03\n"),
+            // Added: within a year of the run's date, not of the head's.
+            entry("c", "        expires: 2021-01-01\n"),
+            // Added, and within a year of the head commit.
+            entry("d", "        expires: 2020-12-31\n"),
+        ]
+        .concat();
+        let fs = excluding("sentinel", &entries);
+        fs.write(
+            "/ws/.opentide/configurations/exclusions.toml",
+            format!(
+                "[[exclusions]]\nname = \"shared\"\nreason = \"r\"\nowner = \"o\"\n\
+                 expires = 2999-01-01\n[exclusions.conditions]\nrules = [\"{U1}\"]\n\
+                 [[exclusions.match.sentinel]]\nfield = \"A\"\nis = \"b\"\n"
+            ),
+        );
+        let mut workspace = open(&fs);
+        workspace.set_read_base(Some(old_base));
+        let validation = workspace.validate(&Options {
+            today: Some(jiff::civil::date(2020, 6, 1)),
+            ..Options::default()
+        });
+        let found: Vec<(String, Severity)> = all(&validation)
+            .into_iter()
+            .filter(|d| d.code == "exclusion_lifetime")
+            .map(|d| (d.message.clone(), d.severity))
+            .collect();
+        let expected: Vec<(String, Severity)> = [
+            ("shared", "2999-01-01"),
+            ("b", "2999-01-03"),
+            ("c", "2021-01-01"),
+        ]
+        .into_iter()
+        .map(|(name, expires)| {
+            let message = format!(
+                "exclusion `{name}` expires {expires}, more than 365 days after 2020-01-01"
+            );
+            (message, Severity::Error)
+        })
+        .collect();
+        assert_eq!(found, expected, "{found:?}");
     }
 
     /// RFC 0025: a date only ever warns, and `--strict` does not fail on the
