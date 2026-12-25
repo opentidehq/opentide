@@ -41,7 +41,7 @@ A platform whose entries that apply cannot be compiled has an `error`, the query
 
 ## hygiene
 
-[Exclusions](../usage/concepts/platforms.md#exclusions) end by date, and a date changes no file. `opentide exclusions hygiene` compares what each tenant holds with the entries that apply today, and the nightly job [`setup ci --exclusions`](../usage/workflows/ci-cd.md#nightly-exclusions) writes runs it.
+[Exclusions](../usage/concepts/exclusions.md) end by date, and a date changes no file. `opentide exclusions hygiene` compares what each tenant holds with the entries that apply today, and the nightly job [`setup ci --exclusions`](../usage/workflows/ci-cd.md#nightly-exclusions) writes runs it.
 
 ```bash
 opentide exclusions hygiene

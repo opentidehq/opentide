@@ -223,7 +223,7 @@ fn as_number(of: bool) -> i64 {
     ensures
         r == ordering(numbers(a as int, b as int)),
 )]
-fn lengths(a: usize, b: usize) -> Ordering {
+pub(crate) fn lengths(a: usize, b: usize) -> Ordering {
     a.cmp(&b)
 }
 
@@ -236,4 +236,14 @@ fn lengths(a: usize, b: usize) -> Ordering {
 pub fn same_key(a: &Value, b: &Value) -> bool {
     proof! { lemma_keys(key_of(*a), key_of(*b)); }
     matches!(stand(a, b), Ordering::Equal)
+}
+
+/// Whether two rows are one as keys.
+#[verus_spec(r =>
+    ensures
+        r == (key(Means::Map(record_of(*a))) == key(Means::Map(record_of(*b)))),
+)]
+pub(crate) fn same_row(a: &Vec<(String, Value)>, b: &Vec<(String, Value)>) -> bool {
+    proof! { lemma_keys(key(Means::Map(record_of(*a))), key(Means::Map(record_of(*b)))); }
+    matches!(stand_maps(a, b), Ordering::Equal)
 }

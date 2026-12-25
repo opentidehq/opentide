@@ -1,0 +1,2 @@
+- **`opentide explain query` names each exclusion of a rule** ([#4741](https://github.com/opentidehq/opentide/issues/4741)). For a Sentinel, Defender, Splunk, Datadog, Exabeam or Google SecOps rule, what an exclusion takes away stands as a filter of its own, by its name, and every position is one in the query you wrote.
+  - `--json` lists them as `exclusions`, with the text that deploy sends as `sent`. The MCP tool `explain_query` has the same.

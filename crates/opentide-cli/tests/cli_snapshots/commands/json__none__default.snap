@@ -9423,10 +9423,48 @@ exit: 0
       "title": "QueryCommandResult",
       "type": "object"
     },
+    "QueryExclusion": {
+      "additionalProperties": true,
+      "description": "An exclusion that deploy compiles into the query.",
+      "properties": {
+        "from": {
+          "description": "The rule's block, or `exclusions.toml`",
+          "enum": [
+            "rule",
+            "workspace"
+          ],
+          "type": "string"
+        },
+        "left_out": {
+          "description": "What of it changes no result, so the module leaves it out",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "from",
+        "left_out"
+      ],
+      "title": "QueryExclusion",
+      "type": "object"
+    },
     "QueryExplained": {
       "additionalProperties": true,
       "description": "One query, explained.",
       "properties": {
+        "exclusions": {
+          "description": "The exclusions in `sent`, which are filters of the module",
+          "items": {
+            "$ref": "#/$defs/QueryExclusion"
+          },
+          "type": "array"
+        },
         "label": {
           "anyOf": [
             {
@@ -9500,7 +9538,7 @@ exit: 0
           "description": "The platform it runs on, when it is known"
         },
         "query": {
-          "description": "Its text: for a rule, as deploy sends it",
+          "description": "Its text, without exclusions: each place is in it",
           "type": "string"
         },
         "reason": {
@@ -9513,6 +9551,17 @@ exit: 0
             }
           ],
           "description": "Why it has no module"
+        },
+        "sent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The text that deploy sends, when exclusions were compiled into it"
         }
       },
       "required": [
@@ -9520,6 +9569,8 @@ exit: 0
         "language",
         "label",
         "query",
+        "sent",
+        "exclusions",
         "reason",
         "open",
         "not_computed",
@@ -9638,6 +9689,17 @@ exit: 0
           ],
           "description": "Its last line"
         },
+        "exclusion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The exclusion that added it, which `query` does not hold"
+        },
         "from": {
           "description": "Who sets it: engine or default",
           "type": "string"
@@ -9667,6 +9729,7 @@ exit: 0
         "of",
         "value",
         "from",
+        "exclusion",
         "line",
         "column",
         "end_line",
@@ -9719,6 +9782,17 @@ exit: 0
           ],
           "description": "Its last line"
         },
+        "exclusion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The exclusion that added it, which `query` does not hold"
+        },
         "line": {
           "anyOf": [
             {
@@ -9744,6 +9818,7 @@ exit: 0
         "name",
         "why",
         "conversion",
+        "exclusion",
         "line",
         "column",
         "end_line",
@@ -9792,6 +9867,17 @@ exit: 0
           ],
           "description": "Its last line"
         },
+        "exclusion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The exclusion that added it, which `query` does not hold"
+        },
         "id": {
           "description": "The value, as `platform::name`",
           "type": "string"
@@ -9816,6 +9902,7 @@ exit: 0
       "required": [
         "id",
         "reason",
+        "exclusion",
         "line",
         "column",
         "end_line",

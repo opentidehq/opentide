@@ -1,6 +1,6 @@
 # exclusion_expiring
 
-An exclusion expires within 14 days; from the day after its `expires`, a deploy no longer applies it.
+An exclusion expires within `warn_before` of `exclusions.toml` (14 days by default); from the day after its `expires`, a deploy no longer applies it.
 
 Severity: warning. Reported by `opentide validate` (check `schema`).
 

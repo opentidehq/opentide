@@ -1173,12 +1173,16 @@ class Run:
             out.append((place, Reversed(value) if down else value))
         return out
 
+    def in_turn(self, items: list) -> list:
+        """What has no order, as the engine picks."""
+        items = items[::-1] if self.pick_by == "last" else list(items)
+        if isinstance(self.pick_by, int):
+            self.random.shuffle(items)
+        return items
+
     def ordered(self, rows: list[Tuple], order: list[dict], outer: Scope | None) -> list[tuple[list, Tuple]]:
         """Rows in order, ties as the engine picks."""
-        rows = rows[::-1] if self.pick_by == "last" else list(rows)
-        if isinstance(self.pick_by, int):
-            self.random.shuffle(rows)
-        return sorted(((self.sort_key(order, Scope(r, outer)), (r, p)) for r, p in rows), key=lambda x: x[0])
+        return sorted(((self.sort_key(order, Scope(r, outer)), (r, p)) for r, p in self.in_turn(rows)), key=lambda x: x[0])
 
     def node_group(self, node: dict, outer: Scope | None) -> list[Tuple]:
         groups, alone = self.keyed(node, self.plan(node["input"], outer), [t for _, t in node["keys"]], outer)
@@ -1213,13 +1217,14 @@ class Run:
         if agg.get("elements") == "each":
             pairs = [(v, r) for value, r in pairs for v in listed(value)]
         pairs = [(v, r) for v, r in pairs if v is not MISSING]
-        if "order" in agg:
-            place = lambda pair: self.sort_key(agg["order"], Scope(pair[1], outer, elements={"value": pair[0]}))  # noqa: E731
-            pairs = sorted(pairs, key=place)
-        elif kind in ("list", "set") and self.pick_by == "last":
-            pairs = pairs[::-1]
+        if kind in ("list", "set"):
+            place = lambda pair: self.sort_key(agg.get("order", []), Scope(pair[1], outer, elements={"value": pair[0]}))  # noqa: E731
+            pairs = sorted(self.in_turn(pairs), key=place)
         values = [v for v, _ in pairs]
-        different = list({key(v): v for v in reversed(values)}.values())[::-1]
+        once: dict = {}
+        for v in values:
+            once.setdefault(key(v), v)  # the first of each stands for it, where it stands
+        different = list(once.values())
         if kind in ("count", "distinct"):
             return len(values if kind == "count" else different)
         if kind in ("list", "set"):
@@ -1320,7 +1325,7 @@ class Run:
 
     def node_session(self, node: dict, outer: Scope | None) -> list[Tuple]:
         groups, alone = self.keyed(node, self.plan(node["input"], outer), node["partition"], outer)
-        tables = [rows for _, rows in groups.values()] + [[r] for r in alone]
+        tables = self.in_turn([rows for _, rows in groups.values()] + [[r] for r in alone])
         gap, span, most = (self.limit(node.get(k)) for k in ("max_gap", "max_span", "max_rows"))
         splits, out, session = self.option(node.get("edge")) == "splits", [], 0
         passed = lambda away, most: most is not None and (away > most or (away == most and splits))  # noqa: E731
@@ -1864,6 +1869,8 @@ def alerts(module: dict, run: Run, rows: list[Tuple]) -> list[Tuple]:
     for table, first in raised:  # a key that fails fails the run, before any part acts
         for t in (*(held["by"] if held.get("what") == "alert" else ()), *alert.get("consumes", {}).get("per", ())):
             run.term(t, Scope(table[0][0] if table else first))
+    if dedup or held.get("what") == "alert":
+        raised = run.in_turn(raised)
     by = dedup.get("by", [] if "open_for" in dedup else None)
     for table, first in raised:
         scope = Scope(table[0][0] if table else first)

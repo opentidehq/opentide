@@ -15,12 +15,13 @@ use std::sync::Arc;
 
 use opentide_compile::Rule;
 use opentide_compile::backtest::extract;
-use opentide_compile::{exclusions, harfanglab, modifiers};
+use opentide_compile::exclusions::{self, Target, Written};
+use opentide_compile::{harfanglab, modifiers};
 use opentide_core::splunk_macros::{MacroWorkspace, Tenant, calls};
 use opentide_core::sysdig::{DefinitionKind, FalcoWorkspace};
 use opentide_lower::explain::{self, Notes};
 use opentide_lower::falco::{Definitions, Exception, Item, Strs};
-use opentide_lower::language::{self, Given, Runs};
+use opentide_lower::language::{self, Elastic, Given, Runs};
 use opentide_lower::session::Lowered;
 use opentide_lower::spl;
 use opentide_schema::objects::platform::harfanglab::document::sigma;
@@ -103,10 +104,15 @@ struct Asked {
     platform: Option<PlatformId>,
     language: String,
     label: Option<String>,
+    /// The query as its author wrote it: every place is in it.
     text: String,
+    /// The text that deploy sends, when exclusions were compiled into the query.
+    sent: Option<Written>,
     falco: Definitions,
     /// The macros of the Splunk tenant it runs on.
     macros: Option<(Arc<MacroWorkspace>, Tenant)>,
+    /// What an Elastic rule says of its query.
+    elastic: Elastic,
     /// The rule around it, where the module can say it.
     level: Option<extract::Level>,
     /// What of the rule its module does not say.
@@ -115,12 +121,23 @@ struct Asked {
     without: Option<String>,
 }
 
+impl Asked {
+    /// The query as deploy sends it.
+    fn deployed(&self) -> &str {
+        self.sent
+            .as_ref()
+            .map_or(self.text.as_str(), |sent| &sent.query)
+    }
+}
+
 /// A query, explained.
 struct Explained {
     asked: Asked,
     /// The module as the specification writes it, with its text and its notes.
     module: Option<(String, String, Notes)>,
     left_out: Vec<(usize, usize, String)>,
+    /// What of an exclusion the module leaves out: its name, and why.
+    left_out_of_exclusions: Vec<(String, &'static str)>,
     /// Why there is no module.
     reason: Option<String>,
 }
@@ -397,13 +414,7 @@ impl Of<'_> {
         };
         self.exclusions(&sent, &mut missing)?;
         let mut all = self.texts(&sent, &mut missing)?;
-        let setup = self
-            .owned
-            .config
-            .tenants(name)
-            .iter()
-            .find(|tenant| Some(tenant.name.as_str()) == self.tenant)
-            .map_or(Json::Null, |tenant| tenant.setup.clone());
+        let setup = self.setup();
         let block = sent.block(name).cloned().unwrap_or(Json::Null);
         let level = extract::level(self.platform, &sent.uuid, &block, &setup);
         match (level, all.as_mut_slice()) {
@@ -466,9 +477,17 @@ impl Of<'_> {
         match self.platform {
             PlatformId::GoogleSecops => {
                 let cx = self.owned.context(self.workspace.index());
-                let rule = opentide_compile::google_secops::assemble(&cx, sent, self.tenant())
-                    .map_err(|error| error.reason)?;
-                Ok(vec![one("yaral", rule.text)])
+                let written =
+                    opentide_compile::google_secops::assemble_written(&cx, sent, self.tenant())
+                        .map_err(|error| error.reason)?;
+                let own = if written.entries.is_empty() {
+                    written.query.clone()
+                } else {
+                    // The rule of a tenant that no exclusion is for.
+                    opentide_compile::google_secops::own_text(&cx, sent)
+                        .map_err(|error| error.reason)?
+                };
+                Ok(vec![excluded(one("yaral", own), written)])
             }
             PlatformId::Sysdig => self.falco(sent, missing).map(|of| vec![of]),
             PlatformId::Bitdefender => Err(YARA.to_owned()),
@@ -489,13 +508,35 @@ impl Of<'_> {
                 let mut all = Vec::new();
                 for mut query in queries {
                     query.share(&self.owned.config.exclusions, sent, name);
-                    let text = query
-                        .text_for(self.tenant(), self.owned.today)
+                    let written = query
+                        .written_for(self.tenant(), self.owned.today)
                         .map_err(|findings| exclusions::described(&findings))?;
-                    let mut of = one(query.language.as_deref().unwrap_or(default), text);
-                    of.missing.extend(query.note);
+                    let language = query.language.as_deref().unwrap_or(default);
+                    let mut of = one(language, query.text.clone());
+                    // Else they are in the rule's `filters`, which `note` says.
+                    if !query.target.as_ref().is_some_and(Target::is_filters) {
+                        of = excluded(of, written);
+                    }
+                    // The note is of a search of the query alone: a threshold is in
+                    // the module's alert level.
+                    let notes = query.note.iter().flat_map(|note| note.split("; "));
+                    of.missing.extend(
+                        notes
+                            .filter(|note| !note.contains("the threshold logic is not applied"))
+                            .map(str::to_owned),
+                    );
                     of.label = query.label;
                     all.push(of);
+                }
+                match self.platform {
+                    PlatformId::Elastic => {
+                        let elastic = self.elastic(sent, missing);
+                        for of in &mut all {
+                            of.elastic.clone_from(&elastic);
+                        }
+                    }
+                    PlatformId::Graylog => missing.extend(self.streams(sent)),
+                    _ => {}
                 }
                 let macros = self.macros(sent, &all, missing);
                 for of in &mut all {
@@ -504,6 +545,97 @@ impl Of<'_> {
                 Ok(all)
             }
         }
+    }
+
+    /// The tenant's `setup`, `null` without a tenant.
+    fn setup(&self) -> Json {
+        self.owned
+            .config
+            .tenants(self.platform.as_str())
+            .iter()
+            .find(|tenant| Some(tenant.name.as_str()) == self.tenant)
+            .map_or(Json::Null, |tenant| tenant.setup.clone())
+    }
+
+    /// What an Elastic rule says beside its query, as deploy sends it.
+    fn elastic(&self, sent: &Rule, missing: &mut Vec<String>) -> Elastic {
+        let null = Json::Null;
+        let block = sent.block(self.platform.as_str()).unwrap_or(&null);
+        let kind = block.get("type").and_then(Json::as_str).unwrap_or_default();
+        let names = |of: Option<&Json>| -> Vec<String> {
+            match of {
+                Some(Json::Array(all)) => all.iter().map(Json::to_text).collect(),
+                Some(Json::Str(one)) if !one.is_empty() => vec![one.clone()],
+                _ => Vec::new(),
+            }
+        };
+        let mut indices = Vec::new();
+        // An ES|QL query names its own in `FROM`.
+        if kind != "esql" {
+            let view = block
+                .get("data_view_id")
+                .and_then(Json::as_str)
+                .filter(|view| !view.is_empty());
+            if let Some(view) = view {
+                missing.push(format!("the indices of its data view {view:?}"));
+            } else {
+                indices = names(block.get("index"));
+                if indices.is_empty() {
+                    indices = names(self.setup().get("index"));
+                }
+                if indices.is_empty() {
+                    missing.push(if self.tenant.is_some() {
+                        "its indices, which neither the rule nor the tenant names".to_owned()
+                    } else {
+                        "its indices, which are the tenant's: pass --tenant".to_owned()
+                    });
+                }
+            }
+        }
+        let lists = block.get("exceptions").is_some_and(|of| {
+            of.get("endpoint").and_then(Json::as_bool) == Some(true)
+                || of
+                    .get("lists")
+                    .and_then(Json::as_array)
+                    .is_some_and(|all| !all.is_empty())
+        });
+        if lists {
+            missing.push("its exception lists, whose entries are in Kibana".to_owned());
+        }
+        let eql = |key: &str| {
+            block
+                .get("eql")
+                .and_then(|eql| eql.get(key))
+                .and_then(Json::as_str)
+                .filter(|field| !field.is_empty())
+                .map(str::to_owned)
+        };
+        let most = match block.get("scheduling").and_then(|of| of.get("max_alerts")) {
+            Some(Json::Int(most)) => u32::try_from(*most).unwrap_or(u32::MAX),
+            _ => extract::ELASTIC_MAX_ALERTS,
+        };
+        Elastic {
+            indices,
+            category: eql("event_category_override"),
+            timestamp: eql("timestamp_field"),
+            tiebreaker: eql("tiebreaker_field"),
+            // Kibana reads a page of one more than it raises, also after a
+            // `LIMIT` of the query's own.
+            limit: Some(most.saturating_add(1)),
+        }
+    }
+
+    /// What a Graylog rule reads, which its query does not say.
+    fn streams(&self, sent: &Rule) -> Option<String> {
+        let filled = |of: Option<&Json>| match of {
+            Some(Json::Array(all)) => !all.is_empty(),
+            Some(Json::Str(one)) => !one.is_empty(),
+            _ => false,
+        };
+        let block = sent.block(self.platform.as_str());
+        let of = |key: &str| filled(block.and_then(|block| block.get(key)));
+        (of("streams") || of("stream_categories") || filled(self.setup().get("streams")))
+            .then(|| "the streams it reads".to_owned())
     }
 
     /// The macros of the Splunk tenant the rule runs on: the one asked for, or the
@@ -515,7 +647,9 @@ impl Of<'_> {
         missing: &mut Vec<String>,
     ) -> Option<(Arc<MacroWorkspace>, Tenant)> {
         let called = self.platform == PlatformId::Splunk
-            && queries.iter().any(|query| !calls(&query.text).is_empty());
+            && queries
+                .iter()
+                .any(|query| !calls(query.deployed()).is_empty());
         if !called {
             return None;
         }
@@ -656,12 +790,21 @@ fn exception(of: &Json) -> Exception {
     }
 }
 
+/// `of`, with the exclusions that `written` has in the query.
+fn excluded(of: Asked, written: Written) -> Asked {
+    Asked {
+        sent: Some(written).filter(|written| !written.entries.is_empty()),
+        ..of
+    }
+}
+
 /// The module of a query.
 fn explain(mut asked: Asked) -> Explained {
     let none = |asked, reason| Explained {
         asked,
         module: None,
         left_out: Vec::new(),
+        left_out_of_exclusions: Vec::new(),
         reason: Some(reason),
     };
     if let Some(why) = asked.without.take() {
@@ -683,6 +826,7 @@ fn explain(mut asked: Asked) -> Explained {
                 .map(|level| level.alert.columns())
                 .unwrap_or_default(),
             falco: asked.falco.clone(),
+            elastic: asked.elastic.clone(),
             splunk: spl::Context {
                 macros: asked
                     .macros
@@ -695,11 +839,18 @@ fn explain(mut asked: Asked) -> Explained {
                 zone: None,
             },
         };
-        language::lower(&asked.language, &asked.text, &given)
+        language::lower(&asked.language, asked.deployed(), &given)
     };
     let lowered: Lowered = match lowered {
         Ok(lowered) => lowered,
         Err(why) => return none(asked, why.to_string()),
+    };
+    let (lowered, left_out_of_exclusions) = match &asked.sent {
+        None => (lowered, Vec::new()),
+        Some(sent) => match exclusions::named(lowered, sent) {
+            Ok(named) => (named.lowered, named.left_out),
+            Err(why) => return none(asked, format!("its exclusions: {why}")),
+        },
     };
     if let Some(why) = &lowered.gave_up {
         asked
@@ -729,6 +880,7 @@ fn explain(mut asked: Asked) -> Explained {
             .iter()
             .map(|one| (one.at.start, one.at.end, one.because.to_owned()))
             .collect(),
+        left_out_of_exclusions,
         reason: None,
         asked,
     }
@@ -777,6 +929,11 @@ impl Explained {
             ("language", Json::str(&self.asked.language)),
             ("label", Json::opt_str(self.asked.label.clone())),
             ("query", Json::str(text)),
+            (
+                "sent",
+                Json::opt_str(self.asked.sent.as_ref().map(|sent| sent.query.clone())),
+            ),
+            ("exclusions", self.exclusions()),
             ("reason", Json::opt_str(self.reason.clone())),
             (
                 "open",
@@ -790,6 +947,7 @@ impl Explained {
                                 vec![
                                     ("id", Json::str(&one.id)),
                                     ("reason", Json::str(&one.reason)),
+                                    ("exclusion", Json::opt_str(one.exclusion.clone())),
                                 ],
                             )
                         })
@@ -809,6 +967,7 @@ impl Explained {
                                     ("name", Json::str(&one.name)),
                                     ("why", Json::str(&one.why)),
                                     ("conversion", Json::Bool(one.conversion)),
+                                    ("exclusion", Json::opt_str(one.exclusion.clone())),
                                 ],
                             )
                         })
@@ -828,6 +987,7 @@ impl Explained {
                                     ("of", Json::str(&one.of)),
                                     ("value", Json::str(&one.value)),
                                     ("from", Json::str(&one.from)),
+                                    ("exclusion", Json::opt_str(one.exclusion.clone())),
                                 ],
                             )
                         })
@@ -853,6 +1013,36 @@ impl Explained {
         ])
     }
 
+    /// The exclusions that are in the query that deploy sends.
+    fn exclusions(&self) -> Json {
+        let entries = self.asked.sent.iter().flat_map(|sent| &sent.entries);
+        Json::Array(
+            entries
+                .map(|(home, name)| {
+                    let left_out = self.left_out_of_exclusions.iter();
+                    let of = if *home == exclusions::RULE_SOURCE {
+                        "rule"
+                    } else {
+                        "workspace"
+                    };
+                    Json::object([
+                        ("name", Json::str(name)),
+                        ("from", Json::str(of)),
+                        (
+                            "left_out",
+                            Json::Array(
+                                left_out
+                                    .filter(|(of, _)| of == name)
+                                    .map(|(_, why)| Json::str(*why))
+                                    .collect(),
+                            ),
+                        ),
+                    ])
+                })
+                .collect(),
+        )
+    }
+
     /// What it is, in one line.
     fn title(&self) -> String {
         let mut title = self
@@ -875,6 +1065,10 @@ impl Explained {
                 format!(" ({line}:{column})")
             })
         };
+        let by = |at_: Option<(usize, usize)>, exclusion: &Option<String>| match exclusion {
+            Some(name) => format!(" (exclusion {name})"),
+            None => at(at_),
+        };
         let mut page = format!("{}\n", self.title());
         let mut part = |head: &str, lines: Vec<String>| {
             if !lines.is_empty() {
@@ -896,13 +1090,20 @@ impl Explained {
             notes
                 .open
                 .iter()
-                .map(|one| format!("{}: {}{}", one.id, one.reason, at(one.at)))
+                .map(|one| format!("{}: {}{}", one.id, one.reason, by(one.at, &one.exclusion)))
                 .collect(),
         );
         let (typed, closed): (Vec<_>, Vec<_>) = notes.closed.iter().partition(|of| of.conversion);
         let mut lines: Vec<String> = closed
             .iter()
-            .map(|one| format!("{}: {}{}", one.name, why(&one.why), at(one.at)))
+            .map(|one| {
+                format!(
+                    "{}: {}{}",
+                    one.name,
+                    why(&one.why),
+                    by(one.at, &one.exclusion)
+                )
+            })
             .collect();
         if !typed.is_empty() {
             lines.push(format!(
@@ -922,7 +1123,12 @@ impl Explained {
                     } else {
                         "the default"
                     };
-                    format!("{}: {}, {from}{}", one.of, one.value, at(one.at))
+                    format!(
+                        "{}: {}, {from}{}",
+                        one.of,
+                        one.value,
+                        by(one.at, &one.exclusion)
+                    )
                 })
                 .collect(),
         );
@@ -931,6 +1137,11 @@ impl Explained {
             self.left_out
                 .iter()
                 .map(|(from, to, reason)| format!("{reason}{}", at(Some((*from, *to)))))
+                .chain(
+                    self.left_out_of_exclusions
+                        .iter()
+                        .map(|(name, why)| format!("{why} (exclusion {name})")),
+                )
                 .collect(),
         );
         part("Not said of the rule", self.asked.missing.clone());

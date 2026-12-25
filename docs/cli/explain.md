@@ -144,9 +144,27 @@ What the query does not show comes first, each part only when it has something t
 | Left out of the module | `left_out` | Parts of the query that change no result |
 | Not said of the rule | `missing` | What of the rule the module does not say |
 
+### Exclusions
+
+A rule's [exclusions](../usage/concepts/platforms.md#exclusions) are filters of what it does, each by its name, those of `exclusions.toml` included. They are the ones that apply today; pass `--tenant` for those of some tenants only.
+
+```text
+What it does
+  rows of SecurityEvent
+  set Computer = coalesce(Computer, "")
+  where
+    EventID = 4688
+  where, by the exclusion build-agents
+    not (Computer = "BUILD-01" (any case of a to z))
+```
+
+With `--json`, `exclusions` lists them, each with its `name` and where it is `from` (`rule` or `workspace`). `query` is the query as its author wrote it, and `sent` is the text that deploy sends, with the exclusions in it. In the module, an exclusion's filter has `"from": "rule"` and its name in `via`, and no position, since `query` does not hold it. What `open`, `not_computed` and `limits` find in an exclusion has the name in `exclusion`.
+
+Elastic rules that take exclusions in their `filters` are the exception: those are listed under `missing`.
+
 With `--json`, each entry of `queries` also has the `query`, its `platform` and `language`, and the whole `module`. A query without a module has `module: null` and the `reason`. Positions are 1-based, in characters of `query`.
 
-KQL, SPL, CQL, S1QL, PowerQuery, Exabeam, Datadog, YARA-L, Falco and Sigma queries are explained. Elastic's languages and Lucene are not yet, and YARA rules read a file and not events, so they never are.
+Every query language of opentide's platforms is explained: KQL, SPL, CQL, S1QL, PowerQuery, ES|QL, EQL, Kibana KQL, Lucene, Exabeam, Datadog, YARA-L, Falco and Sigma. YARA rules read a file and not events, so they are not.
 
 ## Exit codes
 

@@ -296,7 +296,7 @@ pub open spec fn consumed(
     raised: Seq<Raised>,
     v: Event,
 ) -> bool {
-    exists|i: int, j: int|
+    is_read(w.module, v.source) && exists|i: int, j: int|
         0 <= i < raised.len() && 0 <= j < w.run.events.len() && {
             let last = #[trigger] w.run.events[j];
             &&& is_read(w.module, last.source)
@@ -367,10 +367,10 @@ pub open spec fn with_events(of: Seq<Table>, row: Tuple) -> Seq<Table>
 {
     if of.len() == 0 {
         seq![seq![row]]
-    } else if of.last()[0].behind == row.behind {
-        of.drop_last().push(of.last().push(row))
+    } else if of[0][0].behind == row.behind {
+        seq![of[0].push(row)] + of.drop_first()
     } else {
-        with_events(of.drop_last(), row).push(of.last())
+        seq![of[0]] + with_events(of.drop_first(), row)
     }
 }
 
@@ -461,14 +461,21 @@ pub open spec fn all_keyed(w: World, rule: Rule, all: Seq<Table>) -> Fate<Seq<()
 }
 
 /// The alerts that are none again: "an alert with the same events, or values,
-/// as an earlier one, of this run or another, is not raised again".
-pub open spec fn fresh(w: World, dedup: Dedup, raised: Seq<Raised>, now: Seq<Table>) -> Seq<Table>
+/// as an earlier one, of this run or another, is not raised again". One that
+/// still waits, `waited`, is an earlier one too: it is raised when it can be.
+pub open spec fn fresh(
+    w: World,
+    dedup: Dedup,
+    raised: Seq<Raised>,
+    waited: Seq<Table>,
+    now: Seq<Table>,
+) -> Seq<Table>
     decreases now.len(),
 {
     if now.len() == 0 {
         now
     } else {
-        let (before, last) = (fresh(w, dedup, raised, now.drop_last()), now.last());
+        let (before, last) = (fresh(w, dedup, raised, waited, now.drop_last()), now.last());
         let limit = match dedup {
             Dedup::SameEvents(limit) | Dedup::SameValues(_, limit) => taken_if(w.env, limit),
             Dedup::Joins(..) => None,
@@ -476,6 +483,8 @@ pub open spec fn fresh(w: World, dedup: Dedup, raised: Seq<Raised>, now: Seq<Tab
         let again = {
             ||| exists|i: int|
                 0 <= i < before.len() && same_alert(w, w, dedup, #[trigger] before[i], last)
+            ||| exists|i: int|
+                0 <= i < waited.len() && same_alert(w, w, dedup, #[trigger] waited[i], last)
             ||| !(dedup is Joins) && exists|i: int|
                 0 <= i < raised.len() && same_alert(
                     found_in(w, #[trigger] raised[i]),
@@ -561,6 +570,11 @@ pub open spec fn opening(w: World, dedup: Dedup, open: Seq<Opened>, now: Seq<Tab
     }
 }
 
+/// The rows of the alerts that wait.
+pub open spec fn waiting(h: History) -> Seq<Table> {
+    h.waiting.map_values(|r: Raised| r.rows)
+}
+
 /// `dedup`: the alerts it leaves, and the open ones.
 pub open spec fn deduplicated(w: World, rule: Rule, h: History, now: Seq<Table>) -> Fate<
     (Seq<Opened>, Seq<Table>),
@@ -570,7 +584,7 @@ pub open spec fn deduplicated(w: World, rule: Rule, h: History, now: Seq<Table>)
         Some(dedup) => if dedup is Joins {
             opening(w, dedup, h.open, now)
         } else {
-            Ok((h.open, fresh(w, dedup, h.raised, now)))
+            Ok((h.open, fresh(w, dedup, h.raised, waiting(h), now)))
         },
     }
 }
@@ -817,24 +831,41 @@ pub open spec fn ran(w: World, rule: Rule, h: History) -> Fate<History> {
     }
 }
 
-/// The same, on the events that are not consumed.
+/// The alerts of a run in the order they are looked at. "A table has no order",
+/// so where only one of several alike is raised, "the engine picks" which.
+pub open spec fn in_turn(w: World, rule: Rule, now: Seq<Table>) -> Seq<Table> {
+    if rule.dedup is Some || rule.suppression matches Some((_, _, false)) {
+        shuffled(w.env, alert_scope(w.run.id, 5, Seq::empty()).site, now)
+    } else {
+        now
+    }
+}
+
+/// The same, on the events that are not consumed. Outside its hours a rule
+/// raises none, and an alert that waits goes on waiting.
 pub open spec fn ran_on(w: World, rule: Rule, h: History) -> Fate<History> {
     match rows_of(w.module, entry(), w.env, w.run) {
         Err(stop) => Err(stop),
-        Ok(rows) => match if is_active(rule, w.run.now) {
-            found(w, rule, rows)
+        Ok(rows) => if is_active(rule, w.run.now) {
+            match found(w, rule, rows) {
+                Err(stop) => Err(stop),
+                Ok(now) => raising(w, rule, h, in_turn(w, rule, now)),
+            }
         } else {
-            Ok(Seq::empty())
-        } {
-            Err(stop) => Err(stop),
-            Ok(now) => raising(w, rule, h, now),
+            Ok(idle(w, rule, h))
         },
     }
 }
 
+/// What a run outside the rule's hours leaves: it only counts.
+pub open spec fn idle(w: World, rule: Rule, h: History) -> History {
+    let after = History { counts: h.counts.push((w.run.now, guarded(w, rule))), off: false, ..h };
+    History { off: broken(w, rule, after), ..after }
+}
+
 /// What the parts make of the alerts a run finds.
 pub open spec fn raising(w: World, rule: Rule, h: History, now: Seq<Table>) -> Fate<History> {
-    let waited = h.waiting.map_values(|r: Raised| r.rows);
+    let waited = waiting(h);
     match all_keyed(w, rule, waited + now) {
         Err(stop) => Err(stop),
         Ok(_) => match deduplicated(w, rule, h, now) {

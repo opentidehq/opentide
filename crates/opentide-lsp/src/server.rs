@@ -56,13 +56,13 @@ pub fn run_listen(addr: &str) -> Result<()> {
 }
 
 /// Parses, on a thread of its own, what the first check of a process reads
-/// once and keeps (and generates what the editor reads of the models): the editor's bundled vocabularies (all of them, on the
+/// once and keeps: the editor's bundled vocabularies (all of them, on the
 /// first Tide document), `validate`'s revision schemas and the bundled
 /// vocabularies a rule's fields name (rules are what an editor opens most),
-/// while the server reads the workspace. (`validate` parses a vocabulary on
-/// first use, only those its objects name: warming all of them costs more
-/// than it saves.) A thread that cannot start leaves them to be parsed on
-/// first use, as before.
+/// and the configuration files' schemas, while the server reads the
+/// workspace. (`validate` parses a vocabulary on first use, only those its
+/// objects name: warming all of them costs more than it saves.) A thread
+/// that cannot start leaves them to be parsed on first use, as before.
 #[cfg(not(target_family = "wasm"))]
 fn warm_up() {
     let _ = std::thread::Builder::new()
@@ -70,20 +70,18 @@ fn warm_up() {
         .spawn(|| {
             opentide_analysis::tide::bundled_vocabs();
             opentide_workspace::validate::objects::warm_up("rule::1.1");
-            // What the editor reads of the models until a root's workspace
-            // has loaded, and the configuration files' schemas.
-            // Whether they are the engine's own, which the first request
-            // after they arrive asks (#2169).
-            crate::models::is_compiled_in(&crate::models::default_catalog());
+            // What the editor reads of the models in a configuration file.
             crate::models::configuration_schemas();
         });
-    // The KQL catalogs (the Azure Monitor tables, parsed from TOML on first
-    // use: about a quarter of what a first diagnostic costs) on a thread of
-    // their own, alongside the models above. A KQL query is what a rule
-    // opened first most often carries.
+    // The Tide field catalog, which every object's analysis reads, then the
+    // KQL catalogs (the Azure Monitor tables, parsed from TOML on first use:
+    // about a quarter of what a first diagnostic costs) on a thread of their
+    // own, alongside the models above. A KQL query is what a rule opened
+    // first most often carries.
     let _ = std::thread::Builder::new()
         .name("opentide-lsp-warm-up-kql".to_owned())
         .spawn(|| {
+            let _ = opentide_highlight::tide_catalog_version();
             let _ = opentide_analysis::analyze_query(
                 &opentide_analysis::QueryRequest::new(
                     opentide_core::LanguageId::Kql,

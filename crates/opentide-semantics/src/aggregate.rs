@@ -230,6 +230,38 @@ pub open spec fn items_of(a: AggregateOf, table: Table, rows: Seq<int>, at: Scop
     )
 }
 
+/// Whether an aggregate reads the elements of lists as values of their own.
+/// `first` and `last` read a row: "aggregates of one node with the same `order`
+/// and `where` read the same row".
+pub open spec fn by_element(a: Aggregate) -> bool {
+    a.each && !(a.agg is First) && !(a.agg is Last)
+}
+
+/// Where the engine picks the order of the values an aggregate reads.
+pub open spec fn values_site(a: Aggregate, at: Scope) -> Site {
+    at.site.at(Crumb::Values(a.name))
+}
+
+/// The values an aggregate reads, in the order the engine picks: of the rows,
+/// "the same throughout the node", or of the elements it takes out of their
+/// lists, which no row holds together.
+pub open spec fn items_in_turn(
+    e: Env,
+    a: AggregateOf,
+    table: Table,
+    rows: Seq<int>,
+    at: Scope,
+) -> Fate<Seq<Item>> {
+    if by_element(a.agg) {
+        match items_of(a, table, rows, at) {
+            Err(stop) => Err(stop),
+            Ok(items) => Ok(shuffled(e, values_site(a.agg, at), items)),
+        }
+    } else {
+        items_of(a, table, in_picked_order(e, table, rows, at), at)
+    }
+}
+
 /// The value "with no value to read"; `None` stands for the empty list.
 pub open spec fn when_empty(a: Aggregate) -> Value {
     match a.empty {
@@ -260,7 +292,7 @@ pub open spec fn exact(e: Env, a: AggregateOf, table: Table, rows: Seq<int>, at:
                 ),
             )
         } else {
-            match items_of(a, table, in_picked_order(e, table, rows, at), at) {
+            match items_in_turn(e, a, table, rows, at) {
                 Err(stop) => Err(stop),
                 Ok(items) => {
                     let items = match a.order {
