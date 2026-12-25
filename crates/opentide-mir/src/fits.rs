@@ -3,7 +3,7 @@
 //! "Sequences").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::{all_held, lemma_plan, lemma_step_opened};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::{one_predicate, plan};
 use vstd::prelude::*;
@@ -52,7 +52,7 @@ use crate::terms::pred;
 #[cfg(verus_keep_ghost)]
 use crate::value::record_of;
 #[cfg(verus_keep_ghost)]
-use crate::view::{chosen, ordering_of, plan_of, predicate_of, step_of, terms_of};
+use crate::view::{chosen, module_of, ordering_of, plan_of, predicate_of, step_of, terms_of};
 
 verus! {
 
@@ -329,7 +329,11 @@ pub(crate) fn fits(
     let Plan::Sequence { steps, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
-    proof! { reveal(says); }
+    proof! {
+        reveal(says);
+        lemma_plan(module_of(*w.module), *p);
+        lemma_step_opened(module_of(*w.module), *steps, step as int);
+    }
     let Some(condition) = &steps[step].condition else {
         proof! {
             assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(

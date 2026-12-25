@@ -2,7 +2,7 @@
 //! order (specs/mir.md, "Sequences", `pending`).
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::all_held;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::plan;
 use vstd::prelude::*;
@@ -31,7 +31,7 @@ use crate::module::Plan;
 use crate::scope::suits;
 use crate::scope::{Here, Scope};
 #[cfg(verus_keep_ghost)]
-use crate::view::plan_of;
+use crate::view::{module_of, plan_of};
 
 verus! {
 
@@ -1023,6 +1023,8 @@ pub(crate) fn pending<'a>(
     rows: &Vec<Met<'a>>,
     at: Scope<'_>,
 ) -> Result<Vec<Vec<Met<'a>>>, Ended> {
+    // Unfolded, the plan and the module would cost this loop its limit.
+    verus_exec_expr! { { hide(plan_of); hide(module_of); } };
     let mut waiting: Vec<Vec<Met<'a>>> = Vec::new();
     let mut out: Vec<Vec<Met<'a>>> = Vec::new();
     let mut i: usize = 0;

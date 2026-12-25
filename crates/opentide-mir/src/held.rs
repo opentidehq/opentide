@@ -999,6 +999,37 @@ pub proof fn lemma_alert(m: means::Module, rule: Alert)
     }
 }
 
+/// What a step holds is held, each by its name.
+pub open spec fn step_opened(m: means::Module, s: Step) -> bool {
+    &&& are_parts(m, plan(plan_of(*s.input)))
+    &&& are_parts(m, some_terms(terms_of(s.by)))
+    &&& maybe_held(m, s.condition)
+}
+
+/// One of some steps opened.
+#[verifier::spinoff_prover]
+pub proof fn lemma_step_opened(m: means::Module, steps: Vec<Step>, i: int)
+    requires
+        are_parts(m, some_steps(steps_of(steps))),
+        0 <= i < steps@.len(),
+    ensures
+        step_opened(m, steps@[i]),
+{
+    lemma_each_step(m, steps, i);
+    let s = steps@[i];
+    let p0 = plan(plan_of(*s.input));
+    let p1 = some_terms(terms_of(s.by));
+    let p2 = maybe_predicate(
+        match s.condition {
+            Some(v) => Some(predicate_of(v)),
+            None => None,
+        },
+    );
+    assert(parts(Part::Step(step_of(s))) == p0 + p1 + p2);
+    lemma_both(m, p0 + p1, p2);
+    lemma_both(m, p0, p1);
+}
+
 /// What the evaluator uses of these.
 pub broadcast group held_parts {
     lemma_both,
