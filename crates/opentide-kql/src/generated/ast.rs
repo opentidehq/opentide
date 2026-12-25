@@ -10131,7 +10131,7 @@ impl JsonObject {
     }
 }
 
-/// `JsonScalar = '-'? value:('string' | 'number' | 'boolean' | 'null')`
+/// `JsonScalar = '-'? value:('string' | 'number' | 'boolean' | 'null') more:'string'*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct JsonScalar {
     syntax: SyntaxNode,
@@ -10163,6 +10163,7 @@ impl JsonScalar {
                 T![null] as u16,
             ],
         );
+        probe.token("more", self.more(), &[T![string] as u16]);
     }
     /// The token child.
     pub fn minus_token(&self) -> Option<SyntaxToken> {
@@ -10174,6 +10175,10 @@ impl JsonScalar {
             &self.syntax,
             &[T![string], T![number], T![boolean], T![null]],
         )
+    }
+    /// The token child.
+    pub fn more(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![string])
     }
 }
 
@@ -16099,7 +16104,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::JSON_SCALAR as u16,
         name: "JsonScalar",
-        text: "'-'? value:('string' | 'number' | 'boolean' | 'null')",
+        text: "'-'? value:('string' | 'number' | 'boolean' | 'null') more:'string'*",
         rule: Rule::Seq(&[
             Rule::Opt(&Rule::Kind(T![-] as u16)),
             Rule::Alt(&[
@@ -16108,6 +16113,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(T![boolean] as u16),
                 Rule::Kind(T![null] as u16),
             ]),
+            Rule::Rep(&Rule::Kind(T![string] as u16)),
         ]),
     },
     NodeRule {

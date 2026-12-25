@@ -290,7 +290,7 @@ accessors! {
         JsonValue => [],
         JsonArray => [l_brack_token, json_values, comma_token, r_brack_token],
         JsonObject => [l_curly_token, json_properties, comma_token, r_curly_token],
-        JsonScalar => [minus_token, value],
+        JsonScalar => [minus_token, value, more],
         JsonProperty => [key, colon_token, value],
 }
 

@@ -79,6 +79,22 @@ short = [
 ]
 
 [[kql]]
+id = "kql-short-bracketed-expression"
+reason = "Kept on purpose. Kusto.Language parses any expression between the brackets of a name (`[f]`, `[('f')]`), and its semantic check then refuses all but a string (KS131, KS141)."
+ours = "rejects"
+short = [
+  "(project|,|\\() \\[ ([(\\[] )*f\\b",
+  "(project|,|\\() \\[ [(\\[] @?'f' [)\\]] \\]",
+  "(project|,|\\() \\[ @?'f' \\. f \\]",
+]
+
+[[kql]]
+id = "kql-short-name-in-pieces"
+reason = "A gap, left because nobody writes it: Kusto joins the strings of `['a' 'b']` into the name `ab`. Ours reads one string between the brackets of a name."
+ours = "rejects"
+short = ["(project|,|\\() \\[ @?'f'( @?'f')+ \\]"]
+
+[[kql]]
 id = "kql-short-called-words"
 reason = "Kept on purpose. Kusto.Language parses `where(1)`, `project(1)` and `sample(1)` as an operator with no table, and `let(1)` and `null(1)` as calls of functions that do not exist."
 ours = "rejects"

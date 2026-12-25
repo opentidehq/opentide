@@ -1,0 +1,1 @@
+print dynamic({"a": ['v'], "b": ['w'], "c": ['x'], "d": ['y'], "e": ['z'], "f": [['g'], ['h']]}), dynamic('i' 'j')

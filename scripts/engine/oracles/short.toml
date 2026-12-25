@@ -59,6 +59,13 @@ frames = ["T | evaluate f(a) : ({})"]
 tokens = ["*", ",", "f", "['f']", ":", "int", "(", ")"]
 length = 6
 
+# The tokens stand apart, so a bracketed name has spaces in it (#4938).
+[[kql]]
+name = "brackets"
+frames = ["T | project {}"]
+tokens = ["[", "]", "'f'", "@'f'", "f", "(", ")", ".", ",", "dynamic"]
+length = 5
+
 [[kql]]
 name = "types"
 frames = ["print x = typeof({})"]
