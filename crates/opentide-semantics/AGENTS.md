@@ -48,8 +48,8 @@ with it.
   one it opens. Don't leave them open and `hide(..)` them instead: each `hide` of a proof makes it
   dearer, and the lists of 30 this crate had cost a proof 10 to 30 s. A proof about a plan node
   starts from its equation in `equation`, not from `table`.
-- A function whose definition nobody has written yet (a regular expression dialect, a time zone, a
-  hash, a double's arithmetic) is `uninterp`, and its doc comment says what it stands for.
+- A function whose definition nobody has written yet (a root, a logarithm, an
+  angle) is `uninterp`, and its doc comment says what it stands for.
 
 ## Test
 

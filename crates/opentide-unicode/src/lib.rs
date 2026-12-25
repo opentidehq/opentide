@@ -11,7 +11,7 @@ use vstd::prelude::*;
 
 use opentide_semantics::unicode::{Mapping, Property, WordBreak};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::unicode::{has, simple, special, word_break};
+use opentide_semantics::unicode::{category, has, simple, special, word_break};
 
 mod tables;
 
@@ -38,6 +38,7 @@ pub fn spans(p: Property) -> (r: &'static [(char, char)])
         Property::Cased => tables::CASED,
         Property::CaseIgnorable => tables::CASE_IGNORABLE,
         Property::Pictographic => tables::PICTOGRAPHIC,
+        Property::Alphabetic => tables::ALPHABETIC,
     }
 }
 
@@ -56,6 +57,39 @@ pub fn singles(m: Mapping) -> (r: &'static [(char, char)])
         Mapping::Lower => tables::LOWER,
         Mapping::Upper => tables::UPPER,
     }
+}
+
+/// What characters are folded to, one at a time, and each such character:
+/// `CaseFolding.txt` turned round.
+#[verifier::external_body]
+pub fn unfolded() -> (r: &'static [(char, char)])
+    ensures
+        forall|i: int, j: int|
+            0 <= i < j < r@.len() ==> (#[trigger] r@[i]).0 <= (#[trigger] r@[j]).0,
+        forall|i: int|
+            0 <= i < r@.len() ==> simple(Mapping::Fold, (#[trigger] r@[i]).1) == Some(r@[i].0),
+        forall|c: char| #[trigger]
+            simple(Mapping::Fold, c) is Some ==> exists|i: int|
+                0 <= i < r@.len() && (#[trigger] r@[i]).1 == c,
+{
+    tables::UNFOLD
+}
+
+/// The characters with a `General_Category` that is not `Cn`, as spans.
+#[verifier::external_body]
+pub fn categories() -> (r: &'static [(char, char, (char, char))])
+    ensures
+        forall|i: int| 0 <= i < r@.len() ==> (#[trigger] r@[i]).0 <= r@[i].1,
+        forall|i: int, j: int|
+            0 <= i < j < r@.len() ==> (#[trigger] r@[i]).1 < (#[trigger] r@[j]).0,
+        forall|i: int, c: char|
+            0 <= i < r@.len() && (#[trigger] r@[i]).0 <= c <= r@[i].1 ==> #[trigger] category(c)
+                == r@[i].2,
+        forall|c: char| #[trigger]
+            category(c) == ('C', 'n') || exists|i: int|
+                0 <= i < r@.len() && (#[trigger] r@[i]).0 <= c <= r@[i].1,
+{
+    tables::CATEGORY
 }
 
 /// The characters with another mapping whatever the language, and the text.
