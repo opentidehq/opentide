@@ -459,6 +459,29 @@ fn the_walk_visits_each_element_once() {
 }
 
 #[test]
+fn a_list_beside_an_open_alternative_is_not_closed() {
+    let schema = br#"{"properties":{
+        "open":{"anyOf":[{"enum":["A"]},{"type":"string"}]},
+        "either":{"oneOf":[{"enum":["A"]},{"const":"B"},{"type":"null"}]},
+        "both":{"allOf":[{"type":"string"},{"enum":["A"]}]}
+    }}"#;
+    let catalog = generate("d", &[("x".to_owned(), schema.to_vec())]).expect("the schema");
+    let values = |path: &str| match catalog
+        .event_type("x")
+        .expect("x")
+        .keys
+        .iter()
+        .find(|k| k.path == path)
+    {
+        Some(key) => key.values.clone(),
+        None => panic!("no key {path}"),
+    };
+    assert!(values("open").is_empty());
+    assert_eq!(values("either"), ["A", "B"]);
+    assert_eq!(values("both"), ["A"]);
+}
+
+#[test]
 fn the_generator_reads_a_schema() {
     let catalog = catalog();
     let door = catalog.event_type("door_entry").expect("door_entry");
@@ -468,6 +491,9 @@ fn the_generator_reads_a_schema() {
     };
     assert_eq!(key("timestamp").kind, KeyType::Datetime);
     assert_eq!(key("reader_ip").kind, KeyType::Address);
+    assert_eq!(key("reader_ip").format, "ipv4,ipv6");
+    assert_eq!(key("timestamp").format, "date-time");
+    assert_eq!(key("note").format, "");
     assert_eq!(key("attempts").kind, KeyType::Number);
     assert_eq!(key("forced").kind, KeyType::Boolean);
     assert_eq!(key("visitors.badge").kind, KeyType::Number);

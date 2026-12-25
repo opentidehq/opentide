@@ -69,6 +69,10 @@ pub struct Key {
     /// What it holds.
     #[serde(default, rename = "type")]
     pub kind: KeyType,
+    /// The schema's `format` (`date-time`, `ipv4`); several alternatives' are joined with a
+    /// comma. Empty when it gives none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub format: String,
     /// Its closed list of values, empty when any value goes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub values: Vec<String>,

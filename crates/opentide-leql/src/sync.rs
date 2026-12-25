@@ -236,7 +236,6 @@ fn properties<'a>(
 fn describe(root: &Value, node: &Value, found: &mut Found) {
     let mut all = Vec::new();
     alternatives(root, node, 0, &mut all);
-    let mut closed = false;
     for part in all {
         match part.get("type") {
             Some(Value::String(kind)) => {
@@ -266,7 +265,6 @@ fn describe(root: &Value, node: &Value, found: &mut Found) {
             .flatten()
             .chain(part.get("const"));
         for value in listed.filter_map(Value::as_str) {
-            closed = true;
             found.values.insert(value.to_owned());
         }
         found.properties |= part.get("properties").is_some();
@@ -284,7 +282,36 @@ fn describe(root: &Value, node: &Value, found: &mut Found) {
             found.description = text(part, "description");
         }
     }
-    found.free |= !closed;
+    found.free |= !closed(root, node, 0);
+}
+
+/// Whether `node` takes only listed values: it lists them, or its `$ref` or a branch of
+/// `allOf` does, or every branch of an `anyOf` or `oneOf` but `null` does. A list that one
+/// open alternative stands beside is not closed.
+fn closed(root: &Value, node: &Value, depth: usize) -> bool {
+    if depth > MAX_SCHEMA_DEPTH {
+        return false;
+    }
+    let next = |n| closed(root, n, depth + 1);
+    let branches = |keyword| node.get(keyword).and_then(Value::as_array);
+    node.get("enum").is_some()
+        || node.get("const").is_some()
+        || node
+            .get("$ref")
+            .and_then(Value::as_str)
+            .and_then(|r| r.strip_prefix('#'))
+            .and_then(|pointer| root.pointer(pointer))
+            .is_some_and(next)
+        || branches("allOf").is_some_and(|all| all.iter().any(next))
+        || ["anyOf", "oneOf"].into_iter().any(|keyword| {
+            branches(keyword).is_some_and(|any| {
+                let mut values = any
+                    .iter()
+                    .filter(|b| b.get("type").and_then(Value::as_str) != Some("null"))
+                    .peekable();
+                values.peek().is_some() && values.all(next)
+            })
+        })
 }
 
 fn key(path: String, found: Found) -> Key {
@@ -320,6 +347,7 @@ fn key(path: String, found: Found) -> Key {
     Key {
         path,
         kind,
+        format: found.formats.into_iter().collect::<Vec<_>>().join(","),
         values,
         aliases: found.aliases.into_iter().collect(),
         open,
