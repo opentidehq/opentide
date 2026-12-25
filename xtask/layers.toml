@@ -101,6 +101,10 @@
 #   opentide-sigma (opentide#1561) joins them as well: Sigma is a YAML document
 #   with a condition grammar no other crate has, and its HarfangLab dialect is
 #   a catalogue, not a grammar (ADR 0015).
+# - opentide-wiz (specs/platforms/wiz-1.0.md, #5170) is foundation tier 2: the
+#   decisions of the Wiz Defend platform (filter check, marker, staging,
+#   exclusions), I/O-free and proved, on opentide-core and opentide-dataset
+#   alone (and opentide-spec); the model and the connectors are to read it.
 # - opentide-lucene (#1231) is foundation tier 3, above opentide-kuery: each
 #   Elastic query string engine tells a rule written for the other language
 #   partly by whether the other grammar accepts the text. The Lucene engine
@@ -144,7 +148,7 @@ tiers = [
     ["opentide-parse", "opentide-highlight", "opentide-ecs", "opentide-ocsf", "opentide-mir", "opentide-cassette"],
     ["opentide-kql", "opentide-spl", "opentide-kuery", "opentide-falco", "opentide-cql",
      "opentide-yara", "opentide-yaral", "opentide-exabeam", "opentide-datadog",
-     "opentide-s1ql", "opentide-sigma"],
+     "opentide-wiz", "opentide-s1ql", "opentide-sigma"],
     ["opentide-lucene"],
     ["opentide-esql", "opentide-eql"],
     ["opentide-schema"],

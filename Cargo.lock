@@ -4376,6 +4376,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "opentide-wiz"
+version = "1.5.2"
+dependencies = [
+ "opentide-core",
+ "opentide-dataset",
+ "opentide-spec",
+ "serde",
+ "serde_json",
+ "vstd",
+]
+
+[[package]]
 name = "opentide-workspace"
 version = "1.5.2"
 dependencies = [

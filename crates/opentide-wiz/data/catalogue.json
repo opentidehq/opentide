@@ -1,0 +1,2974 @@
+{
+ "enums": {
+  "AdmissionReviewEnforcementMethod": null,
+  "CICDScanOriginResourceType": [
+   "CODE_SNIPPET",
+   "CONTAINER_IMAGE",
+   "DIRECTORY",
+   "IAC",
+   "REPOSITORY",
+   "VIRTUAL_MACHINE",
+   "VIRTUAL_MACHINE_IMAGE"
+  ],
+  "CICDScanState": [
+   "FAILURE",
+   "PENDING",
+   "SKIPPED",
+   "SUCCESS"
+  ],
+  "CICDScanTrigger": [
+   "EVENT_TRIGGERED",
+   "PULL_REQUEST",
+   "REALTIME_SCANNING",
+   "SCHEDULED",
+   "USER_INITIATED"
+  ],
+  "CICDScanType": [
+   "AI_SAST",
+   "CICD",
+   "CODE",
+   "CODE_HISTORICAL"
+  ],
+  "CICDScanVerdict": [
+   "FAILED_BY_POLICY",
+   "PASSED_BY_POLICY",
+   "WARN_BY_POLICY"
+  ],
+  "CloudEventActorType": [
+   "ACCESS_KEY",
+   "AI_AGENT",
+   "APPLICATION",
+   "DNS_PRIVATE_RESOLVER",
+   "IDENTITY",
+   "INTERNAL_CLOUD_SERVICE",
+   "KUBERNETES_CLUSTER",
+   "NETWORK_ADDRESS",
+   "NETWORK_INTERFACE",
+   "PREDEFINED_GROUP",
+   "SERVERLESS",
+   "SERVICE_ACCOUNT",
+   "SUBSCRIPTION",
+   "UNKNOWN",
+   "USER_ACCOUNT",
+   "VIRTUAL_MACHINE"
+  ],
+  "CloudEventConnectionRemoteProtocol": [
+   "SSH"
+  ],
+  "CloudEventConnectionType": [
+   "INCOMING",
+   "LISTENING",
+   "OUTGOING"
+  ],
+  "CloudEventErrorReason": [
+   "REJECTED",
+   "UNAUTHORIZED"
+  ],
+  "CloudEventExecutionScopeType": [
+   "AWS_SSM",
+   "CONTAINER",
+   "CUSTOM",
+   "GITHUB_JOB_RUN",
+   "KUBECTL",
+   "RDP",
+   "ROOT",
+   "SSH",
+   "SYSTEMD"
+  ],
+  "CloudEventFileEventOperation": [
+   "ACCESS",
+   "CREATE",
+   "DELETE",
+   "MODIFY",
+   "RENAME"
+  ],
+  "CloudEventKind": [
+   "ADMISSION_CONTROLLER",
+   "AGGREGATED_CLOUD_AUDIT_LOG",
+   "AGGREGATED_CLOUD_RESOURCE_LOG",
+   "ATTACK_SURFACE_SCANNING",
+   "CI_CD_LOG",
+   "CI_CD_SCAN",
+   "CLOUD_AUDIT_LOG",
+   "CLOUD_NETWORK_LOG",
+   "CLOUD_RESOURCE_LOG",
+   "CSP_THREAT_DETECTION",
+   "DATABASE_LOG",
+   "DNS_QUERY_LOG",
+   "EXTERNAL_DETECTION",
+   "FILE_INTEGRITY_MONITORING",
+   "HTTP_LOG",
+   "IDE_EXTENSION_ACTIVITY",
+   "KUBERNETES_AUDIT_LOG",
+   "LLM_INVOCATION_LOG",
+   "MALWARE_SCANNING",
+   "RUNTIME_EXECUTION_DATA",
+   "SOURCE_CODE_COMMIT",
+   "SSH_LOG",
+   "SUPPLY_CHAIN_GATEWAY_LOG",
+   "THREAT_DETECTION",
+   "TLS_ACTIVITY",
+   "WINDOWS_LOG",
+   "WIZ_BROWSER_EXTENSION_ACTIVITY",
+   "WORKLOAD_AUDIT_LOG",
+   "WORKLOAD_LOG",
+   "WORKLOAD_RUNTIME"
+  ],
+  "CloudEventNetworkAddressReputation": [
+   "BENIGN",
+   "MALICIOUS",
+   "SUSPICIOUS",
+   "VERY_MALICIOUS"
+  ],
+  "CloudEventNetworkConnectionProtocol": [
+   "AH",
+   "ESP",
+   "ICMP",
+   "ICMPV6",
+   "IPv4",
+   "SCTP",
+   "TCP",
+   "UDP"
+  ],
+  "CloudEventOperatingSystem": [
+   "LINUX",
+   "MAC_OS",
+   "UNKNOWN",
+   "WINDOWS"
+  ],
+  "CloudEventOrigin": [
+   "ANTHROPIC_CLAUDE_COMPLIANCE_API_LOGS",
+   "ATLASSIAN_AUDIT_LOGS",
+   "AWS_BEDROCK_INVOCATION",
+   "AWS_CLOUDTRAIL",
+   "AWS_CLOUDTRAIL_NETWORK_ACTIVITY",
+   "AWS_EKS_AUDIT_LOGS",
+   "AWS_GUARD_DUTY",
+   "AWS_RESOLVER_QUERY_LOGS",
+   "AWS_S3_DATA_EVENTS",
+   "AWS_VPC_FLOW_LOGS",
+   "AZURE_ACTIVE_DIRECTORY",
+   "AZURE_ACTIVITY_LOGS",
+   "AZURE_AKS_AUDIT_LOGS",
+   "AZURE_DEFENDER_FOR_CLOUD",
+   "AZURE_DNS_QUERY_LOGS",
+   "AZURE_KEY_VAULT",
+   "AZURE_STORAGE_ACCOUNT",
+   "AZURE_VIRTUAL_NETWORK_FLOW_LOGS",
+   "DATABRICKS_AUDIT_LOGS",
+   "GCP_AUDIT_LOGS",
+   "GCP_CLOUD_DNS_LOGS",
+   "GCP_GKE_AUDIT_LOGS",
+   "GCP_SECURITY_COMMAND_CENTER",
+   "GCP_STORAGE_DATA_ACCESS_LOGS",
+   "GCP_VERTEX_AI_REQUEST_RESPONSE_LOGS",
+   "GCP_VPC_FLOW_LOGS",
+   "GITHUB_AUDIT_LOGS",
+   "GITHUB_PUSH_EVENTS",
+   "GITLAB_AUDIT_LOGS",
+   "GOOGLE_WORKSPACE_ALERT_CENTER_API",
+   "GOOGLE_WORKSPACE_AUDIT_LOGS",
+   "GOOGLE_WORKSPACE_REPORTS_API_AUDIT_LOGS",
+   "MICROSOFT_POWER_PLATFORM_AUDIT_LOGS",
+   "OCI_AUDIT_LOGS",
+   "OCI_VCN_FLOW_LOGS",
+   "OFFICE_365_UNIFIED_AUDIT_LOG",
+   "OKTA_SYSTEM_LOGS",
+   "SALESFORCE_EVENT_LOG_FILE",
+   "SALESFORCE_LOGIN_HISTORY",
+   "SALESFORCE_SETUP_AUDIT_TRAIL",
+   "SLACK_AUDIT_LOGS",
+   "WIN_AKAMAI_GUARDICORE",
+   "WIN_ALMA_SECURITY",
+   "WIN_CROWD_STRIKE",
+   "WIN_FALCO",
+   "WIN_FIRE_TAIL",
+   "WIN_NONAME",
+   "WIN_SALT",
+   "WIN_SALT_SECURITY",
+   "WIN_SENTINEL_ONE",
+   "WIN_SNOWFLAKE",
+   "WIN_TRACEABLE",
+   "WIZ_ADMISSION_CONTROLLER",
+   "WIZ_AGENTLESS_FILE_INTEGRITY_MONITORING",
+   "WIZ_AGENTLESS_MALWARE_SCANNING",
+   "WIZ_ATTACK_SURFACE_SCANNING",
+   "WIZ_AUDIT_LOGS",
+   "WIZ_BROWSER_EXTENSION",
+   "WIZ_CLI",
+   "WIZ_CODE_ANALYZER",
+   "WIZ_CUSTOM_INTEGRATION",
+   "WIZ_FILE_INTEGRITY_MONITORING",
+   "WIZ_IDE_EXTENSION",
+   "WIZ_KUBERNETES_AUDIT_LOGS_COLLECTOR",
+   "WIZ_SENSOR",
+   "WIZ_SENSOR_RUNTIME_EVENTS",
+   "WIZ_SENSOR_TLS_ACTIVITY",
+   "WIZ_SUPPLY_CHAIN_GATEWAY",
+   "WIZ_THREAT_DETECTION",
+   "WIZ_VCS_FETCHER",
+   "WIZ_WORKLOAD_AI_INVOCATION_LOGS",
+   "WIZ_WORKLOAD_CI_CD_LOGS",
+   "WIZ_WORKLOAD_DATABASE_LOGS",
+   "WIZ_WORKLOAD_DNS_LOGS",
+   "WIZ_WORKLOAD_HTTP_LOGS",
+   "WIZ_WORKLOAD_SSH_LOGS",
+   "WIZ_WORKLOAD_VIRTUAL_APPLIANCE_LOGS",
+   "WIZ_WORKLOAD_WINDOWS_LOGS",
+   "WORKLOAD_LOGS"
+  ],
+  "CloudEventRegistryEventOperation": [
+   "CREATE_KEY",
+   "DELETE_KEY",
+   "DELETE_VALUE",
+   "OPEN_KEY",
+   "RENAME_KEY",
+   "SET_VALUE"
+  ],
+  "CloudEventRuleSeverity": [
+   "CRITICAL",
+   "HIGH",
+   "INFORMATIONAL",
+   "LOW",
+   "MEDIUM"
+  ],
+  "CloudEventStatus": [
+   "FAILURE",
+   "IN_PROGRESS",
+   "SUCCESS",
+   "UNKNOWN"
+  ],
+  "CloudProvider": [
+   "AWS",
+   "Akamai",
+   "Alibaba",
+   "Anthropic",
+   "AnthropicConsole",
+   "Atlassian",
+   "Azure",
+   "AzureDevOps",
+   "Backstage",
+   "Bitbucket",
+   "BitbucketCloud",
+   "CensysAsm",
+   "CheckPointSmartOneCloud",
+   "ChromeEnterprise",
+   "Cloudflare",
+   "Crusoe",
+   "Databricks",
+   "DigitalOcean",
+   "GCP",
+   "GenericDB",
+   "GitHub",
+   "GitLab",
+   "GoogleWorkspace",
+   "IBM",
+   "Kong",
+   "Kubernetes",
+   "Linode",
+   "Microsoft365",
+   "MicrosoftPowerPlatform",
+   "MongoDBAtlas",
+   "MuleSoft",
+   "Nebius",
+   "OCI",
+   "OVHCloud",
+   "Okta",
+   "OpenAI",
+   "OpenShift",
+   "OpenStack",
+   "Salesforce",
+   "SelfHosted",
+   "ServiceNow",
+   "Slack",
+   "Snowflake",
+   "Spacelift",
+   "TencentCloud",
+   "Terraform",
+   "Unknown",
+   "Vercel",
+   "Wiz",
+   "vSphere"
+  ],
+  "DeploymentModel": [
+   "CLIENT_APPLICATION",
+   "CLOUD_PLATFORM_SERVICE",
+   "CLOUD_SERVICE",
+   "CODE",
+   "CODE_LIBRARY",
+   "SERVER_APPLICATION",
+   "TECHNOLOGY_FAMILY",
+   "TECHNOLOGY_REFERENCE",
+   "VIRTUAL_APPLIANCE"
+  ],
+  "DetectionSignalCategory": [
+   "AI",
+   "APPLICATION_CONTEXT",
+   "ATTACK_SIMULATION",
+   "ATTACK_STAGE",
+   "CONTAINER_PROPERTIES",
+   "ENVIRONMENT_ACTIVITY_PATTERNS",
+   "EXECUTION_METHOD",
+   "NETWORK",
+   "OTHER",
+   "RESOURCE_ACTIVITY_PATTERNS",
+   "RESOURCE_PROPERTIES",
+   "RISK_CONTEXT",
+   "SERVICE_CONTEXT",
+   "SESSIONS"
+  ],
+  "DurationFilterValueUnit": null,
+  "FindingSeverity": [
+   "CRITICAL",
+   "HIGH",
+   "INFORMATIONAL",
+   "LOW",
+   "MEDIUM"
+  ],
+  "KubernetesFlavor": [
+   "ACK",
+   "AKS",
+   "EKS",
+   "GKE",
+   "LKE",
+   "OKE",
+   "OPEN_SHIFT",
+   "RKE",
+   "SELF_HOSTED"
+  ],
+  "RepositoryVisibility": [
+   "PRIVATE",
+   "PUBLIC",
+   "PUBLIC_AND_PERSONAL",
+   "UNKNOWN"
+  ],
+  "RuntimeEnforcementResultAction": [
+   "BLOCK",
+   "BLOCK_DISALLOW_CRITICAL_PROCESS",
+   "BLOCK_DISALLOW_DEPLOY_SETTING",
+   "BLOCK_ERROR",
+   "BLOCK_ERROR_ALREADY_TERMINATED",
+   "SIMULATE"
+  ],
+  "SensorType": null,
+  "TechnologyAssociatedRisk": [
+   "ADMIN_PRIVILEGES",
+   "EXPLOITATION",
+   "HIGH_IMPACT",
+   "HIGH_PRIVILEGES",
+   "PUBLIC_EXPOSURE",
+   "SENSITIVE_DATA"
+  ],
+  "TechnologyBusinessModel": [
+   "COMMERCIAL_OPEN_SOURCE",
+   "COMMERCIAL_PROPRIETARY",
+   "FREE_OPEN_SOURCE"
+  ],
+  "TechnologyDetectionMethod": [
+   "CI_COMPONENT",
+   "CLOUD_API",
+   "CONTAINER_IMAGE",
+   "EXTERNAL_NETWORK_SCAN",
+   "FILE_PATH",
+   "IDE_EXTENSION",
+   "INSTALLED_PROGRAM",
+   "INSTALLED_PROGRAM_BY_SERVICE",
+   "LIBRARY",
+   "MACOS_APPLICATION_NAME",
+   "OS",
+   "PACKAGE",
+   "SAST",
+   "WINDOWS_SERVICE"
+  ],
+  "TechnologyIaCPlatform": [
+   "ANSIBLE",
+   "AZURE_RESOURCE_MANAGER",
+   "CLOUD_FORMATION",
+   "CROSSPLANE",
+   "GOOGLE_CLOUD_DEPLOYMENT_MANAGER",
+   "TERRAFORM"
+  ],
+  "TechnologyPopularity": [
+   "COMMON",
+   "RARE",
+   "UNCOMMON",
+   "VERY_COMMON"
+  ],
+  "TechnologyStackLayer": [
+   "APPLICATION_AND_DATA",
+   "CI_CD",
+   "CLOUD_ENTITLEMENTS",
+   "CODE",
+   "COMPUTE_PLATFORMS",
+   "DATA_STORES",
+   "MACHINE_LEARNING_AND_AI",
+   "NETWORKING",
+   "SECURITY_AND_IDENTITY"
+  ],
+  "TechnologyStatus": [
+   "REQUIRED",
+   "SANCTIONED",
+   "UNDER_REVIEW",
+   "UNREVIEWED",
+   "UNSANCTIONED"
+  ],
+  "VirtualMachineOperatingSystem": [
+   "LINUX",
+   "MAC_OS",
+   "OTHER",
+   "WINDOWS"
+  ]
+ },
+ "keys": {
+  "actor.IP": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.IPCIDR": [
+   "object",
+   "CloudEventIPCIDRFilter"
+  ],
+  "actor.IPMetaAutonomousSystemNumber": [
+   "object",
+   "CloudEventIntFilter"
+  ],
+  "actor.IPMetaAutonomousSystemOrganization": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.IPMetaCity": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.IPMetaCountry": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.IPMetaCountryCode": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.IPMetaCustomReputation": [
+   "object",
+   "CloudEventIPReputationFilter"
+  ],
+  "actor.IPMetaCustomReputationSource": [
+   "object",
+   "CloudEventIPReputationSourceFilter"
+  ],
+  "actor.IPMetaReputation": [
+   "object",
+   "CloudEventIPReputationFilter"
+  ],
+  "actor.IPMetaReputationSource": [
+   "object",
+   "CloudEventIPReputationSourceFilter"
+  ],
+  "actor.MFA": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "actor.accessKeyId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.actingAsEmail": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.actingAsExternalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.actingAsId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.actingAsName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.actingAsProviderUniqueId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.actingAsType": [
+   "enum",
+   "CloudEventActorType"
+  ],
+  "actor.actingAsTypeV2": [
+   "object",
+   "CloudEventActorTypeFilter"
+  ],
+  "actor.applicationService": [
+   "object",
+   "CloudEventApplicationServiceFilter"
+  ],
+  "actor.cloudAccountId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.email": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.externalOwnerTechId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.federated": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "actor.friendlyName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.hasAdminKubernetesPrivileges": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "actor.hasAdminPrivileges": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "actor.hasHighKubernetesPrivileges": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "actor.hasHighPrivileges": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "actor.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.inactiveInLast90Days": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "actor.isExternalCloudAccount": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "actor.isForeignIP": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "actor.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.nativeType": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.originalActorCloudAccountId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.originalActorEmail": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.originalActorExternalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.originalActorFriendlyName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.originalActorId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.originalActorName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.originalActorNativeType": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.originalActorProviderUniqueId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.originalActorType": [
+   "object",
+   "CloudEventActorTypeFilter"
+  ],
+  "actor.owningApplicationService": [
+   "object",
+   "CloudEventApplicationServiceFilter"
+  ],
+  "actor.providerUniqueId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "actor.relatedApplicationService": [
+   "object",
+   "CloudEventApplicationServiceFilter"
+  ],
+  "actor.type": [
+   "enum",
+   "CloudEventActorType"
+  ],
+  "actor.typeV2": [
+   "object",
+   "CloudEventActorTypeFilter"
+  ],
+  "actor.userAgent": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "admissionControllerReview.cloudConfigurationFindingRuleId": [
+   "object",
+   "CloudEventStringArrayFilter"
+  ],
+  "admissionControllerReview.enforcementAction": [
+   "list",
+   [
+    "enum",
+    "AdmissionReviewEnforcementMethod"
+   ]
+  ],
+  "admissionControllerReview.passedPolicy": "bool",
+  "admissionControllerReview.policyId": [
+   "list",
+   "string"
+  ],
+  "category": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "cicdScan.aiSastFindingCount": [
+   "object",
+   "CloudEventIntFilter"
+  ],
+  "cicdScan.branch": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "cicdScan.buildArtifactId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "cicdScan.ciJobName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "cicdScan.commitHash": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "cicdScan.dataFindingCount": [
+   "object",
+   "CloudEventIntFilter"
+  ],
+  "cicdScan.hasFindingsIgnoredByCommentException": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "cicdScan.hasTriggerableRemediation": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "cicdScan.hostConfigurationFindingCount": [
+   "object",
+   "CloudEventIntFilter"
+  ],
+  "cicdScan.iacFindingCount": [
+   "object",
+   "CloudEventIntFilter"
+  ],
+  "cicdScan.isDifferential": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "cicdScan.isEventTriggered": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "cicdScan.isForcedPass": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "cicdScan.malwareFindingCount": [
+   "object",
+   "CloudEventIntFilter"
+  ],
+  "cicdScan.policy": [
+   "object",
+   "CloudEventCICDScanPolicyFilter"
+  ],
+  "cicdScan.policyVerdicts": [
+   "object",
+   "CloudEventCICDScanPolicyVerdictsFilter"
+  ],
+  "cicdScan.repository": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "cicdScan.repositoryVisibility": [
+   "object",
+   "CloudEventRepositoryVisibilityFilter"
+  ],
+  "cicdScan.resourceType": [
+   "object",
+   "CloudEventCICDScanResourceTypeFilter"
+  ],
+  "cicdScan.sastFindingCount": [
+   "object",
+   "CloudEventIntFilter"
+  ],
+  "cicdScan.scanContextId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "cicdScan.secretFindingCount": [
+   "object",
+   "CloudEventIntFilter"
+  ],
+  "cicdScan.severities": [
+   "object",
+   "CloudEventCICDScanSeveritiesFilter"
+  ],
+  "cicdScan.softwareSupplyChainFindingCount": [
+   "object",
+   "CloudEventIntFilter"
+  ],
+  "cicdScan.state": [
+   "object",
+   "CloudEventCICDScanStateFilter"
+  ],
+  "cicdScan.tags": [
+   "object",
+   "CloudEventTagsFilter"
+  ],
+  "cicdScan.totalFindingCount": [
+   "object",
+   "CloudEventIntFilter"
+  ],
+  "cicdScan.trigger": [
+   "object",
+   "CloudEventCICDScanTriggerFilter"
+  ],
+  "cicdScan.type": [
+   "object",
+   "CloudEventCICDScanTypeFilter"
+  ],
+  "cicdScan.verdict": [
+   "object",
+   "CloudEventCICDScanVerdictFilter"
+  ],
+  "cicdScan.vulnerabilityFindingCount": [
+   "object",
+   "CloudEventIntFilter"
+  ],
+  "cloudAccountOrCloudOrganizationId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "cloudNativeService": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "cloudPlatform": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "commandLine": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "dataOriginId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "detectionContextTagCategory": [
+   "object",
+   "DetectionContextTagCategoryFilter"
+  ],
+  "detectionContextTagId": [
+   "object",
+   "CloudEventStringArrayFilter"
+  ],
+  "detectionIds": [
+   "list",
+   "string"
+  ],
+  "dnsQuery": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "dnsQueryCustomReputation": [
+   "object",
+   "CloudEventIPReputationFilter"
+  ],
+  "dnsQueryCustomReputationSource": [
+   "object",
+   "CloudEventIPReputationSourceFilter"
+  ],
+  "dnsQueryReputation": [
+   "object",
+   "CloudEventIPReputationFilter"
+  ],
+  "dnsQueryReputationCategory": [
+   "object",
+   "CloudEventStringArrayFilter"
+  ],
+  "dnsQueryReputationSource": [
+   "object",
+   "CloudEventIPReputationSourceFilter"
+  ],
+  "errorCode": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "errorMessage": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "everyIPMetaCountryCode": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "everyIp": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "everyIpCIDR": [
+   "object",
+   "CloudEventIPCIDRFilter"
+  ],
+  "everyIpCustomReputation": [
+   "object",
+   "CloudEventIPReputationFilter"
+  ],
+  "everyIpCustomReputationSource": [
+   "object",
+   "CloudEventIPReputationSourceFilter"
+  ],
+  "everyIpReputation": [
+   "object",
+   "CloudEventIPReputationFilter"
+  ],
+  "everyIpReputationSource": [
+   "object",
+   "CloudEventIPReputationSourceFilter"
+  ],
+  "executionScopeDetails.gitHubJobRunDetails.jobId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "executionScopeDetails.gitHubJobRunDetails.jobName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "executionScopeDetails.gitHubJobRunDetails.repositoryId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "executionScopeDetails.gitHubJobRunDetails.runId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "executionScopeDetails.gitHubJobRunDetails.workflowId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "executionScopeDetails.gitHubJobRunDetails.workflowPath": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "executionScopeGrandparentId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "executionScopeId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "executionScopeIsInteractive": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "executionScopeName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "executionScopeParentId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "executionScopeType": [
+   "object",
+   "CloudEventExecutionScopeTypeFilter"
+  ],
+  "executionScopeTypeName": [
+   "object",
+   "CloudEventExecutionScopeTypeNameFilter"
+  ],
+  "executionScopeUserName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "externalName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "grandparentCommandLine": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "hash": [
+   "object",
+   "CloudEventStringArrayFilter"
+  ],
+  "httpConnectionHost": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "httpConnectionMethod": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "httpConnectionPath": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "httpConnectionQueryParams": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "httpConnectionStatusCode": [
+   "object",
+   "CloudEventIntFilter"
+  ],
+  "id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "imageDigest": [
+   "object",
+   "CloudEventStringArrayFilter"
+  ],
+  "imageGraphEntityId": [
+   "object",
+   "CloudEventStringArrayFilter"
+  ],
+  "imageName": [
+   "object",
+   "CloudEventStringArrayFilter"
+  ],
+  "imageReference": [
+   "object",
+   "CloudEventStringArrayFilter"
+  ],
+  "impactedFilePath": [
+   "object",
+   "CloudEventStringArrayFilter"
+  ],
+  "issueId": "string",
+  "kind": [
+   "object",
+   "CloudEventKindFilter"
+  ],
+  "matchedIgnoreRules": [
+   "list",
+   [
+    "object",
+    "CloudEventFiltersMatchedIgnoreRule"
+   ]
+  ],
+  "matchedIgnoreRulesV2": [
+   "object",
+   "CloudEventStringArrayFilter"
+  ],
+  "matchedRules": [
+   "list",
+   [
+    "object",
+    "CloudEventFiltersMatchedRule"
+   ]
+  ],
+  "matchedRuntimeResponsePolicies": [
+   "object",
+   "CloudEventFilterMatchedRuntimeResponsePolicies"
+  ],
+  "name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionBytesTransferred": [
+   "object",
+   "CloudEventFloatFilter"
+  ],
+  "networkConnectionDestinationIPMetaCountryCode": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationIp": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationIpCustomReputation": [
+   "object",
+   "CloudEventIPReputationFilter"
+  ],
+  "networkConnectionDestinationIpCustomReputationSource": [
+   "object",
+   "CloudEventIPReputationSourceFilter"
+  ],
+  "networkConnectionDestinationIpIsInternal": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "networkConnectionDestinationIpReputation": [
+   "object",
+   "CloudEventIPReputationFilter"
+  ],
+  "networkConnectionDestinationIpReputationSource": [
+   "object",
+   "CloudEventIPReputationSourceFilter"
+  ],
+  "networkConnectionDestinationPort": [
+   "object",
+   "CloudEventIntFilter"
+  ],
+  "networkConnectionDestinationResource.applicationService": [
+   "object",
+   "CloudEventApplicationServiceFilter"
+  ],
+  "networkConnectionDestinationResource.cloudAccount.id": [
+   "object",
+   "CommonExactStringFilter"
+  ],
+  "networkConnectionDestinationResource.cloudProvider": [
+   "object",
+   "NetworkConnectionEntityCloudProviderFilter"
+  ],
+  "networkConnectionDestinationResource.computeInstanceGroup.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.computeInstanceGroup.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.computeInstanceGroup.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.containerService.computeInstanceGroup.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.containerService.computeInstanceGroup.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.containerService.computeInstanceGroup.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.containerService.containerGroup.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.containerService.containerGroup.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.containerService.containerGroup.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.containerService.service.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.containerService.service.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.containerService.service.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.dnsQuery": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.ecsContext.cluster.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.ecsContext.cluster.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.ecsContext.cluster.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.ecsContext.service.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.ecsContext.service.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.ecsContext.service.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.ecsContext.task.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.ecsContext.task.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.ecsContext.task.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.hasAdminPrivileges": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "networkConnectionDestinationResource.hasHighPrivileges": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "networkConnectionDestinationResource.hasSensitiveData": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "networkConnectionDestinationResource.hasSensitiveSecret": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "networkConnectionDestinationResource.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.ip.address": [
+   "object",
+   "CloudEventIPCIDRFilter"
+  ],
+  "networkConnectionDestinationResource.kubernetesContext.cluster.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.kubernetesContext.cluster.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.kubernetesContext.cluster.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.kubernetesContext.controller.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.kubernetesContext.controller.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.kubernetesContext.controller.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.kubernetesContext.controller.type": [
+   "object",
+   "CloudEventResourceTypeFilter"
+  ],
+  "networkConnectionDestinationResource.kubernetesContext.namespace.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.kubernetesContext.namespace.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.kubernetesContext.namespace.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.kubernetesContext.pod.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.kubernetesContext.pod.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.kubernetesContext.pod.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.nativeType": [
+   "object",
+   "NetworkConnectionEntityNativeTypeFilter"
+  ],
+  "networkConnectionDestinationResource.owningApplicationService": [
+   "object",
+   "CloudEventApplicationServiceFilter"
+  ],
+  "networkConnectionDestinationResource.port": [
+   "object",
+   "CloudEventIntFilter"
+  ],
+  "networkConnectionDestinationResource.region": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionDestinationResource.relatedApplicationService": [
+   "object",
+   "CloudEventApplicationServiceFilter"
+  ],
+  "networkConnectionDestinationResource.technology": [
+   "object",
+   "TechnologyFiltersV2"
+  ],
+  "networkConnectionDestinationResource.type": [
+   "object",
+   "CloudEventResourceTypeFilter"
+  ],
+  "networkConnectionDestinationResourceId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionFailCount": [
+   "object",
+   "CloudEventIntFilter"
+  ],
+  "networkConnectionGroupingKey": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionProtocol": [
+   "object",
+   "CloudEventNetworkConnectionProtocolFilter"
+  ],
+  "networkConnectionRemoteProtocol": [
+   "object",
+   "CloudEventConnectionRemoteProtocolFilter"
+  ],
+  "networkConnectionSourceIPMetaCountryCode": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceIp": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceIpCustomReputation": [
+   "object",
+   "CloudEventIPReputationFilter"
+  ],
+  "networkConnectionSourceIpCustomReputationSource": [
+   "object",
+   "CloudEventIPReputationSourceFilter"
+  ],
+  "networkConnectionSourceIpIsInternal": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "networkConnectionSourceIpReputation": [
+   "object",
+   "CloudEventIPReputationFilter"
+  ],
+  "networkConnectionSourceIpReputationSource": [
+   "object",
+   "CloudEventIPReputationSourceFilter"
+  ],
+  "networkConnectionSourcePort": [
+   "object",
+   "CloudEventIntFilter"
+  ],
+  "networkConnectionSourceResource.applicationService": [
+   "object",
+   "CloudEventApplicationServiceFilter"
+  ],
+  "networkConnectionSourceResource.cloudAccount.id": [
+   "object",
+   "CommonExactStringFilter"
+  ],
+  "networkConnectionSourceResource.cloudProvider": [
+   "object",
+   "NetworkConnectionEntityCloudProviderFilter"
+  ],
+  "networkConnectionSourceResource.computeInstanceGroup.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.computeInstanceGroup.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.computeInstanceGroup.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.containerService.computeInstanceGroup.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.containerService.computeInstanceGroup.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.containerService.computeInstanceGroup.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.containerService.containerGroup.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.containerService.containerGroup.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.containerService.containerGroup.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.containerService.service.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.containerService.service.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.containerService.service.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.dnsQuery": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.ecsContext.cluster.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.ecsContext.cluster.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.ecsContext.cluster.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.ecsContext.service.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.ecsContext.service.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.ecsContext.service.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.ecsContext.task.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.ecsContext.task.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.ecsContext.task.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.hasAdminPrivileges": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "networkConnectionSourceResource.hasHighPrivileges": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "networkConnectionSourceResource.hasSensitiveData": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "networkConnectionSourceResource.hasSensitiveSecret": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "networkConnectionSourceResource.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.ip.address": [
+   "object",
+   "CloudEventIPCIDRFilter"
+  ],
+  "networkConnectionSourceResource.kubernetesContext.cluster.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.kubernetesContext.cluster.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.kubernetesContext.cluster.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.kubernetesContext.controller.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.kubernetesContext.controller.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.kubernetesContext.controller.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.kubernetesContext.controller.type": [
+   "object",
+   "CloudEventResourceTypeFilter"
+  ],
+  "networkConnectionSourceResource.kubernetesContext.namespace.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.kubernetesContext.namespace.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.kubernetesContext.namespace.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.kubernetesContext.pod.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.kubernetesContext.pod.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.kubernetesContext.pod.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.nativeType": [
+   "object",
+   "NetworkConnectionEntityNativeTypeFilter"
+  ],
+  "networkConnectionSourceResource.owningApplicationService": [
+   "object",
+   "CloudEventApplicationServiceFilter"
+  ],
+  "networkConnectionSourceResource.port": [
+   "object",
+   "CloudEventIntFilter"
+  ],
+  "networkConnectionSourceResource.region": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSourceResource.relatedApplicationService": [
+   "object",
+   "CloudEventApplicationServiceFilter"
+  ],
+  "networkConnectionSourceResource.technology": [
+   "object",
+   "TechnologyFiltersV2"
+  ],
+  "networkConnectionSourceResource.type": [
+   "object",
+   "CloudEventResourceTypeFilter"
+  ],
+  "networkConnectionSourceResourceId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "networkConnectionSuccessCount": [
+   "object",
+   "CloudEventIntFilter"
+  ],
+  "networkConnectionType": [
+   "object",
+   "CloudEventConnectionTypeFilter"
+  ],
+  "networkConnectionVirtualNetworkExternalID": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "origin": [
+   "object",
+   "CloudEventOriginFilter"
+  ],
+  "parentCommandLine": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "parentRuntimeProgramId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "parentRuntimeProgramName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "parentRuntimeProgramScriptName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "parentRuntimeProgramScriptPath": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "parentRuntimeProgramScriptSha1": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "path": [
+   "object",
+   "CloudEventStringArrayFilter"
+  ],
+  "pathsLoadedToMemory": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "rawAuditLogRecord": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "rawAuditLogRecordPath": [
+   "object",
+   "CloudEventJSONPathFilter"
+  ],
+  "resource.applicationService": [
+   "object",
+   "CloudEventApplicationServiceFilter"
+  ],
+  "resource.cloudAccountId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.cloudOrganizationId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.cloudOrganizationName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.computeInstanceGroupExternalID": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.computeInstanceGroupID": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.computeInstanceGroupName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.containerExternalId": [
+   "object",
+   "CloudEventStringArrayFilter"
+  ],
+  "resource.containerImageRegistry": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.containerImageTag": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.containerName": [
+   "object",
+   "CloudEventStringArrayFilter"
+  ],
+  "resource.containerServiceExternalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.containerServiceId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.externalId": [
+   "object",
+   "CloudEventStringArrayFilter"
+  ],
+  "resource.hasSensitiveData": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "resource.hostingVirtualMachineExternalID": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.hostingVirtualMachineID": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.id": [
+   "object",
+   "CloudEventStringArrayFilter"
+  ],
+  "resource.kubernetesClusterId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.kubernetesControllerId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.kubernetesControllerName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.kubernetesFlavor": [
+   "object",
+   "CloudEventKubernetesFlavorFilter"
+  ],
+  "resource.kubernetesGroupVersion": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.kubernetesKind": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.kubernetesNamespaceId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.kubernetesNamespaceName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.kubernetesNamespaceTag": [
+   "object",
+   "CloudEventTagsFilter"
+  ],
+  "resource.kubernetesNodeExternalID": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.kubernetesNodeID": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.kubernetesNodeName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.kubernetesPodExternalID": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.kubernetesPodID": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.nativeType": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.openToAllInternet": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "resource.operatingSystem": [
+   "object",
+   "CloudEventOperatingSystemFilter"
+  ],
+  "resource.owningApplicationService": [
+   "object",
+   "CloudEventApplicationServiceFilter"
+  ],
+  "resource.podName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.providerUniqueId": [
+   "object",
+   "CloudEventStringArrayFilter"
+  ],
+  "resource.region": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.relatedApplicationService": [
+   "object",
+   "CloudEventApplicationServiceFilter"
+  ],
+  "resource.representativeResource.externalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.representativeResource.id": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.subjectResourceExternalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.tag": [
+   "object",
+   "CloudEventTagsFilter"
+  ],
+  "resource.type": [
+   "object",
+   "CloudEventResourceTypeFilter"
+  ],
+  "resource.vcsRepositoryId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "resource.vcsRepositoryName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "runtime.fileOperationType": [
+   "object",
+   "CloudEventRuntimeFileEventOperationFilter"
+  ],
+  "runtime.hostExternalId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "runtime.hostName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "runtime.image.digest": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "runtime.image.name": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "runtime.image.reference": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "runtime.image.registry": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "runtime.image.tag": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "runtime.imdsQuery": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "runtime.imdsVersion": [
+   "object",
+   "CloudEventIntFilter"
+  ],
+  "runtime.registryKey": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "runtime.registryOperationType": [
+   "object",
+   "CloudEventRuntimeRegistryEventOperationFilter"
+  ],
+  "runtime.registryValue": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "runtime.type": [
+   "object",
+   "CloudEventRuntimeSensorTypeFilter"
+  ],
+  "runtimeProgramId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "runtimeProgramIsDrifted": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "runtimeProgramIsWindowsSigned": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "runtimeProgramName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "runtimeProgramRunningProgramId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "runtimeProgramScriptName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "runtimeProgramScriptPath": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "runtimeProgramScriptSha1": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "runtimeProgramUserId": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "runtimeProgramUserIdNumber": [
+   "object",
+   "CloudEventIntFilter"
+  ],
+  "runtimeProgramUserName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "runtimeProgramWindowsIssuerName": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "severity": [
+   "object",
+   "CloudEventSeverityFilter"
+  ],
+  "source": [
+   "object",
+   "CloudEventStringFilter"
+  ],
+  "status": [
+   "object",
+   "CloudEventStatusFilter"
+  ],
+  "statusDetails": [
+   "object",
+   "CloudEventStatusDetailsFilter"
+  ],
+  "threatIntelligenceSourceId": [
+   "object",
+   "CloudEventStringArrayFilter"
+  ],
+  "timelineIssueId": "string",
+  "timestamp": [
+   "object",
+   "CloudEventDateTimeFilter"
+  ],
+  "tlsActivityIsPqcSupported": [
+   "object",
+   "CloudEventBooleanFilter"
+  ],
+  "tunnelOperators": [
+   "object",
+   "CloudEventStringArrayFilter"
+  ]
+ },
+ "kinds": {
+  "CloudEventActorTypeFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "CloudEventActorType"
+    ]
+   ],
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "CloudEventActorType"
+    ]
+   ]
+  },
+  "CloudEventApplicationServiceFilter": {
+   "equals": [
+    "list",
+    "string"
+   ],
+   "isSet": "bool"
+  },
+  "CloudEventBooleanFilter": {
+   "equals": "bool",
+   "isSet": "bool",
+   "notEquals": "bool"
+  },
+  "CloudEventCICDScanPolicyFilter": {
+   "equals": [
+    "list",
+    "string"
+   ],
+   "notEquals": [
+    "list",
+    "string"
+   ]
+  },
+  "CloudEventCICDScanPolicyVerdictMatch": {
+   "policyIds": [
+    "list",
+    "string"
+   ],
+   "verdicts": [
+    "list",
+    [
+     "enum",
+     "CICDScanVerdict"
+    ]
+   ]
+  },
+  "CloudEventCICDScanPolicyVerdictsFilter": {
+   "equals": [
+    "list",
+    [
+     "object",
+     "CloudEventCICDScanPolicyVerdictMatch"
+    ]
+   ]
+  },
+  "CloudEventCICDScanResourceTypeFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "CICDScanOriginResourceType"
+    ]
+   ],
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "CICDScanOriginResourceType"
+    ]
+   ]
+  },
+  "CloudEventCICDScanSeveritiesFilter": {
+   "equalsAny": [
+    "list",
+    [
+     "enum",
+     "FindingSeverity"
+    ]
+   ]
+  },
+  "CloudEventCICDScanStateFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "CICDScanState"
+    ]
+   ],
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "CICDScanState"
+    ]
+   ]
+  },
+  "CloudEventCICDScanTriggerFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "CICDScanTrigger"
+    ]
+   ],
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "CICDScanTrigger"
+    ]
+   ]
+  },
+  "CloudEventCICDScanTypeFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "CICDScanType"
+    ]
+   ],
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "CICDScanType"
+    ]
+   ]
+  },
+  "CloudEventCICDScanVerdictFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "CICDScanVerdict"
+    ]
+   ],
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "CICDScanVerdict"
+    ]
+   ]
+  },
+  "CloudEventConnectionRemoteProtocolFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "CloudEventConnectionRemoteProtocol"
+    ]
+   ],
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "CloudEventConnectionRemoteProtocol"
+    ]
+   ]
+  },
+  "CloudEventConnectionTypeFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "CloudEventConnectionType"
+    ]
+   ],
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "CloudEventConnectionType"
+    ]
+   ]
+  },
+  "CloudEventDateTimeFilter": {
+   "after": "datetime",
+   "before": "datetime",
+   "beforeLast": [
+    "object",
+    "DurationFilter"
+   ],
+   "inLast": [
+    "object",
+    "DurationFilter"
+   ]
+  },
+  "CloudEventErrorReasonFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "CloudEventErrorReason"
+    ]
+   ],
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "CloudEventErrorReason"
+    ]
+   ]
+  },
+  "CloudEventExecutionScopeTypeFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "CloudEventExecutionScopeType"
+    ]
+   ],
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "CloudEventExecutionScopeType"
+    ]
+   ]
+  },
+  "CloudEventExecutionScopeTypeNameFilter": {
+   "equals": [
+    "list",
+    "string"
+   ],
+   "notEquals": [
+    "list",
+    "string"
+   ]
+  },
+  "CloudEventFilterMatchedRuntimeResponsePolicies": {
+   "enforcementResultAction": [
+    "object",
+    "CloudEventRuntimeEnforcementResultActionsFilter"
+   ],
+   "responsePolicy": [
+    "list",
+    [
+     "object",
+     "CloudEventFilterMatchedRuntimeResponsePolicy"
+    ]
+   ]
+  },
+  "CloudEventFilterMatchedRuntimeResponsePolicy": {
+   "id": "string"
+  },
+  "CloudEventFiltersMatchedIgnoreRule": {
+   "cloudEventRuleIds": [
+    "list",
+    "string"
+   ],
+   "id": "string"
+  },
+  "CloudEventFiltersMatchedRule": {
+   "id": "string",
+   "minVersion": "number",
+   "version": [
+    "list",
+    "number"
+   ]
+  },
+  "CloudEventFloatFilter": {
+   "equals": [
+    "list",
+    "number"
+   ],
+   "greaterThan": "number",
+   "isSet": "bool",
+   "lessThan": "number",
+   "notEquals": [
+    "list",
+    "number"
+   ]
+  },
+  "CloudEventIPCIDRFilter": {
+   "isInRange": [
+    "list",
+    "string"
+   ],
+   "isNotInRange": [
+    "list",
+    "string"
+   ]
+  },
+  "CloudEventIPReputationFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "CloudEventNetworkAddressReputation"
+    ]
+   ],
+   "isSet": "bool",
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "CloudEventNetworkAddressReputation"
+    ]
+   ]
+  },
+  "CloudEventIPReputationSourceFilter": {
+   "equals": [
+    "list",
+    "string"
+   ],
+   "isSet": "bool",
+   "notEquals": [
+    "list",
+    "string"
+   ]
+  },
+  "CloudEventIntFilter": {
+   "equals": [
+    "list",
+    "number"
+   ],
+   "greaterThan": "number",
+   "isSet": "bool",
+   "lessThan": "number",
+   "notEquals": [
+    "list",
+    "number"
+   ]
+  },
+  "CloudEventJSONPathFilter": {
+   "after": "datetime",
+   "before": "datetime",
+   "contains": [
+    "list",
+    "string"
+   ],
+   "doesNotContain": [
+    "list",
+    "string"
+   ],
+   "doesNotEndWith": [
+    "list",
+    "string"
+   ],
+   "doesNotStartWith": [
+    "list",
+    "string"
+   ],
+   "endsWith": [
+    "list",
+    "string"
+   ],
+   "equals": [
+    "list",
+    "interface {}"
+   ],
+   "greaterThan": "number",
+   "isSet": "bool",
+   "lessThan": "number",
+   "notEquals": [
+    "list",
+    "interface {}"
+   ],
+   "path": "string",
+   "startsWith": [
+    "list",
+    "string"
+   ]
+  },
+  "CloudEventKindFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "CloudEventKind"
+    ]
+   ],
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "CloudEventKind"
+    ]
+   ]
+  },
+  "CloudEventKubernetesFlavorFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "KubernetesFlavor"
+    ]
+   ],
+   "isSet": "bool",
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "KubernetesFlavor"
+    ]
+   ]
+  },
+  "CloudEventNetworkConnectionProtocolFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "CloudEventNetworkConnectionProtocol"
+    ]
+   ],
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "CloudEventNetworkConnectionProtocol"
+    ]
+   ]
+  },
+  "CloudEventOperatingSystemFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "CloudEventOperatingSystem"
+    ]
+   ],
+   "isSet": "bool",
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "CloudEventOperatingSystem"
+    ]
+   ]
+  },
+  "CloudEventOriginFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "CloudEventOrigin"
+    ]
+   ],
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "CloudEventOrigin"
+    ]
+   ]
+  },
+  "CloudEventRepositoryVisibilityFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "RepositoryVisibility"
+    ]
+   ],
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "RepositoryVisibility"
+    ]
+   ]
+  },
+  "CloudEventResourceTypeFilter": {
+   "equals": [
+    "list",
+    "string"
+   ],
+   "isSet": "bool",
+   "notEquals": [
+    "list",
+    "string"
+   ]
+  },
+  "CloudEventRuntimeEnforcementResultActionsFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "RuntimeEnforcementResultAction"
+    ]
+   ],
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "RuntimeEnforcementResultAction"
+    ]
+   ]
+  },
+  "CloudEventRuntimeFileEventOperationFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "CloudEventFileEventOperation"
+    ]
+   ],
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "CloudEventFileEventOperation"
+    ]
+   ]
+  },
+  "CloudEventRuntimeRegistryEventOperationFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "CloudEventRegistryEventOperation"
+    ]
+   ],
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "CloudEventRegistryEventOperation"
+    ]
+   ]
+  },
+  "CloudEventRuntimeSensorTypeFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "SensorType"
+    ]
+   ],
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "SensorType"
+    ]
+   ]
+  },
+  "CloudEventSeverityFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "CloudEventRuleSeverity"
+    ]
+   ],
+   "isSet": "bool",
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "CloudEventRuleSeverity"
+    ]
+   ]
+  },
+  "CloudEventStatusDetailsFilter": {
+   "errorReason": [
+    "object",
+    "CloudEventErrorReasonFilter"
+   ],
+   "providerErrorCode": [
+    "object",
+    "CloudEventStringFilter"
+   ],
+   "providerErrorMessage": [
+    "object",
+    "CloudEventStringFilter"
+   ]
+  },
+  "CloudEventStatusFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "CloudEventStatus"
+    ]
+   ],
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "CloudEventStatus"
+    ]
+   ]
+  },
+  "CloudEventStringArrayFilter": {
+   "contains": [
+    "list",
+    "string"
+   ],
+   "doesNotContain": [
+    "list",
+    "string"
+   ],
+   "equals": [
+    "list",
+    "string"
+   ],
+   "isSet": "bool",
+   "matchesRegex": [
+    "list",
+    "string"
+   ],
+   "notEquals": [
+    "list",
+    "string"
+   ]
+  },
+  "CloudEventStringFilter": {
+   "contains": [
+    "list",
+    "string"
+   ],
+   "containsAll": [
+    "list",
+    "string"
+   ],
+   "doesNotContain": [
+    "list",
+    "string"
+   ],
+   "doesNotEndWith": [
+    "list",
+    "string"
+   ],
+   "doesNotStartWith": [
+    "list",
+    "string"
+   ],
+   "endsWith": [
+    "list",
+    "string"
+   ],
+   "equals": [
+    "list",
+    "string"
+   ],
+   "isSet": "bool",
+   "matchesRegex": [
+    "list",
+    "string"
+   ],
+   "notEquals": [
+    "list",
+    "string"
+   ],
+   "startsWith": [
+    "list",
+    "string"
+   ]
+  },
+  "CloudEventTagFilter": {
+   "key": "string",
+   "valueContains": [
+    "list",
+    "string"
+   ],
+   "valueEquals": [
+    "list",
+    "string"
+   ]
+  },
+  "CloudEventTagsFilter": {
+   "equals": [
+    "list",
+    [
+     "object",
+     "CloudEventTagFilter"
+    ]
+   ]
+  },
+  "CommonDateFilter": {
+   "after": "datetime",
+   "before": "datetime",
+   "beforeLast": [
+    "object",
+    "DurationFilter"
+   ],
+   "inLast": [
+    "object",
+    "DurationFilter"
+   ]
+  },
+  "CommonExactStringFilter": {
+   "equals": [
+    "list",
+    "string"
+   ],
+   "isSet": "bool",
+   "notEquals": [
+    "list",
+    "string"
+   ]
+  },
+  "CommonStringFilter": {
+   "contains": [
+    "list",
+    "string"
+   ],
+   "containsAll": [
+    "list",
+    "string"
+   ],
+   "doesNotContain": [
+    "list",
+    "string"
+   ],
+   "doesNotEndWith": [
+    "list",
+    "string"
+   ],
+   "doesNotHaveAnyPart": [
+    "list",
+    "string"
+   ],
+   "doesNotStartWith": [
+    "list",
+    "string"
+   ],
+   "endsWith": [
+    "list",
+    "string"
+   ],
+   "equals": [
+    "list",
+    "string"
+   ],
+   "hasAnyPart": [
+    "list",
+    "string"
+   ],
+   "isSet": "bool",
+   "matchesRegex": [
+    "list",
+    "string"
+   ],
+   "notEquals": [
+    "list",
+    "string"
+   ],
+   "startsWith": [
+    "list",
+    "string"
+   ]
+  },
+  "DetectionContextTagCategoryFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "DetectionSignalCategory"
+    ]
+   ]
+  },
+  "DurationFilter": {
+   "amount": "number",
+   "unit": [
+    "enum",
+    "DurationFilterValueUnit"
+   ]
+  },
+  "NetworkConnectionEntityCloudProviderFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "CloudProvider"
+    ]
+   ],
+   "isSet": "bool",
+   "notEquals": [
+    "list",
+    [
+     "enum",
+     "CloudProvider"
+    ]
+   ]
+  },
+  "NetworkConnectionEntityNativeTypeFilter": {
+   "equals": [
+    "list",
+    "string"
+   ],
+   "notEquals": [
+    "list",
+    "string"
+   ]
+  },
+  "TechnologyAssociatedRiskFilter": {
+   "containsAny": [
+    "list",
+    [
+     "enum",
+     "TechnologyAssociatedRisk"
+    ]
+   ]
+  },
+  "TechnologyBooleanFilter": {
+   "equals": "bool",
+   "isSet": "bool",
+   "notEquals": "bool"
+  },
+  "TechnologyBusinessModelFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "TechnologyBusinessModel"
+    ]
+   ]
+  },
+  "TechnologyCategoryFilters": {
+   "category": [
+    "list",
+    "string"
+   ],
+   "stackLayer": [
+    "list",
+    [
+     "enum",
+     "TechnologyStackLayer"
+    ]
+   ]
+  },
+  "TechnologyDeploymentModelFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "DeploymentModel"
+    ]
+   ]
+  },
+  "TechnologyFiltersV2": {
+   "annualVulnerabilityRate": [
+    "object",
+    "TechnologyIntFilter"
+   ],
+   "associatedRisk": [
+    "object",
+    "TechnologyAssociatedRiskFilter"
+   ],
+   "averageReleaseCadence": [
+    "object",
+    "TechnologyIntFilter"
+   ],
+   "businessModel": [
+    "object",
+    "TechnologyBusinessModelFilter"
+   ],
+   "category": [
+    "object",
+    "TechnologyCategoryFilters"
+   ],
+   "deploymentModel": [
+    "object",
+    "TechnologyDeploymentModelFilter"
+   ],
+   "familyId": [
+    "object",
+    "CommonExactStringFilter"
+   ],
+   "hasApplicationFingerprint": "bool",
+   "hasEndOfLifeWarning": [
+    "object",
+    "TechnologyBooleanFilter"
+   ],
+   "hasIntegration": "bool",
+   "hasNote": "bool",
+   "id": [
+    "object",
+    "CommonExactStringFilter"
+   ],
+   "includeFamilies": "bool",
+   "isAppliance": "bool",
+   "isAvailableAsHostedTechnology": "bool",
+   "isBillableWorkload": "bool",
+   "isCloudService": "bool",
+   "isDataScanSupported": "bool",
+   "isEndOfLifeSupported": [
+    "object",
+    "TechnologyBooleanFilter"
+   ],
+   "isGenerallyAvailable": [
+    "object",
+    "TechnologyBooleanFilter"
+   ],
+   "isPqcCapable": [
+    "object",
+    "TechnologyBooleanFilter"
+   ],
+   "isSensitive": "bool",
+   "isSupportedByCommunity": [
+    "object",
+    "TechnologyBooleanFilter"
+   ],
+   "isSupportedByNetworkGraph": "bool",
+   "isSupportedByVendor": [
+    "object",
+    "TechnologyBooleanFilter"
+   ],
+   "isTargeted": "bool",
+   "isVulnerabilityDetectionSupported": "bool",
+   "knownMaliciousVersions": [
+    "object",
+    "TechnologyStringArrayFilter"
+   ],
+   "meanTimeToExploitation": [
+    "object",
+    "TechnologyIntFilter"
+   ],
+   "meanTimeToPoc": [
+    "object",
+    "TechnologyIntFilter"
+   ],
+   "name": [
+    "object",
+    "CommonStringFilter"
+   ],
+   "newlyDetected": [
+    "object",
+    "TechnologyBooleanFilter"
+   ],
+   "onlyServiceUsageSupported": [
+    "object",
+    "TechnologyBooleanFilter"
+   ],
+   "ownerHeadquartersCountryCode": [
+    "object",
+    "CommonExactStringFilter"
+   ],
+   "ownerName": [
+    "object",
+    "CommonStringFilter"
+   ],
+   "popularity": [
+    "object",
+    "TechnologyPopularityFilter"
+   ],
+   "project": "string",
+   "search": "string",
+   "status": [
+    "object",
+    "TechnologyStatusFilter"
+   ],
+   "statusChangedAt": [
+    "object",
+    "CommonDateFilter"
+   ],
+   "storesData": [
+    "object",
+    "TechnologyBooleanFilter"
+   ],
+   "supportedDetectionMethods": [
+    "object",
+    "TechnologySupportedDetectionMethodsFilter"
+   ],
+   "supportedIaCPlatform": [
+    "object",
+    "TechnologySupportedIaCPlatformFilter"
+   ],
+   "supportedOperatingSystem": [
+    "object",
+    "TechnologySupportedOperatingSystemFilter"
+   ],
+   "supportsNRT": "bool",
+   "supportsTagging": [
+    "object",
+    "TechnologyBooleanFilter"
+   ],
+   "trending": [
+    "object",
+    "TechnologyBooleanFilter"
+   ],
+   "usedByOrganization": "bool"
+  },
+  "TechnologyIntFilter": {
+   "equals": [
+    "list",
+    "number"
+   ],
+   "greaterThan": "number",
+   "isSet": "bool",
+   "lessThan": "number"
+  },
+  "TechnologyPopularityFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "TechnologyPopularity"
+    ]
+   ]
+  },
+  "TechnologyStatusFilter": {
+   "equals": [
+    "list",
+    [
+     "enum",
+     "TechnologyStatus"
+    ]
+   ]
+  },
+  "TechnologyStringArrayFilter": {
+   "containsAll": [
+    "list",
+    "string"
+   ],
+   "containsAny": [
+    "list",
+    "string"
+   ],
+   "doesNotContainAll": [
+    "list",
+    "string"
+   ],
+   "doesNotContainAny": [
+    "list",
+    "string"
+   ],
+   "isSet": "bool"
+  },
+  "TechnologySupportedDetectionMethodsFilter": {
+   "containsAny": [
+    "list",
+    [
+     "enum",
+     "TechnologyDetectionMethod"
+    ]
+   ]
+  },
+  "TechnologySupportedIaCPlatformFilter": {
+   "containsAny": [
+    "list",
+    [
+     "enum",
+     "TechnologyIaCPlatform"
+    ]
+   ]
+  },
+  "TechnologySupportedOperatingSystemFilter": {
+   "containsAny": [
+    "list",
+    [
+     "enum",
+     "VirtualMachineOperatingSystem"
+    ]
+   ]
+  }
+ },
+ "provider": "wizsec/wiz 1.28.19776",
+ "source": "the provider's generated Go input types (keys, kinds, shapes) and enum validators; CloudEventOrigin, CloudProvider and KubernetesFlavor confirmed against the provider's own string tables; null = an enum this reading could not decode exactly, so any string is accepted with a warning"
+}
