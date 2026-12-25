@@ -1186,7 +1186,7 @@ fn unsent(rule: &str, id: &str) -> String {
 }
 
 /// The failure *code*, saying *message* ([`DeployFailure::new`]).
-#[verus_spec(r => ensures r.code == code, r.message == message)]
+#[verus_spec(r => ensures r.code == code, r.message == message, r.status is None, r.fields@.len() == 0)]
 pub(crate) fn failure(code: &'static str, message: String) -> DeployFailure {
     DeployFailure {
         code,

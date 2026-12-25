@@ -893,7 +893,7 @@ fn gone_step(request: &DeployRequest) -> AfterGone {
 }
 
 /// The failure `codes.lookup_failed`, saying *message*.
-#[verus_spec(r => ensures r.code == codes.lookup_failed, r.message == message)]
+#[verus_spec(r => ensures r.code == codes.lookup_failed, r.message == message, r.fields@.len() == 0)]
 fn lookup_failed(codes: &Codes, message: String) -> DeployFailure {
     failure(codes.lookup_failed, message)
 }

@@ -1167,6 +1167,13 @@ impl<P: Place> Made<P> {
     pub(crate) closed spec fn change(&self) -> Change {
         Change::Made { by: self.by@, rule: entry_of(self.rule) }
     }
+
+    /// It puts a rule in the listing.
+    pub(crate) proof fn lemma_made(&self)
+        ensures
+            self.change() is Made,
+    {
+    }
 }
 
 impl<P: Place> Gone<P> {
@@ -1183,6 +1190,13 @@ impl<P: Place> Gone<P> {
     /// What it changes in a listing.
     pub(crate) closed spec fn change(&self) -> Change {
         Change::Gone { from: self.from@, id: self.id@ }
+    }
+
+    /// It takes a rule out of the listing.
+    pub(crate) proof fn lemma_gone(&self)
+        ensures
+            self.change() is Gone,
+    {
     }
 }
 

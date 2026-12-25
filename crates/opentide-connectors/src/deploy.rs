@@ -8,7 +8,7 @@
 pub mod adopt;
 pub(crate) mod body;
 pub mod driver;
-mod kept;
+pub(crate) mod kept;
 pub(crate) mod listed;
 pub mod listing;
 pub(crate) mod members;

@@ -9,7 +9,7 @@ use opentide_compile::marker::Marked;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::deploy::listed::{Change, Entry, entries_of, lists, without};
+use crate::deploy::listed::{Change, Entry, Seen, entries_of, lists, without};
 use crate::deploy::listed::{Gone, Held, Made, Place};
 #[cfg(verus_keep_ghost)]
 use crate::deploy::listing::{self, keys_of};
@@ -51,9 +51,12 @@ impl<P: Place + Send + Sync + 'static> Listed for Held<P> {
     fn add(&mut self, _id: &str, made: &Made<P>) {
         proof! {
             let seen = self.seen();
-            assert(seen.changes.push(made.change()).drop_last() =~= seen.changes);
+            made.lemma_made();
+            lemma_then(seen, made.change());
             lemma_names(seen.rules(), _id@);
-            assert(names(without(seen.rules(), _id@).push(made.change()->rule)) =~= names(without(seen.rules(), _id@)).push(made.key()));
+            assert(names(without(seen.rules(), _id@).push(made.change()->rule)) =~= names(
+                without(seen.rules(), _id@),
+            ).push(made.key()));
         }
         Held::add(self, made);
     }
@@ -62,7 +65,8 @@ impl<P: Place + Send + Sync + 'static> Listed for Held<P> {
     fn remove(&mut self, gone: &Gone<P>) {
         proof! {
             let seen = self.seen();
-            assert(seen.changes.push(gone.change()).drop_last() =~= seen.changes);
+            gone.lemma_gone();
+            lemma_then(seen, gone.change());
             lemma_names(seen.rules(), gone.text());
         }
         Held::remove(self, gone);
@@ -96,6 +100,19 @@ proof fn lemma_names(rules: Seq<Entry>, id: Seq<char>)
         assert(names(rules) =~= listing::without(names(rules), id));
         assert(without(rules, id) =~= rules);
     }
+}
+
+/// One more change of a listing.
+proof fn lemma_then<P: Place>(seen: Seen<P>, change: Change)
+    ensures
+        seen.then(change).rules() == match change {
+            Change::Made { rule, .. } => without(seen.rules(), rule.id).push(rule),
+            Change::Gone { id, .. } => without(seen.rules(), id),
+        },
+{
+    let changes = seen.changes.push(change);
+    assert(changes.drop_last() =~= seen.changes);
+    assert(changes.last() == change);
 }
 
 /// What a listing lacks to the cache, it lacks.
