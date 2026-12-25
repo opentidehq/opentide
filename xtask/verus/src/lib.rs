@@ -27,6 +27,7 @@ pub mod compare;
 pub mod doc;
 pub mod fmt;
 pub mod functions;
+pub mod invariants;
 pub mod pin;
 pub mod reasons;
 pub mod scope;

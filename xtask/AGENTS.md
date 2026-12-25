@@ -43,7 +43,7 @@ The last column says who runs a command: `rust-tests`, `lint`, … are jobs of `
 | `check-duties` | Every platform answers each duty of [`src/duties.rs`](src/duties.rs) (a removed rule already gone, an incomplete answer `partial`, …) with a test that runs, a documented exception or a named gap | `rust-tests`, quick |
 | `spec-fields` | Every model field's description equals the specifications' field table, and every platform has a spec | `rust-tests` |
 | `cassettes check` | The recorded HTTP cassettes: no hand edit, nothing left to redact, one for each scenario | `rust-tests`, quick |
-| `verify-scope` | Every crate, file and function has a proof or says why not (functions: printed only until `[functions] enforce`); `unsafe_code` is allowed in one module only | `rust-tests`, quick |
+| `verify-scope` | Every crate, file and function has a proof or says why not (functions: printed only until `[functions] enforce`); no code outside the proofs builds or changes a type with an invariant (the same); `unsafe_code` is allowed in one module only | `rust-tests`, quick |
 | `verify` | The Verus proofs ([`proofs.md`](../docs/internal/proofs.md)). `--compare REV`: a refactor proves and builds the same | `verify` |
 | `fuzz-floors --base REV` | No fuzz floor falls, unless the pull request says why (label `fuzz-floor-lowered`) | `rust-tests`, on pull requests |
 
