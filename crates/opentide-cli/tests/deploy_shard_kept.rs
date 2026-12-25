@@ -1899,3 +1899,62 @@ fn a_pull_request_waits_for_productions_unfinished_sysdig_rename() {
         }
     }
 }
+
+/// Row 3c's last case: a status-driven delete of a rule nothing binds, on a
+/// platform that finds it by its marker, is left to the production run, whose
+/// rule the marker may find.
+#[test]
+fn a_dry_run_keeps_a_delete_that_only_the_marker_would_find() {
+    let ws = workspace(BOTH, &removed());
+    std::fs::remove_file(
+        ws.path()
+            .join(format!(".opentide/states/deployment/{UUID}.json")),
+    )
+    .unwrap();
+    let args = [
+        "--strategy",
+        "RELEASE",
+        "--all",
+        "--keep-deprecated",
+        "--dry-run",
+    ];
+    let (exit, document, stdout) = dry_run(ws.path(), &args, PULL_REQUEST);
+    assert_eq!(exit, 0, "{stdout}");
+    let row = planned(&document);
+    assert_eq!(row.get("action").and_then(Json::as_str), Some("delete"));
+    assert_eq!(row.get("kept"), Some(&Json::Bool(true)), "{stdout}");
+    let reason = row.get("reason").and_then(Json::as_str).unwrap_or_default();
+    assert!(reason.contains("by its marker"), "{stdout}");
+}
+
+/// `OPENTIDE_PERSIST_STATE_EXTERNALLY` says the run commits its state when it
+/// holds a value: an empty one, as a CI template leaves it unset, does not.
+#[test]
+fn an_empty_persist_variable_keeps_the_binding() {
+    let place = |value| {
+        let mut place = PULL_REQUEST.to_vec();
+        place.push(("OPENTIDE_PERSIST_STATE_EXTERNALLY", value));
+        place
+    };
+    deploy(workspace(BOTH, &removed()), &place(""), &all("RELEASE")).assert_kept();
+    deploy(workspace(BOTH, &removed()), &place("1"), &all("RELEASE")).assert_deleted();
+}
+
+/// A pull request run says its change is unnamed only when it is: an event
+/// file that names it is read.
+#[test]
+fn a_pull_request_run_reads_its_change_from_the_event_file() {
+    let events = tempfile::tempdir().unwrap();
+    let event = events.path().join("event.json");
+    std::fs::write(
+        &event,
+        r#"{"pull_request": {"number": 41, "html_url": "https://github.com/o/r/pull/41"}}"#,
+    )
+    .unwrap();
+    let mut place = PULL_REQUEST.to_vec();
+    place.push(("GITHUB_EVENT_PATH", event.to_str().unwrap()));
+    let named = deploy(workspace(BOTH, &removed()), &place, &all("RELEASE"));
+    assert!(!named.log.contains("names no change"), "{}", named.log);
+    let unnamed = deploy(workspace(BOTH, &removed()), PULL_REQUEST, &all("RELEASE"));
+    assert!(unnamed.log.contains("names no change"), "{}", unnamed.log);
+}

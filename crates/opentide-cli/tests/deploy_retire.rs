@@ -2479,3 +2479,28 @@ fn the_delete_of_a_removed_rule_is_sent_again_when_its_file_goes() {
         );
     }
 }
+
+/// A tenant that fails before it takes the first retirement could not be
+/// used: the rule is not reported as one the tenant refused.
+#[test]
+fn a_tenant_that_fails_before_any_retirement_is_reported_as_unusable() {
+    let ws = sentinel_push();
+    let refused = DeployError::tenant(DeployFailure::new("acme_key_refused", "the key is refused"));
+    let (registry, _) = recorder("sentinel", vec![Err(refused)]);
+    let (sent, stderr) = deploy(ws.path(), &release("sentinel", true), &registry);
+    assert_eq!(
+        rows(&sent),
+        [(
+            GONE.to_owned(),
+            "not_attempted".to_owned(),
+            Some("delete".to_owned()),
+            false
+        )],
+        "{stderr}"
+    );
+    assert_eq!(
+        sent.result.message.as_deref(),
+        Some("Deployment to sentinel failed on tenant lab: acme_key_refused: the key is refused")
+    );
+    assert_eq!(sent.result.exit, ExitCode::Failure);
+}
