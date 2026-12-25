@@ -1958,6 +1958,31 @@ async fn mount_oldest(stand: &Stand, template: ResponseTemplate) {
         .await;
 }
 
+/// The age is counted, and the oldest message looked for, back from the instant
+/// given, not from the clock.
+#[tokio::test]
+async fn the_retention_is_counted_back_from_the_instant_given() {
+    let stand = Stand::new().await;
+    mount_oldest(&stand, oldest_answered(Duration::from_hours(30 * 24))).await;
+    let now = jiff::Timestamp::now() - Duration::from_hours(25 * 24);
+    let kept = backtester(Caps::default())
+        .retention(stand.cx(), now, &["sysmon".to_owned()])
+        .await
+        .unwrap()
+        .unwrap();
+    let five_days = Duration::from_hours(5 * 24);
+    assert!(
+        kept >= five_days && kept <= five_days + Duration::from_hours(1),
+        "{kept:?}"
+    );
+    let to = stand.bodies().await[0]["timerange"]["to"]
+        .as_str()
+        .unwrap()
+        .parse::<jiff::Timestamp>()
+        .unwrap();
+    assert!(to <= now, "{to} is after {now}");
+}
+
 /// How old the oldest message of the rule's streams is: its streams, no query
 /// filter, sorted by time, a page of one.
 #[tokio::test]
@@ -1965,7 +1990,7 @@ async fn the_retention_is_the_age_of_the_oldest_message_of_the_rules_streams() {
     let stand = Stand::new().await;
     mount_oldest(&stand, oldest_answered(Duration::from_hours(5 * 24))).await;
     let kept = backtester(Caps::default())
-        .retention(stand.cx(), &["sysmon".to_owned()])
+        .retention(stand.cx(), jiff::Timestamp::now(), &["sysmon".to_owned()])
         .await
         .unwrap()
         .unwrap();
@@ -2015,7 +2040,7 @@ async fn a_rule_with_no_stream_asks_for_the_tenants_default_streams() {
     let stand = Stand::new().await;
     mount_oldest(&stand, oldest_answered(Duration::from_hours(48))).await;
     backtester(Caps::default())
-        .retention(stand.cx(), &[])
+        .retention(stand.cx(), jiff::Timestamp::now(), &[])
         .await
         .unwrap();
     assert_eq!(stand.bodies().await[0]["streams"], json!([STREAM_ID]));
@@ -2036,7 +2061,7 @@ async fn streams_with_no_message_and_no_stream_at_all_have_no_start() {
     .await;
     assert_eq!(
         backtester(Caps::default())
-            .retention(stand.cx(), &["sysmon".to_owned()])
+            .retention(stand.cx(), jiff::Timestamp::now(), &["sysmon".to_owned()])
             .await
             .unwrap(),
         None
@@ -2044,7 +2069,7 @@ async fn streams_with_no_message_and_no_stream_at_all_have_no_start() {
     let stand = Stand::with_streams(true, "").await;
     assert_eq!(
         backtester(Caps::default())
-            .retention(stand.cx(), &[])
+            .retention(stand.cx(), jiff::Timestamp::now(), &[])
             .await
             .unwrap(),
         None
@@ -2080,7 +2105,7 @@ async fn a_partial_cut_or_unreadable_answer_leaves_the_retention_unknown() {
         let stand = Stand::new().await;
         mount_oldest(&stand, template).await;
         let error = backtester(Caps::default())
-            .retention(stand.cx(), &["sysmon".to_owned()])
+            .retention(stand.cx(), jiff::Timestamp::now(), &["sysmon".to_owned()])
             .await
             .unwrap_err();
         assert!(!error_text(&error).contains(VENDOR_WORDS), "{name}");
@@ -2120,15 +2145,28 @@ async fn each_start_of_data_that_cannot_be_read_is_retention_unknown_to_the_comm
     ] {
         let stand = Stand::new().await;
         mount_oldest(&stand, template).await;
-        let read = read_retention(&backtester(Caps::default()), stand.cx(), None, &sources).await;
+        let read = read_retention(
+            &backtester(Caps::default()),
+            stand.cx(),
+            jiff::Timestamp::now(),
+            None,
+            &sources,
+        )
+        .await;
         assert_eq!(read, Err(RetentionUnknown), "{name}");
     }
     let stand = Stand::new().await;
     mount_oldest(&stand, oldest_answered(Duration::from_hours(5 * 24))).await;
-    let kept = read_retention(&backtester(Caps::default()), stand.cx(), None, &sources)
-        .await
-        .unwrap()
-        .unwrap();
+    let kept = read_retention(
+        &backtester(Caps::default()),
+        stand.cx(),
+        jiff::Timestamp::now(),
+        None,
+        &sources,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert!(kept >= Duration::from_hours(5 * 24), "{kept:?}");
 }
 
@@ -2144,7 +2182,7 @@ async fn the_age_is_rounded_up_to_the_hour_never_down() {
         let stand = Stand::new().await;
         mount_oldest(&stand, oldest_answered(age)).await;
         let kept = backtester(Caps::default())
-            .retention(stand.cx(), &["sysmon".to_owned()])
+            .retention(stand.cx(), jiff::Timestamp::now(), &["sysmon".to_owned()])
             .await
             .unwrap()
             .unwrap();
@@ -2476,7 +2514,7 @@ async fn the_start_of_a_rule_with_two_streams_is_the_younger_ones() {
     for aliases in [["sysmon", "winlogs"], ["winlogs", "sysmon"]] {
         let aliases: Vec<String> = aliases.iter().map(|alias| (*alias).to_owned()).collect();
         let kept = backtester(Caps::default())
-            .retention(stand.cx(), &aliases)
+            .retention(stand.cx(), jiff::Timestamp::now(), &aliases)
             .await
             .unwrap()
             .unwrap();
@@ -2519,7 +2557,7 @@ async fn an_empty_stream_is_left_out_and_a_failing_one_leaves_the_retention_unkn
         .mount(&stand.server)
         .await;
     let kept = backtester(Caps::default())
-        .retention(stand.cx(), &both)
+        .retention(stand.cx(), jiff::Timestamp::now(), &both)
         .await
         .unwrap()
         .unwrap();
@@ -2539,7 +2577,7 @@ async fn an_empty_stream_is_left_out_and_a_failing_one_leaves_the_retention_unkn
     .await;
     assert_eq!(
         backtester(Caps::default())
-            .retention(stand.cx(), &both)
+            .retention(stand.cx(), jiff::Timestamp::now(), &both)
             .await
             .unwrap(),
         None
@@ -2559,7 +2597,7 @@ async fn an_empty_stream_is_left_out_and_a_failing_one_leaves_the_retention_unkn
         .mount(&stand.server)
         .await;
     let cut = backtester(Caps::default())
-        .retention(stand.cx(), &both)
+        .retention(stand.cx(), jiff::Timestamp::now(), &both)
         .await
         .unwrap_err();
     assert_eq!(cut.status(), Some(504), "{cut:?}");

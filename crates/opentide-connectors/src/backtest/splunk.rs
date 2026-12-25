@@ -1591,6 +1591,7 @@ impl Backtester for SplunkBacktest {
     fn retention<'a>(
         &'a self,
         cx: TenantContext<'a>,
+        _now: Timestamp,
         sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
         Box::pin(self.retention_for(cx, sources))

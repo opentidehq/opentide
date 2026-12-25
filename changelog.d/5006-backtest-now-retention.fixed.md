@@ -1,0 +1,1 @@
+- **An SDK backtest given `now` counts the retention from it** ([#5006](https://github.com/opentidehq/opentide/issues/5006)). It counted back from the clock instead, so a backtest of a past instant came back `incomplete`, with the note `clipped`, once the real date had moved past what the tenant keeps. The command always uses the clock and is not affected.

@@ -1926,7 +1926,13 @@ async fn the_limits_and_retention_are_elastics() {
     stand
         .post_body("/winlogbeat-*/_search", json!({"hits": {"hits": []}}))
         .await;
-    assert_eq!(backtester.retention(stand.cx(), &[]).await.unwrap(), None);
+    assert_eq!(
+        backtester
+            .retention(stand.cx(), jiff::Timestamp::now(), &[])
+            .await
+            .unwrap(),
+        None
+    );
     assert!(backtester.retention_reads_sources());
 }
 
@@ -1944,8 +1950,23 @@ async fn data_age(stand: &Stand, sources: &[&str]) -> Result<Option<Duration>, C
     elastic::Elastic
         .backtester()
         .unwrap()
-        .retention(stand.cx(), &sources)
+        .retention(stand.cx(), jiff::Timestamp::now(), &sources)
         .await
+}
+
+/// The age is counted back from the instant given, not from the clock.
+#[tokio::test]
+async fn the_data_age_is_counted_back_from_the_instant_given() {
+    let stand = Stand::new().await;
+    stand.post_body("/old-*/_search", oldest(30)).await;
+    let now = jiff::Timestamp::now() - Duration::from_hours(25 * 24);
+    let kept = elastic::Elastic
+        .backtester()
+        .unwrap()
+        .retention(stand.cx(), now, &["old-*".to_owned()])
+        .await
+        .unwrap();
+    assert_eq!(kept, Some(Duration::from_hours(5 * 24 + 1)));
 }
 
 #[tokio::test]
@@ -3117,6 +3138,7 @@ async fn run_replay_over(
     };
     let plan = replay_plan();
     let input = ExecInput {
+        now: jiff::Timestamp::now(),
         extracted: &extracted,
         window: &window,
         budget: None,

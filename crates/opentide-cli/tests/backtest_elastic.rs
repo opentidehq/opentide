@@ -78,6 +78,17 @@ fn measure(block: &str, status: u16) -> (Json, Vec<String>) {
             ))
             .mount(&server)
             .await;
+        // Where the data starts is before the window: nothing is clipped.
+        Mock::given(method("POST"))
+            .and(body_partial_json(serde_json::json!({
+                "size": 1,
+                "sort": [{"@timestamp": {"order": "asc", "unmapped_type": "date"}}]
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "hits": {"hits": [{"_source": {"@timestamp": "2026-11-01T00:00:00Z"}}]}
+            })))
+            .mount(&server)
+            .await;
         Mock::given(method("POST"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "hits": {"total": {"value": 1, "relation": "eq"}, "hits": [

@@ -230,6 +230,7 @@ fn run_extracted(
 ) -> Result<Measurement, ExecError> {
     let window = window();
     let input = ExecInput {
+        now: Timestamp::now(),
         extracted,
         window: &window,
         budget,
@@ -1103,6 +1104,7 @@ fn a_cancelled_run_sends_nothing_and_a_cancelled_search_in_flight_is_dropped() {
     let window = window();
     let plan = two_chunks();
     let input = ExecInput {
+        now: Timestamp::now(),
         extracted: &extracted,
         window: &window,
         budget: None,
@@ -1297,6 +1299,7 @@ fn a_window_longer_than_the_retention_is_clipped_to_where_the_data_begins() {
         .collect();
     let extracted = extracted();
     let input = ExecInput {
+        now: Timestamp::now(),
         extracted: &extracted,
         window: &long,
         budget: None,
@@ -1350,6 +1353,7 @@ fn measure_clipped(skipped: u64, rows: &'static [&'static str]) -> (Measurement,
         Rig::new("planner-clipped").cx(),
         &clipped,
         ExecInput {
+            now: Timestamp::now(),
             extracted: &extracted,
             window: &requested,
             budget: None,
@@ -1425,6 +1429,7 @@ fn a_native_plan_is_measured_over_the_planners_window_not_the_executors_clock() 
         Rig::new("native-planned").cx(),
         &native,
         ExecInput {
+            now: Timestamp::now(),
             extracted: &extracted,
             window: &requested,
             budget: None,
@@ -1470,6 +1475,7 @@ fn a_kept_measurement_is_found_without_a_request_and_a_miss_is_none() {
     let extracted = extracted();
     let window = window();
     let input = |samples| ExecInput {
+        now: Timestamp::now(),
         extracted: &extracted,
         window: &window,
         budget: None,
@@ -1600,6 +1606,7 @@ fn the_key_holds_the_alert_model() {
     other.model.group_by = vec!["Account".into()];
     let window = window();
     let input = ExecInput {
+        now: Timestamp::now(),
         extracted: &other,
         window: &window,
         budget: None,
@@ -2004,6 +2011,7 @@ fn execute_runs_the_real_simulator() {
     folded.phases[0].population = 14;
     let (extracted, window) = (extracted(), window());
     let input = ExecInput {
+        now: Timestamp::now(),
         extracted: &extracted,
         window: &window,
         budget: None,
@@ -2579,6 +2587,7 @@ fn a_sampled_guardrail_is_crossed_when_the_busiest_days_upper_bound_is() {
             verified,
         });
         let input = ExecInput {
+            now: Timestamp::now(),
             extracted: &model,
             window: &window,
             budget: None,
@@ -2621,6 +2630,7 @@ fn misses(
     fake.rows = Box::new(|_, _| Ok(ok_rows(THREE_DAYS)));
     let window = window();
     let input = ExecInput {
+        now: Timestamp::now(),
         extracted,
         window: &window,
         budget: None,
@@ -2825,6 +2835,7 @@ fn a_sampled_window_starts_at_the_first_run_of_the_population_that_has_data() {
     };
     let extracted = extracted();
     let input = ExecInput {
+        now: Timestamp::now(),
         extracted: &extracted,
         window: &long,
         budget: None,
@@ -3306,6 +3317,7 @@ impl opentide_connectors::backtest::Backtester for RetentionFails {
     fn retention<'a>(
         &'a self,
         _cx: opentide_connectors::connector::TenantContext<'a>,
+        _now: Timestamp,
         _sources: &'a [String],
     ) -> opentide_connectors::connector::BoxFuture<'a, Result<Option<Duration>, ConnectorError>>
     {
@@ -3349,6 +3361,7 @@ fn run_retention(name: &str, error: fn() -> ConnectorError) -> Result<Measuremen
     let extracted = extracted();
     let window = window();
     let input = ExecInput {
+        now: Timestamp::now(),
         extracted: &extracted,
         window: &window,
         budget: None,
@@ -3456,6 +3469,7 @@ fn run_scoped_with(
     extracted.scope = scope.iter().map(|name| (*name).to_owned()).collect();
     let window = window();
     let input = ExecInput {
+        now: Timestamp::now(),
         extracted: &extracted,
         window: &window,
         budget: None,
@@ -3779,14 +3793,20 @@ fn retention_is_read_with_one_request() {
     let mut fake = fake_of(THREE_DAYS);
     fake.retention = Some(Duration::from_hours(24 * 5));
     let rig = Rig::new("read-retention");
-    let read = on_paused_clock(read_retention(&fake, rig.cx(), None, &[]));
+    let read = on_paused_clock(read_retention(&fake, rig.cx(), Timestamp::now(), None, &[]));
     assert_eq!(read, Ok(Some(Duration::from_hours(24 * 5))));
     assert_eq!(fake.retention_calls.load(Ordering::SeqCst), 1);
     let mut silent = fake_of(THREE_DAYS);
     silent.retention = None;
     let rig = Rig::new("read-retention-none");
     assert_eq!(
-        on_paused_clock(read_retention(&silent, rig.cx(), None, &[])),
+        on_paused_clock(read_retention(
+            &silent,
+            rig.cx(),
+            Timestamp::now(),
+            None,
+            &[]
+        )),
         Ok(None)
     );
 }
@@ -3810,7 +3830,13 @@ fn a_retention_that_fails_is_unknown() {
         };
         let rig = Rig::new(&format!("read-retention-{name}"));
         assert_eq!(
-            on_paused_clock(read_retention(&backtester, rig.cx(), None, &[])),
+            on_paused_clock(read_retention(
+                &backtester,
+                rig.cx(),
+                Timestamp::now(),
+                None,
+                &[]
+            )),
             Err(RetentionUnknown),
             "{name}"
         );
@@ -3822,7 +3848,13 @@ fn a_retention_that_fails_is_unknown() {
 fn a_retention_read_after_the_deadline_is_not_sent() {
     let fake = fake_of(THREE_DAYS);
     let rig = Rig::new("read-retention-late");
-    let read = on_paused_clock(read_retention(&fake, rig.cx(), Some(Duration::ZERO), &[]));
+    let read = on_paused_clock(read_retention(
+        &fake,
+        rig.cx(),
+        Timestamp::now(),
+        Some(Duration::ZERO),
+        &[],
+    ));
     assert_eq!(read, Err(RetentionUnknown));
     assert_eq!(fake.retention_calls.load(Ordering::SeqCst), 0);
 }
@@ -3835,6 +3867,7 @@ fn an_execution_given_the_retention_does_not_ask_again() {
     let extracted = extracted();
     let window = window();
     let input = || ExecInput {
+        now: Timestamp::now(),
         extracted: &extracted,
         window: &window,
         budget: None,
@@ -3882,6 +3915,52 @@ fn an_execution_given_the_retention_does_not_ask_again() {
     assert_ne!(clipped.window, window, "clipped to where the data begins");
 }
 
+/// The data starts the retention before the caller's `now`, whatever the clock
+/// says: the same execution gives the same window on any day (#5006).
+#[test]
+fn the_retention_is_counted_back_from_the_callers_now() {
+    let extracted = extracted();
+    let window = window();
+    // Data from 23:00 on 29 November: the first run that has its whole day of it
+    // reads the 30th, and runs on 1 December.
+    for (name, now, from) in [
+        ("within", "2026-12-04T01:00:00Z", window.from),
+        (
+            "clipped",
+            "2026-12-14T00:00:00Z",
+            ts("2026-12-01T00:00:00Z"),
+        ),
+    ] {
+        let mut fake = fake_of(THREE_DAYS);
+        fake.retention = Some(Duration::from_hours(24 * 14 + 1));
+        let rig = Rig::new("callers-now");
+        let input = ExecInput {
+            now: ts(now),
+            extracted: &extracted,
+            window: &window,
+            budget: None,
+            cache: &NoCache,
+            samples: 0,
+        };
+        let measured = on_paused_clock(execute_with(
+            &fake,
+            rig.cx(),
+            &folded_one(14),
+            input,
+            &per_row,
+        ))
+        .unwrap();
+        assert_eq!(
+            measured.window,
+            Window {
+                from,
+                to: window.to
+            },
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn a_retention_the_block_names_is_known_when_the_tenants_read_fails_and_says_nothing() {
     // A block that states its own retention (Defender's 30 days for its XDR
@@ -3891,6 +3970,7 @@ fn a_retention_the_block_names_is_known_when_the_tenants_read_fails_and_says_not
     own.retention = Some(Duration::from_hours(24 * 3650));
     let window = window();
     let input = || ExecInput {
+        now: Timestamp::now(),
         extracted: &own,
         window: &window,
         budget: None,
@@ -3932,6 +4012,7 @@ fn run_known(name: &str, retention: Option<Duration>) -> Measurement {
         Rig::new(name).cx(),
         &folded_one(14),
         ExecInput {
+            now: Timestamp::now(),
             extracted: &extracted,
             window: &window,
             budget: None,
@@ -3964,6 +4045,7 @@ fn a_retention_that_could_not_be_read_is_a_note_and_a_known_one_is_not() {
         Rig::new("retention-silent").cx(),
         &folded_one(14),
         ExecInput {
+            now: Timestamp::now(),
             extracted: &extracted,
             window: &window,
             budget: None,
@@ -4005,6 +4087,7 @@ fn run_samples(
     let extracted = extracted();
     let window = window();
     let input = ExecInput {
+        now: Timestamp::now(),
         extracted: &extracted,
         window: &window,
         budget: None,
@@ -4162,6 +4245,7 @@ fn a_measurement_knows_whether_the_alert_model_groups() {
     grouped.model.group_by = vec!["Account".into()];
     let window = window();
     let input = ExecInput {
+        now: Timestamp::now(),
         extracted: &grouped,
         window: &window,
         budget: None,
@@ -4209,6 +4293,7 @@ fn a_suppression_column_does_not_make_a_measurement_grouped() {
             rig.cx(),
             &folded_one(14),
             ExecInput {
+                now: Timestamp::now(),
                 extracted: &throttled,
                 window: &window,
                 budget: None,
@@ -4381,6 +4466,7 @@ fn notes_of_a_run_reading(sources: &[&str]) -> Vec<Note> {
     let extracted = extracted();
     let rig = Rig::new("clipped-by-sources");
     let input = ExecInput {
+        now: Timestamp::now(),
         extracted: &extracted,
         window: &window,
         budget: None,
