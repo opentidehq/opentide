@@ -20575,7 +20575,7 @@ exit: 0
       ],
       "deprecated": false,
       "example": "opentide explain vocab_unknown",
-      "group": false,
+      "group": true,
       "help": "Explain a diagnostic code and how to fix it\n\nPrints what the code means, an example, and how to fix it.",
       "name": "explain",
       "options": [],
@@ -20591,8 +20591,141 @@ exit: 0
       },
       "path": "explain",
       "runs_alone": true,
-      "subcommands": [],
+      "subcommands": [
+        "query"
+      ],
       "summary": "Explain a diagnostic code and how to fix it"
+    },
+    {
+      "arguments": [
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "help": "The query, in the platform's language. '-' reads it from stdin",
+          "multiple": false,
+          "name": "query",
+          "required": false,
+          "type": "string"
+        }
+      ],
+      "deprecated": false,
+      "example": "opentide explain query --platform sentinel 'SigninLogs | where ResultType != \"0\" | take 10'",
+      "group": false,
+      "help": "Explain what the engine does with a query or a rule\n\nReads the query as the platform does and says what is not in its text: what\nthe vendor does not document, what cannot be computed, and each limit that\nthe engine adds. Then it prints what the query does, stage by stage. --json\ngives the query's module (mir::1.0). It contacts no tenant.",
+      "name": "query",
+      "options": [
+        {
+          "choices": [
+            "sentinel",
+            "microsoft_defender",
+            "splunk",
+            "sentinel_one",
+            "crowdstrike",
+            "harfanglab",
+            "carbon_black_cloud",
+            "elastic",
+            "sysdig",
+            "bitdefender",
+            "graylog",
+            "exabeam",
+            "google_secops",
+            "datadog"
+          ],
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--platform"
+          ],
+          "help": "The platform the query runs on; with --rule or --file, explain only this platform's block",
+          "is_flag": false,
+          "multiple": false,
+          "name": "platform",
+          "required": false,
+          "secondary_flags": [],
+          "type": "choice"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--language"
+          ],
+          "help": "The query's language, where the platform has several or --platform is not given",
+          "is_flag": false,
+          "multiple": false,
+          "name": "language",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--rule"
+          ],
+          "help": "Explain the queries of this rule (by UUID), with when it runs and what it raises",
+          "is_flag": false,
+          "multiple": false,
+          "name": "rule",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--file"
+          ],
+          "help": "Explain the queries of the rule in this file",
+          "is_flag": false,
+          "multiple": false,
+          "name": "file",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--query-file"
+          ],
+          "help": "Read the query from this file",
+          "is_flag": false,
+          "multiple": false,
+          "name": "query_file",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--tenant"
+          ],
+          "help": "With --rule or --file: explain the rule as this tenant gets it, with its modifiers and exclusions",
+          "is_flag": false,
+          "multiple": false,
+          "name": "tenant",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        }
+      ],
+      "output_schema": null,
+      "path": "explain query",
+      "runs_alone": true,
+      "subcommands": [],
+      "summary": "Explain what the engine does with a query or a rule"
     },
     {
       "arguments": [],
@@ -20971,15 +21104,15 @@ exit: 0
       "type": "boolean"
     }
   ],
-  "message": "68 commands",
+  "message": "69 commands",
   "next_actions": [],
   "ok": true,
   "program": "opentide",
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "commands": 68,
-    "groups": 17
+    "commands": 69,
+    "groups": 18
   },
   "version": "0.28.1"
 }

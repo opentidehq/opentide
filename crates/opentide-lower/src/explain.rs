@@ -1,0 +1,776 @@
+//! A module for a person: what its query does, stage by stage, and what of it
+//! nobody knows or the query does not say.
+//!
+//! [`text`] reads top to bottom, as the rows go. It is no format: nothing reads
+//! it back, it may change with any release, and it leaves out what is as usual
+//! (the JSON has it all). [`Notes`] is the part an author
+//! has to see first.
+//!
+//! Verus: out of scope (rule 1): it prints; what the module means is what
+//! `opentide_mir` says it does
+
+use std::fmt::Write as _;
+use std::rc::Rc;
+
+use opentide_mir::{Json, Kind as Is};
+
+/// The longest expression that stays on the line of its stage.
+const LINE: usize = 90;
+
+/// Something the vendor does not say, on which the result depends.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Open {
+    /// The name of the question: `kql::mv_expand_row_limit`.
+    pub id: String,
+    /// What is not known.
+    pub reason: String,
+    /// Where the query depends on it.
+    pub at: Option<(usize, usize)>,
+}
+
+/// A part whose answer cannot be computed from the query.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Closed {
+    /// What the vendor calls it.
+    pub name: String,
+    /// `closed`, `unresolved`, `unsupported` or `dynamic`.
+    pub why: String,
+    /// Whether it is only the reading of a column as another type, which matters
+    /// where the column holds a value of a type that the query does not expect.
+    pub conversion: bool,
+    /// Where the query has it.
+    pub at: Option<(usize, usize)>,
+}
+
+/// A limit that the query does not write.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Added {
+    /// What it limits: `set max`.
+    pub of: String,
+    /// How much.
+    pub value: String,
+    /// `default`, which the rule may change, or `engine`, which it may not.
+    pub from: String,
+    /// Where it holds.
+    pub at: Option<(usize, usize)>,
+}
+
+/// What an author does not see in the query, in the order of the module.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Notes {
+    /// The open values.
+    pub open: Vec<Open>,
+    /// The boxes.
+    pub closed: Vec<Closed>,
+    /// The limits.
+    pub added: Vec<Added>,
+}
+
+/// The notes of a module.
+#[must_use]
+pub fn notes(module: &Json) -> Notes {
+    let mut notes = Notes::default();
+    // Its own stack: a module may nest deep. Each is a value, the name of its key,
+    // what it is part of, its place, and what the conversion above it converts.
+    let mut todo = vec![(module, "", String::new(), None, None::<Rc<str>>)];
+    while let Some((json, key, part, at, inside)) = todo.pop() {
+        match &json.kind {
+            Is::Object(members) => {
+                let at = place(json).or(at);
+                let inside = conversion(json).map_or(inside, |(read, _)| Some(plain(read).into()));
+                if let (Some(_), Some(id)) = (json_get(json, "open"), word(json, "id")) {
+                    let one = Open {
+                        id: id.to_owned(),
+                        reason: word(json, "reason").unwrap_or_default().to_owned(),
+                        at,
+                    };
+                    if !notes.open.contains(&one) {
+                        notes.open.push(one);
+                    }
+                }
+                if let (Some(name), Some(why)) = (word(json, "box"), word(json, "why")) {
+                    let one = Closed {
+                        name: name.to_owned(),
+                        why: why.to_owned(),
+                        // Not what it converts, which can be a box itself.
+                        conversion: inside.is_some()
+                            && matches!(listed(json, "args"), [of] if Some(plain(of).as_str()) == inside.as_deref()),
+                        at,
+                    };
+                    if !notes.closed.contains(&one) {
+                        notes.closed.push(one);
+                    }
+                }
+                if let (Some(value), Some(from @ ("default" | "engine"))) =
+                    (json_get(json, "value"), word(json, "from"))
+                {
+                    let one = Added {
+                        of: format!("{part} {key}").trim().to_owned(),
+                        value: plain(value),
+                        from: from.to_owned(),
+                        at,
+                    };
+                    if !notes.added.contains(&one) {
+                        notes.added.push(one);
+                    }
+                }
+                let part = ["node", "agg", "call"]
+                    .into_iter()
+                    .find_map(|kind| word(json, kind))
+                    .map_or(part, str::to_owned);
+                for (name, below) in members.iter().rev() {
+                    let part = match name.as_str() {
+                        "schedule" | "cap" | "suppression" | "dedup" | "trigger" | "guardrails" => {
+                            name.clone()
+                        }
+                        _ => part.clone(),
+                    };
+                    todo.push((below, name.as_str(), part, at, inside.clone()));
+                }
+            }
+            Is::List(all) => {
+                for below in all.iter().rev() {
+                    todo.push((below, key, part.clone(), at, inside.clone()));
+                }
+            }
+            _ => {}
+        }
+    }
+    notes
+}
+
+/// The module as text.
+#[must_use]
+pub fn text(module: &Json) -> String {
+    let mut page = Page(String::new());
+    if let Some(Is::Object(plans)) = json_get(module, "plans").map(|plans| &plans.kind) {
+        let named = plans.iter().filter(|(name, _)| name != "main");
+        for (name, plan) in named.chain(plans.iter().filter(|(name, _)| name == "main")) {
+            if name != "main" || plans.len() > 1 {
+                page.line(0, name);
+                page.plan(plan, 1);
+            } else {
+                page.plan(plan, 0);
+            }
+        }
+    }
+    if let Some(alert) = json_get(module, "alert").filter(|of| !matches!(of.kind, Is::Null)) {
+        page.line(0, "alert");
+        if let Is::Object(members) = &alert.kind {
+            for (name, of) in members {
+                page.line(
+                    1,
+                    &format!("{}: {}", name.replace('_', " "), setting(name, of)),
+                );
+            }
+        }
+    }
+    page.0
+}
+
+fn json_get<'j>(json: &'j Json, key: &str) -> Option<&'j Json> {
+    match &json.kind {
+        Is::Object(members) => members.iter().find(|(name, _)| name == key).map(|(_, v)| v),
+        _ => None,
+    }
+}
+
+fn word<'j>(json: &'j Json, key: &str) -> Option<&'j str> {
+    match json_get(json, key).map(|of| &of.kind) {
+        Some(Is::Str(text)) => Some(text),
+        _ => None,
+    }
+}
+
+fn listed<'j>(json: &'j Json, key: &str) -> &'j [Json] {
+    match json_get(json, key).map(|of| &of.kind) {
+        Some(Is::List(all)) => all,
+        _ => &[],
+    }
+}
+
+/// Where the query writes it: `[start, end]`.
+fn place(json: &Json) -> Option<(usize, usize)> {
+    match listed(json, "at") {
+        [from, to] => match (&from.kind, &to.kind) {
+            (Is::Int(from), Is::Int(to)) => {
+                Some((usize::try_from(*from).ok()?, usize::try_from(*to).ok()?))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Lines, each behind its margin.
+struct Page(String);
+
+impl Page {
+    fn line(&mut self, deep: usize, of: &str) {
+        let _ = writeln!(self.0, "{:1$}{of}", "", deep * 2);
+    }
+
+    /// A word before a list: on its line, or below it where the list is long.
+    fn list(&mut self, deep: usize, word: &str, all: &[String]) {
+        let one = all.join(", ");
+        if word.chars().count() + one.chars().count() < LINE {
+            self.line(deep, format!("{word} {one}").trim_end());
+        } else {
+            self.line(deep, word);
+            for of in all {
+                self.line(deep + 1, of);
+            }
+        }
+    }
+
+    /// A plan: its inputs first, as the rows go.
+    fn plan(&mut self, plan: &Json, deep: usize) {
+        // The nodes of one chain, the last first.
+        let mut chain = vec![plan];
+        while let Some(input) = chain.last().and_then(|node| json_get(node, "input")) {
+            chain.push(input);
+        }
+        for node in chain.into_iter().rev() {
+            self.node(node, deep);
+        }
+    }
+
+    fn node(&mut self, node: &Json, deep: usize) {
+        let kind = word(node, "node").unwrap_or("rows");
+        let name = |key: &str| json_get(node, key).map(bare).unwrap_or_default();
+        let and = |name: &str| json_get(node, name).map(plain).unwrap_or_default();
+        match kind {
+            "source" => self.line(
+                deep,
+                &format!("rows of {}{}", name("name"), rest(node, &["name"])),
+            ),
+            "ref" => self.line(deep, &format!("rows of the plan {}", name("plan"))),
+            "filter" => {
+                self.line(deep, &format!("where{}", rest(node, &["where"])));
+                if let Some(of) = json_get(node, "where") {
+                    self.predicate(of, deep + 1);
+                }
+            }
+            "map" => {
+                let set = pairs(node, "set");
+                if !set.is_empty() {
+                    self.list(deep, "set", &set);
+                }
+                for key in ["keep", "keep_like", "drop", "drop_like"] {
+                    if json_get(node, key).is_some() {
+                        let word = key.replace('_', " columns ");
+                        self.list(deep, &word, &items(node, key));
+                    }
+                }
+                let more = rest(node, &["set", "keep", "keep_like", "drop", "drop_like"]);
+                if !more.is_empty() {
+                    self.line(deep, more.trim_start());
+                }
+            }
+            "group" | "window" => {
+                let key = if kind == "group" { "keys" } else { "partition" };
+                let by = if kind == "group" {
+                    pairs(node, key)
+                } else {
+                    items(node, key)
+                };
+                if by.is_empty() {
+                    self.line(deep, &format!("{kind} of all rows"));
+                } else {
+                    self.list(deep, &format!("{kind} by"), &by);
+                }
+                for of in listed(node, "aggs") {
+                    self.line(deep + 1, &aggregate(of));
+                }
+                let more = rest(node, &[key, "aggs"]);
+                if !more.is_empty() {
+                    self.line(deep + 1, more.trim_start());
+                }
+            }
+            "keep" => {
+                let by = items(node, "order");
+                let mut said = format!("keep the first {}", and("n"));
+                if !listed(node, "per").is_empty() {
+                    let _ = write!(said, " of each {}", items(node, "per").join(", "));
+                }
+                if by.is_empty() {
+                    said.push_str(", which the engine picks");
+                } else {
+                    let _ = write!(said, " by {}", by.join(", "));
+                }
+                said.push_str(&rest(node, &["n", "per", "order"]));
+                self.line(deep, &said);
+            }
+            _ => self.other(node, kind, deep),
+        }
+    }
+
+    /// A node that joins others, or is rare: its keys as they are, and each
+    /// plan and predicate in it below.
+    fn other(&mut self, node: &Json, kind: &str, deep: usize) {
+        self.line(deep, kind);
+        let Is::Object(members) = &node.kind else {
+            return;
+        };
+        for (name, of) in members {
+            match name.as_str() {
+                "node" | "at" | "via" | "input" => {}
+                "left" | "right" | "plan" | "link" if json_get(of, "node").is_some() => {
+                    self.line(deep + 1, name);
+                    self.plan(of, deep + 2);
+                }
+                "inputs" => {
+                    for (number, of) in listed(node, "inputs").iter().enumerate() {
+                        self.line(deep + 1, &format!("input {number}"));
+                        self.plan(of, deep + 2);
+                    }
+                }
+                "steps" | "until" => {
+                    let steps = match &of.kind {
+                        Is::List(all) => all.as_slice(),
+                        _ => std::slice::from_ref(of),
+                    };
+                    for step in steps {
+                        let more = rest(step, &["name", "input", "where"]);
+                        let called = word(step, "name").unwrap_or_default();
+                        self.line(deep + 1, format!("{name} {called}{more}").trim_end());
+                        if let Some(input) = json_get(step, "input") {
+                            self.plan(input, deep + 2);
+                        }
+                        if let Some(of) = json_get(step, "where") {
+                            self.line(deep + 2, "where");
+                            self.predicate(of, deep + 3);
+                        }
+                    }
+                }
+                "where" => {
+                    self.line(deep + 1, "where");
+                    self.predicate(of, deep + 2);
+                }
+                "aggs" => {
+                    for of in listed(node, "aggs") {
+                        self.line(deep + 1, &aggregate(of));
+                    }
+                }
+                _ => {
+                    let said = format!("{}: {}", name.replace('_', " "), setting(name, of));
+                    self.line(deep + 1, &said);
+                }
+            }
+        }
+    }
+
+    fn predicate(&mut self, of: &Json, deep: usize) {
+        let whole = plain(of);
+        if whole.chars().count() <= LINE {
+            self.line(deep, &whole);
+            return;
+        }
+        for (key, says) in [("all", "all of"), ("any", "any of")] {
+            if json_get(of, key).is_some() {
+                self.line(deep, says);
+                for part in listed(of, key) {
+                    self.predicate(part, deep + 1);
+                }
+                return;
+            }
+        }
+        if let Some(part) = json_get(of, "not") {
+            self.line(deep, "not");
+            self.predicate(part, deep + 1);
+            return;
+        }
+        // One test: what it tests, then its values, however many.
+        if let Some(tested) = json_get(of, "test") {
+            let values = values(of);
+            if values.len() > 1 {
+                self.line(
+                    deep,
+                    &format!("{} {}{}", plain(tested), operator(of, true), options(of)),
+                );
+                let mut row = String::new();
+                for value in values {
+                    if !row.is_empty() && row.chars().count() + value.chars().count() > LINE {
+                        self.line(deep + 1, row.trim_end());
+                        row.clear();
+                    }
+                    row.push_str(&value);
+                    row.push_str(", ");
+                }
+                self.line(deep + 1, row.trim_end_matches(", "));
+                return;
+            }
+        }
+        self.line(deep, &whole);
+    }
+}
+
+/// The keys of an object that its line has not said yet.
+fn rest(of: &Json, said: &[&str]) -> String {
+    let Is::Object(members) = &of.kind else {
+        return String::new();
+    };
+    let more: Vec<String> = members
+        .iter()
+        .filter(|(name, _)| {
+            !matches!(
+                name.as_str(),
+                "node" | "input" | "at" | "via" | "agg" | "call"
+            ) && !said.contains(&name.as_str())
+        })
+        .map(|(name, of)| format!("{}: {}", name.replace('_', " "), setting(name, of)))
+        .collect();
+    if more.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", more.join(", "))
+    }
+}
+
+/// `[name, term]` pairs: `name = term`, or the name alone for a column that
+/// keeps it.
+fn pairs(of: &Json, key: &str) -> Vec<String> {
+    listed(of, key)
+        .iter()
+        .map(|pair| match &pair.kind {
+            Is::List(two) => match two.as_slice() {
+                [name, term] => {
+                    let (name, term) = (bare(name), plain(term));
+                    if name == term {
+                        name
+                    } else {
+                        format!("{name} = {term}")
+                    }
+                }
+                _ => plain(pair),
+            },
+            _ => plain(pair),
+        })
+        .collect()
+}
+
+fn items(of: &Json, key: &str) -> Vec<String> {
+    listed(of, key).iter().map(bare).collect()
+}
+
+/// A name without its quotes, and anything else as [`plain`] has it.
+fn bare(of: &Json) -> String {
+    match &of.kind {
+        Is::Str(name) => name.clone(),
+        _ => plain(of),
+    }
+}
+
+/// An option: a word of the module's own is bare, and a text of the query, which
+/// may hold anything, keeps its quotes.
+fn setting(name: &str, of: &Json) -> String {
+    match name {
+        "pattern" | "flags" | "separator" | "text" | "title" => plain(of),
+        _ => bare(of),
+    }
+}
+
+fn aggregate(of: &Json) -> String {
+    let what = json_get(of, "of").map(plain).unwrap_or_default();
+    format!(
+        "{} = {}({what}){}",
+        word(of, "name").unwrap_or_default(),
+        word(of, "agg").unwrap_or_default(),
+        rest(of, &["name", "of"])
+    )
+}
+
+/// The values a test compares with; those of a constant list are its own.
+fn values(test: &Json) -> Vec<String> {
+    match listed(test, "values") {
+        [one] => match json_get(one, "const").map(|of| &of.kind) {
+            Some(Is::List(all)) => all.iter().map(plain).collect(),
+            _ => vec![plain(one)],
+        },
+        all => all.iter().map(plain).collect(),
+    }
+}
+
+/// What a test does, and each thing that is not as usual about it.
+fn operator(test: &Json, several: bool) -> String {
+    let negated = is_negated(test);
+    let name = json_get(test, "op").map(bare).unwrap_or_default();
+    let (plain, opposite) = match name.as_str() {
+        "eq" if several => ("is", "is not"),
+        "eq" => ("=", "!="),
+        "lt" => ("<", "not <"),
+        "le" => ("<=", "not <="),
+        "gt" => (">", "not >"),
+        "ge" => (">=", "not >="),
+        "prefix" => ("starts with", "does not start with"),
+        "suffix" => ("ends with", "does not end with"),
+        "contains" => ("contains", "does not contain"),
+        "glob" => ("is like", "is not like"),
+        "regex" => ("matches", "does not match"),
+        "word" => ("has the word", "does not have the word"),
+        "cidr" => ("is in the network", "is not in the network"),
+        other => (other, "not"),
+    };
+    let mut said = match (negated, opposite) {
+        (false, _) => plain.to_owned(),
+        (true, "not") => format!("not {plain}"),
+        (true, opposite) => opposite.to_owned(),
+    };
+    if several {
+        said.push_str(match word(test, "match") {
+            Some("all") => " all of",
+            _ => " any of",
+        });
+    }
+    said
+}
+
+/// Whether a test is for the opposite. Its `missing` is of the whole, so what is
+/// said of a missing value stands outside.
+fn is_negated(test: &Json) -> bool {
+    matches!(
+        json_get(test, "negated").map(|of| &of.kind),
+        Some(Is::Bool(true))
+    )
+}
+
+/// A term, a predicate or a setting, on one line.
+fn plain(of: &Json) -> String {
+    let get = |key: &str| json_get(of, key);
+    match &of.kind {
+        Is::Null => return "missing".to_owned(),
+        Is::Bool(it) => return it.to_string(),
+        Is::Int(it) => return it.to_string(),
+        Is::Huge(minus, digits) => return format!("{}{digits}", if *minus { "-" } else { "" }),
+        Is::Real(bits) => return f64::from_bits(*bits).to_string(),
+        Is::Str(it) => return format!("{it:?}"),
+        Is::List(all) => {
+            let all: Vec<String> = all.iter().map(plain).collect();
+            return format!("[{}]", all.join(", "));
+        }
+        Is::Object(_) => {}
+    }
+    let joined = |key: &str, by: &str| {
+        let all: Vec<String> = listed(of, key)
+            .iter()
+            .map(|part| {
+                if json_get(part, "all").or(json_get(part, "any")).is_some() {
+                    format!("({})", plain(part))
+                } else {
+                    plain(part)
+                }
+            })
+            .collect();
+        all.join(by)
+    };
+    if let Some(name) = word(of, "field") {
+        let side = word(of, "of")
+            .map(|side| format!("{side}."))
+            .unwrap_or_default();
+        return format!("{side}{name}");
+    }
+    if let Some(it) = get("const") {
+        return match word(of, "type") {
+            Some("time" | "duration" | "ip" | "real") => bare(it),
+            _ => plain(it),
+        };
+    }
+    if let Some(id) = get("open").and(word(of, "id")) {
+        return not_known(of, id);
+    }
+    if let (Some(value), Some(from)) = (get("value"), word(of, "from")) {
+        let from = if from == "rule" { "" } else { from };
+        let sign = if from.is_empty() { "" } else { " by " };
+        return format!("{}{sign}{from}", bare(value));
+    }
+    if let Some(name) = word(of, "box") {
+        let all: Vec<String> = listed(of, "args").iter().map(plain).collect();
+        return format!("<{name}({}), not computed>", all.join(", "));
+    }
+    if get("all").is_some() {
+        return joined("all", " and ");
+    }
+    if get("any").is_some() {
+        return joined("any", " or ");
+    }
+    if let Some(part) = get("not") {
+        return format!("not ({})", plain(part));
+    }
+    if let Some(part) = get("settle") {
+        return format!("({}, else false)", plain(part));
+    }
+    if let Some(part) = get("present") {
+        return format!("{} is present", plain(part));
+    }
+    if let Some(part) = get("lit").or(get("truth")).or(get("bool")).or(get("run")) {
+        return bare(part);
+    }
+    if let Some(tested) = get("test") {
+        return tests(of, tested);
+    }
+    if let Some(name) = word(of, "call") {
+        return called(of, name);
+    }
+    if let Some((read, to)) = conversion(of) {
+        return format!("{} as {to}", plain(read));
+    }
+    if get("choose").is_some() {
+        return choice(of);
+    }
+    if let Some(by) = get("by").filter(|_| get("dir").is_some()) {
+        let down = if word(of, "dir") == Some("desc") {
+            " downwards"
+        } else {
+            ""
+        };
+        return format!("{}{down}{}", plain(by), rest(of, &["by", "dir"]));
+    }
+    let more = rest(of, &[]);
+    format!(
+        "{{{}}}",
+        more.trim_start_matches(" (").trim_end_matches(')')
+    )
+}
+
+/// A value that no document of the vendor gives.
+fn not_known(of: &Json, id: &str) -> String {
+    let like = json_get(of, "example")
+        .map(|of| format!(", such as {}", plain(of)))
+        .or_else(|| {
+            let ways = listed(of, "open");
+            (!ways.is_empty()).then(|| {
+                let ways: Vec<String> = ways.iter().map(plain).collect();
+                format!(": {}", ways.join(" or "))
+            })
+        })
+        .unwrap_or_default();
+    format!("<not known, {id}{like}>")
+}
+
+/// A call, with the signs of arithmetic where it has two operands.
+fn called(of: &Json, name: &str) -> String {
+    let all: Vec<String> = listed(of, "args").iter().map(plain).collect();
+    let sign = match name {
+        "add" => " + ",
+        "subtract" => " - ",
+        "multiply" => " * ",
+        _ => "",
+    };
+    let more = rest(of, &["args"]);
+    if !sign.is_empty() && all.len() == 2 && more.is_empty() {
+        return format!("({})", all.join(sign));
+    }
+    format!("{name}({}){more}", all.join(", "))
+}
+
+/// A value that depends on tests.
+fn choice(of: &Json) -> String {
+    let mut said = String::from("(");
+    for case in listed(of, "choose") {
+        if let Is::List(two) = &case.kind
+            && let [when, then] = two.as_slice()
+        {
+            let _ = write!(said, "if {} then {}, ", plain(when), plain(then));
+        }
+    }
+    let other = json_get(of, "else").map_or_else(|| "missing".to_owned(), plain);
+    let _ = write!(said, "else {other})");
+    said
+}
+
+/// A value that is only read as another type, whatever type it has: the value,
+/// and the type. A lowering writes one for each column whose type the query does
+/// not say, with a case for each type the column may have.
+fn conversion(of: &Json) -> Option<(&Json, &str)> {
+    let [first, ..] = listed(of, "choose") else {
+        return None;
+    };
+    let Is::List(two) = &first.kind else {
+        return None;
+    };
+    let tested = json_get(two.first()?, "test")?;
+    let [read] = (word(tested, "call") == Some("type_of")).then(|| listed(tested, "args"))? else {
+        return None;
+    };
+    let same = plain(read);
+    let mut to = None;
+    // Every value it may give is that one, converted, or is none.
+    let mut todo = vec![of];
+    while let Some(one) = todo.pop() {
+        if json_get(one, "choose").is_some() {
+            for case in listed(one, "choose") {
+                let Is::List(two) = &case.kind else {
+                    return None;
+                };
+                todo.push(two.get(1)?);
+            }
+            todo.extend(json_get(one, "else"));
+        } else if matches!(word(one, "call"), Some("cast" | "coalesce")) {
+            to = to.or(word(one, "to"));
+            todo.extend(listed(one, "args"));
+        } else if word(one, "box").is_some() {
+            todo.extend(listed(one, "args"));
+        } else if json_get(one, "const").is_none() && plain(one) != same {
+            return None;
+        }
+    }
+    Some((read, to.unwrap_or("string")))
+}
+
+/// A test on one line, with each option that changes what it means.
+fn tests(of: &Json, tested: &Json) -> String {
+    let values = values(of);
+    let several = values.len() != 1;
+    let mut said = format!("{} {}", plain(tested), operator(of, several));
+    if several {
+        let _ = write!(said, " [{}]", values.join(", "));
+    } else {
+        let _ = write!(said, " {}", values.join(", "));
+    }
+    said.push_str(&options(of));
+    said
+}
+
+/// The options of a test that change what it means.
+fn options(of: &Json) -> String {
+    let mut more = Vec::new();
+    match json_get(of, "case").map(bare).as_deref() {
+        None | Some("exact") => {}
+        Some("ascii") => more.push("any case of a to z".to_owned()),
+        Some("simple" | "full") => more.push("any case".to_owned()),
+        Some(other) => more.push(format!("case: {other}")),
+    }
+    for key in [
+        "as",
+        "elements",
+        "dialect",
+        "flags",
+        "span",
+        "part",
+        "wildcards",
+    ] {
+        match json_get(of, key).map(bare) {
+            None => {}
+            Some(usual)
+                if matches!(
+                    (key, usual.as_str()),
+                    ("part" | "elements", "whole")
+                        | ("elements", "any")
+                        | ("span", "part")
+                        | ("flags", "")
+                ) => {}
+            Some(value) => more.push(format!("{key}: {value}")),
+        }
+    }
+    match json_get(of, "missing").map(bare).as_deref() {
+        // As a filter has it without a word: such a row does not pass.
+        None | Some("false" | "unknown") => {}
+        Some("true") => more.push("true without a value".to_owned()),
+        Some(other) => more.push(format!("without a value: {other}")),
+    }
+    if more.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", more.join(", "))
+    }
+}

@@ -79,6 +79,17 @@ pub fn profile() -> Result<&'static Profile, &'static Wrong> {
 ///
 /// When it does not parse, or has no query.
 pub fn lower(source: &str, dialect: Dialect) -> Result<Lowered, Refused> {
+    lower_for(source, dialect, &[])
+}
+
+/// [`lower`] for a rule whose alert level reads some columns of the result: they
+/// count as columns that the query names, so that a text among them is `""` where
+/// an event has none, as it is on the platform.
+///
+/// # Errors
+///
+/// As [`lower`].
+pub fn lower_for(source: &str, dialect: Dialect, reads: &[&str]) -> Result<Lowered, Refused> {
     let profile = profile().map_err(|wrong| Refused::Syntax(None, wrong.to_string()))?;
     let Some(root) = opentide_kql::inspect::syntax_tree(source) else {
         let first = opentide_kql::analyze(source, dialect)
@@ -99,7 +110,7 @@ pub fn lower(source: &str, dialect: Dialect) -> Result<Lowered, Refused> {
     let Some(last) = queries.last() else {
         return Err(Refused::Empty);
     };
-    let mut names = BTreeSet::new();
+    let mut names: BTreeSet<String> = reads.iter().map(|name| (*name).to_owned()).collect();
     for token in file
         .syntax()
         .descendants_with_tokens()

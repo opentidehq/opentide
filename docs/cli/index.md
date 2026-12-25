@@ -35,7 +35,7 @@ Run `opentide --help` for the live command tree.
 | [`tui`](./tui.md) | Terminal UI: catalogue tree, YAML and diagnostics, ATT&CK coverage, validate / generate / deploy dry run |
 | [`new`](./new.md) | Scaffold a threat, objective or rule from the generated template |
 | [`doctor`](./doctor.md) | Check the installation, the workspace and its integrations |
-| [`explain`](./explain.md) | What a diagnostic code means, an example, and how to fix it ([every code](./diagnostics.md)) |
+| [`explain`](./explain.md) | What a diagnostic code means, an example, and how to fix it ([every code](./diagnostics.md)); what a query or a rule does ([`explain query`](./explain.md#a-query-or-a-rule)) |
 | [`commands`](./commands.md) | Every command with its options, defaults and an example; `--json` for the tree |
 | [`mcp`](./mcp.md) | Stdio MCP server (`mcp start`); the editor owns the process. Tools and resources: [MCP](../mcp/index.md) |
 | [`lsp`](./lsp.md) | Language server for editors (`lsp start`) |

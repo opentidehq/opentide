@@ -41,6 +41,7 @@ Transport: **stdio** (standard MCP over stdin/stdout).
 | Validate a rule, with positions and fixes | `validate_rule`, `validation_report` |
 | What a diagnostic code means | `explain` |
 | Check queries against the tenant | `validate_query` with `live: true` |
+| What a query or a rule does, hidden defaults and limits included | `explain_query` |
 | Run a read-only query, get rows | `run_query` with `live: true` |
 | Deploy (dry-run default) | `deploy_rule` |
 | Deployment state | `deployment_status` |

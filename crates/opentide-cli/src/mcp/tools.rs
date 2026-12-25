@@ -127,6 +127,7 @@ fn answer(name: &str, arguments: &Map<String, Value>, context: &Context<'_>) -> 
             };
             queries::validate_query(&request, context).map(Payload::One)
         })(),
+        "explain_query" => explain_query(&args, context).map(Payload::One),
         "run_query" => (|| {
             let request = queries::QueryRun {
                 query: args.required("query")?,
@@ -155,6 +156,18 @@ fn answer(name: &str, arguments: &Map<String, Value>, context: &Context<'_>) -> 
         // A tool that raised is reported as an error result naming it.
         Err(message) => error_result(&format!("Error executing tool {name}: {message}")),
     }
+}
+
+/// `explain_query`'s arguments: a query, or a rule.
+fn explain_query(args: &Args<'_>, context: &Context<'_>) -> Result<Json, String> {
+    let request = queries::QueryExplained {
+        query: args.string("query", "")?,
+        platform: args.string("platform", "")?,
+        language: args.string("language", "")?,
+        rule: args.string("rule", "")?,
+        tenant: args.string("tenant", "")?,
+    };
+    queries::explain_query(&request, context)
 }
 
 /// `deploy_rule`'s arguments; `platform` may be left out.
@@ -231,6 +244,8 @@ pub fn failed_result(payload: &Json) -> Value {
 ///   A verdict is the answer, `valid: false` included: the offline check of an
 ///   invalid query, and a live check every tenant answered (the MCP payload
 ///   adds `valid` to it).
+/// - `explain_query`: nothing was explained (an argument is refused, the rule is not
+///   found, or no query of it has a module).
 /// - `run_query`: the call failed (`status: "failed"`, `supported: false`): it
 ///   did not run, or no tenant answered it. A call that failed on some tenants
 ///   and answered on others is a failure too: its rows are in the payload.
@@ -255,6 +270,7 @@ fn is_failure(name: &str, payload: &Json) -> bool {
             flag("supported") == Some(false)
                 || (text("status") == Some("failed") && flag("valid") != Some(false))
         }
+        "explain_query" => text("status") == Some("failed"),
         "run_query" => flag("supported") == Some(false) || text("status") == Some("failed"),
         backtest::TOOL => backtest::is_failure(payload),
         "deploy_rule" => text("action") == Some("error"),

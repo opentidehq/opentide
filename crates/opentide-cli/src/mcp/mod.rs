@@ -92,6 +92,7 @@ pub const TOOLS: &[&str] = &[
     "validation_report",
     "explain",
     "validate_query",
+    "explain_query",
     "run_query",
     "deploy_rule",
     "deployment_status",

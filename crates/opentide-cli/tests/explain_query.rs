@@ -1,0 +1,248 @@
+//! `opentide explain query` (#4524): what a query or a rule does, as text and as
+//! its module of the detection MIR, and what the command refuses. Each runs
+//! in-process on a copy of the tide corpus (`common/replay.rs`).
+
+#![cfg(unix)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a broken fixture is a failure"
+)]
+
+#[path = "common/cli.rs"]
+mod cli;
+#[path = "common/isolate.rs"]
+mod isolate;
+#[path = "common/replay.rs"]
+mod replay;
+use cli::{Cli, Ran};
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+const SENTINEL_UUID: &str = "00000000-0000-4000-8003-000000000001";
+
+/// A copy of the tide corpus; the directory that holds it and the workspace.
+fn corpus() -> (tempfile::TempDir, PathBuf) {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = std::fs::canonicalize(scratch.path()).unwrap().join("ws");
+    replay::fixture("tide-corpus", &ws);
+    (scratch, ws)
+}
+
+/// Runs `opentide explain query <words>`.
+fn explain(cwd: &Path, words: &[&str]) -> Ran {
+    let words: Vec<&str> = ["explain", "query"].iter().chain(words).copied().collect();
+    Cli::at(cwd).home().run(&words)
+}
+
+/// The document of `opentide --json explain query <words>`.
+fn document(cwd: &Path, words: &[&str]) -> (Value, i32) {
+    let words: Vec<&str> = ["--json", "explain", "query"]
+        .iter()
+        .chain(words)
+        .copied()
+        .collect();
+    let ran = Cli::at(cwd).home().run(&words);
+    (ran.json(), ran.code)
+}
+
+/// A file of the workspace.
+fn write(ws: &Path, name: &str, text: &str) {
+    let path = ws.join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+#[test]
+fn a_query_is_explained_as_text() {
+    let (_scratch, ws) = corpus();
+    let ran = explain(
+        &ws,
+        &[
+            "--platform",
+            "sentinel",
+            "SigninLogs | summarize n=count() by UserPrincipalName | where n > 5",
+        ],
+    );
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    for line in [
+        "sentinel · kql",
+        "rows of SigninLogs",
+        "group by UserPrincipalName",
+        "n > 5",
+    ] {
+        assert!(ran.stdout.contains(line), "{line}: {}", ran.stdout);
+    }
+}
+
+#[test]
+fn the_document_has_the_module_and_places_in_characters() {
+    let (_scratch, ws) = corpus();
+    // The é is two bytes and one column.
+    let query = "SigninLogs\n| where 'é' != '' and rand() > 0.5";
+    let (document, code) = document(&ws, &["--platform", "sentinel", query]);
+    assert_eq!(code, 0, "{document}");
+    let one = &document["queries"][0];
+    assert_eq!(one["language"], "kql");
+    assert_eq!(one["query"], query);
+    assert_eq!(one["module"]["mir"], "1.0");
+    assert_eq!(one["reason"], Value::Null);
+    assert_eq!(document["rule"], Value::Null);
+    let rand = &one["not_computed"][0];
+    assert_eq!(rand["name"], "rand", "{one}");
+    assert_eq!(rand["conversion"], false, "{one}");
+    assert_eq!(
+        [
+            &rand["line"],
+            &rand["column"],
+            &rand["end_line"],
+            &rand["end_column"]
+        ],
+        [&json!(2), &json!(23), &json!(2), &json!(29)],
+        "{one}"
+    );
+}
+
+#[test]
+fn a_rule_has_its_alert_level() {
+    let (_scratch, ws) = corpus();
+    for words in [
+        ["--rule", SENTINEL_UUID],
+        ["--file", "objects/rules/rule-0001-sentinel-kql.yaml"],
+    ] {
+        let (document, code) = document(&ws, &words);
+        assert_eq!(code, 0, "{document}");
+        assert_eq!(document["rule"]["uuid"], SENTINEL_UUID);
+        let one = &document["queries"][0];
+        assert_eq!(
+            one["module"]["alert"]["schedule"]["lookback"]["value"], "2h",
+            "{one}"
+        );
+        assert_eq!(one["missing"], json!([]), "{one}");
+        // The five minutes that Sentinel waits are nowhere in the rule.
+        assert_eq!(one["limits"][0]["from"], "engine", "{one}");
+    }
+}
+
+#[test]
+fn a_query_comes_from_a_file_or_from_stdin() {
+    let (_scratch, ws) = corpus();
+    write(&ws, "hunt.cql", "#event_simpleName=ProcessRollup2\n");
+    let (from_file, code) = document(&ws, &["--query-file", "hunt.cql"]);
+    assert_eq!(code, 0, "{from_file}");
+    assert_eq!(from_file["queries"][0]["language"], "cql");
+    let (missing, code) = document(&ws, &["--query-file", "none.cql"]);
+    assert_eq!(code, 2, "{missing}");
+}
+
+#[test]
+fn what_it_cannot_explain_is_refused_with_the_reason() {
+    let (_scratch, ws) = corpus();
+    for (words, code, says) in [
+        (&[][..], 2, "nothing to explain"),
+        (&["index=main"], 2, "which language"),
+        (&["--platform", "sentinel", " "], 2, "the query is empty"),
+        (
+            &["--platform", "sentinel", "--language", "spl", "index=main"],
+            2,
+            "not spl",
+        ),
+        (
+            &["--platform", "sentinel", "--tenant", "x", "SigninLogs"],
+            2,
+            "--tenant is for --rule and --file",
+        ),
+        (
+            &["--rule", SENTINEL_UUID, "--language", "kql"],
+            2,
+            "a rule's block says its own",
+        ),
+        (
+            &["--rule", SENTINEL_UUID, "--platform", "splunk"],
+            2,
+            "has no splunk configuration",
+        ),
+        (
+            &["--rule", SENTINEL_UUID, "--tenant", "nowhere"],
+            2,
+            "no tenant named",
+        ),
+        (
+            &["--rule", SENTINEL_UUID, "SigninLogs"],
+            2,
+            "cannot be combined",
+        ),
+        (
+            &["--platform", "sentinel", "SigninLogs | where"],
+            1,
+            "does not parse",
+        ),
+        (
+            &["--platform", "bitdefender", "rule a"],
+            1,
+            "no module for yara",
+        ),
+    ] {
+        let (document, ended) = document(&ws, words);
+        assert_eq!(ended, code, "{words:?}: {document}");
+        let message = document["message"].as_str().unwrap();
+        assert!(message.contains(says), "{words:?}: {message}");
+        assert_eq!(document["ok"], false, "{words:?}");
+    }
+}
+
+/// HarfangLab's block is explained as the Sigma document that a deploy writes.
+#[test]
+fn a_harfanglab_rule_is_explained_as_its_sigma() {
+    let (_scratch, ws) = corpus();
+    let rule = "objects/rules/rule-0007-harfanglab-deploy-only.yaml";
+    let (document, ended) = document(&ws, &["--file", rule]);
+    assert_eq!(ended, 0, "{document}");
+    let one = &document["queries"][0];
+    assert_eq!(one["language"], "sigma");
+    assert!(
+        one["query"]
+            .as_str()
+            .unwrap()
+            .contains("condition: selection"),
+        "{one}"
+    );
+    assert!(one["module"].to_string().contains("cmd.exe"), "{one}");
+    assert_eq!(one["module"]["alert"]["unit"], "event", "{one}");
+}
+
+/// The definition of a macro on the one tenant the rule deploys to.
+#[test]
+fn a_splunk_macro_is_read_from_the_workspace() {
+    let (_scratch, ws) = corpus();
+    let config = std::fs::read_to_string(ws.join(".opentide/configurations/platforms/splunk.toml"));
+    let mut text = config.unwrap_or_default();
+    if !text.contains("[[tenants]]") {
+        text.push_str(
+            "\n[[tenants]]\nname = \"one\"\n[tenants.setup]\nurl = \"https://splunk.example\"\napp = \"search\"\n",
+        );
+    }
+    text.push_str(
+        "\n[[macros]]\nname = \"admins\"\ndefinition = \"user=root\"\ntenants = [\"one\"]\n",
+    );
+    write(&ws, ".opentide/configurations/platforms/splunk.toml", &text);
+    let rule = ws.join("objects/rules/rule-0003-splunk-spl.yaml");
+    let written = std::fs::read_to_string(&rule).unwrap();
+    std::fs::write(&rule, written.replace("index=main", "index=main `admins`")).unwrap();
+    let (document, code) = document(&ws, &["--file", "objects/rules/rule-0003-splunk-spl.yaml"]);
+    assert_eq!(code, 0, "{document}");
+    let one = &document["queries"][0];
+    assert!(one["query"].as_str().unwrap().contains("`admins`"), "{one}");
+    assert_eq!(one["not_computed"], json!([]), "{one}");
+    assert!(one["module"].to_string().contains("\"root\""), "{one}");
+}
+
+/// The options that name a query do not take the code of `opentide explain <code>`.
+#[test]
+fn a_code_is_still_explained() {
+    let (_scratch, ws) = corpus();
+    let ran = Cli::at(&ws).home().run(&["explain", "vocab_unknown"]);
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert!(ran.stdout.contains("vocab_unknown"), "{}", ran.stdout);
+}
