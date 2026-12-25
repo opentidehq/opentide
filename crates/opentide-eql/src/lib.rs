@@ -46,6 +46,8 @@ mod nav;
 mod parsed;
 #[doc(hidden)]
 pub mod parser;
+#[doc(hidden)]
+pub mod reading;
 mod regex;
 #[doc(hidden)]
 pub mod syntax;

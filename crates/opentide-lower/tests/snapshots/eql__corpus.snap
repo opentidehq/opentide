@@ -1,0 +1,10 @@
+---
+source: crates/opentide-lower/tests/common/mod.rs
+---
+26 queries: 13 with neither, 4 with a box, 9 with an open value
+     9  open eql:ties
+     2  open eql:maxspan
+     1  box 'C:\Windows' (unsupported)
+     1  box descendant of [process where true] (unsupported)
+     1  box join (unsupported)
+     1  box unique (unsupported)

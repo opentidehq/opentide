@@ -76,6 +76,12 @@ BY_HAND = {
             "(scripts/ci/fuzz_history.py)"
         ),
     },
+    **{
+        f"crates/opentide-lower/tests/languages/{language}.rs": {
+            "every_public_rule_lowers": "reads Elastic's rules, which are not ours to ship",
+        }
+        for language in ("eql", "esql")
+    },
     "crates/opentide-parse/tests/token_cache.rs": {
         "regenerate_colliding_names": "a long search that regenerates test data",
     },

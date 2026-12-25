@@ -1,0 +1,127 @@
+# EQL's functions (#4520). One that is a condition is asked of the index where
+# it compares a field with a literal, and of a script otherwise.
+
+profile = "eql/1"
+language = "eql"
+
+[[row]]
+of = "function"
+names = ["add"]
+gives = "long"
+term = '{"call": "add", "args": [{"arg": 0}, {"arg": 1}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-function-ref#eql-fn-add and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["subtract"]
+gives = "long"
+term = '{"call": "subtract", "args": [{"arg": 0}, {"arg": 1}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-function-ref#eql-fn-subtract and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["multiply"]
+gives = "long"
+term = '{"call": "multiply", "args": [{"arg": 0}, {"arg": 1}]}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-function-ref#eql-fn-multiply and Elasticsearch 9.5.6"
+
+[[row]]
+of = "function"
+names = ["divide"]
+code = "`divide`, cut toward zero for two whole numbers. Open where a type is not known, and a box where the divisor is not a number the query writes: by zero the query fails."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-function-ref#eql-fn-divide and Elasticsearch 9.5.6: 7 / 2 is 3, 7 / 2.0 is 3.5"
+
+[[row]]
+of = "function"
+names = ["modulo"]
+code = "`modulo` with the sign of the dividend; a box where the divisor is not a number the query writes."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-function-ref#eql-fn-modulo and Elasticsearch 9.5.6: -3 % 2 is -1"
+
+[[row]]
+of = "function"
+names = ["length"]
+gives = "long"
+term = '{"call": "length", "args": [{"arg": 0}], "unit": "utf16"}'
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-function-ref#eql-fn-length and Elasticsearch 9.5.6: a character outside the first plane counts twice"
+
+[[row]]
+of = "function"
+names = ["startsWith"]
+code = "`prefix`."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-function-ref#eql-fn-startswith and Elasticsearch 9.5.6: a list is met by any of its values"
+
+[[row]]
+of = "function"
+names = ["endsWith"]
+code = "`suffix`; a text with `*`, `?` or `\\` beside a field is a `glob`."
+status = "measured"
+source = 'https://www.elastic.co/docs/reference/query-languages/eql/eql-function-ref#eql-fn-endswith and Elasticsearch 9.5.6: endsWith(s, "X*c") finds aXbXc, because the index is asked for the pattern *X*c'
+
+[[row]]
+of = "function"
+names = ["stringContains"]
+code = "`contains`; a text with `*`, `?` or `\\` beside a field is a `glob`."
+status = "measured"
+source = 'https://www.elastic.co/docs/reference/query-languages/eql/eql-function-ref#eql-fn-stringcontains and Elasticsearch 9.5.6: stringContains(s, "a*c") finds aXbXc and stringContains(s, "y\\z") does not find y\z'
+
+[[row]]
+of = "function"
+names = ["cidrMatch"]
+code = "`cidr`."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-function-ref#eql-fn-cidrmatch and Elasticsearch 9.5.6: ::/0 has every IPv4 address"
+
+[[row]]
+of = "function"
+names = ["concat"]
+gives = "keyword"
+code = "`concat` of each argument as a text; a box beside a `double` or a date, which it writes in Java's form."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-function-ref#eql-fn-concat and Elasticsearch 9.5.6: null where an argument is"
+
+[[row]]
+of = "function"
+names = ["string"]
+gives = "keyword"
+code = "`cast`; a box for a `double` or a date, which it writes in Java's form. Where the type is not known a number is written in its shortest form."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-function-ref#eql-fn-string and Elasticsearch 9.5.6: 7000000000000.0 is 7.0E12"
+
+[[row]]
+of = "function"
+names = ["substring"]
+gives = "keyword"
+code = "`substring` in UTF-16 units; a negative place counts from the end."
+status = "measured"
+source = 'https://www.elastic.co/docs/reference/query-languages/eql/eql-function-ref#eql-fn-substring and Elasticsearch 9.5.6: substring(s, -3) is the last three, substring(s, 100) is ""'
+
+[[row]]
+of = "function"
+names = ["indexOf"]
+gives = "long"
+code = "The `length` of what a `capture` finds before the text; a box where the text is empty or not written in the query."
+status = "measured"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-function-ref#eql-fn-indexof and Elasticsearch 9.5.6: null where it is not found"
+
+[[row]]
+of = "function"
+names = ["between"]
+gives = "keyword"
+code = "A `capture`, empty where there is none; a box where a side is empty or not written in the query."
+status = "measured"
+source = 'https://www.elastic.co/docs/reference/query-languages/eql/eql-function-ref#eql-fn-between and Elasticsearch 9.5.6: between("abab", "a", "b") is "", and with greedy matching "ba"'
+
+[[row]]
+of = "function"
+names = ["number"]
+gives = "double"
+box = { why = "unsupported", reads = "args", same_answer = "always", on_failure = "fail" }
+status = "measured"
+source = 'https://www.elastic.co/docs/reference/query-languages/eql/eql-function-ref#eql-fn-number and Elasticsearch 9.5.6: number("0x1f", 16) is 31, and a text that is no number fails the query'
