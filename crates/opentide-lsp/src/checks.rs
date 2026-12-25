@@ -3722,12 +3722,20 @@ mod tests {
         }
         checks.all.as_mut().expect("kept").found = all;
         let mut open = |file: &PathBuf, generation| {
-            let found = checks.findings(&root, Buffers::default(), vec![file.clone()], generation, 0);
+            let found =
+                checks.findings(&root, Buffers::default(), vec![file.clone()], generation, 0);
             found.get(file).cloned().unwrap_or_default()
         };
-        assert_eq!(open(&first, 1), std::slice::from_ref(&marker), "the kept ones");
+        assert_eq!(
+            open(&first, 1),
+            std::slice::from_ref(&marker),
+            "the kept ones"
+        );
         let checked = open(&second, 2);
-        assert!(!checked.is_empty() && !checked.contains(&marker), "{checked:?}");
+        assert!(
+            !checked.is_empty() && !checked.contains(&marker),
+            "{checked:?}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
