@@ -210,7 +210,7 @@ pub struct Ran {
     pub succeeded: bool,
     /// Its report.
     pub rows: Vec<Row>,
-    /// Its message, and what it wrote on stderr.
+    /// Its message, what it wrote on stderr, and its log lines.
     pub text: String,
     /// What it sent.
     pub exchanges: Vec<Exchange>,
@@ -518,6 +518,19 @@ fn deploy(
         pace: Pace::new(|_| {}),
         ..args.clone()
     };
+    let logged = Stderr::default();
+    let layer = opentide_cli::logging::LogLayer::new(
+        opentide_cli::logging::Config {
+            debug: false,
+            quiet: false,
+            json_lines: true,
+            colour: Colour::None,
+        },
+        Arc::new(Mutex::new(logged.clone())),
+        opentide_cli::redact::Redactor::new(Vec::new(), Vec::new()),
+        || "12:00:00".to_owned(),
+    );
+    let _logging = tracing::subscriber::set_default(opentide_cli::logging::subscriber(layer));
     let sent = deploy_send::run(
         &args,
         &deploy_send::Context {
@@ -547,12 +560,13 @@ fn deploy(
         },
     );
     let document = value(&sent.result_json());
-    let written = String::from_utf8_lossy(&stderr.0.lock().unwrap()).into_owned();
+    let [written, logged] = [&stderr, &logged]
+        .map(|told| String::from_utf8_lossy(&told.0.lock().unwrap()).into_owned());
     Said {
         succeeded: sent.result.exit == ExitCode::Success,
         rows: rows(&document["results"]),
         text: format!(
-            "{}\n{written}\n{}",
+            "{}\n{written}\n{}\n{logged}",
             document["message"], document["warnings"]
         ),
     }

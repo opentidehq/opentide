@@ -7,8 +7,11 @@ mod cql;
 mod datadog;
 mod exabeam;
 mod falco;
+mod kql;
 mod powerquery;
 mod s1ql;
+mod sigma;
+mod spl;
 mod yaral;
 
 /// The files of a directory of `crates/testdata` with their texts, those whose

@@ -187,7 +187,13 @@ pub open spec fn keyed_well(k: Keyed) -> bool {
 /// "`each`, on `group`, `join` and `sequence` only."
 #[verifier::opaque]
 pub open spec fn never_each(k: Keyed) -> bool {
-    always(k.list, |l: ListKey| !(l is Each))
+    always(k.list, |l: ListKey| !(l is Each || l is Every))
+}
+
+/// "`every` is a value of a `group`'s `list_key` alone."
+#[verifier::opaque]
+pub open spec fn never_every(list: Choice<ListKey>) -> bool {
+    always(list, |l: ListKey| !(l is Every))
 }
 
 /// The names of some aggregates.
@@ -242,7 +248,7 @@ pub open spec fn plan_well(m: Module, p: Plan) -> bool {
         Plan::Values { columns, rows } => each_once(columns) && rows_well(rows, columns.len()),
         Plan::Ref { plan } => m.plans.contains_key(plan),
         Plan::Map { set, keep, drop, .. } => each_once(set_names(set)) && (keep is Some
-            ==> drop.len() == 0),
+            ==> drop.names.len() == 0 && drop.like.len() == 0),
         Plan::Expand { columns, .. } => columns.len() > 0,
         Plan::Hop { size, step, .. } => positive(size) && positive(step),
         Plan::Union { inputs, .. } => inputs.len() > 0,
@@ -272,14 +278,16 @@ pub open spec fn plan_well(m: Module, p: Plan) -> bool {
             &&& always_leads_on(step)
         },
         Plan::Keep { per, .. } => keyed_well(per) && never_each(per),
-        Plan::Join { on, missing, names, .. } => apart(names) && (on.len() > 0 ==> missing is Some),
+        Plan::Join { on, missing, list, names, .. } => apart(names) && (on.len() > 0
+            ==> missing is Some) && never_every(list),
         // "An order whose first term is a time."
-        Plan::Sequence { steps, order, in_order, reuse, within, edge, pick, missing, .. } => {
+        Plan::Sequence { steps, order, in_order, reuse, within, edge, pick, missing, list, .. } => {
             &&& some_wanted(steps)
             &&& each_once(sequence_names(steps))
             &&& is_ordered(order)
             &&& within is Some ==> edge is Some
             &&& some_keyed(steps) ==> missing is Some
+            &&& never_every(list)
             &&& keys_agree(steps)
             // "It needs `in_order` and no `reuse`."
             &&& !never_pending(pick) ==> always_is(in_order, true) && always_is(reuse, false)
@@ -424,10 +432,25 @@ pub open spec fn each_rerun(of: Seq<Choice<int>>) -> Seq<Opens> {
     of.map_values(|c: Choice<int>| open_in(c))
 }
 
+/// Those of the zones of some calendars.
+pub open spec fn each_zone(of: Seq<Calendar>) -> Seq<Opens> {
+    of.map_values(|c: Calendar| open_in(c.zone))
+}
+
+/// Those of the times a rule runs at.
+pub open spec fn timing_opens(of: Timing) -> Opens {
+    match of {
+        Timing::Every(every) => open_in(every),
+        Timing::Times(times) => each_zone(times).flatten(),
+        Timing::Stream => Seq::empty(),
+    }
+}
+
 /// Those of a schedule.
 pub open spec fn schedule_opens(s: Schedule) -> Opens {
-    open_if(s.every) + open_if(s.lookback) + open_in(s.delay) + open_in(s.snap) + open_in(s.edges)
-        + each_rerun(s.reruns).flatten()
+    timing_opens(s.timing) + open_if(s.lookback) + open_in(s.delay) + open_in(s.snap) + open_in(
+        s.edges,
+    ) + each_rerun(s.reruns).flatten()
 }
 
 /// Those of a cap.
@@ -504,7 +527,7 @@ pub open spec fn is_height(m: Module, height: Map<Text, nat>) -> bool {
 pub open spec fn alert_well(m: Module, rule: Alert) -> bool {
     &&& rule.unit is Group <==> rule.group_by.len() > 0
     &&& positive(rule.schedule.snap)
-    &&& rule.schedule.every is Some ==> rule.schedule.lookback is Some
+    &&& !(rule.schedule.timing is Stream) ==> rule.schedule.lookback is Some
     &&& forall|i: int|
         0 <= i < rule.guardrails.len() ==> ((#[trigger] rule.guardrails[i]).2 matches Some(plan)
             ==> m.plans.contains_key(plan))

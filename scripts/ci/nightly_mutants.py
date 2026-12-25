@@ -959,22 +959,22 @@ def in_the_night(kind: Kind, arguments: Sequence[str]) -> Callable[[str], bool]:
     return lambda name: any(pattern.search(name) for pattern in patterns) is proved
 
 
-#: The seconds a spec-gap mutant is planned to take when its crate's proof budget is unknown:
-#: `cargo xtask verify -p <crate>` (tests/bench/verus.toml) plus the crate's tests.
+#: The seconds a spec-gap mutant is planned to take when its crate's proving time is unknown:
+#: `cargo xtask verify -p <crate>` (`[seconds]` of tests/bench/verus.toml) plus the crate's tests.
 SPEC_DEFAULT_PROOF_SECONDS = 60.0
 
 
 def spec_seeds(root: Path = ROOT) -> dict[str, float]:
-    """Each verified crate's seconds per spec-gap mutant: its proof budget (the time of
-    `cargo xtask verify -p <crate>` on CI's runner, tests/bench/verus.toml) and what a
-    mutant of the tests' night costs it, since the tests run when the proof holds."""
-    budgets: dict[str, Any] = {}
+    """Each verified crate's seconds per spec-gap mutant: its proving time (`cargo xtask verify -p
+    <crate>` on CI's runner, `[seconds]` of tests/bench/verus.toml) and what a mutant of the
+    tests' night costs it, since the tests run when the proof holds."""
+    proofs: dict[str, Any] = {}
     path = root / "tests" / "bench" / "verus.toml"
     if path.is_file():
-        budgets = tomllib.loads(path.read_text(encoding="utf-8")).get("budget", {})
+        proofs = tomllib.loads(path.read_text(encoding="utf-8")).get("seconds", {})
     return {
         name: round(
-            float(budgets.get(name, SPEC_DEFAULT_PROOF_SECONDS))
+            float(proofs.get(name, SPEC_DEFAULT_PROOF_SECONDS))
             + SEED_SECONDS.get(name, DEFAULT_SECONDS),
             1,
         )

@@ -17,6 +17,7 @@
 //! state in pull requests") are in a submodule: they share this module's
 //! [`Change`] lists and canonical form, and are keyed by name, per tenant.
 
+use opentide_schema::platforms::PlatformId;
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
@@ -42,6 +43,9 @@ use crate::fs::{FileSystem, WriteFs};
 
 /// The `schema` a record declares.
 pub const DEPLOYMENT_SCHEMA: &str = "inflight.deployment::1.0";
+/// The one platform that keeps ids and addresses some of its rules by their
+/// UUID: a Sigma rule's address is the rule's own.
+const HARFANGLAB: &str = PlatformId::Harfanglab.as_str();
 
 /// The root keys the record's model reads; any other is kept as written.
 const ROOT_KEYS: [&str; 7] = [
@@ -1277,6 +1281,25 @@ impl DeploymentRecord {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// The binding of *tenant* on *platform*, when it is an id the platform
+    /// gave or the address of a platform that keeps none. `None` for a
+    /// HarfangLab binding that is the rule's own UUID: a Sigma rule's address,
+    /// never a YARA file's id ([`Self::sigma_address`]).
+    #[must_use]
+    pub fn stored_id(&self, platform: &str, tenant: &str) -> Option<&str> {
+        self.get(platform, tenant)
+            .filter(|id| platform != HARFANGLAB || *id != self.object_uuid)
+    }
+
+    /// The binding of *tenant* on *platform*, when it is the address of a
+    /// HarfangLab Sigma rule: the rule's own UUID, which the tenant's list of
+    /// YARA files never holds (harfanglab-1.0, "Pull-request staging").
+    #[must_use]
+    pub fn sigma_address(&self, platform: &str, tenant: &str) -> Option<&str> {
+        self.get(platform, tenant)
+            .filter(|id| platform == HARFANGLAB && *id == self.object_uuid)
+    }
+
     /// Binds *tenant* of *platform* to *id* (replacing what was there) and
     /// adds *change* to the binding's changes; the id as stored. For a
     /// platform that keeps no id, *id* is the derived address, as text.
@@ -1525,7 +1548,8 @@ fn read_platforms(
 /// record's also where it replaces the shard's
 /// ([`DeploymentRecord::replaces_shards`]). Every reader of a binding goes
 /// through here (or [`seen_sysdig`]), so none plans from the shard alone what
-/// the record binds.
+/// the record binds. A HarfangLab Sigma rule's address is no id
+/// ([`DeploymentRecord::stored_id`]).
 ///
 /// # Errors
 ///
@@ -1550,7 +1574,7 @@ pub fn seen_id(
     Ok(replacing
         .and_then(|record| record.get(platform, tenant))
         .or_else(|| shard.get(platform, tenant))
-        .or_else(|| record.as_ref()?.get(platform, tenant))
+        .or_else(|| record.as_ref()?.stored_id(platform, tenant))
         .map(str::to_owned))
 }
 
@@ -1608,9 +1632,11 @@ pub struct RecordBinding {
     pub tuning: bool,
     /// The rule whose record lists a Sysdig id under `duplicates` or
     /// `displaced`: a run of that rule may take the id back (deployment-state
-    /// 1.39; one that persists state only, when it is [`Self::displaced`]).
-    /// `None` for any other id, and for one whose name the record's binding
-    /// there has: that one is the rule's own.
+    /// 1.39; one that persists state only, when it is [`Self::displaced`]),
+    /// or a HarfangLab YARA file's under `duplicates` (#4852).
+    /// `None` for any other id, for a Sysdig one whose name the record's
+    /// binding there has, and for a file while the record binds another: that
+    /// one is the rule's own.
     pub listed_by: Option<String>,
     /// With [`Self::listed_by`], the name of an id listed as a tuning,
     /// which carries no marker: it is taken back by this name.
@@ -1685,8 +1711,14 @@ pub fn record_bindings(fs: &dyn FileSystem, workspace: &Path) -> (Vec<RecordBind
                         if !id.is_empty() {
                             let own = record.sysdig.get(tenant);
                             let name = |of: &Value| of.get("name").cloned();
-                            let back = platform == sysdig::PLATFORM
-                                && own.is_none_or(|own| name(own) != name(binding));
+                            let back = if platform == HARFANGLAB {
+                                !displaced
+                                    && id != record.object_uuid
+                                    && record.stored_id(platform, tenant).is_none()
+                            } else {
+                                platform == sysdig::PLATFORM
+                                    && own.is_none_or(|own| name(own) != name(binding))
+                            };
                             let listed = sysdig::read(binding).ok().filter(|_| back);
                             let of_kind = |tuning: bool| {
                                 (listed.as_ref())

@@ -147,7 +147,7 @@ fn choices_of(of: &Value, list: ListKey) -> Vec<Value> {
     let of = one(of);
     match (of, list) {
         (Value::List(_), ListKey::Missing) => alone(Value::Missing),
-        (Value::List(items), ListKey::Each) => {
+        (Value::List(items), ListKey::Each | ListKey::Every) => {
             if items.is_empty() {
                 return alone(Value::Missing);
             }
@@ -478,7 +478,10 @@ proof fn lemma_kept(found: Seq<Seq<Means>>, last: Seq<Means>, missing: MissingKe
 )]
 pub fn keys_of(of: &Vec<Value>, missing: MissingKey, list: ListKey) -> Vec<Option<Vec<Value>>> {
     let ways = all_ways(of, list);
-    let found = once_each(&ways);
+    let found = match list {
+        ListKey::Every => ways,
+        _ => once_each(&ways),
+    };
     let mut all: Vec<Option<Vec<Value>>> = Vec::new();
     let mut i: usize = 0;
     proof! {

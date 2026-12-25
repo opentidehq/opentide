@@ -259,7 +259,7 @@ pub fn binding_of(
         return None;
     }
     let seen = record.and_then(|record| {
-        let id = record.get(platform, tenant)?.to_owned();
+        let id = record.stored_id(platform, tenant)?.to_owned();
         let old = (platform == sysdig::PLATFORM)
             .then(|| record.sysdig_binding(tenant)?.recorded.replaces)
             .flatten()

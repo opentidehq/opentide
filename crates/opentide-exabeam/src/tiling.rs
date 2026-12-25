@@ -155,7 +155,12 @@ impl Tiles {
         ensures
             final(self).wf(text.spec_bytes()),
             old(self).end() <= final(self).end(),
-            final(self).end() == to || final(self).end() == old(self).end(),
+            final(self).end() == if old(self).end() < to <= text.spec_bytes().len()
+                && is_char_boundary(text.spec_bytes(), to as int) {
+                to as int
+            } else {
+                old(self).end()
+            },
     )]
     fn gap(&mut self, text: &str, to: usize) {
         if to > self.covered && to <= text_len(text) && text.is_char_boundary(to) {
@@ -178,6 +183,13 @@ impl Tiles {
         ensures
             final(self).wf(text.spec_bytes()),
             old(self).end() <= final(self).end(),
+            // Every span the text and the covered end allow is recorded as given.
+            r == Recorded::Token <==> old(self).end() <= start < end <= text.spec_bytes().len()
+                && is_char_boundary(text.spec_bytes(), start as int)
+                && is_char_boundary(text.spec_bytes(), end as int),
+            // Text past the covered end is never dropped.
+            start < end && start < text.spec_bytes().len() && old(self).end() < end
+                && old(self).end() < text.spec_bytes().len() ==> r != Recorded::Nothing,
             r == Recorded::Token ==> final(self).end() == end,
             start < old(self).end() ==> r != Recorded::Token,
             r == Recorded::Token ==> old(self).end() <= start && final(self).last_span() == (
@@ -188,6 +200,18 @@ impl Tiles {
     )]
     fn token(&mut self, text: &str, kind: rowan::SyntaxKind, start: usize, end: usize) -> Recorded {
         let len = text_len(text);
+        proof! {
+            // The covered end is a char boundary: the start, or the last lexeme's end.
+            encode_utf8_valid_utf8(text@);
+            is_char_boundary_start_end_of_seq(text.spec_bytes());
+            assert(is_char_boundary(text.spec_bytes(), self.covered as int)) by {
+                if self.spans@.len() > 0 {
+                    let last = self.spans@.len() - 1;
+                    assert(self.spans@[last].0 < self.spans@[last].1);
+                    assert(self.spans@[last].1 == self.covered);
+                }
+            }
+        }
         // The grammar's own tokens: from the covered end or past it, ending on a char boundary
         // inside the text. Their end is its own boundary, so no scan for one (#3225's cost).
         if self.covered <= start && start < end && end <= len && text.is_char_boundary(end) {
@@ -296,7 +320,13 @@ impl<'a> Tiling<'a> {
     #[verus_spec(
         ensures
             old(self).end() <= final(self).end(),
-            final(self).end() == to || final(self).end() == old(self).end(),
+            final(self).bytes() == old(self).bytes(),
+            final(self).end() == if old(self).end() < to <= old(self).bytes().len()
+                && is_char_boundary(old(self).bytes(), to as int) {
+                to as int
+            } else {
+                old(self).end()
+            },
     )]
     pub(crate) fn gap(&mut self, to: usize) {
         let (text, mut tiles) = self.take();
@@ -310,7 +340,15 @@ impl<'a> Tiling<'a> {
     #[inline]
     #[verus_spec(r =>
         ensures
+            final(self).bytes() == old(self).bytes(),
             old(self).end() <= final(self).end(),
+            r == Recorded::Token <==> old(self).end() <= start < end <= old(self).bytes().len()
+                && is_char_boundary(old(self).bytes(), start as int) && is_char_boundary(
+                old(self).bytes(),
+                end as int,
+            ),
+            start < end && start < old(self).bytes().len() && old(self).end() < end
+                && old(self).end() < old(self).bytes().len() ==> r != Recorded::Nothing,
             r == Recorded::Token ==> final(self).end() == end,
             start < old(self).end() ==> r != Recorded::Token,
             r == Recorded::Token ==> old(self).end() <= start && final(self).last_span() == (

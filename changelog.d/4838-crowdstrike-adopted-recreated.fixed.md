@@ -1,0 +1,1 @@
+- **CrowdStrike: a rule found by its marker and created again is reported as an update** ([#4838](https://github.com/opentidehq/opentide/issues/4838)). The `--json` row and the log said `create`, as if no rule had been there. SentinelOne and Bitdefender, when their tenant could not be read back after such an update, say the same.

@@ -1654,6 +1654,43 @@ fn record_bindings_flag_a_sysdig_tuning_binding_only() {
     assert!(unusable.is_empty());
 }
 
+/// The rule whose record lists a HarfangLab YARA file under `duplicates` may
+/// take it back while the record binds no file there: nothing, or the rule's
+/// Sigma address (#4852). Never that address, a displaced file, or a file
+/// beside the one the record binds.
+#[test]
+fn a_rule_takes_back_its_own_listed_yara_file_only() {
+    use super::super::write::inflight_derived;
+    let held = [(None, true), (Some(UUID), true), (Some("src-B"), false)];
+    for (binding, back) in held {
+        let (fs, ws) = (MemoryFs::new(), Path::new(WS));
+        let mut record = DeploymentRecord::load(&fs, ws, UUID).expect("writes");
+        if let Some(id) = binding.filter(|id| *id != UUID) {
+            record
+                .bind("harfanglab", "lab", &text(id), pr(7))
+                .expect("writes");
+        }
+        record
+            .set_duplicates("harfanglab", "lab", vec![json!(UUID), json!("src-A")])
+            .expect("writes");
+        record
+            .set_displaced("harfanglab", "lab", vec![json!("src-C")])
+            .expect("writes");
+        record.save(&fs).expect("writes");
+        if binding == Some(UUID) {
+            inflight_derived(&fs, ws, UUID, "harfanglab", "lab", UUID, &pr(7)).expect("writes");
+        }
+        let (ids, unusable) = record_bindings(&fs, ws);
+        assert!(unusable.is_empty());
+        let taken: Vec<_> = ids
+            .iter()
+            .filter_map(|bound| Some((bound.id.as_str(), bound.listed_by.as_deref()?)))
+            .collect();
+        let expected = [("src-A", UUID)];
+        assert_eq!(taken, if back { &expected[..] } else { &[] }, "{binding:?}");
+    }
+}
+
 /// Every id a record binds, with who binds it: a rule's bindings, Sysdig's
 /// included, and the ids under `displaced` and `duplicates`, as text or a
 /// Sysdig object's `id`, which no rule owns; an unreadable record is named.

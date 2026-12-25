@@ -1,0 +1,1 @@
+- **Carbon Black Cloud: a create with no clear answer names the report it may have left** ([#4853](https://github.com/opentidehq/opentide/issues/4853)). After a timeout, a `408`, a `5xx` or an unreadable success, the report may exist on no watchlist, where it detects nothing and the API lists it nowhere. The failure now says so, and what to delete in the console.

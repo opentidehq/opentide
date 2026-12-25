@@ -1,0 +1,88 @@
+{
+  "about": "list_distinct keeps the first of equal elements, also of 1 and 1.0",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "source",
+          "name": "events"
+        },
+        "keep": [],
+        "set": [
+          [
+            "texts",
+            {
+              "call": "list_distinct",
+              "args": [
+                {
+                  "field": "t"
+                }
+              ]
+            }
+          ],
+          [
+            "numbers",
+            {
+              "call": "to_json",
+              "args": [
+                {
+                  "call": "list_distinct",
+                  "args": [
+                    {
+                      "field": "n"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "t": [
+            "a",
+            "b",
+            "a"
+          ],
+          "n": [
+            1.0,
+            2,
+            1
+          ]
+        }
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "a"
+          ],
+          "columns": {
+            "texts": [
+              "a",
+              "b"
+            ],
+            "numbers": "[1.0,2]"
+          }
+        }
+      ]
+    }
+  ]
+}

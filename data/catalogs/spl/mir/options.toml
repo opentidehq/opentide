@@ -1,0 +1,299 @@
+# The options of the commands, `command:option`. A stage with one that is a box,
+# or that is not here, is a box.
+
+profile = "spl/1"
+language = "spl"
+
+[[row]]
+of = "option"
+names = ["tstats:summariesonly", "tstats:prestats", "tstats:fillnull_value", "tstats:from", "tstats:datamodel", "tstats:where", "tstats:by", "tstats:append", "tstats:span"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Tstats"
+
+[[row]]
+of = "option"
+names = ["tstats:allow_old_summaries", "tstats:local", "tstats:include_reduced_buckets", "tstats:chunk_size"]
+nothing = "it says how the command runs, or how columns are named that this form of it does not have"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Tstats"
+
+[[row]]
+of = "option"
+names = ["stats:by", "stats:allnum", "stats:dedup_splitvals"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Stats"
+
+[[row]]
+of = "option"
+names = ["stats:partitions"]
+nothing = "it says how the command runs, or how columns are named that this form of it does not have"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Stats"
+
+[[row]]
+of = "option"
+names = ["stats:delim"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Stats"
+
+[[row]]
+of = "option"
+names = ["chart:over", "chart:by", "chart:dedup_splitvals"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Chart"
+
+[[row]]
+of = "option"
+names = ["chart:agg", "chart:cont", "chart:format", "chart:limit", "chart:sep"]
+nothing = "it says how the command runs, or how columns are named that this form of it does not have"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Chart"
+
+[[row]]
+of = "option"
+names = ["chart:bins", "chart:span", "chart:start", "chart:end", "chart:aligntime"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Chart"
+
+[[row]]
+of = "option"
+names = ["timechart:span", "timechart:sep", "timechart:format", "timechart:partial", "timechart:cont", "timechart:limit", "timechart:agg", "timechart:bins", "timechart:minspan", "timechart:start", "timechart:end", "timechart:aligntime", "timechart:fixedrange", "timechart:dedup_splitvals"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Timechart"
+
+[[row]]
+of = "option"
+names = ["rex:field", "rex:mode", "rex:max_match"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Rex"
+
+[[row]]
+of = "option"
+names = ["rex:offset_field"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Rex"
+
+[[row]]
+of = "option"
+names = ["join:type", "join:overwrite", "join:max"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Join"
+
+[[row]]
+of = "option"
+names = ["join:usetime", "join:earlier", "join:left", "join:right", "join:where"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Join"
+
+[[row]]
+of = "option"
+names = ["lookup:output", "lookup:outputnew"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Lookup"
+
+[[row]]
+of = "option"
+names = ["lookup:local", "lookup:update"]
+nothing = "it says how the command runs, or how columns are named that this form of it does not have"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Lookup"
+
+[[row]]
+of = "option"
+names = ["eval:assignment"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Eval"
+
+[[row]]
+of = "option"
+names = ["from:datamodel", "from:lookup", "from:savedsearch"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/From"
+
+[[row]]
+of = "option"
+names = ["datamodel:summariesonly", "datamodel:allow_old_summaries", "datamodel:strict_fields", "datamodel:search", "datamodel:flat", "datamodel:acceleration_search", "datamodel:search_string", "datamodel:flat_string", "datamodel:acceleration_search_string"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Datamodel"
+
+[[row]]
+of = "option"
+names = ["fillnull:value"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Fillnull"
+
+[[row]]
+of = "option"
+names = ["bin:span"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Bin"
+
+[[row]]
+of = "option"
+names = ["bin:bins", "bin:minspan", "bin:start", "bin:end", "bin:aligntime"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Bin"
+
+[[row]]
+of = "option"
+names = ["dedup:keepevents", "dedup:keepempty", "dedup:consecutive", "dedup:sortby"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Dedup"
+
+[[row]]
+of = "option"
+names = ["transaction:name", "transaction:maxspan", "transaction:maxpause", "transaction:maxevents", "transaction:startswith", "transaction:endswith", "transaction:connected", "transaction:unifyends", "transaction:keeporphans", "transaction:maxopentxn", "transaction:maxopenevents", "transaction:keepevicted", "transaction:delim", "transaction:mvlist", "transaction:mvraw", "transaction:nullstr"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"
+
+[[row]]
+of = "option"
+names = ["streamstats:current", "streamstats:window", "streamstats:global", "streamstats:allnum", "streamstats:by"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Streamstats"
+
+[[row]]
+of = "option"
+names = ["streamstats:reset_on_change", "streamstats:reset_before", "streamstats:reset_after", "streamstats:time_window"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Streamstats"
+
+[[row]]
+of = "option"
+names = ["eventstats:allnum", "eventstats:by"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Eventstats"
+
+[[row]]
+of = "option"
+names = ["mvexpand:limit"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Mvexpand"
+
+[[row]]
+of = "option"
+names = ["top:limit", "top:countfield", "top:percentfield", "top:showcount", "top:showperc", "top:useother", "top:by"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Top"
+
+[[row]]
+of = "option"
+names = ["top:otherstr"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Top"
+
+[[row]]
+of = "option"
+names = ["rare:limit", "rare:countfield", "rare:percentfield", "rare:showcount", "rare:showperc", "rare:by"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Rare"
+
+[[row]]
+of = "option"
+names = ["head:limit"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Head"
+
+[[row]]
+of = "option"
+names = ["head:null", "head:keeplast"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Head"
+
+[[row]]
+of = "option"
+names = ["map:search", "map:maxsearches"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Map"
+
+[[row]]
+of = "option"
+names = ["append:extendtimerange", "append:maxtime", "append:maxout"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Append"
+
+[[row]]
+of = "option"
+names = ["makemv:delim"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Makemv"
+
+[[row]]
+of = "option"
+names = ["makemv:tokenizer", "makemv:allowempty", "makemv:setsv"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Makemv"
+
+[[row]]
+of = "option"
+names = ["spath:input", "spath:output", "spath:path"]
+box = { why = "unsupported" }
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Spath"
+
+[[row]]
+of = "option"
+names = ["bucket:span"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Bucket"
+
+[[row]]
+of = "option"
+names = ["discretize:span"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Discretize"
+
+[[row]]
+of = "option"
+names = ["sort:limit"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Sort"
+
+[[row]]
+of = "option"
+names = ["makeresults:count"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Makeresults"
+
+[[row]]
+of = "option"
+names = ["convert:timeformat"]
+code = "read by the command's code; a value of it that is not lowered makes the stage a box"
+status = "documented"
+source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Convert"

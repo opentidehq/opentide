@@ -403,6 +403,9 @@ same! {
     words [],
     {
         reveal(map_form);
+        reveal(free_9);
+        lemma_free(j, "drop_like"@);
+        lemma_free(j, "keep_like"@);
         lemma_only_any(j);
         lemma_node_parts(r, q, below(j));
         lemma_orders(r, q, below(j));

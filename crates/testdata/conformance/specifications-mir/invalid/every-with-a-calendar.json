@@ -1,0 +1,29 @@
+{
+  "about": "a rule that runs both every so often and by a calendar",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "source",
+        "name": "events"
+      }
+    },
+    "alert": {
+      "schedule": {
+        "every": "5m",
+        "times": [
+          {
+            "in": "cron",
+            "text": "0 9 * * *",
+            "zone": "UTC"
+          }
+        ],
+        "lookback": "10m"
+      },
+      "unit": "run"
+    }
+  },
+  "says": "schedule"
+}

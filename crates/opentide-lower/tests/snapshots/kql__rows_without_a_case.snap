@@ -1,0 +1,45 @@
+---
+source: crates/opentide-lower/tests/common/mod.rs
+---
+aggregate::percentiles_array
+aggregate::percentilew
+conversion::dynamic::reparsed
+conversion::dynamic::timespan
+conversion::string::timespan
+conversion::timespan::string
+function::array_iif_index::2
+function::bag_keys
+function::base64_decodestring
+function::cluster
+function::database
+function::dynamic_to_json
+function::external_table
+function::gettype
+function::graph
+function::has_ipv4
+function::hash
+function::hash_combine
+function::hash_many
+function::hash_xxhash64
+function::ingestion_time
+function::isfinite
+function::isinf
+function::isnan
+function::make_timespan
+function::materialized_view
+function::parsejson
+function::stored_query_result
+function::strcmp
+function::strrep::2
+function::table
+function::todecimal
+function::toobject
+function::totimespan
+function::zip::2
+operator::has_any_ipv4
+operator::has_any_ipv4_prefix
+operator::has_ipv4
+operator::has_ipv4_prefix
+option::mv-expand bagexpansion
+option::mv-expand kind
+stage::externaldata

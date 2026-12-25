@@ -1,0 +1,79 @@
+{
+  "about": "an empty keep_like keeps nothing, an empty drop_like drops nothing",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "map",
+          "input": {
+            "node": "source",
+            "name": "events"
+          },
+          "set": [
+            [
+              "all",
+              {
+                "field": "user"
+              }
+            ]
+          ],
+          "drop_like": []
+        },
+        "set": [
+          [
+            "user",
+            {
+              "field": "all"
+            }
+          ],
+          [
+            "code",
+            {
+              "field": "event.code"
+            }
+          ]
+        ],
+        "keep_like": []
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "event.code": 1,
+          "event": "e",
+          "Event.x": 2,
+          "a*b": 3,
+          "axb": 4,
+          "user": "u",
+          "n\\a": 5
+        }
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "a"
+          ],
+          "columns": {
+            "user": "u",
+            "code": 1
+          }
+        }
+      ]
+    }
+  ]
+}

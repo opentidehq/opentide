@@ -489,6 +489,48 @@ fn nanos(s: &[char], from: usize, to: usize) -> u32 {
     n
 }
 
+/// The same for a time with nothing but `Z` for its zone.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(n) => {
+                &&& text@.len() >= 20 && text@[10] == 'T' && text@[text@.len() - 1] == 'Z'
+                &&& read_time(text@) == Some(n as int)
+            },
+            None => text@.len() >= 20 && text@[10] == 'T' && text@[text@.len() - 1] == 'Z'
+                && read_time(text@) is Some ==> !fits(read_time(text@)->0),
+        },
+)]
+pub(crate) fn utc_time(text: &str) -> Option<i64> {
+    let s = characters(text);
+    if s.len() < 20 || s[10] != 'T' || s[s.len() - 1] != 'Z' {
+        return None;
+    }
+    time_of(s.as_slice())
+}
+
+/// The nanoseconds since the epoch at which UTC's clock shows a time that
+/// names no zone.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(n) => {
+                &&& text@.len() == 19 && text@[10] == 'T'
+                &&& read_time(text@.push('Z')) == Some(n as int)
+            },
+            None => text@.len() == 19 && text@[10] == 'T' && read_time(text@.push('Z')) is Some
+                ==> !fits(read_time(text@.push('Z'))->0),
+        },
+)]
+pub(crate) fn clock_time(text: &str) -> Option<i64> {
+    let mut s = characters(text);
+    if s.len() != 19 || s[10] != 'T' {
+        return None;
+    }
+    s.push('Z');
+    time_of(s.as_slice())
+}
+
 /// The nanoseconds since the epoch of an RFC 3339 time; `None` when the text
 /// writes none, or one that 64 bits do not hold.
 #[verus_spec(r =>
@@ -500,7 +542,18 @@ fn nanos(s: &[char], from: usize, to: usize) -> u32 {
 )]
 pub fn time(text: &str) -> Option<i64> {
     let s = characters(text);
-    let s = s.as_slice();
+    time_of(s.as_slice())
+}
+
+/// The same, letter by letter.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(n) => read_time(s@) == Some(n as int),
+            None => read_time(s@) matches Some(n) ==> !fits(n),
+        },
+)]
+fn time_of(s: &[char]) -> Option<i64> {
     if s.len() < 20
         || s[4] != '-'
         || s[7] != '-'

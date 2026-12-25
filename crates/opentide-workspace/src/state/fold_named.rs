@@ -1,4 +1,4 @@
-//! Verus: out of scope (rule 3): a finite table of decisions over one tenant's name-keyed record, held row by row by tests.
+//! Verus: out of scope (rule 4): the records' and state files' lists, by key; what the fold decides of an entry's id is `super::slot`'s, proved there (#4597).
 //!
 //! The production fold of one tenant's name-keyed inflight record into its
 //! state file (deployment-state "Name-keyed state in pull requests"): the
@@ -49,6 +49,7 @@
 use super::fold::{Merged, keep_newest_merged, mark};
 use super::inflight::{Change, FalcoId, FalcoRecord, Forge, MacroEntry, MacroKey, MacrosRecord};
 use super::shard::StateError;
+use super::slot::{Fate, fold_named};
 use crate::sysdig_falco::{Key, State, StateEntry};
 
 /// What became of one entry of a name-keyed record.
@@ -198,21 +199,22 @@ pub fn fold_falco(
         } else if !step.folds {
             NamedOutcome::Kept
         } else {
-            match next_state.get(&entry.key).cloned() {
-                None => {
+            let held = next_state.get(&entry.key).map(|held| held.id.clone());
+            match fold_named(held.as_deref(), &entry.id, step.merged_now) {
+                Fate::Moved => {
                     next_state.put(StateEntry::new(&entry.key, &entry.id, entry.version));
                     NamedOutcome::Moved
                 }
-                Some(held) if held.id == entry.id => NamedOutcome::Confirmed,
-                Some(held) if step.merged_now => {
+                Fate::Confirmed => NamedOutcome::Confirmed,
+                Fate::Displaced => {
+                    let former = held.unwrap_or_default();
                     next_state.put(StateEntry::new(&entry.key, &entry.id, entry.version));
-                    insert_sorted(
-                        &mut displaced,
-                        FalcoId::new(entry.key.clone(), held.id.clone()),
-                    );
-                    NamedOutcome::Displaced(held.id)
+                    let id = FalcoId::new(entry.key.clone(), former.clone());
+                    insert_sorted(&mut displaced, id);
+                    NamedOutcome::Displaced(former)
                 }
-                Some(_) => NamedOutcome::Kept,
+                // The other fates are of a deployment record's binding alone.
+                _ => NamedOutcome::Kept,
             }
         };
         if matches!(

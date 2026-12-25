@@ -7,7 +7,7 @@ use crate::demand::Columns;
 #[cfg(verus_keep_ghost)]
 use crate::demand::*;
 #[cfg(verus_keep_ghost)]
-use crate::nodes::staying;
+use crate::nodes::{names_it, staying};
 #[cfg(verus_keep_ghost)]
 use crate::records::lemma_texts;
 use crate::value::*;
@@ -161,12 +161,17 @@ pub proof fn lemma_left(r: Record, keep: spec_fn((Text, Value)) -> bool, c: Text
     }
 }
 
-/// The columns that `keep` and `drop` leave.
-pub open spec fn staying_names(keep: Option<Seq<Text>>, drop: Seq<Text>) -> ISet<Text> {
+/// The columns that `keep` and `drop` may leave. A pattern names columns that
+/// nobody can list, so it is taken to keep any and to drop none: one that it
+/// does take away is asked for though nothing needs it, never the reverse.
+pub open spec fn staying_names(
+    keep: Option<crate::module::Naming>,
+    drop: crate::module::Naming,
+) -> ISet<Text> {
     ISet::new(
         |c: Text|
-            !drop.contains(c) && match keep {
-                Some(names) => names.contains(c),
+            !drop.names.contains(c) && match keep {
+                Some(of) => of.like.len() > 0 || of.names.contains(c),
                 None => true,
             },
     )
@@ -176,8 +181,8 @@ pub open spec fn staying_names(keep: Option<Seq<Text>>, drop: Seq<Text>) -> ISet
 pub proof fn staying_near(
     a: Record,
     b: Record,
-    keep: Option<Seq<Text>>,
-    drop: Seq<Text>,
+    keep: Option<crate::module::Naming>,
+    drop: crate::module::Naming,
     columns: Columns,
 )
     requires
@@ -187,8 +192,8 @@ pub proof fn staying_near(
 {
     let left = columns.among(staying_names(keep, drop));
     let stays = |c: (Text, Value)|
-        !drop.contains(c.0) && match keep {
-            Some(names) => names.contains(c.0),
+        !names_it(drop, c.0) && match keep {
+            Some(of) => names_it(of, c.0),
             None => true,
         };
     assert(staying(a, keep, drop) == a.filter(stays));

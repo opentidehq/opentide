@@ -30,7 +30,7 @@ question [`review-checklist`](../review-checklist/SKILL.md) asks of every Rust c
 |---|------|--------|-------|
 | 1 | **An exact spec** exists that does not restate the code | a round trip (`parse(display(v)) == v`), a bound (`end <= len`, work `<= c·n`), an ordering, a partition, equality with a plain reference function, "no panic or overflow on any input" | "returns a good suggestion", "what the vendor accepts" |
 | 2 | **Failure is costly and quiet** | a wrong span, id, payload, exit code or tenant call that looks right; a secret in a log; a check silently skipped; a panic, overflow or unbounded loop on user, tenant or network input; corrupt saved state | wording, colouring, completion order. **Wording fails; a message that states a fact about the text passes** (never closed, no such escape, a count, a position, an unknown field where the catalogue decides it): the fact is the spec, and the wording stays free. State it both ways: the message is given exactly when the fact holds |
-| 3 | **The input space is beyond tests** | arbitrary text, tenant responses, configuration combinations, arithmetic at its edges | a finite table already tested row by row |
+| 3 | **The input space is beyond tests** | arbitrary text, tenant responses, configuration combinations, arithmetic at its edges | a finite table already tested row by row, **and applied once**: a decision table whose answer is the next one's input (saved state that runs, merges and closes change in any order) is in scope, for the histories are unbounded though the table is not. Prove what every row keeps and an induction over the steps, as `opentide-workspace`'s `state::slot` does (#4597) |
 | 4 | **Within Verus's reach** | plain Rust over integers, slices, `Vec`, `str`/bytes, enums and structs; outside crates only at the edge | the logic *is* `url`, `regex`, `serde`, `rowan`'s cursors, tokio, threads or async |
 | 5 | **A stable spec** | the contract will not move when a vendor changes its product | it mirrors a vendor's grammar, typing or parser quirks |
 
@@ -326,7 +326,7 @@ inside `verus!` is not; see [`mutants`](../mutants/SKILL.md).
 | Command | What |
 |---------|------|
 | `export PATH="$(scripts/verus-install.sh):$PATH"` | install the pinned release, as Verus's `INSTALL.md` says: its prebuilt zip (checked against the pinned SHA-256) and the Rust release it runs on, cached under `~/.cache/opentide-verus/` |
-| `cargo xtask verify` | every crate `xtask/verus.toml` lists, in one `cargo verus focus` run, with each crate's proving time; `-p <crate>` for one or more (their verified dependencies are compiled, not proved again: name a changed dependency too), `--budget tests/bench/verus.toml` to hold the times to their budgets, `--check` for the pin alone |
+| `cargo xtask verify` | every crate `xtask/verus.toml` lists, in one `cargo verus focus` run, with each crate's proving time and the solver's work for it; `-p <crate>` for one or more (their verified dependencies are compiled, not proved again: name a changed dependency too), `--budget tests/bench/verus.toml` to hold the work to its budgets, `--record tests/bench/verus.toml` to record it, `--check` for the pin alone |
 | `cargo xtask verify-scope` | the scope gate: every crate verified or classified, every module proved or classified (section 1); and an `allow`/`expect` of `unsafe_code` anywhere but `std_specs.rs`, in `src/`, `tests/`, `benches/`, `examples/` or `build.rs` (ADR 0021); no Verus needed, reads manifests and sources; `--update-baseline` only removes baseline entries with no use left |
 | `cargo xtask verusfmt [--check] [FILES]` | format what stays in `verus!` with the pinned verusfmt (`xtask/verus.toml`'s `[verusfmt]`, version and SHA-256; installed on the first run on Linux x86_64, elsewhere by the `cargo install` the command prints; `--verus-only`, `cargo fmt` owns the rest). By default every file under `crates/` with a `verus!` block, which CI's `engine-lint` holds to it: run it after every edit of a proof and before every commit. |
 | `export PATH="$(scripts/verus-install.sh):$(scripts/verusdoc-install.sh):$PATH"`, `cargo xtask verusdoc [-p <crate>]` | the verified crates' rustdoc with every `requires` and `ensures` shown, in `target/verusdoc/doc` (the nightly's `verusdoc` artifact): read a contract there rather than in a table of prose (`docs/internal/proofs.md` says what each module proves in a line). `scripts/verusdoc-install.sh` builds Verus's `verusdoc` post-processor, which the release does not ship, from the pinned commit's `source/verusdoc`, checked against a SHA-256. An `exec const … ensures` in a `verus!` block needs nothing extra: never hide one from the docs, the command shows its clauses and fails when a page lacks them (`xtask/verus/src/doc/consts.rs`). An associated const with an `ensures`, `#[verus_spec(ensures …)]` on a const and a `spec const` of `int` are not handled, and rustdoc refuses them (E0015): write the last as a `spec fn` with no parameters |
@@ -334,11 +334,12 @@ inside `verus!` is not; see [`mutants`](../mutants/SKILL.md).
 | `cargo verus focus --locked -p <crate> --target-dir <dir> -- --verify-only-module <m> --verify-function <f>` | a proof loop of about a minute instead of the crate's three (run with `RUSTUP_TOOLCHAIN` set) |
 | `cargo build`, `cargo nextest run` | unchanged: ghost code is erased, the workspace's `rust-toolchain.toml` builds |
 
-**Re-record the budgets after a wave of proof work lands** (#3224): each crate's budget in
-`tests/bench/verus.toml` is the median of its times in the `Tests / Proofs` job of the last ~12
-`development` push runs (every push proves every crate; the job's last log lines list the times), so
-a crate that grew is not failed by drift on a PR that never touched it. The limit stays
-`factor * budget + slack_s`; check that the worst run seen is still well under it.
+**A crate over its budget.** CI holds the solver's work for each crate to `factor * budget + slack`
+(`tests/bench/verus.toml`), and names the functions that cost the most when a crate is over. The work
+is Z3's own count, the same on every Linux x86_64 machine and whatever proves beside it, so `cargo
+xtask verify -p <crate>` shows locally what CI will say. Make the costly proof cheaper first (a smaller `reveal`, an
+`assert` that names the step, a lemma of its own). If the growth is wanted, record it (`--record`) and
+say why in the pull request. Record every crate when the Verus pin moves: a new release counts anew.
 
 A crate with proofs depends on `vstd.workspace = true`, has `[package.metadata.verus] verify =
 true`, and is listed in `xtask/verus.toml`: `cargo xtask verify` refuses the three out of step.
