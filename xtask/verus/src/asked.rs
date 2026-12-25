@@ -546,8 +546,21 @@ pub struct Outcome {
 }
 
 /// Reads the functions of the workspace, or with `--base` of the files that changed, and says
-/// where they are.
+/// where they are. On a thread of its own: more than one step here reads syntax, and a main thread
+/// has 1 MB of stack on Windows.
 pub fn run(root: &Path, packages: &[Package], pin: &Pin, options: Options<'_>) -> Result<Outcome> {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn_scoped(scope, || ask(root, packages, pin, options))
+            .context("start a thread")?
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+/// [`run`], on the thread it starts.
+fn ask(root: &Path, packages: &[Package], pin: &Pin, options: Options<'_>) -> Result<Outcome> {
     let sources = sources(root, packages, pin)?;
     let noes = noes(&sources);
     let unread = crate::invariants::check(&sources)?;
