@@ -300,4 +300,40 @@ mod tests {
             b"[budget]\ndaily_mean = 1\n"
         );
     }
+
+    #[test]
+    fn a_base_file_named_with_a_leading_dot_is_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let fs = Trusted::new(
+            root,
+            vec![(
+                "./.opentide/configurations/lint.toml".to_owned(),
+                b"base\n".to_vec(),
+            )],
+        );
+        let file = root.join(".opentide/configurations/lint.toml");
+        assert_eq!(fs.read(&file).unwrap(), b"base\n");
+        assert_eq!(
+            fs.read_dir(&file).unwrap_err().kind(),
+            io::ErrorKind::NotFound,
+            "a file is no folder"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_in_the_folder_resolves_without_following_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".opentide/configurations")).unwrap();
+        std::fs::write(root.join("elsewhere.toml"), "x\n").unwrap();
+        let linked = root.join(".opentide/configurations/backtest.toml");
+        std::os::unix::fs::symlink("../../elsewhere.toml", &linked).unwrap();
+        let fs = trusted(root);
+        assert_eq!(
+            fs.resolve(&root.join(".opentide/configurations/platforms/../backtest.toml")),
+            linked
+        );
+    }
 }

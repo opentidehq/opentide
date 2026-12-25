@@ -707,4 +707,39 @@ mod tests {
             "{\"startLine\":3,\"endLine\":4,\"startColumn\":5,\"endColumn\":2}"
         );
     }
+
+    #[test]
+    fn a_report_format_is_named_as_it_is_asked_for() {
+        assert_eq!(
+            [
+                ReportFormat::Text,
+                ReportFormat::Sarif,
+                ReportFormat::Codequality
+            ]
+            .map(ReportFormat::as_str),
+            ["text", "sarif", "codequality"]
+        );
+    }
+
+    #[test]
+    fn sarif_says_when_a_fix_is_safe_to_apply() {
+        use crate::render::diagnostic::{Fix, TextEdit};
+
+        let described = |safe: bool| {
+            let mut diagnostic = Diagnostic::new("x", Severity::Error, "m");
+            diagnostic.fix = Some(Fix {
+                safe,
+                edits: vec![TextEdit {
+                    line: 1,
+                    column: 1,
+                    end_line: None,
+                    end_column: 2,
+                    replacement: "a".to_owned(),
+                }],
+            });
+            format!("{:?}", sarif_fixes(&diagnostic, "a.yaml").unwrap())
+        };
+        assert!(described(true).contains(r#""Replace with \"a\" (safe to apply without review)""#));
+        assert!(described(false).contains(r#""Replace with \"a\"""#));
+    }
 }

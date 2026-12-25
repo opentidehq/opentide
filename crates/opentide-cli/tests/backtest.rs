@@ -674,6 +674,29 @@ fn changed_reads_added_modified_and_deleted_files() {
     assert_eq!(report.outcome.data["selection"], Json::str("changed"));
 }
 
+/// #5396: another workspace of the repository changes its own rules and
+/// settings, not this one's, also when the files have the same names.
+#[test]
+fn changed_reads_no_file_of_another_workspace() {
+    let ws = workspace(&[("login", rule(1, &sentinel_block("PRODUCTION", "")))]);
+    let other = "other/objects/rules/login.yaml";
+    let text = rule(2, &splunk_block("PRODUCTION"));
+    write(ws.path(), other, &text);
+    pushed(ws.path(), |ws| {
+        write(ws, other, &text.replace("Rule 2.", "Rule 2, reworded."));
+        write(ws, "other/objects/rules/team/sub.yaml", &text);
+        write(
+            ws,
+            "other/.opentide/configurations/backtest.toml",
+            "not a setting",
+        );
+    });
+    let report = plan(ws.path(), &changed());
+    assert_eq!(report.outcome.exit_code, ExitCode::Success);
+    assert_eq!(entries(&report), vec![]);
+    assert_eq!(list(&report, "selection_warnings"), []);
+}
+
 /// `--changed` names the changed rule files that sit in subfolders of the
 /// rules folder, which it does not measure: only those, never a file outside
 /// the folder or a rule file directly in it.
@@ -1279,6 +1302,182 @@ fn a_backtest_toml_that_cannot_be_read_is_exit_two() {
     std::fs::remove_dir(&file).unwrap();
     std::fs::write(&file, "[budget]\ndaily_mean = 1\n").unwrap();
     assert_eq!(plan(ws.path(), &all()).outcome.exit_code, ExitCode::Success);
+}
+
+#[test]
+fn a_tenant_named_where_no_platform_in_scope_has_one_says_none_is_configured() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", "")))]);
+    let report = plan(
+        ws.path(),
+        &Args {
+            tenants: vec!["prod".into()],
+            platforms: vec!["elastic".into()],
+            ..all()
+        },
+    );
+    assert_eq!(
+        report.outcome.failure.as_ref().unwrap().message,
+        "no tenant named \"prod\" on the platforms in scope; configured: none"
+    );
+}
+
+/// A block whose status deployed to no tenant retires nothing when it is dropped.
+#[test]
+fn dropping_a_block_that_no_status_deployed_retires_nothing() {
+    for status in ["DESIGN", "SOMEDAY"] {
+        let both = format!(
+            "{}{}",
+            sentinel_block("PRODUCTION", ""),
+            splunk_block(status)
+        );
+        let ws = workspace(&[("a", rule(1, &both))]);
+        pushed(ws.path(), |ws| {
+            write(
+                ws,
+                "objects/rules/a.yaml",
+                &rule(1, &sentinel_block("PRODUCTION", "")),
+            );
+        });
+        let report = plan(ws.path(), &changed());
+        assert!(
+            entries(&report)
+                .iter()
+                .all(|(_, platform, _, _)| platform == "sentinel"),
+            "{status}: {:?}",
+            entries(&report)
+        );
+        assert!(!entries(&report).is_empty(), "{status}");
+    }
+}
+
+#[test]
+fn a_changed_file_that_is_no_rule_is_warned_about_and_not_measured() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", "")))]);
+    pushed(ws.path(), |ws| {
+        write(ws, "objects/rules/b.yaml", "name: [\n");
+    });
+    let report = plan(ws.path(), &changed());
+    assert_eq!(
+        list(&report, "selection_warnings"),
+        [Json::str(
+            "objects/rules/b.yaml is not a rule document that opentide can read, so it is not \
+             measured"
+        )]
+    );
+    assert_eq!(entries(&report), vec![]);
+}
+
+/// A commit whose file is gone from the object store is a failed command.
+#[test]
+fn a_change_that_git_cannot_read_fails_the_command() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", "")))]);
+    pushed(ws.path(), |ws| {
+        write(
+            ws,
+            "objects/rules/a.yaml",
+            &rule(1, &sentinel_block("STAGING", "")),
+        );
+    });
+    let blob = isolate::git_output(
+        ws.path(),
+        &["rev-parse", "HEAD~1:objects/rules/a.yaml"],
+        None,
+    );
+    let blob = String::from_utf8(blob.stdout).unwrap();
+    let (folder, file) = blob.trim().split_at(2);
+    std::fs::remove_file(ws.path().join(".git/objects").join(folder).join(file)).unwrap();
+    let report = plan(ws.path(), &changed());
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    assert_eq!(failure_code(&report), "command_failed");
+    let failure = report.outcome.failure.as_ref().unwrap();
+    assert_eq!(failure.argument.as_deref(), Some("--changed"));
+    assert!(failure.message.contains(blob.trim()), "{}", failure.message);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_backtest_toml_that_is_a_link_to_itself_is_exit_two() {
+    let ws = workspace(&[("a", rule(1, &sentinel_block("PRODUCTION", "")))]);
+    let file = ws.path().join(".opentide/configurations/backtest.toml");
+    std::os::unix::fs::symlink("backtest.toml", &file).unwrap();
+    let report = plan(ws.path(), &all());
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    let message = &report.outcome.failure.as_ref().unwrap().message;
+    assert!(
+        message.starts_with(".opentide/configurations/backtest.toml cannot be read: "),
+        "{message}"
+    );
+}
+
+/// The parent instance's `backtest.toml`, outside the repository, is named by
+/// its whole path.
+#[test]
+fn a_parent_backtest_toml_that_is_wrong_is_named_by_its_whole_path() {
+    let parent = tempfile::tempdir().unwrap();
+    let parent = dunce::canonicalize(parent.path())
+        .map(|path| (parent, path))
+        .unwrap();
+    let ws = parent.1.join("ws");
+    write(
+        &ws,
+        ".opentide/configurations/platforms/sentinel.toml",
+        SENTINEL,
+    );
+    write(
+        &ws,
+        "objects/rules/a.yaml",
+        &rule(1, &sentinel_block("PRODUCTION", "")),
+    );
+    let file = parent.1.join(".opentide/configurations/backtest.toml");
+    write(
+        &parent.1,
+        ".opentide/configurations/backtest.toml",
+        "[budget\n",
+    );
+    let report = plan(&ws, &all());
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    let message = &report.outcome.failure.as_ref().unwrap().message;
+    assert!(
+        message.starts_with(&format!("{}: ", file.display())),
+        "{message}"
+    );
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let report = plan(&ws, &all());
+    assert_eq!(
+        report.outcome.failure.as_ref().unwrap().message,
+        format!("{} cannot be read: it is a directory", file.display())
+    );
+}
+
+#[test]
+fn a_rule_of_a_folder_outside_the_repository_is_named_by_its_whole_path() {
+    let parent = tempfile::tempdir().unwrap();
+    let parent_path = dunce::canonicalize(parent.path()).unwrap();
+    let ws = parent_path.join("ws");
+    write(
+        &ws,
+        ".opentide/configurations/platforms/sentinel.toml",
+        SENTINEL,
+    );
+    write(
+        &ws,
+        ".opentide/configurations/paths.toml",
+        "[paths.objects]\nrule = \"../shared\"\n",
+    );
+    write(
+        &parent_path,
+        "shared/a.yaml",
+        &rule(1, &sentinel_block("PRODUCTION", "")),
+    );
+    let report = plan(&ws, &all());
+    let listed: Vec<&str> = list(&report, "entries")
+        .iter()
+        .map(|entry| text(entry.get("rule").unwrap(), "path"))
+        .collect();
+    let file = parent_path.join("shared/a.yaml").display().to_string();
+    assert!(!listed.is_empty(), "{:?}", report.outcome);
+    assert!(listed.iter().all(|path| *path == file), "{listed:?}");
 }
 
 /// The selection warnings are in the document too, so `--format json`, which

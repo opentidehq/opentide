@@ -23,12 +23,12 @@ use opentide_lucene::regexp::{Stack, Verdict, check};
 use crate::eql::value::{Literal, Reading};
 use crate::esql::value::{Ty, instant, stored};
 use crate::form::{Op, Plan, Predicate, Term, Unknown};
+use crate::glob::{self, Mark};
 use crate::index::{Order, Val, any_of, equal, negated, ordered, pure, test};
 use crate::kuery::{Mapped, beyond, literal, mapped, odd_network, words};
-use crate::pattern::literally;
 use crate::profile::{Profile, Wrong};
 use crate::session::{Lowered, Refused, Session};
-use crate::words::{Case, Dialect as Grammar, Span, Truth, Wildcards};
+use crate::words::{Case, Dialect as Grammar, Span, Truth};
 
 mod carbon_black;
 mod tree;
@@ -113,7 +113,7 @@ pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
         ecs: !context.indices.is_empty() && opentide_ecs::indices_are_ecs(context.indices),
     };
     let plan = Plan::source(&names).filter(lower.whole(&node));
-    s.finish(plan)
+    s.finish_boxing(plan)
 }
 
 /// A query within a query of another language, which Elasticsearch reads: whether
@@ -447,10 +447,7 @@ impl Lower<'_, '_> {
             return Predicate::present(field.of.again());
         }
         let any = bits.iter().all(|bit| *bit == Bit::Run);
-        let glob = |case: Case| {
-            let op = Op::Glob(case.into(), Wildcards::StarMark);
-            test(field.of.again(), op, vec![Term::text(&pattern(bits))])
-        };
+        let glob = |case: Case| glob::like(&field.of, &marks(bits), case);
         let is = |find: fn(&str) -> bool| {
             let texts = bits.iter().filter_map(|bit| match bit {
                 Bit::Is(text) => Some(text),
@@ -766,15 +763,19 @@ fn stamp(text: &str) -> Read {
     }
 }
 
-/// A pattern whose wildcards are `*` and `?`.
+/// The parts of a pattern whose wildcards are `*` and `?`.
+fn marks(bits: &[Bit]) -> Vec<Mark> {
+    let of = |bit: &Bit| match bit {
+        Bit::Is(text) => Mark::Is(text.clone()),
+        Bit::Run => Mark::Run,
+        Bit::One => Mark::One,
+    };
+    bits.iter().map(of).collect()
+}
+
+/// The same as a text.
 fn pattern(bits: &[Bit]) -> String {
-    bits.iter()
-        .map(|bit| match bit {
-            Bit::Is(text) => literally(text).replace('?', r"\?"),
-            Bit::Run => "*".to_owned(),
-            Bit::One => "?".to_owned(),
-        })
-        .collect()
+    glob::written(&marks(bits))
 }
 
 /// The texts between the `*` of a pattern. `None` where it has a `?`.
