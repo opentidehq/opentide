@@ -60,6 +60,7 @@ pub(crate) fn collect(
         let before = broken.partition_point(|(from, _)| *from <= usize::from(range.end()));
         before > 0 && usize::from(range.start()) <= broken[before - 1].1
     };
+    let mut term = None;
     for node in nodes {
         let found = match node.kind() {
             K::STATS_COMMAND | K::TSTATS_COMMAND => stats(node),
@@ -68,6 +69,11 @@ pub(crate) fn collect(
             K::SORT_COMMAND => sort(node),
             K::HEAD_COMMAND | K::TAIL_COMMAND => head(node),
             K::CATALOG_COMMAND => catalog(node),
+            K::REX_COMMAND => rex(node),
+            K::FIELD_VALUE | K::IN_CLAUSE => {
+                let before = term.replace(node);
+                before.and_then(|before| joined_by_a_blank(before, node))
+            }
             _ => None,
         };
         if let Some(found) = found
@@ -1341,6 +1347,164 @@ fn is_step(value: &str, ranges: bool) -> bool {
                     .is_none_or(|(from, to)| from <= to)
         }
     }
+}
+
+/// `path=C:\dir\ b=1`: the last backslash takes the blank into the value, so that Splunk has
+/// `path=C:\dir\ b` before the second `=`.
+fn joined_by_a_blank(before: &SyntaxNode, node: &SyntaxNode) -> Option<Finding> {
+    let end = before.text_range().end();
+    // A second blank ends the value.
+    if usize::from(node.text_range().start()).checked_sub(usize::from(end)) != Some(1) {
+        return None;
+    }
+    let value = before.last_token()?;
+    // A quoted name starts a term of its own.
+    if node.first_token()?.kind() == K::STRING_TOKEN {
+        return None;
+    }
+    let text = value.text();
+    let backslashes = text.len() - text.trim_end_matches('\\').len();
+    if value.kind() != K::SEARCH_WORD_TOKEN || backslashes % 2 == 0 {
+        return None;
+    }
+    Some(Finding {
+        code: codes::SPL_PARSE_ERROR,
+        message: format!(
+            "SPL syntax error: the `\\` at the end of `{0}` takes the space after it into the value, and Splunk refuses the comparison that follows; write the value in quotes and its backslashes twice: `\"{1}\"`",
+            quoted(text),
+            quoted(&twice_escaped(text))
+        ),
+        range: value.text_range(),
+    })
+}
+
+/// A word with each of its backslashes written twice, as in a quoted string.
+fn twice_escaped(word: &str) -> String {
+    word.replace("\\\\", "\\").replace('\\', "\\\\")
+}
+
+/// `rex "a(b)"`: a pattern that sets no field; `rex mode=sed "a"`: no `sed` command.
+fn rex(node: &SyntaxNode) -> Option<Finding> {
+    let mut pattern = None;
+    let mut sed = false;
+    for child in node.children() {
+        match child.kind() {
+            K::STR => pattern = Some(child),
+            K::COMMAND_OPTION if option_name(&child).eq_ignore_ascii_case("mode") => {
+                // Splunk takes any other word, `SED` too, for no mode at all.
+                sed = value_of(&child)? == "sed";
+            }
+            _ => {}
+        }
+    }
+    let pattern = pattern?;
+    let written = plain(&pattern);
+    if templated(&written) || written.contains('`') {
+        return None;
+    }
+    let message = if sed {
+        sed_fault(&unescaped(&written))?
+    } else if names_a_group(&written) {
+        return None;
+    } else {
+        "`rex` sets the fields that its pattern names, and this one names none: write a named group, `(?<field>...)`".to_owned()
+    };
+    Some(Finding::new(message, pattern.text_range()))
+}
+
+/// Whether a pattern may have a named group. One in a class or behind a backslash is no group;
+/// that is not looked for.
+fn names_a_group(pattern: &str) -> bool {
+    pattern.match_indices("(?").any(|(at, open)| {
+        let rest = pattern.get(at + open.len()..).unwrap_or_default();
+        rest.starts_with("P<")
+            || rest.starts_with('\'')
+            || rest.starts_with('<') && !rest.starts_with("<=") && !rest.starts_with("<!")
+    })
+}
+
+/// What a quoted string holds: `\\` is a backslash and `\"` a quote; before anything else a
+/// backslash stays.
+fn unescaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match chars.peek() {
+            Some(&next @ ('\\' | '"')) if c == '\\' => {
+                out.push(next);
+                chars.next();
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// What is wrong with the `sed` commands of `rex mode=sed`: `s/from/to/` with `g` or a number after
+/// it, or `y/abc/xyz/`, several with blanks between them.
+fn sed_fault(commands: &str) -> Option<String> {
+    let mut rest = commands;
+    while !rest.is_empty() {
+        let command = rest.chars().next()?;
+        if !matches!(command, 's' | 'y') {
+            return Some(format!(
+                "`rex mode=sed` takes `s/from/to/` and `y/abc/xyz/`, and `{}` starts as neither",
+                quoted(rest)
+            ));
+        }
+        let Some([from, to, after]) = sed_parts(rest.get(1..)?) else {
+            return Some(format!(
+                "the `sed` command `{}` does not end: write `{command}/from/to/`, with all three slashes",
+                quoted(rest)
+            ));
+        };
+        if command == 'y' {
+            // An escaped character counts as one, in a way that is not read here.
+            let escapes = from.contains('\\') || to.contains('\\');
+            if !escapes && from.chars().count() != to.chars().count() {
+                return Some(format!(
+                    "`y` replaces each character with the one at the same place, so `{}` and `{}` need the same length",
+                    quoted(from),
+                    quoted(to)
+                ));
+            }
+            rest = after.trim_start();
+            continue;
+        }
+        if from.is_empty() {
+            return Some("the `sed` command `s` needs a pattern: write `s/from/to/`".to_owned());
+        }
+        let (flags, next) = after.split_once(char::is_whitespace).unwrap_or((after, ""));
+        let number = flags.bytes().all(|b| b.is_ascii_digit()) && flags != "0";
+        if !number && flags != "g" {
+            return Some(format!(
+                "`rex mode=sed` takes `g` or a number from 1 after `s/from/to/`, not `{}`; write a second command after a space",
+                quoted(flags)
+            ));
+        }
+        rest = next.trim_start();
+    }
+    None
+}
+
+/// The two texts of a `sed` command and what follows it: `/a/b/g` is `a`, `b` and `g`. Any
+/// character may be the delimiter; a backslash takes the next one into the text.
+fn sed_parts(text: &str) -> Option<[&str; 3]> {
+    let delimiter = text.chars().next()?;
+    let (from, rest) = until(text.get(delimiter.len_utf8()..)?, delimiter)?;
+    let (to, after) = until(rest, delimiter)?;
+    Some([from, to, after])
+}
+
+/// The text up to a delimiter that no backslash escapes, and what follows it.
+fn until(text: &str, delimiter: char) -> Option<(&str, &str)> {
+    let mut escaped = false;
+    let at = text.find(|c| {
+        let ends = !escaped && c == delimiter;
+        escaped = !escaped && c == '\\';
+        ends
+    })?;
+    Some((text.get(..at)?, text.get(at + delimiter.len_utf8()..)?))
 }
 
 #[cfg(test)]

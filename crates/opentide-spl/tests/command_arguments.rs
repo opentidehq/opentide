@@ -441,3 +441,93 @@ fn an_expression_is_an_argument_of_head_and_chart() {
     assert!(refused("| stats count(eval(len(1))) as x"));
     assert!(!refused("| geostats sum(eval(\"s\" - 1)) as x"));
 }
+
+/// `rex`: a pattern with no named group, and a `sed` expression that is none.
+#[test]
+fn rex_needs_a_named_group_or_a_sed_command() {
+    let no_group = "`rex` sets the fields that its pattern names, and this one names none: write a named group, `(?<field>...)`";
+    for (query, why, marked) in [
+        (r#"| rex "a(b)""#, no_group, r#""a(b)""#),
+        (r#"| rex field=a "(?<=a)b""#, no_group, r#""(?<=a)b""#),
+        (r#"| rex mode=SED "s/a/b/""#, no_group, r#""s/a/b/""#),
+        (
+            r#"| rex mode=sed "a/b/c/""#,
+            "`rex mode=sed` takes `s/from/to/` and `y/abc/xyz/`, and `a/b/c/` starts as neither",
+            r#""a/b/c/""#,
+        ),
+        (
+            r#"| rex field=a mode=sed "s/a/b""#,
+            "the `sed` command `s/a/b` does not end: write `s/from/to/`, with all three slashes",
+            r#""s/a/b""#,
+        ),
+        (
+            r#"| rex mode=sed "s/a/b/gi""#,
+            "`rex mode=sed` takes `g` or a number from 1 after `s/from/to/`, not `gi`; write a second command after a space",
+            r#""s/a/b/gi""#,
+        ),
+        (
+            r#"| rex mode=sed "y/ab/c/""#,
+            "`y` replaces each character with the one at the same place, so `ab` and `c` need the same length",
+            r#""y/ab/c/""#,
+        ),
+        (
+            r#"| rex mode=sed "s//b/""#,
+            "the `sed` command `s` needs a pattern: write `s/from/to/`",
+            r#""s//b/""#,
+        ),
+    ] {
+        assert_eq!(
+            found(query),
+            [(why.to_owned(), marked.to_owned())],
+            "{query}"
+        );
+    }
+    for query in [
+        r#"| rex "(?P<n>b)""#,
+        r#"| rex "(?'n'b)""#,
+        r#"| rex mode=sed "s/é/e/g y/ab/cd/ s|a|b|2""#,
+        r#"| rex mode=sed "s/\/a/b/""#,
+        r#"| rex mode=sed "$expression$""#,
+        r#"| rex "$pattern$""#,
+    ] {
+        assert!(found(query).is_empty(), "{query}: {:?}", found(query));
+    }
+}
+
+/// The last backslash of `path=C:\dir\` takes one space into the value.
+#[test]
+fn a_backslash_before_a_space_joins_the_next_comparison() {
+    let found = |query: &str| -> Vec<String> {
+        analyze(query)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == "spl_parse_error")
+            .map(|d| d.message)
+            .collect()
+    };
+    assert_eq!(
+        found(r"index=a path=C:\dir\ b=1"),
+        [
+            r#"SPL syntax error: the `\` at the end of `C:\dir\` takes the space after it into the value, and Splunk refuses the comparison that follows; write the value in quotes and its backslashes twice: `"C:\\dir\\"`"#
+        ]
+    );
+    for refused in [
+        r"index=a path=C:\dir\ b IN (1)",
+        r"index=a [search path=C:\dir\ b=1]",
+        r"| tstats count where path=C:\dir\ b=1",
+    ] {
+        assert_eq!(found(refused).len(), 1, "{refused}");
+    }
+    for taken in [
+        r"index=a path=C:\dir\  b=1",
+        r"index=a path=C:\dir\\ b=1",
+        r#"index=a path="C:\\dir\\" b=1"#,
+        r#"index=a path=C:\dir\ "b"=1"#,
+        r"index=a path=C:\dir\ (b=1)",
+        r"index=a path=C:\dir\ OR b=1",
+        r"index=a path=C:\dir\ b",
+        r"index=a C:\dir\ b=1",
+    ] {
+        assert!(found(taken).is_empty(), "{taken}: {:?}", found(taken));
+    }
+}

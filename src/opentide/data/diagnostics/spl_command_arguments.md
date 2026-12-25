@@ -10,6 +10,7 @@ These commands are checked:
 - `dedup`, `rename` and `sort`: a field twice, wildcards that do not match, two numbers of results, an option value that is no boolean.
 - `head` and `tail`: a number of results below 1, a condition split by a space outside parentheses.
 - `accum`, `delta`, `autoregress` and `reverse`: more arguments than they take.
+- `rex`: a pattern with no named group, and with `mode=sed` an expression that is not `s/from/to/` or `y/abc/xyz/`.
 
 Nothing is reported about an argument that comes from a macro or a `$token$`.
 
