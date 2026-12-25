@@ -62,6 +62,9 @@ pub const EXPECTED_VALUE: &str = "a value";
 pub const EXPECTED_EXPR: &str = "an expression";
 #[verus_verify]
 pub const EXPECTED_CALL: &str = "a function call";
+/// An array element that assigns something else than a call.
+#[verus_verify]
+const ASSIGNED_NO_CALL: &str = "`:=` in an array takes a function call, as in `[n := count()]`; assign another value in a step of its own";
 #[verus_verify]
 pub const EXPECTED_FIELD: &str = "a field";
 #[verus_verify]
@@ -226,6 +229,22 @@ fn close(p: &mut Parser<'_>, k: K, message: &'static str) {
 )]
 fn err(p: &mut Parser<'_>, message: &'static str) {
     p.error(message);
+}
+
+/// As [`err`], where the message says what to write instead: it stands without the list of what
+/// may follow there.
+#[cold]
+#[inline(never)]
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.fails(old(p)@),
+        final(p)@.pos == old(p)@.pos,
+)]
+fn advice(p: &mut Parser<'_>, message: &'static str) {
+    p.error_with_advice(message);
 }
 
 /// The kind of the `n`th token ahead.
@@ -2573,13 +2592,54 @@ fn elements(p: &mut Parser<'_>) {
             lemma_elements(p@.toks, p@.pos);
         }
         if assign_at(p) {
-            assignment(p);
+            assigned_call(p);
         } else if expr(p, true).is_none() {
             expected(p, EXPECTED_EXPR);
         }
         if !eat(p, K::COMMA) {
             break;
         }
+    }
+}
+
+/// `field := call`: what an array element may assign. Another value is an error, and still read
+/// as an expression, so that the tree has it.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        old(p)@.cut() || g::assignment_at(old(p)@.toks, old(p)@.pos),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, g::assigned_call(old(p)@.toks, old(p)@.pos + 2)),
+    decreases old(p)@.left(), 1nat,
+)]
+fn assigned_call(p: &mut Parser<'_>) {
+    let m = p.start();
+    field(p);
+    p.bump();
+    called(p);
+    m.complete(p, K::ASSIGNMENT.raw());
+}
+
+/// The call an array element assigns, or an error and the expression in its place.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        moves(final(p)@, old(p)@, g::assigned_call(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 9nat,
+)]
+fn called(p: &mut Parser<'_>) {
+    proof! {
+        lemma_assigned_call(p@.toks, p@.pos);
+    }
+    if at(p, K::FUNCTION_NAME_TOKEN) {
+        function_call(p);
+    } else {
+        advice(p, ASSIGNED_NO_CALL);
+        expr(p, false);
     }
 }
 
@@ -2843,7 +2903,7 @@ proof fn lemma_elements(t: Seq<Tok>, i: int)
     ensures
         g::elements(t, i) == {
             match (if g::assignment_at(t, i) {
-                g::expr(t, i + 2, false)
+                g::assigned_call(t, i + 2)
             } else {
                 g::expr(t, i, true)
             }) {
@@ -2857,13 +2917,27 @@ proof fn lemma_elements(t: Seq<Tok>, i: int)
         },
 {
     reveal(g::elements);
+    reveal(g::assigned_call);
     reveal(g::element);
     reveal(g::expr);
     assert(g::element(t, i) == if g::assignment_at(t, i) {
-        g::expr(t, i + 2, false)
+        g::assigned_call(t, i + 2)
     } else {
         g::expr(t, i, true)
     });
+}
+
+/// The rule `g::assigned_call`, as [`lemma_call_step`].
+proof fn lemma_assigned_call(t: Seq<Tok>, i: int)
+    ensures
+        g::assigned_call(t, i) == if g::on(t, i, K::FUNCTION_NAME_TOKEN) {
+            g::call(t, i)
+        } else {
+            None
+        },
+{
+    reveal(g::assigned_call);
+    reveal(g::call);
 }
 
 /// The rule `g::saved_query`, as [`lemma_call_step`].

@@ -1535,7 +1535,7 @@ esql_parse_error error 1:24-1:24 ES|QL syntax error at the end of the query: exp
 64..66 property
 67..69 keyword
 == corpus/esql/join_command__invalid.esql
-esql_parse_error error 1:26-1:26 ES|QL syntax error at the end of the query: expected `on`
+esql_parse_error error 1:14-1:16 ES|QL syntax error near `ON`: expected an index pattern
 0..4 keyword
 5..11 type
 12..20 keyword
@@ -1543,8 +1543,10 @@ esql_parse_error error 1:26-1:26 ES|QL syntax error at the end of the query: exp
 25..26 operator.pipe
 27..33 keyword
 34..38 keyword
-39..41 type
-42..51 variable
+39..41 keyword
+42..48 property
+48..49 punctuation.delimiter
+49..51 property
 == corpus/esql/join_command__valid.esql
 0..4 keyword
 5..11 type
@@ -1734,7 +1736,7 @@ esql_unavailable information 1:2-1:14 command `METRICS_INFO`: needs Elasticsearc
 13..14 operator.pipe
 15..27 keyword
 == corpus/esql/mmr_command__invalid.esql
-esql_parse_error error 1:24-1:24 ES|QL syntax error at the end of the query: expected a constant
+esql_parse_error error 1:24-1:24 ES|QL syntax error at the end of the query: expected a whole number
 esql_unavailable information 1:2-1:5 command `MMR`: needs Elasticsearch 9.4 or later; 8.19 and 9.0 to 9.3 reject it; technical preview from 9.4
 0..4 keyword
 5..9 type
@@ -4692,15 +4694,17 @@ esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id
 77..78 number
 78..79 punctuation.bracket
 == oracles/elasticsearch/esql-reference/205_highlight_h_error_on.esql
-esql_parse_error error 0:24-0:25 ES|QL syntax error near `=`: expected `|` or the end of the query
 esql_unavailable information 0:12-0:21 command `HIGHLIGHT`: needs Elasticsearch 9.6 or later; 8.19 and 9.0 to 9.5 reject it; GA from 9.6
 esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)
 0..4 keyword
 5..9 type
 10..11 operator.pipe
 12..21 keyword
-22..23 property
+22..23 variable
 24..25 operator
+26..33 string
+34..36 keyword
+37..38 property
 == oracles/elasticsearch/esql-reference/206_dense_vector_v_text.esql
 esql_unavailable information 0:12-0:24 command `DENSE_VECTOR`: needs Elasticsearch 9.6 or later; 8.19 and 9.0 to 9.5 reject it; technical preview from 9.6
 esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)
@@ -4712,7 +4716,6 @@ esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id
 27..28 operator
 29..33 property
 == oracles/elasticsearch/esql-reference/207_dense_vector_suffix_vec_on_a_b.esql
-esql_parse_error error 0:41-0:43 ES|QL syntax error near `ON`: expected `|` or the end of the query
 esql_unavailable information 0:12-0:24 command `DENSE_VECTOR`: needs Elasticsearch 9.6 or later; 8.19 and 9.0 to 9.5 reject it; technical preview from 9.6
 esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id`; before 9.4 Elastic Security cannot de-duplicate its alerts (9.4 and later add it)
 0..4 keyword
@@ -4722,7 +4725,10 @@ esql_metadata_id warning 0:0-0:4 non-aggregating ES|QL query lacks `METADATA _id
 25..31 property
 32..33 operator
 34..40 string
+41..43 keyword
+44..45 property
 45..46 punctuation.delimiter
+47..48 property
 == oracles/elasticsearch/esql-reference/209_set_a_1_b_x_from_logs_limit_1.esql
 esql_parse_error error 0:9-0:10 ES|QL syntax error near `,`: expected `;` after the setting
 esql_unavailable information 0:0-0:3 command `SET`: needs Elasticsearch 9.3 or later; 8.19 and 9.0 to 9.2 reject it; technical preview from 9.3, GA from 9.4

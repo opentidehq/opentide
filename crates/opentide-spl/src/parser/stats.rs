@@ -5,8 +5,8 @@
 //! grammar accepts any `name=value`.
 
 use super::expr;
-use super::leaf;
 use super::search;
+use super::{leaf, reserved};
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::Parser;
 
@@ -21,11 +21,6 @@ pub(super) fn kw(p: &Parser<'_>, word: &str) -> bool {
 pub(super) fn at_stage_end(p: &Parser<'_>) -> bool {
     let kind = p.current();
     p.at_eof() || kind == K::PIPE.raw() || kind == K::R_BRACKET.raw() || kind == K::R_PAREN.raw()
-}
-
-/// `AND`, `OR` and `NOT` are reserved: they are no name, field or value.
-pub(super) fn reserved(p: &Parser<'_>) -> bool {
-    p.current() == K::IDENT.raw() && matches!(p.current_text(), "AND" | "OR" | "NOT")
 }
 
 /// A name that is no number: a name, a field word (`a-b`, `{}.Id`), or any

@@ -21,4 +21,4 @@ SOURCE_FILE@0..69
           IDENT@59..67 "Computer"
         COMMA@67..68 ","
   WHITESPACE@68..69 "\n"
-68..69: expected an expression (expected QUOTED_IDENT)
+68..69: expected an expression (expected QUOTED_IDENT, STAR)

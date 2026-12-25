@@ -9,16 +9,17 @@
 //! unnamed expression Kibana may re-print) makes it unknown again, and the
 //! function returns `None` rather than guess.
 
-use crate::SyntaxNode;
 use crate::check::gates::{SyntaxElement, first_token, nodes_after, parts, text_of};
 use crate::check::string_value;
 use crate::syntax::SyntaxKind as K;
+use crate::{SyntaxNode, SyntaxToken};
 #[cfg(verus_keep_ghost)]
 use opentide_core::datasets::_VERUS_VERIFIED_texts_match;
 use opentide_core::datasets::texts_match;
 #[cfg(verus_keep_ghost)]
 use opentide_core::datasets::{lemma_starred_push, lit, starred, views, wild};
 use rowan::NodeOrToken;
+use std::borrow::Cow;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -591,6 +592,13 @@ pub(crate) fn qualified_of(node: &SyntaxNode, source: &str) -> Option<String> {
             return None;
         };
         match part.kind() {
+            K::ID_PATTERN if text_of(&part, source).contains('`') => {
+                let mut name = String::new();
+                for token in pattern_tokens(&part) {
+                    name.push_str(&pattern_text(&token, source));
+                }
+                out.push(name);
+            }
             K::IDENTIFIER | K::ID_PATTERN | K::JOIN_QUALIFIER => {
                 out.push(text_of(&part, source).to_string());
             }
@@ -599,6 +607,39 @@ pub(crate) fn qualified_of(node: &SyntaxNode, source: &str) -> Option<String> {
         }
     }
     (!out.is_empty()).then(|| out.join("."))
+}
+
+/// Adds the pieces of `text`, in which `*` is a star.
+fn push_text(pieces: &mut Vec<Piece>, text: &str) {
+    for (i, chunk) in text.split('*').enumerate() {
+        if i > 0 {
+            pieces.push(Piece::Star);
+        }
+        if !chunk.is_empty() {
+            pieces.push(Piece::Text(chunk.to_string()));
+        }
+    }
+}
+
+/// The tokens of an `IdPattern` that are no white space or comment.
+fn pattern_tokens(part: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
+    part.children_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+        .filter(|t| !matches!(t.kind(), K::WHITESPACE | K::COMMENT))
+}
+
+/// The text a token of an `IdPattern` stands for: a quoted name's without its backquotes.
+fn pattern_text<'s>(token: &SyntaxToken, source: &'s str) -> Cow<'s, str> {
+    let text = crate::cut(
+        source,
+        usize::from(token.text_range().start()),
+        usize::from(token.text_range().end()),
+    );
+    if token.kind() == K::QUOTED_IDENT {
+        Cow::Owned(unquote(text))
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 fn unquote(t: &str) -> String {
@@ -789,16 +830,19 @@ impl Pattern {
                 return None;
             };
             match part.kind() {
-                K::ID_PATTERN | K::IDENTIFIER | K::JOIN_QUALIFIER => {
-                    let t = text_of(&part, source);
-                    for (i, chunk) in t.split('*').enumerate() {
-                        if i > 0 {
-                            pieces.push(Piece::Star);
-                        }
-                        if !chunk.is_empty() {
-                            pieces.push(Piece::Text(chunk.to_string()));
+                K::ID_PATTERN if text_of(&part, source).contains('`') => {
+                    for token in pattern_tokens(&part) {
+                        let text = pattern_text(&token, source);
+                        if token.kind() == K::QUOTED_IDENT {
+                            // A `*` between backquotes is a character of the name.
+                            pieces.push(Piece::Text(text.into_owned()));
+                        } else {
+                            push_text(&mut pieces, &text);
                         }
                     }
+                }
+                K::ID_PATTERN | K::IDENTIFIER | K::JOIN_QUALIFIER => {
+                    push_text(&mut pieces, text_of(&part, source));
                 }
                 K::QUOTED_IDENTIFIER => pieces.push(Piece::Text(unquote(text_of(&part, source)))),
                 _ => return None,

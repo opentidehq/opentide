@@ -382,6 +382,29 @@ impl<'i> P<'i> {
         self.expect_name()
     }
 
+    /// Whether the value that ends before the token `n` ahead goes on: an
+    /// operator, a member or an index follows it.
+    pub(crate) fn value_goes_on(&self, n: usize) -> bool {
+        match self.nth(n) {
+            K::DOT
+            | K::L_BRACKET
+            | K::COLON
+            | K::PLUS
+            | K::MINUS
+            | K::STAR
+            | K::SLASH
+            | K::PERCENT
+            | K::CMP_OP
+            | K::SET_OP
+            | K::BETWEEN_OP
+            | K::MATCHES_KW
+            | K::AND_KW
+            | K::OR_KW => true,
+            K::IN_KW => self.nth(n + 1) == K::L_PAREN,
+            _ => false,
+        }
+    }
+
     /// The index, past `n`, of the token after the group that opens at `n`
     /// (`(`, `[` or `{`): `n + 1` for any other token; the end of the input
     /// for a group that never closes.

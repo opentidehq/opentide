@@ -1297,7 +1297,7 @@ def test_the_rust_tests_run_in_the_shards_changes_plans() -> None:
     assert job["strategy"]["matrix"]["shard"] == names
     assert job["strategy"]["fail-fast"] is False
     assert job["env"]["PROFILE"] == "${{ needs.changes.outputs.profile }}"
-    for key in ("crates", "packages", "features", "filter"):
+    for key in ("crates", "packages", "features", "targets", "filter"):
         planned = "fromJSON(needs.changes.outputs.shards)[matrix.shard]"
         assert job["env"][key.upper()] == f"${{{{ {planned}.{key} }}}}"
     nextest = next(s for s in job["steps"] if s.get("name") == "cargo nextest")

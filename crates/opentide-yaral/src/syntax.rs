@@ -60,6 +60,7 @@ kinds! {
     ],
     contextual: [
         "every" => EVERY_KW, "first" => FIRST_KW, "cross" => CROSS_KW, "join" => JOIN_KW,
+        "left" => LEFT_KW, "right" => RIGHT_KW,
         "graph_override" => GRAPH_OVERRIDE_KW, "graph_append" => GRAPH_APPEND_KW,
         "graph_exclude" => GRAPH_EXCLUDE_KW,
     ],
@@ -85,7 +86,7 @@ kinds! {
         OUTCOME_SECTION, CONDITION_SECTION, EXPORT_SECTION, MATCH_SECTION, MATCH_CLAUSE,
         MATCH_WINDOW, TIME_UNIT, DEDUP_SECTION, ORDER_SECTION, ORDER_ITEM, LIMIT_SECTION,
         SELECT_SECTION, UNSELECT_SECTION, SEARCH_QUERY, SEARCH_EVENTS, STAGE, STAGE_NAME,
-        CROSS_JOIN, OR_EXPR, AND_EXPR, NOT_EXPR, COMPARISON, IN_EXPR, BINARY_EXPR, UNARY_EXPR,
+        CROSS_JOIN, OUTER_JOIN, OR_EXPR, AND_EXPR, NOT_EXPR, COMPARISON, IN_EXPR, BINARY_EXPR, UNARY_EXPR,
         OF_EXPR, PAREN_EXPR, QUANTIFIED_FIELD, UDM_FIELD, BARE_FIELD, MEMBER, INDEX,
         FUNCTION_CALL, FUNCTION_NAME, ARGUMENTS, NAMED_ARGUMENT, ARGUMENT_NAME, TABLE_CALL, DATA_TABLE_COLUMN,
         IF_EXPR, ARRAY_EXPR, VARIABLE, COUNT_REF, REFERENCE_LIST, NAME_REF, WINDOW_BOUND, LITERAL,
@@ -284,6 +285,8 @@ macro_rules! T {
     [first] => { $crate::syntax::SyntaxKind::FIRST_KW };
     [cross] => { $crate::syntax::SyntaxKind::CROSS_KW };
     [join] => { $crate::syntax::SyntaxKind::JOIN_KW };
+    [left] => { $crate::syntax::SyntaxKind::LEFT_KW };
+    [right] => { $crate::syntax::SyntaxKind::RIGHT_KW };
     [graph_override] => { $crate::syntax::SyntaxKind::GRAPH_OVERRIDE_KW };
     [graph_append] => { $crate::syntax::SyntaxKind::GRAPH_APPEND_KW };
     [graph_exclude] => { $crate::syntax::SyntaxKind::GRAPH_EXCLUDE_KW };

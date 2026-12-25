@@ -252,7 +252,8 @@ impl Esql<'_, '_> {
             1 => "null".to_owned(),
             1 => (*self.d.pick_ref(&["true", "false"])).to_owned(),
             2 => format!("{} {}", self.d.below(90) + 1, self.d.pick_ref(UNITS)),
-            1 => self.parameter(),
+            // `??p` stands for a name, never for a value.
+            1 => self.parameter().replacen("??", "?", 1),
             else 1 => self.array(),
         )
     }
@@ -953,9 +954,9 @@ impl Esql<'_, '_> {
 
     /// `change_point value`, with `on` a key and `as` two names, each half the time.
     fn change_point(&mut self) -> String {
-        let mut out = format!("{} {}", self.kw("change_point"), self.field());
+        let mut out = format!("{} {}", self.kw("change_point"), self.qualified());
         if self.d.flip() {
-            out.push_str(&format!(" {} {}", self.kw("on"), self.field()));
+            out.push_str(&format!(" {} {}", self.kw("on"), self.qualified()));
         }
         if self.d.flip() {
             out.push_str(&format!(
@@ -1031,11 +1032,16 @@ impl Esql<'_, '_> {
         out
     }
 
-    /// `dense_vector [value]`, with named parameters.
+    /// `dense_vector [text | fields]`, with named parameters.
     fn dense_vector(&mut self) -> String {
         let mut out = self.kw("dense_vector");
         if self.d.flip() {
-            out.push_str(&format!(" {}", self.primary_leaf()));
+            let input = if self.d.flip() {
+                self.string()
+            } else {
+                self.fields(1, 2)
+            };
+            out.push_str(&format!(" {input}"));
         }
         out.push_str(&self.named_parameters());
         out
@@ -1106,6 +1112,11 @@ impl Esql<'_, '_> {
         } else {
             String::new()
         };
+        // A join's index takes no selector.
+        let mut index = self.index_pattern();
+        if let Some(at) = index.find("::") {
+            index.truncate(at);
+        }
         let count = length(&mut self.d, 1, 2);
         let conditions: Vec<String> = (0..count)
             .map(|_| {
@@ -1117,7 +1128,7 @@ impl Esql<'_, '_> {
             "{} {} {}{qualifier} {} {}",
             self.kw(kind),
             self.kw("join"),
-            self.index_pattern(),
+            index,
             self.kw("on"),
             conditions.join(", ")
         )
@@ -1223,7 +1234,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("esql.rs"),
-            0x1453_f1c4_095f_2999,
+            0xf9c8_97b5_1c9b_7d27,
             |written| {
                 let stacks = [
                     None,
