@@ -39,6 +39,7 @@ pub mod seal;
 pub mod session;
 pub mod sigma;
 pub mod spl;
+pub mod tested;
 pub mod told;
 mod unread;
 pub mod words;
