@@ -1405,11 +1405,7 @@ fn rex(node: &SyntaxNode) -> Option<Finding> {
             K::STR => pattern = Some(child),
             K::COMMAND_OPTION if option_name(&child).eq_ignore_ascii_case("mode") => {
                 // Splunk takes any other word, `SED` too, for no mode at all.
-                let mode = value_of(&child)?;
-                if templated(&mode) {
-                    return None;
-                }
-                sed = mode == "sed";
+                sed = value_of(&child)? == "sed";
             }
             _ => {}
         }
