@@ -731,7 +731,7 @@ fn has_blank(of: &[char]) -> bool {
         decreases of@.len() - i
     ))]
     while i < of.len() {
-        if of[i] == ' ' || ('\u{9}' <= of[i] && of[i] <= '\u{d}') {
+        if matches!(of[i], ' ' | '\u{9}'..='\u{d}') {
             proof! { assert(meaning::blank(of@[i as int])); }
             return true;
         }

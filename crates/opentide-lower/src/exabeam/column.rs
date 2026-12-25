@@ -131,6 +131,10 @@ impl Column {
 
     /// The same column once more.
     #[verus_spec(r => ensures r.means() == self.means())]
+    #[expect(
+        clippy::manual_map,
+        reason = "a proof reads a match, and `map` takes a closure with no contract"
+    )]
     fn again(&self) -> Self {
         let unsaid = match &self.unsaid {
             Some(why) => Some(Unknown::new(&why.id, &why.reason)),
