@@ -193,5 +193,9 @@ pub(super) fn format(of: &str) -> Option<String> {
         rest = after.get(letters.len()..)?;
     }
     out.push_str(rest);
+    // A format of no letters has no word in a module.
+    if out.is_empty() {
+        return None;
+    }
     Some(out)
 }

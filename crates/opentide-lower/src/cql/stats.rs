@@ -177,7 +177,7 @@ impl Lowerer<'_> {
         };
         drop(makers);
         if functions.len() == 1 {
-            self.run(&maker, flow, maker.at);
+            self.run(&maker, flow, at);
             return true;
         }
         let mut folds = Folds::default();
@@ -268,6 +268,9 @@ impl Lowerer<'_> {
                 }
                 _ => field.literal(self.query)?,
             };
+            if name.is_empty() {
+                return None;
+            }
             keys.push(name);
         }
         let limit = self.group_limit(call)?;
@@ -753,6 +756,15 @@ impl Lowerer<'_> {
         limit: Option<Limit<u32>>,
         folds: Folds,
     ) {
+        // Two keys, or two aggregates, of one name: what the search does with
+        // them is not known here.
+        let twice = |names: Vec<&String>| {
+            let mut seen = std::collections::HashSet::new();
+            !names.into_iter().all(|name| seen.insert(name))
+        };
+        if twice(keys.iter().collect()) || twice(folds.columns.iter().map(|c| &c.0).collect()) {
+            return self.opaque(flow, at, "groupBy", crate::form::Why::Unsupported);
+        }
         let pairs: Vec<(String, Term)> = keys
             .iter()
             .map(|name| {

@@ -596,3 +596,31 @@ proc.name glob s\ystem?
 ## iglob reads a backslash before a letter as the letter
 proc.name iglob S\YSTEMD
 {"alert":null,"language":"falco","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"at":[0,24],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,24],"case":"ascii","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"whole","test":{"field":"proc.name"},"values":[{"const":"SYSTEMD"}]}}},"profile":"falco/1"}
+
+## a list takes another's items once, as they are written
+proc.name in (L3)
+{"alert":null,"context":["list::L3","list::L2"],"language":"falco","mir":"1.0","plans":{"main":{"at":[0,17],"input":{"at":[0,17],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,17],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"L1"},{"const":"sh"},{"const":"bash"}]}}},"profile":"falco/1"}
+
+## a list defined after the one that names it is put there next
+proc.name in (P)
+{"alert":null,"context":["list::P","list::Q"],"language":"falco","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"at":[0,16],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,16],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"cat"},{"const":"sh"}]}}},"profile":"falco/1"}
+
+## a list defined again names those defined before that
+proc.name in (A)
+{"alert":null,"context":["list::A","list::B"],"language":"falco","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"at":[0,16],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,16],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"sh"},{"const":"cat"}]}}},"profile":"falco/1"}
+
+## a list's name in quotes is replaced too
+proc.cmdline contains "a q b"
+{"alert":null,"context":["list::q"],"language":"falco","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"at":[0,29],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,29],"case":"exact","missing":false,"op":"contains","test":{"field":"proc.cmdline"},"values":[{"const":"a x, y b"}]}}},"profile":"falco/1"}
+
+## an item with a comma is two values
+proc.name in (L)
+{"alert":null,"context":["list::L"],"language":"falco","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"at":[0,16],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,16],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"cat"},{"const":"sh"}]}}},"profile":"falco/1"}
+
+## an item in quotes has its escapes read
+proc.name in (e)
+{"alert":null,"context":["list::e"],"language":"falco","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"at":[0,16],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,16],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"c\"t"}]}}},"profile":"falco/1"}
+
+## a list of a macro's name is put there before the macro is looked for
+m
+{"alert":null,"context":["macro::sh_proc","list::m"],"language":"falco","mir":"1.0","plans":{"main":{"at":[0,1],"input":{"at":[0,1],"name":"syscall","node":"source"},"node":"filter","where":{"at":[0,1],"missing":false,"op":"eq","test":{"field":"proc.name"},"values":[{"const":"sh"}],"via":[{"at":[0,1],"definition":"rule","name":"sh_proc"}]}}},"profile":"falco/1"}

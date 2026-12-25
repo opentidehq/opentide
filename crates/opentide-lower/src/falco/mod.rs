@@ -205,7 +205,7 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
         session.named().len() == 0,
     ensures
         r matches Ok((it, cut)) ==> within_limits(*definitions, query@) ==> !cut,
-        r matches Ok((it, cut)) ==> within_limits(*definitions, query@) && it.gave_up is None && it.unread@.len() == 0 ==> {
+        r matches Ok((it, cut)) ==> within_limits(*definitions, query@) && it.as_drafted && it.unread@.len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& gives(it.module@.plans["main"@], *definitions, query@)
         },
@@ -302,7 +302,7 @@ fn alerting(
     match work.session.finish_boxing(main) {
         Ok(of) => {
             proof! {
-                if !cut && of.gave_up is None && of.unread@.len() == 0 {
+                if !cut && of.as_drafted && of.unread@.len() == 0 {
                     assert(named.push(("main"@, it)) =~= seq![("main"@, it)]);
                     lemma_member_of_one("main"@, it);
                     assert(of.module@.plans.dom().contains("main"@));
@@ -2144,7 +2144,7 @@ mod tests {
         let d = Definitions {
             source: "syscall".to_owned(),
             macros: BTreeMap::from([("shell".to_owned(), "proc.name = sh".to_owned())]),
-            lists: BTreeMap::new(),
+            lists: Vec::new(),
             exceptions: Vec::new(),
             appends_to: None,
             default_rules: true,

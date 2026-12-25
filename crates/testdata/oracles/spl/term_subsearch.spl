@@ -1,0 +1,1 @@
+index=main TERM([search index=b | head 1] c)

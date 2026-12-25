@@ -274,7 +274,7 @@ pub(super) open spec fn condition_tree(d: Definitions, query: Text) -> Option<Ex
 }
 
 /// The text Falco writes for an exception, and its tree.
-pub(super) open spec fn exception_tree(of: Exception) -> Option<(Text, Expr)> {
+pub(super) open spec fn exception_tree(d: Definitions, of: Exception) -> Option<(Text, Expr)> {
     match exception_text(of) {
         Wrote::Text(text) => match condition_in(d, text) {
             Some((e, shift)) => if shift == 0 {
@@ -291,7 +291,7 @@ pub(super) open spec fn exception_tree(of: Exception) -> Option<(Text, Expr)> {
 /// Whether an exception is past a limit, after `before` expansions. In a
 /// module, a filter, a `not` and its `settle` stand around it.
 pub(super) open spec fn exception_past(d: Definitions, of: Exception, before: nat) -> bool {
-    match exception_tree(of) {
+    match exception_tree(d, of) {
         Some((text, e)) => past(d, text, e, 3, before, Seq::empty()),
         None => false,
     }
@@ -299,7 +299,7 @@ pub(super) open spec fn exception_past(d: Definitions, of: Exception, before: na
 
 /// How many macros an exception expands.
 pub(super) open spec fn exception_expands(d: Definitions, of: Exception) -> nat {
-    match exception_tree(of) {
+    match exception_tree(d, of) {
         Some((_, e)) => expansions(d, e, Seq::empty()),
         None => 0,
     }

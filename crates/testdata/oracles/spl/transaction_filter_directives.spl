@@ -1,0 +1,1 @@
+index=a | transaction host startswith=(TERM(a.b)) endswith=(x=CASE(c d))

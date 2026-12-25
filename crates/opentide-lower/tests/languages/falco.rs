@@ -578,6 +578,8 @@ fn what_falco_answers_its_own_way_is_a_box() {
     ] {
         assert_eq!(boxes_of(query, &json!({})), [] as [Value; 0], "{query}");
     }
+}
+
 /// A condition that the items of its lists leave no condition is refused, as
 /// Falco refuses the rule. A list that names a later list twice doubles the
 /// text at each such list, and is refused past a limit.

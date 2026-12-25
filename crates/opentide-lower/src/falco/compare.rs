@@ -1197,10 +1197,7 @@ impl Around<'_> {
         !r.cut,
 )]
 fn said(of: Predicate) -> Told {
-    Told {
-        of,
-        cut: false,
-    }
+    Told { of, cut: false }
 }
 
 /// Whether Falco compares two fields so.

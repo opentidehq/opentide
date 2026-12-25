@@ -448,6 +448,9 @@ debug = "line-tables-only"
 "*" = { opt-level = 1 }
 # Every query parser runs on it: a quarter off the language crates' tests.
 opentide-parse = { opt-level = 1 }
+# The checker calls itself for each level a module nests. Unoptimised, a level takes about 30 KB of
+# stack, and a deep query overflows the 1 MiB of a browser, which the tests lower on.
+opentide-mir = { opt-level = 1 }
 # The slowest proc macros to compile, which run for moments: optimised, they held up the first
 # crate of every build, and a compiler cache holds no proc macro.
 clap_derive = { opt-level = 0 }

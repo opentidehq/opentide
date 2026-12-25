@@ -600,8 +600,8 @@ fn is_field_word(word: &str) -> bool {
 }
 
 /// The length of the raw text of a directive (`TERM(` ...) at the start of
-/// `s`: non-space characters up to `)`, with quoted parts allowed to hold
-/// anything and an unquoted `|` ending it.
+/// `s`: non-space characters up to `)`, `[` or `]`, with quoted parts allowed to hold
+/// anything, an unquoted `|` ending it and a backslash taking what is after it.
 #[cfg(test)]
 fn term_text_len(s: &str) -> usize {
     term_text_len_up_to(s, usize::MAX)
@@ -617,7 +617,14 @@ fn term_text_len_up_to(s: &str, cap: usize) -> usize {
     let mut i = 0;
     while i < bytes.len() && i <= cap {
         match bytes[i] {
-            b')' | b'|' => break,
+            b')' | b'|' | b'[' | b']' => break,
+            b'\\'
+                if bytes
+                    .get(i + 1)
+                    .is_some_and(|b| b.is_ascii() && !is_blank(char::from(*b))) =>
+            {
+                i += 2;
+            }
             b'"' => {
                 let mut j = i + 1;
                 loop {
@@ -960,8 +967,27 @@ struct Frame {
     after_by: bool,
     /// The token just before was the keyword `where` of a tstats.
     after_where: bool,
+    /// The class is that of the `where` of a `tstats` or an `inputlookup`.
+    clause: bool,
+    /// How far the `startswith=(` of a `transaction` was read.
+    filter: Filter,
     /// Significant tokens since the command word (`by` is an aggregate first).
     stage_tokens: u32,
+}
+
+/// How far the `startswith=(` or `endswith=(` of a `transaction` was read: what it holds is a search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Filter {
+    /// The stage is another command.
+    None,
+    /// At none of the two options.
+    Idle,
+    /// `startswith`.
+    Named,
+    /// `startswith=`.
+    Due,
+    /// `startswith=(`, to its `)`.
+    Open,
 }
 
 impl Frame {
@@ -977,6 +1003,8 @@ impl Frame {
             tstats: false,
             after_by: false,
             after_where: false,
+            clause: false,
+            filter: Filter::None,
             stage_tokens: 0,
             prev: None,
             prev_word: "",
@@ -1203,14 +1231,39 @@ impl Modes<'_> {
         &mut self.frames[last]
     }
 
+    /// Whether the name at `start..end` is the `TERM` or `CASE` of a `,TERM(`: a word like another, and
+    /// a group after it. Splunk reads a directive after a comma only in parentheses, and in the
+    /// `where` of a command that is in no subsearch.
+    // unproved(pending #5394)
+    #[inline(never)]
+    fn after_comma(&mut self, start: usize, end: usize) -> bool {
+        if start == 0 || self.source.as_bytes().get(start - 1) != Some(&b',') {
+            return false;
+        }
+        let nested = self.frames.len() > 1;
+        let f = self.frame();
+        if f.prev != Some((K::COMMA, start)) || f.class != Class::Search {
+            return false;
+        }
+        let top = f.parens.is_empty() && (nested || !f.clause);
+        top && matches!(self.source.get(start..end), Some("TERM" | "CASE"))
+            && tail(self.source, end).starts_with('(')
+    }
+
     /// Updates the stage tracker after a significant token.
+    // unproved(pending #5394)
     fn observe(&mut self, kind: K, start: usize, end: usize) {
-        let text = self.source.get(start..end).unwrap_or_default();
-        let rest = tail(self.source, end);
+        let source = self.source;
+        // Only a name, or what starts a stage, is looked at.
+        let text = if kind == K::IDENT || self.frame().at_start {
+            source.get(start..end).unwrap_or_default()
+        } else {
+            ""
+        };
         self.raw = false;
         let mut raw = false;
         let f = self.frame();
-        if f.begin_stage_or_clause(kind, text, rest, end) {
+        if f.begin_stage_or_clause(kind, text, source, end) {
             return;
         }
         match kind {
@@ -1222,6 +1275,8 @@ impl Modes<'_> {
                 f.directive = false;
                 f.class = Class::Search;
                 f.spelling = Spelling::default();
+                f.clause = false;
+                f.filter = Filter::None;
             }
             K::L_BRACKET => {
                 let mut frame = Frame::new(false);
@@ -1236,8 +1291,12 @@ impl Modes<'_> {
                 let f = self.frame();
                 f.prev = Some((K::R_BRACKET, end));
                 f.prev_word = "";
+                // A nested search is part of a directive's text: `TERM( [ search a ] b)`.
+                self.raw = self.frame().directive;
                 return;
             }
+            // A directive's text goes on to its `)`, past blanks and macros, and a `(` alone is of it.
+            K::TERM_TEXT_TOKEN | K::MACRO_TOKEN | K::L_PAREN if f.directive => raw = true,
             K::L_PAREN => raw = f.open_paren(start),
             K::R_PAREN => {
                 if f.directive {
@@ -1247,6 +1306,9 @@ impl Modes<'_> {
                 }
             }
             _ => f.directive = false,
+        }
+        if f.filter != Filter::None {
+            f.step_filter(kind, text);
         }
         f.after_where = false;
         // A macro stands for anything: it does not make `by` a clause.
@@ -1332,7 +1394,7 @@ fn search_lexed(token: Search, slice: &str, len: usize, ctx: TokenContext) -> (K
 impl Frame {
     /// Starts a stage at its first token, or turns `by` or `where` into a
     /// clause. Returns true after a tstats `where`, which is the whole token.
-    fn begin_stage_or_clause(&mut self, kind: K, text: &str, rest: &str, end: usize) -> bool {
+    fn begin_stage_or_clause(&mut self, kind: K, text: &str, source: &str, end: usize) -> bool {
         let f = self;
         if f.at_start && !matches!(kind, K::PIPE | K::R_BRACKET | K::L_BRACKET) {
             f.at_start = false;
@@ -1342,14 +1404,17 @@ impl Frame {
             );
             // A stage starts as a search unless a plain name begins a command: a
             // directive (`TERM(`), a field word or a number can only begin terms.
-            let (class, spelling) =
-                if f.bare || !named || operator_follows(rest) || matches!(text, "TERM" | "CASE") {
-                    (Class::Search, Spelling::default())
-                } else if kind == K::IDENT {
-                    command_class(text)
-                } else {
-                    (Class::Search, Spelling::default())
-                };
+            let (class, spelling) = if f.bare
+                || !named
+                || operator_follows(tail(source, end))
+                || matches!(text, "TERM" | "CASE")
+            {
+                (Class::Search, Spelling::default())
+            } else if kind == K::IDENT {
+                command_class(text)
+            } else {
+                (Class::Search, Spelling::default())
+            };
             f.class = if kind == K::MACRO_TOKEN && !f.bare {
                 Class::Search
             } else {
@@ -1358,6 +1423,9 @@ impl Frame {
             f.spelling = spelling;
             f.agg = class == Class::Agg;
             f.tstats = f.agg && spelling.search_where;
+            if f.class == Class::Generic && text.eq_ignore_ascii_case("transaction") {
+                f.filter = Filter::Idle;
+            }
             f.stage_tokens = 0;
             f.after_where = false;
         } else if kind == K::IDENT
@@ -1386,6 +1454,7 @@ impl Frame {
             f.class = Class::Search;
             f.spelling = Spelling::default();
             f.after_where = true;
+            f.clause = true;
             f.stage_tokens += 1;
             f.prev = Some((kind, end));
             f.prev_word = "where";
@@ -1394,10 +1463,38 @@ impl Frame {
         false
     }
 
+    /// Follows the `startswith=(` of a `transaction` past a token.
+    // unproved(pending #5394)
+    #[cold]
+    fn step_filter(&mut self, kind: K, text: &str) {
+        self.filter = match (self.filter, kind) {
+            (Filter::Open, _) if self.parens.is_empty() => {
+                self.class = Class::Generic;
+                Filter::Idle
+            }
+            (Filter::Open, _) => Filter::Open,
+            (Filter::Named, K::EQ) => Filter::Due,
+            (_, K::IDENT)
+                if text.eq_ignore_ascii_case("startswith")
+                    || text.eq_ignore_ascii_case("endswith") =>
+            {
+                Filter::Named
+            }
+            _ => Filter::Idle,
+        };
+    }
+
     /// Opens a parenthesis at `start`; returns whether the next token is a
     /// directive's raw text.
+    // unproved(pending #5394)
     fn open_paren(&mut self, start: usize) -> bool {
         let f = self;
+        if f.filter == Filter::Due {
+            f.filter = Filter::Open;
+            f.class = Class::Search;
+            f.parens.push(Paren::Search);
+            return false;
+        }
         let name = f.prev.is_some_and(|(k, _)| k == K::IDENT);
         // In a search `a (b)` is a term and a group; elsewhere a name and
         // its parenthesis are a call, space or not.
@@ -1405,14 +1502,16 @@ impl Frame {
             .prev
             .is_some_and(|(k, e)| k == K::IDENT && (e == start || f.class != Class::Search));
         let searching = f.class == Class::Search;
+        // `TERM (a)` is the word and a group, `x=TERM(a)` a directive like any other.
+        let glued = f.prev.is_some_and(|(_, e)| e == start);
         let directive = match f.prev_word {
-            "TERM" | "CASE" => searching,
+            "TERM" | "CASE" => searching && glued,
             "PREFIX" => !searching,
             // Only `tstats` reads it in another case, among its aggregates and fields.
             "prefix" => f.tstats && f.class == Class::Agg,
             _ => false,
         };
-        if name && directive && f.mode() != Paren::Expr && !f.name_after_operator {
+        if name && directive && f.mode() != Paren::Expr && (searching || !f.name_after_operator) {
             f.directive = true;
             return true;
         }
@@ -1554,18 +1653,13 @@ fn raw_due(modes: &Modes<'_>) -> bool {
 
 verus! {
 
-/// Whether a `[ ... ]` is open: what [`nested`] answers. The proof knows nothing else of it.
-uninterp spec fn nests(modes: Modes<'_>) -> bool;
-
 /// The length of the raw text of a directive (`TERM(`, `CASE(`) at `pos`, or `None` where the next
 /// token is another: a call word (`x()`), a macro of `macro_len` bytes that is as long as the text,
-/// no text at all, or a text that is one bracket (`CASE((x)`), where a `]` counts only inside a
-/// subsearch (`inside`), which it closes.
-spec fn raw_ref(b: Seq<u8>, pos: int, macro_len: int, inside: bool) -> Option<int> {
+/// no text at all, or a `(` alone (`CASE( ( x)`).
+spec fn raw_ref(b: Seq<u8>, pos: int, macro_len: int) -> Option<int> {
     let len = term_ref(b, pos, pos, usize::MAX as int) - pos;
-    let bracket = b[pos] == 0x28u8 || b[pos] == 0x5Bu8 || b[pos] == 0x5Du8 && inside;
     if callword_ref(b, pos) is Some || 0 < macro_len && len <= macro_len || len <= 0 || len == 1
-        && bracket {
+        && b[pos] == 0x28u8 {
         None
     } else {
         Some(len)
@@ -1574,18 +1668,10 @@ spec fn raw_ref(b: Seq<u8>, pos: int, macro_len: int, inside: bool) -> Option<in
 
 } // verus!
 
-/// The raw text is no longer due. Trusted to open and close no bracket.
+/// The raw text is no longer due.
 #[verus_verify(external_body)]
-#[verus_spec(ensures nests(*final(modes)) == nests(*old(modes)))]
 fn clear_raw(modes: &mut Modes<'_>) {
     modes.raw = false;
-}
-
-/// Whether a `[ ... ]` is open.
-#[verus_verify(external_body)]
-#[verus_spec(r => ensures r == nests(*modes))]
-fn nested(modes: &Modes<'_>) -> bool {
-    modes.frames.len() > 1
 }
 
 /// Whether only a command (or a macro) can start here: tree-sitter reads the
@@ -1621,12 +1707,19 @@ fn context(modes: &mut Modes<'_>) -> (bool, Ctx) {
 }
 
 /// Lets the stage tracker see the token `pos..end` of `kind`, when it is not
-/// trivia.
+/// trivia, and gives the kind it has there.
 #[verus_verify(external_body)]
-fn follow(modes: &mut Modes<'_>, kind: K, pos: usize, end: usize) {
-    if !matches!(kind, K::WHITESPACE | K::COMMENT) {
-        modes.observe(kind, pos, end);
+fn follow(modes: &mut Modes<'_>, kind: K, pos: usize, end: usize) -> K {
+    if matches!(kind, K::WHITESPACE | K::COMMENT) {
+        return kind;
     }
+    let kind = if kind == K::IDENT && end - pos == 4 && modes.after_comma(pos, end) {
+        K::SEARCH_WORD_TOKEN
+    } else {
+        kind
+    };
+    modes.observe(kind, pos, end);
+    kind
 }
 
 /// The kind of the search token `token`, whose text is `start..end`. Claims
@@ -2100,7 +2193,7 @@ fn lex_reading(source: &str) -> Vec<Lexeme> {
     while pos < n {
         let (kind, len) = next_token(source, pos, &mut modes, &mut scans, &mut names);
         let end = pos + len;
-        follow(&mut modes, kind, pos, end);
+        let kind = follow(&mut modes, kind, pos, end);
         proof_decl! { let ghost before = out@; }
         emit(&mut out, kind, pos, end);
         proof! {
@@ -2797,8 +2890,8 @@ fn scan_tick_at(s: &str, pos: usize, memo: &mut TickMemo) -> Option<(bool, usize
 }
 
 /// Where the raw text of a directive from `pos` ends (`term_text_len_up_to`):
-/// characters that are not white space up to `)`, with quoted parts allowed to
-/// hold anything and an unquoted `|` ending it; it stops once the length is
+/// characters that are not white space up to `)`, `[` or `]`, with quoted parts allowed to
+/// hold anything, an unquoted `|` ending it and a backslash taking what is after it; it stops once the length is
 /// more than `cap` (`usize::MAX` for every caller but the test of the reference
 /// scan). A quoted part that does not close ends the text before its `"`.
 ///
@@ -2865,7 +2958,7 @@ fn term_text_end(s: &str, pos: usize, cap: usize, part: &mut PartMemo) -> usize 
         // A character is looked at (its byte and the two after it, for white space).
         proof! { *reads = Ghost(reads@ + 4); }
         let c = b[i];
-        if c == b')' || c == b'|' {
+        if c == b')' || c == b'|' || c == b'[' || c == b']' {
             break;
         }
         if c == b'"' {
@@ -2935,6 +3028,12 @@ fn term_text_end(s: &str, pos: usize, cap: usize, part: &mut PartMemo) -> usize 
             // The quoted part, read to its closing quote, is taken whole.
             proof! { *reads = Ghost(reads@ + (j + 1 - i)); }
             i = j + 1;
+        } else if c == b'\\' && i + 1 < n && b[i + 1] < 0x80 && !is_white_space_at(b, i + 1) {
+            proof! {
+                lemma_after_ascii(s, i as int);
+                lemma_after_ascii(s, i + 1);
+            }
+            i += 2;
         } else {
             if is_white_space_at(b, i) {
                 break;
@@ -4022,7 +4121,7 @@ fn search_token(s: &str, pos: usize, first_char: usize, ctx: Ctx, scans: &mut Sc
         part_memo_ok(s.spec_bytes(), *old(part)),
         old(part).lo <= old(part).hi ==> old(part).lo <= pos,
     ensures
-        opt(r) == raw_ref(s.spec_bytes(), pos as int, macro_len as int, nests(*old(modes))),
+        opt(r) == raw_ref(s.spec_bytes(), pos as int, macro_len as int),
         run_memo_ok(s.spec_bytes(), 5, *final(call)),
         part_memo_ok(s.spec_bytes(), *final(part)),
         old(part).hi <= final(part).hi <= s.spec_bytes().len(),
@@ -4074,8 +4173,8 @@ fn raw_branch(
         return None;
     }
     clear_raw(modes);
-    // `CASE((x)`: a lone `(` or `[` is the token, not the text.
-    let lone = len == 1 && (b[pos] == b'(' || b[pos] == b'[' || (b[pos] == b']' && nested(modes)));
+    // `CASE( ( x)`: a lone `(` is the token, not the text.
+    let lone = len == 1 && b[pos] == b'(';
     if len > 0 && !lone { Some(len) } else { None }
 }
 
@@ -4788,9 +4887,15 @@ pub open spec fn ident_ref(b: Seq<u8>, p: int) -> Option<int> {
     }
 }
 
+/// Whether a backslash at `i` takes the character after it into a directive's text: any ASCII one
+/// but a blank.
+pub open spec fn escapes(b: Seq<u8>, i: int) -> bool {
+    0 <= i && i + 1 < b.len() && b[i] == 0x5Cu8 && b[i + 1] < 0x80 && !blank_at(b, i + 1)
+}
+
 /// Where the raw text of a directive that starts at `start` ends, read from `i`: before the
-/// first `)`, `|`, white space or `"` that opens no quoted part, outside the quoted parts; or
-/// once more than `cap` bytes are read.
+/// first `)`, `|`, `[`, `]`, white space or `"` that opens no quoted part, outside the quoted parts
+/// and not after a backslash; or once more than `cap` bytes are read.
 pub open spec fn term_ref(b: Seq<u8>, i: int, start: int, cap: int) -> int
     decreases
             if i < b.len() {
@@ -4801,13 +4906,16 @@ pub open spec fn term_ref(b: Seq<u8>, i: int, start: int, cap: int) -> int
     when 0 <= i
     via term_ref_ends
 {
-    if i >= b.len() || i - start > cap || b[i] == 0x29u8 || b[i] == 0x7Cu8 {
+    if i >= b.len() || i - start > cap || b[i] == 0x29u8 || b[i] == 0x7Cu8 || b[i] == 0x5Bu8 || b[i]
+        == 0x5Du8 {
         i
     } else if b[i] == 0x22u8 {
         match part_close(b, i + 1) {
             Some(j) => term_ref(b, j + 1, start, cap),
             None => i,
         }
+    } else if escapes(b, i) {
+        term_ref(b, i + 2, start, cap)
     } else if blank_at(b, i) {
         i
     } else {
@@ -6649,7 +6757,21 @@ mod tests {
         assert_eq!(tokens[4], (K::IDENT, "x"), "the group stack is balanced");
         let open = kinds("TERM(a b");
         assert_eq!(open[2], (K::TERM_TEXT_TOKEN, "a"));
-        assert_eq!(open[3], (K::IDENT, "b"));
+        assert_eq!(open[3], (K::TERM_TEXT_TOKEN, "b"));
+        // Past a macro, a `(` alone and a nested search; not in `TERM (a)`, a word and a group.
+        let texts = |source| {
+            kinds(source)
+                .iter()
+                .filter(|(kind, _)| *kind == K::TERM_TEXT_TOKEN)
+                .map(|(_, text)| *text)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(texts("CASE(a, `m` b ( c) d"), ["a,", "b", "c"]);
+        assert_eq!(texts("TERM( [ search x ] a) b"), ["a"]);
+        assert_eq!(texts("x=TERM(a b) c"), ["a", "b"]);
+        assert_eq!(texts("| tstats count where x by PREFIX(a b) c"), ["a", "b"]);
+        assert_eq!(texts("TERM (a b)"), [""; 0]);
+        assert_eq!(texts("| where x=TERM(a b)"), [""; 0]);
     }
 
     #[test]
@@ -7460,10 +7582,11 @@ mod tests {
     /// before that change (`fe7f290fc`, #2734); a change that reads backticks in another
     /// order, after `template_at` or `compound_at` say, changes it. A deliberate change of
     /// what the lexer returns is the only reason to compute it again: #5018 did, when a comment
-    /// came to end at three backticks and a macro to take blanks at its ends, as in Splunk.
+    /// came to end at three backticks and a macro to take blanks at its ends, as in Splunk; and
+    /// #5313, when a directive's text came to go on past blanks and macros to its `)`.
     #[test]
     fn backticks_lex_as_they_did_when_logos_read_them() {
-        const EXPECTED: u64 = 0x6760_9df1_1d09_aec8;
+        const EXPECTED: u64 = 0x396a_327b_815e_5615;
         const PREFIXES: [&str; 12] = [
             "",
             "| eval x=",
@@ -7890,9 +8013,11 @@ mod tests {
     /// arguments: the lexemes of the texts without such a backtick are what they were.
     /// Computed again for #5099, which keeps a stop byte a backslash escapes in its word: the
     /// texts with no backslash before a parenthesis, a bracket or a `|` hash as they did.
+    /// Computed again for #5313: a directive's text goes on past blanks and macros to its `)`, ends
+    /// at a bracket, and keeps what a backslash escapes, as in Splunk.
     #[test]
     fn raw_text_lexes_as_it_did_before_the_call_word_check_moved() {
-        const EXPECTED: u64 = 0x313c_a59d_5123_5b4d;
+        const EXPECTED: u64 = 0x356d_c472_c172_63ef;
         const PREFIXES: [&str; 8] = [
             "TERM(",
             "CASE(",

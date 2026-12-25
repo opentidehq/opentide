@@ -258,7 +258,7 @@ fn stats_verdicts_are_pinned() {
             "index=a | tstats count from datamodel=X where a=1 by b",
             true,
         ),
-        ("index=a | tstats count where by b", true),
+        ("index=a | tstats count where by b", false),
         ("index=a | tstats count by PREFIX(dst=)", true),
         ("index=a | stats values(PREFIX(a=)) as p", true),
     ] {

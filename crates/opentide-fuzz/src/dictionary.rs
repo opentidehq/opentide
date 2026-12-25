@@ -20,6 +20,8 @@ use std::collections::BTreeSet;
 
 use opentide_core::LanguageId;
 
+use crate::targets::lower;
+
 /// The query language a target of this name fuzzes, when it is one.
 pub fn language(target: &str) -> Option<LanguageId> {
     LanguageId::QUERY_LANGUAGES
@@ -249,6 +251,19 @@ pub fn language_tokens(language: LanguageId) -> Vec<Vec<u8>> {
         .collect()
 }
 
+/// The dictionary of the `lower` target (#5113), which reads every language
+/// that has a lowering: their tokens together, and what parts its query from
+/// the definitions beside it. A PowerQuery is S1QL's.
+fn lower_tokens() -> Vec<Vec<u8>> {
+    let mut tokens: BTreeSet<Vec<u8>> = opentide_lower::language::LANGUAGES
+        .iter()
+        .filter_map(|name| language(name))
+        .flat_map(language_tokens)
+        .collect();
+    tokens.extend([&b"\0"[..], b"="].map(<[u8]>::to_vec));
+    tokens.into_iter().collect()
+}
+
 /// The dictionary of the target called `target`: the tokens of its language, [`TIDE_TOKENS`] and
 /// [`ALIAS_TOKENS`] for a Tide file target, none for any other.
 pub fn tokens(target: &str) -> Vec<Vec<u8>> {
@@ -258,6 +273,9 @@ pub fn tokens(target: &str) -> Vec<Vec<u8>> {
             .chain(ALIAS_TOKENS)
             .map(|token| token.as_bytes().to_vec())
             .collect();
+    }
+    if target == lower::NAME {
+        return lower_tokens();
     }
     language(target).map(language_tokens).unwrap_or_default()
 }

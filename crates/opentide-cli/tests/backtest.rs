@@ -16,7 +16,7 @@ mod output_schema;
 use cli::Cli;
 use isolate::git;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use opentide_cli::commands::backtest::{Args, Context, Scope, run};
 use opentide_cli::commands::result::{ExitCode, Status};
@@ -1409,6 +1409,11 @@ fn a_backtest_toml_that_is_a_link_to_itself_is_exit_two() {
     );
 }
 
+/// `relative` below `folder`, with the system's separators, as a whole path is shown.
+fn in_full(folder: &Path, relative: &str) -> PathBuf {
+    folder.join(relative).components().collect()
+}
+
 /// The parent instance's `backtest.toml`, outside the repository, is named by
 /// its whole path.
 #[test]
@@ -1428,7 +1433,7 @@ fn a_parent_backtest_toml_that_is_wrong_is_named_by_its_whole_path() {
         "objects/rules/a.yaml",
         &rule(1, &sentinel_block("PRODUCTION", "")),
     );
-    let file = parent.1.join(".opentide/configurations/backtest.toml");
+    let file = in_full(&parent.1, ".opentide/configurations/backtest.toml");
     write(
         &parent.1,
         ".opentide/configurations/backtest.toml",
@@ -1475,7 +1480,7 @@ fn a_rule_of_a_folder_outside_the_repository_is_named_by_its_whole_path() {
         .iter()
         .map(|entry| text(entry.get("rule").unwrap(), "path"))
         .collect();
-    let file = parent_path.join("shared/a.yaml").display().to_string();
+    let file = in_full(&parent_path, "shared/a.yaml").display().to_string();
     assert!(!listed.is_empty(), "{:?}", report.outcome);
     assert!(listed.iter().all(|path| *path == file), "{listed:?}");
 }

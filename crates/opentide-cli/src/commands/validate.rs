@@ -223,8 +223,8 @@ pub fn refuse(args: &Args, mode: Mode) -> Option<Report> {
 /// `path` as `validate` shows a workspace: `./` or `./sub` from inside,
 /// `../` above, absolute elsewhere.
 pub fn shown_directory(path: &Path, cwd: &Path) -> String {
-    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let cwd = dunce::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     if path == cwd {
         return "./".to_owned();
     }
@@ -1184,16 +1184,17 @@ mod tests {
         assert!(refuse(&strict, Mode::Plain).is_none());
     }
 
-    // Windows' full form of a canonical path is another one.
-    #[cfg(unix)]
     #[test]
     fn a_folder_beside_the_working_directory_is_shown_in_full() {
         let dir = tempfile::tempdir().unwrap();
         let (ws, other) = (dir.path().join("ws"), dir.path().join("other"));
         std::fs::create_dir_all(&ws).unwrap();
         std::fs::create_dir_all(&other).unwrap();
-        let full = std::fs::canonicalize(&ws).unwrap();
-        assert_eq!(shown_directory(&ws, &other), full.to_str().unwrap());
+        let full = dunce::canonicalize(&ws).unwrap();
+        assert_eq!(
+            shown_directory(&ws, &other),
+            full.to_str().unwrap().replace('\\', "/")
+        );
     }
 
     #[test]

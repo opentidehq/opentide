@@ -249,3 +249,49 @@ fn a_falco_exception_has_no_place_in_the_query() {
     assert!(page.contains("by the exclusion x"), "{page}");
     assert!(page.contains("fd.name"), "{page}");
 }
+
+/// What is proved of a lowering is not said of a module with a filter it did not draft.
+#[test]
+fn a_module_with_a_filter_is_not_as_drafted() {
+    let context = kuery::Context {
+        indices: ECS,
+        ..Default::default()
+    };
+    let lower = || kuery::lower("event.code: 1", context).unwrap();
+    let drafted = lower().module.write();
+    assert!(lower().as_drafted);
+
+    let clause = Json::parse(&term("user.name", r#""value":"a""#)).unwrap();
+    let made = filtered(lower(), &[(entry("x"), clause)], ECS).unwrap();
+    assert!(!made.as_drafted);
+
+    let none = filtered(lower(), &[], ECS).unwrap();
+    assert!(none.as_drafted);
+    assert_eq!(none.module.write(), drafted);
+}
+
+/// The same of a Falco condition and its exceptions. One without values adds nothing.
+#[test]
+fn a_falco_module_with_an_exception_is_not_as_drafted() {
+    let definitions = Definitions::default();
+    let lower = || falco::lower("evt.type = open", &definitions).unwrap();
+    let drafted = lower().module.write();
+    assert!(lower().as_drafted);
+
+    let exception = |values: Vec<Item>| Exception {
+        name: "known".to_owned(),
+        fields: Some(Strs::Many(vec!["proc.name".into()])),
+        comps: None,
+        values,
+    };
+    let one = exception(vec![Item::List(vec![Item::Scalar("a".into())])]);
+    let made = excepted(lower(), &[(entry("x"), one)], &definitions).unwrap();
+    assert!(!made.as_drafted);
+
+    let empty = [(entry("x"), exception(Vec::new()))];
+    for entries in [&empty[..], &[]] {
+        let none = excepted(lower(), entries, &definitions).unwrap();
+        assert!(none.as_drafted);
+        assert_eq!(none.module.write(), drafted);
+    }
+}

@@ -1,0 +1,1 @@
+index=a [| tstats count where index=b,sourcetype=c by host]
