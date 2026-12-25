@@ -23,7 +23,7 @@ use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, codes};
 use opentide_highlight::{HighlightSpec, tokens_in};
 use opentide_parse::SyntaxError;
 use opentide_parse::ast::AstNode;
-use rowan::{NodeOrToken, TextRange};
+use rowan::{NodeOrToken, TextRange, TextSize};
 
 /// A badly broken query reports this many error regions, not one per token.
 const MAX_PARSE_ERRORS: usize = 5;
@@ -52,6 +52,7 @@ pub(crate) fn shown(range: TextRange) -> ByteSpan {
     clippy::expect_used,
     reason = "loads the HighlightSpec compiled in (highlights/spec.toml): a bad spec fails the tests, never a user's document"
 )]
+// unproved(pending #5394)
 pub fn analyze(source: &str) -> AnalyzeResult {
     let catalog = Catalog::cached();
     let spec = HighlightSpec::shared().expect("spec");
@@ -76,7 +77,7 @@ pub fn analyze(source: &str) -> AnalyzeResult {
         &lines,
         &mut diagnostics,
     );
-    rejects(&index, &lines, &mut diagnostics);
+    rejects(&index, parsed.errors.is_empty(), &lines, &mut diagnostics);
     crate::arguments::collect(&index.nodes, &broken, &lines, &mut diagnostics);
     crate::types::collect(&index.nodes, &lines, &mut diagnostics);
     crate::cim::collect(source, catalog, &lines, &mut diagnostics);
@@ -826,31 +827,200 @@ fn subsearch_without_command(
 
 // ---------------------------------------------------------------- rejects
 
+/// Whether a node compares a field.
+fn is_compared(node: &SyntaxNode) -> bool {
+    matches!(node.kind(), K::FIELD_VALUE | K::IN_CLAUSE)
+}
+
+/// The comma that glues another comparison to the value of `comparison`, `a=x,b=y`; none where a
+/// string is after it, which starts a term of its own (`a=x,"b"=y`).
+// unproved(pending #5394)
+fn glued_comparison(comparison: &SyntaxNode) -> Option<SyntaxToken> {
+    let comma = comparison
+        .next_sibling_or_token()?
+        .into_token()
+        .filter(|t| t.kind() == K::COMMA)?;
+    let mut next = comma.next_sibling_or_token();
+    while next.as_ref().is_some_and(|n| n.kind() == K::COMMA) {
+        next = next?.next_sibling_or_token();
+    }
+    let next = next?.into_node().filter(is_compared)?;
+    (next.first_token()?.kind() != K::STRING_TOKEN).then_some(comma)
+}
+
+/// Whether `expression` is the `where` of a command, which has a comma for a blank unless the command
+/// is in a subsearch.
+fn is_clause(expression: &SyntaxNode) -> bool {
+    let command = expression.parent();
+    command.is_some_and(|n| matches!(n.kind(), K::TSTATS_COMMAND | K::INPUTLOOKUP_COMMAND))
+}
+
+/// `a='x',b='y'`: a single quote is a character like another to Splunk's search, so that the comma is
+/// in the value, as in `a=x,b=y`.
+// unproved(pending #5394)
+fn quoted_list(
+    value: &SyntaxNode,
+    nested: &dyn Fn() -> bool,
+    lines: &LineIndex<'_>,
+    out: &mut Vec<Diagnostic>,
+) {
+    // Read off the green tree: a cursor allocates, and most strings have double quotes.
+    let green = value.green();
+    let quote = green.children().next().and_then(NodeOrToken::into_token);
+    if !quote.is_some_and(|t| t.text().starts_with('\'')) {
+        return;
+    }
+    let Some(comparison) = value
+        .parent()
+        .filter(|rhs| rhs.kind() == K::FIELD_VALUE_RHS)
+        .and_then(|rhs| rhs.parent())
+        .filter(is_compared)
+    else {
+        return;
+    };
+    let Some(comma) = glued_comparison(&comparison) else {
+        return;
+    };
+    // A comma is a blank in a group, and in a `where` that is in no subsearch.
+    let free = comparison.parent().is_some_and(|terms| {
+        terms.parent().is_some_and(|n| n.kind() == K::SEARCH_GROUP)
+            || is_clause(&terms) && !nested()
+    });
+    if !free {
+        out.push(Diagnostic::error(
+            codes::SPL_PARSE_ERROR,
+            "SPL syntax error: a comma makes no list (write `field IN (a, b)`), and single quotes do not end a value: expected a space",
+            lines.range(shown(comma.text_range())),
+        ));
+    }
+}
+
+/// `[| tstats count where a=x,b=y]`: in a subsearch a comma is in the value again, where the same
+/// command outside takes it for a blank.
+// unproved(pending #5394)
+fn nested_clause(command: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
+    let Some(terms) = command
+        .children()
+        .find(|n| n.kind() == K::SEARCH_EXPRESSION)
+    else {
+        return;
+    };
+    for term in terms.children().filter(|n| n.kind() == K::FIELD_VALUE) {
+        let value = term
+            .children()
+            .find(|n| n.kind() == K::FIELD_VALUE_RHS)
+            .and_then(|rhs| rhs.first_child());
+        // These end by themselves; a string is `quoted_list`'s.
+        let open = value.is_some_and(|v| {
+            !matches!(
+                v.kind(),
+                K::STR | K::TERM_CLAUSE | K::CASE_CLAUSE | K::SUBSEARCH
+            ) && !v.text().to_string().ends_with("()")
+        });
+        if open && let Some(comma) = glued_comparison(&term) {
+            out.push(Diagnostic::error(
+                codes::SPL_PARSE_ERROR,
+                "SPL syntax error: in a subsearch a comma makes no list (write `field IN (a, b)`): expected a space",
+                lines.range(shown(comma.text_range())),
+            ));
+        }
+    }
+}
+
+/// `TERM([ search b IN (c) ])`: Splunk ends a directive at the first `)`, one of a nested search too,
+/// and what is after it is unbalanced. One error a parenthesis: directives nest.
+///
+/// `nested` are the searches in directives. The closing tokens are listed once, so that a directive
+/// costs a binary search, however deep.
+// unproved(pending #5394)
+fn closed_early(
+    index: &TreeIndex,
+    nested: &[TextRange],
+    lines: &LineIndex<'_>,
+    out: &mut Vec<Diagnostic>,
+) {
+    if nested.is_empty() {
+        return;
+    }
+    let mut closing: Vec<(TextSize, TextSize)> = index
+        .nodes
+        .iter()
+        .flat_map(SyntaxNode::children_with_tokens)
+        .filter(|e| matches!(e.kind(), K::R_PAREN | K::CALL_WORD))
+        .map(|e| (e.text_range().start(), e.text_range().end()))
+        .collect();
+    closing.sort_unstable();
+    let mut told = std::collections::BTreeSet::new();
+    for search in nested {
+        let first = closing.partition_point(|(start, _)| *start < search.start());
+        if let Some(&(start, end)) = closing.get(first)
+            && end <= search.end()
+            && told.insert(start)
+        {
+            out.push(Diagnostic::error(
+                codes::SPL_PARSE_ERROR,
+                "SPL syntax error: unbalanced parentheses: the first `)` ends `TERM(...)` and `CASE(...)`, also inside a subsearch",
+                lines.range(shown(TextRange::new(start, end))),
+            ));
+        }
+    }
+}
+
 /// Forms the grammar shares with valid ones that Splunk's parser rejects:
 /// a loose comparison in `tstats ... where`, and `geostats by` with no
 /// aggregate.
-fn rejects(index: &TreeIndex, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
+// unproved(pending #5394)
+fn rejects(index: &TreeIndex, sound: bool, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
+    // Where the subsearches seen so far end: the nodes come in source order, so that one which starts
+    // before it is in a subsearch.
+    let mut subsearch_end = TextSize::default();
+    let mut in_directives = Vec::new();
     for node in &index.nodes {
-        if node.kind() == K::TSTATS_COMMAND
-            && let Some(clause) =
-                with_ast(node, |c: ast::TstatsCommand| c.search_expression()).flatten()
-        {
-            loose_operators(&clause, lines, out);
-        }
-        if let Some(first) = with_ast(node, |c: ast::StatsCommand| {
-            c.geostats_token().and_then(|_| c.stats_items().next())
-        })
-        .flatten()
-        {
-            let first = first.syntax();
-            if first.text().to_string().eq_ignore_ascii_case("by") {
-                out.push(Diagnostic::error(
-                    codes::SPL_PARSE_ERROR,
-                    "SPL syntax error: `geostats ... by` needs an aggregate before `by` (`geostats count by x`)",
-                    lines.range(shown(first.text_range())),
-                ));
+        let kind = node.kind();
+        let nested = || node.text_range().start() < subsearch_end;
+        match kind {
+            K::TSTATS_COMMAND | K::INPUTLOOKUP_COMMAND => {
+                if let Some(clause) =
+                    with_ast(node, |c: ast::TstatsCommand| c.search_expression()).flatten()
+                {
+                    loose_operators(&clause, lines, out);
+                }
+                if sound && nested() {
+                    nested_clause(node, lines, out);
+                }
             }
+            K::STR if sound => quoted_list(node, &nested, lines, out),
+            K::SUBSEARCH if sound => {
+                let range = node.text_range();
+                subsearch_end = subsearch_end.max(range.end());
+                let within = node.parent().map(|n| n.kind());
+                if matches!(within, Some(K::TERM_CLAUSE | K::CASE_CLAUSE)) {
+                    in_directives.push(range);
+                }
+            }
+            K::STATS_COMMAND => geostats_by(node, lines, out),
+            _ => {}
         }
+    }
+    closed_early(index, &in_directives, lines, out);
+}
+
+/// `geostats by x`, with no aggregate.
+// unproved(pending #5394)
+fn geostats_by(node: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
+    let Some(first) = with_ast(node, |c: ast::StatsCommand| {
+        c.geostats_token().and_then(|_| c.stats_items().next())
+    })
+    .flatten() else {
+        return;
+    };
+    let first = first.syntax();
+    if first.text().to_string().eq_ignore_ascii_case("by") {
+        out.push(Diagnostic::error(
+            codes::SPL_PARSE_ERROR,
+            "SPL syntax error: `geostats ... by` needs an aggregate before `by` (`geostats count by x`)",
+            lines.range(shown(first.text_range())),
+        ));
     }
 }
 

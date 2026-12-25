@@ -128,6 +128,13 @@ def test_every_entry_is_used_and_every_check_has_one() -> None:
     used |= {f"oracle.{language}.short" for language in short.LANGUAGES}
     for script in scripts():
         used |= literal_checks(script)
+    # The lowerings' Rust tests name theirs for the language of their file.
+    lowerings = ROOT / "crates" / "opentide-lower" / "tests" / "languages"
+    used |= {
+        f"lower.elastic.{path.stem}"
+        for path in lowerings.glob("*.rs")
+        if path.stem != "main" and "elastic_rules(" in path.read_text(encoding="utf-8")
+    }
     assert used == set(compared.minimums())
     assert all(minimum > 0 for minimum in compared.minimums().values())
 

@@ -531,7 +531,7 @@ pub fn glob(of: &[Letter]) -> String {
     out
 }
 
-/// Whether a character has a meaning of its own in a regular expression.
+/// Whether a character is written behind a `\` in a regular expression.
 #[verus_spec(r =>
     ensures
         r == meaning::marks(c),
@@ -542,6 +542,8 @@ fn marks(c: char) -> bool {
         || ('['..='`').contains(&c)
         || ('{'..='~').contains(&c))
         && c != '_'
+        && c != '<'
+        && c != '>'
 }
 
 /// A term as a regular expression: `any` for `*`, `one` for `?`.

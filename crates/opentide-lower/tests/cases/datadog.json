@@ -3685,5 +3685,30 @@
     "datadog:glued_quotes": 1
    }
   }
+ },
+ {
+  "name": "a_less_than_beside_a_question_mark",
+  "query": "@a:?<*",
+  "covers": [
+   "operator::?",
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "@a": "-<x"
+    }
+   },
+   {
+    "fields": {
+     "@a": "-x"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  }
 ]

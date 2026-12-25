@@ -195,6 +195,7 @@ target! {
     yaral: yaral_saved, yaral_random;
     sigma: sigma_saved, sigma_random;
     query_at: query_at_saved, query_at_random;
+    lower: lower_saved, lower_random;
     tide: tide_saved, tide_random;
     from_node: from_node_saved, from_node_random;
     config: config_saved, config_random;

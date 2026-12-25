@@ -235,10 +235,23 @@ fn a_box_in_a_group_of_values_names_its_field() {
     );
     let asked = |field: &str| ("value".to_owned(), vec!["x~".to_owned(), field.to_owned()]);
     assert_eq!(of, [asked("@a"), asked("@b"), asked("$*")]);
+
+    // A term with two `!` in it, and a group that is deeper than is lowered.
+    let deep = "(-(-(-(-(-(-(-(-zz))))))))";
+    for (group, name, text) in [
+        ("(x!y!z OR zz)".to_owned(), "!", "x!y!z"),
+        (deep.to_owned(), "group", "-(-zz)"),
+    ] {
+        let mut of = Vec::new();
+        boxes(&module(&format!("-@a:{group} -@b:{group}")), &mut of);
+        let asked = |field: &str| (name.to_owned(), vec![text.to_owned(), field.to_owned()]);
+        assert_eq!(of, [asked("@a"), asked("@b")], "{group}");
+    }
 }
 
 /// A field without a name or with a wildcard in it, and a `CIDR` without
-/// blocks, are boxes: nothing says what they find, nor what `-` before them does.
+/// blocks or with one that is none, are boxes: nothing says what they find, nor
+/// what `-` before them does.
 #[test]
 fn a_field_that_no_page_describes_is_a_box() {
     for (query, name) in [
@@ -248,6 +261,14 @@ fn a_field_that_no_page_describes_is_a_box() {
         (r#""":x"#, "field"),
         ("-@http.*:x", "field"),
         ("-CIDR(@a)", "CIDR"),
+        ("-CIDR(@a*,10.0.0.0/8)", "CIDR"),
+        ("-CIDR(@a,10.0.0.0/33)", "CIDR"),
+        ("-CIDR(@a,x)", "CIDR"),
+        ("-CIDR(@a,10.0.0.0/8,x)", "CIDR"),
+        // A sigil alone is a field without a name.
+        ("-@:x", "field"),
+        ("-#:x", "field"),
+        ("-_exists_:@", "_exists_"),
     ] {
         let mut of = Vec::new();
         boxes(&module(query), &mut of);
@@ -256,9 +277,8 @@ fn a_field_that_no_page_describes_is_a_box() {
     }
 }
 
-/// A wildcard word long enough makes a pattern that a module does not read,
-/// and so does `?` beside an escaped `<`: its part is a box, and the rest of
-/// the query stays.
+/// A wildcard word long enough makes a pattern that a module does not read:
+/// its part is a box, and the rest of the query stays.
 #[test]
 fn a_pattern_that_is_not_read_is_a_box_of_its_part() {
     // Each `?` is written in some 25 characters and a pattern is read up to
@@ -270,7 +290,6 @@ fn a_pattern_that_is_not_read_is_a_box_of_its_part() {
         (format!("{long} @b:1"), 1),
         // One box for the word and one for the value.
         (format!("{long} -@a:{long} @b:1"), 2),
-        (r"@a:?\<* @b:1".to_owned(), 1),
     ] {
         let lowered = lower(&query, Surface::Rule).unwrap();
         assert_eq!(lowered.gave_up, None, "{}", query.len());
@@ -287,7 +306,8 @@ fn a_pattern_that_is_not_read_is_a_box_of_its_part() {
 /// script and with control characters.
 #[test]
 fn the_patterns_of_wildcards_are_read() {
-    let odd = "é\u{1}\u{7f}\u{85}ß中𝔸\u{301}\\(\\)\\[\\]\\{\\}\\|\\^\\$\\.\\+\\\\\\*\\?\\-\\ ";
+    let odd =
+        "é\u{1}\u{7f}\u{85}ß中𝔸\u{301}\\(\\)\\[\\]\\{\\}\\|\\^\\$\\.\\+\\\\\\*\\?\\-\\<\\>\\ ";
     for query in [
         format!("@a:?{odd}* *:{odd}?* ?{odd}** {odd}?\\ {odd}*"),
         format!("@a:(y OR ?{odd}) \"{odd}*?\""),

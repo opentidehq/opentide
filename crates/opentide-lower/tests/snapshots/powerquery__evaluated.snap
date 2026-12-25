@@ -1,0 +1,5 @@
+---
+source: crates/opentide-lower/tests/languages/../common/mod.rs
+---
+233 cases: 227 ran on both evaluators, 6 on the reference only
+     6  function RealFunction

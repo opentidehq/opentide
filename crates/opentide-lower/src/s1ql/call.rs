@@ -257,6 +257,9 @@ impl Lower<'_> {
         if call.on.is_none() && call.name == "bool" && call.args.len() == 1 {
             return self.boolean(&call.args[0], at);
         }
+        if self.stray_where(&call) {
+            return self.box_pred(&call.name, Why::Unsupported, at);
+        }
         if let Some(test) = self.test_row(&call, at) {
             return test;
         }
@@ -266,10 +269,22 @@ impl Lower<'_> {
 
     pub fn call_value(&mut self, of: &ast::Call, at: ByteSpan) -> Term {
         let call = called(of);
+        if self.stray_where(&call) {
+            return self.box_term(&call.name, Why::Unsupported, at);
+        }
         if let Some(test) = self.test_row(&call, at) {
             return self.term_at(Term::bool(test), at);
         }
         self.call_of(&call, at)
+    }
+
+    /// Whether a call has a `where` and is no aggregate of a group, which is
+    /// all that reads one.
+    fn stray_where(&self, call: &Called) -> bool {
+        let groups = self.search
+            && self.grouping.is_some()
+            && self.session.profile.row("aggregate", &call.name).is_some();
+        !call.wheres.is_empty() && !groups
     }
 
     /// `receiver.name(…)`, or without arguments a path into the value.
@@ -278,6 +293,9 @@ impl Lower<'_> {
             return self.box_term("method", Why::Unsupported, at);
         };
         let written = name.text().trim_start_matches('.').to_owned();
+        if written.is_empty() || written.ends_with('.') {
+            return self.box_term("method", Why::Unsupported, at);
+        }
         let Some(list) = of.arg_list() else {
             let mut value = self.value(&receiver);
             if written.split('.').count() > super::expr::MOST_COPIED {
@@ -310,6 +328,9 @@ impl Lower<'_> {
             wheres: wheres_of(&list),
             args: list.exprs().collect(),
         };
+        if self.stray_where(&call) {
+            return self.box_term(&call.name, Why::Unsupported, at);
+        }
         if let Some(test) = self.test_row(&call, at) {
             return self.term_at(Term::bool(test), at);
         }

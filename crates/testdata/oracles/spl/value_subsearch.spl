@@ -1,0 +1,1 @@
+index=[search index=b | return $x] user IN ([search c], "d")

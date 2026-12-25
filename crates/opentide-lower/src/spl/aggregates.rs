@@ -138,7 +138,9 @@ impl Lowering<'_> {
                 [call, alias] if named => (call, Some(alias)),
                 _ => return None,
             };
-            if call.kind() == K::GLOB || alias.is_some_and(|a| a.kind() == K::GLOB) {
+            if call.kind() == K::GLOB
+                || alias.is_some_and(|a| a.kind() == K::GLOB || tree::joins(a))
+            {
                 return None;
             }
             self.aggregate(call, alias, table, &mut made)?;

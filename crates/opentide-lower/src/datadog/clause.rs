@@ -5,6 +5,7 @@
 //! says so, for every tree that a query is read as.
 use opentide_core::ByteSpan;
 use opentide_datadog::reading::{Asks, Field, Kind, Part, Says, Sign, Value as Written};
+use opentide_mir::network;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, taken};
 #[cfg(verus_keep_ghost)]
@@ -72,7 +73,7 @@ pub fn target(field: &Field) -> Option<String> {
     }
 }
 
-/// Whether a field's name has a wildcard, or nothing in it.
+/// Whether a field's name has a wildcard, or nothing in it but a sigil.
 #[verus_spec(r =>
     ensures
         r == meaning::odd_field(*field),
@@ -97,7 +98,7 @@ fn odd_name(of: &[Letter]) -> bool {
             assert(text@ =~= ""@);
         }
     }
-    scan::wild(of) || same(&text, "")
+    scan::wild(of) || same(&text, "") || same(&text, "@") || same(&text, "#")
 }
 
 /// The text of a value that is a term or a phrase.
@@ -257,11 +258,22 @@ impl Lower<'_, '_> {
                 i <= blocks.len(),
                 texts.len() == i,
                 forall|k: int| 0 <= k < i ==> (#[trigger] texts[k])@ == meaning::text_of(meaning::read(blocks@[k]@)),
+                forall|k: int| 0 <= k < i ==> opentide_semantics::address::read_network((#[trigger] texts[k])@) is Some,
             decreases blocks.len() - i
         ))]
         while i < blocks.len() {
-            texts.push(scan::text(&scan::read(&blocks[i])));
+            let text = scan::text(&scan::read(&blocks[i]));
+            if network(&text).is_none() {
+                proof! { assert(!meaning::all_blocks(blocks@)); }
+                return self.boxed("CIDR", Why::Closed, at);
+            }
+            texts.push(text);
             i += 1;
+        }
+        proof! {
+            assert forall|k: int| 0 <= k < blocks@.len() implies opentide_semantics::address::read_network(meaning::text_of(meaning::read((#[trigger] blocks@[k])@))) is Some by {
+                assert(texts[k]@ == meaning::text_of(meaning::read(blocks@[k]@)));
+            }
         }
         let as_written = self.networks(&name, &texts, places, at);
         proof! {

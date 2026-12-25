@@ -762,8 +762,8 @@ id = "spl-short-search-nothing"
 reason = "Kept on purpose. Splunk's search skips what asks nothing: empty brackets and lists, a `NOT` with no term, and a comma or an `=` where a term or a value should be."
 ours = "rejects"
 short = [
-  '^(?!index=i \| where )([^"\\`]|\\.|"[^"]*"|```[^`]*```)*(\( +\)|(?<!a)\((``````)?\))',
-  '\\a\(\)',
+  '^(?!index=i \| where |.*[ (=\]](TERM|CASE)\((\\.|[^)\\])*\()([^"\\`]|\\.|"[^"]*"|```[^`]*```)*((?<![ (=\]]TERM)(?<![ (=\]]CASE)\( +\)|(?<![\w*"])(?<!\\[^ ])(?<!(?:TERM|CASE)\(\))\((``````)?\)|\(``````\))',
+  'IN \((TERM|CASE)\(\)\)',
   'NOT NOT( [,)]|$| OR)',
   '^(.* )?(NOT|OR|=|\() ,',
   '^,',
@@ -775,6 +775,12 @@ short = [
   '^([^"\\`]|\\.|"[^"]*"|```[^`]*```)*(?<!=)===(?!=)',
   '^index=i *,,+(a|\\)',
 ]
+
+[[spl]]
+id = "spl-short-glued-directive"
+reason = "Known. A word with empty parentheses takes the word glued after them (`a.b()c`), and Splunk starts a directive there (`\\)()TERM(`). No search writes that."
+ours = "rejects"
+short = ['\\\)(TERM|CASE)?\(\)(TERM|CASE)\(']
 
 [[spl]]
 id = "spl-short-unknown-function"

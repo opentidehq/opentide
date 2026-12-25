@@ -6,8 +6,9 @@
 //!
 //! What is proved: the module of a query (`alerting`) gives an event exactly when
 //! the query finds it, as `meaning` defines that, for every query, event and answer
-//! of Datadog's, where `Lowered::unread` is empty. The pattern of a wildcard may
-//! be one that a module does not read, and its test is then a box.
+//! of Datadog's, where the module is as drafted (`Lowered::as_drafted`) and
+//! `Lowered::unread` is empty. The pattern of a wildcard may be one that a module
+//! does not read, and its test is then a box.
 //! `docs/internal/proofs.md` lists what it trusts.
 
 pub mod bounds;
@@ -48,7 +49,7 @@ use crate::form::Plan;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
-use crate::made::{module_says, says, says_plan};
+use crate::made::{lemma_dressed_plan, module_says, says, says_plan};
 #[cfg(verus_keep_ghost)]
 use crate::pattern::views;
 use crate::profile::{Profile, Wrong};
@@ -96,15 +97,13 @@ pub fn lower(query: &str, surface: Surface) -> Result<Lowered, Refused> {
     let Some(part) = part else {
         return Err(Refused::Empty);
     };
-    let mut s = Session::new(profile, query);
-    connectives(&mut s, &part);
-    alerting(s, query, surface, &part)
+    alerting(session(profile, query, &part), query, surface, &part)
 }
 
 /// The module of a query that is read: the events that it finds.
 #[verus_spec(r =>
     ensures
-        r matches Ok(it) ==> it.gave_up is None && it.unread@.len() == 0 && s.named().len() == 0 ==> {
+        r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 && s.named().len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& keeps(it.module@.plans["main"@], query@, surface, *part)
         },
@@ -123,10 +122,14 @@ fn alerting(
     let names = vec!["events".to_owned()];
     proof! { assert(views(names@) =~= seq!["events"@]); }
     let meets = lower.clause(part, 0);
-    let plan = Plan::source(&names).filter(meets);
+    let filtered = Plan::source(&names).filter(meets);
+    proof_decl! { let ghost unplaced = filtered.formal(); }
+    // The filter is at the whole query, so that a broken one can be made a box.
+    let plan = filtered.at(part.at, &[]);
     proof_decl! { let ghost (named, main) = (s.named(), plan.formal()); }
     proof! {
         assert forall|p: means::Plan| #[trigger] says_plan(main, p) implies keeps(p, query@, surface, *part) by {
+            lemma_dressed_plan(main, unplaced, p);
             let condition = p->Filter_condition;
             assert(says(meets.formal(), condition));
             assert forall|w: World, at: Scope| admits(w.module, w.env) implies #[trigger] table(w, p, at) == match table(w, *p->Filter_input, at.part(0)) {
@@ -143,11 +146,11 @@ fn alerting(
         }
     }
     // A wildcard becomes a pattern that grows with the query and holds its
-    // characters, so it may be one a module does not read (a very long word, a
-    // `<` beside `?`): its part is a box, and the rest of the query stays.
+    // characters, so it may be one a module does not read (a very long word):
+    // its part is a box, and the rest of the query stays.
     let r = s.finish_boxing(plan);
     proof! {
-        if r is Ok && r->Ok_0.gave_up is None && r->Ok_0.unread@.len() == 0 && named.len() == 0 {
+        if r is Ok && r->Ok_0.as_drafted && r->Ok_0.unread@.len() == 0 && named.len() == 0 {
             let it = r->Ok_0;
             assert(named.push(("main"@, main)) =~= seq![("main"@, main)]);
             lemma_member_of_one("main"@, main);
@@ -196,8 +199,16 @@ proof fn lemma_member_of_one(name: Seq<char>, of: formal::Json)
 }
 
 } // verus!
-/// Tells the session of every connective in a query, before anything is made of
-/// it.
+/// A session on a query, told of every connective in it before anything is made
+/// of it.
+// unproved(no-decision): it starts a session and tells it of the query
+fn session<'q>(profile: &'static Profile, query: &'q str, part: &Part) -> Session<'q> {
+    let mut s = Session::new(profile, query);
+    connectives(&mut s, part);
+    s
+}
+
+/// Tells the session of every connective in a query.
 fn connectives(s: &mut Session<'_>, part: &Part) {
     let (what, of) = match &part.says {
         Says::Or(of) => (Connective::Any, of.as_slice()),
@@ -259,8 +270,7 @@ mod tests {
             ("@a:(x OR y)", false),
         ] {
             let part = reading::read(query).unwrap().unwrap();
-            let mut s = Session::new(profile().unwrap(), query);
-            connectives(&mut s, &part);
+            let s = session(profile().unwrap(), query, &part);
             let done = s.finish(Plan::source(&["events".to_owned()])).unwrap();
             assert_eq!(done.gave_up.is_some(), lost, "{query}");
         }
