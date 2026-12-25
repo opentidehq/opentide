@@ -543,6 +543,16 @@ THROUGHPUT_PATHS = (
 )
 
 
+#: The crates whose lines the `coverage` job does not judge: the Python and the Node suite run them,
+#: in jobs that build them without counters. The nightly's floors hold them (xtask/coverage.toml).
+BINDINGS = {"opentide-native", "opentide-node"}
+#: Them, and the crates with no line to count: only Verus ghost code, or none.
+NOT_COUNTED = BINDINGS | {
+    ghost["crate"]
+    for ghost in tomllib.loads((ROOT / "xtask/coverage.toml").read_text(encoding="utf-8"))["ghost"]
+}
+
+
 @dataclass
 class Plan:
     """What a run checks."""
@@ -555,6 +565,11 @@ class Plan:
     #: The verified crates the `verify` job proves; `None` is every one
     #: (a push, or the pin or the command changed).
     proofs: set[str] | None = None
+    #: The crates with a changed Rust file: each line it adds is to run in a test (`coverage`).
+    counted: set[str] = field(default_factory=set)
+    #: Those and every crate above them, which compile what is generic or inline in them: what
+    #: the compiler wrapper instruments.
+    instrumented: set[str] = field(default_factory=set)
 
     def shards(self, members: list[str]) -> list[dict[str, str]]:
         """`rust-tests`' jobs: what each builds (its crates and the anchor, or some test binaries
@@ -614,6 +629,8 @@ class Plan:
         out = {
             "mode": self.mode,
             "crates": " ".join(crates),
+            "counted": " ".join(sorted(self.counted)),
+            "instrumented": " ".join(sorted(self.instrumented)),
             # The Rust tests' jobs (`rust-tests`): their names, which are its matrix (GitHub shows
             # a plain value beside the job's name), what each builds and runs, and the profile.
             "shard_names": json.dumps([shard["name"] for shard in shards]),
@@ -761,6 +778,11 @@ def plan_for_paths(
     """What a pull request that changes *paths* must check. *new_crates*: whether a changed
     Cargo.lock changes a crate from a registry."""
     plan = Plan(mode="pr")
+    paths = list(paths)
+    # First, for every path: a shared file, which ends the plan early, skips no line's check.
+    owners = {owning_crate(path, dirs) for path in paths if path.endswith(".rs")}
+    plan.counted = {crate for crate in owners if crate is not None} - NOT_COUNTED
+    plan.instrumented = reverse_closure(plan.counted, rdeps)
     members = list(dirs)
     changed: set[str] = set()
     # The crates a changed file belongs to (not those a rule marks).

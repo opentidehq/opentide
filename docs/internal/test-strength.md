@@ -98,9 +98,14 @@ others (a test that draws at random, or races a clock), up to 0.1% of a large cr
 there is no slack: a line that only some runs reach needs a test that always reaches it. A crate without an entry is held to 100, and so is a new one. The gate's report names
 the floors that can rise: raise them in the change that adds the tests.
 
-No pull request measures Rust coverage yet: `coverage new` waits for the test shards to write counts
-([#5271](https://github.com/opentidehq/opentide/issues/5271)). Until then the nightly's floors catch what
-a change leaves out.
+**On a pull request** ci.yml's job **Tests / Coverage of the change** runs `coverage new` on the counts of
+the run's own test shards: no test runs twice. Three things follow:
+
+- The shards leave out [the slow tests](https://github.com/opentidehq/opentide/blob/development/.github/AGENTS.md).
+  A line that only a slow test runs needs a quick one too.
+- The bindings `opentide-native` and `opentide-node` are named and not judged (`--not-measured`), since the
+  Python and Node suites run them without counters. The nightly's floors hold them.
+- The nightly holds every crate's floor, whatever a pull request measured.
 
 A `[[ghost]]` entry (`crate`, `reason`) names a crate that holds only Verus ghost code, which a normal
 build erases, or no code at all. It passes only while the run measures no line of the crate.

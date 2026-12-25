@@ -228,6 +228,10 @@ enum CoverageCmd {
         /// The workspace's path where the tests ran, when it is not this one
         #[arg(long, value_name = "DIR")]
         measured_in: Option<PathBuf>,
+        /// A crate whose tests the counts leave out: its added lines are named, not judged; more
+        /// than one can be given
+        #[arg(long, value_name = "CRATE")]
+        not_measured: Vec<String>,
     },
     /// Check every reason why a line cannot run, in Rust and in Python, and each crate's number of them
     /// against `[reasons]`; runs no test
@@ -504,7 +508,8 @@ fn coverage_command(command: &CoverageCmd) -> Result<bool> {
             lcov,
             base,
             measured_in,
-        } => coverage_new(lcov, base, measured_in.as_deref()),
+            not_measured,
+        } => coverage_new(lcov, base, measured_in.as_deref(), not_measured),
         CoverageCmd::Reasons { lower } => coverage_reasons(*lower),
         CoverageCmd::Fuzz {
             out,
@@ -602,20 +607,36 @@ fn coverage_policy(file: &Path, members: &[coverage::Member]) -> Result<Option<c
 }
 
 /// `coverage new`: the lines the working tree adds to `base`, against the counts.
-fn coverage_new(lcov: &[PathBuf], base: &str, measured_in: Option<&Path>) -> Result<bool> {
+fn coverage_new(
+    lcov: &[PathBuf],
+    base: &str,
+    measured_in: Option<&Path>,
+    not_measured: &[String],
+) -> Result<bool> {
     let (root, members) = workspace(None)?;
+    for name in not_measured {
+        if !members.iter().any(|member| member.name == *name) {
+            bail!("--not-measured {name}: no such crate in the workspace");
+        }
+    }
     let Some(policy) = coverage_policy(&policy_path(&root), &members)? else {
         return Ok(false);
     };
     let measured = coverage::counted::measured(lcov, measured_in, &root)?;
     let files = coverage::counted::count_all(&members, &measured)?;
-    let added = coverage::added::added_since(&root, base)?;
+    let mut added = coverage::added::added_since(&root, base)?;
+    let left_out = coverage::added::leave_out(&mut added, &members, not_measured);
     // Another machine's clock and checkout say nothing of this one's files.
     if measured_in.is_none() {
         coverage::added::not_edited_since(&added, lcov)?;
     }
     let found = coverage::added::judge(&members, &policy.ghosts(), &added, &files);
     print!("{}", found.text(&root));
+    for name in left_out {
+        println!(
+            "note: {name}: these counts leave its tests out, so its added lines are not judged"
+        );
+    }
     Ok(found.passed())
 }
 

@@ -14,6 +14,11 @@ Named `sccache`: the cc crate sends the build scripts' C compiles through
 RUSTC_WRAPPER only when its file is named so (they took 21 s uncached).
 Python, not sh: a POSIX shell drops the variables whose names are no shell
 identifiers, such as CARGO_BIN_EXE_opentide-lsp, which the tests need.
+
+COVERAGE_CRATES names the crates a pull request changes and all above them: they are compiled to
+count the lines their tests run (scripts/ci/coverage_counts.py). Not the changed crates alone: a
+generic or inline function is compiled in the crate that calls it, and would count as never run.
+They all miss the push's cache anyway, and every other crate still comes from it.
 """
 
 import os
@@ -27,5 +32,12 @@ path = os.pathsep.join(
 sccache = shutil.which("sccache", path=path)
 if sccache is None:
     sys.exit("sccache wrapper: no sccache on PATH")
+args = sys.argv[1:]
+if (
+    os.environ.get("CARGO_PKG_NAME") in os.environ.get("COVERAGE_CRATES", "").split()
+    and "--crate-name" in args
+    and args[args.index("--crate-name") + 1] != "build_script_build"
+):
+    args.append("-Cinstrument-coverage")
 env = {key: value for key, value in os.environ.items() if key != "CARGO_PRIMARY_PACKAGE"}
-os.execve(sccache, [sccache, *sys.argv[1:]], env)
+os.execve(sccache, [sccache, *args], env)

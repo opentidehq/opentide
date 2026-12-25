@@ -81,6 +81,7 @@ filter, or move it to the nightly.
 | `engine-lint-wasm` | Lint / Rust for WebAssembly | clippy on the wasm32 targets, and on the binding with `stubs` |
 | `engine-lint-cross` | Lint / Rust for other systems | clippy for Windows and macOS, from Linux |
 | `rust-tests` | Tests / Rust | The affected crates' tests and doctests, [in shards](#the-rust-shards), and xtask's checks |
+| `coverage` | Tests / Coverage of the change | Pull requests only: [each added line of Rust runs in a test](#the-changes-coverage), by the shards' counts. Compiles nothing |
 | `python` | Tests / Python | One pytest run on Python 3.14 with the coverage gate, on `native`'s wheel; the generated GitLab pipeline, linted |
 | `verify` | Tests / Proofs | [The Verus proofs](#the-proofs) the change reaches |
 | `facade` | API / Facade builds | The `opentide` crate's docs, and its features on their own |
@@ -126,6 +127,20 @@ A new `tests/*.rs` joins one by itself.
 - To refresh the weights: `python scripts/ci/shard_weights.py <junit.xml>... <cargo-timing.html>` on a
   push's artifacts.
 - No test archives and no nextest partitions: measured, both cost more than they saved.
+
+### The change's coverage
+
+On a pull request the shards also count the lines their tests run, and the job `coverage` adds the
+counts up and holds the added lines to [the coverage rule](../docs/internal/test-strength.md#coverage).
+
+- The compiler wrapper instruments the changed crates and all above them (`COVERAGE_CRATES`). They miss
+  the push's cache anyway, so there is no second cache and a push is not touched. The changed crates
+  alone are not enough: a generic or inline function is compiled in the crate that calls it.
+- `scripts/ci/coverage_counts.py` exports the changed crates' files alone, as LCOV.
+- A profile's name holds the program's build id (`%b`). Two test programs can share LLVM's `%m`: the
+  second then loses its counts and prints a warning, which failed a test.
+- Measured on a change to opentide-kql, one run each: 43.7 machine minutes for the eight shards against
+  38.8 without counting, and 0.3 minutes for the job.
 
 ### The packages
 
