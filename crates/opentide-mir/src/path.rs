@@ -571,8 +571,7 @@ fn all_links(
     ensures
         match r {
             Ok(r) => line_of(r) == chain_row(lines_of(rows@), names_in(*p), ints_of(chain@)),
-            Err(why) => why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Module) || why
-                == Ended::Lacks(Lacks::Budget),
+            Err(why) => why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Budget),
         },
 )]
 fn row_of(p: &Plan, rows: &Vec<Line>, chain: &Vec<usize>, budget: &Budget) -> Result<Line, Ended> {
@@ -615,8 +614,7 @@ fn row_of(p: &Plan, rows: &Vec<Line>, chain: &Vec<usize>, budget: &Budget) -> Re
                 min as nat,
                 all_matches(all@),
             ),
-            Err(why) => why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Module) || why
-                == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+            Err(why) => why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
         },
 )]
 fn told(

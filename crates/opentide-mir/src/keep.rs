@@ -558,6 +558,8 @@ fn both(table: &Vec<Line>, alone: &Vec<usize>, rows: &Vec<Stood>) -> Vec<Line> {
 /// How a `keep` cuts.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        p is Keep,
     ensures
         match r {
             Ok(r) => cuts_by(*w, *p, r),

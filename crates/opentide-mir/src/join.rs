@@ -982,6 +982,8 @@ fn assembled(
 /// The key options of a node.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        p is Join,
     ensures
         match r {
             Ok(how) => sides_by(*w, *p, how),

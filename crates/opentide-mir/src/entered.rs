@@ -137,6 +137,13 @@ pub open(crate) spec fn key_terms(p: Plan, step: int) -> Seq<means::Term> {
     }
 }
 
+/// Whether a `sequence` has a step with this number, or something that ends all
+/// of them.
+pub open(crate) spec fn is_read_at(p: Plan, step: int) -> bool {
+    p matches Plan::Sequence { steps, until, .. } && step <= steps@.len() && (step == steps@.len() ==> until
+        is Some)
+}
+
 /// What the rows of a step of this `sequence` are read by.
 pub open(crate) spec fn read_by(p: Plan, step: int, how: (MissingKey, ListKey)) -> ReadBy {
     ReadBy {
@@ -385,6 +392,7 @@ fn under_each(
 #[verus_spec(r =>
     requires
         p matches Plan::Sequence { order, .. } && all_run(*w, ordering_of(*order), ways@),
+        is_read_at(*p, step as int),
         i < rows@.len(),
     ensures
         gives(
@@ -471,6 +479,7 @@ fn entered_row(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        is_read_at(*p, step as int),
         p matches Plan::Sequence { order, .. } && all_run(*w, ordering_of(*order), ways@),
     ensures
         rows_give(
@@ -511,6 +520,7 @@ pub(crate) fn entered(
         invariant
             i <= rows@.len(),
             p matches Plan::Sequence { order, .. } && all_run(*w, ordering_of(*order), ways@),
+            is_read_at(*p, step as int),
             each_one == of_entered(
                 read_by(*p, step as int, how),
                 lines_of(rows@),

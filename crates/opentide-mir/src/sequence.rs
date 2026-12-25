@@ -52,9 +52,9 @@ use crate::plans::table;
 use crate::plans::{is_table, tables_of, to_tables};
 #[cfg(verus_keep_ghost)]
 use crate::rows::to_table;
-#[cfg(verus_keep_ghost)]
-use crate::scope::suits;
 use crate::scope::{Here, Scope};
+#[cfg(verus_keep_ghost)]
+use crate::scope::{lemma_some_world, suits};
 use crate::size::hold_found;
 use crate::standing::Way;
 use crate::table::Line;
@@ -1397,6 +1397,13 @@ pub(crate) fn sequence(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line
     match (one, two) {
         (Ok(lines), Ok(last)) => {
             if options.limits.len() != lines.len() || options.times.len() != lines.len() {
+                proof! {
+                    let f = lemma_some_world(*w);
+                    assert(suits(*w, f));
+                    let q = sequence_over(lines@, last@, *p, f);
+                    assert(has_told(q, *p, options));
+                    assert(q.steps.len() == steps@.len());
+                }
                 return Err(Ended::Lacks(Lacks::Module));
             }
             let r = from_tables(w, p, options, &ways, &lines, &last, at);

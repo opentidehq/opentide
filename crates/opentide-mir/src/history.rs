@@ -409,11 +409,8 @@ fn with_known(w: &Here<'_>, all: &Vec<Found>, of: &Vec<usize>, before: Vec<Known
         are_known(*w, all@, alert_of(*rule)),
         all_below(of@, all@.len() as int),
     ensures
-        match r {
-            Ok(r) => forall|f: World| #[trigger] suits(*w, f) ==> all_opened(r@) == formal::opened_by(
-                f, alert_of(*rule), all_opened(open@), chosen_of(all_rows_in(all@), of@)),
-            Err(why) => lacks_here(*w, why),
-        },
+        forall|f: World| #[trigger] suits(*w, f) ==> all_opened(r@) == formal::opened_by(
+            f, alert_of(*rule), all_opened(open@), chosen_of(all_rows_in(all@), of@)),
 )]
 fn with_opened(
     w: &Here<'_>,
@@ -421,9 +418,9 @@ fn with_opened(
     all: &Vec<Found>,
     of: &Vec<usize>,
     open: Vec<Opened>,
-) -> Result<Vec<Opened>, Ended> {
+) -> Vec<Opened> {
     let Some(Dedup::Joins(..)) = &rule.dedup else {
-        return Ok(open);
+        return open;
     };
     let mut out = open;
     let mut i: usize = 0;
@@ -453,13 +450,14 @@ fn with_opened(
     ))]
     while i < of.len() {
         let one = &all[of[i]];
-        let Some(key) = &one.keys.dedup else {
-            // Each alert has its key, so this never happens.
-            return Err(Ended::Lacks(crate::given::Lacks::Module));
+        // An alert without a key stopped its run before.
+        let key = match &one.keys.dedup {
+            Some(key) => all_again(key),
+            None => Vec::new(),
         };
         proof_decl! { let ghost held = all_opened(out@); }
         let new = Opened {
-            key: all_again(key),
+            key,
             since: w.times.now,
             last: w.times.now,
         };
@@ -478,7 +476,7 @@ fn with_opened(
         i += 1;
     }
     proof! { assert(now.take(i as int) =~= now); }
-    Ok(out)
+    out
 }
 
 /// The rows of some alerts, one after another.
@@ -636,7 +634,7 @@ fn remember(w: &Here<'_>, rule: &Alert, past: Past, sorted: Sorted) -> Result<Pa
         None => was_open,
     };
     proof_decl! { let ghost still = all_opened(open@); }
-    let open = with_opened(w, rule, &sorted.all, &sorted.out.known, open)?;
+    let open = with_opened(w, rule, &sorted.all, &sorted.out.known, open);
     proof_with! { Ghost(alert_of(*rule)) }
     let known = with_known(w, &sorted.all, &sorted.out.known, were);
     let r = Past {

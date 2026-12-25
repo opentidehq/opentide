@@ -401,10 +401,6 @@ fn in_rank(
     of: &Vec<usize>,
 ) -> Result<Vec<usize>, Ended> {
     let ways = ways_by(w, order)?;
-    if ways.len() != order.len() {
-        // Both read the same keys, so this never happens.
-        return Err(Ended::Lacks(crate::given::Lacks::Module));
-    }
     let none: Row = Vec::new();
     proof! { assert(record_of(none) =~= Seq::empty()); }
     let heads = heads(all, of, &none);

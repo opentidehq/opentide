@@ -27,7 +27,7 @@ use crate::module::{Choice, OrderKey};
 use crate::option::word;
 use crate::scope::{Here, Scope};
 #[cfg(verus_keep_ghost)]
-use crate::scope::{scope_is, suits};
+use crate::scope::{lemma_some_world, scope_is, suits};
 use crate::size::hold_place;
 use crate::standing::Way;
 #[cfg(verus_keep_ghost)]
@@ -220,6 +220,26 @@ fn place_by(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Vec<Va
     Ok(place)
 }
 
+verus! {
+
+/// An order that runs so has as many keys.
+proof fn lemma_as_many(w: Here, order: Choice<Vec<OrderKey>>, keys: Vec<OrderKey>, ways: Seq<Way>)
+    requires
+        all_run(w, ordering_of(order), ways),
+        forall|f: World| #[trigger] suits(w, f) ==> ordering(f, ordering_of(order)) == by(
+            f,
+            order_of(keys),
+        ),
+    ensures
+        ways.len() == keys@.len(),
+{
+    reveal(by);
+    let f = lemma_some_world(w);
+    assert(runs(ordering(f, ordering_of(order)), ways));
+}
+
+} // verus!
+
 /// The place of what is read here, by an order: as many values as it has
 /// `ways`.
 #[verus_verify(spinoff_prover)]
@@ -242,20 +262,19 @@ pub(crate) fn place(
     at: Scope<'_>,
 ) -> Result<Vec<Value>, Ended> {
     proof! { reveal(ordering); }
-    let r = match order {
-        Choice::Set(order) => place_by(w, order, at),
+    match order {
+        Choice::Set(keys) => {
+            proof! { lemma_as_many(*w, *order, *keys, ways@); }
+            place_by(w, keys, at)
+        }
         Choice::Open(open) => match &open.candidates {
             Some(of) => {
                 let nth = w.env.nth(&open.id, of.len())?;
+                proof! { lemma_as_many(*w, *order, of@[nth as int], ways@); }
                 place_by(w, &of[nth], at)
             }
             None => Err(Ended::Lacks(Lacks::Order(open.id.clone()))),
         },
-    };
-    match r {
-        // Both read the same keys, so this never happens.
-        Ok(r) if r.len() != ways.len() => Err(Ended::Lacks(Lacks::Module)),
-        r => r,
     }
 }
 
@@ -315,7 +334,10 @@ pub(crate) fn first_value(
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(r) => forall|f: World| #[trigger] suits(*w, f) ==> runs(by(f, order_of(*order)), r@),
+            Ok(r) => r@.len() == order@.len() && forall|f: World| #[trigger] suits(*w, f) ==> runs(
+                by(f, order_of(*order)),
+                r@,
+            ),
             Err(Ended::Lacks(what)) => lacking(*w.env, what),
             Err(_) => false,
         },

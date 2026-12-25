@@ -419,7 +419,7 @@ fn every_partition(
     ensures
         match r {
             Ok(r) => lines_of(r@) == told_rows(*p, lines_of(table@), seats_of(seats@)),
-            Err(why) => why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Module),
+            Err(why) => why == Ended::Lacks(Lacks::Range),
         },
 )]
 fn tell(p: &Plan, table: &Vec<Line>, seats: &Vec<Seated>) -> Result<Vec<Line>, Ended> {
