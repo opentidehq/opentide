@@ -409,7 +409,9 @@ impl Lowerer<'_> {
     }
 
     pub(super) fn table(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let names = self.names(call, "fields").filter(|n| !n.is_empty());
+        let names = self
+            .names(call, "fields")
+            .filter(|n| !n.is_empty() && n.iter().all(|name| !name.is_empty()));
         let keys = self.sort_keys(call, "sortby", TIMESTAMP);
         let rows = self.rows(call);
         let (Some(names), Some(keys), Some(rows), true) = (

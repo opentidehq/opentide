@@ -372,11 +372,15 @@ impl<'q> Lower<'q> {
                 let of = lower.value(node).term;
                 test(of, Op::Eq(None), vec![Literal::Bool(true).term()])
             }),
-            _ => {
-                let of = pure(self.text(node), Vec::new());
-                Cond::sure(Predicate::settle(Predicate::truth(of)))
-            }
+            _ => Cond::sure(self.unread(node)),
         }
+    }
+
+    /// A condition that is not read, as a box where it is written: what is in
+    /// it is in the box.
+    fn unread(&self, node: &SyntaxNode) -> Predicate {
+        let of = pure(self.text(node), Vec::new()).at(self.s.place(span(node)), self.s.via());
+        Predicate::settle(Predicate::truth(of))
     }
 
     /// A condition the index is asked, or one a script computes from each
@@ -455,8 +459,7 @@ impl<'q> Lower<'q> {
     fn comparison(&mut self, node: &SyntaxNode) -> Cond {
         let parts: Vec<_> = inside(node).iter().map(bare).collect();
         let [left, right] = parts.as_slice() else {
-            let of = pure(self.text(node), Vec::new());
-            return Cond::sure(Predicate::settle(Predicate::truth(of)));
+            return Cond::sure(self.unread(node));
         };
         let operator = node
             .children_with_tokens()
@@ -499,6 +502,7 @@ impl<'q> Lower<'q> {
             return self.with_null(left, operator, script);
         }
         if left.kind() == K::NULL && !matches!(operator, K::EQ_EQ | K::NOT_EQ) {
+            self.unasked(right);
             return Cond::none();
         }
         let nulls = nulls_in(left, self.source);
@@ -575,13 +579,26 @@ impl<'q> Lower<'q> {
         }
     }
 
+    /// A part that no event is asked about, whatever it says.
+    fn unasked(&mut self, of: &SyntaxNode) {
+        self.s.leave_out(
+            span(of),
+            "a comparison with `null` is neither true nor false",
+        );
+    }
+
     /// `x == null` asks whether `x` has no value and `x != null` whether it has one.
     /// So does `x < null` of a field, for the index is asked for a range without an
     /// end; a computed value is not before or after `null`.
     fn with_null(&mut self, of: &SyntaxNode, operator: K, script: bool) -> Cond {
         if !matches!(operator, K::EQ_EQ | K::NOT_EQ) {
             if !reads_a_field(of) {
+                self.unasked(of);
                 return Cond::none();
+            }
+            // Nor is a computed value, which is not asked about either.
+            if script {
+                self.unasked(of);
             }
             return self.asked(script, true, |lower| {
                 let of = lower.value(of).term;
@@ -716,8 +733,7 @@ impl<'q> Lower<'q> {
     fn predicate(&mut self, node: &SyntaxNode) -> Cond {
         let parts: Vec<_> = inside(node).iter().map(bare).collect();
         let Some((left, values)) = parts.split_first() else {
-            let of = pure(self.text(node), Vec::new());
-            return Cond::sure(Predicate::settle(Predicate::truth(of)));
+            return Cond::sure(self.unread(node));
         };
         let negate = has(node, K::NOT_KW);
         let operator = [

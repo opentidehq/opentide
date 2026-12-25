@@ -446,6 +446,12 @@ impl Term {
     /// A column of the row.
     #[must_use]
     pub fn field(name: &str, side: Side<'_>) -> Self {
+        // No event has a field without a name, and a module cannot say one.
+        // What a vendor makes of it is not said, so it is a box.
+        if name.is_empty() {
+            let of = Argument::Of(Self::text(name));
+            return Self::boxed(Boxed::new("field", Why::Unsupported, vec![of]));
+        }
         let mut of = vec![("field", text(name))];
         if let Some(side) = side {
             of.push(("of", text(side)));
@@ -997,9 +1003,12 @@ impl Plan {
     /// The events of a source, or of several.
     #[must_use]
     pub fn source(names: &[String]) -> Self {
-        let name = match names {
+        // A blank name is no index: without another, the events are `events`.
+        let kept: Vec<&String> = names.iter().filter(|n| !n.is_empty()).collect();
+        let name = match kept.as_slice() {
+            [] => text("events"),
             [one] => text(one),
-            _ => list(names.iter().map(|n| text(n)).collect()),
+            _ => list(kept.iter().map(|n| text(n)).collect()),
         };
         node("source", vec![("name", name)])
     }

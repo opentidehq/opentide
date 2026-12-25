@@ -36,6 +36,9 @@ struct Grouped {
     outputs: Vec<(String, Val)>,
 }
 
+/// Why a field of `STATS` whose name another one takes is left out.
+const REPLACED: &str = "another field of the same name is the column";
+
 impl Lower<'_> {
     /// A field of `EVAL`, `STATS` or `BY`: its name, value and condition.
     fn asked(&self, field: &SyntaxNode) -> Option<Asked> {
@@ -84,6 +87,34 @@ impl Lower<'_> {
             .collect()
     }
 
+    /// A field of `STATS` with a condition that no aggregate of it reads.
+    fn unfiltered(
+        &mut self,
+        value: &mut Val,
+        only: Predicate,
+        field: &SyntaxNode,
+        of: &SyntaxNode,
+        filter: &SyntaxNode,
+    ) {
+        if of.kind() == K::FUNCTION_CALL && value.literal() {
+            // Measured: `MAX(5) WHERE n > 1000` is 5 where no row passes.
+            self.s.leave_out(
+                at(filter),
+                "an aggregate of a constant is worked out before the filter reads a row",
+            );
+            return;
+        }
+        // Elasticsearch has no such thing, and what it would give is not said.
+        let args = vec![
+            Argument::Of(value.term.again()),
+            Argument::Of(Term::bool(only)),
+        ];
+        let of = Boxed::new("WHERE", Why::Unsupported, args);
+        let place = self.s.place(at(field));
+        value.term = Term::boxed(of).at(place, self.s.via());
+        value.ty = Ty::Unknown;
+    }
+
     /// Its keys, aggregates and outputs; `None` where a part does not read.
     fn grouped(&mut self, command: &SyntaxNode) -> Option<Grouped> {
         let mut keys: Vec<(String, Val)> = Vec::new();
@@ -93,6 +124,16 @@ impl Lower<'_> {
             let value = self.value(&asked.value);
             let column = Column::made(&asked.name, value.ty, true);
             repeated.push((plainly(&self.of(&asked.value)), column));
+            if keys.iter().any(|(name, _)| *name == asked.name) {
+                for earlier in fields(command, true) {
+                    if earlier == field {
+                        break;
+                    }
+                    if self.asked(&earlier).is_some_and(|a| a.name == asked.name) {
+                        self.s.leave_out(at(&earlier), REPLACED);
+                    }
+                }
+            }
             keys.retain(|(name, _)| *name != asked.name);
             keys.push((asked.name, value));
         }
@@ -120,15 +161,35 @@ impl Lower<'_> {
                 whole = false;
                 break;
             };
+            let filter = asked.only.clone();
             let only = asked
                 .only
                 .map(|only| self.with_rows(|l| l.condition(&only)));
+            let kept = only.as_ref().map(Predicate::again);
             if let Some(aggs) = &mut self.aggs {
                 aggs.only = only;
             }
-            let value = self.value(&asked.value);
+            let before = self.aggs.as_ref().map_or(0, |aggs| aggs.made.len());
+            let mut value = self.value(&asked.value);
+            let after = self.aggs.as_ref().map_or(0, |aggs| aggs.made.len());
+            if let Some((only, filter)) = kept.zip(filter).filter(|_| before == after) {
+                self.unfiltered(&mut value, only, &field, &asked.value, &filter);
+            }
+            if outputs.iter().any(|(name, _)| *name == asked.name) {
+                for earlier in fields(command, false) {
+                    if earlier == field {
+                        break;
+                    }
+                    if self.asked(&earlier).is_some_and(|a| a.name == asked.name) {
+                        self.s.leave_out(at(&earlier), REPLACED);
+                    }
+                }
+            }
             outputs.retain(|(name, _)| *name != asked.name);
-            if !keys.iter().any(|(name, _)| *name == asked.name) {
+            if keys.iter().any(|(name, _)| *name == asked.name) {
+                // The column is the key's.
+                self.s.leave_out(at(&field), REPLACED);
+            } else {
                 outputs.push((asked.name, value));
             }
         }
@@ -194,6 +255,17 @@ impl Lower<'_> {
         let via = self.s.via().to_vec();
         let here = |of: Aggregate| of.at(place, &via);
         let each = |of: Aggregate| of.with("elements", "each").at(place, &via);
+        // An argument that nothing below reads is not dropped: the call is a box.
+        let takes = match function {
+            "count_distinct" | "percentile" | "weighted_avg" => 2,
+            "top" => 3,
+            "count" | "sum" | "avg" | "min" | "max" | "values" | "median" | "std_dev"
+            | "variance" | "present" | "absent" => 1,
+            _ => usize::MAX,
+        };
+        if args.len() > takes {
+            return self.collected(function, args);
+        }
         let first = args.first().filter(|n| n.kind() != K::STAR);
         let of = first.map(|n| self.with_rows(|l| l.value(n)));
         let Some(of) = of else {
@@ -204,7 +276,10 @@ impl Lower<'_> {
         };
         let ty = of.ty;
         let term = of.term.again();
-        if of.literal() && ty != Ty::Null {
+        // The shortcut reads the first argument only.
+        let rest_written =
+            (args.iter().skip(1)).all(|n| matches!(n.kind(), K::NUMBER | K::STRING | K::BOOLEAN));
+        if of.literal() && ty != Ty::Null && rest_written {
             return self
                 .of_constant(function, &of, here)
                 .unwrap_or_else(|| self.collected(function, args));
@@ -228,6 +303,9 @@ impl Lower<'_> {
                     Some(n) => self.value(n).int(),
                     None => Some(PRECISION),
                 };
+                if precision.is_none() {
+                    return self.collected(function, args);
+                }
                 let says = precision.map(|n| ("close_up_to", int(n)));
                 let how = |of: Aggregate| each(of).estimate(says);
                 Val::one(self.made(Agg::Distinct(term), how), Ty::Long)

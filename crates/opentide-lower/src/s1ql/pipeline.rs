@@ -292,6 +292,10 @@ impl Lower<'_> {
 
     /// `columns a, b = x`: these columns and no others.
     fn columns(&mut self, table: Table, of: &ast::ColumnsStage, at: ByteSpan) -> Table {
+        let names: Vec<String> = of.assignments().map(|a| self.assigned_name(&a)).collect();
+        if !named_once(&names) {
+            return self.boxed_stage(table, "columns", Why::Unsupported, at);
+        }
         self.windows = Some(Windows::default());
         let mut set = Vec::new();
         let mut names = Vec::new();
@@ -337,6 +341,10 @@ impl Lower<'_> {
 
     /// `let a = x`: new columns beside the row's own.
     fn let_stage(&mut self, table: Table, of: &ast::LetStage, at: ByteSpan) -> Table {
+        let names: Vec<String> = of.assignments().map(|a| self.assigned_name(&a)).collect();
+        if !named_once(&names) {
+            return self.boxed_stage(table, "let", Why::Unsupported, at);
+        }
         self.windows = Some(Windows::default());
         let mut set = Vec::new();
         let mut kinds: Vec<(String, Option<Kind>)> = Vec::new();
@@ -518,8 +526,14 @@ impl Lower<'_> {
             .source_name()
             .map(|name| source_text(&name))
             .unwrap_or_default();
-        let plan = Plan::reference(&name, read_columns(rest))
-            .at(self.session.place(at), self.session.via());
+        // A table without a name is none that can be read.
+        let plan = if name.is_empty() {
+            let boxed = Boxed::new("dataset", Why::Unresolved, vec![self.argument(at)]);
+            Plan::boxed(boxed, Vec::new(), BoxRows::Any)
+        } else {
+            Plan::reference(&name, read_columns(rest))
+        };
+        let plan = plan.at(self.session.place(at), self.session.via());
         // The table's columns are not the event's.
         self.opaque();
         Table {
@@ -596,4 +610,13 @@ fn read_columns(stages: &[ast::Stage]) -> Vec<String> {
         }
     }
     names
+}
+
+/// Whether every column a stage makes has a name, and each a name of its own.
+/// What a query gives otherwise is not known here.
+pub(super) fn named_once(names: &[String]) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    names
+        .iter()
+        .all(|name| !name.is_empty() && seen.insert(name.as_str()))
 }

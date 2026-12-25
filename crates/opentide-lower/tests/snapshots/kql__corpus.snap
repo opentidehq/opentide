@@ -17,6 +17,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      2  box row_window_session (unsupported)
      2  box the mean of no value (unsupported)
      1  box a call of a member (unsupported)
+     1  box bag_pack (unsupported)
      1  box division by zero (unsupported)
      1  box extend (unsupported)
      1  box facet (unsupported)

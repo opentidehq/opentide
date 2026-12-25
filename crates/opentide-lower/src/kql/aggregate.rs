@@ -5,12 +5,14 @@
 use opentide_kql::ast::{Argument, Expr, FunctionCall};
 use opentide_parse::ast::AstNode as _;
 
+use opentide_mir::Kind;
+
 use super::scalar::{Expressed, Row, whole_of};
 use super::tabular::is_star;
 use super::types::{Type, order_of};
 use super::{Kql, Scope};
 use crate::form::{
-    Agg, Aggregate, Argument as BoxArgument, Boxed, Choice, Constant, From, Limit, Op, Order,
+    Agg, Aggregate, Argument as BoxArgument, Boxed, Choice, Constant, From, Json, Limit, Op, Order,
     Predicate, Term, Why, boolean, int,
 };
 use crate::words::{Dir, Method, OfOne, Over, Place, Truth};
@@ -113,11 +115,17 @@ impl Kql<'_> {
         let only = (conditional && args.len() > at).then(|| args.remove(at));
         let only = only.map(|of| self.test(&of, env, row));
         let has_only = only.is_some();
-        let first = args.first().map(|a| self.term(a, env, row));
-        let unknown = |of: &FunctionCall, kql: &Self| {
-            let of = BoxArgument::Of(Term::text(kql.text(of.syntax())));
-            Boxed::new(name, Why::Unsupported, vec![of, BoxArgument::Row])
+        // An argument the aggregate does not read would be left out.
+        let most = match which {
+            "count" => 1,
+            "dcount" | "make_list" | "make_set" | "percentile" | "arg_max" | "arg_min" => 2,
+            _ => 1,
         };
+        if args.len() > most {
+            let made = self.unread_aggregate(name, call, env, row);
+            return (made, found);
+        }
+        let first = args.first().map(|a| self.term(a, env, row));
         let column = format!("agg::{}", found.aggregates.len() + 1);
         let read = |of: &str| Term::field(of, None);
         let zero = || Term::constant(Constant::Int(0));
@@ -210,7 +218,7 @@ impl Kql<'_> {
                         .map(Limit::stated),
                 };
                 let Some(most) = most else {
-                    let made = Expressed::Value(Term::boxed(unknown(call, self)), Type::Dyn);
+                    let made = self.unread_aggregate(name, call, env, row);
                     return (made, found);
                 };
                 let agg = agg.with("max", most);
@@ -228,8 +236,9 @@ impl Kql<'_> {
             ("percentile", first @ Some(_)) => {
                 let (term, ty) = number(self, first).unwrap_or((zero(), Type::Long));
                 let at = args.get(1).map(|p| self.term(p, env, row).0);
-                let Some((p, _)) = at.as_ref().and_then(Term::as_constant) else {
-                    let made = Expressed::Value(Term::boxed(unknown(call, self)), Type::Dyn);
+                let constant = at.as_ref().and_then(Term::as_constant);
+                let Some((p, _)) = constant.filter(|(p, _)| is_a_percentage(p)) else {
+                    let made = self.unread_aggregate(name, call, env, row);
                     return (made, found);
                 };
                 let agg = Agg::Percentile(term, crate::form::copy(p), Choice::of(Method::Nearest));
@@ -245,7 +254,7 @@ impl Kql<'_> {
                 (at_extreme(&column, which, by, of), read(&column), ty)
             }
             _ => {
-                let made = Expressed::Value(Term::boxed(unknown(call, self)), Type::Dyn);
+                let made = self.unread_aggregate(name, call, env, row);
                 return (made, found);
             }
         };
@@ -263,6 +272,26 @@ impl Kql<'_> {
             value
         };
         (Expressed::Value(value, ty), found)
+    }
+
+    /// An aggregate that is not lowered: its text, and what each argument
+    /// reads, which a `let` may have written elsewhere.
+    fn unread_aggregate(
+        &mut self,
+        name: &str,
+        call: &FunctionCall,
+        env: &Scope,
+        row: &mut Row<'_>,
+    ) -> Expressed {
+        let mut of = vec![BoxArgument::Of(Term::text(self.text(call.syntax())))];
+        for argument in call.arguments() {
+            if let Argument::Expr(value) = argument {
+                of.push(BoxArgument::Of(self.term(&value, env, row).0));
+            }
+        }
+        of.push(BoxArgument::Row);
+        let of = Boxed::new(name, Why::Unsupported, of);
+        Expressed::Value(Term::boxed(of), Type::Dyn)
     }
 
     /// The columns an item gives: several, for `arg_max(t, a, b)`.
@@ -407,7 +436,8 @@ impl Kql<'_> {
                 for arg in args.iter().skip(1) {
                     let p = self.term(arg, env, row).0;
                     let written = self.text(arg.syntax()).replace('.', "_");
-                    let Some((p, _)) = p.as_constant() else {
+                    let constant = p.as_constant();
+                    let Some((p, _)) = constant.filter(|(p, _)| is_a_percentage(p)) else {
                         row.aggregates = Some(found);
                         return None;
                     };
@@ -454,6 +484,16 @@ fn never_null(column: &str, ty: Type) -> Term {
     } else {
         read
     }
+}
+
+/// Whether a constant is a number from 0 to 100.
+fn is_a_percentage(of: &Json) -> bool {
+    let number = match &of.kind {
+        Kind::Int(n) => u32::try_from(*n).ok().map(f64::from),
+        Kind::Real(bits) => Some(f64::from_bits(*bits)),
+        _ => None,
+    };
+    number.is_some_and(|n| (0.0..=100.0).contains(&n))
 }
 
 /// What `min`, `arg_min` and `take_any` read: they pass over an empty string.

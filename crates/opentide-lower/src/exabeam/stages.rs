@@ -313,6 +313,7 @@ impl Lowering<'_> {
             let meets = self.predicate(expr, 0);
             let filtered = plan.filter(meets);
             plan = self.placed_plan(filtered, at);
+            plan = self.session.eased(plan);
         }
         for name in early {
             self.names.remove(&name);
@@ -588,7 +589,12 @@ impl Lowering<'_> {
             let written = of.group.as_ref().map_or(&[][..], |(keys, _)| keys);
             written.iter().map(|k| self.column(k)).collect()
         } else if *distinct {
-            shown.out.iter().map(|(_, from)| from.clone()).collect()
+            // A field that is shown under two names is one key.
+            let mut seen = HashSet::new();
+            (shown.out.iter())
+                .filter(|(_, from)| seen.insert(from.name.to_ascii_lowercase()))
+                .map(|(_, from)| from.clone())
+                .collect()
         } else {
             Vec::new()
         };

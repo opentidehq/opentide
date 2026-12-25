@@ -30,7 +30,13 @@ const ISO_TEXT: &str = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]
 impl Lowerer<'_> {
     /// The value a call gives.
     pub(super) fn function_value(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if call.stray {
+        // `as` names the column. What is no name may be a query of its own, and
+        // a value would leave it out.
+        if call.stray
+            || call
+                .get("as")
+                .is_some_and(|name| name.literal(self.query).is_none_or(|n| n.is_empty()))
+        {
             return None;
         }
         let row = self.profile.row("function", &call.name)?;

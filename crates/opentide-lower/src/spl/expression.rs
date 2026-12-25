@@ -653,6 +653,10 @@ impl Lowering<'_> {
 
     /// A row whose expression is in the profile.
     fn filled(&mut self, name: &str, row: &Row, args: &[Node], table: &Table) -> Option<Made> {
+        // A row that splices in all it is given would make a call of nothing.
+        if args.is_empty() && matches!(name, "coalesce" | "mvappend") {
+            return None;
+        }
         let mut given = Vec::with_capacity(args.len());
         let mut kinds = Vec::with_capacity(args.len());
         let mut lists = false;

@@ -175,7 +175,10 @@ pub fn has(node: &SyntaxNode, kind: K) -> bool {
 /// What parentheses hold.
 pub fn bare(node: &SyntaxNode) -> SyntaxNode {
     let mut node = node.clone();
-    while node.kind() == K::PARENTHESIZED_EXPRESSION {
+    // A `+` before a value is that value.
+    while node.kind() == K::PARENTHESIZED_EXPRESSION
+        || node.kind() == K::UNARY_EXPRESSION && !has(&node, K::MINUS)
+    {
         match node.children().next() {
             Some(inner) => node = inner,
             None => break,
@@ -519,7 +522,17 @@ impl Lower<'_> {
             )
         {
             let sign = if operator == K::PLUS { "+" } else { "-" };
-            let of = pure(sign, vec![left.term, Term::text(&self.of(right))]);
+            let mut args = vec![left.term, Term::text(&self.of(right))];
+            // The text does not keep what a connective joins.
+            if right.descendants().any(|n| {
+                matches!(
+                    n.kind(),
+                    K::AND_EXPRESSION | K::OR_EXPRESSION | K::NOT_EXPRESSION | K::IN_EXPRESSION
+                )
+            }) {
+                args.push(self.value(right).term);
+            }
+            let of = pure(sign, args);
             return Val::one(Term::boxed(of), if months { Ty::Time } else { Ty::Unknown });
         }
         let right = self.value(right);
@@ -654,7 +667,10 @@ impl Lower<'_> {
             Lowers::Term(_) if function == "exp" => self
                 .power_of_e(args)
                 .unwrap_or_else(|| self.boxed(function, args, None)),
-            Lowers::Term(_) | Lowers::Test(_) if !options => {
+            // A call of nothing is no term.
+            Lowers::Term(_) | Lowers::Test(_)
+                if !(options || args.is_empty() && function == "coalesce") =>
+            {
                 let values = args.iter().map(|n| self.value(n)).collect();
                 self.filled("function", function, function, values)
             }
@@ -765,6 +781,10 @@ impl Lower<'_> {
         for block in blocks {
             let block = self.value(block);
             if block.ty == Ty::Null {
+                for unread in args {
+                    self.s
+                        .leave_out(super::at(unread), "the answer is null whatever it says");
+                }
                 return Some(constant(Constant::Missing, Ty::Null));
             }
             if block.text().is_some_and(has_every_ipv4) {
@@ -846,7 +866,8 @@ impl Lower<'_> {
     #[expect(clippy::too_many_lines, reason = "one arm for each row")]
     fn coded(&mut self, function: &str, args: &[SyntaxNode], node: &SyntaxNode) -> Option<Val> {
         let of = match function {
-            "case" => self.case(args),
+            "case" if args.len() > 1 => self.case(args),
+            "case" => self.boxed(function, args, None),
             "match" | "match_phrase" => {
                 let [field, query] = args else { return None };
                 let of = self.matches(field, query, function == "match_phrase");

@@ -3,6 +3,7 @@
 //! Verus: out of scope (rule 4): it reads `rowan` trees
 
 use opentide_core::ByteSpan;
+use opentide_kql::SyntaxNode;
 use opentide_kql::ast::{
     Argument, ComparisonExpr, Expr, ExpressionList, FunctionCall, InExpr, LetValue,
     TabularExpression, TabularPrimary,
@@ -353,13 +354,13 @@ impl Kql<'_> {
                     return self.lost(of.syntax(), ".");
                 };
                 let name = name_of(&member);
+                // `$left.a` is of a join's `on`, which reads its pairs itself.
+                // Anywhere else nothing has a left or a right.
                 if let Expr::NameRef(side) = &object
                     && let Some(side) = side.name()
-                    && let side @ ("$left" | "$right") = side.text()
+                    && matches!(side.text(), "$left" | "$right")
                 {
-                    let side = if side == "$left" { "left" } else { "right" };
-                    let ty = row.find(&name).unwrap_or(Type::Unknown);
-                    return Expressed::Value(Term::field(&name, Some(side)), ty);
+                    return self.lost(of.syntax(), ".");
                 }
                 let (object, ty) = self.term(&object, env, row);
                 let object = self.converted(object, ty, Type::Dyn);
@@ -564,11 +565,14 @@ impl Kql<'_> {
             .map(|(term, test)| Given { term, test })
             .collect();
         let profile = self.s.profile;
+        // These splice in all they are given, and would make a call of nothing.
+        let empty =
+            given.is_empty() && matches!(name, "min_of" | "max_of" | "array_concat" | "set_union");
         // A function that takes several counts of arguments has a row for each.
         let row = profile
             .row(of, &format!("{name}::{}", given.len()))
             .or_else(|| profile.row(of, name));
-        if let Some(row) = row {
+        if let Some(row) = row.filter(|_| !empty) {
             match (&row.lowers, row.fill(&given)) {
                 (Lowers::Term(_), Some(made)) => return Term::from_json(made),
                 (Lowers::Test(_), Some(made)) => return Term::bool(Predicate::from_json(made)),
@@ -1093,8 +1097,9 @@ impl Kql<'_> {
             if let Some(value) = self.value_of(&table, env, row) {
                 return vec![value];
             }
+            let node = table.syntax();
             let table = self.tabular(&table, env);
-            return vec![self.column_as_list(table)];
+            return vec![self.column_as_list(table, node)];
         }
         let mut all = Vec::new();
         for one in of.exprs() {
@@ -1105,7 +1110,7 @@ impl Kql<'_> {
             {
                 let at = span(name.syntax());
                 let table = self.table_named(&name_of(&token), at, env);
-                all.push(self.column_as_list(table));
+                all.push(self.column_as_list(table, name.syntax()));
             } else {
                 all.push(self.term(&one, env, row));
             }
@@ -1157,12 +1162,12 @@ impl Kql<'_> {
     }
 
     /// Every value of a table's first column, as one list.
-    fn column_as_list(&mut self, table: Table) -> (Term, Type) {
+    fn column_as_list(&mut self, table: Table, node: &SyntaxNode) -> (Term, Type) {
         let Some((name, ty)) = table.columns.first().cloned() else {
-            return (
-                Term::boxed(Boxed::new("in", Why::Unsupported, vec![])),
-                Type::Dyn,
-            );
+            // No plan reads the table, so the box says what is in it.
+            let text = vec![BoxArgument::Of(Term::text(self.text(node)))];
+            let of = Term::boxed(Boxed::new("in", Why::Unsupported, text));
+            return (of.at(self.s.place(span(node)), self.s.via()), Type::Dyn);
         };
         let of = Aggregate::new(&name, Agg::Set(Term::field(&name, None)));
         let of = if ty.is_loose() {
@@ -1418,7 +1423,8 @@ impl Kql<'_> {
                     .collect();
                 Some(Expressed::Value(Term::call("concat", parts), Type::Str))
             }
-            ("strcat_delim", [between, rest @ ..]) => {
+            // With nothing to join, the delimiter would be left out.
+            ("strcat_delim", [between, rest @ ..]) if !rest.is_empty() => {
                 let between = self.typed(between, Type::Str, env, row);
                 let mut parts = Vec::new();
                 for (n, part) in rest.iter().enumerate() {
@@ -1429,6 +1435,12 @@ impl Kql<'_> {
                 }
                 Some(Expressed::Value(Term::call("concat", parts), Type::Str))
             }
+            // The digits are a whole number that the query writes.
+            ("round", [value, digits]) if whole_of(&self.term(digits, env, row).0).is_none() => {
+                let value = self.term(value, env, row).0;
+                let digits = self.term(digits, env, row).0;
+                Some(self.not_lowered(name, vec![value, digits], Type::Real))
+            }
             ("bin" | "floor", [value, width]) => {
                 let (value, ty) = self.term(value, env, row);
                 let (width, width_ty) = self.term(width, env, row);
@@ -1437,6 +1449,13 @@ impl Kql<'_> {
                 } else {
                     (value, ty)
                 };
+                // A text is no width: Kusto refuses it, and no term holds it.
+                let listed = width
+                    .as_constant()
+                    .is_some_and(|(of, _)| matches!(of.kind, Is::List(_)));
+                if matches!(width_ty, Type::Str | Type::Bool) || listed {
+                    return Some(self.not_lowered(name, vec![value, width], ty));
+                }
                 let origin = first_bin(&width);
                 if ty == Type::Unknown && width_ty == Type::Span {
                     let Some(origin) = origin else {
@@ -1542,7 +1561,8 @@ impl Kql<'_> {
             ("prev" | "next", [value, rest @ ..]) => {
                 let (term, ty) = self.term(value, env, row);
                 let offset = match rest.first() {
-                    Some(n) => count(whole_of(&self.term(n, env, row).0))?,
+                    // A module's offset is 1 at least.
+                    Some(n) => count(whole_of(&self.term(n, env, row).0)).filter(|n| *n > 0)?,
                     None => 1,
                 };
                 let otherwise = match rest.get(1) {
@@ -1663,7 +1683,7 @@ impl Kql<'_> {
         let Some(Bound::Function(definition, scope, place)) = env.find(name) else {
             return None;
         };
-        self.uses(*place);
+        let place = *place;
         let definition = definition.clone();
         let mut inner = scope.clone();
         let mut plain = args
@@ -1723,6 +1743,8 @@ impl Kql<'_> {
         for of in definition.let_statements() {
             inner = self.bind(&of, &inner, depth);
         }
+        // Used only now: a call whose arguments do not fit reads no body.
+        self.uses(place);
         Some((definition, inner))
     }
 }

@@ -127,7 +127,7 @@ pub fn lower(source: &str, context: Context) -> Result<Lowered, Refused> {
     let mut s = Session::new(profile(), source);
     connectives(&mut s, &query);
     for node in query.descendants() {
-        if is_command(&node) {
+        if is_command(&node) && !wraps(&node, source) {
             s.stage(at(&node));
         }
     }
@@ -200,6 +200,40 @@ fn is_command(node: &SyntaxNode) -> bool {
         })
 }
 
+/// Whether a command is a `FROM` of one subquery and of no index: it is that
+/// subquery, which has its own stages.
+fn wraps(node: &SyntaxNode, source: &str) -> bool {
+    matches!(node.kind(), K::FROM_COMMAND | K::TS_COMMAND)
+        && named(node, source).is_empty()
+        && node
+            .children()
+            .filter(|n| n.kind() == K::SOURCE_SUBQUERY)
+            .count()
+            == 1
+}
+
+/// The indices a source command names.
+fn named(from: &SyntaxNode, source: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for node in inside(from) {
+        if node.kind() != K::INDEX_PATTERN {
+            continue;
+        }
+        let raw = source
+            .get(at(&node).start..at(&node).end)
+            .unwrap_or_default();
+        match string_value(raw) {
+            Some(of) => out.extend(
+                of.split(',')
+                    .map(|n| n.trim().to_owned())
+                    .filter(|n| !n.is_empty()),
+            ),
+            None => out.push(raw.to_owned()),
+        }
+    }
+    out
+}
+
 /// What a pipeline has at one point beside its columns.
 #[derive(Default)]
 struct Pipe {
@@ -246,33 +280,13 @@ impl Lower<'_> {
         let commands = inside(sub);
         let indices: Vec<String> = commands
             .first()
-            .map(|from| self.indices(from))
+            .map(|from| named(from, self.text))
             .unwrap_or_default();
         self.env = Env {
             ecs: !indices.is_empty() && opentide_ecs::indices_are_ecs(&indices),
             ..Env::default()
         };
         self.pipeline(&commands, None, &mut Pipe::default())
-    }
-
-    /// The indices a source command names.
-    fn indices(&self, from: &SyntaxNode) -> Vec<String> {
-        let mut out = Vec::new();
-        for node in inside(from) {
-            if node.kind() != K::INDEX_PATTERN {
-                continue;
-            }
-            let raw = self.of(&node);
-            match string_value(&raw) {
-                Some(of) => out.extend(
-                    of.split(',')
-                        .map(|n| n.trim().to_owned())
-                        .filter(|n| !n.is_empty()),
-                ),
-                None => out.push(raw),
-            }
-        }
-        out
     }
 
     fn source(&mut self, command: &SyntaxNode, pipe: &mut Pipe) -> Plan {
@@ -292,7 +306,7 @@ impl Lower<'_> {
 
     fn from(&mut self, command: &SyntaxNode) -> Plan {
         let mut inputs = Vec::new();
-        let names = self.indices(command);
+        let names = named(command, self.text);
         let mut env = std::mem::take(&mut self.env);
         env.open = true;
         env.clock = true;

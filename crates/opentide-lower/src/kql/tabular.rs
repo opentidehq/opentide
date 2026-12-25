@@ -719,7 +719,16 @@ impl Kql<'_> {
             .datatable_columns()
             .filter_map(|c| Some((name_of(&c.name()?), self.type_of(c.r#type().as_ref()))))
             .collect();
+        // Kusto refuses a column that is declared twice.
+        if (columns.iter().enumerate()).any(|(i, (n, _))| columns[..i].iter().any(|(c, _)| c == n))
+        {
+            return self.too_many("datatable");
+        }
         let values: Vec<Expr> = of.exprs().collect();
+        // Rows are full ones, or Kusto refuses the table.
+        if !values.len().is_multiple_of(columns.len().max(1)) {
+            return self.too_many("datatable");
+        }
         let rows = values
             .chunks(columns.len().max(1))
             .map(|row| {
@@ -1074,6 +1083,13 @@ impl Kql<'_> {
                     match columns.iter_mut().find(|(n, _)| *n == old) {
                         Some(column) => column.0.clone_from(&new),
                         None => columns.push((new.clone(), Type::Unknown)),
+                    }
+                    // Kusto refuses a name that another column has, and one
+                    // that is given twice.
+                    if set.iter().any(|(n, _)| *n == new)
+                        || (new != old && columns.iter().filter(|(n, _)| *n == new).count() > 1)
+                    {
+                        return self.unlowered("project-rename", node, table, BoxRows::Each);
                     }
                     set.push((new, Term::field(&old, None)));
                     drop.push(old);
@@ -1491,7 +1507,9 @@ impl Kql<'_> {
         {
             let mut aggs = aggs;
             aggs.remove(at);
-            if names.len() > 1 || (name == "take_any" && !names.is_empty()) {
+            // A name of a key, given to the column compared too, is refused.
+            let taken = names.iter().any(|n| keys.iter().any(|k| k.name == *n));
+            if taken || names.len() > 1 || (name == "take_any" && !names.is_empty()) {
                 return self.unlowered("summarize", node, table, BoxRows::Any);
             }
             let called = names.first().map(String::as_str);
@@ -1655,7 +1673,10 @@ impl Kql<'_> {
         let mut after = Vec::new();
         for (key, term) in keys.iter().zip(&per).filter(|(k, _)| !k.plain) {
             if let Some(ty) = table.find(&key.name) {
-                let new = fresh(&key.name, |n| table.find(n).is_some());
+                // Not a name that a later key is about to take.
+                let new = fresh(&key.name, |n| {
+                    table.find(n).is_some() || keys.iter().any(|k| k.name == n)
+                });
                 after.push((new.clone(), Term::field(&key.name, None)));
                 table.set(&new, ty);
             }
@@ -2448,7 +2469,12 @@ impl Kql<'_> {
     ) -> Table {
         let name = if only { "parse-where" } else { "parse" };
         let raw = kind == Some("regex");
-        let written = super::parse::pattern(parts, raw, flags, Type::named);
+        let written = super::parse::pattern(parts, raw, flags, Type::named)
+            // Two captures of one name are refused by Kusto.
+            .filter(|written| {
+                let names = &written.columns;
+                (names.iter().enumerate()).all(|(i, (n, _))| names[..i].iter().all(|(m, _)| m != n))
+            });
         let (Some(column), Some(written)) = (column, written) else {
             let mut table = self.unlowered(name, node, table, BoxRows::Each);
             for part in parts {

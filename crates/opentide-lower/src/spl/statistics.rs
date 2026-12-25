@@ -287,7 +287,9 @@ impl Lowering<'_> {
             }
         }
         let split = split.unwrap_or(names.len());
-        if split == 0 || names.contains(&count) || names.contains(&percent) {
+        // A field that is named twice gives a column twice.
+        let twice = (names.iter().enumerate()).any(|(i, name)| names[..i].contains(name));
+        if split == 0 || twice || names.contains(&count) || names.contains(&percent) {
             return Err(table);
         }
         let per: Vec<String> = names.split_off(split);

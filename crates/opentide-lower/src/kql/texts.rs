@@ -455,7 +455,7 @@ fn strftime(format: &str) -> Option<String> {
         }
         rest = more;
     }
-    Some(out)
+    Some(out).filter(|out| !out.is_empty())
 }
 
 const fn seconds(unit: &str) -> Option<i64> {
