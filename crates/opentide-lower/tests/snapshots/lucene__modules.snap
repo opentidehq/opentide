@@ -2726,3 +2726,15 @@ process_pid:8 in Carbon Black
 process_pid:7
 process_pid:8
 {"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[0,13],"missing":false,"op":"eq","test":{"field":"process_pid"},"values":[{"const":7}]},{"at":[14,27],"missing":false,"op":"eq","test":{"field":"process_pid"},"values":[{"const":8}]}],"at":[0,27]}}},"profile":"lucene_carbon_black/1"}
+
+## netconn_ipv4:192.168.0.0/24 in Carbon Black
+netconn_ipv4:192.168.0.0/24
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,27],"missing":false,"op":"cidr","test":{"field":"netconn_ipv4"},"values":[{"const":"192.168.0.0/24"}]}}},"profile":"lucene_carbon_black/1"}
+
+## netconn_ipv6:"2001:db8::/127" in Carbon Black
+netconn_ipv6:"2001:db8::/127"
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,29],"missing":false,"op":"cidr","test":{"field":"netconn_ipv6"},"values":[{"const":"2001:db8::/127"}]}}},"profile":"lucene_carbon_black/1"}
+
+## NOT netconn_ipv4:192.168.0.0/24 in Carbon Black
+NOT netconn_ipv4:192.168.0.0/24
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,31],"not":{"settle":{"at":[4,31],"missing":false,"op":"cidr","test":{"field":"netconn_ipv4"},"values":[{"const":"192.168.0.0/24"}]}}}}},"profile":"lucene_carbon_black/1"}

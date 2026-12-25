@@ -124,7 +124,7 @@ pub fn read(source: &str, dialect: Dialect) -> Result<Option<Part>, Unread> {
     // Deploy sends Carbon Black a query's lines as one.
     let joined = (dialect == Dialect::CarbonBlack).then(|| source.replace(['\n', '\r'], " "));
     let source = joined.as_deref().unwrap_or(source);
-    let (root, parse) = parser::parse(source);
+    let (root, parse) = parser::parse_in(source, dialect);
     if let Some(error) = parse.errors.first() {
         let at = error.gap;
         return Err(Unread {
