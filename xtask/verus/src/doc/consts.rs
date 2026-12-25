@@ -1,17 +1,19 @@
 //! The consts of the proof docs (#4254): what Verus's macros and rustdoc cannot show of an
-//! `exec const … ensures`.
+//! `exec const … ensures`, a const under `#[verus_spec(ensures …)]` and a `const fn` under
+//! `#[verus_spec(…)]`.
 //!
-//! rustdoc evaluates every const it documents. In ghost mode the body of an `exec const` with an
-//! `ensures` calls `verus_builtin::ensures` and its `proof` blocks' lemmas, and none of them is
-//! `const` (E0015). Nor do Verus's macros write a const's clauses into its docs, as they do a
-//! function's (`verus_builtin_macros/src/rustdoc.rs`).
+//! rustdoc evaluates every const it documents, and the `const fn`s of the crate that the const
+//! calls. In ghost mode the body of one with a contract calls `verus_builtin::ensures` and its
+//! `proof` blocks' lemmas, and none of them is `const` (E0015). Verus's macros leave the contract
+//! out of a `const fn` in a `verus!` block, not under the attribute. Nor do they write a const's
+//! clauses into its docs, as they do a function's (`verus_builtin_macros/src/rustdoc.rs`).
 //!
 //! So rustdoc, and nothing else, reads such a file through a rewritten copy: [`rewrite`] blanks
-//! the `ensures` and the ghost statements of the const, and gives it a doc attribute with each
+//! the contract and the ghost statements of the item, and gives it a doc attribute with each
 //! clause, in the form Verus's macros give a function's and its `verusdoc` post-processor reads.
 //! The clause is the source's text at the spans `verus_syn`, the syntax crate of Verus's macros,
 //! parses, so what is shown is what `cargo xtask verify` proves. No line moves, but the docs'
-//! Source page of the file is the copy: `MARKER` says so on each const.
+//! Source page of the file is the copy: `MARKER` says so on each item.
 //! [`mirror`] is the workspace with those files in place of the originals and a symlink for
 //! everything else. [`missing`] then holds the built pages to every clause.
 
@@ -21,27 +23,41 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use verus_syn::visit::{self, Visit};
-use verus_syn::{Attribute, Expr, Ident, Item, ItemConst, Local, Stmt, UnOp};
+use verus_syn::{
+    Attribute, Block, Expr, Ident, ImplItem, Item, ItemConst, Local, Meta, Pat, Signature,
+    SignatureSpecAttr, Stmt, UnOp,
+};
 
-/// What stands in the copy for a const's `ensures`.
-const MARKER: &str = "/* cut for rustdoc: the contract is on this const's page, and is proved in \
+/// What stands in the copy for a contract.
+const MARKER: &str = "/* cut for rustdoc: the contract is on this item's page, and is proved in \
                       the workspace's source */";
 
-/// A const whose contract [`rewrite`] wrote into its docs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Shown {
-    /// The const's name.
-    pub name: String,
-    /// The clauses of its `ensures`.
-    pub ensures: Vec<String>,
+/// What a contract is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A const, on a page of its own.
+    Const,
+    /// A `const fn`, on a page of its own or on its type's.
+    Fn,
 }
 
-/// The text of a source file with each `exec const … ensures` of its `verus!` blocks rewritten so
-/// that rustdoc can evaluate it, its clauses in its docs, and those consts. `None` when the file
-/// has none.
+/// A const or a `const fn` whose contract [`rewrite`] wrote into its docs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    /// What it is.
+    pub kind: Kind,
+    /// Its name.
+    pub name: String,
+    /// The clauses of its contract, each with its keyword (`ensures`).
+    pub clauses: Vec<(&'static str, String)>,
+}
+
+/// The text of a source file with each contract of a const or a `const fn` that rustdoc cannot
+/// read (the module's docs) in the item's docs instead, so that rustdoc can evaluate it, and those
+/// items. `None` when the file has none.
 pub fn rewrite(text: &str) -> Result<Option<(String, Vec<Shown>)>> {
     // A parse for the few files that can hold one.
-    if !(text.contains("verus!") && text.contains("const ")) {
+    if !(text.contains("verus") && text.contains("const ")) {
         return Ok(None);
     }
     let file = verus_syn::parse_file(text).context("parse the file")?;
@@ -91,11 +107,111 @@ impl Consts<'_> {
                     self.edit(item).with_context(|| {
                         format!("the source text of the const {} was not found", item.ident)
                     })?;
+                    self.attributed(&item.attrs, &item.ident, None)?;
+                }
+                Item::Fn(item) if !is_test(&item.attrs) => {
+                    self.function(&item.attrs, &item.sig, &item.block)?;
+                }
+                Item::Impl(item) if !is_test(&item.attrs) => {
+                    for inner in &item.items {
+                        if let ImplItem::Fn(method) = inner {
+                            self.function(&method.attrs, &method.sig, &method.block)?;
+                        }
+                    }
                 }
                 _ => {}
             }
         }
         Ok(())
+    }
+
+    /// A `const fn`'s contract, where it is an attribute's.
+    fn function(&mut self, attrs: &[Attribute], sig: &Signature, block: &Block) -> Result<()> {
+        if sig.constness.is_none() || is_test(attrs) {
+            return Ok(());
+        }
+        self.attributed(attrs, &sig.ident, Some((sig, block)))
+    }
+
+    /// The contract of a `#[verus_spec(…)]` becomes a doc attribute in its place. One that takes
+    /// ghost arguments (`with`) stays: the macro makes two functions of it.
+    fn attributed(
+        &mut self,
+        attrs: &[Attribute],
+        name: &Ident,
+        function: Option<(&Signature, &Block)>,
+    ) -> Result<()> {
+        let list = |attr: &&Attribute| is_spec(attr) && matches!(attr.meta, Meta::List(_));
+        let Some(attr) = attrs.iter().find(list) else {
+            return Ok(());
+        };
+        let written = attr
+            .parse_args::<SignatureSpecAttr>()
+            .with_context(|| format!("parse the `verus_spec` of {name}"))?;
+        if written.spec.with.is_some() {
+            return Ok(());
+        }
+        self.cut(attr, &written, name, function)
+            .with_context(|| format!("the source text of {name}'s contract was not found"))
+    }
+
+    /// `None` when a span names no text.
+    fn cut(
+        &mut self,
+        attr: &Attribute,
+        written: &SignatureSpecAttr,
+        name: &Ident,
+        function: Option<(&Signature, &Block)>,
+    ) -> Option<()> {
+        let spec = &written.spec;
+        let requires = spec.requires.as_ref().map(|clause| &clause.exprs);
+        let ensures = spec.ensures.as_ref().map(|clause| &clause.exprs);
+        let returns = spec.returns.as_ref().map(|clause| &clause.exprs);
+        let mut clauses = Vec::new();
+        for (keyword, found) in [
+            ("requires", requires),
+            ("ensures", ensures),
+            ("returns", returns),
+        ] {
+            for clause in found.into_iter().flat_map(|found| &found.exprs) {
+                clauses.push((keyword, self.text(&self.source.range(clause)?)));
+            }
+        }
+        let modes = function.map(|(sig, _)| modes_attr(sig, written));
+        let docs: String = modes
+            .into_iter()
+            .chain(
+                clauses
+                    .iter()
+                    .map(|(word, clause)| special_attr(word, clause)),
+            )
+            .collect();
+        self.blank(
+            self.source.range(attr)?,
+            &format!("{MARKER} #[doc = {docs:?}]"),
+        );
+        if let Some((_, block)) = function {
+            self.ghost(block)?;
+        }
+        self.shown.push(Shown {
+            kind: function.map_or(Kind::Const, |_| Kind::Fn),
+            name: name.to_string(),
+            clauses,
+        });
+        Some(())
+    }
+
+    /// Blanks the ghost code of `block`.
+    fn ghost(&mut self, block: &Block) -> Option<()> {
+        let mut ghost = Ghost {
+            source: &self.source,
+            found: Vec::new(),
+        };
+        ghost.visit_block(block);
+        for range in ghost.found {
+            self.blank(range?, "");
+        }
+        Some(())
     }
 
     /// `None` when a span names no text.
@@ -107,7 +223,7 @@ impl Consts<'_> {
             .exprs
             .exprs
             .iter()
-            .map(|clause| Some(self.text(&self.source.range(clause)?)))
+            .map(|clause| Some(("ensures", self.text(&self.source.range(clause)?))))
             .collect::<Option<Vec<_>>>()?;
         // The item from its visibility on, past its attributes. One line, so that the lines below
         // keep their numbers.
@@ -116,24 +232,21 @@ impl Consts<'_> {
             ..item.clone()
         };
         let start = self.source.range(&bare)?.start;
-        let docs: String = clauses.iter().map(|clause| special_attr(clause)).collect();
+        let docs: String = clauses
+            .iter()
+            .map(|(word, clause)| special_attr(word, clause))
+            .collect();
         self.edits
             .push((start..start, format!("#[doc = {docs:?}] ")));
         // `const X: T ensures E { … }` is `const X: T = { … };`.
         self.blank(self.source.range(ensures)?, &format!("{MARKER} ="));
         let end = self.source.range(block)?.end;
         self.edits.push((end..end, ";".to_owned()));
-        let mut ghost = Ghost {
-            source: &self.source,
-            found: Vec::new(),
-        };
-        ghost.visit_block(block);
-        for range in ghost.found {
-            self.blank(range?, "");
-        }
+        self.ghost(block)?;
         self.shown.push(Shown {
+            kind: Kind::Const,
             name: item.ident.to_string(),
-            ensures: clauses,
+            clauses,
         });
         Some(())
     }
@@ -159,8 +272,28 @@ impl Consts<'_> {
 }
 
 /// `clause` as Verus's macros write one into a function's docs (`encoded_str`).
-fn special_attr(clause: &str) -> String {
-    format!("\n```rust\n// verusdoc_special_attr ensures\n{clause},\n```\n")
+fn special_attr(keyword: &str, clause: &str) -> String {
+    format!("\n```rust\n// verusdoc_special_attr {keyword}\n{clause},\n```\n")
+}
+
+/// What Verus's macros write of an exec function's signature (`encoded_sig_info`): the name its
+/// contract gives the result.
+fn modes_attr(sig: &Signature, written: &SignatureSpecAttr) -> String {
+    let result = match &written.ret_pat {
+        Some((Pat::Ident(result), _)) => result.ident.to_string(),
+        _ => String::new(),
+    };
+    let params = vec!["\"Default\""; sig.inputs.len()].join(",");
+    format!(
+        "\n```rust\n// verusdoc_special_attr modes\n// {{ \"fn_mode\": \"exec\", \
+         \"ret_mode\": \"Default\", \"param_modes\": [{params}], \"broadcast\": false, \
+         \"ret_name\": \"{result}\" }}\n```\n"
+    )
+}
+
+/// Whether `attr` is Verus's contract attribute: `#[verus_spec(…)]`.
+fn is_spec(attr: &Attribute) -> bool {
+    attr.path().is_ident("verus_spec")
 }
 
 /// Whether `attrs` has `#[cfg(test)]`: rustdoc documents no such item.
@@ -170,7 +303,8 @@ fn is_test(attrs: &[Attribute]) -> bool {
     })
 }
 
-/// The ghost statements of an exec const's body.
+/// The ghost code of an exec body: its ghost statements, the macros of plain Rust that hold them
+/// and its loops' contracts.
 struct Ghost<'a> {
     source: &'a Source<'a>,
     found: Vec<Option<Range<usize>>>,
@@ -189,12 +323,21 @@ impl<'ast> Visit<'ast> for Ghost<'_> {
         let ghost = match stmt {
             Stmt::Expr(expr, _) => is_ghost(expr),
             Stmt::Local(Local { ghost, tracked, .. }) => ghost.is_some() || tracked.is_some(),
+            Stmt::Macro(stmt) => ["proof", "proof_decl", "proof_with"]
+                .iter()
+                .any(|name| stmt.mac.path.is_ident(name)),
             _ => false,
         };
         if ghost {
             self.found.push(self.source.range(stmt));
         } else {
             visit::visit_stmt(self, stmt);
+        }
+    }
+
+    fn visit_attribute(&mut self, attr: &'ast Attribute) {
+        if is_spec(attr) {
+            self.found.push(self.source.range(attr));
         }
     }
 }
@@ -219,7 +362,7 @@ fn files_under(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
 pub struct Rewritten {
     /// The files rewritten: the path from the workspace's root, and the text.
     pub files: BTreeMap<PathBuf, String>,
-    /// Each const of them, with the crate that has it.
+    /// Each item of them whose contract was cut, with the crate that has it.
     pub consts: Vec<(String, Shown)>,
 }
 
@@ -315,16 +458,17 @@ fn page_text(html: &str) -> String {
 /// Whether `html`, processed by `verusdoc`, documents `shown` with each of its clauses.
 fn shows(html: &str, shown: &Shown) -> bool {
     let text = page_text(html);
-    html.contains("<span class=\"verus-spec-keyword\">ensures</span>")
-        && !html.contains("verusdoc_special_attr")
-        && shown.ensures.iter().all(|clause| {
+    !html.contains("verusdoc_special_attr")
+        && shown.clauses.iter().all(|(keyword, clause)| {
             let clause: String = clause.split_whitespace().collect();
-            text.contains(&format!("{clause},"))
+            html.contains(&format!(
+                "<span class=\"verus-spec-keyword\">{keyword}</span>"
+            )) && text.contains(&format!("{clause},"))
         })
 }
 
-/// The consts of `consts` that no page of theirs under `doc` shows with their contract, each as a
-/// line.
+/// The items of `consts` that no page of theirs under `doc` shows with their contract, each as a
+/// line. A method's page is its type's.
 pub fn missing(doc: &Path, consts: &[(String, Shown)]) -> Result<Vec<String>> {
     let mut problems = Vec::new();
     for (name, shown) in consts {
@@ -333,15 +477,26 @@ pub fn missing(doc: &Path, consts: &[(String, Shown)]) -> Result<Vec<String>> {
         if doc.join(&dir).is_dir() {
             files_under(doc, Path::new(&dir), &mut pages)?;
         }
-        let own = format!("constant.{}.html", shown.name);
-        pages.retain(|page| page.ends_with(&own));
+        let (what, own) = match shown.kind {
+            Kind::Const => ("const", format!("constant.{}.html", shown.name)),
+            Kind::Fn => ("const fn", format!("fn.{}.html", shown.name)),
+        };
+        let method = format!("id=\"method.{}\"", shown.name);
+        pages.retain(|page| {
+            page.extension()
+                .is_some_and(|extension| extension == "html")
+        });
         let mut found = false;
         for page in pages {
-            found |= shows(&crate::read(&doc.join(page))?, shown);
+            if !(page.ends_with(&own) || shown.kind == Kind::Fn) {
+                continue;
+            }
+            let html = crate::read(&doc.join(&page))?;
+            found |= (page.ends_with(&own) || html.contains(&method)) && shows(&html, shown);
         }
         if !found {
             problems.push(format!(
-                "{name}: no page shows the const {} with its `ensures`",
+                "{name}: no page shows the {what} {} with its contract",
                 shown.name
             ));
         }
@@ -394,8 +549,12 @@ mod tests {
 
     fn shown(name: &str, ensures: &[&str]) -> Shown {
         Shown {
+            kind: Kind::Const,
             name: name.to_owned(),
-            ensures: ensures.iter().map(|&clause| clause.to_owned()).collect(),
+            clauses: ensures
+                .iter()
+                .map(|&clause| ("ensures", clause.to_owned()))
+                .collect(),
         }
     }
 
@@ -460,6 +619,95 @@ mod within {
             ]
         );
         assert_eq!(text.matches(MARKER).count(), 2);
+    }
+
+    /// The nightly of 2026-12-25: `verus_spec` keeps the contract in the body of a const and of a
+    /// `const fn`, so rustdoc evaluated neither, nor any const that calls the function.
+    #[test]
+    fn a_contract_in_an_attribute_becomes_the_docs_of_its_const_or_const_fn() {
+        let source = r#"/// Any outcome.
+#[verus_spec(
+    ensures
+        ANY.yes, // of course
+        ANY.no,
+)]
+const ANY: Can = Can { yes: true, no: true };
+
+#[verus_verify]
+impl Id {
+    /// The identifier.
+    #[must_use]
+    #[verus_spec(r => requires self.wf(), ensures r@ == written(self))]
+    pub const fn text(self, all: &[Id]) -> &'static str {
+        proof! { lemma(self); }
+        let mut at = 0;
+        #[verus_spec(invariant at <= all.len())]
+        while at < all.len() {
+            at += 1;
+        }
+        "id"
+    }
+
+    #[verus_spec(r => ensures r == 1)]
+    pub fn plain(self) -> usize { 1 }
+
+    #[verus_spec(r => with Ghost(n): Ghost<int> ensures r == n)]
+    const fn ghostly(self) -> usize { 1 }
+
+    const fn bare(self) -> usize { 1 }
+}
+
+#[verus_spec(returns 4usize)]
+const fn four() -> usize { 4 }
+
+#[cfg(test)]
+#[verus_spec(r => ensures r == 0)]
+const fn hidden() -> usize { 0 }
+"#;
+        let (text, found) = rewrite(source).unwrap().unwrap();
+        let function = |name: &str, clauses: &[(&'static str, &str)]| Shown {
+            kind: Kind::Fn,
+            name: name.to_owned(),
+            clauses: clauses
+                .iter()
+                .map(|&(keyword, clause)| (keyword, clause.to_owned()))
+                .collect(),
+        };
+        assert_eq!(
+            found,
+            [
+                shown("ANY", &["ANY.yes", "ANY.no"]),
+                function(
+                    "text",
+                    &[
+                        ("requires", "self.wf()"),
+                        ("ensures", "r@ == written(self)")
+                    ]
+                ),
+                function("four", &[("returns", "4usize")]),
+            ]
+        );
+        let line = |number: usize| text.lines().nth(number - 1).unwrap();
+        let of = |number: usize| source.lines().nth(number - 1).unwrap();
+        assert_eq!(text.lines().count(), source.lines().count());
+        assert_eq!(
+            line(2),
+            format!(
+                "{MARKER} #[doc = {:?}]",
+                "\n```rust\n// verusdoc_special_attr ensures\nANY.yes,\n```\n\
+                 \n```rust\n// verusdoc_special_attr ensures\nANY.no,\n```\n"
+            )
+        );
+        // The result's name is in the docs, as Verus's macros write it.
+        assert!(line(13).contains(
+            r#"\"param_modes\": [\"Default\",\"Default\"], \"broadcast\": false, \"ret_name\": \"r\" }"#
+        ));
+        // Nothing ghost is left in the body, and nothing else is gone.
+        assert_eq!([line(15), line(17)].map(str::trim), ["", ""]);
+        let changed: Vec<_> = (1..=source.lines().count())
+            .filter(|&number| line(number) != of(number))
+            .collect();
+        assert_eq!(changed, [2, 3, 4, 5, 6, 13, 15, 17, 33]);
     }
 
     #[test]
@@ -552,6 +800,37 @@ exec const GLOB: &str
             &page("ROWS@.len() == 2,"),
         );
         assert_eq!(missing(&doc, &consts).unwrap(), Vec::<String>::new());
+        std::fs::remove_dir_all(doc).unwrap();
+    }
+
+    #[test]
+    fn missing_reads_a_functions_own_page_or_its_types() {
+        let doc = scratch("missing-fn");
+        let function = Shown {
+            kind: Kind::Fn,
+            ..shown("text", &["r == 1"])
+        };
+        let consts = [("a".to_owned(), function)];
+        let problems = || missing(&doc, &consts).unwrap();
+        // Another function's page, a type without the method, and a page that is no HTML.
+        write(&doc.join("a/fn.other.html"), &page("r == 1,"));
+        write(&doc.join("a/struct.Other.html"), &page("r == 1,"));
+        write(&doc.join("a/sidebar-items.js"), "id=\"method.text\"");
+        assert_eq!(
+            problems(),
+            ["a: no page shows the const fn text with its contract"]
+        );
+        let method = "<section id=\"method.text\"></section>";
+        write(&doc.join("a/enum.Id.html"), method);
+        assert_eq!(problems().len(), 1);
+        write(
+            &doc.join("a/enum.Id.html"),
+            &format!("{method}{}", page("r == 1,")),
+        );
+        assert_eq!(problems(), Vec::<String>::new());
+        std::fs::remove_file(doc.join("a/enum.Id.html")).unwrap();
+        write(&doc.join("a/fn.text.html"), &page("r == 1,"));
+        assert_eq!(problems(), Vec::<String>::new());
         std::fs::remove_dir_all(doc).unwrap();
     }
 
