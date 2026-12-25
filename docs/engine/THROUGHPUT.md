@@ -372,3 +372,11 @@ too (kql, spl, cql, datadog, yara). One language's counts rose, ES|QL's, three o
 | spl `parse_*`/`analyze_*` | -1.9%, then -1.8% | #2745 (backticks), #2749 (the raw-text branch) | Gain |
 | kuery `parse_*`/`analyze_*` | -3.0% (`parse_corpus`) | #2733 | Gain |
 | esql `parse_*`/`analyze_*` | +0.7% to +2.1% | #2731 (a work bound for every ES\|QL lexer scan) | Intended: `Scans::new` finds the last backtick of a source once, and `quoted_identifier_at` stops there, which removes a quadratic case for a linear bound. Counted at #2731 against its parent: +53.7k instructions in `parse_corpus` and `analyze_corpus` alike, +16.5k in `parse_external` and `analyze_external` (5.4 to 5.8 per source byte), and no allocator call more. The record, made at a later push, sets the esql budgets +0.5% to +2.0% over the old ones |
+
+## What moved the counts since
+
+| Count | Change | Push | Verdict |
+|---|---|---|---|
+| datadog `analyze_external` | +6.4%, then +2.2% | #3435 (the live tenant's findings), #4138 (the `@ocsf.*` checks) | Intended for what the new checks cost, a regression for the rest: #5198 |
+| datadog `analyze_external` | -5.3% | #5198 (the checks) | Gain. Each word was searched twice for `&&` and `\|\|` by a text search whose set-up costs more than a word's length, and each AND made a cursor for every operand and its tokens to find a lower-case `and`. The findings are the same |
+| `parse_*`/`analyze_*` of every language on `opentide_parse` | -0.1% to -2.1% | #5198 (room for a parse's events at once) | Gain: the list of events grew by doubling, copied each time |
