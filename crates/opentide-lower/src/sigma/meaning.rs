@@ -730,7 +730,7 @@ pub open spec fn leaves_dashes(m: Modifier) -> bool {
 }
 
 /// How the specification's `windash` is read: where nothing encodes the value, by taking every
-/// dash for the same, which is what trying each permutation comes to ([`lemma_dashes`]).
+/// dash for the same, which is what trying each permutation comes to.
 pub open spec fn as_specified(ms: Seq<Modifier>) -> Reading {
     if forall|i: int| 0 <= i < ms.len() ==> leaves_dashes(#[trigger] ms[i]) {
         Reading::Alike
