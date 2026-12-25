@@ -1065,20 +1065,25 @@ impl Kql<'_> {
                 table.columns = columns;
                 table
             }
-            TabularOperator::CountOperator(_) => {
+            TabularOperator::CountOperator(of) => {
                 let table = Self::unordered(table);
+                let name = of
+                    .name()
+                    .map_or_else(|| "Count".to_owned(), |t| t.text().to_owned());
                 let plan = table.plan.group(
                     Keys::None,
-                    vec![Aggregate::new("Count", Agg::Rows)],
+                    vec![Aggregate::new(&name, Agg::Rows)],
                     OnEmpty::Row,
                 );
-                Table::new(plan, vec![("Count".to_owned(), Type::Long)], false)
+                Table::new(plan, vec![(name, Type::Long)], false)
             }
             TabularOperator::DistinctOperator(of) => {
-                let all = of.star_arg().is_some();
+                let all = of.star_args().next().is_some();
                 let mut table = Self::unordered(table);
                 if all {
-                    if table.open {
+                    // `distinct *, a`: what the other items name, the star has already, or they
+                    // make a column of their own.
+                    if table.open || of.column_items().next().is_some() {
                         return self.unlowered("distinct", node, table, BoxRows::Some);
                     }
                     let keys = table

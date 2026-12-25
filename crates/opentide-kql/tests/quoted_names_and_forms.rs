@@ -189,6 +189,17 @@ fn distinct_takes_named_expressions_and_star() {
     assert!(
         column_errors("SigninLogs | project AppId | distinct * | where AppId == 'x'").is_empty()
     );
+    // `distinct *, x = 1` keeps them and adds one (#5222).
+    assert!(
+        column_errors(
+            "SigninLogs | project AppId | distinct *, x = 1 | where AppId == 'x' and x == 1"
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        column_errors("SigninLogs | project AppId | distinct *, x = 1 | where UserId == 'x'").len(),
+        1
+    );
     // An unnamed computed column gets a generated name: nothing is reported after it.
     assert!(
         column_errors("SigninLogs | distinct tolower(AppId) | where Column1 == 'x'").is_empty()
@@ -200,4 +211,15 @@ fn a_named_argument_to_a_builtin_parses() {
     // #109's open shape: the parser takes `name = value` as any call's
     // argument; whether `tostring` has a parameter `Key` is not syntax.
     assert_clean("print Name = \"a\" | summarize by tostring(Key=Name)");
+}
+
+/// `count as Total` makes `Total` and no `Count` (#5222).
+#[test]
+fn count_as_names_its_column() {
+    assert!(column_errors("SigninLogs | count as Total | where Total > 1").is_empty());
+    assert_eq!(
+        column_errors("SigninLogs | count as Total | where Count > 1").len(),
+        1
+    );
+    assert!(column_errors("SigninLogs | count | where Count > 1").is_empty());
 }

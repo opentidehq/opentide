@@ -59,7 +59,7 @@ paths = ["crates/testdata/corpus/kql/control_command__invalid.kql"]
 id = "kql-short-named-operand"
 reason = "Kept on purpose. Kusto.Language parses a name before the operand of `where` and `take` (`where a = 1`), which does nothing there. In a detection it is a `==` typed as `=`, so ours refuses it."
 ours = "rejects"
-short = ['\| (where|take) \S+ = ']
+short = ['\| (where|take) [^\s.]+ = ']
 
 [[kql]]
 id = "kql-short-not-indexed"
@@ -73,7 +73,7 @@ reason = "Kept on purpose. Kusto.Language parses an index after a table that `jo
 ours = "rejects"
 short = [
   "^T \\| union ([^(|]|\\( \\))*(\\bf|\\btake|\\]|\\( \\)) \\['f'\\]",
-  "^T \\| join (take|\\( \\S+ \\)) \\['f'\\]",
+  "^T \\| join take \\['f'\\]",
   "^T \\| (union|join) \\( take \\['f'\\] \\)",
   "database\\('d'\\)\\.(f|take|\\['f'\\])( \\( \\S* ?\\))? \\['f'\\]",
 ]
@@ -104,7 +104,7 @@ short = ['^(let|null|project|sample|where)\(1\) ', '^print null\(', '(join|in \(
 id = "kql-short-empty-columns"
 reason = "Kept on purpose. Kusto.Language parses a comma with no column before it in the schema of `evaluate`, and a table type with no column: `(, *)`, `(f: ())`."
 ours = "rejects"
-short = [': \(,', ', ,', ': \( \)']
+short = [': \( ?,', ', ,', ': \( \)( |\))']
 
 [[kql]]
 id = "kql-short-unknown-type"
@@ -124,10 +124,95 @@ reason = "Kept on purpose. Kusto.Language parses any word as the chart of `rende
 ours = "rejects"
 short = [
   '\| render (all|matches|none|not|plainname|has_\w+)$',
-  'to typeof\((all|matches|none|not|plainname|has_\w+)\)$',
+  'to typeof\((a|all|matches|none|not|plainname|has_\w+)\)$',
   '\| (evaluate|invoke) typeof\(a\)$',
   '\| invoke null\(',
 ]
+
+[[kql]]
+id = "kql-short-given-twice"
+reason = "Kept on purpose. Kusto.Language parses an option given twice, and its semantic check then refuses it (KS180)."
+ours = "rejects"
+short = [
+  '\b(kind|hint\.\w+|bagexpansion|with_\w+|decodeblocks|threshold|cycles) = \S+ ([^|,]* )?\1 = ',
+  '\| reduce by a with (kind|threshold) = \w+ , \1 = ',
+  "regex = 's' , regex = ",
+]
+
+[[kql]]
+id = "kql-short-computed-default"
+reason = "Kept on purpose. Kusto.Language parses a name as the default of a parameter, and its semantic check then refuses it: \"The expression must be a literal scalar value\"."
+ours = "rejects"
+short = ['int = f\)']
+
+[[kql]]
+id = "kql-short-empty-lists"
+reason = "Kept on purpose. Kusto.Language parses a function with no body and lists with nothing in them, or nothing before their first comma, where a query always means a value: `{ }`, `datatable () []`, `datatable (a:int) [, 1]`, `externaldata (a:int) []`, `parse a with`, `scan with ()`."
+ours = "rejects"
+short = [
+  '\{ ;? ?\}+; T',
+  'datatable \( \) \[ \]',
+  'datatable \(a:int\) \[ ,',
+  'externaldata \(a:int\) \[ \]',
+  "parse (kind = regex )?(a|with|regex|'s'( 's')?) with$",
+  'parse-kv a as \((,|\) with \(\)$)',
+  'timechart with \(,\)',
+  'scan with \( \)',
+]
+
+[[kql]]
+id = "kql-short-value-of-a-table"
+reason = "Kept on purpose. Kusto.Language parses an operator after a table that is written out (`datatable (a:int) [1] - 1`) or piped, and an index or a second list after `externaldata`; its semantic check then finds no operator for a table."
+ours = "rejects"
+short = ['datatable \(a:int\) \[.*\] (-|:)', "externaldata \\(a:int\\) \\['u'\\] \\["]
+
+[[kql]]
+id = "kql-short-no-condition"
+reason = "Kept on purpose. Kusto.Language parses a `join` with no `on`, a rename of nothing (`project-rename a`) and a `render ... with` with no parentheses. Kusto runs none of them."
+ours = "rejects"
+short = [
+  '\| (join|lookup) \(U\) ([|+.])',
+  "project-rename (a|by|count\\(\\)|\\['b'\\])( [,(*.\\[]|$)",
+  'project-rename \( \S+ \)',
+  "project-rename (a|by|\\['b'\\]) = count\\(",
+  "timechart with ([a-z1]\\w*|'a'( 'a')?)$",
+]
+
+[[kql]]
+id = "kql-short-unknown-operators"
+reason = "Kept on purpose. Kusto.Language parses a value as a branch of `fork` (`fork (T)`), whose operators ours names, and a word of the operator itself as a column of its own (`mv-apply a, limit to typeof(int)`)."
+ours = "rejects"
+short = ['fork (\(take 1\) )?\( (T|a|f\(1\)|dynamic\(\[1\]\)) \)', 'mv-apply a , limit to ']
+
+[[kql]]
+id = "kql-short-own-words"
+reason = "Harmless. Kusto.Language refuses a few words of an operator where that operator takes a column or an option's value, and ours reads a name there."
+ours = "accepts"
+short = ['mv-apply a (to typeof\(int\) )?, on on ', 'by a , declare with ', 'quote = (as|int)\)', 'characters = (as|by)$']
+
+[[kql]]
+id = "kql-short-options-elsewhere"
+reason = "Kept on purpose. Kusto.Language parses the options and hints of any operator after any other (`as kind=source T`, `reduce threshold=1 by a`), and ignores them there: Learn documents none of them."
+ours = "rejects"
+short = [
+  '\| as ((kind|decodeblocks|threshold|hint\.materialized) = \w+ )*(kind|decodeblocks|threshold) = ',
+  '\| consume ((decodeblocks|hint\.materialized) = true )*kind = ',
+  '\| serialize ([^|,]* )?hint\.materialized = ',
+  '\| reduce (kind = source )?(by )?(threshold|decodeblocks|characters|hint\.materialized) = ',
+  '\| reduce by a with (\w+ = \w+ , )*(decodeblocks|hint\.materialized) = ',
+]
+
+[[kql]]
+id = "kql-short-scan-order-named"
+reason = "Kept on purpose. Kusto.Language parses a name before the column `scan order by` sorts on (`order by a = 1`), and takes no other order from it."
+ours = "rejects"
+short = ['scan ([^(]* )?order by a = 1']
+
+[[kql]]
+id = "kql-short-words-after-where"
+reason = "Kept on purpose. Kusto.Language parses `where project a` and `where where a` in a graph's operators, and `find (project a)`, as a name before the operand, or a query of a value."
+ours = "rejects"
+short = ['where where ', 'where project a', '^find \( project a \)$', '\| find \( project a \)$']
 
 # Names: data/catalogs/kql/core against Kusto.Language GlobalState.Default.
 

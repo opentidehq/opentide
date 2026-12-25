@@ -949,7 +949,7 @@ impl<'a> Pass<'a> {
             O::TakeOperator(_) | O::LimitOperator(_) | O::RenderOperator(_) | O::AsOperator(_) => {
                 input
             }
-            O::CountOperator(_) => Self::count(input, made_by),
+            O::CountOperator(count) => Self::count(count, input, made_by),
             O::SortOperator(sort) => {
                 for key in slots::<ast::SortItem>(sort.syntax()) {
                     self.expression(key.syntax(), ctx, scope, op_span, None);
@@ -1308,12 +1308,15 @@ impl<'a> Pass<'a> {
     }
 
     /// `count`: one `Count` column.
-    fn count(input: Schema, made_by: MadeBy) -> Schema {
+    /// `count`: one column, `Count` or the name after `as`.
+    fn count(op: &ast::CountOperator, input: Schema, made_by: MadeBy) -> Schema {
         let kind = made_by.operator;
+        let name = op.name();
+        let name = name.as_ref().map_or("Count", |name| name.text());
         let mut out = Schema::closed(
             vec![Column {
                 made_by: Some(made_by),
-                ..Column::new("Count", Some("long".into()))
+                ..Column::new(name, Some("long".into()))
             }],
             input.source.clone(),
         );
@@ -1573,19 +1576,22 @@ impl<'a> Pass<'a> {
             .children()
             .filter(|c| !ast::HintOption::can_cast(c.kind()))
             .collect();
-        if items.is_empty() || items.iter().any(|n| ast::StarArg::can_cast(n.kind())) {
-            return input;
-        }
-        let mut out = Schema {
-            columns: Arc::default(),
-            known: reshaped(input.known),
-            narrowed: true,
-            custom_columns: false,
-            reshaped_by: Some(made_by.operator),
-            removed: HashMap::new(),
-            ..input.clone()
+        let star = |item: &SyntaxNode| ast::StarArg::can_cast(item.kind());
+        // `distinct *, x = 1`: every column, and one more.
+        let mut out = if items.is_empty() || items.iter().any(star) {
+            input.clone()
+        } else {
+            Schema {
+                columns: Arc::default(),
+                known: reshaped(input.known),
+                narrowed: true,
+                custom_columns: false,
+                reshaped_by: Some(made_by.operator),
+                removed: HashMap::new(),
+                ..input.clone()
+            }
         };
-        for item in items {
+        for item in items.into_iter().filter(|item| !star(item)) {
             match self.column_item(&item, &input, scope, op_span, None) {
                 Item::Named(names, type_name) => {
                     for (name, node) in names.into_iter().zip(assigned_names(&item)) {

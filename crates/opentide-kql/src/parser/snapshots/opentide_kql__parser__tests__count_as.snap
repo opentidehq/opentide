@@ -1,0 +1,19 @@
+---
+source: crates/opentide-kql/src/parser/tests.rs
+expression: "show(\"T | count as Total\")"
+---
+SOURCE_FILE@0..18
+  QUERY@0..18
+    TABULAR_EXPRESSION@0..18
+      TABULAR_SOURCE@0..1
+        TABLE_REF@0..1
+          IDENT@0..1 "T"
+      WHITESPACE@1..2 " "
+      PIPE@2..3 "|"
+      WHITESPACE@3..4 " "
+      COUNT_OPERATOR@4..18
+        COUNT_KW@4..9 "count"
+        WHITESPACE@9..10 " "
+        AS_KW@10..12 "as"
+        WHITESPACE@12..13 " "
+        IDENT@13..18 "Total"

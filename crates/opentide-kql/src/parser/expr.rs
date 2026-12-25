@@ -56,6 +56,42 @@ pub(super) fn at_expr_start(p: &P<'_>) -> bool {
         || p.at_open_name()
 }
 
+/// The number of tokens of the literal that starts here, if one does: a run
+/// of strings, a number and the sign that touches it, `datetime(...)`,
+/// `true`, `dynamic(...)`, `typeof(...)`.
+fn literal_tokens(p: &P<'_>) -> Option<usize> {
+    match p.current() {
+        K::STRING => {
+            let mut n = 1;
+            while p.nth(n) == K::STRING {
+                n += 1;
+            }
+            Some(n)
+        }
+        K::NUMBER | K::TIMESPAN | K::TYPED_LITERAL | K::BOOLEAN => Some(1),
+        K::MINUS | K::PLUS
+            if matches!(p.nth(1), K::NUMBER | K::TIMESPAN) && p.tokens_touch(0, 1) =>
+        {
+            Some(2)
+        }
+        K::DYNAMIC_KW | K::TYPEOF_KW if p.nth(1) == K::L_PAREN => Some(p.after_group(1)),
+        _ => None,
+    }
+}
+
+/// A literal, where Kusto computes nothing (`place`): `now()` or `1 + 1` in a
+/// row of `datatable` is an error. What stands there is read as an expression
+/// either way.
+pub(super) fn literal(p: &mut P<'_>, place: &str) {
+    let literal = literal_tokens(p).is_some_and(|n| !p.value_goes_on(n));
+    if !literal && (at_expr_start(p) || p.current() == K::STAR) {
+        p.error(&format!(
+            "{place} is a literal, such as `1`, `\"a\"` or `datetime(2024-01-01)`: Kusto computes nothing there"
+        ));
+    }
+    expr(p);
+}
+
 /// One level of a flat chain: `operand (op operand)*` as one `kind` node.
 fn chain(
     p: &mut P<'_>,
@@ -220,7 +256,7 @@ fn multiplicative(p: &mut P<'_>) -> Option<CompletedMarker> {
 }
 
 /// A sign, once, then a primary: `--a` is an error.
-pub(super) fn unary(p: &mut P<'_>) -> Option<CompletedMarker> {
+fn unary(p: &mut P<'_>) -> Option<CompletedMarker> {
     if !matches!(p.current(), K::MINUS | K::PLUS) {
         return primary(p);
     }
@@ -230,6 +266,13 @@ pub(super) fn unary(p: &mut P<'_>) -> Option<CompletedMarker> {
         p.expected(AN_EXPRESSION);
     }
     Some(p.done(m, K::UNARY_EXPR))
+}
+
+/// [`postfix`], or a sign and one: no binary operator.
+pub(super) fn signed(p: &mut P<'_>) {
+    if unary(p).is_none() {
+        p.expected(AN_EXPRESSION);
+    }
 }
 
 /// A primary expression and its `.member`, `[index]`: no sign and no binary
@@ -363,13 +406,6 @@ fn member_call(p: &mut P<'_>, member: CompletedMarker) -> CompletedMarker {
     call_arguments(p);
     p.done(args, K::ARGUMENT_LIST);
     p.done(call, K::MEMBER_CALL_EXPR)
-}
-
-/// A range bound of a graph edge, `*1..3`: a signed primary, no operator.
-pub(super) fn graph_bound(p: &mut P<'_>) {
-    if unary(p).is_none() {
-        p.expected(AN_EXPRESSION);
-    }
 }
 
 /// A name token of a graph edge, as a bare token (the edge's own `name`).
@@ -590,12 +626,14 @@ fn json_value(p: &mut P<'_>) {
     }
 }
 
-/// `item, item,` up to `close`: a trailing comma is allowed.
+/// `item, item` up to `close`, or nothing: no comma ends the list, as in JSON.
 fn json_items(p: &mut P<'_>, close: K, item: fn(&mut P<'_>)) {
-    while p.current() != close && !p.at_eof() {
-        item(p);
-        if !p.eat(K::COMMA) {
-            break;
+    if p.current() != close && !p.at_eof() {
+        loop {
+            item(p);
+            if !p.eat(K::COMMA) {
+                break;
+            }
         }
     }
     p.expect(close);
