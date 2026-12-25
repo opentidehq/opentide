@@ -48,7 +48,7 @@ use crate::module::{Agg, Aggregate};
 use crate::picks::numbers_of;
 use crate::picks::order;
 use crate::scope::{Here, Scope};
-use crate::size::keep;
+use crate::size::{add_up, keep};
 #[cfg(verus_keep_ghost)]
 use crate::sorting::first;
 use crate::standing::{Way, in_order};
@@ -527,9 +527,12 @@ fn read_exactly(
             } else {
                 match values_taken(w, a, table, rows, at) {
                     Err(why) => Err(why),
-                    Ok(every) => match aggregated(w.env, a, &every) {
+                    Ok(every) => match add_up(w.budget, &a.agg, &every) {
                         Err(why) => Err(why),
-                        Ok(v) => Ok((v, present(&every).len())),
+                        Ok(()) => match aggregated(w.env, a, &every) {
+                            Err(why) => Err(why),
+                            Ok(v) => Ok((v, present(&every).len())),
+                        },
                     },
                 }
             }

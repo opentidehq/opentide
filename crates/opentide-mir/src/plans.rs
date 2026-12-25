@@ -630,7 +630,7 @@ fn events(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
     }
     let (from, to, edges) = window_of(w, window, at)?;
     let clock = word(w.env, clock)?;
-    search_sources(w.budget, names, w.events)?;
+    search_sources(w.budget, names, w.events, clock, (&from, &to, edges))?;
     Ok(read_source(w.events, names, clock, &from, &to, edges))
 }
 

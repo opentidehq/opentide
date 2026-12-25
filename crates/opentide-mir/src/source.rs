@@ -344,7 +344,7 @@ pub(crate) fn line(v: &Event) -> Line {
             _ => true,
         },
 )]
-fn begun(from: &Value, at: i64, edges: Edges) -> bool {
+pub(crate) fn begun(from: &Value, at: i64, edges: Edges) -> bool {
     match one(from) {
         Value::Time(t) => {
             *t < at || (*t == at && matches!(edges, Edges::Closed | Edges::RightOpen))
@@ -361,7 +361,7 @@ fn begun(from: &Value, at: i64, edges: Edges) -> bool {
             _ => true,
         },
 )]
-fn not_over(to: &Value, at: i64, edges: Edges) -> bool {
+pub(crate) fn not_over(to: &Value, at: i64, edges: Edges) -> bool {
     match one(to) {
         Value::Time(t) => at < *t || (*t == at && matches!(edges, Edges::Closed | Edges::LeftOpen)),
         _ => true,
@@ -422,9 +422,14 @@ pub(crate) fn read_source(
             Clock::Time => v.time,
             Clock::Arrived => v.arrived,
         };
-        proof_with! { Ghost(names_of(*names)) }
-        let ours = is_one(&wanted, v.source.as_str());
-        if ours && begun(from, at, edges) && not_over(to, at, edges) {
+        // The time first: it takes less than the names.
+        let ours = if begun(from, at, edges) && not_over(to, at, edges) {
+            proof_with! { Ghost(names_of(*names)) }
+            is_one(&wanted, v.source.as_str())
+        } else {
+            false
+        };
+        if ours {
             proof_decl! { let ghost was = out@; }
             let new = line(v);
             proof! { assert(lines_of(was.push(new)) =~= lines_of(was).push(line_of(new))); }
