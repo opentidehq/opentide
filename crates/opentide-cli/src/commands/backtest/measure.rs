@@ -776,6 +776,7 @@ async fn measure_rule(
     let exec_input = |extracted, budget| ExecInput {
         extracted,
         window: shared.window,
+        now: shared.now,
         budget,
         cache: &scoped,
         samples,
@@ -879,7 +880,7 @@ async fn retention_of(
             let budget = shared
                 .deadline
                 .map(|deadline| deadline.saturating_duration_since(Instant::now()));
-            read_retention(backtester, cx, budget, &key)
+            read_retention(backtester, cx, shared.now, budget, &key)
                 .await
                 .unwrap_or(None)
         })
