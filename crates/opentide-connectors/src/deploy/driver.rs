@@ -1502,4 +1502,117 @@ mod tests {
         assert_eq!(held(), (None, Vec::new()));
         assert!(!shard.exists());
     }
+
+    fn pull() -> Change {
+        Change {
+            forge: opentide_workspace::state::inflight::Forge::GitHub,
+            number: 41,
+            url: "https://github.com/o/r/pull/41".to_owned(),
+            version: Some(1),
+            recorded_at: "2026-12-21T10:15:00+00:00".to_owned(),
+            merged: false,
+        }
+    }
+
+    /// Writes a shard and an inflight id record that do not read.
+    fn unreadable_state(root: &Path) {
+        for folder in ["states", "inflight"] {
+            let folder = root.join(".opentide").join(folder).join("deployment");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(format!("{UUID}.json")), "{").unwrap();
+        }
+    }
+
+    #[track_caller]
+    fn assert_refused(effect: Option<StateEffect>, says: &str) {
+        let Some(StateEffect::Refused(error)) = effect else {
+            panic!("refused: {effect:?}");
+        };
+        assert_eq!(error.code, "deployment_state_write_failed");
+        assert!(error.message.contains(says), "{says}: {error}");
+    }
+
+    /// A state file that cannot be used refuses each change a run makes to it:
+    /// the shard's for a production run, the inflight id record's for a pull
+    /// request's.
+    #[test]
+    fn a_state_file_that_cannot_be_used_refuses_each_change() {
+        use crate::deploy::outcome::{RemoteId, StateChange};
+        let dir = tempfile::tempdir().unwrap();
+        unreadable_state(dir.path());
+        let shard = target(dir.path(), "graylog");
+        let change = pull();
+        let record = StateTarget {
+            change: Some(&change),
+            ..shard
+        };
+        let id = StateChange::Record(RemoteId::Text(REMOTE.into()));
+        assert_refused(
+            apply_state(&shard, &StateChange::Forget),
+            "graylog deleted the rule for",
+        );
+        assert_refused(
+            apply_state(&record, &StateChange::Keep),
+            "but the inflight id record could not be updated",
+        );
+        assert_refused(
+            apply_state(&record, &StateChange::Release),
+            "graylog took back the rule the shard binds",
+        );
+        assert_refused(
+            apply_state(&record, &StateChange::Forget),
+            "graylog deleted the rule for",
+        );
+        assert_refused(
+            apply_state(&record, &id),
+            "but the inflight id record could not be written",
+        );
+    }
+
+    /// A create that answered an id which is no number is said, and nothing is
+    /// written.
+    #[test]
+    fn an_id_that_is_not_a_number_is_said_and_not_written() {
+        use crate::deploy::outcome::StateChange;
+        let dir = tempfile::tempdir().unwrap();
+        let target = target(dir.path(), "sysdig");
+        let effect = apply_state(&target, &StateChange::NotANumber("abc".into()));
+        assert!(
+            matches!(&effect, Some(StateEffect::NotANumber(id)) if id == "abc"),
+            "{effect:?}"
+        );
+        assert!(!dir.path().join(".opentide").exists());
+    }
+
+    /// With a Sysdig binding, a change that is not a binding to write is
+    /// applied as any other: a forget forgets, a missing id is said. A binding
+    /// that cannot be written fails the rule.
+    #[test]
+    fn a_sysdig_change_without_a_binding_to_write_is_applied_as_it_is() {
+        use crate::deploy::outcome::{RemoteId, StateChange};
+        let dir = tempfile::tempdir().unwrap();
+        let target = target(dir.path(), "sysdig");
+        let binding = SysdigBinding::new(
+            "42",
+            opentide_workspace::state::sysdig::Recorded::new("S", vec![]),
+        );
+        let ended = OffTenant::default();
+        let shard =
+            opentide_workspace::state::shard::state_dir(dir.path()).join(format!("{UUID}.json"));
+        record_sysdig(&OsFs, dir.path(), UUID, "lab", &binding).unwrap();
+
+        let effect = apply_binding(&target, &StateChange::NoId, &binding, &ended);
+        assert!(matches!(effect, Some(StateEffect::NoId)), "{effect:?}");
+        assert!(shard.exists());
+        let effect = apply_binding(&target, &StateChange::Forget, &binding, &ended);
+        assert!(matches!(effect, Some(StateEffect::Forgotten)), "{effect:?}");
+        assert!(!shard.exists());
+
+        unreadable_state(dir.path());
+        let created = StateChange::Record(RemoteId::Int(42));
+        assert_refused(
+            apply_binding(&target, &created, &binding, &ended),
+            "sysdig holds rule 42",
+        );
+    }
 }

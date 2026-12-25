@@ -995,7 +995,7 @@ pub(super) fn echoed(
 mod tests {
     use opentide_connectors::connector::{DeployEvent, DeployOutcome, DeployRequest, Operation};
 
-    use super::{Bound, bound_on, copied_tunings, echoed};
+    use super::{Bound, bound_on, copied_tunings, echoed, recorded_tunings};
 
     /// #4836: a run that persists state may take the tuning its rule's record
     /// binds and the one that binding still replaces, each by its own name, and
@@ -1031,6 +1031,21 @@ mod tests {
             assert_eq!(copied_tunings(ws.path(), "lab"), wanted, "{extra}");
             assert_eq!(copied_tunings(ws.path(), "other"), []);
         }
+    }
+
+    /// A record that binds no rule on the tenant names no tuning there.
+    #[test]
+    fn a_record_without_a_binding_on_the_tenant_names_no_tuning() {
+        const UUID: &str = "00000000-0000-4000-8099-000000000001";
+        let ws = tempfile::tempdir().unwrap();
+        let records = ws.path().join(".opentide/inflight/deployment");
+        std::fs::create_dir_all(&records).unwrap();
+        let text = format!(
+            r#"{{"object_uuid": "{UUID}", "platforms": {{"sysdig": {{"lab": {{"id": "44", "name": "New", "policies": [], "tuning": true}}}}}}, "changes": {{"sysdig": {{"lab": [{{"number": 7, "platform": "github", "recorded_at": "2026-12-21T10:15:00+00:00", "url": "https://github.com/o/r/pull/7", "version": 1}}]}}}}, "schema": "inflight.deployment::1.0"}}"#
+        );
+        std::fs::write(records.join(format!("{UUID}.json")), text).unwrap();
+        assert_eq!(recorded_tunings(ws.path(), UUID, "lab").len(), 1);
+        assert_eq!(recorded_tunings(ws.path(), UUID, "other"), []);
     }
 
     /// A Sysdig rule takes back an id only its own record lists under

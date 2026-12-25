@@ -21,7 +21,8 @@ use opentide_cli::commands::result::{ExitCode, Status};
 use opentide_cli::env::Env;
 use opentide_cli::json::Json;
 use opentide_connectors::connector::{
-    BoxFuture, DeployError, DeployOutcome, DeployRequest, Deployer, TenantContext,
+    BoxFuture, DeployError, DeployOutcome, DeployRequest, Deployer, Retired, StagedDelete,
+    TenantContext,
 };
 use opentide_connectors::{Platform, Registry};
 
@@ -126,6 +127,15 @@ struct Tenant {
 }
 
 fn tenant(held: &[(&str, &str)], delete: Option<serde_json::Value>) -> Tenant {
+    tenant_then(held, delete, || {})
+}
+
+/// [`tenant`], running *during* while it answers `deleteCustomRule`.
+fn tenant_then(
+    held: &[(&str, &str)],
+    delete: Option<serde_json::Value>,
+    during: impl Fn() + Send + Sync + 'static,
+) -> Tenant {
     use wiremock::matchers::{method, path};
     let rt = tokio::runtime::Runtime::new().unwrap();
     let server = rt.block_on(wiremock::MockServer::start());
@@ -153,6 +163,9 @@ fn tenant(held: &[(&str, &str)], delete: Option<serde_json::Value>) -> Tenant {
                 "jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "Method not found"}
             }),
         };
+        if call == "deleteCustomRule" {
+            during();
+        }
         seen.lock().unwrap().push(call);
         wiremock::ResponseTemplate::new(200).set_body_json(answer)
     };
@@ -182,6 +195,17 @@ fn retire(ws: &Path, args: &Args, env: &[(&str, &str)]) -> Report {
 
 /// [`retire`] against *registry*.
 fn retire_with(ws: &Path, args: &Args, env: &[(&str, &str)], registry: &Registry) -> Report {
+    retire_in(ws, args, env, registry, &|| false)
+}
+
+/// [`retire_with`], the run interrupted once *interrupted* says so.
+fn retire_in(
+    ws: &Path,
+    args: &Args,
+    env: &[(&str, &str)],
+    registry: &Registry,
+    interrupted: &(dyn Fn() -> bool + Sync),
+) -> Report {
     let mut pairs = vec![
         ("GRAVITYZONE_API_KEY".to_owned(), "key".to_owned()),
         ("OPENTIDE_DEFAULT_BRANCH".to_owned(), "main".to_owned()),
@@ -198,7 +222,7 @@ fn retire_with(ws: &Path, args: &Args, env: &[(&str, &str)], registry: &Registry
             env: &env,
             cwd: ws,
             proxy: None,
-            interrupted: &|| false,
+            interrupted,
             registry,
             now: "2026-12-22T12:00:00Z".parse().unwrap(),
         },
@@ -1397,4 +1421,237 @@ fn a_copy_on_a_backend_production_shares_is_left() {
         }
         assert!(!record.exists(), "{case}");
     }
+}
+
+#[test]
+fn a_forge_the_command_does_not_know_is_refused() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let args = Args {
+        forge: Some("bitbucket".to_owned()),
+        ..closed_41()
+    };
+    let report = retire(ws.path(), &args, &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    assert_eq!(code(&report), "change_forge_unknown");
+    let message = &report.outcome.failure.as_ref().unwrap().message;
+    assert!(
+        message.contains("--forge bitbucket: not github, gitlab or azure"),
+        "{message}"
+    );
+    assert!(gz.calls().is_empty(), "{:?}", gz.calls());
+    assert!(record.exists());
+}
+
+/// A records folder that cannot be listed is not one without records: the
+/// run fails and says why.
+#[test]
+fn a_records_folder_that_cannot_be_listed_fails_the_run() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    std::fs::create_dir_all(ws.path().join(".opentide/inflight")).unwrap();
+    std::fs::write(ws.path().join(".opentide/inflight/deployment"), "").unwrap();
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    assert_eq!(code(&report), "command_failed");
+    let message = &report.outcome.failure.as_ref().unwrap().message;
+    assert!(message.contains("could not be read"), "{message}");
+    assert!(gz.calls().is_empty(), "{:?}", gz.calls());
+}
+
+/// What the tip deploys cannot be told from rules outside it, so nothing is
+/// deleted.
+#[test]
+fn a_rules_folder_outside_the_workspace_is_refused() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(
+        ws.path().join(".opentide/configurations/paths.toml"),
+        format!("[paths.objects]\nrule = \"{}\"\n", outside.path().display()),
+    )
+    .unwrap();
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    commit_tip(ws.path());
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    assert_eq!(code(&report), "staging_tip_unread");
+    let message = &report.outcome.failure.as_ref().unwrap().message;
+    assert!(message.contains("is outside the workspace"), "{message}");
+    assert!(gz.calls().is_empty(), "{:?}", gz.calls());
+    assert!(record.exists());
+}
+
+#[test]
+fn a_drift_policy_that_does_not_read_is_refused() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    std::fs::write(
+        ws.path().join(".opentide/configurations/drift.toml"),
+        "nonsense = 1\n",
+    )
+    .unwrap();
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    commit_tip(ws.path());
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    assert_eq!(code(&report), "drift_policy_invalid");
+    let message = &report.outcome.failure.as_ref().unwrap().message;
+    assert!(
+        message.starts_with("The drift policy is invalid: "),
+        "{message}"
+    );
+    assert!(gz.calls().is_empty(), "{:?}", gz.calls());
+    assert!(record.exists());
+}
+
+/// A shard that does not read may bind the copy, so no record's copy is
+/// deleted, and the run says so.
+#[test]
+fn an_unreadable_shard_fails_the_run_and_deletes_nothing() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let states = ws.path().join(".opentide/states/deployment");
+    std::fs::create_dir_all(&states).unwrap();
+    std::fs::write(states.join(format!("{OTHER}.json")), "{not json").unwrap();
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    commit_tip(ws.path());
+    let before = std::fs::read_to_string(&record).unwrap();
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    assert!(gz.calls().is_empty(), "{:?}", gz.calls());
+    let unread = entries(&report, "records_unread");
+    assert_eq!(unread.len(), 1, "{report:?}");
+    assert!(field(&unread[0], "message").contains(OTHER), "{report:?}");
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+}
+
+/// A file of the state folder that is no shard binds nothing.
+#[test]
+fn a_note_in_the_state_folder_binds_nothing() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let states = ws.path().join(".opentide/states/deployment");
+    std::fs::create_dir_all(&states).unwrap();
+    std::fs::write(states.join("README.md"), "Deployment state.\n").unwrap();
+    std::fs::write(states.join(".gitkeep"), "").unwrap();
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    commit_tip(ws.path());
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    assert_eq!(gz.calls(), ["getCustomRulesList", "deleteCustomRule"]);
+    assert!(!record.exists());
+}
+
+/// A record that cannot be written after its copy was deleted fails the run
+/// and is named, so nothing is taken for forgotten.
+#[test]
+fn a_record_that_cannot_be_written_is_named_and_fails_the_run() {
+    let slot: Arc<Mutex<Option<std::path::PathBuf>>> = Arc::default();
+    let replaced = Arc::clone(&slot);
+    let gz = tenant_then(&[(COPY, UUID)], None, move || {
+        let path = replaced.lock().unwrap().clone().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("in-the-way"), "").unwrap();
+    });
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    *slot.lock().unwrap() = Some(record);
+    let report = retire(ws.path(), &closed_41(), &[]);
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert_eq!(gz.calls(), ["getCustomRulesList", "deleteCustomRule"]);
+    let retired = entries(&report, "staging_retired");
+    assert_eq!(field(&retired[0], "outcome"), "deleted");
+    let unread = entries(&report, "records_unread");
+    assert_eq!(unread.len(), 1, "{report:?}");
+    let message = field(&unread[0], "message");
+    assert!(message.starts_with("could not be written ("), "{message}");
+    assert!(entries(&report, "removed").is_empty(), "{report:?}");
+}
+
+/// An interrupted run asks the tenant nothing and keeps the binding.
+#[test]
+fn an_interrupted_run_deletes_nothing_and_keeps_the_binding() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let before = std::fs::read_to_string(&record).unwrap();
+    let report = retire_in(
+        ws.path(),
+        &closed_41(),
+        &[],
+        &opentide_connectors::builtin(),
+        &|| true,
+    );
+    assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{report:?}");
+    assert!(gz.calls().is_empty(), "{:?}", gz.calls());
+    let failed = entries(&report, "staging_retire_failed");
+    assert_eq!(field(&failed[0], "outcome"), "failed");
+    assert_eq!(field(&failed[0], "message"), "interrupted");
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), before);
+}
+
+/// A Bitdefender stand-in whose connector says it cannot make the ownership
+/// check once asked.
+struct CannotTell;
+
+impl Platform for CannotTell {
+    fn id(&self) -> &'static str {
+        "bitdefender"
+    }
+
+    fn deployer(&self) -> Option<&dyn Deployer> {
+        Some(self)
+    }
+}
+
+impl Deployer for CannotTell {
+    fn open<'a>(&'a self, _cx: TenantContext<'a>) -> BoxFuture<'a, Result<(), DeployError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn deploy<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+        request: &'a DeployRequest,
+    ) -> BoxFuture<'a, Result<DeployOutcome, DeployError>> {
+        let operation = request.operation;
+        Box::pin(async move { Ok(DeployOutcome::new(None, operation)) })
+    }
+
+    fn retires_staged(&self) -> bool {
+        true
+    }
+
+    fn retire_staged<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+        _request: &'a StagedDelete,
+    ) -> BoxFuture<'a, Result<Retired, DeployError>> {
+        Box::pin(async { Ok(Retired::Unavailable) })
+    }
+}
+
+#[test]
+fn a_copy_whose_check_is_not_available_is_left_and_stays_bound() {
+    let gz = tenant(&[(COPY, UUID)], None);
+    let ws = workspace("[\"PREVIEW\"]", &gz.server.uri(), &[]);
+    let record = write_record(ws.path(), UUID, COPY, false, "");
+    let mut registry = Registry::new();
+    registry.register(Box::new(CannotTell)).unwrap();
+    let report = retire_with(ws.path(), &closed_41(), &[], &registry);
+    assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+    let retired = entries(&report, "staging_retired");
+    assert_eq!(field(&retired[0], "outcome"), "left");
+    assert_eq!(
+        field(&retired[0], "reason"),
+        "ownership check not available"
+    );
+    let kept = std::fs::read_to_string(&record).unwrap();
+    assert!(
+        kept.contains(COPY) && kept.contains("\"number\": 41"),
+        "{kept}"
+    );
 }
