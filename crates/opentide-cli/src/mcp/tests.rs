@@ -82,6 +82,75 @@ fn read(server: &Server, uri: &str) -> Value {
     serde_json::from_str(result["contents"][0]["text"].as_str().unwrap()).unwrap()
 }
 
+/// The corpus with a `lab` tenant for Sentinel and one `exclusions.toml`
+/// entry for its rule.
+fn with_exclusion(ws: &Path) {
+    let platform = ws.join(".opentide/configurations/platforms/sentinel.toml");
+    let text = std::fs::read_to_string(&platform).unwrap();
+    std::fs::write(&platform, format!("{text}\n[[tenants]]\nname = \"lab\"\n")).unwrap();
+    std::fs::write(
+        ws.join(".opentide/configurations/exclusions.toml"),
+        format!(
+            "[[exclusions]]\nname = \"scanner\"\nreason = \"r\"\nowner = \"soc\"\n\
+             expires = 2999-01-01\n[exclusions.conditions]\nrules = [\"{SENTINEL_RULE}\"]\n\
+             [[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"a\"\n"
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn the_exclusion_tools_list_and_explain_what_is_on_disk() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    let server = server(&ws);
+    assert_eq!(
+        call(&server, "list_exclusions", json!({}))["exclusions"],
+        json!([])
+    );
+    // The server is long-lived: an entry written since is listed.
+    with_exclusion(&ws);
+    let listed = call(&server, "list_exclusions", json!({"tenant": "lab"}));
+    assert_eq!(listed["exclusions"][0]["name"], "scanner", "{listed}");
+    assert_eq!(listed["exclusions"][0]["targets"][0]["uuid"], SENTINEL_RULE);
+    let expired = call(&server, "list_exclusions", json!({"expired": true}));
+    assert_eq!(expired["exclusions"], json!([]));
+    let both = call_refused(
+        &server,
+        "list_exclusions",
+        json!({"expired": true, "expiring": 3}),
+    );
+    assert!(both.contains("cannot be combined"), "{both}");
+
+    let explained = call(
+        &server,
+        "explain_exclusions",
+        json!({"rule": SENTINEL_RULE, "tenant": "lab"}),
+    );
+    let compiled = explained["platforms"][0]["queries"][0]["compiled"]
+        .as_str()
+        .unwrap();
+    assert!(
+        compiled.ends_with("| where not((Computer =~ \"a\"))"),
+        "{compiled}"
+    );
+    let unknown = call(
+        &server,
+        "explain_exclusions",
+        json!({"rule": SENTINEL_RULE, "tenant": "nowhere"}),
+    );
+    assert_eq!(unknown["code"], "exclusion_unknown_tenant", "{unknown}");
+}
+
+/// The text of a refused call.
+fn call_refused(server: &Server, name: &str, args: Value) -> String {
+    let Answer::Result(result) = server.call(name, &arguments(args)) else {
+        panic!("{name}: not a result");
+    };
+    assert_eq!(result["isError"], true, "{name}: {result}");
+    result["content"][0]["text"].as_str().unwrap().to_owned()
+}
+
 #[test]
 fn every_catalogue_tool_answers_on_the_corpus() {
     let scratch = tempfile::tempdir().unwrap();

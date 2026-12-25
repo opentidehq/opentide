@@ -61,6 +61,7 @@ mod derived;
 mod elastic;
 mod ending;
 mod exabeam;
+mod exclusions;
 mod fold;
 mod fold_named;
 mod google_secops;
@@ -1302,7 +1303,9 @@ fn deploy(
         promotion_warnings(args, cx, &owned, &runs, plan_warnings);
         let reopened = promote(args, cx, workspace, &owned, &runs, &mut reads, promoted)?;
         let workspace = reopened.as_ref().unwrap_or(workspace);
-        let selection = select(
+        // Added after the promotion: these rules did not change.
+        let reselected = reading::reselect(args, cx, workspace, &owned, &mut reads)?;
+        let mut selection = select(
             args,
             workspace,
             &owned,
@@ -1311,6 +1314,7 @@ fn deploy(
             plan_warnings,
             plan_skipped,
         )?;
+        reselected.narrow_platforms(&mut selection.platforms);
         let found = retirements(args, cx, workspace, &owned, plan_warnings, retirable);
         let refused = !selection.refused.is_empty();
         // A workspace whose `sysdig.toml` has entries has them to deploy even when
@@ -1331,6 +1335,7 @@ fn deploy(
         tenantless(args, &owned, &deployment, refused, &plan_payload)?;
         let (mut targets, unrouted) = targets(args, cx, workspace, &owned, &runs, &deployment);
         routing::only_tenants(&mut targets, &args.tenants);
+        reselected.narrow_targets(&mut targets);
         let (definitions, macros) =
             definitions_and_macros(args, cx, workspace, &owned, &runs, &targets, &states)?;
         let adopts = |platform: &str| {
@@ -1409,6 +1414,14 @@ fn deploy(
         // `--json`"): the plan's keys, and what it is.
         deploy_definitions::replace_rows(&mut replacing, &definitions, workspace);
         deploy_macros::replace_rows(&mut replacing, &macros, workspace);
+        let file = &owned.config.exclusions;
+        opentide_compile::exclusions::annotate(&mut replacing, owned.today, file, &|uuid| {
+            workspace
+                .index()
+                .get("rule", uuid)
+                .and_then(|object| object.root())
+                .map(Json::from_node)
+        });
         let tenant_count = tenant_count(&targets, &found);
         let started = Instant::now();
         header(cx, &runs, order.len(), tenant_count, &changes);
@@ -1881,7 +1894,8 @@ impl<'c> Sender<'_, 'c> {
         uuids: &[String],
         log: &mut DeployLog<'_>,
     ) -> Result<(), Raised> {
-        let batches = self.batches(platform, uuids)?;
+        let mut batches = self.batches(platform, uuids)?;
+        self.refuse_dropped(platform, &mut batches, log);
         match PlatformId::parse(platform) {
             Some(PlatformId::Elastic) => self.elastic(&batches, log),
             Some(PlatformId::Sysdig) => self.sysdig(&batches, log),
@@ -1906,6 +1920,49 @@ impl<'c> Sender<'_, 'c> {
             None if crate::plugins::is_plugin(platform) => self.plugin(platform, &batches, log),
             None => Err(unknown_platform(platform)),
         }
+    }
+
+    /// Takes out of `batches`, as failed rows, each rule a platform that
+    /// compiles no exclusion must not be sent to a tenant: an exclusion
+    /// applies there and would be dropped
+    /// ([`opentide_compile::exclusions::unsupported`]). A deletion compiles
+    /// nothing and is sent.
+    fn refuse_dropped(
+        &mut self,
+        platform: &str,
+        batches: &mut Vec<Batch>,
+        log: &mut DeployLog<'_>,
+    ) {
+        for batch in batches.iter_mut() {
+            let tenant = batch.tenant.name.clone();
+            batch.rules.retain(|sent| {
+                let rule = &sent.rule;
+                if matches!(
+                    self.strategy_of(rule, platform),
+                    Ok(StatusStrategy::Deletion)
+                ) {
+                    return true;
+                }
+                let Some(finding) = opentide_compile::exclusions::unsupported(
+                    self.compile,
+                    rule,
+                    platform,
+                    &tenant,
+                ) else {
+                    return true;
+                };
+                self.failed = true;
+                log.refused(
+                    platform,
+                    &tenant,
+                    &rule.uuid,
+                    &rule.name,
+                    &finding.to_string(),
+                );
+                false
+            });
+        }
+        batches.retain(|batch| !batch.rules.is_empty());
     }
 
     /// Ends a rule's block. A failure fails the rule and the run, and the

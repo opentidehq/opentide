@@ -1,0 +1,303 @@
+{
+  "about": "without \"as\" the operators on texts never match a number, and it is false, not undecided; as a string they do",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "source",
+          "name": "events"
+        },
+        "keep": [],
+        "set": [
+          [
+            "prefix",
+            {
+              "bool": {
+                "test": {
+                  "field": "x"
+                },
+                "op": "prefix",
+                "values": [
+                  {
+                    "const": "5"
+                  }
+                ],
+                "case": "exact",
+                "missing": "unknown"
+              }
+            }
+          ],
+          [
+            "suffix",
+            {
+              "bool": {
+                "test": {
+                  "field": "x"
+                },
+                "op": "suffix",
+                "values": [
+                  {
+                    "const": "5"
+                  }
+                ],
+                "case": "exact",
+                "missing": "unknown"
+              }
+            }
+          ],
+          [
+            "contains",
+            {
+              "bool": {
+                "test": {
+                  "field": "x"
+                },
+                "op": "contains",
+                "values": [
+                  {
+                    "const": "5"
+                  }
+                ],
+                "case": "exact",
+                "missing": "unknown"
+              }
+            }
+          ],
+          [
+            "glob",
+            {
+              "bool": {
+                "test": {
+                  "field": "x"
+                },
+                "op": "glob",
+                "values": [
+                  {
+                    "const": "5*"
+                  }
+                ],
+                "case": "exact",
+                "missing": "unknown"
+              }
+            }
+          ],
+          [
+            "regex",
+            {
+              "bool": {
+                "test": {
+                  "field": "x"
+                },
+                "op": "regex",
+                "values": [
+                  {
+                    "const": "5"
+                  }
+                ],
+                "case": "exact",
+                "dialect": "re2",
+                "span": "part",
+                "missing": "unknown"
+              }
+            }
+          ],
+          [
+            "word",
+            {
+              "bool": {
+                "test": {
+                  "field": "x"
+                },
+                "op": "word",
+                "values": [
+                  {
+                    "const": "5"
+                  }
+                ],
+                "case": "exact",
+                "tokenizer": "ascii",
+                "part": "whole",
+                "missing": "unknown"
+              }
+            }
+          ],
+          [
+            "as_string",
+            {
+              "bool": {
+                "all": [
+                  {
+                    "test": {
+                      "field": "x"
+                    },
+                    "op": "prefix",
+                    "values": [
+                      {
+                        "const": "5"
+                      }
+                    ],
+                    "case": "exact",
+                    "as": "string",
+                    "missing": "unknown"
+                  },
+                  {
+                    "test": {
+                      "field": "x"
+                    },
+                    "op": "suffix",
+                    "values": [
+                      {
+                        "const": "5"
+                      }
+                    ],
+                    "case": "exact",
+                    "as": "string",
+                    "missing": "unknown"
+                  },
+                  {
+                    "test": {
+                      "field": "x"
+                    },
+                    "op": "contains",
+                    "values": [
+                      {
+                        "const": "5"
+                      }
+                    ],
+                    "case": "exact",
+                    "as": "string",
+                    "missing": "unknown"
+                  },
+                  {
+                    "test": {
+                      "field": "x"
+                    },
+                    "op": "glob",
+                    "values": [
+                      {
+                        "const": "5*"
+                      }
+                    ],
+                    "case": "exact",
+                    "as": "string",
+                    "missing": "unknown"
+                  },
+                  {
+                    "test": {
+                      "field": "x"
+                    },
+                    "op": "regex",
+                    "values": [
+                      {
+                        "const": "5"
+                      }
+                    ],
+                    "case": "exact",
+                    "dialect": "re2",
+                    "span": "part",
+                    "as": "string",
+                    "missing": "unknown"
+                  },
+                  {
+                    "test": {
+                      "field": "x"
+                    },
+                    "op": "word",
+                    "values": [
+                      {
+                        "const": "5"
+                      }
+                    ],
+                    "case": "exact",
+                    "tokenizer": "ascii",
+                    "part": "whole",
+                    "as": "string",
+                    "missing": "unknown"
+                  }
+                ]
+              }
+            }
+          ],
+          [
+            "not_there",
+            {
+              "bool": {
+                "test": {
+                  "field": "y"
+                },
+                "op": "contains",
+                "values": [
+                  {
+                    "const": "5"
+                  }
+                ],
+                "case": "exact",
+                "missing": "unknown"
+              }
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": 5
+        }
+      },
+      {
+        "id": "b",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "x": "5"
+        }
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": [
+            "a"
+          ],
+          "columns": {
+            "prefix": false,
+            "suffix": false,
+            "contains": false,
+            "glob": false,
+            "regex": false,
+            "word": false,
+            "as_string": true
+          }
+        },
+        {
+          "events": [
+            "b"
+          ],
+          "columns": {
+            "prefix": true,
+            "suffix": true,
+            "contains": true,
+            "glob": true,
+            "regex": true,
+            "word": true,
+            "as_string": true
+          }
+        }
+      ]
+    }
+  ]
+}

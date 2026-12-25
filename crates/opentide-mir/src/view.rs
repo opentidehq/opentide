@@ -931,12 +931,7 @@ pub open spec fn function_of(of: Function) -> formal::Function
         Function::Upper { case } => formal::Function::Upper { case: chosen(case) },
         Function::Length { unit } => formal::Function::Length { unit: chosen(unit) },
         Function::Substring { unit } => formal::Function::Substring { unit: chosen(unit) },
-        Function::Concat { missing } => formal::Function::Concat {
-            missing: match missing {
-                Some(v) => Some(v@),
-                None => None,
-            },
-        },
+        Function::Concat { missing } => formal::Function::Concat { missing: option_of(missing) },
         Function::Trim { chars, side } => formal::Function::Trim {
             chars: match chars {
                 Some(v) => Some(v@),

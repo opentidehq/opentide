@@ -13,6 +13,7 @@ use opentide_schema::objects::platform::splunk::{
 };
 #[cfg(verus_keep_ghost)]
 use opentide_schema::objects::platform::splunk::{lookback_spec, whole_count_spec};
+use opentide_schema::platforms::PlatformId;
 use vstd::prelude::*;
 
 use crate::Context;
@@ -1096,7 +1097,15 @@ pub fn compile(
         correlation,
     )?;
     let name = saved_search_name(&rule.name, correlation);
-    let query = block.query.trim().to_owned();
+    // The one setting the exclusions change (splunk-2.0, "Exclusions").
+    let query = crate::exclusions::compile_block(
+        cx,
+        rule,
+        block.query.trim(),
+        PlatformId::Splunk,
+        &tenant.name,
+    )
+    .map_err(|findings| crate::exclusions::refused(DISPLAY, PLATFORM, &findings))?;
     // The block's `actions.allowed`, which a `[[modifiers]]` entry may have
     // set for this tenant, narrows the tenant's actions.
     let allowed: Vec<String> = block

@@ -88,9 +88,10 @@ to = "words"
 says = """
 The event is cut by the major breakers of segmenters.conf (white space, brackets, quotes, \\
 `| ! ; , * & ? +`) and those words again by the minor ones (`/ : = @ . - $ # % \\\\ _`). A word or a phrase in quotes \\
-is found where no word crosses its ends, in any case; `TERM()` goes by the major ones alone."""
+is found where no word crosses its ends, in any case; `TERM(x)` goes by the major ones alone. \\
+`""`, `TERM()` and `CASE()` ask nothing: every event has them."""
 status = "measured"
-source = "Splunk 10.6.1: `TERM(x-admin)` does not find `x-admin.y`, `TERM(x-admin.y)` does, `admin` finds both; https://docs.splunk.com/Documentation/Splunk/latest/Admin/Segmentersconf"
+source = "Splunk 10.6.1: `TERM(x-admin)` does not find `x-admin.y`, `TERM(x-admin.y)` does, `admin` finds both; `\"\"` and `TERM()` find an event without text, `NOT \"\"` none; https://docs.splunk.com/Documentation/Splunk/latest/Admin/Segmentersconf"
 
 [[answer]]
 to = "fields"

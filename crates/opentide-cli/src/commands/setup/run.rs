@@ -1229,6 +1229,10 @@ pub struct GroupArgs {
     /// `--drift-strategy`, `--drift-platform`, `--drift-schedule`,
     /// `--drift-issue` and `--drift-fix-pr`.
     pub drift_flags: super::DriftFlags,
+    /// `--exclusions/--no-exclusions`; `None` keeps the existing pipeline's.
+    pub exclusions: Option<bool>,
+    /// The `--exclusions-*` options.
+    pub exclusions_flags: super::ExclusionsFlags,
     /// `--backtest/--no-backtest`; `None` is on for a new pipeline, else what
     /// the existing one records.
     pub backtest: Option<bool>,
@@ -1292,6 +1296,10 @@ fn ignored_ci_flags(args: &GroupArgs) -> Vec<String> {
         ignored.push("--no-prune");
     }
     ignored.extend(args.drift_flags.given());
+    if args.exclusions == Some(true) {
+        ignored.push("--exclusions");
+    }
+    ignored.extend(args.exclusions_flags.given());
     if args.python_version != "3.12" {
         ignored.push("--python-version");
     }
@@ -1676,6 +1684,8 @@ fn base_ci_args(args: &GroupArgs, provider: Provider) -> CiArgs {
         prune: args.prune,
         drift: args.drift,
         drift_flags: args.drift_flags.clone(),
+        exclusions: args.exclusions,
+        exclusions_flags: args.exclusions_flags.clone(),
         backtest: args.backtest,
         stdout: false,
         default_branch: args.default_branch.clone(),

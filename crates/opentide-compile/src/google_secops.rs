@@ -4,8 +4,9 @@
 //! its changes), and the Chronicle API's resource names and request bodies
 //! the connector sends.
 //!
-//! The text is the same on every tenant: `compile_offline` is the
-//! `rules.create` body (`{"text": ...}`), which the dry run shows.
+//! The text differs between tenants only by their exclusions:
+//! `compile_offline` is the `rules.create` body (`{"text": ...}`), which the
+//! dry run shows.
 
 use opentide_schema::objects::platform::GoogleSecopsConfig;
 use opentide_schema::objects::platform::google_secops::assemble::{
@@ -14,6 +15,7 @@ use opentide_schema::objects::platform::google_secops::assemble::{
 use opentide_schema::objects::platform::google_secops::{
     GoogleSecopsSchedule, RunFrequency, duration_seconds,
 };
+use opentide_schema::platforms::PlatformId;
 use opentide_schema::tree::{BuildError, NodeRef};
 
 use crate::config::Tenant;
@@ -96,30 +98,65 @@ fn config_of(block: &Json) -> Result<GoogleSecopsConfig, CompileError> {
     typed::read_block(block, PLATFORM, DISPLAY)
 }
 
-/// The YARA-L rule `rule` deploys (`assemble`).
-pub fn assemble(cx: &Context<'_>, rule: &Rule) -> Result<AssembledRule, CompileError> {
-    let block = block_node(rule)?;
+/// The YARA-L rule `rule` deploys to `tenant` (`assemble`): the text its
+/// block's sections write, the tenant's exclusions at the end of `events`.
+pub fn assemble(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenant: &str,
+) -> Result<AssembledRule, CompileError> {
+    let block = excluded(cx, rule, tenant)?;
     assembly::assemble(&facts(cx, rule), block.node())
         .map_err(|error| CompileError::failed(DISPLAY, &error.to_string()))
 }
 
-/// The `rules.create` body a deploy would send for `rule`, without a
-/// tenant's scope (`compile_offline`).
-pub fn compile_offline(cx: &Context<'_>, rule: &Rule) -> Result<Json, CompileError> {
-    let assembled = assemble(cx, rule)?;
+/// The rule's block as a node, its `events` holding the exclusions that apply
+/// to `tenant`. A rule to delete is not sent, so no entry holds it back, and
+/// a block with no `events` is left for the assembly to refuse.
+fn excluded(cx: &Context<'_>, rule: &Rule, tenant: &str) -> Result<NodeRef, CompileError> {
+    let written = block_of(rule)?;
+    let mut block = written.clone();
+    let deleted = written
+        .get("status")
+        .and_then(Json::as_str)
+        .and_then(|status| cx.statuses.strategy(status).ok())
+        == Some(StatusStrategy::Deletion);
+    let events = written
+        .get("events")
+        .and_then(Json::as_str)
+        .filter(|events| !events.trim().is_empty());
+    if let Some(events) = events.filter(|_| !deleted) {
+        let compiled =
+            crate::exclusions::compile_block(cx, rule, events, PlatformId::GoogleSecops, tenant)
+                .map_err(|findings| crate::exclusions::refused(DISPLAY, PLATFORM, &findings))?;
+        if let Json::Object(block) = &mut block {
+            block.insert("events".into(), Json::Str(compiled));
+        }
+    }
+    node_of(&block).map_err(|error| CompileError::failed(DISPLAY, &error.to_string()))
+}
+
+/// The `rules.create` body a deploy would send `tenant` for `rule`, without
+/// the tenant's scope (`compile_offline`).
+pub fn compile_offline(cx: &Context<'_>, rule: &Rule, tenant: &str) -> Result<Json, CompileError> {
+    let assembled = assemble(cx, rule, tenant)?;
     let mut body = Object::new();
     body.insert("text".into(), Json::Str(assembled.text));
     Ok(Json::Object(body))
 }
 
-/// What a deploy of `rule` reads (`opentide deploy`'s plan payload): the
+/// What a deploy of `rule` to `tenant` reads (`opentide deploy`'s plan payload): the
 /// `rules.create` body's `text`, and beside it the rule's `name`, the
 /// `sections` written (each `key`, `label_line`, `lines`, `dropped`: they
 /// place a verify diagnostic in its section), the `run_state` its status
 /// strategy deploys (`mask`, `body`: [`run_state`]) and the block's
 /// `run_frequency` when it names one.
-pub fn compile_deployment(cx: &Context<'_>, rule: &Rule) -> Result<Json, CompileError> {
-    let assembled = assemble(cx, rule)?;
+pub fn compile_deployment(
+    cx: &Context<'_>,
+    rule: &Rule,
+    tenant: &str,
+) -> Result<Json, CompileError> {
+    let assembled = assemble(cx, rule, tenant)?;
     let config = config_of(block_of(rule)?)?;
     let strategy = cx
         .statuses
@@ -627,7 +664,7 @@ pub fn compile(
             }
         }
         Some(action) => {
-            let assembled = assemble(cx, rule)?;
+            let assembled = assemble(cx, rule, deploy::tenant_name(tenant))?;
             let state = run_state(&RunSettings::from(&config), strategy);
             if matches!(action, deploy::Action::Create) {
                 let scope = scope_resource(

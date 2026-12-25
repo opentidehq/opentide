@@ -89,11 +89,11 @@ A HarfangLab rule is a Sigma or YARA rule the agents evaluate, so `--rule` refus
 
 `--rule` and `--file` send the query `deploy` would send:
 
-- Sentinel and Defender: the query with the `exclusions` that apply to each tenant, compiled as deploy compiles them; `sent` shows the result.
-- Splunk: the block's `query`, as written; deploy appends nothing to it.
+- Sentinel, Defender, Splunk, Graylog, Carbon Black Cloud and Datadog: the query with the exclusions that apply to each tenant (the rule's and those of `exclusions.toml`), compiled as deploy compiles them; `sent` shows the result.
+- Splunk: the block's `query`, as written, then the exclusions above; deploy appends nothing else to it.
 - SentinelOne correlation rules: each sub-query, as its own result labelled `sub-query 1`, `sub-query 2`… The correlation itself is not applied, and each result says so.
 - Carbon Black: the lines of a multiline query joined with spaces.
-- Elastic: the rule's language (`esql`, `eql`, or `kuery`/`lucene` for the other types) and its index or data view. For `threshold`, `new_terms` and `threat_match` rules only the event query runs, and a rule's `filters` are not applied; the result says so in both cases; `machine_learning` rules have no query.
+- Elastic: the rule's language (`esql`, `eql`, or `kuery`/`lucene` for the other types) and its index or data view. For `threshold`, `new_terms` and `threat_match` rules only the event query runs, and a rule's `filters` are not applied, nor the exclusions deploy adds to them (an `esql` rule's query holds its exclusions); the result says so in each case; `machine_learning` rules have no query.
 - Graylog: the event definition's Lucene query, on the block's `streams` (else the tenant's), each alias resolved through the tenant's `stream_ids`. A block's `aggregation` and `stream_categories` are not applied.
 - Exabeam: each sequence's filter, as its own result labelled `sequence 1`, `sequence 2`… when the rule has several. The condition, windows and grouping are not applied, and a result whose sequence has them says so.
 

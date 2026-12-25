@@ -29,7 +29,7 @@ import random
 import re
 import sys
 import urllib.parse
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -38,6 +38,7 @@ from zoneinfo import ZoneInfo
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = ROOT / "schemas" / "mir.1.0.schema.json"
 SECOND = 10**9
+ORDERS = ("eq", "lt", "le", "gt", "ge")  # the operators on values; all others but `cidr` compare texts
 UNITS = {"ns": 1, "us": 10**3, "ms": 10**6, "s": SECOND, "m": 60 * SECOND, "h": 3600 * SECOND, "d": 86400 * SECOND, "w": 604800 * SECOND}
 
 
@@ -126,10 +127,18 @@ def shown_address(value: Address) -> str:
     return str(value)
 
 
+def clock_of(zone: str) -> tzinfo:
+    """A time zone: a name of the IANA database, or a fixed offset (specs/mir.md#traces-rows-and-environments)."""
+    if found := re.fullmatch(r"([+-])([01][0-9]|2[0-3]):([0-5][0-9])", zone):
+        ahead = timedelta(hours=int(found[2]), minutes=int(found[3]))
+        return timezone(-ahead if found[1] == "-" else ahead)
+    return ZoneInfo(zone)
+
+
 def moment(at: Time, zone: str = "UTC") -> datetime:
     """The calendar time of *at*, to the second."""
     utc = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=at // SECOND)
-    return utc.astimezone(ZoneInfo(zone))
+    return utc.astimezone(clock_of(zone))
 
 
 def as_text(value: Any) -> str:
@@ -653,8 +662,8 @@ class Run:
         if name in ("least", "greatest"):
             args = [one_value(a) for a in args if a is not MISSING]
             return MISSING if not args or any(isinstance(a, list) for a in args) else (min if name == "least" else max)(args, key=key)
-        if name == "concat" and "missing" in term and term["missing"] != "spread":
-            args = [term["missing"] if a is MISSING else a for a in args]
+        if name == "concat" and self.option(term.get("missing"), "spread") != "spread":
+            args = [self.option(term["missing"]) if a is MISSING else a for a in args]
         if any(a is MISSING for a in args):
             return MISSING
         args = args if name in ANY_VALUE else [one_value(a) for a in args]
@@ -757,7 +766,7 @@ class Run:
                 at = datetime.strptime(text, re.sub(r"%[369]f", "%f", term["format"]))
             except ValueError:
                 return self.failed(term)
-            at = at if at.tzinfo else at.replace(tzinfo=ZoneInfo(self.option(term.get("zone"), "UTC")))
+            at = at if at.tzinfo else at.replace(tzinfo=clock_of(self.option(term.get("zone"), "UTC")))
             return Time(calendar.timegm(at.utctimetuple()) * SECOND + at.microsecond * 1000)
         if name == "format_number":
             return format_number(value, term)
@@ -1000,20 +1009,22 @@ class Run:
             return None if one is MISSING or many is MISSING else one in many
         if as_type == "auto":
             numbers = number(a), number(b)
-            a, b = numbers if MISSING not in numbers else (as_text(a), as_text(b))
+            a, b = numbers if MISSING not in numbers and op in ORDERS else (as_text(a), as_text(b))
         elif as_type:
             to = {"number": "real"}.get(as_type, as_type)
             a, b = (v if to == "real" and number(v) is v else self.cast(v, to) for v in (a, b))
             if a is MISSING or b is MISSING:
                 return None
-        if op in ("eq", "lt", "le", "gt", "ge"):
+        if op in ORDERS:
             left, right = (key(fold(v) if isinstance(v, str) else v) for v in (a, b))
             if op == "eq":
                 return left == right
             if left[0] != right[0]:
                 return None
             return {"lt": left < right, "le": left <= right, "gt": left > right, "ge": left >= right}[op]
-        text, value = as_text(a), as_text(b)
+        if not (isinstance(a, str) and isinstance(b, str)):
+            return False
+        text, value = a, b
         if op == "regex":
             pattern = self.pattern(value, p)
             return bool(pattern.fullmatch(text) if self.option(p["span"]) == "whole" else pattern.search(text))
@@ -1352,6 +1363,9 @@ class Run:
             held.setdefault(tuple(map(key, keys.values())), (keys, set()))[1].add(key(row.get(node["axis"], MISSING)))
         start, stop, step = self.term(node["from"], scope), self.term(node["to"], scope), self.limit(node["step"])
         out = list(out)
+        numbers = all(number(v) is v for v in (start, stop))
+        if MISSING in (start, stop) or not (numbers or type(start) is type(stop) in (Time, Duration)):
+            return out  # no grid
         for keys, points in held.values():
             for k in itertools.count():
                 point = type(start)(start + k * step)

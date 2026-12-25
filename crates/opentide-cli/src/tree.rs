@@ -110,6 +110,38 @@ toggle::pair! {
 }
 
 toggle::pair! {
+    /// `--exclusions` / `--no-exclusions`.
+    Exclusions {
+        on: ("exclusions", "exclusions", "Add the nightly exclusions job: opentide exclusions hygiene on a schedule, which re-arms what expired, keeps an issue and opens the clean-up pull request (a file of its own on GitHub and Azure, a scheduled job on GitLab); omit to keep what the existing pipeline has"),
+        off: ("no_exclusions", "no-exclusions", "Turn --exclusions off, including one the existing pipeline records"),
+    }
+}
+
+toggle::pair! {
+    /// `--exclusions-rearm` / `--no-exclusions-rearm`.
+    ExclusionsRearm {
+        on: ("exclusions_rearm", "exclusions-rearm", "The exclusions job deploys what is stale with the production credentials (the default, unless the existing pipeline records --no-exclusions-rearm); with --exclusions only"),
+        off: ("no_exclusions_rearm", "no-exclusions-rearm", "The exclusions job only reports what is stale and holds no tenant credential"),
+    }
+}
+
+toggle::pair! {
+    /// `--exclusions-pr` / `--no-exclusions-pr`.
+    ExclusionsPr {
+        on: ("exclusions_pr", "exclusions-pr", "The exclusions job opens a pull request that removes the expired entries (the default, unless the existing pipeline records --no-exclusions-pr); with --exclusions only"),
+        off: ("no_exclusions_pr", "no-exclusions-pr", "The exclusions job opens no clean-up pull request"),
+    }
+}
+
+toggle::pair! {
+    /// `--exclusions-issue` / `--no-exclusions-issue`.
+    ExclusionsIssue {
+        on: ("exclusions_issue", "exclusions-issue", "The exclusions job keeps one issue while an entry or a target needs a person (the default, unless the existing pipeline records --no-exclusions-issue; Azure Pipelines has no issue); with --exclusions only"),
+        off: ("no_exclusions_issue", "no-exclusions-issue", "The exclusions job opens no issue"),
+    }
+}
+
+toggle::pair! {
     /// `--backtest` / `--no-backtest`.
     Backtest {
         on: ("backtest", "backtest", "Add one backtest step per platform that can backtest: opentide backtest --changed on pull requests, its report the run's summary (a merge request note on GitLab); the default for a new pipeline; omit to keep what the existing pipeline has"),
@@ -728,6 +760,25 @@ pub struct TuiArgs {}
 /// `opentide migrate`.
 #[derive(Debug, Args)]
 pub struct MigrateArgs {
+    #[arg(
+        long = "apply",
+        help = "Rewrite the old exclusion entries (default: dry-run report)"
+    )]
+    pub apply: bool,
+    #[arg(
+        long = "exclusions-owner",
+        help = "The owner of each old Sentinel or Defender exclusion that has none",
+        value_name = "TEAM",
+        value_parser = crate::commands::migrate_exclusions::owner
+    )]
+    pub exclusions_owner: Option<String>,
+    #[arg(
+        long = "exclusions-expire-in",
+        help = "When each old exclusion of a tenant ends: days from today, as <n>d",
+        value_name = "DAYS",
+        value_parser = crate::commands::migrate_exclusions::days
+    )]
+    pub exclusions_expire_in: Option<i32>,
     #[command(subcommand)]
     pub command: Option<MigrateCommand>,
 }
@@ -892,6 +943,129 @@ pub struct BacktestArgs {
     #[arg(
         long = "format",
         help = "Report format: table, json, markdown or sarif",
+        value_name = "FORMAT"
+    )]
+    pub format: Option<String>,
+    #[arg(
+        long = "output",
+        help = "Write the --format report to this file instead of stdout",
+        value_name = "FILE"
+    )]
+    pub output: Option<String>,
+}
+
+/// `opentide exclusions`.
+#[derive(Debug, Args)]
+pub struct ExclusionsArgs {
+    #[command(subcommand)]
+    pub command: Option<ExclusionsCommand>,
+}
+
+/// The subcommands of `opentide exclusions`.
+#[derive(Debug, Subcommand)]
+pub enum ExclusionsCommand {
+    #[command(
+        name = "hygiene",
+        about = "Find expired exclusions, re-arm the tenants and clean up the files",
+        long_about = "Find expired exclusions, re-arm the tenants and clean up the files\n\nCompares the record of applied exclusions with the entries that apply today,\nand reports the stale rules and tenants, and the entries near or past their\nexpires. --rearm deploys each stale rule to its tenant in the RELEASE\nstrategy; it creates, deletes and promotes nothing. --remove-expired deletes\nthe expired entries from the rule files and exclusions.toml. --forget drops\nfrom the record a target no deploy reaches, after a person removed the\nexclusion on the tenant. Without these it writes nothing. Exits 1 when a target is stale or could not be re-armed, and\n2 when it could not judge.",
+        after_help = "Examples:\n  $ opentide exclusions hygiene\n  $ opentide --json exclusions hygiene --rearm --format markdown --output exclusions.md\n  $ opentide exclusions hygiene --remove-expired"
+    )]
+    Hygiene(ExclusionsHygieneArgs),
+    #[command(
+        name = "list",
+        about = "List every exclusion, what it targets and whether tenants hold it",
+        long_about = "List every exclusion, what it targets and whether tenants hold it\n\nEvery entry of the rules' platform blocks and of exclusions.toml: its owner,\ntenants and expires, each rule and platform it targets, and per tenant\nwhether it applies today and what the record of applied exclusions says.\nReads the repository only.",
+        after_help = "Examples:\n  $ opentide exclusions list\n  $ opentide exclusions list --expiring 30d\n  $ opentide --json exclusions list --tenant prod"
+    )]
+    List(ExclusionsListArgs),
+    #[command(
+        name = "explain",
+        about = "Show one rule's exclusions on a tenant and the query deploy would send",
+        long_about = "Show one rule's exclusions on a tenant and the query deploy would send\n\nFor each platform of the rule that has the tenant: the base query, each entry\nthat reaches the tenant, and the query compiled with those that apply today,\nby the compiler deploy uses. Reads the repository only. Exits 1 when an entry\nthat applies cannot be compiled.",
+        after_help = "Examples:\n  $ opentide exclusions explain 9f3c2a1e-0d4b-4c6e-8a2f-1b7d5e3c9a40 --tenant prod\n  $ opentide --json exclusions explain \"Encoded PowerShell\" --tenant prod"
+    )]
+    Explain(ExclusionsExplainArgs),
+}
+
+/// `opentide exclusions list`.
+#[derive(Debug, Args)]
+pub struct ExclusionsListArgs {
+    #[arg(
+        long = "expiring",
+        help = "Only live entries whose last day is within this many days, such as 30d",
+        value_name = "DAYS",
+        value_parser = crate::commands::migrate_exclusions::days
+    )]
+    pub expiring: Option<i32>,
+    #[arg(long = "expired", help = "Only entries past their expires")]
+    pub expired: bool,
+    #[arg(
+        long = "tenant",
+        help = "Only entries that reach this tenant",
+        value_name = "TENANT"
+    )]
+    pub tenant: Option<String>,
+    #[arg(
+        long = "rule",
+        help = "Only entries that target this rule (uuid or name)",
+        value_name = "RULE"
+    )]
+    pub rule: Option<String>,
+    #[arg(
+        long = "owner",
+        help = "Only entries of this owner",
+        value_name = "OWNER"
+    )]
+    pub owner: Option<String>,
+}
+
+/// `opentide exclusions explain`.
+#[derive(Debug, Args)]
+pub struct ExclusionsExplainArgs {
+    #[arg(help = "The rule's uuid or name", value_name = "RULE")]
+    pub rule: String,
+    #[arg(
+        long = "tenant",
+        help = "The tenant to compile for",
+        value_name = "TENANT",
+        required = true
+    )]
+    pub tenant: String,
+    #[arg(
+        long = "platform",
+        help = "Only this platform of the rule",
+        value_name = "PLATFORM"
+    )]
+    pub platform: Option<String>,
+}
+
+/// `opentide exclusions hygiene`.
+#[derive(Debug, Args)]
+pub struct ExclusionsHygieneArgs {
+    #[arg(
+        long = "rearm",
+        help = "Deploy every rule whose applied exclusions are stale (RELEASE; no create, delete or promotion)"
+    )]
+    pub rearm: bool,
+    #[arg(
+        long = "allow-bulk",
+        help = "Let --rearm change more than max_changed_rules rules on a tenant"
+    )]
+    pub allow_bulk: bool,
+    #[arg(
+        long = "remove-expired",
+        help = "Delete the expired entries from the rule files and exclusions.toml"
+    )]
+    pub remove_expired: bool,
+    #[arg(
+        long = "forget",
+        help = "Drop from the record the expired entries of a target no deploy reaches, once removed on the tenant (<platform>/<tenant>/<rule uuid>; repeatable)",
+        value_name = "TARGET"
+    )]
+    pub forget: Vec<String>,
+    #[arg(
+        long = "format",
+        help = "Report format: text, markdown (an issue's body) or json (the report alone)",
         value_name = "FORMAT"
     )]
     pub format: Option<String>,
@@ -1107,6 +1281,20 @@ pub struct SetupPipelineFields {
     pub drift_issue: Toggle<DriftIssue>,
     #[command(flatten)]
     pub drift_fix_pr: Toggle<DriftFixPr>,
+    #[command(flatten)]
+    pub exclusions: Toggle<Exclusions>,
+    #[arg(
+        long = "exclusions-schedule",
+        help = "With --exclusions, the cron (five fields, UTC) the nightly job starts on (default: 30 0 * * *; GitLab keeps it in the pipeline schedule). Omit to keep what the existing pipeline records",
+        value_name = "CRON"
+    )]
+    pub exclusions_schedule: Option<String>,
+    #[command(flatten)]
+    pub exclusions_rearm: Toggle<ExclusionsRearm>,
+    #[command(flatten)]
+    pub exclusions_pr: Toggle<ExclusionsPr>,
+    #[command(flatten)]
+    pub exclusions_issue: Toggle<ExclusionsIssue>,
     #[arg(
         long = "default-branch",
         help = "Branch that deploys and receives inflight shards (default: origin/HEAD, then the checked-out branch, then init.defaultBranch, then main; GitLab uses $CI_DEFAULT_BRANCH)"
@@ -2317,6 +2505,15 @@ pub enum RootCommand {
     )]
     Drift(DriftArgs),
     #[command(
+        name = "exclusions",
+        about = "See the rules' exclusions and keep them current on the tenants",
+        after_help = "Examples:\n  $ opentide exclusions list\n  $ opentide exclusions explain <rule> --tenant prod\n  $ opentide exclusions hygiene --rearm",
+        subcommand_required = true,
+        arg_required_else_help = true,
+        subcommand_value_name = "COMMAND"
+    )]
+    Exclusions(ExclusionsArgs),
+    #[command(
         name = "backtest",
         about = "Count the alerts a rule would raise over a past window and hold it to its budget",
         long_about = "Count the alerts a rule would raise over a past window and hold it to its budget\n\nReplays each rule on the tenants its release would deploy it to, over whole UTC days, and counts the alerts it would have raised, not the rows its query returns. Nothing is written to a tenant. --plan prints what would be measured with no tenant. Exits 1 when a result is at error level, and 2 on a usage error or a backtest.toml that fails validation.",
@@ -2357,8 +2554,8 @@ pub enum RootCommand {
     #[command(
         name = "migrate",
         about = "Rewrite objects for a newer opentide model",
-        after_help = "Examples:\n  $ opentide migrate vocab-scope\n  $ opentide migrate vocab-scope --apply\n  $ opentide migrate carbon-black-report --apply",
-        subcommand_required = true,
+        long_about = "Rewrite objects for a newer opentide model\n\nWithout a command, rewrites the Sentinel and Microsoft Defender exclusions\nwritten as query and tenant into name, owner, expires, raw and tenants. It\nasks for --exclusions-owner and --exclusions-expire-in where an entry needs\nthem, and writes nothing until it has them. A dry run unless --apply.",
+        after_help = "Examples:\n  $ opentide migrate --exclusions-owner soc --exclusions-expire-in 90d\n  $ opentide migrate --exclusions-owner soc --exclusions-expire-in 90d --apply\n  $ opentide migrate vocab-scope --apply\n  $ opentide migrate carbon-black-report --apply",
         subcommand_value_name = "COMMAND"
     )]
     Migrate(MigrateArgs),

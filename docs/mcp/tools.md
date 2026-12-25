@@ -46,6 +46,8 @@ Every tool and resource answers for the files as they are on disk at the call. T
 | `run_query` | Run a query on a tenant | false | false | false | true |
 | `deploy_rule` | Deploy a rule | false | true | false | true |
 | `deployment_status` | Deployment status | true | false | true | false |
+| `list_exclusions` | List exclusions | true | false | true | false |
+| `explain_exclusions` | Explain exclusions | true | false | true | false |
 
 `validate_query` reads only the workspace offline, but `live: true` contacts the tenant. `run_query` saves no search or rule, yet an Elastic `kuery` runs a rule preview that writes its alerts to the preview index, so it is not read-only. `deploy_rule` is marked for `dry_run: false`, which creates or replaces the rule on the tenant (a repeat can create it twice when no deployment state was recorded); with `dry_run: true`, the default, it only plans. A deploy that is not a dry run reads each rule back from its tenant once it has written it ([Verification](../cli/deploy.md#verification)): a rule the tenant did not keep as sent is a `deploy_unverified` warning of the command line, and the call can take up to 30 seconds longer for it.
 
@@ -706,6 +708,32 @@ Per-platform deployment state for a rule. Vendor rule ids come from the rule's [
 ```
 
 `deployed` is true once a vendor id is recorded or the block names `tenants`. `external_ids` maps tenant name to the stored id (for the platforms that store one, below). `rule_id` is that id when exactly one tenant is bound, otherwise `null`. A shard that cannot be read adds `state_error` with its `deployment_state_*` code. A platform that addresses its rules without a vendor id (Sentinel, Microsoft Defender, Splunk, HarfangLab Sigma rules, Carbon Black Cloud and Elastic; the others store the id their vendor gives: SentinelOne, CrowdStrike, HarfangLab, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps and Datadog) keeps no deployment state, so a deploy to it leaves nothing for this tool to read: it adds a `note` saying so, and `deployed` is true only when the rule's block names `tenants`, never because a deploy went through. Ask the tenant instead (`validate_query` or `run_query` with `live: true`).
+
+## list_exclusions
+
+Every [exclusion](../usage/concepts/platforms.md#exclusions) written in the rules and in `exclusions.toml`, as [`opentide exclusions list`](../cli/exclusions.md#list) answers it. It reads the workspace only.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `rule` | string | `""` | Only entries that target this rule (uuid or name) |
+| `tenant` | string | `""` | Only entries that reach this tenant |
+| `owner` | string | `""` | Only entries of this owner |
+| `expiring` | integer | none | Only enabled entries whose last day is within this many days |
+| `expired` | boolean | `false` | Only entries past their `expires`. Not with `expiring` |
+
+Returns `{exclusions, warnings}`; a warning names a list that does not read. A faulty `exclusions.toml` or record is data: `{error, code}`.
+
+## explain_exclusions
+
+One rule's exclusions on one tenant and the query deploy would send, as [`opentide exclusions explain`](../cli/exclusions.md#explain) answers it. It reads the workspace only.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `rule` | string | required | The rule's uuid or name |
+| `tenant` | string | required | The tenant to compile for |
+| `platform` | string | `""` | Only this platform of the rule |
+
+Returns `{uuid, rule, tenant, platforms}`; a platform whose entries cannot be compiled has `error`. An unknown rule or tenant is data: `{error, code}`.
 
 ## Agent workflows
 

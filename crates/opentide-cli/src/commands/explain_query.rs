@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use opentide_compile::Rule;
 use opentide_compile::backtest::extract;
-use opentide_compile::{harfanglab, modifiers};
+use opentide_compile::{exclusions, harfanglab, modifiers};
 use opentide_core::splunk_macros::{MacroWorkspace, Tenant, calls};
 use opentide_core::sysdig::{DefinitionKind, FalcoWorkspace};
 use opentide_lower::explain::{self, Notes};
@@ -395,6 +395,7 @@ impl Of<'_> {
             }
             std::borrow::Cow::Borrowed(self.rule)
         };
+        self.exclusions(&sent, &mut missing)?;
         let mut all = self.texts(&sent, &mut missing)?;
         let setup = self
             .owned
@@ -422,6 +423,38 @@ impl Of<'_> {
         Ok(all)
     }
 
+    /// The tenant asked for. An exclusion that names tenants reaches none of `""`.
+    fn tenant(&self) -> &str {
+        self.tenant.unwrap_or_default()
+    }
+
+    /// Refuses the block where deploy does, for an exclusion that its platform
+    /// can't write, and notes those that need a tenant to be said.
+    fn exclusions(&self, sent: &Rule, missing: &mut Vec<String>) -> Result<(), String> {
+        let name = self.platform.as_str();
+        let cx = self.owned.context(self.workspace.index());
+        if let Some(finding) = exclusions::unsupported(&cx, sent, name, self.tenant()) {
+            return Err(finding.message.trim_end_matches(" on tenant ").to_owned());
+        }
+        if self.tenant.is_some() {
+            return Ok(());
+        }
+        let shared = exclusions::shared(&cx, sent, name)
+            .map_err(|findings| exclusions::described(&findings))?;
+        let written = sent
+            .block(name)
+            .and_then(|block| block.get("exclusions"))
+            .and_then(Json::as_array);
+        let own = written
+            .into_iter()
+            .flatten()
+            .any(|entry| entry.get("tenants").is_some_and(|all| !all.is_null()));
+        if own || shared.iter().any(|entry| entry.exclusion.tenants.is_some()) {
+            missing.push("the exclusions of some tenants: pass --tenant".to_owned());
+        }
+        Ok(())
+    }
+
     /// The texts a deploy sends for it.
     fn texts(&self, sent: &Rule, missing: &mut Vec<String>) -> Result<Vec<Asked>, String> {
         let one = |language: &str, text: String| Asked {
@@ -433,7 +466,7 @@ impl Of<'_> {
         match self.platform {
             PlatformId::GoogleSecops => {
                 let cx = self.owned.context(self.workspace.index());
-                let rule = opentide_compile::google_secops::assemble(&cx, sent)
+                let rule = opentide_compile::google_secops::assemble(&cx, sent, self.tenant())
                     .map_err(|error| error.reason)?;
                 Ok(vec![one("yaral", rule.text)])
             }
@@ -449,27 +482,26 @@ impl Of<'_> {
                 Ok(vec![one("sigma", document)])
             }
             _ => {
-                let queries = opentide_compile::rule_queries(sent, self.platform.as_str())
-                    .map_err(|error| error.to_string())?;
+                let name = self.platform.as_str();
                 let default = languages_of(self.platform).first().copied().unwrap_or("");
-                let macros = self.macros(sent, &queries, missing);
-                Ok(queries
-                    .into_iter()
-                    .map(|query| {
-                        let mut of = one(
-                            query.language.as_deref().unwrap_or(default),
-                            query.text_for(self.tenant.unwrap_or_default()),
-                        );
-                        if self.tenant.is_none() && names_a_tenant(query.exclusions.as_ref()) {
-                            of.missing
-                                .push("the exclusions of one tenant: pass --tenant".to_owned());
-                        }
-                        of.missing.extend(query.note);
-                        of.label = query.label;
-                        of.macros.clone_from(&macros);
-                        of
-                    })
-                    .collect())
+                let queries = opentide_compile::rule_queries(sent, name)
+                    .map_err(|error| error.to_string())?;
+                let mut all = Vec::new();
+                for mut query in queries {
+                    query.share(&self.owned.config.exclusions, sent, name);
+                    let text = query
+                        .text_for(self.tenant(), self.owned.today)
+                        .map_err(|findings| exclusions::described(&findings))?;
+                    let mut of = one(query.language.as_deref().unwrap_or(default), text);
+                    of.missing.extend(query.note);
+                    of.label = query.label;
+                    all.push(of);
+                }
+                let macros = self.macros(sent, &all, missing);
+                for of in &mut all {
+                    of.macros.clone_from(&macros);
+                }
+                Ok(all)
             }
         }
     }
@@ -479,13 +511,11 @@ impl Of<'_> {
     fn macros(
         &self,
         sent: &Rule,
-        queries: &[super::query_rule::RuleQuery],
+        queries: &[Asked],
         missing: &mut Vec<String>,
     ) -> Option<(Arc<MacroWorkspace>, Tenant)> {
         let called = self.platform == PlatformId::Splunk
-            && queries
-                .iter()
-                .any(|query| !calls(&query.text_for(self.tenant.unwrap_or_default())).is_empty());
+            && queries.iter().any(|query| !calls(&query.text).is_empty());
         if !called {
             return None;
         }
@@ -547,17 +577,6 @@ impl Of<'_> {
             ..Asked::default()
         })
     }
-}
-
-/// Whether an exclusion is for one tenant only.
-fn names_a_tenant(exclusions: Option<&Json>) -> bool {
-    exclusions.and_then(Json::as_array).is_some_and(|all| {
-        all.iter().any(|one| {
-            one.get("tenant")
-                .and_then(Json::as_str)
-                .is_some_and(|name| !name.is_empty())
-        })
-    })
 }
 
 /// The workspace's macros and lists for `tenant`, those of every tenant without

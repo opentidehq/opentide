@@ -1,0 +1,259 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/json/deploy-exclusions-datadog/dry-run-exclusions-datadog
+---
+args: opentide --json deploy --dry-run --platform datadog --strategy PREVIEW --strategy RELEASE --uuid 00000000-0000-4000-8051-000000000001
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "changes": [
+    {
+      "action": "adopt",
+      "exclusions": [
+        {
+          "expires": null,
+          "mode": "inline",
+          "name": "health-checks",
+          "owner": "soc",
+          "reason": "The health checks",
+          "source": "rule",
+          "status": "applied"
+        },
+        {
+          "expires": null,
+          "mode": "inline",
+          "name": "scan-network",
+          "owner": "soc",
+          "reason": "The scan network",
+          "source": "rule",
+          "status": "applied"
+        }
+      ],
+      "name": "Datadog differs by tenant",
+      "platform": "datadog",
+      "status": "PRODUCTION",
+      "tenant": "eu",
+      "uuid": "00000000-0000-4000-8051-000000000001"
+    },
+    {
+      "action": "adopt",
+      "exclusions": [
+        {
+          "expires": null,
+          "mode": "inline",
+          "name": "health-checks",
+          "owner": "soc",
+          "reason": "The health checks",
+          "source": "rule",
+          "status": "applied"
+        },
+        {
+          "expires": null,
+          "mode": "inline",
+          "name": "scan-network",
+          "owner": "soc",
+          "reason": "The scan network",
+          "source": "rule",
+          "status": "applied"
+        }
+      ],
+      "name": "Datadog differs by tenant",
+      "platform": "datadog",
+      "status": "PRODUCTION",
+      "tenant": "us",
+      "uuid": "00000000-0000-4000-8051-000000000001"
+    }
+  ],
+  "command": "deploy",
+  "deployed": [
+    "datadog"
+  ],
+  "dry_run": true,
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Plan: 0 to create, 0 to update, 0 to disable, 0 to delete, 2 to create or adopt",
+  "next_actions": [],
+  "ok": true,
+  "payloads": {
+    "datadog": [
+      {
+        "api_request": {
+          "body": {
+            "cases": [
+              {
+                "condition": "a > 5",
+                "name": "",
+                "notifications": [
+                  "@slack-soc-eu"
+                ],
+                "status": "info"
+              }
+            ],
+            "hasExtendedTitle": false,
+            "isEnabled": true,
+            "message": "## Goal\nA Datadog rule that two tenants receive differently.\n\n## Strategy\n- Query `a` searches logs: `source:cloudtrail @evt.name:ConsoleLogin @evt.outcome:Failure`\n- Detection method: threshold, over a 5m window.\n- A case: `a > 5`",
+            "name": "Datadog differs by tenant",
+            "options": {
+              "decreaseCriticalityBasedOnEnv": false,
+              "detectionMethod": "threshold",
+              "evaluationWindow": 300,
+              "keepAlive": 3600,
+              "maxSignalDuration": 86400
+            },
+            "queries": [
+              {
+                "aggregation": "count",
+                "dataSource": "logs",
+                "distinctFields": [],
+                "groupByFields": [],
+                "name": "a",
+                "query": "(source:cloudtrail @evt.name:ConsoleLogin @evt.outcome:Failure) -((@http.status_code:204) OR (CIDR(@network.client.ip, 10.20.0.0/24)))"
+              }
+            ],
+            "tags": [
+              "source:cloudtrail",
+              "security:attack",
+              "opentide_uuid:00000000-0000-4000-8051-000000000001",
+              "region:eu"
+            ],
+            "type": "log_detection"
+          },
+          "method": "POST",
+          "path": "/api/v2/security_monitoring/rules"
+        },
+        "bodies": {
+          "eu": {
+            "body": {
+              "cases": [
+                {
+                  "condition": "a > 5",
+                  "name": "",
+                  "notifications": [
+                    "@slack-soc-eu"
+                  ],
+                  "status": "info"
+                }
+              ],
+              "hasExtendedTitle": false,
+              "isEnabled": true,
+              "message": "## Goal\nA Datadog rule that two tenants receive differently.\n\n## Strategy\n- Query `a` searches logs: `source:cloudtrail @evt.name:ConsoleLogin @evt.outcome:Failure`\n- Detection method: threshold, over a 5m window.\n- A case: `a > 5`",
+              "name": "Datadog differs by tenant",
+              "options": {
+                "decreaseCriticalityBasedOnEnv": false,
+                "detectionMethod": "threshold",
+                "evaluationWindow": 300,
+                "keepAlive": 3600,
+                "maxSignalDuration": 86400
+              },
+              "queries": [
+                {
+                  "aggregation": "count",
+                  "dataSource": "logs",
+                  "distinctFields": [],
+                  "groupByFields": [],
+                  "name": "a",
+                  "query": "(source:cloudtrail @evt.name:ConsoleLogin @evt.outcome:Failure) -((@http.status_code:204) OR (CIDR(@network.client.ip, 10.20.0.0/24)))"
+                }
+              ],
+              "tags": [
+                "source:cloudtrail",
+                "security:attack",
+                "opentide_uuid:00000000-0000-4000-8051-000000000001",
+                "region:eu"
+              ],
+              "type": "log_detection"
+            },
+            "method": "POST",
+            "path": "/api/v2/security_monitoring/rules"
+          },
+          "us": {
+            "body": {
+              "cases": [
+                {
+                  "condition": "a > 5",
+                  "name": "",
+                  "notifications": [
+                    "@slack-soc-us"
+                  ],
+                  "status": "info"
+                }
+              ],
+              "hasExtendedTitle": false,
+              "isEnabled": true,
+              "message": "## Goal\nA Datadog rule that two tenants receive differently.\n\n## Strategy\n- Query `a` searches logs: `source:cloudtrail @evt.name:ConsoleLogin @evt.outcome:Failure`\n- Detection method: threshold, over a 5m window.\n- A case: `a > 5`",
+              "name": "Datadog differs by tenant",
+              "options": {
+                "decreaseCriticalityBasedOnEnv": false,
+                "detectionMethod": "threshold",
+                "evaluationWindow": 300,
+                "keepAlive": 3600,
+                "maxSignalDuration": 86400
+              },
+              "queries": [
+                {
+                  "aggregation": "count",
+                  "dataSource": "logs",
+                  "distinctFields": [],
+                  "groupByFields": [],
+                  "name": "a",
+                  "query": "(source:cloudtrail @evt.name:ConsoleLogin @evt.outcome:Failure) -((@http.status_code:204) OR (CIDR(@network.client.ip, 10.20.0.0/24)))"
+                }
+              ],
+              "tags": [
+                "source:cloudtrail",
+                "security:attack",
+                "opentide_uuid:00000000-0000-4000-8051-000000000001",
+                "region:us"
+              ],
+              "type": "log_detection"
+            },
+            "method": "POST",
+            "path": "/api/v2/security_monitoring/rules"
+          }
+        },
+        "name": "Datadog differs by tenant",
+        "tenant": "eu",
+        "uuid": "00000000-0000-4000-8051-000000000001"
+      }
+    ]
+  },
+  "plan": {
+    "datadog": [
+      "00000000-0000-4000-8051-000000000001"
+    ]
+  },
+  "schema_version": 1,
+  "scope": "selected",
+  "status": "completed",
+  "strategies": [
+    "PREVIEW",
+    "RELEASE"
+  ],
+  "summary": {
+    "adopt": 2,
+    "create": 0,
+    "delete": 0,
+    "disable": 0,
+    "platforms": 1,
+    "tenants": 2,
+    "update": 0,
+    "upsert": 0
+  },
+  "tenants": {
+    "datadog": {
+      "eu": [
+        "00000000-0000-4000-8051-000000000001"
+      ],
+      "us": [
+        "00000000-0000-4000-8051-000000000001"
+      ]
+    }
+  },
+  "warnings": [
+    "a real deploy would need 4 variables that are unset: $DATADOG_EU_API_KEY, $DATADOG_EU_APP_KEY, $DATADOG_US_API_KEY and 1 more; opentide doctor lists them by tenant"
+  ]
+}
+
+━━━ stderr · empty

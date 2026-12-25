@@ -1,0 +1,110 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: validate/json/tide-corpus-exclusions-filter/exclusions
+---
+args: opentide --json validate
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "checks": {
+    "configuration": {
+      "check": "configuration",
+      "status": "passed"
+    },
+    "id-uniqueness": {
+      "check": "id-uniqueness",
+      "status": "passed"
+    },
+    "queries": {
+      "check": "queries",
+      "status": "passed"
+    },
+    "schema": {
+      "check": "schema",
+      "status": "failed"
+    },
+    "uuid-format": {
+      "check": "uuid-format",
+      "status": "passed"
+    }
+  },
+  "command": "validate",
+  "duration_ms": 0,
+  "error": "Validation failed",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "issues_found",
+    "crash_log": null,
+    "message": "Validation failed",
+    "suggestion": null
+  },
+  "message": "Validation failed",
+  "next_actions": [
+    {
+      "command": "opentide --json explain exclusion_not_a_filter",
+      "reason": "how to fix it"
+    },
+    {
+      "command": "opentide --json validate",
+      "reason": "check again"
+    }
+  ],
+  "ok": false,
+  "report": {
+    "issues": [
+      {
+        "code": "exclusion_not_a_filter",
+        "column": 15,
+        "context": {},
+        "end_column": 23,
+        "end_line": 35,
+        "explain": "opentide explain exclusion_not_a_filter",
+        "field_path": [
+          "configurations",
+          "sentinel",
+          "exclusions",
+          "0",
+          "raw"
+        ],
+        "file_path": "<WS>/objects/rules/rule-0001-sentinel-kql.yaml",
+        "fix": null,
+        "help": null,
+        "line": 35,
+        "message": "exclusion `limited`: `raw` `take` is not a filter",
+        "object_type": "rule",
+        "object_uuid": "00000000-0000-4000-8003-000000000001",
+        "path": "objects/rules/rule-0001-sentinel-kql.yaml",
+        "severity": "error",
+        "suggestion": null,
+        "yaml_line": 30
+      }
+    ],
+    "ok": false,
+    "stats": {
+      "id_workers": "<CORES>",
+      "object_workers": "<CORES>",
+      "objects_checked": 12,
+      "parallel": "<CORES>",
+      "queries_checked": 10,
+      "wall_ms": 0.0,
+      "workers": "<CORES>"
+    },
+    "warnings": []
+  },
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {
+    "errors": 1,
+    "files": 1,
+    "fixable": 0,
+    "objects": 12,
+    "queries": 10,
+    "warning_files": 0,
+    "warnings": 0
+  },
+  "workspace": "<WS>"
+}
+
+━━━ stderr · empty

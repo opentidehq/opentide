@@ -753,6 +753,7 @@ async fn measure_rule(
             tenant: &entry.tenant,
             setup: &setup,
             modifiers: modifiers::of_platform(&shared.owned.config, &key),
+            exclusions: &shared.owned.config.exclusions,
             compiled: &compiled,
             window: shared.window,
             now: shared.now,

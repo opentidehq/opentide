@@ -191,6 +191,7 @@ fn run(ws: &Path, args: &Args, registry: &Registry) -> opentide_cli::commands::R
             proxy: None,
             version: "9.9.9",
             interrupted: &never,
+            now: jiff::Timestamp::now(),
         },
         registry,
     ))
@@ -678,6 +679,7 @@ fn a_tenants_identifiers_are_masked_in_every_value_a_report_prints() {
             proxy: None,
             version: "9.9.9",
             interrupted: &never,
+            now: jiff::Timestamp::now(),
         },
         &failing(AuditError::answered(403), true),
     )

@@ -1,0 +1,379 @@
+//! A rule's exclusions as a deploy takes them: the run's entries, the plan's
+//! rows and what is compiled into a rule. The compiler itself is
+//! [`opentide_workspace::exclusions`], re-exported here, which `validate` and
+//! the language server call too.
+//!
+//! Verus: out of scope (rule 3): lays out a plan's rows and picks a run's entries by name
+
+use std::path::Path;
+
+use opentide_core::codes;
+use opentide_schema::configuration::exclusions::WorkspaceExclusions;
+use opentide_schema::objects::platform::Exclusion;
+use opentide_schema::objects::platform::exclusion;
+use opentide_schema::platforms::PlatformId;
+use opentide_workspace::FileSystem;
+use opentide_workspace::state::exclusions::{self as state, Applied, Record};
+
+pub use opentide_workspace::exclusions::{
+    FileEntry, Finding, RULE_SOURCE, Status, Target, WORKSPACE_SOURCE, applies, compile,
+    compile_with, compile_written, compiles, described, read, refusal, status, targeting,
+};
+
+use crate::json::{Json, Object};
+
+/// The UTC date of `at`: a run's date.
+pub fn day(at: jiff::Timestamp) -> jiff::civil::Date {
+    jiff::tz::TimeZone::UTC.to_datetime(at).date()
+}
+
+/// The `exclusions` a rule's block for `platform` writes.
+fn written(rule: &Json, platform: PlatformId) -> Option<&Json> {
+    rule.get("configurations")
+        .and_then(|configurations| configurations.get(platform.as_str()))
+        .and_then(|block| block.get("exclusions"))
+        .filter(|written| !written.is_null())
+}
+
+/// The block `rule`'s document holds for `platform`.
+fn block_of<'j>(rule: &'j Json, platform: &str) -> Option<&'j Json> {
+    rule.get("configurations")
+        .and_then(|configurations| configurations.get(platform))
+}
+
+/// The `exclusions` of a plan's row (exclusions 1.0, "Applying at deploy"):
+/// each entry of `rule`'s `platform` block, then each of `file` that targets
+/// it, that reaches `tenant`, by name, with what it does there on `date`.
+/// Empty for a platform that compiles none; a list or a file that does not
+/// read adds nothing (its rule fails to compile).
+pub fn listed(
+    rule: &Json,
+    platform: PlatformId,
+    tenant: Option<&str>,
+    date: jiff::civil::Date,
+    file: &WorkspaceExclusions,
+) -> Vec<Json> {
+    if !compiles(platform) {
+        return Vec::new();
+    }
+    let mode = opentide_schema::platforms::Platform::of(platform)
+        .exclusions
+        .mode_name();
+    let mut entries = read(written(rule, platform), platform).unwrap_or_default();
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    let uuid = rule
+        .get("metadata")
+        .and_then(|metadata| metadata.get("uuid"))
+        .and_then(Json::as_str)
+        .unwrap_or_default();
+    let block = block_of(rule, platform.as_str());
+    let shared = targeting(file, uuid, block, platform.as_str()).unwrap_or_default();
+    entries
+        .into_iter()
+        .map(|entry| (RULE_SOURCE, entry))
+        .chain(
+            shared
+                .into_iter()
+                .map(|entry| (WORKSPACE_SOURCE, entry.exclusion)),
+        )
+        .filter_map(|(source, entry)| {
+            let status = status(&entry, tenant, date)?;
+            let mut row = Object::new();
+            row.insert("name".into(), entry.name.into());
+            row.insert("source".into(), source.into());
+            row.insert("mode".into(), mode.into());
+            row.insert("status".into(), status.as_str().into());
+            row.insert(
+                "expires".into(),
+                entry.expires.map_or(Json::Null, Json::Str),
+            );
+            row.insert("reason".into(), entry.reason.into());
+            row.insert("owner".into(), entry.owner.into());
+            Some(Json::Object(row))
+        })
+        .collect()
+}
+
+/// Adds `exclusions` ([`listed`]) to each row of a plan's `changes` that has
+/// some: `rule_of` gives the document of the rule a row names. A deletion
+/// compiles nothing, so its row lists nothing.
+pub fn annotate(
+    rows: &mut [Json],
+    date: jiff::civil::Date,
+    file: &WorkspaceExclusions,
+    rule_of: &dyn Fn(&str) -> Option<Json>,
+) {
+    for row in rows {
+        let text = |key: &str| row.get(key).and_then(Json::as_str);
+        if text("action") == Some("delete") {
+            continue;
+        }
+        let Some(platform) = text("platform").and_then(PlatformId::parse) else {
+            continue;
+        };
+        let Some(rule) = text("uuid").and_then(rule_of) else {
+            continue;
+        };
+        let found = listed(&rule, platform, text("tenant"), date, file);
+        if found.is_empty() {
+            continue;
+        }
+        if let Json::Object(row) = row {
+            row.insert("exclusions".into(), Json::Array(found));
+        }
+    }
+}
+
+/// One entry a deploy compiled into a rule, as the record of applied
+/// exclusions needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Compiled {
+    /// Its name.
+    pub name: String,
+    /// Its `expires`, when it has one.
+    pub expires: Option<String>,
+    /// What its digest covers (exclusions 1.0, "The record"): the compact,
+    /// key-sorted JSON of its `match`, or of its `raw` and `let`, as written.
+    pub content: String,
+    /// It is an entry of `exclusions.toml`, not of the rule.
+    pub workspace: bool,
+}
+
+/// The entries of `written`, the `exclusions` of a `platform` block, that a
+/// deploy on `date` compiles for `tenant`, by name.
+///
+/// # Errors
+///
+/// [`read`]'s.
+pub fn compiled_entries(
+    written: Option<&Json>,
+    platform: PlatformId,
+    tenant: &str,
+    date: jiff::civil::Date,
+) -> Result<Vec<Compiled>, Vec<Finding>> {
+    let entries = read(written, platform)?;
+    let items: &[Json] = match written {
+        Some(Json::Array(items)) => items,
+        _ => &[],
+    };
+    let mut found: Vec<Compiled> = entries
+        .iter()
+        .filter(|entry| applies(entry, tenant, date))
+        .map(|entry| Compiled {
+            name: entry.name.clone(),
+            expires: entry.expires.clone(),
+            content: items
+                .iter()
+                .find(|item| item.get("name").and_then(Json::as_str) == Some(&entry.name))
+                .map(content)
+                .unwrap_or_default(),
+            workspace: false,
+        })
+        .collect();
+    found.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(found)
+}
+
+/// [`compiled_entries`] of the block `rule` holds for `platform`, on the
+/// run's date, then the entries of `exclusions.toml` that apply to it.
+///
+/// # Errors
+///
+/// [`read`]'s and [`targeting`]'s.
+pub fn compiled_block(
+    cx: &crate::Context<'_>,
+    rule: &crate::rule::Rule,
+    platform: PlatformId,
+    tenant: &str,
+) -> Result<Vec<Compiled>, Vec<Finding>> {
+    let mut found = compiled_entries(block_written(rule, platform), platform, tenant, cx.today)?;
+    found.extend(
+        shared(cx, rule, platform.as_str())?
+            .into_iter()
+            .filter(|entry| applies(&entry.exclusion, tenant, cx.today))
+            .map(|entry| Compiled {
+                name: entry.exclusion.name,
+                expires: entry.exclusion.expires,
+                content: entry.content,
+                workspace: true,
+            }),
+    );
+    Ok(found)
+}
+
+/// [`targeting`] of `rule`'s `platform` block with the run's file.
+///
+/// # Errors
+///
+/// [`targeting`]'s.
+pub fn shared(
+    cx: &crate::Context<'_>,
+    rule: &crate::rule::Rule,
+    platform: &str,
+) -> Result<Vec<FileEntry>, Vec<Finding>> {
+    targeting(
+        &cx.config.exclusions,
+        &rule.uuid,
+        rule.block(platform),
+        platform,
+    )
+}
+
+/// Why a deploy must not send `rule` to `tenant` of a `platform` whose
+/// exclusions do not compile ([`refusal`]), if it must not: an entry applies there, which would
+/// be dropped, or `exclusions.toml` is faulty (exclusions 1.0, "An entry that
+/// applies and cannot be compiled"). `None` for a platform that compiles
+/// them: its compiler refuses what it cannot write.
+pub fn unsupported(
+    cx: &crate::Context<'_>,
+    rule: &crate::rule::Rule,
+    platform: &str,
+    tenant: &str,
+) -> Option<Finding> {
+    let block = rule.block(platform)?;
+    let why = refusal(platform, Some(block))?;
+    let shared = match shared(cx, rule, platform) {
+        Ok(shared) => shared,
+        Err(findings) => return findings.into_iter().next(),
+    };
+    let own = block
+        .get("exclusions")
+        .filter(|written| !written.is_null())
+        .and_then(|written| crate::typed::json_node(written).ok())
+        .map(|node| exclusion::read(node.node(), platform).entries)
+        .unwrap_or_default();
+    let mut names: Vec<String> = own
+        .into_iter()
+        .map(|entry| entry.exclusion)
+        .chain(shared.into_iter().map(|entry| entry.exclusion))
+        .filter(|entry| applies(entry, tenant, cx.today))
+        .map(|entry| format!("`{}`", entry.name))
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    names.sort();
+    Some(Finding {
+        code: codes::EXCLUSION_UNSUPPORTED,
+        index: None,
+        message: format!(
+            "{why}, so {} would not apply on tenant {tenant}",
+            names.join(", ")
+        ),
+    })
+}
+
+fn block_written(rule: &crate::rule::Rule, platform: PlatformId) -> Option<&Json> {
+    rule.block(platform.as_str())
+        .and_then(|block| block.get("exclusions"))
+        .filter(|written| !written.is_null())
+}
+
+/// What the record of applied exclusions holds of the rule `uuid` on `tenant`
+/// of `platform`, under the workspace `root`: nothing when there is no record.
+///
+/// # Errors
+///
+/// The record is there and does not read.
+pub fn recorded(
+    fs: &dyn FileSystem,
+    root: &Path,
+    uuid: &str,
+    platform: &str,
+    tenant: &str,
+) -> Result<Vec<Applied>, String> {
+    match fs.read(&state::path(root, uuid)) {
+        Ok(bytes) => {
+            Record::parse(&bytes, uuid).map(|record| record.get(platform, tenant).to_vec())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Whether the query `tenant` holds for `rule` may hold a compiled exclusion,
+/// so that it must not be written back into the rule (drift, "The
+/// expectation"): the rule's block or an entry of `file` that targets it has
+/// one, in force or not, or the record under `root` says the tenant was sent
+/// one. A file or a record that does not read may hold one.
+pub fn may_be_held_compiled(
+    file: &WorkspaceExclusions,
+    fs: &dyn FileSystem,
+    root: &Path,
+    rule: &Json,
+    uuid: &str,
+    platform: PlatformId,
+    tenant: &str,
+) -> bool {
+    written(rule, platform).is_some()
+        || !targeting(
+            file,
+            uuid,
+            block_of(rule, platform.as_str()),
+            platform.as_str(),
+        )
+        .is_ok_and(|entries| entries.is_empty())
+        || !recorded(fs, root, uuid, platform.as_str(), tenant).is_ok_and(|held| held.is_empty())
+}
+
+/// The text of an entry that its digest covers. `serde_json`'s map holds its
+/// keys in order, and its compact writer keeps non-ASCII text as it is.
+pub fn content(entry: &Json) -> String {
+    let covered: serde_json::Map<String, serde_json::Value> = ["match", "raw", "let"]
+        .into_iter()
+        .filter_map(|key| {
+            let value = serde_json::to_value(entry.get(key)?).ok()?;
+            Some((key.to_owned(), value))
+        })
+        .collect();
+    serde_json::Value::Object(covered).to_string()
+}
+
+/// What the `platform` block of `rule` takes its entries in.
+pub fn target(rule: &crate::rule::Rule, platform: PlatformId) -> Target {
+    Target::of(
+        platform,
+        rule.block(platform.as_str()),
+        opentide_workspace::exclusions::rule_label(Some(&rule.name), &rule.uuid),
+    )
+}
+
+/// [`compile_written`] of the block `rule` holds for `platform`, on the
+/// run's date ([`crate::Context::today`]).
+pub(crate) fn compile_block(
+    cx: &crate::Context<'_>,
+    rule: &crate::rule::Rule,
+    base: &str,
+    platform: PlatformId,
+    tenant: &str,
+) -> Result<String, Vec<Finding>> {
+    let entries = read(block_written(rule, platform), platform)?;
+    let shared: Vec<Exclusion> = shared(cx, rule, platform.as_str())?
+        .into_iter()
+        .map(|entry| entry.exclusion)
+        .collect();
+    let target = target(rule, platform);
+    compile_with(base, &entries, &shared, &target, tenant, cx.today)
+}
+
+/// The compile failure of `findings` for the `platform` block, at the first
+/// finding's entry.
+pub(crate) fn refused(
+    display: &str,
+    platform: &str,
+    findings: &[Finding],
+) -> crate::rule::CompileError {
+    let mut error = crate::rule::CompileError::failed(display, &described(findings));
+    error.hint = Some(crate::typed::REFUSED_HINT.to_owned());
+    let index = findings.first().and_then(|finding| finding.index);
+    let mut field = vec!["configurations", platform, "exclusions"];
+    let index = index.map(|index| index.to_string());
+    field.extend(index.as_deref());
+    error.at(&field)
+}
+
+pub mod hygiene;
+pub mod select;
+
+#[cfg(test)]
+mod tests;

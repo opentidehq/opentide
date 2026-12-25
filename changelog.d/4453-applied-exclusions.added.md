@@ -1,0 +1,3 @@
+- **Deploy shows which exclusions apply, and records what each tenant holds** ([#4453](https://github.com/opentidehq/opentide/issues/4453)). The plan, the dry run and `--json` list each rule's exclusions per tenant: applied, expired or disabled, and until when. A deploy that saves deployment state also writes them to `.opentide/states/exclusions/`. Commit that folder with the deployment state.
+  - A pipeline that `setup ci` wrote needs writing again to commit the folder.
+  - Two entries of one rule that apply together under one name now fail the rule (`exclusion_duplicate`).

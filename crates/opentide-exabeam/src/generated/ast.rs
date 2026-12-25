@@ -1200,9 +1200,13 @@ impl FieldTerm {
             &[T![:], T![=], T![==], T![!=], T![<], T![>], T![<=], T![>=]],
         )
     }
-    /// The token child.
+    /// The token child, after `operator`.
     pub fn comparison(&self) -> Option<SyntaxToken> {
-        support::token_in(&self.syntax, &[T![<], T![>], T![<=], T![>=]])
+        support::token_between(
+            &self.syntax,
+            support::after(self.operator())..support::END,
+            &[T![<], T![>], T![<=], T![>=]],
+        )
     }
     /// The token child.
     pub fn scalar(&self) -> Option<SyntaxToken> {
@@ -1304,9 +1308,13 @@ impl Call {
     pub fn l_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T!['('])
     }
-    /// The token children, in order.
+    /// The token children, in order, after `l_paren_token`.
     pub fn arguments(&self) -> Vec<SyntaxToken> {
-        support::tokens_in(&self.syntax, &[T![string], T![word], T![,]])
+        support::tokens_between(
+            &self.syntax,
+            support::after(self.l_paren_token())..support::END,
+            &[T![string], T![word], T![,]],
+        )
     }
     /// The token child.
     pub fn r_paren_token(&self) -> Option<SyntaxToken> {

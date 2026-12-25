@@ -922,6 +922,14 @@ fn platforms(workspace: &Workspace) -> Json {
                         opentide_schema::platforms::get(name)
                             .map_or(Json::Null, |platform| backtest_json(platform.backtest)),
                     ),
+                    (
+                        "exclusions",
+                        opentide_schema::platforms::get(name).map_or(Json::Null, |platform| {
+                            serialised(&opentide_workspace::info::ExclusionInfo::of(
+                                platform.exclusions,
+                            ))
+                        }),
+                    ),
                 ])
             })
             .collect(),
@@ -932,7 +940,12 @@ fn platforms(workspace: &Workspace) -> Json {
 /// `opentide info --json` prints ([`opentide_workspace::info::BacktestInfo`]),
 /// so the two documents cannot drift apart.
 fn backtest_json(support: opentide_schema::platforms::BacktestSupport) -> Json {
-    serde_json::to_string(&opentide_workspace::info::BacktestInfo::of(support))
+    serialised(&opentide_workspace::info::BacktestInfo::of(support))
+}
+
+/// `value` as `opentide info --json` writes it.
+fn serialised(value: &impl serde::Serialize) -> Json {
+    serde_json::to_string(value)
         .ok()
         .and_then(|text| Json::parse(&text).ok())
         .unwrap_or(Json::Null)

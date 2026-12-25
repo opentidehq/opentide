@@ -1603,9 +1603,13 @@ impl Aggregation {
     pub fn l_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T!['('])
     }
-    /// The token child.
+    /// The token child, before `r_paren_token`.
     pub fn field(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![name])
+        support::token_between(
+            &self.syntax,
+            support::START..support::before(self.r_paren_token()),
+            &[T![name]],
+        )
     }
     /// The token child.
     pub fn r_paren_token(&self) -> Option<SyntaxToken> {
@@ -1615,9 +1619,13 @@ impl Aggregation {
     pub fn by_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![by])
     }
-    /// The token child.
+    /// The token child, after `by_token`.
     pub fn group(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![name])
+        support::token_between(
+            &self.syntax,
+            support::after(self.by_token())..support::END,
+            &[T![name]],
+        )
     }
     /// The token child.
     pub fn comparison(&self) -> Option<SyntaxToken> {

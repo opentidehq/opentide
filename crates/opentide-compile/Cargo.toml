@@ -15,7 +15,7 @@ readme = "../COMPONENT.md"
 workspace = true
 
 [dependencies]
-opentide-core = { workspace = true, features = ["shell"] }
+opentide-core = { workspace = true, features = ["digest", "shell"] }
 # `requests_document_id`: whether the backtest knows an ES|QL alert's document (#4688).
 opentide-esql.workspace = true
 # `kql_string`, the one KQL string literal writer (#2920).
@@ -121,6 +121,11 @@ name = "modifiers"
 harness = false
 
 [dev-dependencies]
+# The exclusion goldens pass their language's check.
+opentide-lucene.workspace = true
+opentide-datadog.workspace = true
+opentide-esql.workspace = true
+opentide-yaral.workspace = true
 # The pages' escapers, held against a Markdown parser (#2800-#2802).
 proptest.workspace = true
 pulldown-cmark.workspace = true

@@ -49,7 +49,12 @@ impl Status {
     /// Whether the run failed: the one test `ok`, the exit code's default
     /// and the outcome's kind all share.
     pub fn is_failed(&self) -> bool {
-        matches!(self, Status::Failed)
+        match self {
+            Status::Failed => true,
+            // `opentide exclusions hygiene`'s run that could not judge.
+            Status::Other(text) => text == "error",
+            _ => false,
+        }
     }
 
     /// The status `text` is: a known one, else [`Status::Other`] with the

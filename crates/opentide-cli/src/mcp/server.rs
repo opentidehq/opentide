@@ -617,7 +617,7 @@ mod tests {
     #[test]
     fn every_tool_has_a_title_and_annotations() {
         let manifest = Manifest::load("1.2.3");
-        assert_eq!(manifest.tools.tools.len(), 12);
+        assert_eq!(manifest.tools.tools.len(), 14);
         for tool in &manifest.tools.tools {
             let name = &tool.name;
             assert!(
@@ -665,6 +665,8 @@ mod tests {
             "explain",
             "explain_query",
             "deployment_status",
+            "list_exclusions",
+            "explain_exclusions",
         ] {
             let hints = hints_of(name);
             assert_eq!(hints.read_only_hint, Some(true), "{name}");
@@ -738,10 +740,10 @@ mod tests {
                 .map(|tool| tool.name.to_string())
                 .collect()
         };
-        assert_eq!(names(false).len(), 12);
+        assert_eq!(names(false).len(), 14);
         assert!(!names(false).contains(&"backtest_rule".to_owned()));
         let listed = names(true);
-        assert_eq!(listed.len(), 13);
+        assert_eq!(listed.len(), 15);
         assert_eq!(listed.last().map(String::as_str), Some("backtest_rule"));
         // The registry says a backtest has shipped: the server lists the tool.
         assert!(super::super::backtest::advertised());
@@ -749,7 +751,7 @@ mod tests {
             listed_tools(&manifest.tools, super::super::backtest::advertised())
                 .tools
                 .len(),
-            13
+            15
         );
         // The definition reads, and is the tool's own.
         let definition = super::super::backtest::definition();

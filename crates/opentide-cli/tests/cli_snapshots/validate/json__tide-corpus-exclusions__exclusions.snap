@@ -1,0 +1,240 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: validate/json/tide-corpus-exclusions/exclusions
+---
+args: opentide --json validate
+exit: 1
+
+━━━ stdout · json, 1 lines
+{
+  "checks": {
+    "configuration": {
+      "check": "configuration",
+      "status": "passed"
+    },
+    "id-uniqueness": {
+      "check": "id-uniqueness",
+      "status": "passed"
+    },
+    "queries": {
+      "check": "queries",
+      "status": "passed"
+    },
+    "schema": {
+      "check": "schema",
+      "status": "failed"
+    },
+    "uuid-format": {
+      "check": "uuid-format",
+      "status": "passed"
+    }
+  },
+  "command": "validate",
+  "duration_ms": 0,
+  "error": "Validation failed",
+  "exit_code": 1,
+  "failure": {
+    "argument": null,
+    "code": "issues_found",
+    "crash_log": null,
+    "message": "Validation failed",
+    "suggestion": null
+  },
+  "message": "Validation failed",
+  "next_actions": [
+    {
+      "command": "opentide --json explain exclusion_invalid",
+      "reason": "how to fix it"
+    },
+    {
+      "command": "opentide --json validate",
+      "reason": "check again"
+    }
+  ],
+  "ok": false,
+  "report": {
+    "issues": [
+      {
+        "code": "exclusion_invalid",
+        "column": 17,
+        "context": {},
+        "end_column": 56,
+        "end_line": 35,
+        "explain": "opentide explain exclusion_invalid",
+        "field_path": [
+          "configurations",
+          "sentinel",
+          "exclusions",
+          "0",
+          "match",
+          "0"
+        ],
+        "file_path": "<WS>/objects/rules/rule-0001-sentinel-kql.yaml",
+        "fix": null,
+        "help": null,
+        "line": 35,
+        "message": "a condition has exactly one operator (is, contains, starts_with, ends_with, cidr), found 2",
+        "object_type": "rule",
+        "object_uuid": "00000000-0000-4000-8003-000000000001",
+        "path": "objects/rules/rule-0001-sentinel-kql.yaml",
+        "severity": "error",
+        "suggestion": null,
+        "yaml_line": 34
+      },
+      {
+        "code": "exclusion_duplicate",
+        "column": 15,
+        "context": {},
+        "end_column": 20,
+        "end_line": 40,
+        "explain": "opentide explain exclusion_duplicate",
+        "field_path": [
+          "configurations",
+          "sentinel",
+          "exclusions",
+          "2",
+          "name"
+        ],
+        "file_path": "<WS>/objects/rules/rule-0001-sentinel-kql.yaml",
+        "fix": null,
+        "help": null,
+        "line": 40,
+        "message": "exclusion `twice` is written twice in this block",
+        "object_type": "rule",
+        "object_uuid": "00000000-0000-4000-8003-000000000001",
+        "path": "objects/rules/rule-0001-sentinel-kql.yaml",
+        "severity": "error",
+        "suggestion": null,
+        "yaml_line": 39
+      },
+      {
+        "code": "exclusion_missing_expiry",
+        "column": 9,
+        "context": {},
+        "end_column": 10,
+        "end_line": 44,
+        "explain": "opentide explain exclusion_missing_expiry",
+        "field_path": [
+          "configurations",
+          "sentinel",
+          "exclusions",
+          "3"
+        ],
+        "file_path": "<WS>/objects/rules/rule-0001-sentinel-kql.yaml",
+        "fix": null,
+        "help": null,
+        "line": 44,
+        "message": "exclusion `scoped` is scoped to tenants, so it needs `expires` (YYYY-MM-DD)",
+        "object_type": "rule",
+        "object_uuid": "00000000-0000-4000-8003-000000000001",
+        "path": "objects/rules/rule-0001-sentinel-kql.yaml",
+        "severity": "error",
+        "suggestion": null,
+        "yaml_line": 43
+      },
+      {
+        "code": "exclusion_unknown_tenant",
+        "column": 9,
+        "context": {},
+        "end_column": 16,
+        "end_line": 48,
+        "explain": "opentide explain exclusion_unknown_tenant",
+        "field_path": [
+          "configurations",
+          "sentinel",
+          "exclusions",
+          "3",
+          "tenants"
+        ],
+        "file_path": "<WS>/objects/rules/rule-0001-sentinel-kql.yaml",
+        "fix": null,
+        "help": null,
+        "line": 48,
+        "message": "exclusion `scoped` names tenant \"nowhere\", which sentinel does not have (none is configured)",
+        "object_type": "rule",
+        "object_uuid": "00000000-0000-4000-8003-000000000001",
+        "path": "objects/rules/rule-0001-sentinel-kql.yaml",
+        "severity": "error",
+        "suggestion": null,
+        "yaml_line": 47
+      },
+      {
+        "code": "exclusion_lifetime",
+        "column": 18,
+        "context": {},
+        "end_column": 28,
+        "end_line": 53,
+        "explain": "opentide explain exclusion_lifetime",
+        "field_path": [
+          "configurations",
+          "sentinel",
+          "exclusions",
+          "4",
+          "expires"
+        ],
+        "file_path": "<WS>/objects/rules/rule-0001-sentinel-kql.yaml",
+        "fix": null,
+        "help": null,
+        "line": 53,
+        "message": "exclusion `forever` expires 2999-01-01, more than 365 days after <TODAY>",
+        "object_type": "rule",
+        "object_uuid": "00000000-0000-4000-8003-000000000001",
+        "path": "objects/rules/rule-0001-sentinel-kql.yaml",
+        "severity": "error",
+        "suggestion": null,
+        "yaml_line": 52
+      },
+      {
+        "code": "exclusion_let",
+        "column": 9,
+        "context": {},
+        "end_column": 12,
+        "end_line": 58,
+        "explain": "opentide explain exclusion_let",
+        "field_path": [
+          "configurations",
+          "sentinel",
+          "exclusions",
+          "5",
+          "let"
+        ],
+        "file_path": "<WS>/objects/rules/rule-0001-sentinel-kql.yaml",
+        "fix": null,
+        "help": null,
+        "line": 58,
+        "message": "exclusion `listed`: `let` L is not a string, number or boolean",
+        "object_type": "rule",
+        "object_uuid": "00000000-0000-4000-8003-000000000001",
+        "path": "objects/rules/rule-0001-sentinel-kql.yaml",
+        "severity": "error",
+        "suggestion": null,
+        "yaml_line": 57
+      }
+    ],
+    "ok": false,
+    "stats": {
+      "id_workers": "<CORES>",
+      "object_workers": "<CORES>",
+      "objects_checked": 12,
+      "parallel": "<CORES>",
+      "queries_checked": 10,
+      "wall_ms": 0.0,
+      "workers": "<CORES>"
+    },
+    "warnings": []
+  },
+  "schema_version": 1,
+  "status": "failed",
+  "summary": {
+    "errors": 6,
+    "files": 1,
+    "fixable": 0,
+    "objects": 12,
+    "queries": 10,
+    "warning_files": 0,
+    "warnings": 0
+  },
+  "workspace": "<WS>"
+}
+
+━━━ stderr · empty

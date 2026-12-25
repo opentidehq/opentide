@@ -1,0 +1,3 @@
+- **`opentide info` says how each platform takes exclusions** ([#4465](https://github.com/opentidehq/opentide/issues/4465)). `opentide info --json` and the MCP resource `opentide://platforms` print `platforms[].exclusions`: its `mode` (`inline`, `native` or `unsupported`) and its `state` (`available`, `pending` or `unsupported`).
+  - `exclusion_unsupported` now says whether the platform, or the kind of rule, cannot take exclusions, or this opentide does not compile them yet.
+  - `opentide query --rule` and `opentide validate query --live` no longer run a rule's query without an exclusion of its own that applies on a platform that compiles none.

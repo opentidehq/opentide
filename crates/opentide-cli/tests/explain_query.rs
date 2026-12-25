@@ -238,6 +238,74 @@ fn a_splunk_macro_is_read_from_the_workspace() {
     assert!(one["module"].to_string().contains("\"root\""), "{one}");
 }
 
+/// A rule is explained with the exclusions that its deploy to the tenant writes,
+/// its own and those of `exclusions.toml`; one that does not apply is not there.
+#[test]
+fn a_rule_has_the_exclusions_of_its_tenant() {
+    let (_scratch, ws) = corpus();
+    write(
+        &ws,
+        ".opentide/configurations/platforms/sentinel.toml",
+        "[[tenants]]\nname = \"lab\"\n[[tenants]]\nname = \"soc\"\n",
+    );
+    let file = "objects/rules/rule-0001-sentinel-kql.yaml";
+    let rule = std::fs::read_to_string(ws.join(file)).unwrap();
+    let entry = |name: &str, more: &str| {
+        format!(
+            "      - name: {name}\n        reason: r\n        owner: o\n{more}        match:\n          - field: Account\n            is: {name}-host\n"
+        )
+    };
+    let exclusions = [
+        entry("every", ""),
+        entry(
+            "ours",
+            "        expires: 2999-01-01\n        tenants: [lab]\n",
+        ),
+        entry("past", "        expires: 2020-01-01\n"),
+    ]
+    .concat();
+    write(
+        &ws,
+        file,
+        &rule.replace(
+            "    scheduling:\n",
+            &format!("    exclusions:\n{exclusions}    scheduling:\n"),
+        ),
+    );
+    let told = |tenant: &[&str]| {
+        let words = [&["--file", file], tenant].concat();
+        let (document, code) = document(&ws, &words);
+        assert_eq!(code, 0, "{document}");
+        let one = &document["queries"][0];
+        let module = one["module"].to_string();
+        let has: Vec<&str> = ["every", "ours", "past"]
+            .into_iter()
+            .filter(|name| module.contains(&format!("{name}-host")))
+            .collect();
+        (has, one["missing"].clone())
+    };
+    assert_eq!(
+        told(&["--tenant", "lab"]),
+        (vec!["every", "ours"], json!([]))
+    );
+    assert_eq!(told(&["--tenant", "soc"]), (vec!["every"], json!([])));
+    assert_eq!(
+        told(&[]),
+        (
+            vec!["every"],
+            json!(["the exclusions of some tenants: pass --tenant"])
+        )
+    );
+    // A file with an error excludes nobody knows what: nothing is explained without it.
+    write(
+        &ws,
+        ".opentide/configurations/exclusions.toml",
+        "[[exclusions]]\nname = 1\n",
+    );
+    let (document, code) = document(&ws, &["--file", file, "--tenant", "lab"]);
+    assert_eq!(code, 1, "{document}");
+}
+
 /// The options that name a query do not take the code of `opentide explain <code>`.
 #[test]
 fn a_code_is_still_explained() {

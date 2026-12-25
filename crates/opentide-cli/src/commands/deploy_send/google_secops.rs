@@ -112,6 +112,7 @@ impl Sender<'_, '_> {
         let request = match opentide_connectors::deploy::google_secops_request(
             self.compile,
             rule,
+            &tenant,
             action,
             strategy,
         ) {

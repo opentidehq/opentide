@@ -949,9 +949,10 @@ fn every_key() -> BTreeSet<String> {
         "incident",
         "incident.exclude_from_correlation",
         "exclusions",
-        "exclusions.query",
+        "exclusions.name",
         "exclusions.reason",
-        "exclusions.tenant",
+        "exclusions.owner",
+        "exclusions.expires",
         "exclusions.let",
     ]
     .into_iter()
@@ -977,7 +978,10 @@ fn the_complete_block_sets_every_key_of_the_field_tables() {
     found.retain(|path| {
         !path.starts_with("alert.custom_details.") && !path.starts_with("exclusions.let.")
     });
-    assert_eq!(found, every_key());
+    // The fixture's one exclusion is a `raw` entry scoped to a tenant.
+    let mut keys = every_key();
+    keys.extend(["exclusions.raw", "exclusions.tenants"].map(str::to_owned));
+    assert_eq!(found, keys);
 }
 
 /// The template with each commented line uncommented, its marks dropped.
@@ -1031,10 +1035,15 @@ fn the_template_carries_every_key_and_marks_the_beta_ones() {
     let root = load(&text);
     let mut found = BTreeSet::new();
     key_paths(root.node(), "", &mut found);
-    found.retain(|path| {
-        !path.starts_with("alert.custom_details.") && !path.starts_with("exclusions.let.")
-    });
-    assert_eq!(found, every_key(), "{text}");
+    found.retain(|path| !path.starts_with("alert.custom_details."));
+    // Its one exclusion is a `match` entry: `match` and `raw` do not go
+    // together, so `raw` and `let` are left out, as are `ticket` and `enabled`.
+    let mut keys = every_key();
+    keys.remove("exclusions.let");
+    keys.extend(
+        ["tenants", "match", "match.field", "match.is"].map(|key| format!("exclusions.{key}")),
+    );
+    assert_eq!(found, keys, "{text}");
     let (value, errors) = convert(root.node());
     assert!(errors.is_empty(), "{errors:?}\n{text}");
     assert!(value.is_some());

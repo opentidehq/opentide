@@ -277,6 +277,23 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`exabeam_unknown_value`](#exabeam_unknown_value) | An Exabeam `activity_type`, `subject` or `outcome` value is not one the Common Information Model lists. |
 | [`exabeam_unquoted_value`](#exabeam_unquoted_value) | An Exabeam field value is a bare word that is not a number, boolean, null, IP address or @field; Exabeam documents string values in double quotes. |
 | [`exabeam_wildcard_in_phrase`](#exabeam_wildcard_in_phrase) | A quoted Exabeam value with a space holds * or ?, which Exabeam does not expand inside a phrase. |
+| [`exclusion_adds_alerts`](#exclusion_adds_alerts) | An enabled, unexpired exclusion is on a rule whose form does not show that removing events can only remove alerts. An exclusion asks for fewer alerts, and on a rule that alerts because something is missing, too few or never seen before, it can raise one. |
+| [`exclusion_duplicate`](#exclusion_duplicate) | Two exclusions have the same `name`, so a finding or a deployment record could not say which one it means: twice in one block's `exclusions`, twice in one `exclusions.toml`, or in a block and in an entry of the file that targets it. |
+| [`exclusion_expired`](#exclusion_expired) | An exclusion's `expires` is past, so it is no longer applied: the next deploy of the rule sends the query without it. |
+| [`exclusion_expiring`](#exclusion_expiring) | An exclusion expires within 14 days; from the day after its `expires`, a deploy no longer applies it. |
+| [`exclusion_field`](#exclusion_field) | A condition's `field` is not a field name of the block's language. |
+| [`exclusion_invalid`](#exclusion_invalid) | An entry of a platform block's `exclusions` is not written as an exclusion, so nothing is compiled from the list. |
+| [`exclusion_let`](#exclusion_let) | A `let` of an exclusion cannot be written into the query. |
+| [`exclusion_lifetime`](#exclusion_lifetime) | An exclusion's `expires` is too far ahead to be reviewed. |
+| [`exclusion_missing_expiry`](#exclusion_missing_expiry) | An exclusion limited to some tenants, or an entry of `exclusions.toml`, has no `expires`. |
+| [`exclusion_not_a_filter`](#exclusion_not_a_filter) | The `raw` text of an exclusion does more than remove rows from the query. |
+| [`exclusion_operator_unsupported`](#exclusion_operator_unsupported) | An exclusion has an operator, a value or a `raw` that its platform cannot compile, or cannot compare without case. |
+| [`exclusion_query`](#exclusion_query) | The query compiled with an exclusion fails the KQL check, and the query without it passes. |
+| [`exclusion_state_unreadable`](#exclusion_state_unreadable) | A record of applied exclusions is not the JSON shape opentide writes, or its name is not its `object_uuid`. |
+| [`exclusion_targets`](#exclusion_targets) | An entry of `.opentide/configurations/exclusions.toml` names no rule: its `conditions` has neither `rules` nor `flags`. An exclusion for every rule of a platform would name a field many of their queries do not have. |
+| [`exclusion_unknown_tenant`](#exclusion_unknown_tenant) | An entry's `tenants` names a tenant that the platform's configuration does not list, so the exclusion would never apply there. For an entry of `exclusions.toml`, each name of `conditions.tenants` must be a tenant of at least one platform of `match`. |
+| [`exclusion_unsupported`](#exclusion_unsupported) | An enabled, unexpired exclusion is on a platform that does not compile exclusions yet, so its rule would deploy without it. |
+| [`exclusion_unused`](#exclusion_unused) | An entry of `.opentide/configurations/exclusions.toml` targets no rule block: no rule has a block for a platform of its `match` that meets its `rules`, `flags` and `status` conditions, so the entry removes nothing. |
 | [`external_id_in_rule`](#external_id_in_rule) | A rule still carries a vendor rule id key, which belongs in deployment state. |
 | [`external_id_shape`](#external_id_shape) | A vendor rule id in deployment state has the wrong form. |
 | [`falco_append_condition`](#falco_append_condition) | An appended condition has to start with `and` or `or`; a new rule's condition must not. |
@@ -502,7 +519,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`modifier_legacy_syntax`](#modifier_legacy_syntax) | A platform file's `[[modifiers]]` entry has a `modifications` table, which opentide no longer reads. Nothing in it is applied. |
 | [`name_invalid`](#name_invalid) | A `sharing.toml` block name is not 1-64 lowercase letters, digits, `-` or `_`. |
 | [`name_missing`](#name_missing) | An object has no `name`, so lint cannot derive its file name. |
-| [`needs_human_decision`](#needs_human_decision) | `migrate vocab-scope` left values that only a person can place. |
+| [`needs_human_decision`](#needs_human_decision) | `migrate` cannot finish a rewrite without a decision of yours: `migrate vocab-scope` left values that only a person can place, or an old exclusion entry needs an owner or an end. |
 | [`nested_object_file`](#nested_object_file) | A YAML file sits in a subfolder of an object folder, so it is not an object and no command reads it. |
 | [`no_tenant_reached`](#no_tenant_reached) | `validate query --live` sent no query, because no configured tenant takes the rules. |
 | [`not_a_configuration_file`](#not_a_configuration_file) | The file is not one opentide reads as configuration, or it has no configuration model to check it against. |
@@ -5615,6 +5632,580 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Exabeam Query Language reference](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html) describes the syntax and the commands the engine checks against.
 
+## exclusion_adds_alerts
+
+An enabled, unexpired exclusion is on a rule whose form does not show that removing events can only remove alerts. An exclusion asks for fewer alerts, and on a rule that alerts because something is missing, too few or never seen before, it can raise one.
+
+Severity: error. Reported by `opentide validate` (check `schema`), by the language server on the entry, and by a deploy, which fails the rule on that tenant before it sends anything.
+
+The message names the entry and the rule, the text of the rule that makes the entry unsafe, what would go wrong, and what to do instead. opentide judges the form of the rule, never the entry's values, and refuses a form it cannot read.
+
+### Which rules take an exclusion
+
+| Platform | Taken | Refused, among others |
+|---|---|---|
+| `microsoft_defender`, `crowdstrike`, `sentinel_one`, `carbon_black_cloud`, `harfanglab`, `sysdig` | every rule that takes exclusions: each alerts on a row, on an event, or on at least so many | |
+| `sentinel` | no `trigger`, an NRT rule, or `trigger.operator: GreaterThan` | `LessThan`, `Equal`, `NotEqual` |
+| `splunk` | a trigger on every result, or on a number that is `greater than` | the other comparators (`drops by` and `rises by` compare with an earlier run, which the filter changes too); a `custom` condition, which is a search of its own |
+| `elastic` | `query`, `threshold`, `threat_match` and `esql`; `eql` with no missing event (`![...]`), no `until` and no pipe; and an entry on a key | the other `eql` rules, and `new_terms` |
+| `google_secops` | a `condition` that neither negates the entry's event variable nor a group in parentheses, bounds a count only from below (`#e > 5`, `#e >= 5`), and reads an outcome variable of a rule with a `match` section only so, where it is one `count`, `count_distinct` or `max` | `!$e`, `#e = 0`, `#e < 3`, an outcome that is a sum, an average or a minimum |
+| `exabeam` | every threshold is a `count`, `unique_count` or `max` that is `more_than`, or a `value` | `less_than`; `min`, `sum` and `average` |
+| `datadog` | `threshold`, `sequence` and `third_party`, where every condition, of a case or a step, compares a query with a number by `>` or `>=`, and no query has a `sum` | `<`, `<=`, a query compared with a query; `new_value`, `anomaly` and `impossible_travel` |
+| `graylog` | no `aggregation`, or a condition of `count`, `card` and `max` by `>` or `>=` | `<`, `<=`, `==`, `NOT`, and the other functions |
+
+**An entry on a key.** On an Elastic `eql` sequence, a key is a field of the `by` right after `sequence`, which every step shares; on `new_terms`, a field of `new_terms.fields`. An entry whose `match` conditions are all on keys takes away everything about the values it names, the missing event and the history included, so it is taken, on a field that ECS defines with one value per event. A rule with an EQL pipe takes no entry, a key's included.
+
+### Example
+
+The entry, refused on a rule that asks for fewer than three results:
+
+```yaml
+configurations:
+  sentinel:
+    query: Heartbeat | where Computer startswith "dc-"
+    trigger:
+      operator: LessThan
+      threshold: 3
+    exclusions:
+      - name: lab-hosts
+        reason: The lab domain controllers are switched off at night.
+        owner: soc-platform
+        match: [{field: Computer, starts_with: dc-lab}]
+```
+
+### How to fix
+
+Change what the rule detects in its query, or put the entry where removing events can only remove alerts. A change to the query applies to every tenant and is reviewed as one. A `raw` filter in place of `match` is held to the same rule. For an entry of `exclusions.toml`, leaving the rule out of its `rules` or `flags` also answers the finding.
+
+#### Sentinel and Splunk triggers
+
+Move the test into the query and alert on more than 0 results. The entry then removes result rows, on a column the query returns.
+
+```yaml
+# Before
+query: Heartbeat | where Computer startswith "dc-" | distinct Computer
+trigger:
+  operator: LessThan
+  threshold: 3
+# After
+query: |
+  Heartbeat
+  | where Computer startswith "dc-"
+  | summarize Total = dcount(Computer)
+  | where Total < 3
+trigger:
+  operator: GreaterThan
+  threshold: 0
+```
+
+#### EQL missing events and `until`
+
+Write the exception on a step that has to happen, or exclude on a key.
+
+```yaml
+# Before: exclusions on source.ip
+query: |
+  sequence by user.name with maxspan=1h
+    [any where event.action == "user.mfa.factor.deactivate"]
+    ![any where event.action == "user.mfa.factor.activate"]
+# After
+query: |
+  sequence by user.name with maxspan=1h
+    [any where event.action == "user.mfa.factor.deactivate" and not cidrMatch(source.ip, "192.0.2.0/24")]
+    ![any where event.action == "user.mfa.factor.activate"]
+```
+
+#### EQL pipes
+
+A pipe such as `tail` picks other events in place of the excluded ones. Remove it.
+
+```yaml
+# Before
+query: process where process.name == "cmd.exe" | tail 5
+# After
+query: process where process.name == "cmd.exe"
+```
+
+#### `new_terms`
+
+The history loses the excluded events too, so a value seen only in them looks new. Exclude on a field of `new_terms.fields`.
+
+```yaml
+type: new_terms
+new_terms:
+  fields: [host.name]
+exclusions:
+  # Before: {field: source.ip, is: 192.0.2.7}
+  - name: build-host
+    reason: The build host runs new tools every day.
+    owner: soc-platform
+    match: [{field: host.name, is: build-01}]
+```
+
+#### Google SecOps negated and bounded events
+
+Exclude on an event variable the condition needs, not on the missing one.
+
+```yaml
+condition: $off and not $on
+exclusions:
+  # Before: {field: $on.principal.ip, is: 192.0.2.7}
+  - name: office
+    reason: The office network is expected.
+    owner: soc-platform
+    match: [{field: $off.principal.ip, is: 192.0.2.7}]
+```
+
+#### Counts from above, two counts compared, and `NOT`
+
+Fewer events is what such a rule can alert on. Take the source out of the rule's query, if the rule is not to watch it at all.
+
+```yaml
+# Before: exclusions on source
+query: source:vpn
+aggregation:
+  condition: count() == 0
+# After, with no exclusion
+query: source:vpn AND NOT source_host:lab
+aggregation:
+  condition: count() == 0
+```
+
+#### Averages, minimums and sums
+
+The statistic can rise when an event is taken away. Alert on a count or a maximum, or write the condition in the query.
+
+```yaml
+# Before
+aggregation:
+  condition: avg(bytes) > 1000000
+# After
+aggregation:
+  condition: max(bytes) > 1000000
+```
+
+#### Datadog `new_value`, `anomaly` and `impossible_travel`
+
+What is normal is learned without the excluded events, so normal events can look new. Write the condition in the query, if the rule is not to learn from those events at all.
+
+```yaml
+# Before: exclusions on @usr.id
+queries:
+  - query: source:auth
+    new_value: ['@network.client.ip']
+# After, with no exclusion
+queries:
+  - query: source:auth -@usr.id:svc_scanner
+    new_value: ['@network.client.ip']
+```
+
+## exclusion_duplicate
+
+Two exclusions have the same `name`, so a finding or a deployment record could not say which one it means: twice in one block's `exclusions`, twice in one `exclusions.toml`, or in a block and in an entry of the file that targets it.
+
+Severity: error. Reported by `opentide validate` (check `schema`).
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    match: [{field: Account, is: scanner}]
+  - name: scanner
+    reason: Second
+    owner: soc-platform
+    match: [{field: Account, is: probe}]
+```
+
+### How to fix
+
+Rename one, or merge them: `is` takes a list.
+
+## exclusion_expired
+
+An exclusion's `expires` is past, so it is no longer applied: the next deploy of the rule sends the query without it.
+
+Severity: warning. Reported by `opentide validate` (check `schema`).
+
+It does not fail `opentide validate`, with `--strict` either.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    expires: 2020-01-01
+    match: [{field: Account, is: scanner}]
+```
+
+### How to fix
+
+Delete the entry, or renew `expires` if the exclusion is still needed.
+
+## exclusion_expiring
+
+An exclusion expires within 14 days; from the day after its `expires`, a deploy no longer applies it.
+
+Severity: warning. Reported by `opentide validate` (check `schema`).
+
+It does not fail `opentide validate`, with `--strict` either.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    expires: 2027-01-05
+    match: [{field: Account, is: scanner}]
+```
+
+### How to fix
+
+Renew `expires` if the exclusion is still needed, or delete the entry.
+
+## exclusion_field
+
+A condition's `field` is not a field name of the block's language.
+
+Severity: error. Reported by `opentide validate` (check `schema`) and the language server.
+
+In a Sentinel or Defender block a field is a column of the query's result (`DeviceName`), or a property of a dynamic column (`AdditionalFields.user_agent`): letters, digits and `_`, not starting with a digit, with `.` between a column and its properties.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    match:
+      - field: "DeviceName) or (1==1"   # not a field name
+        is: scanner-01
+```
+
+### How to fix
+
+Name one column or property. A condition on an expression is a `raw` filter.
+
+## exclusion_invalid
+
+An entry of a platform block's `exclusions` is not written as an exclusion, so nothing is compiled from the list.
+
+Severity: error. Reported by `opentide validate` (check `schema`) and the language server.
+
+An entry is refused when:
+
+- **A key is missing or unknown.** `name`, `reason`, `owner` and one of `match` and `raw` are required.
+- **`name` does not match `^[a-z0-9][a-z0-9-]{0,62}$`.**
+- **It has both `match` and `raw`, or neither.**
+- **It is written in the form before exclusions 1.0,** with `query` or `tenant`. Neither key is read, and the rule does not deploy while it holds one.
+- **A condition does not have exactly one of `is`, `contains`, `starts_with`, `ends_with` and `cidr`,** or a value or list is empty. A string value holds no control character.
+- **A `cidr` network has host bits set (`10.20.0.7/24`) or is a `/0`.**
+- **`let` stands without `raw`,** or on a block whose language is not KQL.
+- **`expires` is not a `YYYY-MM-DD` date,** or `tenants` is an empty list.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    match:
+      - field: Account
+        is: scanner
+        contains: svc   # two operators
+```
+
+### How to fix
+
+Follow the message: give each condition one operator and the entry exactly one of `match` and `raw`.
+
+Rewrite a Sentinel or Defender entry that has `query` or `tenant`. `opentide migrate` does it for every rule; it is a dry run unless you add `--apply`:
+
+```bash
+opentide migrate --exclusions-owner <team> --exclusions-expire-in <n>d --apply
+```
+
+By hand:
+
+| Before | After |
+|--------|-------|
+| `query` | `raw`, the same text |
+| `tenant: a` | `tenants: [a]` |
+| `let` | `let`, unchanged |
+| no `name`, `owner` | add both (`migrate` writes `legacy-<n>` and the owner you give) |
+| no `expires` | add one when the entry has `tenants` |
+
+## exclusion_let
+
+A `let` of an exclusion cannot be written into the query.
+
+Severity: error. Reported by `opentide validate` (check `schema`).
+
+A binding is refused when:
+
+- its name is not a KQL identifier;
+- its value is not a string, number or boolean;
+- two entries that can apply to the same tenant bind the name to different values;
+- the query already declares the name.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    let: {Limit: [1, 2]}
+    raw: "| where Count > Limit"
+```
+
+### How to fix
+
+Give each binding one name and one scalar value.
+
+## exclusion_lifetime
+
+An exclusion's `expires` is too far ahead to be reviewed.
+
+Severity: error. Reported by `opentide validate` (check `schema`).
+
+The limit is 365 days after the date of the workspace's HEAD commit, or after today where there is none, as in the language server.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    expires: 2999-01-01
+    match: [{field: Account, is: scanner}]
+```
+
+### How to fix
+
+Set a date within a year, and renew it when it comes if the exclusion is still needed.
+
+## exclusion_missing_expiry
+
+An exclusion limited to some tenants, or an entry of `exclusions.toml`, has no `expires`.
+
+Severity: error. Reported by `opentide validate`: check `schema` for a rule's entry, `configuration` for an entry of `exclusions.toml`.
+
+A tenant-scoped exclusion is temporary by definition. One of a rule block without `tenants` may stay without a date; an entry of `exclusions.toml` always needs one.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    tenants: [prod]
+    match: [{field: Account, is: scanner}]
+```
+
+### How to fix
+
+Add `expires: YYYY-MM-DD`, the last day the exclusion applies.
+
+## exclusion_not_a_filter
+
+The `raw` text of an exclusion does more than remove rows from the query.
+
+Severity: error. Reported by `opentide validate` (check `schema`).
+
+Each stage must be `where`, `filter`, `search` or `join kind=leftanti`, and the text starts with `|`. No `let`, control command or second statement.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    raw: |
+      | project-away Account
+```
+
+### How to fix
+
+Write the exclusion as a filter stage, such as `| where Account != "scanner"`, or use `match`.
+
+## exclusion_operator_unsupported
+
+An exclusion has an operator, a value or a `raw` that its platform cannot compile, or cannot compare without case.
+
+Severity: error. Reported by `opentide validate` (check `schema`), and by a deploy for the rule on that tenant.
+
+opentide never compiles a filter that excludes more or less than the entry says.
+
+| Platform | Refused |
+|---|---|
+| Splunk | an IPv6 `cidr`; a value with `*` or a backtick, which `search` cannot escape |
+| Graylog | `cidr`; the analysed fields `message` and `full_message`; a value whose regular expression is longer than 1,000 characters |
+| Carbon Black Cloud | every string comparison (`is` with text, `contains`, `starts_with`, `ends_with`); `cidr` on a field that is no netconn address field (`netconn_ipv4`, `netconn_ipv6` and their `local`, `remote` and `proxy` forms), or of the other IP version |
+| Datadog | a string that has a letter: attributes compare case-sensitively |
+| Elastic | `raw` on a rule that is not `esql`; on such a rule, a field ECS types as `text` |
+| Google SecOps | `is: 0` and `is: false`, which a missing field equals |
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    match:
+      - field: CommandLine
+        contains: "scan*"
+```
+
+### How to fix
+
+Use an operator and a value the platform compares (its spec's "Exclusions" section), or write a `raw` filter in the rule.
+
+## exclusion_query
+
+The query compiled with an exclusion fails the KQL check, and the query without it passes.
+
+Severity: error. Reported by `opentide validate` (check `schema`).
+
+The message names the entry, the tenants and the first error of the compiled query.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    raw: "| where Account =="
+```
+
+### How to fix
+
+Fix the `raw` text so the query followed by it is valid KQL.
+
+## exclusion_state_unreadable
+
+A record of applied exclusions is not the JSON shape opentide writes, or its name is not its `object_uuid`.
+
+Severity: warning in `opentide deploy`, which goes on and replaces the file. In `opentide exclusions hygiene` and `opentide exclusions list` it is an error (exit 2): they cannot tell what is applied.
+
+### Example
+
+```json
+{"schema": "exclusions.state::1.0", "object_uuid": "00000000-0000-4000-8003-000000000010", "platforms": {}}
+```
+
+### How to fix
+
+After a deploy that warned: nothing, it rewrote the record with what it applied. Commit it. Where the hygiene job or `list` stopped: restore the file from git, or deploy the rule. The records of other tenants the file held are written again by the next deploy of the rule there.
+
+## exclusion_targets
+
+An entry of `.opentide/configurations/exclusions.toml` names no rule: its `conditions` has neither `rules` nor `flags`. An exclusion for every rule of a platform would name a field many of their queries do not have.
+
+Severity: error. Reported by `opentide validate` (checks `configuration` and `schema`). A deploy fails every rule while the file has an error.
+
+### Example
+
+```toml
+[[exclusions]]
+name = "qualys-scanner"
+reason = "The vulnerability scanner"
+owner = "soc"
+expires = 2027-03-31
+
+[exclusions.conditions]
+tenants = ["lab"]
+
+[[exclusions.match.sentinel]]
+field = "SourceIP"
+cidr = "10.20.0.0/24"
+```
+
+### How to fix
+
+Name the rules (`rules`, their UUIDs) or a flag they carry (`flags`):
+
+```toml
+[exclusions.conditions]
+flags = ["network-scan"]
+```
+
+## exclusion_unknown_tenant
+
+An entry's `tenants` names a tenant that the platform's configuration does not list, so the exclusion would never apply there. For an entry of `exclusions.toml`, each name of `conditions.tenants` must be a tenant of at least one platform of `match`.
+
+Severity: error. Reported by `opentide validate` (check `schema`).
+
+Judged for enabled platforms only.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    expires: 2027-03-31
+    tenants: [prdo]   # the file lists `prod`
+    match: [{field: Account, is: scanner}]
+```
+
+### How to fix
+
+Name a `[[tenants]]` entry of the platform's file, or leave `tenants` out to apply the exclusion to every tenant.
+
+## exclusion_unsupported
+
+An enabled, unexpired exclusion is on a platform that does not compile exclusions yet, so its rule would deploy without it.
+
+Severity: error. Reported by `opentide validate` (check `schema`).
+
+The message says why: the platform cannot take exclusions (Bitdefender, HarfangLab YARA rules, Elastic `machine_learning` rules), or this opentide does not compile the platform's exclusions yet. `opentide info --json` prints each platform's mode and state in `platforms[].exclusions`; Microsoft Sentinel and Microsoft Defender are `available`.
+
+### Example
+
+```yaml
+exclusions:
+  - name: scanner
+    reason: The vulnerability scanner signs in from these hosts
+    owner: soc-platform
+    match: [{field: user, is: scanner}]
+```
+
+### How to fix
+
+Write the filter in the block's `query`, or set `enabled: false` on the entry to keep it as a record.
+
+## exclusion_unused
+
+An entry of `.opentide/configurations/exclusions.toml` targets no rule block: no rule has a block for a platform of its `match` that meets its `rules`, `flags` and `status` conditions, so the entry removes nothing.
+
+Severity: warning. Reported by `opentide validate` (check `schema`).
+
+### Example
+
+```toml
+[exclusions.conditions]
+flags = ["network-scna"]
+```
+
+### How to fix
+
+Correct the UUID, flag or status, add the flag to the rules it is for, or delete the entry.
+
 ## external_id_in_rule
 
 A rule still carries a vendor rule id key, which belongs in deployment state.
@@ -9705,19 +10296,20 @@ Give the object a `name`. The file name is derived from it.
 
 ## needs_human_decision
 
-`migrate vocab-scope` left values that only a person can place.
+`migrate` cannot finish a rewrite without a decision of yours: `migrate vocab-scope` left values that only a person can place, or an old exclusion entry needs an owner or an end.
 
-Exit 2, as `failure.code`. The document lists the values.
+Exit 2, as `failure.code`. The document lists the values, or the options in `missing_options`.
 
 ### Example
 
 ```bash
 opentide migrate vocab-scope
+opentide migrate
 ```
 
 ### How to fix
 
-Edit each listed value by hand, then run the migration again.
+For `vocab-scope`, edit each listed value by hand, then run the migration again. For exclusions, run `opentide migrate` with `--exclusions-owner <team>` and, where a tenant's entry has no `expires`, `--exclusions-expire-in <n>d`; nothing is written until both are there.
 
 ## nested_object_file
 

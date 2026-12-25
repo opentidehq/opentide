@@ -24,7 +24,6 @@ use crate::Context;
 use crate::attack;
 use crate::deploy::{self, Write, strings};
 use crate::json::{Json, Object};
-use crate::kql;
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
@@ -34,6 +33,7 @@ use opentide_core::ids::{
 };
 #[cfg(verus_keep_ghost)]
 use opentide_core::yara::hex_value;
+use opentide_schema::platforms::PlatformId;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::char::{is_ascii_uppercase, to_ascii_lowercase};
@@ -406,14 +406,15 @@ fn body_of(
     body.insert("description".into(), rule.description().into());
     body.insert("status".into(), graph_status(cx, &block.status)?.into());
     let mut condition = Object::new();
-    let exclusions = block
-        .exclusions
-        .as_ref()
-        .and_then(|_| written.get("exclusions"));
-    condition.insert(
-        "queryText".into(),
-        kql::compile_query(&block.query, exclusions, tenant).into(),
-    );
+    let query = crate::exclusions::compile_block(
+        cx,
+        rule,
+        &block.query,
+        PlatformId::MicrosoftDefender,
+        tenant,
+    )
+    .map_err(|findings| crate::exclusions::refused(DISPLAY, "microsoft_defender", &findings))?;
+    condition.insert("queryText".into(), query.into());
     body.insert("queryCondition".into(), Json::Object(condition));
     let mut timing = Object::new();
     timing.insert(

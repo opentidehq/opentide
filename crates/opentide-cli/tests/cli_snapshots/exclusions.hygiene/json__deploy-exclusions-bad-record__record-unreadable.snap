@@ -1,0 +1,29 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: exclusions.hygiene/json/deploy-exclusions-bad-record/record-unreadable
+---
+args: opentide --json exclusions hygiene
+exit: 2
+
+━━━ stdout · json, 1 lines
+{
+  "command": "exclusions hygiene",
+  "duration_ms": 0,
+  "error": ".opentide/states/exclusions/00000000-0000-4000-8047-0000000000d1.json does not read: expected ident at line 1 column 2. Restore it from git, or delete it so that the next run re-arms its rule",
+  "exit_code": 2,
+  "failure": {
+    "argument": null,
+    "code": "exclusion_state_unreadable",
+    "crash_log": null,
+    "message": ".opentide/states/exclusions/00000000-0000-4000-8047-0000000000d1.json does not read: expected ident at line 1 column 2. Restore it from git, or delete it so that the next run re-arms its rule",
+    "suggestion": null
+  },
+  "message": ".opentide/states/exclusions/00000000-0000-4000-8047-0000000000d1.json does not read: expected ident at line 1 column 2. Restore it from git, or delete it so that the next run re-arms its rule",
+  "next_actions": [],
+  "ok": false,
+  "schema_version": 1,
+  "status": "error",
+  "summary": {}
+}
+
+━━━ stderr · empty

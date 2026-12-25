@@ -10,5 +10,6 @@ pub use opentide_workspace::catalogue::{
 };
 pub use opentide_workspace::coverage::TechniqueMatch as Coverage;
 pub use opentide_workspace::info::{
-    BacktestFidelity, BacktestInfo, BacktestState, PlatformInfo, Tenant, Variable,
+    BacktestFidelity, BacktestInfo, BacktestState, ExclusionInfo, ExclusionModeName,
+    ExclusionState, PlatformInfo, Tenant, Variable,
 };

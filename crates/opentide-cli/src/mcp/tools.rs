@@ -8,7 +8,7 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use super::args::Args;
-use super::{backtest, catalog, deploy, graph, queries};
+use super::{backtest, catalog, deploy, exclusions, graph, queries};
 use crate::env::Env;
 use crate::json::{Json, Object, document_text};
 
@@ -116,6 +116,8 @@ fn answer(name: &str, arguments: &Map<String, Value>, context: &Context<'_>) -> 
             let workspace = catalog::require(context)?;
             Ok(Payload::One(catalog::deployment_status(&workspace, &uuid)))
         })(),
+        "list_exclusions" => exclusions::list(&args, context).map(Payload::One),
+        "explain_exclusions" => exclusions::explain(&args, context).map(Payload::One),
         "validate_query" => (|| {
             let request = queries::QueryCheck {
                 query: args.required("query")?,
@@ -128,23 +130,7 @@ fn answer(name: &str, arguments: &Map<String, Value>, context: &Context<'_>) -> 
             queries::validate_query(&request, context).map(Payload::One)
         })(),
         "explain_query" => explain_query(&args, context).map(Payload::One),
-        "run_query" => (|| {
-            let request = queries::QueryRun {
-                query: args.required("query")?,
-                platform: args.required("platform")?,
-                tenant: args.string("tenant", "")?,
-                live: args.boolean("live", false)?,
-                rule: args.string("rule", "")?,
-                since: args.string("since", "24h")?,
-                limit: args.integer("limit", queries::MAX_QUERY_ROWS)?,
-                language: args.string("language", "")?,
-                index: args.string("index", "")?,
-            };
-            if let Some(problem) = &context.workspace_problem {
-                return Err(problem.clone());
-            }
-            queries::run_query(&request, context).map(Payload::One)
-        })(),
+        "run_query" => run_query(&args, context).map(Payload::One),
         "deploy_rule" => deploy_rule(&args, context).map(Payload::One),
         backtest::TOOL => backtest::tool(&args, context).map(Payload::One),
         other => return error_result(&format!("Unknown tool: {other}")),
@@ -156,6 +142,25 @@ fn answer(name: &str, arguments: &Map<String, Value>, context: &Context<'_>) -> 
         // A tool that raised is reported as an error result naming it.
         Err(message) => error_result(&format!("Error executing tool {name}: {message}")),
     }
+}
+
+/// `run_query`'s arguments, for a workspace that can be read.
+fn run_query(args: &Args<'_>, context: &Context<'_>) -> Result<Json, String> {
+    let request = queries::QueryRun {
+        query: args.required("query")?,
+        platform: args.required("platform")?,
+        tenant: args.string("tenant", "")?,
+        live: args.boolean("live", false)?,
+        rule: args.string("rule", "")?,
+        since: args.string("since", "24h")?,
+        limit: args.integer("limit", queries::MAX_QUERY_ROWS)?,
+        language: args.string("language", "")?,
+        index: args.string("index", "")?,
+    };
+    if let Some(problem) = &context.workspace_problem {
+        return Err(problem.clone());
+    }
+    queries::run_query(&request, context)
 }
 
 /// `explain_query`'s arguments: a query, or a rule.

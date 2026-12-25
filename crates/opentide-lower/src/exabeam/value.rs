@@ -792,7 +792,8 @@ impl Lowering<'_> {
             Predicate::test(of, op, vec![Term::text(value)], Truth::False).elements(Elements::Any)
         };
         if let Some(keyword) = value.keyword() {
-            return test(Term::row(), Op::Contains(Case::Exact.into()), &keyword);
+            return test(Term::row(), Op::Contains(Case::Exact.into()), &keyword)
+                .converted(As::Str);
         }
         let literal = value.literal();
         let unicode = !literal.is_ascii();
@@ -816,7 +817,8 @@ impl Lowering<'_> {
         }
         if !literal.chars().any(char::is_alphanumeric) {
             let why = self.profile.unknown("no_words");
-            let contains = test(Term::row(), Op::Contains(Case::Exact.into()), &literal);
+            let contains =
+                test(Term::row(), Op::Contains(Case::Exact.into()), &literal).converted(As::Str);
             let contains = self.placed(contains, at);
             let nothing = self.placed(Predicate::literal(Truth::False), at);
             return Predicate::open(&why, contains, nothing);

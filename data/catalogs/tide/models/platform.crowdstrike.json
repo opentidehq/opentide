@@ -22,6 +22,16 @@
       "type": "boolean",
       "default": false
     },
+    "exclusions": {
+      "description": "Matches this block's query leaves out, per tenant and until a date.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/Exclusion"
+      }
+    },
     "flags": {
       "description": "Platform flags.",
       "type": [
@@ -161,6 +171,186 @@
       "required": [
         "frequency",
         "lookback"
+      ]
+    },
+    "Exclusion": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "`false` keeps the entry without applying it.",
+          "type": "boolean",
+          "default": true
+        },
+        "expires": {
+          "description": "The last day it applies (`YYYY-MM-DD`, inclusive, UTC). Required when `tenants` is set.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date"
+        },
+        "false_positive": {
+          "description": "The `name` of the entry of the rule's `fidelity.false_positives` that explains these\nmatches. A `rule::1.x` has no such list. Never sent to the platform.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "tide.template.hide": true
+        },
+        "let": {
+          "description": "KQL `let` bindings, with `raw` only. Values are strings, numbers or booleans.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "match": {
+          "description": "The conditions that must all hold. Exactly one of `match` and `raw`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ExclusionCondition"
+          }
+        },
+        "name": {
+          "description": "Unique among the block's exclusions: it names the exclusion in plans, findings and\ndeployment records.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        },
+        "owner": {
+          "description": "The team or person accountable for the exclusion.",
+          "type": "string"
+        },
+        "raw": {
+          "description": "A filter in the block's language, appended to the query (KQL: `| where`, `filter`,\n`search` or `join kind=leftanti` stages).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "tide.template.multiline": true
+        },
+        "reason": {
+          "description": "Why the matches are expected. Never sent to the platform.",
+          "type": "string"
+        },
+        "tenants": {
+          "description": "The tenants it applies to; every tenant the block reaches when left out.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "ticket": {
+          "description": "A reference (URL or key) to the decision.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "reason",
+        "owner"
+      ]
+    },
+    "ExclusionCondition": {
+      "type": "object",
+      "properties": {
+        "cidr": {
+          "description": "An IP address within one of the ranges.",
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        "contains": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ends_with": {
+          "type": "string",
+          "minLength": 1
+        },
+        "field": {
+          "description": "The field, as the block's language names it.",
+          "type": "string"
+        },
+        "is": {
+          "description": "Equals the value, or one of them.",
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        "starts_with": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "is"
+          ]
+        },
+        {
+          "required": [
+            "contains"
+          ]
+        },
+        {
+          "required": [
+            "starts_with"
+          ]
+        },
+        {
+          "required": [
+            "ends_with"
+          ]
+        },
+        {
+          "required": [
+            "cidr"
+          ]
+        }
+      ],
+      "required": [
+        "field"
       ]
     }
   }

@@ -1,0 +1,174 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/json/deploy-exclusions-graylog/dry-run-exclusions-graylog
+---
+args: opentide --json deploy --dry-run --platform graylog --strategy PREVIEW --strategy RELEASE --uuid 00000000-0000-4000-8047-0000000000f1
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "changes": [
+    {
+      "action": "adopt",
+      "exclusions": [
+        {
+          "expires": null,
+          "mode": "inline",
+          "name": "build-agents",
+          "owner": "soc",
+          "reason": "The build agents",
+          "source": "rule",
+          "status": "applied"
+        }
+      ],
+      "name": "Graylog create rule",
+      "platform": "graylog",
+      "status": "PRODUCTION",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-0000000000f1"
+    }
+  ],
+  "command": "deploy",
+  "deployed": [
+    "graylog"
+  ],
+  "dry_run": true,
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Plan: 0 to create, 0 to update, 0 to disable, 0 to delete, 1 to create or adopt",
+  "next_actions": [],
+  "ok": true,
+  "payloads": {
+    "graylog": [
+      {
+        "api_request": {
+          "body": {
+            "entity": {
+              "_scope": "DEFAULT",
+              "alert": true,
+              "config": {
+                "conditions": {
+                  "expression": null
+                },
+                "event_limit": 100,
+                "execute_every_ms": 300000,
+                "filters": [],
+                "group_by": [],
+                "query": "(process_name:powershell.exe) AND NOT ((source:/[bB][uU][iI][lL][dD]\\-.*/))",
+                "query_parameters": [],
+                "search_within_ms": 300000,
+                "series": [],
+                "stream_categories": [],
+                "streams": [],
+                "type": "aggregation-v1",
+                "use_cron_scheduling": false
+              },
+              "description": "A rule whose exclusion compiles into the event definition's query.",
+              "field_spec": {},
+              "key_spec": [],
+              "notification_settings": {
+                "backlog_size": 0,
+                "grace_period_ms": 0
+              },
+              "notifications": [],
+              "priority": 3,
+              "tactics_techniques": [],
+              "tags": [
+                "opentide.00000000-0000-4000-8047-0000000000f1",
+                "opentide"
+              ],
+              "title": "Graylog create rule"
+            },
+            "share_request": null
+          },
+          "method": "POST",
+          "path": "/api/events/definitions?schedule=true"
+        },
+        "bodies": {
+          "lab": {
+            "body": {
+              "entity": {
+                "_scope": "DEFAULT",
+                "alert": true,
+                "config": {
+                  "conditions": {
+                    "expression": null
+                  },
+                  "event_limit": 100,
+                  "execute_every_ms": 300000,
+                  "filters": [],
+                  "group_by": [],
+                  "query": "(process_name:powershell.exe) AND NOT ((source:/[bB][uU][iI][lL][dD]\\-.*/))",
+                  "query_parameters": [],
+                  "search_within_ms": 300000,
+                  "series": [],
+                  "stream_categories": [],
+                  "streams": [],
+                  "type": "aggregation-v1",
+                  "use_cron_scheduling": false
+                },
+                "description": "A rule whose exclusion compiles into the event definition's query.",
+                "field_spec": {},
+                "key_spec": [],
+                "notification_settings": {
+                  "backlog_size": 0,
+                  "grace_period_ms": 0
+                },
+                "notifications": [],
+                "priority": 3,
+                "tactics_techniques": [],
+                "tags": [
+                  "opentide.00000000-0000-4000-8047-0000000000f1",
+                  "opentide"
+                ],
+                "title": "Graylog create rule"
+              },
+              "share_request": null
+            },
+            "method": "POST",
+            "path": "/api/events/definitions?schedule=true"
+          }
+        },
+        "name": "Graylog create rule",
+        "server_version": "7.2",
+        "tenant": "lab",
+        "uuid": "00000000-0000-4000-8047-0000000000f1"
+      }
+    ]
+  },
+  "plan": {
+    "graylog": [
+      "00000000-0000-4000-8047-0000000000f1"
+    ]
+  },
+  "schema_version": 1,
+  "scope": "selected",
+  "status": "completed",
+  "strategies": [
+    "PREVIEW",
+    "RELEASE"
+  ],
+  "summary": {
+    "adopt": 1,
+    "create": 0,
+    "delete": 0,
+    "disable": 0,
+    "platforms": 1,
+    "tenants": 1,
+    "update": 0,
+    "upsert": 0
+  },
+  "tenants": {
+    "graylog": {
+      "lab": [
+        "00000000-0000-4000-8047-0000000000f1"
+      ]
+    }
+  },
+  "warnings": [
+    "a real deploy would need $GRAYLOG_TOKEN, which is unset"
+  ]
+}
+
+━━━ stderr · empty

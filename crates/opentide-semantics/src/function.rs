@@ -779,10 +779,10 @@ pub open spec fn call(
         _ => {
             // "The text a missing argument prints."
             let args = match f {
-                Function::Concat { missing: Some(s) } => args.map_values(
+                Function::Concat { missing } if taken(e, missing) != "spread"@ => args.map_values(
                     |v: Value|
                         if v is Missing {
-                            Value::Str(s)
+                            Value::Str(taken(e, missing))
                         } else {
                             v
                         },

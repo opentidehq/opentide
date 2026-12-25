@@ -156,8 +156,11 @@ configurations:
     incident:  # beta-only
       exclude_from_correlation: true
     exclusions:
-      - query: '| where DeviceName != BuildAgent'
+      - name: build-agent
+        owner: soc-platform
+        expires: 2999-01-01
+        raw: '| where DeviceName != BuildAgent'
         reason: The build agent runs encoded PowerShell on purpose.
-        tenant: fabrikam
+        tenants: [fabrikam]
         let:
           BuildAgent: build-agent-01

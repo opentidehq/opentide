@@ -1,0 +1,82 @@
+//! Datadog search syntax: `(<query>) -((E1) OR (E2))`, into every
+//! `queries[].query` (datadog-1.0, "Exclusions").
+//!
+//! Datadog compares attribute values with case and has no flag, so a string
+//! that has a letter is refused: `raw` says it, with the case its author
+//! wrote.
+//!
+//! Verus: out of scope (rule 5): writes each value as Datadog's search syntax reads it, held by the spec's goldens
+
+use opentide_core::Severity;
+use opentide_core::escape::{self, Escapes};
+use opentide_datadog::Context;
+use opentide_schema::objects::platform::exclusion::{Condition, Literal, Operator};
+
+use super::{Refusal, Term};
+
+/// What `"…"` escapes.
+const QUOTED: Escapes = Escapes {
+    escape: '\\',
+    named: &[('\\', '\\'), ('"', '"')],
+};
+
+pub(super) fn assemble(base: &str, terms: &[Term<'_>]) -> String {
+    super::expression(base, "-(", terms)
+}
+
+pub(super) fn predicate(condition: &Condition) -> Result<String, Refusal> {
+    let field = &condition.field;
+    let caseless = |value: &str| {
+        if value.chars().any(|c| c.to_lowercase().ne(c.to_uppercase())) {
+            return Err(Refusal::operator(
+                "a value with letters: attributes compare case-sensitively".to_owned(),
+            ));
+        }
+        Ok(())
+    };
+    let pattern = |value: &str, before: &str, after: &str| {
+        caseless(value)?;
+        let mut body = String::with_capacity(value.len());
+        for c in value.chars() {
+            if !(c.is_alphanumeric() || matches!(c, '.' | '_')) {
+                body.push('\\');
+            }
+            body.push(c);
+        }
+        Ok(format!("{field}:{before}{body}{after}"))
+    };
+    match &condition.operator {
+        Operator::Is(values) => {
+            let parts = values
+                .iter()
+                .map(|value| match value {
+                    Literal::Str(text) => {
+                        caseless(text)?;
+                        Ok(format!("{field}:\"{}\"", escape::write(&QUOTED, text)))
+                    }
+                    other => Ok(format!("{field}:{}", super::scalar(other))),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(super::any_of(&parts, " OR "))
+        }
+        Operator::Contains(value) => pattern(value, "*", "*"),
+        Operator::StartsWith(value) => pattern(value, "", "*"),
+        Operator::EndsWith(value) => pattern(value, "*", ""),
+        Operator::Cidr(ranges) => Ok(format!("CIDR({field}, {})", ranges.join(", "))),
+    }
+}
+
+/// Why `raw` is no filter.
+pub(super) fn raw_fault(raw: &str) -> Option<(&'static str, String)> {
+    super::expression_fault(raw, "Datadog search syntax", opentide_datadog::parses)
+}
+
+/// The errors the language check finds in `query`, by code and message.
+pub(super) fn errors(query: &str) -> Vec<(String, String)> {
+    opentide_datadog::analyze_with(query, &Context::RULE)
+        .diagnostics
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == Severity::Error)
+        .map(|diagnostic| (diagnostic.code, diagnostic.message))
+        .collect()
+}

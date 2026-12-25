@@ -78,6 +78,8 @@ fn options(inputs: &toml::Table) -> Options {
             .get("drift")
             .is_some_and(|value| value.as_bool().unwrap()),
         drift_options: opentide_compile::ci::DriftOptions::default(),
+        exclusions: false,
+        exclusions_options: opentide_compile::ci::ExclusionsOptions::default(),
         // On, as for a new pipeline, with no platform that can backtest: the
         // recorded pipelines are today's, byte for byte (#3662).
         backtest: true,
@@ -381,12 +383,14 @@ const RECORD_FOLDERS: [&str; 3] = [
 ];
 
 /// Every folder of deployment state the production write-back must publish
-/// (deployment-state 1.16 and 1.19): the shards, the Sysdig Falco
-/// definitions' state and the Splunk search macros' state.
-const STATE_FOLDERS: [&str; 3] = [
+/// (deployment-state 1.16, 1.19 and 1.37): the shards, the Sysdig Falco
+/// definitions' state, the Splunk search macros' state and the applied
+/// exclusions.
+const STATE_FOLDERS: [&str; 4] = [
     ".opentide/states/deployment",
     ".opentide/states/sysdig-falco",
     ".opentide/states/splunk-macros",
+    ".opentide/states/exclusions",
 ];
 
 /// Each pipeline with a production write-back overlays, stages and, on a

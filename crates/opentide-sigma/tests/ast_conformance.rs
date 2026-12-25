@@ -103,3 +103,24 @@ fn the_accessors_read_the_tree() {
     assert!(matches!(operands[0], ast::CondExpr::NameRef(_)));
     assert!(matches!(operands[1], ast::CondExpr::NotExpr(_)));
 }
+
+/// The field an aggregation counts and the one it groups by are both names:
+/// each is found by its own neighbours (#4970).
+#[test]
+fn an_aggregations_field_and_group_are_told_apart() {
+    for (written, field, group) in [
+        ("count(f) by g > 3", Some("f"), Some("g")),
+        ("count() by g > 3", None, Some("g")),
+        ("count(f) > 3", Some("f"), None),
+    ] {
+        let source = format!("detection:\n  s:\n    a: b\n  condition: s | {written}\n");
+        let (root, _) = opentide_sigma::debug_syntax(&source);
+        let found = root
+            .descendants()
+            .find_map(ast::Aggregation::cast)
+            .expect("an aggregation");
+        let text = |token: Option<opentide_sigma::SyntaxToken>| token.map(|t| t.text().to_owned());
+        assert_eq!(text(found.field()).as_deref(), field, "{written}");
+        assert_eq!(text(found.group()).as_deref(), group, "{written}");
+    }
+}

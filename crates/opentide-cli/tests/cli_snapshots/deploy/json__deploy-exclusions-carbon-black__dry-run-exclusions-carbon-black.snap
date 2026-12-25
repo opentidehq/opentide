@@ -1,0 +1,154 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/json/deploy-exclusions-carbon-black/dry-run-exclusions-carbon-black
+---
+args: opentide --json deploy --dry-run --platform carbon_black_cloud --strategy PREVIEW --strategy RELEASE --uuid 00000000-0000-4000-8047-000000000061
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "changes": [
+    {
+      "action": "upsert",
+      "exclusions": [
+        {
+          "expires": null,
+          "mode": "inline",
+          "name": "tls-port",
+          "owner": "soc",
+          "reason": "The proxy",
+          "source": "rule",
+          "status": "applied"
+        },
+        {
+          "expires": null,
+          "mode": "inline",
+          "name": "web-ports",
+          "owner": "soc",
+          "reason": "The web ports",
+          "source": "rule",
+          "status": "applied"
+        }
+      ],
+      "name": "Carbon Black retire rule",
+      "platform": "carbon_black_cloud",
+      "status": "PRODUCTION",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000061"
+    }
+  ],
+  "command": "deploy",
+  "deployed": [
+    "carbon_black_cloud"
+  ],
+  "dry_run": true,
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Plan: 0 to create, 0 to update, 1 to create or update, 0 to disable, 0 to delete",
+  "next_actions": [],
+  "ok": true,
+  "payloads": {
+    "carbon_black_cloud": [
+      {
+        "api_request": [
+          {
+            "body": {
+              "description": "A rule the carbon stand-in tenant receives in a deploy that sends.",
+              "iocs_v2": [
+                {
+                  "id": "00000000-0000-4000-8047-000000000061",
+                  "match_type": "query",
+                  "values": [
+                    "(process_name:cmd.exe) AND NOT ((netconn_port:443) OR ((netconn_port:80 OR netconn_port:8080)))"
+                  ]
+                }
+              ],
+              "severity": 8,
+              "tags": [
+                "PRODUCTION"
+              ],
+              "timestamp": "<send-time:timestamp>",
+              "title": "Carbon Black retire rule"
+            },
+            "method": "POST",
+            "url": "https://cbc.invalid/threathunter/watchlistmgr/v3/orgs/ORGKEY01/reports"
+          },
+          {
+            "body": "<tenant-read:watchlist>",
+            "method": "PUT",
+            "url": "https://cbc.invalid/threathunter/watchlistmgr/v3/orgs/ORGKEY01/watchlists/<tenant-read:watchlist_id>"
+          }
+        ],
+        "bodies": {
+          "lab": [
+            {
+              "body": {
+                "description": "A rule the carbon stand-in tenant receives in a deploy that sends.",
+                "iocs_v2": [
+                  {
+                    "id": "00000000-0000-4000-8047-000000000061",
+                    "match_type": "query",
+                    "values": [
+                      "(process_name:cmd.exe) AND NOT ((netconn_port:443) OR ((netconn_port:80 OR netconn_port:8080)))"
+                    ]
+                  }
+                ],
+                "severity": 8,
+                "tags": [
+                  "PRODUCTION"
+                ],
+                "timestamp": "<send-time:timestamp>",
+                "title": "Carbon Black retire rule"
+              },
+              "method": "POST",
+              "url": "https://cbc.invalid/threathunter/watchlistmgr/v3/orgs/ORGKEY01/reports"
+            },
+            {
+              "body": "<tenant-read:watchlist>",
+              "method": "PUT",
+              "url": "https://cbc.invalid/threathunter/watchlistmgr/v3/orgs/ORGKEY01/watchlists/<tenant-read:watchlist_id>"
+            }
+          ]
+        },
+        "name": "Carbon Black retire rule",
+        "tenant": "lab",
+        "uuid": "00000000-0000-4000-8047-000000000061"
+      }
+    ]
+  },
+  "plan": {
+    "carbon_black_cloud": [
+      "00000000-0000-4000-8047-000000000061"
+    ]
+  },
+  "schema_version": 1,
+  "scope": "selected",
+  "status": "completed",
+  "strategies": [
+    "PREVIEW",
+    "RELEASE"
+  ],
+  "summary": {
+    "adopt": 0,
+    "create": 0,
+    "delete": 0,
+    "disable": 0,
+    "platforms": 1,
+    "tenants": 1,
+    "update": 0,
+    "upsert": 1
+  },
+  "tenants": {
+    "carbon_black_cloud": {
+      "lab": [
+        "00000000-0000-4000-8047-000000000061"
+      ]
+    }
+  },
+  "warnings": [
+    "a real deploy would need $CBC_TOKEN, which is unset"
+  ]
+}
+
+━━━ stderr · empty

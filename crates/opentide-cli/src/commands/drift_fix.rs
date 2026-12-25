@@ -369,6 +369,7 @@ impl Context<'_> {
             proxy: self.proxy,
             version: self.version,
             interrupted: self.interrupted,
+            now: self.now,
         }
     }
 }
@@ -1237,6 +1238,7 @@ mod tests {
             info: Vec::new(),
             inflight: None,
             held: None,
+            compiled_exclusions: false,
         }
     }
 

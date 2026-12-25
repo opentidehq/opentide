@@ -234,6 +234,7 @@ const SPLUNK: &[Field] = &[
             Forbid::Trim,
             "Splunk trims the block's query on the way out",
         )),
+        parts: &[&["exclusions"]],
         ..text_field(
             "query",
             "splunk::create_query",
@@ -310,6 +311,7 @@ const ELASTIC: &[Field] = &[
             Forbid::TrimEnd,
             "Elastic trims the end of the block's query on the way out",
         )),
+        parts: &[&["exclusions"]],
         ..text_field(
             "query",
             "elastic::compile",
@@ -440,6 +442,7 @@ const CARBON_BLACK: &[Field] = &[
             Forbid::Newline,
             "Carbon Black's forward mapping replaces each line break of a query with a space, so a held query never has one and the text written would not compile back to it",
         )),
+        parts: &[&["exclusions"]],
         ..text_field(
             "query",
             "carbon_black::report",
@@ -467,17 +470,20 @@ const CARBON_BLACK: &[Field] = &[
 ];
 
 const GRAYLOG: &[Field] = &[
-    text_field(
-        "query",
-        "graylog::Graylog::compile",
-        &["config.query"],
-        &[
-            "entity.config.query",
-            "config.query",
-            "body.entity.config.query",
-        ],
-        &["query"],
-    ),
+    Field {
+        parts: &[&["exclusions"]],
+        ..text_field(
+            "query",
+            "graylog::Graylog::compile",
+            &["config.query"],
+            &[
+                "entity.config.query",
+                "config.query",
+                "body.entity.config.query",
+            ],
+            &["query"],
+        )
+    },
     Field {
         shared: Some(SHARED_SEVERITY),
         shape: Shape::Number(GRAYLOG_PRIORITY),
@@ -534,7 +540,7 @@ const EXABEAM: &[Field] = &[
 
 const DATADOG: &[Field] = &[
     Field {
-        parts: &[&["queries", "[]", "rules"]],
+        parts: &[&["queries", "[]", "rules"], &["exclusions"]],
         forbid: Some((Forbid::Trim, "Datadog trims a query on the way out")),
         ..text_field(
             "query",

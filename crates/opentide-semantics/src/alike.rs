@@ -378,6 +378,20 @@ pub proof fn lemma_limits()
     }
 }
 
+/// An option that is any text.
+pub proof fn lemma_text_option(v: Json)
+    requires
+        is_plain(v),
+        text_option(v) is Some,
+    ensures
+        text_option(canonical(v)) == text_option(v),
+{
+    lemma_simple();
+    let t = |v: Json| a_text(v);
+    assert(forall|deep: nat| #[trigger] carries(t, t, deep));
+    lemma_choice(v, t, t, depth(canonical(v)));
+}
+
 /// Lists of names, of pairs of names, and of days.
 pub proof fn lemma_name_lists()
     ensures

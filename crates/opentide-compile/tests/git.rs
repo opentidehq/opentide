@@ -2954,6 +2954,26 @@ fn a_link_or_a_submodule_in_the_base_folder_is_refused() {
     );
 }
 
+/// RFC 0025: an exclusion's longest lifetime counts from the HEAD commit's
+/// date, and there is none outside a checkout.
+#[test]
+fn the_head_date_is_the_commits_utc_date() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    assert_eq!(git::head_date(&root, &|_| None), None);
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    assert_eq!(git::head_date(&root, &|_| None), None);
+    write(&root, "a", "1\n");
+    git_cmd(&root, &["add", "-A"]);
+    git_cmd(&root, &["commit", "-q", "-m", "a"]);
+    let written = git_cmd(&root, &["log", "-1", "--format=%ct"]);
+    let at = jiff::Timestamp::from_second(written.parse().unwrap()).unwrap();
+    assert_eq!(
+        git::head_date(&root, &|_| None),
+        Some(opentide_compile::exclusions::day(at))
+    );
+}
+
 /// What `tree_matches_head` says of `states` in `root`, its inflight folder and
 /// its local file left out.
 fn states_match_head(root: &Path) -> Result<(), String> {

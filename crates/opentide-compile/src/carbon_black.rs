@@ -8,6 +8,7 @@
 //! report is stamped with the time it is built; `timestamp` is that time.
 
 use opentide_schema::objects::platform::carbon_black::CarbonBlackConfig;
+use opentide_schema::platforms::PlatformId;
 
 use crate::Context;
 use crate::config::Tenant;
@@ -97,10 +98,25 @@ pub fn report(
         "Low"
     };
     let name = rule.name.trim().to_owned();
+    // A rule to delete is not sent, so no entry holds it back.
+    let query = if strategy == StatusStrategy::Deletion {
+        block.query.clone()
+    } else {
+        crate::exclusions::compile_block(
+            cx,
+            rule,
+            &block.query.replace('\n', " "),
+            PlatformId::CarbonBlackCloud,
+            &tenant.name,
+        )
+        .map_err(|findings| crate::exclusions::refused(DISPLAY, PLATFORM, &findings))?
+    };
     Ok(Some(Report {
         uuid: rule.uuid.clone(),
         description: rule.description().trim().to_owned(),
-        query: block.query.replace('\n', " "),
+        // A `raw` expression may hold a line break, which a report's query
+        // does not.
+        query: query.replace('\n', " "),
         deployment: !matches!(
             strategy,
             StatusStrategy::Disablement | StatusStrategy::Deletion

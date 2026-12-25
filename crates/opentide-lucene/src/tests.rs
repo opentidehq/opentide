@@ -3437,3 +3437,52 @@ fn fuzziness_after_a_regexp_is_a_warning() {
         [codes::LUCENE_PARSE_ERROR, codes::LUCENE_FUZZY]
     );
 }
+
+/// Carbon Black Cloud writes a network with a bare `/` on a netconn IPv4 field;
+/// Lucene's grammar would read a regular expression there.
+#[test]
+fn a_carbon_black_network_is_a_value() {
+    for query in [
+        "netconn_ipv4:10.20.0.0/24",
+        "a:b AND NOT ((netconn_ipv4:10.20.0.0/24 OR netconn_ipv4:192.0.2.16/28))",
+        "-netconn_remote_ipv4:10.0.0.0/8 netconn_local_ipv4:192.168.0.0/16^2",
+        "netconn_proxy_ipv4:0.0.0.0/32",
+        "a:b\n  netconn_ipv4:10.0.0.0/8",
+    ] {
+        let found = analyze_with(query, Dialect::CarbonBlack).diagnostics;
+        assert!(found.is_empty(), "{query:?}: {found:?}");
+        assert!(parses_dialect(query, Dialect::CarbonBlack), "{query:?}");
+    }
+    // Only that form, on that dialect: every other `/` is still Lucene's.
+    for query in [
+        "netconn_ipv4:10.20.0.0/33",
+        "netconn_ipv4:10.20.0.0/+4",
+        "netconn_ipv4:10.20.0/24",
+        "xnetconn_ipv4:10.20.0.0/24",
+        "device_internal_ip:10.20.0.0/24",
+    ] {
+        let found = analyze_with(query, Dialect::CarbonBlack).diagnostics;
+        assert!(
+            found
+                .iter()
+                .any(|d| d.severity == opentide_core::Severity::Error),
+            "{query:?}: {found:?}"
+        );
+        assert!(!parses_dialect(query, Dialect::CarbonBlack), "{query:?}");
+    }
+    let elastic = analyze_with("netconn_ipv4:10.20.0.0/24", Dialect::Elastic);
+    assert!(!elastic.diagnostics.is_empty());
+    assert!(!parses_dialect(
+        "netconn_ipv4:10.20.0.0/24",
+        Dialect::Elastic
+    ));
+    // The highlight reads the network as the checks do, on one line or two.
+    for query in [
+        "netconn_ipv4:10.0.0.0/8 a:b",
+        "netconn_ipv4:10.0.0.0/8\na:b",
+    ] {
+        let found = analyze_with(query, Dialect::CarbonBlack);
+        let plain = analyze_with("netconn_ipv4:10.0.0.0_8 a:b", Dialect::CarbonBlack);
+        assert_eq!(found.tokens.len(), plain.tokens.len(), "{query:?}");
+    }
+}

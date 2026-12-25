@@ -10,6 +10,8 @@
 
 pub mod args;
 pub mod desktop;
+mod exclusions;
+pub use exclusions::ExclusionsFlags;
 pub mod files;
 pub mod hooks;
 pub mod jsonc;
@@ -96,6 +98,11 @@ pub struct CiArgs {
     /// `--drift-strategy`, `--drift-platform`, `--drift-schedule`,
     /// `--drift-issue` and `--drift-fix-pr`.
     pub drift_flags: DriftFlags,
+    /// `--exclusions/--no-exclusions`; `None` keeps the existing pipeline's.
+    pub exclusions: Option<bool>,
+    /// `--exclusions-schedule`, `--exclusions-rearm`, `--exclusions-pr` and
+    /// `--exclusions-issue`.
+    pub exclusions_flags: ExclusionsFlags,
     /// `--backtest/--no-backtest`; `None` is on for a new pipeline, else what
     /// the existing pipeline opentide wrote records.
     pub backtest: Option<bool>,
@@ -963,7 +970,7 @@ fn apply_existing(
         warnings,
     )?;
     drift_warnings(args, pipeline, options, before, warnings);
-    Ok(())
+    exclusions::apply(options, args, pipeline, before, warnings)
 }
 
 /// What a regenerate says about the drift options it keeps from the
@@ -1473,7 +1480,11 @@ fn own_files(
     } else {
         None
     };
-    let rendered = [ci::render_drift(options).map_err(fail)?, cleanup];
+    let rendered = [
+        ci::render_drift(options).map_err(fail)?,
+        ci::render_exclusions(options).map_err(fail)?,
+        cleanup,
+    ];
     for (path, text) in rendered.into_iter().flatten() {
         let target = root.join(path);
         files.push((
@@ -1483,6 +1494,32 @@ fn own_files(
         ));
     }
     Ok(())
+}
+
+/// The files of their own jobs that this run removes: a job turned off.
+fn file_removals(
+    stage: &stage::Stage,
+    args: &CiArgs,
+    root: &Path,
+    options: &ci::Options,
+    pipeline_written: bool,
+) -> Result<Vec<String>, Box<Report>> {
+    let mut removals = drift_file_removal(stage, args, root, options)?;
+    removals.extend(own_file_removal(
+        stage,
+        args,
+        root,
+        options.provider.exclusions_path(),
+        options.exclusions,
+    )?);
+    removals.extend(cleanup_file_removal(
+        stage,
+        args,
+        root,
+        options,
+        pipeline_written,
+    )?);
+    Ok(removals)
 }
 
 /// `setup ci`: everything but the writing.
@@ -1532,6 +1569,8 @@ pub(crate) fn prepare(
         prune: true,
         drift: false,
         drift_options: ci::DriftOptions::default(),
+        exclusions: false,
+        exclusions_options: opentide_compile::ci::ExclusionsOptions::default(),
         backtest: false,
         backtest_platforms: ci::backtest_platforms()
             .into_iter()
@@ -1554,14 +1593,7 @@ pub(crate) fn prepare(
     let bytes = written_bytes(args, pipeline, &region, before, text, &mut warnings);
     let mut files = vec![(pipeline.to_owned(), bytes, exists)];
     let pipeline_written = files[0].1.is_some();
-    let mut removals = drift_file_removal(stage, args, root, &options)?;
-    removals.extend(cleanup_file_removal(
-        stage,
-        args,
-        root,
-        &options,
-        pipeline_written,
-    )?);
+    let removals = file_removals(stage, args, root, &options, pipeline_written)?;
     own_files(args, root, &options, pipeline_written, &mut files)?;
     if let Some(promotion) = promotion
         && let Some(content) = promotion.content
@@ -1638,6 +1670,7 @@ pub(crate) fn check_pipeline_values(args: &CiArgs) -> Result<(), Box<Report>> {
             Some("--drift-schedule"),
         ));
     }
+    exclusions::check(&args.exclusions_flags)?;
     if !is_supported_python(&args.python_version, args.provider) {
         let hint = if args.provider == Provider::GitLab {
             "use 3.11 or later, as 3.12 or 3.12.4 (GitLab's job image `python:<version>-slim` needs a version, not 3.x)"
@@ -1875,7 +1908,15 @@ fn stdout_report(args: &CiArgs, root: &Path, cx: &Context<'_>) -> Report {
 
 /// What a written file is for, as the summary lists it.
 fn purpose(path: &str) -> &'static str {
-    const PURPOSES: [(&str, &str); 7] = [
+    const PURPOSES: [(&str, &str); 9] = [
+        (
+            ".github/workflows/opentide-exclusions.yml",
+            "GitHub Actions nightly exclusions job",
+        ),
+        (
+            "opentide-exclusions.yml",
+            "Azure Pipelines nightly exclusions job",
+        ),
         (
             ".github/workflows/opentide-drift.yml",
             "GitHub Actions nightly drift run",
@@ -2100,6 +2141,8 @@ mod tests {
             prune: None,
             drift: None,
             drift_flags: DriftFlags::default(),
+            exclusions: None,
+            exclusions_flags: ExclusionsFlags::default(),
             backtest: choice,
             stdout: false,
             default_branch: None,
@@ -2191,6 +2234,8 @@ name: mine
             prune: None,
             drift: None,
             drift_flags: DriftFlags::default(),
+            exclusions: None,
+            exclusions_flags: ExclusionsFlags::default(),
             backtest: None,
             stdout: false,
             default_branch: None,
@@ -2260,6 +2305,8 @@ name: mine
             prune: None,
             drift: None,
             drift_flags: DriftFlags::default(),
+            exclusions: None,
+            exclusions_flags: ExclusionsFlags::default(),
             backtest: None,
             stdout: false,
             default_branch: None,
@@ -2341,6 +2388,8 @@ name: mine
             prune: None,
             drift: None,
             drift_flags: DriftFlags::default(),
+            exclusions: None,
+            exclusions_flags: ExclusionsFlags::default(),
             backtest: None,
             stdout: false,
             default_branch: None,
@@ -2430,6 +2479,8 @@ name: mine
             prune: true,
             drift: false,
             drift_options: ci::DriftOptions::default(),
+            exclusions: false,
+            exclusions_options: opentide_compile::ci::ExclusionsOptions::default(),
             backtest: false,
             backtest_platforms: Vec::new(),
             backtest_credentials: IndexMap::new(),
@@ -2480,6 +2531,8 @@ name: mine
             prune: true,
             drift: false,
             drift_options: ci::DriftOptions::default(),
+            exclusions: false,
+            exclusions_options: opentide_compile::ci::ExclusionsOptions::default(),
             backtest: false,
             backtest_platforms: Vec::new(),
             backtest_credentials: IndexMap::new(),
@@ -2538,6 +2591,8 @@ name: mine
             prune: true,
             drift: true,
             drift_options,
+            exclusions: false,
+            exclusions_options: opentide_compile::ci::ExclusionsOptions::default(),
             backtest: false,
             backtest_platforms: Vec::new(),
             backtest_credentials: IndexMap::new(),

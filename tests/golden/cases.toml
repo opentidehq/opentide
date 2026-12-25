@@ -193,11 +193,53 @@ source = "tests/fixtures/tide_corpus/current"
 about = "tide-corpus-compile-missing-field with an unrelated error in another rule (`tlp: clearr`): the compile check runs only when the run has no other error, so validate reports the `vocab_unknown` alone (KG-10)"
 edits = [{ path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "\n      alert:\n        enabled: false\n", replace = "\n" }, { path = "objects/rules/rule-0002-defender-kql.yaml", find = "  tlp: clear\n", replace = "  tlp: clearr\n" }]
 
+[fixtures.tide-corpus-exclusions]
+kind = "tide-corpus"
+source = "tests/fixtures/tide_corpus/current"
+about = "tide-corpus with exclusions on its Sentinel rule that validate refuses (RFC 0025): a condition with two operators, a repeated name, a tenant the file does not have with no `expires`, an `expires` centuries away and a `let` that is a list"
+edits = [{ path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "    scheduling:\n      frequency: PT1H\n", replace = "    exclusions:\n      - name: two-operators\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab, contains: l}]\n      - name: twice\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n      - name: twice\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n      - name: scoped\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n        tenants: [nowhere]\n      - name: forever\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n        expires: 2999-01-01\n      - name: listed\n        reason: Lab\n        owner: soc\n        raw: '| where Computer != L'\n        let: {L: [1]}\n    scheduling:\n      frequency: PT1H\n" }]
+
+[fixtures.tide-corpus-exclusions-adds-alerts]
+kind = "tide-corpus"
+source = "tests/fixtures/tide_corpus/current"
+about = "tide-corpus with a Sentinel rule that alerts on fewer results, holding an exclusion of its own and one of `exclusions.toml`: each could add an alert, so validate refuses both (`exclusion_adds_alerts`)"
+edits = [{ path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "    scheduling:\n      frequency: PT1H\n", replace = "    trigger:\n      operator: LessThan\n      threshold: 1\n    exclusions:\n      - name: lab-hosts\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n    scheduling:\n      frequency: PT1H\n" }, { path = ".opentide/configurations/exclusions.toml", find = "", replace = "[settings]\nmax_lifetime = \"400000d\"\n\n[[exclusions]]\nname = \"scanner\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8003-000000000001\"]\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"scanner\"\n" }]
+
+[fixtures.tide-corpus-exclusions-dated]
+kind = "tide-corpus"
+source = "tests/fixtures/tide_corpus/current"
+about = "tide-corpus with an expired and a disabled exclusion on its Sentinel rule, which validate warns about and passes (RFC 0025)"
+edits = [{ path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "    scheduling:\n      frequency: PT1H\n", replace = "    exclusions:\n      - name: gone\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n        expires: 2020-01-01\n      - name: off\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n        enabled: false\n    scheduling:\n      frequency: PT1H\n" }]
+
+[fixtures.tide-corpus-exclusions-filter]
+kind = "tide-corpus"
+source = "tests/fixtures/tide_corpus/current"
+about = "tide-corpus with a Sentinel exclusion whose `raw` is no filter and one that breaks the query, which validate's compile check refuses (RFC 0025)"
+edits = [{ path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "    scheduling:\n      frequency: PT1H\n", replace = "    exclusions:\n      - name: limited\n        reason: Lab\n        owner: soc\n        raw: '| take 1'\n      - name: broken\n        reason: Lab\n        owner: soc\n        raw: '| where ('\n    scheduling:\n      frequency: PT1H\n" }]
+
+[fixtures.tide-corpus-exclusions-file]
+kind = "tide-corpus"
+source = "tests/fixtures/tide_corpus/current"
+about = "tide-corpus with an `exclusions.toml` whose entries validate reports against the workspace: one expired, one naming a tenant no platform has, one on CrowdStrike, which compiles none, and one whose name the rule already uses, and one that targets no rule (exclusions 1.0)"
+edits = [{ path = ".opentide/configurations/exclusions.toml", find = "", replace = "[settings]\nmax_lifetime = \"400000d\"\n\n[[exclusions]]\nname = \"applies\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8003-000000000001\"]\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"lab\"\n\n[[exclusions]]\nname = \"gone\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2020-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8003-000000000001\"]\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"lab\"\n\n[[exclusions]]\nname = \"nowhere\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8003-000000000001\"]\ntenants = [\"nowhere\"]\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"lab\"\n\n[[exclusions]]\nname = \"on-crowdstrike\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8003-000000000006\"]\n[[exclusions.match.crowdstrike]]\nfield = \"host\"\nis = \"lab\"\n\n[[exclusions]]\nname = \"unused\"\nreason = \"Lab\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8000-0000000000ff\"]\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"lab\"\n" }, { path = "objects/rules/rule-0001-sentinel-kql.yaml", find = "    scheduling:\n      frequency: PT1H\n", replace = "    exclusions:\n      - name: applies\n        reason: Lab\n        owner: soc\n        match: [{field: Computer, is: lab}]\n    scheduling:\n      frequency: PT1H\n" }]
+
+[fixtures.tide-corpus-exclusions-file-invalid]
+kind = "tide-corpus"
+source = "tests/fixtures/tide_corpus/current"
+about = "tide-corpus with an `exclusions.toml` whose entry has no `expires` and no `conditions`: the `configuration` check's findings (exclusions 1.0)"
+edits = [{ path = ".opentide/configurations/exclusions.toml", find = "", replace = "schema = \"exclusions.policy::1.0\"\n\n[[exclusions]]\nname = \"no-target\"\nreason = \"Lab\"\nowner = \"soc\"\nticket = \"T-1\"\n[[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"lab\"\n" }]
+
 [fixtures.vscode-unscoped]
 kind = "copy"
 source = "tests/golden/fixtures/vscode-workspace"
 about = "vscode with signal entities written without their stage or in the wrong case, which `migrate vocab-scope --apply` rewrites in place"
 edits = [{ path = "objects/objectives/detect-lsass-access.yaml", find = "\n  tlp: amber\n", replace = "\n  tlp: amber\nobjective:\n  signals:\n    - name: LSASS handle\n      entities:\n        - hostname  # no stage\n        - 'host::command line'\n    - name: Dump\n      entities: [Process, Host::Hostname]\n" }]
+
+[fixtures.vscode-legacy-exclusions]
+kind = "copy"
+source = "tests/golden/fixtures/vscode-workspace"
+about = "vscode with the Sentinel rule holding two exclusions written before exclusions 1.0 (`query`, `tenant`), one of a tenant that already has its `expires`, which `migrate --exclusions-owner` rewrites in place"
+edits = [{ path = "detections/rules/custom-folder-rule.yaml", find = "\"procdump.exe\"\n", replace = "\"procdump.exe\"\n    exclusions:\n      # The build agents dump on purpose.\n      - query: '| where DeviceName != build'\n        reason: Build agents.  # nightly\n        tenant: lab\n        expires: 2027-06-30\n        let:\n          build: build-01\n      - query: |\n          | where AccountName != \"svc\"\n        reason: The service account.\n" }]
 
 [fixtures.vscode-folded-comment]
 kind = "copy"
@@ -282,6 +324,11 @@ source = "tests/golden/fixtures/tenants"
 about = "tenants with the staging cleanup opentide generated (`.github/workflows/opentide-staging-cleanup.yml` under opentide's header): `setup ci github --no-staging` removes it"
 edits = [{ path = ".github/workflows/opentide-staging-cleanup.yml", find = "", replace = "# Generated by opentide — regenerate with `opentide setup ci github`\nname: opentide staging cleanup\n" }]
 
+[fixtures.drift-exclusion]
+kind = "copy"
+source = "tests/golden/fixtures/drift-exclusion"
+about = "one released Sentinel rule whose exclusion ended in 2001, and the record of the deploy that applied it: the stand-in tenant of `golden/drift-exclusion-expired` still runs the filter (#4458)"
+
 [fixtures.tenants]
 kind = "copy"
 source = "tests/golden/fixtures/tenants"
@@ -324,6 +371,82 @@ kind = "copy"
 source = "tests/golden/fixtures/deploy-falco-definitions"
 about = "`deploy-falco-definitions` whose rule is in STAGING, so a PREVIEW run sends it: a narrowed run writes the entries that rule names and nothing the file dropped (#3457)"
 edits = [{ path = "objects/rules/tune-shell.yaml", find = "    status: PRODUCTION\n", replace = "    status: STAGING\n" }]
+
+[fixtures.deploy-exclusions]
+kind = "dir"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` whose Defender rule to create holds three exclusions: one that applies (scoped to tenant `lab` until 2999-01-01), one expired and one disabled (exclusions 1.0)"
+edits = [{ path = "objects/rules/microsoft-defender-a-create.yaml", find = "      title: Defender create rule\n", replace = "      title: Defender create rule\n    exclusions:\n      - name: lab-scanner\n        reason: The vulnerability scanner\n        owner: soc\n        tenants: [lab]\n        expires: 2999-01-01\n        match: [{field: DeviceName, is: scanner.lab}]\n      - name: old-migration\n        reason: A migration that ended\n        owner: soc\n        match: [{field: DeviceName, is: migrated.lab}]\n        expires: 2020-01-01\n      - name: switched-off\n        reason: Kept for later\n        owner: soc\n        match: [{field: DeviceName, is: build.lab}]\n        enabled: false\n" }]
+
+[fixtures.deploy-exclusions-splunk]
+kind = "dir"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` whose Splunk rule to create holds two exclusions that apply, one by name and one by network (splunk-1.0, \"Exclusions\")"
+edits = [{ path = "objects/rules/splunk-a-create.yaml", find = "        cron: \"0 * * * *\"\n", replace = "        cron: \"0 * * * *\"\n    exclusions:\n      - name: lab-scanner\n        reason: The vulnerability scanner\n        owner: soc\n        match: [{field: dest, is: scanner.lab}]\n      - name: scan-network\n        reason: The scan network\n        owner: soc\n        match: [{field: src_ip, cidr: 10.20.0.0/24}, {field: user, starts_with: svc_}]\n" }]
+
+[fixtures.deploy-exclusions-carbon-black]
+kind = "dir"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` whose Carbon Black Cloud rule holds two exclusions that apply, on numbers, which with booleans is all it can compare (carbon-black-cloud-1.0, \"Exclusions\")"
+edits = [{ path = "objects/rules/carbon-black-a-retire.yaml", find = "    status: REMOVED\n    query: process_name:cmd.exe\n", replace = "    status: PRODUCTION\n    query: process_name:cmd.exe\n    exclusions:\n      - name: tls-port\n        reason: The proxy\n        owner: soc\n        match: [{field: netconn_port, is: 443}]\n      - name: web-ports\n        reason: The web ports\n        owner: soc\n        match: [{field: netconn_port, is: [80, 8080]}]\n" }]
+
+[fixtures.deploy-exclusions-elastic]
+kind = "dir"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` with exclusions on two Elastic rules: a `query` rule, whose entries are one negated filter, and an `esql` rule, whose entries are in its query (elastic-1.0, \"Exclusions\")"
+edits = [
+    { path = "objects/rules/elastic-a-create.yaml", find = "    status: STAGING\n", replace = "    status: STAGING\n    exclusions:\n      - name: build-hosts\n        reason: The build agents\n        owner: soc\n        match: [{field: host.name, starts_with: build-}]\n      - name: scan-network\n        reason: The scan network\n        owner: soc\n        match: [{field: source.ip, cidr: 10.20.0.0/24}]\n" },
+    { path = "objects/rules/elastic-b-update.yaml", find = "    type: query\n    language: kuery\n    query: |\n      process.name: \"powershell.exe\"\n", replace = "    type: esql\n    query: |\n      FROM logs-* METADATA _id\n    exclusions:\n      - name: build-hosts\n        reason: The build agents\n        owner: soc\n        match: [{field: host.name, starts_with: build-}]\n" },
+]
+
+[fixtures.deploy-exclusions-google-secops]
+kind = "dir"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` with a Google SecOps tenant and rule, whose exclusions are lines at the end of its `events` (google-secops-1.0, \"Exclusions\")"
+edits = [{ path = ".opentide/configurations/platforms/google_secops.toml", find = "", replace = "[platform]\nenabled = true\nname = \"Google Security Operations\"\ndescription = \"Google SecOps detection rules.\"\n\n[[tenants]]\nname = \"lab\"\ndescription = \"Lab SecOps\"\nstrategies = [\"RELEASE\"]\n[tenants.setup]\nproject = \"p\"\nlocation = \"eu\"\ninstance = \"00000000-0000-4000-8000-000000000001\"\n" }, { path = "objects/rules/google-secops-a-create.yaml", find = "", replace = "name: SecOps create rule\nmetadata:\n  uuid: 00000000-0000-4000-8047-0000000000e1\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: A rule whose exclusions end its events.\nresponse:\n  alert_severity: High\nconfigurations:\n  google_secops:\n    status: PRODUCTION\n    events: |\n      $e.metadata.event_type = \"PROCESS_LAUNCH\"\n    condition: $e\n    exclusions:\n      - name: build-agents\n        reason: The build agents\n        owner: soc\n        match: [{field: $e.principal.hostname, starts_with: build-}]\n      - name: scan-network\n        reason: The scan network\n        owner: soc\n        match: [{field: any $e.principal.ip, cidr: 10.20.0.0/24}]\n" }]
+
+[fixtures.deploy-exclusions-graylog]
+kind = "dir"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` with a Graylog tenant and rule, whose exclusion is a string Graylog compares with case (graylog-1.0, \"Exclusions\")"
+edits = [{ path = ".opentide/configurations/platforms/graylog.toml", find = "", replace = "[platform]\nenabled = true\nname = \"Graylog\"\ndescription = \"Graylog event definitions.\"\n\n[[tenants]]\nname = \"lab\"\ndescription = \"Lab Graylog\"\nstrategies = [\"RELEASE\"]\n[tenants.setup]\nurl = \"https://graylog.example.com\"\ntoken = \"$GRAYLOG_TOKEN\"\n" }, { path = "objects/rules/graylog-a-create.yaml", find = "", replace = "name: Graylog create rule\nmetadata:\n  uuid: 00000000-0000-4000-8047-0000000000f1\n  schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\ndescription: A rule whose exclusion compiles into the event definition's query.\nresponse:\n  alert_severity: High\nconfigurations:\n  graylog:\n    status: PRODUCTION\n    query: process_name:powershell.exe\n    exclusions:\n      - name: build-agents\n        reason: The build agents\n        owner: soc\n        match: [{field: source, starts_with: build-}]\n" }]
+
+[fixtures.deploy-exclusions-datadog]
+kind = "dir"
+source = "tests/golden/fixtures/deploy-bodies"
+about = "`deploy-bodies` whose first Datadog rule holds two exclusions that apply, a network and a number (datadog-1.0, \"Exclusions\")"
+edits = [{ path = "objects/rules/datadog-a-differs.yaml", find = "      - condition: a > 5\n        notify: [soc]\n", replace = "      - condition: a > 5\n        notify: [soc]\n    exclusions:\n      - name: scan-network\n        reason: The scan network\n        owner: soc\n        match: [{field: \"@network.client.ip\", cidr: 10.20.0.0/24}]\n      - name: health-checks\n        reason: The health checks\n        owner: soc\n        match: [{field: \"@http.status_code\", is: 204}]\n" }]
+
+[fixtures.deploy-exclusions-released]
+kind = "dir"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-exclusions` with the rule in PRODUCTION, which the `RELEASE` deploy of hygiene reaches (exclusions 1.0)"
+edits = [{ path = "objects/rules/microsoft-defender-a-create.yaml", find = "    status: STAGING\n", replace = "    status: PRODUCTION\n" }, { path = "objects/rules/microsoft-defender-a-create.yaml", find = "      title: Defender create rule\n", replace = "      title: Defender create rule\n    exclusions:\n      - name: lab-scanner\n        reason: The vulnerability scanner\n        owner: soc\n        tenants: [lab]\n        expires: 2999-01-01\n        match: [{field: DeviceName, is: scanner.lab}]\n      - name: old-migration\n        reason: A migration that ended\n        owner: soc\n        match: [{field: DeviceName, is: migrated.lab}]\n        expires: 2020-01-01\n      - name: switched-off\n        reason: Kept for later\n        owner: soc\n        match: [{field: DeviceName, is: build.lab}]\n        enabled: false\n" }]
+
+[fixtures.deploy-exclusions-bad-record]
+kind = "dir"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-exclusions-released` whose applied record of the rule is not JSON: hygiene cannot judge it (exclusions 1.0)"
+edits = [{ path = "objects/rules/microsoft-defender-a-create.yaml", find = "    status: STAGING\n", replace = "    status: PRODUCTION\n" }, { path = "objects/rules/microsoft-defender-a-create.yaml", find = "      title: Defender create rule\n", replace = "      title: Defender create rule\n    exclusions:\n      - name: lab-scanner\n        reason: The vulnerability scanner\n        owner: soc\n        tenants: [lab]\n        expires: 2999-01-01\n        match: [{field: DeviceName, is: scanner.lab}]\n      - name: old-migration\n        reason: A migration that ended\n        owner: soc\n        match: [{field: DeviceName, is: migrated.lab}]\n        expires: 2020-01-01\n      - name: switched-off\n        reason: Kept for later\n        owner: soc\n        match: [{field: DeviceName, is: build.lab}]\n        enabled: false\n" }, { path = ".opentide/states/exclusions/00000000-0000-4000-8047-0000000000d1.json", find = "", replace = "not a record\n" }]
+
+[fixtures.deploy-exclusions-file]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-exclusions` with the entry that applies written in `exclusions.toml`, targeting the rule: the same query is sent, and the rows and the record say `source: workspace` (exclusions 1.0)"
+edits = [{ path = "objects/rules/microsoft-defender-a-create.yaml", find = "      title: Defender create rule\n", replace = "      title: Defender create rule\n    exclusions:\n      - name: old-migration\n        reason: A migration that ended\n        owner: soc\n        match: [{field: DeviceName, is: migrated.lab}]\n        expires: 2020-01-01\n      - name: switched-off\n        reason: Kept for later\n        owner: soc\n        match: [{field: DeviceName, is: build.lab}]\n        enabled: false\n" }, { path = ".opentide/configurations/exclusions.toml", find = "", replace = "[[exclusions]]\nname = \"lab-scanner\"\nreason = \"The vulnerability scanner\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8047-0000000000d1\"]\ntenants = [\"lab\"]\n[[exclusions.match.microsoft_defender]]\nfield = \"DeviceName\"\nis = \"scanner.lab\"\n" }]
+
+[fixtures.deploy-exclusions-unsupported]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` whose `exclusions.toml` targets a CrowdStrike rule, which compiles no exclusion (exclusions 1.0)"
+edits = [{ path = ".opentide/configurations/exclusions.toml", find = "", replace = "[[exclusions]]\nname = \"scanner\"\nreason = \"r\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8047-000000000021\"]\n[[exclusions.match.crowdstrike]]\nfield = \"host\"\nis = \"scanner\"\n" }]
+
+[fixtures.deploy-exclusions-push]
+kind = "copy"
+source = "tests/golden/fixtures/deploy-tenants"
+about = "`deploy-tenants` as a git checkout whose last commit, a push, changed an entry of `exclusions.toml` and no rule file: a deploy without --all selects the rule the entry targets (exclusions 1.0, change selection)"
+edits = [{ path = ".opentide/configurations/exclusions.toml", find = "", replace = "[[exclusions]]\nname = \"lab-scanner\"\nreason = \"The vulnerability scanner\"\nowner = \"soc\"\nexpires = 2999-01-01\n[exclusions.conditions]\nrules = [\"00000000-0000-4000-8047-0000000000d1\"]\ntenants = [\"lab\"]\n[[exclusions.match.microsoft_defender]]\nfield = \"DeviceName\"\nis = \"scanner.lab\"\n" }]
+pushed = [{ path = ".opentide/configurations/exclusions.toml", find = "is = \"scanner.lab\"", replace = "is = \"scanner2.lab\"" }]
 
 [fixtures.deploy-defender-read-refused]
 kind = "copy"
@@ -1522,6 +1645,18 @@ variant = "allow-drift"
 args = ["drift", "--kind", "rule", "--allow-drift"]
 fixtures = ["drift-unbound"]
 env = { DATADOG_EU_API_KEY = "golden-stand-in-credential", DATADOG_EU_APP_KEY = "golden-stand-in-credential", DATADOG_US_API_KEY = "golden-stand-in-credential", DATADOG_US_APP_KEY = "golden-stand-in-credential" }
+
+# #4458: an exclusion that expired and is still on the tenant is drift, noted
+# `exclusion_expired`, its query not expressible toward the repository. The one
+# drift case that reads a tenant.
+[[case]]
+command = "drift"
+variant = "exclusion-expired"
+args = ["drift"]
+fixtures = ["drift-exclusion"]
+modes = ["json"]
+env = { AZURE_CLIENT_SECRET = "golden-stand-in-credential" }
+cassette = "golden/drift-exclusion-expired"
 
 # Inflight shards (drift, Inflight): `eu` accepts PREVIEW alone and takes the
 # shards, `us` accepts both and never does. No rule has a vendor id, so nothing is
@@ -2852,6 +2987,94 @@ variant = "dry-run-defender-offline"
 args = ["deploy", "--dry-run", "--platform", "microsoft_defender", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--all", "--keep-deprecated"]
 fixtures = ["deploy-tenants"]
 
+# Exclusions 1.0: the dry run's rows say which entries apply, have expired or
+# are disabled, and its body holds the applied one alone; a deploy that sends
+# records what the tenant holds in .opentide/states/exclusions/<uuid>.json.
+[[case]]
+command = "deploy"
+variant = "dry-run-exclusions"
+args = ["deploy", "--dry-run", "--platform", "microsoft_defender", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-0000000000d1"]
+fixtures = ["deploy-exclusions"]
+
+# The same for a platform whose compiled text is its own: the saved search's
+# `search` is the query and one `| search NOT (...)`.
+[[case]]
+command = "deploy"
+variant = "dry-run-exclusions-splunk"
+args = ["deploy", "--dry-run", "--platform", "splunk", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-000000000041"]
+fixtures = ["deploy-exclusions-splunk"]
+
+[[case]]
+command = "deploy"
+variant = "dry-run-exclusions-carbon-black"
+args = ["deploy", "--dry-run", "--platform", "carbon_black_cloud", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-000000000061"]
+fixtures = ["deploy-exclusions-carbon-black"]
+
+[[case]]
+command = "deploy"
+variant = "dry-run-exclusions-elastic"
+args = ["deploy", "--dry-run", "--platform", "elastic", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0001", "--uuid", "6b2e9c14-7a31-4f58-9d0c-1e8a4b7c0002"]
+fixtures = ["deploy-exclusions-elastic"]
+
+[[case]]
+command = "deploy"
+variant = "dry-run-exclusions-google-secops"
+args = ["deploy", "--dry-run", "--platform", "google_secops", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-0000000000e1"]
+fixtures = ["deploy-exclusions-google-secops"]
+
+[[case]]
+command = "deploy"
+variant = "dry-run-exclusions-graylog"
+args = ["deploy", "--dry-run", "--platform", "graylog", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-0000000000f1"]
+fixtures = ["deploy-exclusions-graylog"]
+
+[[case]]
+command = "deploy"
+variant = "dry-run-exclusions-datadog"
+args = ["deploy", "--dry-run", "--platform", "datadog", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8051-000000000001"]
+fixtures = ["deploy-exclusions-datadog"]
+
+[[case]]
+command = "deploy"
+variant = "send-exclusions"
+args = ["deploy", "--no-verify", "--platform", "microsoft_defender", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-0000000000d1"]
+fixtures = ["deploy-exclusions"]
+normalise = ["live-frames"]
+env = { DEFENDER_CLIENT_SECRET = "golden-stand-in-credential" }
+cassette = "golden/deploy-defender-exclusions"
+
+[[case]]
+command = "deploy"
+variant = "dry-run-exclusions-file"
+args = ["deploy", "--dry-run", "--platform", "microsoft_defender", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-0000000000d1"]
+fixtures = ["deploy-exclusions-file"]
+
+[[case]]
+command = "deploy"
+variant = "send-exclusions-file"
+args = ["deploy", "--no-verify", "--platform", "microsoft_defender", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-0000000000d1"]
+fixtures = ["deploy-exclusions-file"]
+normalise = ["live-frames"]
+env = { DEFENDER_CLIENT_SECRET = "golden-stand-in-credential" }
+cassette = "golden/deploy-defender-exclusions"
+
+# Exclusions 1.0: a platform that compiles none fails the rule where an entry
+# applies, before anything is sent (there is no stand-in to answer).
+[[case]]
+command = "deploy"
+variant = "send-exclusions-unsupported"
+args = ["deploy", "--no-verify", "--platform", "crowdstrike", "--strategy", "PREVIEW", "--strategy", "RELEASE", "--uuid", "00000000-0000-4000-8047-000000000021"]
+fixtures = ["deploy-exclusions-unsupported"]
+env = { CROWDSTRIKE_CLIENT_SECRET = "golden-stand-in-credential" }
+
+# Exclusions 1.0, change selection: the push changed `exclusions.toml` alone,
+# and the run plans the rule the entry targets.
+[[case]]
+command = "deploy"
+variant = "dry-run-exclusions-push"
+args = ["deploy", "--dry-run", "--platform", "microsoft_defender", "--strategy", "PREVIEW", "--strategy", "RELEASE"]
+fixtures = ["deploy-exclusions-push"]
+
 [[case]]
 command = "deploy"
 variant = "send-sentinel-one"
@@ -3898,6 +4121,26 @@ variant = "default"
 args = ["migrate", "vocab-scope"]
 fixtures = ["tide-corpus-folders", "vscode", "fault"]
 
+# The old Sentinel and Defender exclusions (#4468): the owner is not given
+# (exit 2, nothing written), a dry run, and the file --apply writes.
+[[case]]
+command = "migrate"
+variant = "exclusions-no-owner"
+args = ["migrate", "--apply"]
+fixtures = ["vscode-legacy-exclusions"]
+
+[[case]]
+command = "migrate"
+variant = "exclusions"
+args = ["migrate", "--exclusions-owner", "soc"]
+fixtures = ["vscode-legacy-exclusions"]
+
+[[case]]
+command = "migrate"
+variant = "exclusions-apply"
+args = ["migrate", "--exclusions-owner", "soc", "--apply"]
+fixtures = ["vscode-legacy-exclusions"]
+
 # Outside a workspace: workspace_not_found, not "0 files scanned" (#1659).
 [[case]]
 command = "migrate vocab-scope"
@@ -4143,6 +4386,40 @@ command = "validate"
 variant = "defender-limits"
 args = ["validate", "--strict"]
 fixtures = ["tide-corpus-defender-limits"]
+
+# RFC 0025: an exclusion's shape, names, tenants, dates and `let`.
+[[case]]
+command = "validate"
+variant = "exclusions"
+args = ["validate"]
+fixtures = ["tide-corpus-exclusions", "tide-corpus-exclusions-filter"]
+
+# #4740: an entry that could make a rule alert more, with the four parts of its message.
+[[case]]
+command = "validate"
+variant = "exclusions-adds-alerts"
+args = ["validate"]
+fixtures = ["tide-corpus-exclusions-adds-alerts"]
+
+# Exclusions 1.0: `exclusions.toml` against the workspace, and on its own.
+[[case]]
+command = "validate"
+variant = "exclusions-file"
+args = ["validate"]
+fixtures = ["tide-corpus-exclusions-file"]
+
+[[case]]
+command = "validate"
+variant = "exclusions-file-invalid"
+args = ["validate", "--check", "configuration"]
+fixtures = ["tide-corpus-exclusions-file-invalid"]
+
+# RFC 0025: a date only warns, `--strict` included.
+[[case]]
+command = "validate"
+variant = "exclusions-dated"
+args = ["validate", "--strict"]
+fixtures = ["tide-corpus-exclusions-dated"]
 
 # #1703, #1561: a HarfangLab Sigma condition that names a selection the block
 # does not define is `sigma_unknown_identifier`, an error `validate` fails on
@@ -4831,3 +5108,141 @@ command = "deploy"
 variant = "orphan-prune"
 args = ["deploy", "--platform", "sentinel_one", "--strategy", "RELEASE", "--all", "--dry-run", "--prune"]
 fixtures = ["deploy-orphan"]
+
+# ---- exclusions list and explain ----
+
+# #4456: every entry a rule writes, what it targets and what the record says
+# (nothing is recorded): one that applies, one expired, one disabled.
+[[case]]
+command = "exclusions list"
+variant = "rules"
+args = ["exclusions", "list"]
+fixtures = ["deploy-exclusions-released"]
+
+# An entry of `exclusions.toml` beside the rule's own, narrowed by owner and
+# tenant.
+[[case]]
+command = "exclusions list"
+variant = "file-tenant"
+args = ["exclusions", "list", "--tenant", "lab", "--owner", "SOC"]
+fixtures = ["deploy-exclusions-file"]
+
+[[case]]
+command = "exclusions list"
+variant = "expired"
+args = ["exclusions", "list", "--expired"]
+fixtures = ["deploy-exclusions-released"]
+
+[[case]]
+command = "exclusions list"
+variant = "expired-and-expiring"
+args = ["exclusions", "list", "--expired", "--expiring", "30d"]
+fixtures = ["deploy-exclusions-released"]
+
+# #4456: the query as deploy sends it to the tenant, and every entry that
+# reaches it.
+[[case]]
+command = "exclusions explain"
+variant = "compiled"
+args = ["exclusions", "explain", "00000000-0000-4000-8047-0000000000d1", "--tenant", "lab"]
+fixtures = ["deploy-exclusions-released"]
+
+# An entry that applies on a platform that compiles none: exit 1.
+[[case]]
+command = "exclusions explain"
+variant = "unsupported"
+args = ["exclusions", "explain", "00000000-0000-4000-8047-000000000021", "--tenant", "lab"]
+fixtures = ["deploy-exclusions-unsupported"]
+
+[[case]]
+command = "exclusions explain"
+variant = "unknown-tenant"
+args = ["exclusions", "explain", "00000000-0000-4000-8047-0000000000d1", "--tenant", "nowhere"]
+fixtures = ["deploy-exclusions-released"]
+
+# ---- exclusions hygiene ----
+
+# #4457: the nightly exclusions job (exclusions 1.0). No network: without
+# `--rearm` no tenant is asked. Nothing is recorded, so the exclusion that
+# applies today is not yet on any tenant: exit 1 `stale`, and the expired entry
+# is listed under its owner.
+[[case]]
+command = "exclusions hygiene"
+variant = "stale"
+args = ["exclusions", "hygiene"]
+fixtures = ["deploy-exclusions-released"]
+
+# A workspace with no exclusion passes: exit 0, no issue to open.
+[[case]]
+command = "exclusions hygiene"
+variant = "passed"
+args = ["exclusions", "hygiene"]
+fixtures = ["deploy-tenants"]
+
+# The report the pipeline posts, as `--output` writes it.
+[[case]]
+command = "exclusions hygiene"
+variant = "markdown"
+args = ["exclusions", "hygiene", "--format", "markdown", "--output", "exclusions.md"]
+fixtures = ["deploy-exclusions-released"]
+
+# `--remove-expired` takes the expired entry out of its rule file and leaves
+# the rest of the file as written.
+[[case]]
+command = "exclusions hygiene"
+variant = "remove-expired"
+args = ["exclusions", "hygiene", "--remove-expired"]
+fixtures = ["deploy-exclusions-released"]
+
+# A record that does not read: exit 2 `error`.
+[[case]]
+command = "exclusions hygiene"
+variant = "record-unreadable"
+args = ["exclusions", "hygiene"]
+fixtures = ["deploy-exclusions-bad-record"]
+
+# `--allow-bulk` bounds the re-arm: without `--rearm` it is a usage error.
+[[case]]
+command = "exclusions hygiene"
+variant = "allow-bulk-without-rearm"
+args = ["exclusions", "hygiene", "--allow-bulk"]
+fixtures = ["deploy-tenants"]
+
+# The nightly exclusions job `setup ci` writes, and its options in the header.
+[[case]]
+command = "setup ci"
+variant = "exclusions-github"
+args = ["setup", "ci", "github", "--default-branch", "main", "--exclusions", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "exclusions-gitlab"
+args = ["setup", "ci", "gitlab", "--exclusions", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "exclusions-azure"
+args = ["setup", "ci", "azure", "--default-branch", "main", "--exclusions", "--no-backtest", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "exclusions-options-github"
+args = ["setup", "ci", "github", "--default-branch", "main", "--exclusions", "--exclusions-schedule", "0 2 * * 1", "--no-exclusions-rearm", "--no-exclusions-pr", "--no-exclusions-issue", "--yes"]
+fixtures = ["tenants"]
+
+# An --exclusions-* option without --exclusions, and a schedule that is no
+# cron, are usage errors (exit 2) and write nothing.
+[[case]]
+command = "setup ci"
+variant = "exclusions-option-without-job"
+args = ["setup", "ci", "github", "--exclusions-schedule", "0 2 * * 1", "--yes"]
+fixtures = ["tenants"]
+
+[[case]]
+command = "setup ci"
+variant = "exclusions-schedule-refused"
+args = ["setup", "ci", "github", "--exclusions", "--exclusions-schedule", "0 25 * * *", "--yes"]
+fixtures = ["tenants"]

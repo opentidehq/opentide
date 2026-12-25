@@ -1163,6 +1163,15 @@ choice! {
     |v: formal::Json| form::a_name(v), j => form::name_option(json(*j)), c => option_of(c)
 }
 list! {
+    /// Texts.
+    texts[]() -> String, text, |v: formal::Json| form::a_text(v), j => form::all_of(json(*j), |v: formal::Json| form::a_text(v)), v => v.view(), all => names_of(all)
+}
+choice! {
+    /// An option that is any text.
+    text_option[]() -> String, text, texts,
+    |v: formal::Json| form::a_text(v), j => form::text_option(json(*j)), c => option_of(c)
+}
+list! {
     /// Whole numbers from 0.
     naturals[]() -> u64, natural, |v: formal::Json| form::natural(v), j => form::all_of(json(*j), |v: formal::Json| form::natural(v)), v => v as nat, all => counts_of(all)
 }

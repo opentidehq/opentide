@@ -237,6 +237,96 @@ Normative capability flags and the shared block: [Platforms spec](/docs/specific
 
 Deploy keeps Graylog's event definition id in [deployment state](deployment-state.md). A rule with no id recorded for the tenant is first looked up by its opentide marker in the tenant's definitions, in every run, local, production or a pull request's staging run. The marker is the tag `opentide.<uuid>`, which deploy sends first in `tags` on Graylog 7.2 and later, and on every version the last line of the description, `opentide: <uuid>`, which deploy appends as a last paragraph on Graylog 6.3, 7.0 and 7.1 (they keep no tags) and, on 7.2 and later, still reads from a definition written before an upgrade. The listing is `GET /api/events/definitions/paginated`, unfiltered, 100 a page from page 1, until the definitions read reach the answer's `pagination.total`; it is made once a tenant a run, when the first rule needs it. Graylog leaves the definitions the token's user may not read out of the listing and its total without saying so, so deploy first checks that the user holds `eventdefinitions:read` on every definition (one more `GET`; `opentide doctor --live` makes the same check), and creates nothing when it does not (`graylog_rule_lookup_failed`). A marker matches only exactly (the lowercase uuid, a whole tag or the whole last line): none found, the definition is created; one, it is adopted, its scope read, updated, disabled or deleted as a recorded one is, and its id recorded (`graylog_rule_adopted`, logged, not a warning); several, the rule fails and nothing is written (`graylog_rule_duplicated`; a tag on one definition and the line on another are two); a listing that fails, comes back short of its total or needs more than 50 pages creates nothing (`graylog_rule_lookup_failed`). A recorded definition Graylog no longer holds is looked up the same way before it is created again (`graylog_definition_recreated`). A pull or merge request's staging run therefore creates rules too, and finds them again on its next run. A definition written before this behaviour on Graylog 6.3 to 7.1 has no marker line and is found only by its recorded id; its next update adds the line to its description.
 
+## Exclusions
+
+A Microsoft Sentinel, Defender, Splunk, Graylog, Carbon Black Cloud, Elastic, Google SecOps or Datadog block takes `exclusions`: matches the query leaves out, for a stated reason, on some tenants or all, until a date.
+
+```yaml
+configurations:
+  sentinel:
+    query: |
+      SigninLogs
+      | where ResultType != 0
+    exclusions:
+      - name: vulnerability-scanner
+        reason: The scanner signs in with a stale password on purpose.
+        owner: soc-platform
+        ticket: SEC-1234
+        expires: 2027-03-31
+        tenants: [prod]
+        match:
+          - field: IPAddress
+            cidr: 10.20.0.0/24
+          - field: UserPrincipalName
+            starts_with: svc-scan
+      - name: break-glass
+        reason: Break-glass accounts are watched by another rule.
+        owner: soc-platform
+        raw: "| where UserPrincipalName !in (breakGlass)"
+        let:
+          breakGlass: bg-admin@example.com
+```
+
+| Key | Meaning |
+|-----|---------|
+| `name` | Required, unique in the block: `^[a-z0-9][a-z0-9-]{0,62}$` |
+| `reason`, `owner` | Required. Why the matches are expected, and who answers for it. Never sent to the platform |
+| `expires` | The last day it applies (`YYYY-MM-DD`, UTC). Required with `tenants`, and at most a year ahead |
+| `ticket` | A reference to the decision |
+| `enabled` | `false` keeps the entry without applying it |
+| `tenants` | The tenants it applies to; every tenant when left out |
+| `match` | Conditions that must all hold: a `field` of the platform's language and one of `is` (a value or a list), `contains`, `starts_with`, `ends_with`, `cidr` (networks, one or a list) |
+| `raw` | Instead of `match`: a filter in the platform's language ([per platform](#what-each-platform-compiles)) |
+| `let` | KQL only, with `raw`: the names its filter binds |
+
+Deploy, the dry run and `opentide query --rule` compile the entries that apply to each tenant on the day of the run: in name order. Text compares without case, and a row that lacks a field is never excluded by a condition on it. What a platform cannot compile exactly is refused (`exclusion_operator_unsupported`), never compiled into a narrower or wider filter. An entry stops applying the day after `expires`; the next deploy of the rule sends the query without it. See [`validate`'s exclusion codes](../../cli/validate.md#exclusions).
+
+### Which rules take an exclusion
+
+An exclusion only removes events or rows. On a rule that alerts because something is missing, too few or never seen before, that can raise an alert, so an entry is taken only where the form of the rule shows that it cannot. Everything else, a form opentide cannot read included, is [`exclusion_adds_alerts`](../../cli/diagnostics.md#exclusion_adds_alerts): `validate` and the editor report it on the entry, and a deploy fails the rule on that tenant before it sends anything.
+
+| Platform | Takes an entry |
+|----------|----------------|
+| `microsoft_defender`, `carbon_black_cloud` | every rule |
+| `sentinel` | no `trigger`, an NRT rule, or `trigger.operator: GreaterThan` |
+| `splunk` | a trigger on every result, or on a number that is `greater than`; no custom condition |
+| `elastic` | `query`, `threshold`, `threat_match` and `esql`; `eql` with no missing event, no `until` and no pipe. A `new_terms` rule, and an `eql` sequence with a missing event or `until`, take an entry only on their keys |
+| `google_secops` | a `condition` that does not negate the entry's event variable or a group, bounds counts only from below, and compares only a `count`, `count_distinct` or `max` outcome so |
+| `datadog` | `threshold`, `sequence` and `third_party`, every condition `>` or `>=` a number, and no `sum` |
+| `graylog` | no `aggregation`, or a condition of `count`, `card` and `max` by `>` or `>=` |
+
+The message names the entry and the rule, quotes what in the rule makes it unsafe, says what would go wrong, and what to do instead. [`opentide explain exclusion_adds_alerts`](../../cli/explain.md) shows each refused form with a rule before and after. A modifier that changes a rule's form on a tenant is checked for that tenant.
+
+### What each platform compiles
+
+| Platform | Compiled filter | `raw` | Refused |
+|----------|-----------------|-------|---------|
+| `sentinel`, `microsoft_defender` | The `let` statements, the query, `\| where not((E1) or (E2))`, then each `raw` text. Number, boolean and `cidr` comparisons are wrapped in `coalesce(..., false)` | KQL stages: `where`, `filter`, `search`, `join kind=leftanti` | nothing |
+| `splunk` | The query, `\| search NOT ((E1) OR (E2))`, then each `raw` text, in the saved search's `search`. No other setting changes | SPL stages: `search`, `where`, `regex` | IPv6 `cidr`; a value with `*` or a backtick, which `search` cannot escape |
+| `graylog` | `(<query>) AND NOT ((E1) OR (E2))`, a `raw` expression one more bracketed term. A string is a regular expression with both cases of each letter | a Lucene expression | `cidr`; `message` and `full_message`; a value whose expression is longer than 1,000 characters |
+| `carbon_black_cloud` | `(<query>) AND NOT ((E1) OR (E2))` in the report's query | a Lucene expression, which is how a string is excluded | every string comparison; `cidr` on a field that is no netconn address field, or of the other IP version. Numbers and booleans compile, and `cidr` on `netconn_ipv4`, `netconn_local_ipv4`, `netconn_remote_ipv4`, `netconn_proxy_ipv4` and the four `_ipv6` fields (`netconn_ipv4:10.20.0.0/24`, `netconn_ipv6:"2001:db8::/127"`) |
+| `elastic` | On an `esql` rule, the query, then `\| WHERE NOT COALESCE((E1) OR (E2), false)`. On every other rule, one negated filter after the block's `filters`, named `opentide exclusions`, a `bool` with one clause per entry; strings are `term` or `wildcard` with `case_insensitive`. No exception item is written | on `esql` rules, `\| WHERE` stages; on the others, none | on the others, a field ECS types as `text` or `match_only_text`. A `machine_learning` rule takes no exclusion |
+| `google_secops` | One line `not (E1)` per entry after the last line of `events`; strings compare without case (`nocase`, `strings.to_lower`), `cidr` is `net.ip_in_range_cidr` | a boolean expression | `is: 0` and `is: false`, which a missing field equals. A `field` starts with an event variable of `events` (`$e.principal.hostname`), `any` before a repeated one, and one entry reads one variable (`exclusion_field`). An enum field takes no string (`exclusion_query`) |
+| `datadog` | `(<query>) -((E1) OR (E2))` in every query of the rule | a search expression, with the case you write | a string that has a letter; `cidr` on a tag (it needs an `@` attribute) |
+
+After `stats` or `table`, only the columns the search returns can be excluded on.
+
+An exclusion that is not one rule's goes in [`exclusions.toml`](../configuration.md#exclusions), which targets rules by uuid or flag.
+
+Each platform has one mode, which [`opentide info --json`](../../cli/info.md) prints as `platforms[].exclusions`:
+
+| Platform | Mode | Compiled by this opentide |
+|----------|------|---------------------------|
+| `sentinel`, `microsoft_defender`, `splunk`, `graylog`, `carbon_black_cloud`, `elastic`, `google_secops`, `datadog` | `inline` | yes (`state: available`); Elastic's `machine_learning` rules take none |
+| `sentinel_one`, `crowdstrike`, `exabeam` | `inline` | not yet (`pending`) |
+| `harfanglab` | `inline` for Sigma rules; YARA rules take none | not yet (`pending`) |
+| `sysdig` | `native` (Falco `exceptions`) | not yet (`pending`) |
+| `bitdefender` | `unsupported` | never |
+
+An entry that applies where nothing compiles it is `exclusion_unsupported`: `validate` fails it and that tenant's deploy fails before any request. The message says whether the platform, or the kind of rule, cannot take exclusions, or this opentide does not compile them yet.
+
+An entry written with `query` or `tenant`, the earlier form, is not read: `validate` fails it (`exclusion_invalid`) and it does not deploy. [`opentide migrate`](../../cli/migrate.md#old-sentinel-and-defender-exclusions) rewrites it, or by hand: write `query` as `raw` and `tenant: a` as `tenants: [a]`, and add `name`, `owner` and, with `tenants`, `expires`.
+
 ## Platform block schemas
 
 Every key on `configurations.<platform>`, required and optional, is specified under [Platforms](/docs/specifications/specs/platforms/). That directory is the contract. This page does not restate the fields. A block that passes `opentide validate` can still fail at deploy; each spec's Deploy section is that list.

@@ -1,0 +1,5 @@
+- **Exclusions shared by several rules live in `exclusions.toml`** ([#4454](https://github.com/opentidehq/opentide/issues/4454)). An entry of `.opentide/configurations/exclusions.toml` targets rules by `rules` or `flags`, narrowed by `tenants` and `status`, names its platforms in `match`, and layers by `name` as `backtest.toml` does.
+  - Microsoft Sentinel and Defender compile it after the rule's own entries; an entry that applies on another platform fails the rule (`exclusion_unsupported`).
+  - A deploy of the changes also takes the rules an edit of the file reaches, on the tenants it reaches them.
+  - The plan, `--json` and the applied record say `source: workspace`.
+  - `validate` checks the file, with two new codes: `exclusion_targets` (error) and `exclusion_unused` (warning).
