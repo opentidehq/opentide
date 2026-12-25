@@ -18,6 +18,18 @@ use opentide_semantics::text::{digits_value, leading};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 
+mod alike;
+mod memory;
+
+#[cfg(verus_keep_ghost)]
+use self::alike::are_free;
+pub(crate) use self::memory::Memory;
+use self::memory::Tag;
+#[cfg(verus_keep_ghost)]
+use self::memory::{
+    is_lost, is_more, is_past_place, is_tag, lemma_lost, lemma_more, lemma_still_lost, lemma_tag,
+    lemma_to_lost,
+};
 use crate::budget::Budget;
 use crate::given::{Ended, Lacks};
 use crate::place::is_at;
@@ -93,6 +105,34 @@ struct Entry {
     mark: usize,
 }
 
+/// How many searches may still stand inside each other, and whether the pattern
+/// is known to have no back reference.
+#[verus_verify]
+#[derive(Clone, Copy)]
+struct Room {
+    left: usize,
+    free: bool,
+}
+
+/// What was found when a search was over, or that it has to start again.
+#[verus_verify]
+enum Reached {
+    /// The first wanted outcome, if there is one.
+    Over(Option<Stand>),
+    /// It remembers from now on.
+    Again,
+}
+
+/// Something to do that is left behind once no entry from this one on is left:
+/// then it leads nowhere from its place.
+#[verus_verify]
+#[derive(Clone, Copy)]
+struct Mark {
+    depth: usize,
+    tag: Tag,
+    at: usize,
+}
+
 /// What a step leads to.
 #[verus_verify]
 enum Next {
@@ -107,9 +147,10 @@ enum Next {
 /// Something to do, and what is to do behind it.
 type Cells = Vec<(Todo, Option<usize>)>;
 
-/// How many cells and states are held at a time.
+/// How many cells and states are held at first, and then twice as many each
+/// time: a search from one place of a text mostly needs few.
 #[verus_verify]
-const CHUNK: usize = 1024;
+const FEW: usize = 8;
 
 verus! {
 
@@ -1072,12 +1113,13 @@ fn go_behind(
 #[verus_spec(r =>
     requires
         is_followed(of@, a),
+        room.free ==> are_free(of@),
     ensures
         match r {
             Ok(r) => r == leads_here(tree_of(of@, a as nat), s@, state_of(*st), from as nat, least as nat),
             Err(why) => is_short(why),
         },
-    decreases a, 4nat,
+    decreases a, 6nat,
 )]
 #[cfg_attr(
     not(verus_keep_ghost),
@@ -1093,7 +1135,7 @@ fn looks_behind(
     st: &Stand,
     from: usize,
     least: usize,
-    room: usize,
+    room: Room,
     budget: &Budget,
 ) -> Result<bool, Ended> {
     let mut start = from;
@@ -1104,6 +1146,7 @@ fn looks_behind(
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             is_followed(of@, a),
+            room.free ==> are_free(of@),
             tree == tree_of(of@, a as nat),
             all == leads_here(tree, s@, state_of(*st), start as nat, least as nat),
             all == leads_here(tree, s@, state_of(*st), from as nat, least as nat),
@@ -1149,7 +1192,7 @@ fn looks_behind(
         starts_in(rest, old(cells)@.len() as int),
         of@[i as int] is Atomic || of@[i as int] is Ahead || of@[i as int] is Behind || (
             of@[i as int] matches Node::Repeat(_, _, _, How::Possessive, _)),
-        room > 0,
+        is_room(room, of@),
     ensures
         is_step(r, of@, s@, old(cells)@, final(cells)@, Todo::Node(i), rest, state_of(st), top),
     decreases top, 0nat,
@@ -1173,7 +1216,7 @@ fn first_only(
     rest: Option<usize>,
     st: Stand,
     top: usize,
-    room: usize,
+    room: Room,
     budget: &Budget,
 ) -> Result<Next, Ended> {
     proof_decl! {
@@ -1183,7 +1226,16 @@ fn first_only(
     }
     proof! { assert(is_behind(of@[i as int], i as nat)); }
     let found = match &of[i] {
-        Node::Atomic(a) => search(of, s, Todo::Node(*a), st, Wants::Any, *a, room - 1, budget)?,
+        Node::Atomic(a) => search(
+            of,
+            s,
+            Todo::Node(*a),
+            st,
+            Wants::Any,
+            *a,
+            deeper(room),
+            budget,
+        )?,
         Node::Repeat(a, least, most, _, once) => {
             let p = Passes {
                 of: *a,
@@ -1193,7 +1245,16 @@ fn first_only(
                 once: *once,
                 later: false,
             };
-            search(of, s, Todo::Pass(p), st, Wants::Any, *a, room - 1, budget)?
+            search(
+                of,
+                s,
+                Todo::Pass(p),
+                st,
+                Wants::Any,
+                *a,
+                deeper(room),
+                budget,
+            )?
         }
         Node::Ahead(a, negated) => {
             let found = search(
@@ -1203,7 +1264,7 @@ fn first_only(
                 again(&st),
                 Wants::Any,
                 *a,
-                room - 1,
+                deeper(room),
                 budget,
             )?;
             match found {
@@ -1217,7 +1278,7 @@ fn first_only(
         }
         Node::Behind(a, negated, least, most) => {
             let from = st.at.saturating_sub(*most);
-            let found = looks_behind(of, s, *a, &st, from, *least, room - 1, budget)?;
+            let found = looks_behind(of, s, *a, &st, from, *least, deeper(room), budget)?;
             if *negated == found { None } else { Some(st) }
         }
         _ => None,
@@ -1329,7 +1390,7 @@ fn parts(
         i <= top,
         are_lists(old(cells)@, top),
         starts_in(rest, old(cells)@.len() as int),
-        room > 0,
+        is_room(room, of@),
     ensures
         is_step(r, of@, s@, old(cells)@, final(cells)@, Todo::Node(i), rest, state_of(st), top),
     decreases top, 1nat,
@@ -1349,7 +1410,7 @@ fn node(
     rest: Option<usize>,
     st: Stand,
     top: usize,
-    room: usize,
+    room: Room,
     budget: &Budget,
 ) -> Result<Next, Ended> {
     proof_decl! {
@@ -1445,7 +1506,7 @@ fn node(
         a < top,
         are_lists(old(cells)@, top),
         starts_in(rest, old(cells)@.len() as int),
-        room > 0,
+        is_room(room, of@),
     ensures
         is_step(r, of@, s@, old(cells)@, final(cells)@, Todo::Elsewhere(a, to), rest, state_of(st), top),
     decreases top, 1nat,
@@ -1465,7 +1526,7 @@ fn go_elsewhere(
     rest: Option<usize>,
     st: Stand,
     top: usize,
-    room: usize,
+    room: Room,
     budget: &Budget,
 ) -> Result<Next, Ended> {
     proof_decl! {
@@ -1487,7 +1548,7 @@ fn go_elsewhere(
         again(&st),
         Wants::EndsAt(to),
         a,
-        room - 1,
+        deeper(room),
         budget,
     )?;
     let more = before(cells, Todo::Elsewhere(a, to + 1), rest, top);
@@ -1519,7 +1580,7 @@ fn go_elsewhere(
         is_followed(of@, top),
         are_lists(old(cells)@, top),
         k < old(cells)@.len(),
-        room > 0,
+        is_room(room, of@),
     ensures
         is_step(
             r,
@@ -1548,7 +1609,7 @@ fn step(
     k: usize,
     st: Stand,
     top: usize,
-    room: usize,
+    room: Room,
     budget: &Budget,
 ) -> Result<Next, Ended> {
     let rest = cells[k].1;
@@ -1599,7 +1660,7 @@ fn step(
                 from,
                 Wants::EndsAt(st.at),
                 a,
-                room - 1,
+                deeper(room),
                 budget,
             )?;
             if found.is_none() {
@@ -1612,17 +1673,562 @@ fn step(
     }
 }
 
-/// The first wanted outcome of something to do.
-#[verus_verify(rlimit(30))]
+verus! {
+
+/// Whether there is room for a search inside this one.
+spec fn is_room(room: Room, of: Seq<Node>) -> bool {
+    room.left > 0 && (room.free ==> are_free(of))
+}
+
+/// Whether each cell has the tag of its list, as far as there are tags.
+spec fn are_tags(tags: Seq<Option<Tag>>, m: Memory, cells: Seq<(Todo, Option<usize>)>) -> bool {
+    &&& tags.len() <= cells.len()
+    &&& forall|i: int|
+        0 <= i < tags.len() ==> is_tag(#[trigger] tags[i], m, cells, Some(i as usize))
+}
+
+/// Whether something is lost once the entries from its own on lead nowhere.
+spec fn is_due(
+    mark: Mark,
+    m: Memory,
+    of: Seq<Node>,
+    s: Text,
+    cells: Seq<(Todo, Option<usize>)>,
+    entries: Seq<Entry>,
+    w: Want,
+) -> bool {
+    &&& mark.depth <= entries.len()
+    &&& first_of(all_over(of, s, cells, entries.skip(mark.depth as int)), w) is None ==> is_lost(
+        m,
+        of,
+        s,
+        mark.tag,
+        mark.at,
+        w,
+    )
+}
+
+/// Whether they stand in the order in which they were left behind.
+spec fn in_line(marks: Seq<Mark>) -> bool {
+    forall|i: int, j: int|
+        0 <= i < j < marks.len() ==> (#[trigger] marks[i]).depth <= (#[trigger] marks[j]).depth
+}
+
+/// Whether all of them are.
+spec fn are_due(
+    marks: Seq<Mark>,
+    m: Memory,
+    of: Seq<Node>,
+    s: Text,
+    cells: Seq<(Todo, Option<usize>)>,
+    entries: Seq<Entry>,
+    w: Want,
+) -> bool {
+    forall|i: int| 0 <= i < marks.len() ==> is_due(#[trigger] marks[i], m, of, s, cells, entries, w)
+}
+
+/// Where two lists of entries lead: the last is tried first.
+proof fn lemma_all_add(
+    of: Seq<Node>,
+    s: Text,
+    cells: Seq<(Todo, Option<usize>)>,
+    a: Seq<Entry>,
+    b: Seq<Entry>,
+)
+    ensures
+        all_over(of, s, cells, a + b) == all_over(of, s, cells, b) + all_over(of, s, cells, a),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+        assert(all_over(of, s, cells, b) + all_over(of, s, cells, a) =~= all_over(of, s, cells, a));
+    } else {
+        assert((a + b).last() == b.last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        lemma_all_add(of, s, cells, a, b.drop_last());
+        let here = over(of, s, list_of(cells, b.last().todo), state_of(b.last().state));
+        assert(here + (all_over(of, s, cells, b.drop_last()) + all_over(of, s, cells, a)) =~= (here
+            + all_over(of, s, cells, b.drop_last())) + all_over(of, s, cells, a));
+    }
+}
+
+/// Where one entry leads.
+proof fn lemma_one_entry(
+    of: Seq<Node>,
+    s: Text,
+    cells: Seq<(Todo, Option<usize>)>,
+    entries: Seq<Entry>,
+)
+    requires
+        entries.len() == 1,
+    ensures
+        all_over(of, s, cells, entries) == over(
+            of,
+            s,
+            list_of(cells, entries[0].todo),
+            state_of(entries[0].state),
+        ),
+{
+    let here = over(of, s, list_of(cells, entries[0].todo), state_of(entries[0].state));
+    assert(entries.drop_last() =~= Seq::empty());
+    assert(all_over(of, s, cells, entries.drop_last()) == Seq::<State>::empty());
+    assert(here + Seq::<State>::empty() =~= here);
+}
+
+/// What was due stays so when other entries stand for the last one.
+proof fn lemma_still_due(
+    marks: Seq<Mark>,
+    a: Memory,
+    b: Memory,
+    of: Seq<Node>,
+    s: Text,
+    kept: Seq<(Todo, Option<usize>)>,
+    had: Seq<(Todo, Option<usize>)>,
+    cells: Seq<(Todo, Option<usize>)>,
+    others: Seq<Entry>,
+    last: Entry,
+    more: Seq<Entry>,
+    w: Want,
+)
+    requires
+        are_due(marks, a, of, s, had, others.push(last), w),
+        forall|i: int| 0 <= i < marks.len() ==> (#[trigger] marks[i]).depth <= others.len(),
+        is_more(a, b),
+        kept.is_prefix_of(had),
+        kept.is_prefix_of(cells),
+        forall|i: int|
+            0 <= i < others.len() ==> starts_in((#[trigger] others[i]).todo, kept.len() as int),
+        first_of(all_over(of, s, cells, more), w) is None ==> first_of(
+            over(of, s, list_of(had, last.todo), state_of(last.state)),
+            w,
+        ) is None,
+    ensures
+        are_due(marks, b, of, s, cells, others + more, w),
+{
+    assert forall|i: int| 0 <= i < marks.len() implies is_due(
+        #[trigger] marks[i],
+        b,
+        of,
+        s,
+        cells,
+        others + more,
+        w,
+    ) by {
+        let m = marks[i];
+        assert(is_due(m, a, of, s, had, others.push(last), w));
+        let d = m.depth as int;
+        let rest = others.skip(d);
+        assert forall|j: int| 0 <= j < rest.len() implies starts_in(
+            (#[trigger] rest[j]).todo,
+            kept.len() as int,
+        ) by {
+            assert(rest[j] == others[j + d]);
+        }
+        lemma_all_over(of, s, kept, had, rest);
+        lemma_all_over(of, s, kept, cells, rest);
+        let was = others.push(last).skip(d);
+        assert(was.drop_last() =~= rest);
+        assert(was.last() == last);
+        assert((others + more).skip(d) =~= rest + more);
+        lemma_all_add(of, s, cells, rest, more);
+        let here = over(of, s, list_of(had, last.todo), state_of(last.state));
+        lemma_first(here, all_over(of, s, had, rest), w);
+        lemma_first(all_over(of, s, cells, more), all_over(of, s, cells, rest), w);
+        if first_of(all_over(of, s, cells, (others + more).skip(d)), w) is None {
+            lemma_still_lost(a, b, of, s, m.tag, m.at, w);
+        }
+    }
+}
+
+/// What is due stays so when more is remembered.
+proof fn lemma_due_more(
+    marks: Seq<Mark>,
+    a: Memory,
+    b: Memory,
+    of: Seq<Node>,
+    s: Text,
+    cells: Seq<(Todo, Option<usize>)>,
+    entries: Seq<Entry>,
+    w: Want,
+)
+    requires
+        are_due(marks, a, of, s, cells, entries, w),
+        is_more(a, b),
+    ensures
+        are_due(marks, b, of, s, cells, entries, w),
+{
+    assert forall|i: int| 0 <= i < marks.len() implies is_due(
+        #[trigger] marks[i],
+        b,
+        of,
+        s,
+        cells,
+        entries,
+        w,
+    ) by {
+        let m = marks[i];
+        assert(is_due(m, a, of, s, cells, entries, w));
+        if first_of(all_over(of, s, cells, entries.skip(m.depth as int)), w) is None {
+            lemma_still_lost(a, b, of, s, m.tag, m.at, w);
+        }
+    }
+}
+
+/// Tags stay right when the last cells and their tags are gone.
+proof fn lemma_cut_tags(
+    tags: Seq<Option<Tag>>,
+    m: Memory,
+    had: Seq<(Todo, Option<usize>)>,
+    kept: Seq<(Todo, Option<usize>)>,
+)
+    requires
+        tags.len() <= kept.len() <= usize::MAX,
+        kept.is_prefix_of(had),
+        forall|i: int| 0 <= i < tags.len() ==> is_tag(#[trigger] tags[i], m, had, Some(i as usize)),
+    ensures
+        are_tags(tags, m, kept),
+{
+    lemma_more(m, m, m);
+    assert forall|i: int| 0 <= i < tags.len() implies is_tag(
+        #[trigger] tags[i],
+        m,
+        kept,
+        Some(i as usize),
+    ) by {
+        lemma_list(kept, had, Some(i as usize));
+        lemma_tag(tags[i], m, m, had, kept, Some(i as usize));
+    }
+}
+
+/// Tags stay right when more is remembered and there are other cells behind.
+proof fn lemma_still_tags(
+    tags: Seq<Option<Tag>>,
+    a: Memory,
+    b: Memory,
+    kept: Seq<(Todo, Option<usize>)>,
+    had: Seq<(Todo, Option<usize>)>,
+    cells: Seq<(Todo, Option<usize>)>,
+)
+    requires
+        are_tags(tags, a, had),
+        tags.len() <= kept.len(),
+        kept.is_prefix_of(had),
+        kept.is_prefix_of(cells),
+        had.len() <= usize::MAX,
+        is_more(a, b),
+    ensures
+        are_tags(tags, b, cells),
+{
+    assert forall|i: int| 0 <= i < tags.len() implies is_tag(
+        #[trigger] tags[i],
+        b,
+        cells,
+        Some(i as usize),
+    ) by {
+        let at = Some(i as usize);
+        assert(is_tag(tags[i], a, had, at));
+        lemma_list(kept, had, at);
+        lemma_list(kept, cells, at);
+        lemma_tag(tags[i], a, b, had, cells, at);
+    }
+}
+
+} // verus!
+
+/// The room for a search inside one.
+#[verus_spec(r =>
+    requires
+        room.left > 0,
+    ensures
+        r.free == room.free,
+)]
+fn deeper(room: Room) -> Room {
+    Room {
+        left: room.left - 1,
+        ..room
+    }
+}
+
+/// The same thing to do again.
+#[verus_spec(r =>
+    ensures
+        is_same(r, *of),
+)]
+fn todo_again(of: &Todo) -> Todo {
+    match of {
+        Todo::Node(i) => Todo::Node(*i),
+        Todo::Close(n, from) => Todo::Close(*n, *from),
+        Todo::Pass(p) => Todo::Pass(*p),
+        Todo::After(p, from) => Todo::After(*p, *from),
+        Todo::Meets(i, from) => Todo::Meets(*i, again(from)),
+        Todo::Elsewhere(i, to) => Todo::Elsewhere(*i, *to),
+        Todo::Numbers(low, high, wide, many) => Todo::Numbers(*low, *high, *wide, *many),
+    }
+}
+
+verus! {
+
+/// Whether two things to do lead to the same.
+spec fn is_same(a: Todo, b: Todo) -> bool {
+    &&& forall|of: Seq<Node>, s: Text, st: State| #[trigger]
+        does(of, s, a, st) == does(of, s, b, st)
+    &&& forall|top: usize| is_within(b, top) ==> #[trigger] is_within(a, top)
+}
+
+} // verus!
+
+/// Whether something to do can lead to more than one state.
+#[verus_spec]
+fn is_choice(of: &Vec<Node>, todo: &Todo) -> bool {
+    match todo {
+        Todo::Node(i) => *i < of.len() && matches!(&of[*i], Node::Either(..)),
+        Todo::Pass(_) | Todo::Numbers(..) => true,
+        _ => false,
+    }
+}
+
+/// Remembers what is left behind, as no entry behind this many is left.
+#[verus_spec(
+    requires
+        old(memory).is_right(of@, s@, want_of(want)),
+        in_line(old(marks)@),
+        are_due(old(marks)@, *old(memory), of@, s@, cells@, entries@, want_of(want)),
+    ensures
+        final(memory).is_right(of@, s@, want_of(want)),
+        is_more(*old(memory), *final(memory)),
+        final(memory).remembers() == old(memory).remembers(),
+        are_due(final(marks)@, *final(memory), of@, s@, cells@, entries@, want_of(want)),
+        in_line(final(marks)@),
+        forall|i: int| 0 <= i < final(marks)@.len() ==> (#[trigger] final(marks)@[i]).depth < entries@.len(),
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "the contract reads them")
+)]
+fn settle(
+    of: &Vec<Node>,
+    s: &[char],
+    want: Wants,
+    cells: &Cells,
+    entries: &Vec<Entry>,
+    marks: &mut Vec<Mark>,
+    memory: &mut Memory,
+) {
+    proof_decl! { let ghost w = want_of(want); }
+    proof! { lemma_more(*old(memory), *old(memory), *old(memory)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            w == want_of(want),
+            memory.is_right(of@, s@, w),
+            is_more(*old(memory), *memory),
+            memory.remembers() == old(memory).remembers(),
+            in_line(marks@),
+            are_due(marks@, *memory, of@, s@, cells@, entries@, w),
+        decreases marks@.len(),
+    ))]
+    while !marks.is_empty() {
+        let mark = marks[marks.len() - 1];
+        if mark.depth < entries.len() {
+            return;
+        }
+        proof_decl! {
+            let ghost was = *memory;
+            let ghost all = marks@;
+        }
+        proof! {
+            assert(is_due(all[all.len() - 1], was, of@, s@, cells@, entries@, w));
+            assert(entries@.skip(mark.depth as int) =~= Seq::empty());
+            assert(first_of(all_over(of@, s@, cells@, Seq::empty()), w) is None);
+        }
+        marks.truncate(marks.len() - 1);
+        memory.keep(mark.tag, mark.at);
+        proof! {
+            lemma_more(*old(memory), was, *memory);
+            assert forall|i: int| 0 <= i < marks@.len() implies is_due(
+                #[trigger] marks@[i], *memory, of@, s@, cells@, entries@, w) by {
+                let m = all[i];
+                assert(is_due(m, was, of@, s@, cells@, entries@, w));
+                if first_of(all_over(of@, s@, cells@, entries@.skip(m.depth as int)), w) is None {
+                    lemma_still_lost(was, *memory, of@, s@, m.tag, m.at, w);
+                }
+            }
+        }
+    }
+}
+
+/// Gives each cell that has none the tag of its list.
+#[verus_spec(
+    requires
+        old(memory).is_right(of@, s@, want_of(want)),
+        are_lists(cells@, top),
+        are_tags(old(tags)@, *old(memory), cells@),
+    ensures
+        final(memory).is_right(of@, s@, want_of(want)),
+        is_more(*old(memory), *final(memory)),
+        final(memory).remembers() == old(memory).remembers(),
+        final(tags)@.len() == cells@.len(),
+        are_tags(final(tags)@, *final(memory), cells@),
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "the contract reads them")
+)]
+fn tag_all(
+    of: &Vec<Node>,
+    s: &[char],
+    want: Wants,
+    cells: &Cells,
+    tags: &mut Vec<Option<Tag>>,
+    memory: &mut Memory,
+    top: usize,
+) {
+    proof! { lemma_more(*old(memory), *old(memory), *old(memory)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            memory.is_right(of@, s@, want_of(want)),
+            is_more(*old(memory), *memory),
+            memory.remembers() == old(memory).remembers(),
+            are_lists(cells@, top),
+            are_tags(tags@, *memory, cells@),
+        decreases cells@.len() - tags@.len(),
+    ))]
+    while tags.len() < cells.len() {
+        let k = tags.len();
+        let rest = match cells[k].1 {
+            Some(j) if j < k => tags[j],
+            _ => None,
+        };
+        proof_decl! {
+            let ghost was = *memory;
+            let ghost had = tags@;
+        }
+        let tag = memory.tag(cells, k, rest);
+        proof! {
+            lemma_more(*old(memory), was, *memory);
+            lemma_still_tags(had, was, *memory, cells@, cells@, cells@);
+        }
+        tags.push(tag);
+        proof! {
+            assert forall|i: int| 0 <= i < tags@.len() implies is_tag(
+                #[trigger] tags@[i], *memory, cells@, Some(i as usize)) by {
+                if i < had.len() {
+                    assert(tags@[i] == had[i]);
+                }
+            }
+        }
+    }
+}
+
+/// The first wanted outcome of something to do, for a search inside another.
 #[verus_spec(r =>
     requires
         is_followed(of@, top),
         is_within(todo, top),
+        room.free ==> are_free(of@),
     ensures
         match r {
             Ok(r) => state_if(r) == first_of(does(of@, s@, todo, state_of(st)), want_of(want)),
             Err(why) => is_short(why),
         },
+    decreases top, 5nat,
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::too_many_arguments,
+        reason = "each is a part of where the matcher stands"
+    )
+)]
+fn search(
+    of: &Vec<Node>,
+    s: &[char],
+    todo: Todo,
+    st: Stand,
+    want: Wants,
+    top: usize,
+    room: Room,
+    budget: &Budget,
+) -> Result<Option<Stand>, Ended> {
+    let mut memory = Memory::of(room.free);
+    proof! { assert(memory.is_right(of@, s@, want_of(want))); }
+    search_with(of, s, todo, st, want, top, room.left, budget, &mut memory)
+}
+
+/// The same with what is remembered of this text and what is wanted.
+#[verus_spec(r =>
+    requires
+        is_followed(of@, top),
+        is_within(todo, top),
+        old(memory).is_right(of@, s@, want_of(want)),
+    ensures
+        match r {
+            Ok(r) => state_if(r) == first_of(does(of@, s@, todo, state_of(st)), want_of(want)),
+            Err(why) => is_short(why),
+        },
+        final(memory).is_right(of@, s@, want_of(want)),
+    decreases top, 4nat,
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::too_many_arguments,
+        reason = "each is a part of where the matcher stands"
+    )
+)]
+pub(crate) fn search_with(
+    of: &Vec<Node>,
+    s: &[char],
+    todo: Todo,
+    st: Stand,
+    want: Wants,
+    top: usize,
+    left: usize,
+    budget: &Budget,
+    memory: &mut Memory,
+) -> Result<Option<Stand>, Ended> {
+    if left == 0 {
+        return Err(Ended::Lacks(Lacks::Depth));
+    }
+    let room = Room {
+        left,
+        free: memory.is_free(),
+    };
+    proof! {
+        if room.free {
+            memory::lemma_knows_free(*memory, of@, s@, want_of(want));
+        }
+    }
+    let held = budget.held();
+    let (first, from) = (todo_again(&todo), again(&st));
+    if let Reached::Over(r) = attempt(of, s, first, from, want, top, room, budget, memory)? {
+        budget.leave(held)?;
+        return Ok(r);
+    }
+    budget.leave(held)?;
+    match attempt(of, s, todo, st, want, top, room, budget, memory)? {
+        Reached::Over(r) => {
+            budget.leave(held)?;
+            Ok(r)
+        }
+        Reached::Again => Err(Ended::Lacks(Lacks::Budget)),
+    }
+}
+
+/// One search from the start, which ends early when it is to remember.
+#[verus_verify(spinoff_prover, rlimit(60))]
+#[verus_spec(r =>
+    requires
+        is_followed(of@, top),
+        is_within(todo, top),
+        is_room(room, of@),
+        old(memory).is_right(of@, s@, want_of(want)),
+    ensures
+        match r {
+            Ok(Reached::Over(r)) => state_if(r) == first_of(does(of@, s@, todo, state_of(st)), want_of(want)),
+            Ok(Reached::Again) => true,
+            Err(why) => is_short(why),
+        },
+        final(memory).is_right(of@, s@, want_of(want)),
     decreases top, 3nat,
 )]
 #[cfg_attr(
@@ -1634,25 +2240,25 @@ fn step(
 )]
 #[cfg_attr(
     not(verus_keep_ghost),
-    expect(clippy::too_many_lines, reason = "one arm for each kind of part")
+    expect(clippy::too_many_lines, reason = "most of them are its proof")
 )]
-pub(crate) fn search(
+fn attempt(
     of: &Vec<Node>,
     s: &[char],
     todo: Todo,
     st: Stand,
     want: Wants,
     top: usize,
-    room: usize,
+    room: Room,
     budget: &Budget,
-) -> Result<Option<Stand>, Ended> {
-    if room == 0 {
-        return Err(Ended::Lacks(Lacks::Depth));
-    }
-    let held = budget.held();
+    memory: &mut Memory,
+) -> Result<Reached, Ended> {
     let size = 128u64.saturating_add((st.groups.len() as u64).saturating_mul(24));
     let mut counted: usize = 0;
     let mut cells: Cells = Vec::new();
+    let on = memory.is_on();
+    let mut tags: Vec<Option<Tag>> = Vec::new();
+    let mut marks: Vec<Mark> = Vec::new();
     proof_decl! {
         let ghost all = does(of@, s@, todo, state_of(st));
         let ghost start = state_of(st);
@@ -1681,10 +2287,15 @@ pub(crate) fn search(
             is_followed(of@, top),
             are_lists(cells@, top),
             are_entries(entries@, cells@.len() as int),
-            room > 0,
+            is_room(room, of@),
             w == want_of(want),
             all == does(of@, s@, todo, state_of(st)),
             first_of(all, w) == first_of(all_over(of@, s@, cells@, entries@), w),
+            memory.is_right(of@, s@, w),
+            on == memory.remembers(),
+            are_tags(tags@, *memory, cells@),
+            in_line(marks@),
+            are_due(marks@, *memory, of@, s@, cells@, entries@, w),
         decreases left,
     ))]
     while left > 0 {
@@ -1695,43 +2306,77 @@ pub(crate) fn search(
             budget.spend(1)?;
         }
         if cells.len() > counted {
-            budget.hold(size.saturating_mul(CHUNK as u64))?;
-            counted = counted.saturating_add(CHUNK);
+            let more = if counted < FEW { FEW } else { counted };
+            budget.hold(size.saturating_mul(more as u64))?;
+            counted = counted.saturating_add(more);
+        }
+        proof_decl! { let ghost m0 = *memory; }
+        if on {
+            tag_all(of, s, want, &cells, &mut tags, memory, top);
+            proof! {
+                assert(are_due(marks@, *memory, of@, s@, cells@, entries@, w)) by {
+                    lemma_due_more(marks@, m0, *memory, of@, s@, cells@, entries@, w);
+                }
+            }
+            proof_decl! { let ghost m1 = *memory; }
+            settle(of, s, want, &cells, &entries, &mut marks, memory);
+            proof! { lemma_still_tags(tags@, m1, *memory, cells@, cells@, cells@); }
+        } else {
+            proof_decl! { let ghost m1 = *memory; }
+            if memory.starts() {
+                return Ok(Reached::Again);
+            }
+            proof! {
+                lemma_still_tags(tags@, m1, *memory, cells@, cells@, cells@);
+                lemma_due_more(marks@, m1, *memory, of@, s@, cells@, entries@, w);
+            }
+            // Nothing is left behind before it remembers.
+            marks.clear();
         }
         proof_decl! {
             let ghost was = entries@;
             let ghost had = cells@;
+            let ghost known = *memory;
         }
         let Some(entry) = entries.pop() else {
             proof! { assert(all_over(of@, s@, had, was) == Seq::<State>::empty()); }
-            budget.leave(held)?;
-            return Ok(None);
+            return Ok(Reached::Over(None));
         };
+        proof_decl! { let ghost others = entries@; }
         proof! {
-            assert(was.drop_last() =~= entries@);
+            assert(was.drop_last() =~= others);
             assert(was.last() == entry);
-            assert forall|i: int| 0 <= i < entries@.len() implies #[trigger] entries@[i] == was[i] by {}
+            assert(was =~= others.push(entry));
+            assert forall|i: int| 0 <= i < others.len() implies #[trigger] others[i] == was[i] by {}
         }
         // Nothing that is still to be tried knows a cell behind this.
         cells.truncate(entry.mark);
+        tags.truncate(entry.mark);
         proof_decl! {
             let ghost kept = cells@;
-            let ghost rest = all_over(of@, s@, kept, entries@);
+            let ghost rest = all_over(of@, s@, kept, others);
             let ghost here = over(of@, s@, list_of(kept, entry.todo), state_of(entry.state));
         }
         proof! {
             assert(kept.is_prefix_of(had));
-            assert forall|i: int| 0 <= i < entries@.len() implies starts_in(
-                (#[trigger] entries@[i]).todo,
+            assert forall|i: int| 0 <= i < others.len() implies starts_in(
+                (#[trigger] others[i]).todo,
                 kept.len() as int,
             ) by {
                 assert(was[i].mark <= was[was.len() - 1].mark);
             }
-            lemma_all_over(of@, s@, kept, had, entries@);
+            lemma_all_over(of@, s@, kept, had, others);
             lemma_list(kept, had, entry.todo);
             assert(all_over(of@, s@, had, was) == here + rest);
             lemma_first(here, rest, w);
             assert(first_of(Seq::<State>::empty(), w) is None);
+            lemma_more(known, known, known);
+            assert(all_over(of@, s@, kept, Seq::empty()) == Seq::<State>::empty());
+            assert(others + Seq::<Entry>::empty() =~= others);
+            if first_of(here, w) is None {
+                lemma_still_due(marks@, known, known, of@, s@, kept, had, kept, others, entry, Seq::empty(), w);
+            }
+            lemma_cut_tags(tags@, known, had, kept);
         }
         let Some(k) = entry.todo else {
             proof! {
@@ -1739,8 +2384,7 @@ pub(crate) fn search(
                 assert(here.skip(1) =~= Seq::empty());
             }
             if is_wanted(want, &entry.state) {
-                budget.leave(held)?;
-                return Ok(Some(entry.state));
+                return Ok(Reached::Over(Some(entry.state)));
             }
             proof! {
                 assert(first_of(here, w) == first_of(here.skip(1), w));
@@ -1748,21 +2392,53 @@ pub(crate) fn search(
             }
             continue;
         };
+        let at = entry.state.at;
+        // What it is known by, when it may lead to more than one state.
+        let tag = if k < tags.len() && is_choice(of, &cells[k].0) {
+            tags[k]
+        } else {
+            None
+        };
+        proof! {
+            memory::lemma_no_tag(known, kept, Some(k));
+            if tag is Some {
+                assert(is_tag(tags@[k as int], known, kept, Some(k as int as usize)));
+            }
+            assert(is_tag(tag, known, kept, Some(k)));
+        }
+        if let Some(tag) = tag {
+            if memory.knows(tag, at) {
+                proof! {
+                    assert(memory.is_right(of@, s@, w));
+                    assert(state_of(entry.state).at as usize == at);
+                    assert(is_lost(known, of@, s@, tag, at, w));
+                    lemma_lost(known, of@, s@, kept, Some(k), tag, state_of(entry.state), w);
+                    assert(first_of(all, w) == first_of(rest, w));
+                }
+                continue;
+            }
+        }
         proof! {
             assert(list_of(kept, entry.todo) =~= seq![kept[k as int].0] + list_of(kept, kept[k as int].1));
         }
         let next = step(of, s, &mut cells, k, entry.state, top, room, budget)?;
         let mark = cells.len();
-        proof_decl! { let ghost others = entries@; }
         proof! {
             lemma_all_over(of@, s@, kept, cells@, others);
             assert(all_over(of@, s@, cells@, others) == rest);
+            lemma_still_tags(tags@, known, known, kept, kept, cells@);
+            lemma_list(kept, had, entry.todo);
         }
+        proof_decl! { let ghost mut more: Seq<Entry> = Seq::empty(); }
+        let depth = entries.len();
+        let two = matches!(next, Next::Two(..));
         match next {
             Next::None => {
                 proof! {
                     assert(here =~= Seq::empty());
                     assert(first_of(all, w) == first_of(rest, w));
+                    assert(all_over(of@, s@, cells@, Seq::<Entry>::empty()) == Seq::<State>::empty());
+                    assert(all_over(of@, s@, cells@, more) =~= here);
                 }
             }
             Next::One(todo, state) => {
@@ -1770,6 +2446,10 @@ pub(crate) fn search(
                 proof! {
                     assert(entries@.drop_last() =~= others);
                     assert(all_over(of@, s@, cells@, entries@) == here + rest);
+                    more = seq![entries@.last()];
+                    assert(entries@ =~= others + more);
+                    lemma_one_entry(of@, s@, cells@, more);
+                    assert(all_over(of@, s@, cells@, more) =~= here);
                 }
             }
             Next::Two(todo, state, second, other) => {
@@ -1793,6 +2473,38 @@ pub(crate) fn search(
                     assert(a + (b + rest) =~= (a + b) + rest);
                     assert(here =~= a + b);
                     assert(all_over(of@, s@, cells@, entries@) == here + rest);
+                    let one = seq![between.last()];
+                    more = one.push(entries@.last());
+                    assert(entries@ =~= others + more);
+                    lemma_one_entry(of@, s@, cells@, one);
+                    assert(more.drop_last() =~= one);
+                    assert(all_over(of@, s@, cells@, one) =~= b);
+                    assert(all_over(of@, s@, cells@, more) =~= here);
+                }
+            }
+        }
+        proof! {
+            lemma_still_due(marks@, known, known, of@, s@, kept, had, cells@, others, entry, more, w);
+            assert(entries@ =~= others + more);
+        }
+        if let (true, true, Some(tag)) = (on, two, tag) {
+            if Memory::says(tag, at) {
+                proof! {
+                    memory::lemma_knows_free(known, of@, s@, w);
+                    if first_of(here, w) is None {
+                        lemma_to_lost(known, known, of@, s@, kept, Some(k), tag, state_of(entry.state), w);
+                    }
+                    assert(entries@.skip(depth as int) =~= more);
+                }
+                proof_decl! { let ghost before = marks@; }
+                marks.push(Mark { depth, tag, at });
+                proof! {
+                    assert forall|i: int| 0 <= i < marks@.len() implies is_due(
+                        #[trigger] marks@[i], known, of@, s@, cells@, entries@, w) by {
+                        if i < before.len() {
+                            assert(marks@[i] == before[i]);
+                        }
+                    }
                 }
             }
         }
