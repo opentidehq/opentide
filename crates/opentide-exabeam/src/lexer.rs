@@ -1146,6 +1146,14 @@ pub(crate) fn starts_with_in(text: &str) -> bool {
     strip_prefix_ignore_case(text, "in").is_some_and(|rest| !rest.starts_with(runs_on))
 }
 
+/// The end of `TO` at `at`, between the bounds of a range: a whole word, but
+/// that a `-` after it opens a negative number (`[-10 TO-5]`).
+pub(crate) fn range_to_end(text: &str, at: usize) -> Option<usize> {
+    strip_prefix_ignore_case(tail(text, at), "to")
+        .is_some_and(|rest| !rest.starts_with(|c| c != '-' && runs_on(c)))
+        .then_some(at + "to".len())
+}
+
 /// `(?i)as\s+name\s*` before the end, a pipe, GROUP-BY, ORDER-BY, or LIMIT:
 /// a statement alias (`WHERE vendor:"x" AS t`).
 pub(crate) fn statement_alias(text: &str) -> bool {

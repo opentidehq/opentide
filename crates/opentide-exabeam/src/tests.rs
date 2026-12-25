@@ -307,6 +307,17 @@ fn a_query_the_grammar_refuses_is_an_error() {
         "SELECT a | FOREACH a [FOREACH b [SELECT c]]",
         "SELECT a | FOREACH a [WHERE b:@]",
         "SELECT a | FOREACH a [WHERE b:@1]",
+        "SELECT a | FOREACH a [WHERE b:@and]",
+        "time: AND a:\"b\"",
+        "count:[1 TOx 5]",
+        "SELECT NOT",
+        "SELECT a, and",
+        "SELECT COUNT(or)",
+        "SELECT a GROUP-BY not",
+        "WHERE a: LIMIT 5",
+        "WHERE a: SELECT b",
+        "WHERE a:\"b\" limit:\"5\"",
+        "a:\"x\0y\"",
     ] {
         let found = codes_of(query, Profile::Search);
         assert!(
@@ -314,9 +325,24 @@ fn a_query_the_grammar_refuses_is_an_error() {
             "{query}: {found:?}"
         );
     }
+    for query in [
+        "SELECT RGX_EXTRACT(\"x\", user)",
+        "SELECT RGX_EXTRACT(\"x\", \"y\")",
+    ] {
+        assert_eq!(
+            codes_of(query, Profile::Search),
+            [codes::EXABEAM_FUNCTION_ARITY],
+            "{query}"
+        );
+    }
     assert_eq!(
-        codes_of("SELECT RGX_EXTRACT(\"x\", user)", Profile::Search),
-        [codes::EXABEAM_FUNCTION_ARITY]
+        codes_of("src_ip:[10.0.0.0/008]", Profile::Search),
+        [codes::EXABEAM_RANGE]
+    );
+    // A string that does not end hides the pipe after it.
+    assert_eq!(
+        codes_of("user:\"x\0\" | b", Profile::Rule),
+        [codes::EXABEAM_PARSE_ERROR]
     );
     for query in ["*\"x\"", "*| SELECT user"] {
         assert!(
@@ -337,6 +363,9 @@ fn a_query_the_grammar_accepts_is_no_error() {
         "to:\"joe\" AND in:\"x\"",
         "WHERE (web OR limit)",
         "a IN \"b\" . \"c\"",
+        "count:[-10 TO-5]",
+        "SELECT from",
+        "known as speedlimit zone",
         "SELECT a | FOREACH a [WHERE b < @a AND c:(@a, @a.b)]",
     ] {
         let found: Vec<&str> = codes_of(query, Profile::Search)

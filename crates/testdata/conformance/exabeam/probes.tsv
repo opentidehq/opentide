@@ -284,3 +284,21 @@ rule	from-host:"x"
 rule	web in-reply:"x"
 rule	to:"joe" AND in:"x"
 rule	user IN "a" . "b"
+rule	time: AND a:"b"
+rule	time:@
+rule	count:[-10 TO-5]
+rule	count:[1 TOx 5]
+rule	a:[10.0.0.0/008]
+rule	a < ٣
+search	SELECT a LIMIT ٣
+search	SELECT RGX_EXTRACT("a", "b")
+search	SELECT NOT
+search	SELECT a, and
+search	SELECT COUNT(or)
+search	SELECT a GROUP-BY not
+search	WHERE a: LIMIT 5
+search	WHERE a:"b" AND limit:"5"
+search	WHERE a:"b" limit:"5"
+search	SELECT from
+search	known as speedlimit zone
+rule	a:b (c OR d)

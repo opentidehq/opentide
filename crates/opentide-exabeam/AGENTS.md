@@ -47,14 +47,14 @@ cargo nextest run --profile fast -p opentide-exabeam
 
 `tests/reference.rs` and `tests/conformance.rs` hold the engine to the reference checker;
 `tests/one_walk.rs` a digest of every finding, token and highlight span over the corpus with every
-prefix and one-character edit (about 230,000 texts, both profiles), recorded from the verdict
-parser the walk replaced (#1612);
+prefix and one-character edit (about 230,000 texts, both profiles), first recorded from the
+verdict parser the walk replaced (#1612);
 `tests/ast_conformance.rs` the trees against `exabeam.ungram` and its accessors;
 `tests/trees.rs` (snapshots), `tests/captures.rs` and `tests/keywords.rs` the tree and its
 highlighting; `tests/lexer_corpus.rs` and `tests/parser_corpus.rs` the lexer and the parser over
 every `.exabeam` file of `crates/testdata` (the pieces tile it, the tree holds every byte, no
 toolkit guard fires, a query no one broke parses clean); `tests/parser_depth.rs` the tree's
-`MAX_DEPTH` (200 levels of groups, `NOT`s and `FOREACH`s on a 1 MB stack, then one error) and
+`MAX_DEPTH` (200 levels of groups and `NOT`s on a 1 MB stack, then one error) and
 flat chains;
 `tests/long_runs.rs` the length guards. `tests/content_hub.rs` measures Exabeam's
 published correlation rules, which may not be redistributed: it is ignored and reads a local

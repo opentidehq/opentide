@@ -1394,9 +1394,10 @@ enum Bound {
 /// The IP version of a valid `address/prefix`, host bits allowed, or `None`.
 fn cidr_version(net: &str) -> Option<u8> {
     let (addr, prefix) = net.split_once('/')?;
+    let digits = prefix.len();
     let prefix: u32 = prefix.parse().ok()?;
     if let Ok(_v4) = addr.parse::<Ipv4Addr>() {
-        return (prefix <= 32).then_some(4);
+        return (prefix <= 32 && digits <= 2).then_some(4);
     }
     if let Ok(_v6) = addr.parse::<Ipv6Addr>() {
         return (prefix <= 128).then_some(6);
@@ -1675,6 +1676,8 @@ enum Data<'a> {
         args: usize,
         /// The last quoted argument: its body, its span.
         pattern: Option<(&'a str, usize, usize)>,
+        /// Whether an argument follows a quoted one: the pattern is the last.
+        misplaced: bool,
         skipped: bool,
     },
     Statement(Box<StatementState>),
@@ -1963,6 +1966,7 @@ impl<'a> Walk<'a> {
                     rgx: false,
                     args: 0,
                     pattern: None,
+                    misplaced: false,
                     skipped: false,
                 };
             }
@@ -2062,12 +2066,17 @@ impl<'a> Walk<'a> {
                 }
             }
             Some(Frame {
-                data: Data::Aggregate { args, pattern, .. },
+                data:
+                    Data::Aggregate {
+                        args,
+                        pattern,
+                        misplaced,
+                        ..
+                    },
                 ..
             }) => {
                 *args += 1;
-                // The pattern is the last argument.
-                *pattern = None;
+                *misplaced |= pattern.is_some();
             }
             _ => {}
         }
@@ -2458,11 +2467,18 @@ impl<'a> Walk<'a> {
             }
             K::Aggregate => {
                 if let Some(Frame {
-                    data: Data::Aggregate { args, pattern, .. },
+                    data:
+                        Data::Aggregate {
+                            args,
+                            pattern,
+                            misplaced,
+                            ..
+                        },
                     ..
                 }) = self.frames.last_mut()
                 {
                     *args += 1;
+                    *misplaced |= pattern.is_some();
                     *pattern = Some((body, s, e));
                 }
             }
@@ -2688,9 +2704,10 @@ impl<'a> Walk<'a> {
                 rgx: true,
                 args,
                 pattern,
+                misplaced,
                 ..
             } => match pattern {
-                Some((body, ps, pe)) if args == 1 || args == 2 => {
+                Some((body, ps, pe)) if !misplaced && (args == 1 || args == 2) => {
                     if let Some(why) = re2_refusal(&unescape(body)) {
                         self.findings.diag(
                             codes::EXABEAM_REGEX,

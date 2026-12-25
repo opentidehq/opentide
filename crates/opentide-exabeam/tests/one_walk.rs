@@ -5,7 +5,7 @@
 //! range, message, in order), every token the checks read, the context
 //! lookups and every highlight span.
 //!
-//! The digest was recorded from the verdict parser the checks replaced
+//! The digest was first recorded from the verdict parser the checks replaced
 //! (`check::Parser`, which read the text again: #1612), the last time both
 //! ran: the walk on the one tree gave the same bytes. A change to any
 //! finding, token or span over these texts changes it: record it again on
@@ -17,7 +17,7 @@ use opentide_exabeam::check::Checked;
 use opentide_exabeam::{Profile, check, highlight_captures};
 
 /// The digest of the checks over [`common::all_texts`].
-const DIGEST: u64 = 0xcb4e_f987_b0c6_6e4e;
+const DIGEST: u64 = 0x782a_9506_289e_b617;
 
 /// FNV-1a, 64 bits: a digest that does not depend on the platform.
 fn fnv(hash: u64, bytes: &[u8]) -> u64 {

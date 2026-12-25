@@ -3,7 +3,7 @@
 //! parses at `MAX_DEPTH` levels with no error, one level past it is one error and no
 //! overflow, and a long chain is flat.
 //!
-//! The limit is 200 levels of groups, `NOT`s and `FOREACH`s (`src/parser.rs`), the reference
+//! The limit is 200 levels of groups and `NOT`s (`src/parser.rs`), the reference
 //! checker's: the floor of `EXABEAM_NEST_FLOOR` in
 //! `crates/opentide-analysis/tests/deep_queries.rs`.
 

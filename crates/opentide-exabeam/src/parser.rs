@@ -28,8 +28,9 @@
 //! [`MAX_DEPTH`] levels, and a `FOREACH` holds no other.
 
 use crate::lexer::{
-    bare_end, cidr_at, field_end, hyphen_word_end, ident_end, is_number, lex, runs_on, span,
-    starts_with_in, starts_with_operator, statement_alias, string_end, tail, trailing_limit,
+    bare_end, cidr_at, field_end, hyphen_word_end, ident_end, is_number, lex, range_to_end,
+    runs_on, span, starts_with_in, starts_with_operator, statement_alias, string_end, tail,
+    trailing_limit,
 };
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use crate::tiling::{Recorded, Tiling};
@@ -54,7 +55,7 @@ const STOP: [&str; 8] = [
 ];
 /// Filter operators: never free text nor a value (exabeam-1.0: a missing operand).
 const OPERATOR_WORDS: [&str; 5] = ["AND", "OR", "NOT", "TO", "IN"];
-/// The filter operators that name no field and no function either.
+/// The operators that name no field and no function either.
 const BOOLEANS: [&str; 3] = ["AND", "OR", "NOT"];
 
 /// Whether `word` is one of `words`, in any case.
@@ -383,7 +384,8 @@ impl<'a> Reader<'a> {
             return None;
         }
         let end = field_end(self.text, self.pos)?;
-        Some((span(self.text, self.pos, end), self.pos, end))
+        let name = span(self.text, self.pos, end);
+        (!is_one_of(name, &BOOLEANS)).then_some((name, self.pos, end))
     }
 
     fn keyword_at(&mut self, words: &[&str]) -> Option<Word<'a>> {
@@ -468,24 +470,15 @@ impl<'a> Reader<'a> {
         let text = self.text;
         let mut depth: i64 = 0;
         let mut previous: Option<char> = None;
-        let mut chars = text.char_indices();
-        while let Some((i, ch)) = chars.next() {
+        let mut i = 0;
+        while let Some(ch) = tail(text, i).chars().next() {
             if ch == '"' || ch == '\'' {
-                // Skip the string; a backslash skips the next character.
-                let mut last = ch;
-                while let Some((_, c)) = chars.next() {
-                    last = c;
-                    if c == '\\' {
-                        if let Some((_, escaped)) = chars.next() {
-                            last = escaped;
-                        }
-                        continue;
-                    }
-                    if c == ch {
-                        break;
-                    }
-                }
-                previous = Some(last);
+                // An unterminated string is an error: nothing after it is read.
+                let Some(end) = string_end(text, i) else {
+                    return false;
+                };
+                previous = Some(ch);
+                i = end;
                 continue;
             }
             match ch {
@@ -505,6 +498,7 @@ impl<'a> Reader<'a> {
                 _ => {}
             }
             previous = Some(ch);
+            i += ch.len_utf8();
         }
         false
     }
@@ -619,7 +613,7 @@ impl<'a> Reader<'a> {
                 return self.call(start, end);
             }
             if starts_with_operator(after) {
-                return self.field_term(start, end);
+                return self.field_term(start, end, stop);
             }
             if starts_with_in(after) {
                 return self.context_term(start, end);
@@ -646,7 +640,7 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    fn field_term(&mut self, s: usize, e: usize) -> Read<()> {
+    fn field_term(&mut self, s: usize, e: usize, stop: &[&str]) -> Read<()> {
         self.start(Some(K::FieldTerm));
         self.name(K::FieldName, s, e);
         self.ws();
@@ -654,7 +648,7 @@ impl<'a> Reader<'a> {
         if rest.starts_with("!=") {
             self.token(K::NotEqual, self.pos, self.pos + 2);
             self.pos += 2;
-            self.value()?;
+            self.value(stop)?;
             self.complete(K::FieldTerm);
             return Ok(());
         }
@@ -680,7 +674,7 @@ impl<'a> Reader<'a> {
         if matches!(op, "<" | ">" | "<=" | ">=") {
             self.scalar(true)?;
         } else {
-            self.value()?;
+            self.value(stop)?;
         }
         self.complete(K::FieldTerm);
         Ok(())
@@ -710,19 +704,29 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    /// A field term's value after `:`, `=`, `==` or `!=`.
-    fn value(&mut self) -> Read<()> {
+    /// A field term's value after `:`, `=`, `==` or `!=`: a bare word of `stop`
+    /// is none, for it starts the next clause.
+    fn value(&mut self, stop: &[&str]) -> Read<()> {
         self.ws();
         match self.rest().chars().next() {
             Some('(') => return self.list_value(),
             Some('[' | '{') => return self.range_value(),
             _ => {}
         }
-        if let Some((word, s, e)) = self.word_at()
-            && !is_one_of(word, &BOOLEANS)
+        if let Some((name, s, e)) = self.column_at()
+            && !name.contains('-')
             && tail(self.text, e).trim_start().starts_with('(')
         {
             return self.call(s, e);
+        }
+        if let Some(end) = bare_end(self.text, self.pos) {
+            let word = span(self.text, self.pos, end);
+            if is_one_of(word, stop) {
+                return fail(
+                    format!("`{word}` starts a clause: a value is missing before it"),
+                    self.pos,
+                );
+            }
         }
         self.scalar(false)
     }
@@ -746,7 +750,9 @@ impl<'a> Reader<'a> {
                 start,
             );
         }
-        if word.starts_with('@') && field_end(self.text, start + 1) != Some(end) {
+        if let Some(name) = word.strip_prefix('@')
+            && (field_end(self.text, start + 1) != Some(end) || is_one_of(name, &BOOLEANS))
+        {
             return fail("`@` takes the name of a field", start);
         }
         if comparison && !word.starts_with('@') && !is_number(word) {
@@ -788,9 +794,12 @@ impl<'a> Reader<'a> {
             return Ok(());
         }
         self.bound()?;
-        if self.take_keyword(&["TO"]).is_none() {
+        self.ws();
+        let Some(end) = range_to_end(self.text, self.pos) else {
             return fail("a range is [low TO high]", self.pos);
-        }
+        };
+        self.token(K::Keyword, self.pos, end);
+        self.pos = end;
         self.bound()?;
         self.ws();
         let Some(close @ (']' | '}')) = self.rest().chars().next() else {
