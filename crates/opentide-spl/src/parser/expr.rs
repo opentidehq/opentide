@@ -248,6 +248,7 @@ fn bin(p: &mut Parser<'_>, min: u8) -> Option<CompletedMarker> {
         }
         let m = lhs.precede(p);
         p.bump_as(op.raw());
+        let mut complete = true;
         if level == COMPARISON {
             // Comparisons do not chain.
             if matches!(op, K::IN_KW) {
@@ -256,10 +257,11 @@ fn bin(p: &mut Parser<'_>, min: u8) -> Option<CompletedMarker> {
                 right(p, ADDITIVE);
             }
         } else {
-            run(p, level);
+            complete = run(p, level);
         }
-        // Only a looser level may follow a run: `a and b == c` is no comparison's operand.
-        ceiling = level - 1;
+        // Only a looser level may follow a run: `a and b == c` is no comparison's operand. A run that
+        // misses an operand (`a and and b`) has said so, and goes on at its own level.
+        ceiling = if complete { level - 1 } else { level };
         lhs = m.complete(p, K::BIN_EXPR.raw());
     }
     if entered {
@@ -269,8 +271,8 @@ fn bin(p: &mut Parser<'_>, min: u8) -> Option<CompletedMarker> {
 }
 
 /// `operand (OPERATOR operand)*` after the first operator: one flat run of `level`, for `a + b - c`
-/// is one node.
-#[verus_spec(
+/// is one node. Whether no operand is missing.
+#[verus_spec(r =>
     requires
         ready(*old(p)),
         OR <= level <= MULTIPLICATIVE,
@@ -280,14 +282,16 @@ fn bin(p: &mut Parser<'_>, min: u8) -> Option<CompletedMarker> {
     ensures
         ready(*final(p)),
         eats(final(p)@, old(p)@, g::run(old(p)@.toks, old(p)@.pos - 1, level as int)),
+        !r ==> final(p)@.cut() || final(p)@.errors.len() > old(p)@.errors.len(),
     decreases old(p)@.left(), 6nat,
 )]
-fn run(p: &mut Parser<'_>, level: u8) {
+fn run(p: &mut Parser<'_>, level: u8) -> bool {
     proof_decl! {
         let ghost begun = p@;
         let ghost t = p@.toks;
         let ghost whole = g::run(t, p@.pos - 1, level as int);
     }
+    let mut complete = true;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             ready(*p),
@@ -299,6 +303,7 @@ fn run(p: &mut Parser<'_>, level: u8) {
             p@.follows(begun),
             p@.level(begun),
         invariant_except_break
+            complete,
             p@.cut() || p@.pos > 0 && g::operator(t, p@.pos - 1) == level,
             p@.cut() || if p@.errors == begun.errors {
                 whole == g::run(t, p@.pos - 1, level as int)
@@ -308,9 +313,14 @@ fn run(p: &mut Parser<'_>, level: u8) {
         ensures
             ready(*p),
             eats(p@, begun, whole),
+            !complete ==> p@.cut() || p@.errors.len() > begun.errors.len(),
         decreases p@.left(),
     ))]
-    while right(p, level + 1) {
+    loop {
+        if !right(p, level + 1) {
+            complete = false;
+            break;
+        }
         match infix(p) {
             Some((next, op)) if next == level => p.bump_as(op.raw()),
             _ => {
@@ -321,6 +331,7 @@ fn run(p: &mut Parser<'_>, level: u8) {
             }
         }
     }
+    complete
 }
 
 /// The operand after an operator; whether there is one.
@@ -444,8 +455,12 @@ fn operand(p: &mut Parser<'_>, min: u8) -> Option<(CompletedMarker, u8)> {
         let m = p.start();
         p.bump_as(negation.raw());
         // It takes the whole comparison: `NOT a = 2` is `NOT (a = 2)`, and only `and` or `or`
-        // follows it (measured on Splunk 10.6.1).
-        right(p, COMPARISON);
+        // follows it (measured on Splunk 10.6.1). Each is a level of `max_depth`: `NOT NOT ...`
+        // and `NOT f(NOT f(...` recurse.
+        if p.enter() {
+            right(p, COMPARISON);
+            p.exit();
+        }
         let ceiling = if min <= NEGATION { AND } else { MULTIPLICATIVE };
         return Some((m.complete(p, K::UNARY_EXPR.raw()), ceiling));
     }

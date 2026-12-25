@@ -300,7 +300,7 @@ pub open spec fn list(t: Seq<Tok>, i: int) -> Option<int>
 }
 
 /// Whether a number that starts with its point is at token `i` (`.25`): the point touches the
-/// digits, and nothing but digits follows it.
+/// digits, and the number's token is digits alone.
 pub open spec fn dotted_number(t: Seq<Tok>, i: int) -> bool {
     on(t, i, K::DOT) && on(t, i + 1, K::NUMBER_TOKEN) && touching(t, i) && digits(t[i + 1].text)
 }
