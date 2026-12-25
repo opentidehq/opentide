@@ -361,6 +361,7 @@ impl Backtester for Scripted {
     fn retention<'a>(
         &'a self,
         _cx: TenantContext<'a>,
+        _now: jiff::Timestamp,
         _sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<std::time::Duration>, ConnectorError>> {
         Box::pin(async { Ok(None) })

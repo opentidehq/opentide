@@ -307,6 +307,7 @@ impl Backtester for Scripted {
     fn retention<'a>(
         &'a self,
         _cx: TenantContext<'a>,
+        _now: jiff::Timestamp,
         sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
         Box::pin(async move {

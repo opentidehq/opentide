@@ -1591,7 +1591,11 @@ async fn retention_is_read_per_index_the_shortest_of_each_ones_servers() {
 async fn the_trait_answers_the_shortest_retention_so_no_quiet_day_is_counted_without_data() {
     let stand = Stand::new().await;
     stand.job(&job_of(6), &fixture("indexes")).await;
-    let kept = stand.backtester().retention(stand.cx(), &[]).await.unwrap();
+    let kept = stand
+        .backtester()
+        .retention(stand.cx(), jiff::Timestamp::now(), &[])
+        .await
+        .unwrap();
     // 30 days (`web`), not the 90 of `main` or the 365 of `win`
     assert_eq!(kept, Some(Duration::from_secs(30 * DAY)));
 }
@@ -1601,7 +1605,11 @@ async fn a_partial_list_of_indexes_cannot_say() {
     let stand = Stand::new().await;
     stand.job(&job_of(1), &fixture("indexes_partial")).await;
     assert_eq!(
-        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
+        stand
+            .backtester()
+            .retention(stand.cx(), jiff::Timestamp::now(), &[])
+            .await
+            .unwrap(),
         None
     );
 }
@@ -1613,7 +1621,11 @@ async fn a_finalized_list_of_indexes_cannot_say() {
         .job(&fixture("job_finalized"), &fixture("indexes"))
         .await;
     assert_eq!(
-        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
+        stand
+            .backtester()
+            .retention(stand.cx(), jiff::Timestamp::now(), &[])
+            .await
+            .unwrap(),
         None
     );
 }
@@ -1623,7 +1635,11 @@ async fn no_enabled_index_cannot_say() {
     let stand = Stand::new().await;
     stand.job(&fixture("job_empty"), &fixture("empty")).await;
     assert_eq!(
-        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
+        stand
+            .backtester()
+            .retention(stand.cx(), jiff::Timestamp::now(), &[])
+            .await
+            .unwrap(),
         None
     );
 }
@@ -1634,7 +1650,7 @@ async fn a_retention_that_is_not_a_number_is_refused() {
     stand.job(&job_of(1), &fixture("indexes_unreadable")).await;
     let error = stand
         .backtester()
-        .retention(stand.cx(), &[])
+        .retention(stand.cx(), jiff::Timestamp::now(), &[])
         .await
         .unwrap_err();
     assert_eq!(
@@ -1686,7 +1702,7 @@ async fn a_whole_replay_sends_only_search_jobs_and_reads() {
     indexes.job(&job_of(6), &fixture("indexes")).await;
     indexes
         .backtester()
-        .retention(indexes.cx(), &[])
+        .retention(indexes.cx(), jiff::Timestamp::now(), &[])
         .await
         .unwrap();
     let mut seen = rows.seen().await;
@@ -1843,7 +1859,10 @@ async fn the_backtesters_retention_is_the_shortest_over_the_rules_own_indexes() 
         let stand = Stand::new().await;
         stand.job(&job_of(6), &fixture("indexes")).await;
         let backtester = stand.backtester();
-        let held = backtester.retention(stand.cx(), &sources).await.unwrap();
+        let held = backtester
+            .retention(stand.cx(), jiff::Timestamp::now(), &sources)
+            .await
+            .unwrap();
         assert_eq!(held, Some(Duration::from_secs(expected)), "{sources:?}");
     }
 }
@@ -1884,7 +1903,11 @@ async fn a_period_of_zero_or_less_is_unknown_for_that_index_not_a_retention_of_n
         .job(&job_of(1), &fixture("indexes_all_unbounded"))
         .await;
     assert_eq!(
-        stand.backtester().retention(stand.cx(), &[]).await.unwrap(),
+        stand
+            .backtester()
+            .retention(stand.cx(), jiff::Timestamp::now(), &[])
+            .await
+            .unwrap(),
         None
     );
 }
