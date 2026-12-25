@@ -1974,6 +1974,51 @@ mod tests {
         assert_eq!(codes(&|path| path == parent_folder), Vec::<String>::new());
     }
 
+    /// An error is `validate`'s, unless it is a lint of `opentide lint`'s own or
+    /// the engine found the same thing in the same place at a lower severity.
+    #[test]
+    fn a_comment_allows_a_lint_raised_to_an_error_and_no_error_of_validate() {
+        let code = "kql_unscoped_search";
+        let found = |code: &str, line: usize, severity: Severity| {
+            let mut finding = Diagnostic::warning(code, "found");
+            finding.line = Some(line);
+            let mut found = engine_diagnostic("a: 1\nb: 2\n", &finding);
+            found.severity = severity;
+            found
+        };
+        let warning = found(code, 1, Severity::Warning);
+        for (analysis, expected) in [
+            (vec![], true),
+            (vec![warning.clone()], false),
+            (vec![found(code, 1, Severity::Error)], true),
+            (
+                vec![found("kql_unscoped_union", 1, Severity::Warning)],
+                true,
+            ),
+            (vec![found(code, 2, Severity::Warning)], true),
+            (
+                vec![found(code, 2, Severity::Warning), warning.clone()],
+                false,
+            ),
+        ] {
+            assert_eq!(
+                is_validates(code, warning.range, &analysis),
+                expected,
+                "{analysis:?}"
+            );
+        }
+        // `opentide lint`'s own: the engine finds none.
+        assert!(!is_validates("filename_mismatch", warning.range, &[]));
+
+        let text = format!("a: 1 # opentide:allow {code} -- why\nb: 2\n");
+        let shown = || vec![found(code, 1, Severity::Error)];
+        let left = |analysis: &[EngineDiagnostic]| {
+            settled(&text, shown(), analysis, &Levels::default(), None).len()
+        };
+        assert_eq!(left(&[warning]), 0);
+        assert_eq!(left(&shown()), 1);
+    }
+
     #[test]
     fn a_one_edit_fix_is_the_suggestion_and_the_severity_is_kept() {
         let mut finding = at(1, 6, 12);
