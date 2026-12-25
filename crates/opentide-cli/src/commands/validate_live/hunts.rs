@@ -300,15 +300,8 @@ mod tests {
         };
         run.streak.count = timeouts_before;
         let mut report = CheckReport::default();
-        let (next, events) = logged(|| {
-            outcome(
-                &mut run,
-                &rule,
-                &hunt,
-                found.map(|check| (check, None)),
-                &mut report,
-            )
-        });
+        let found = found.map(|check| (check, None));
+        let (next, events) = logged(|| outcome(&mut run, &rule, &hunt, found, &mut report));
         let streak = (run.streak.count, run.streak.ever_answered);
         let refused = refusals
             .lock()
