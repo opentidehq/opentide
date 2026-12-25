@@ -15,7 +15,7 @@ import threading
 import time
 from collections.abc import Coroutine, Iterator
 from contextlib import contextmanager
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, TypeVar
@@ -78,12 +78,15 @@ configurations:
 NOW = "2026-12-14T05:00:00Z"
 
 
+#: The last UTC midnight. A result reads the tenant's retention back from the
+#: real clock (14 days on SentinelOne), so a test of the status measures days
+#: that are still kept.
+TODAY = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+KEPT_NOW = (TODAY + timedelta(hours=5)).isoformat()
+
+
 def run(work: Coroutine[Any, Any, _T]) -> _T:
     return asyncio.run(work)
-
-
-def millis(day: int, hour: int) -> int:
-    return int(datetime(2026, 12, day, hour, tzinfo=UTC).timestamp() * 1000)
 
 
 class Console(BaseHTTPRequestHandler):
@@ -173,10 +176,16 @@ def connect(url: str) -> Connection:
     return Connection.open(tenant, environment={"S1_API_TOKEN": "token"})
 
 
-THREE_DAYS = [
-    [millis(11, 10), "ws-1"],
-    [millis(12, 10), "ws-2"],
-    [millis(12, 11), "ws-3"],
+def kept(days: int, hour: int) -> int:
+    """`hour` of the day `days` before today, in milliseconds."""
+    return int((TODAY - timedelta(days=days, hours=-hour)).timestamp() * 1000)
+
+
+#: Three alerts in the three days before `KEPT_NOW`.
+KEPT_DAYS = [
+    [kept(3, 10), "ws-1"],
+    [kept(2, 10), "ws-2"],
+    [kept(2, 11), "ws-3"],
 ]
 
 
@@ -331,8 +340,8 @@ def test_the_same_rule_and_clock_plan_alike() -> None:
 
 
 def test_a_backtest_counts_what_the_tenant_returns_and_grades_it() -> None:
-    with console(THREE_DAYS) as url:
-        result = run(connect(url).backtest(RULE, window="3d", now=NOW))
+    with console(KEPT_DAYS) as url:
+        result = run(connect(url).backtest(RULE, window="3d", now=KEPT_NOW))
         asked = list(Console.asked)
     assert isinstance(result, BacktestResult)
     assert (result.status, result.level) == ("within", "off")
@@ -342,7 +351,10 @@ def test_a_backtest_counts_what_the_tenant_returns_and_grades_it() -> None:
     assert result.alerts == 3
     assert result.daily == [1, 2, 0]
     assert result.daily_peak is not None
-    assert (result.daily_peak.date, result.daily_peak.alerts) == ("2026-12-12", 2)
+    assert (result.daily_peak.date, result.daily_peak.alerts) == (
+        (TODAY - timedelta(days=2)).date().isoformat(),
+        2,
+    )
     assert result.daily_mean == 1.0
     assert result.window.days == 3
     assert result.lower_bound == []
@@ -356,8 +368,8 @@ def test_a_backtest_counts_what_the_tenant_returns_and_grades_it() -> None:
 
 
 def test_the_document_is_the_commands_and_the_fields_agree_with_it() -> None:
-    with console(THREE_DAYS) as url:
-        result = run(connect(url).backtest(json.dumps(RULE_DOC), window=3, now=NOW))
+    with console(KEPT_DAYS) as url:
+        result = run(connect(url).backtest(json.dumps(RULE_DOC), window=3, now=KEPT_NOW))
     document = result.document
     assert document["status"] == result.status
     assert document["alerts"] == result.alerts
@@ -372,21 +384,21 @@ def test_the_document_is_the_commands_and_the_fields_agree_with_it() -> None:
 
 
 def test_a_budget_decides_the_status_one_key_at_a_time() -> None:
-    with console(THREE_DAYS) as url:
+    with console(KEPT_DAYS) as url:
         connection = connect(url)
         mean = run(
             connection.backtest(
-                RULE, window="3d", now=NOW, budget_daily_mean=0.5, budget_daily_peak=100
+                RULE, window="3d", now=KEPT_NOW, budget_daily_mean=0.5, budget_daily_peak=100
             )
         )
         peak = run(
             connection.backtest(
-                RULE, window="3d", now=NOW, budget_daily_mean=100.0, budget_daily_peak=1
+                RULE, window="3d", now=KEPT_NOW, budget_daily_mean=100.0, budget_daily_peak=1
             )
         )
         both = run(
             connection.backtest(
-                RULE, window="3d", now=NOW, budget_daily_mean=100.0, budget_daily_peak=100
+                RULE, window="3d", now=KEPT_NOW, budget_daily_mean=100.0, budget_daily_peak=100
             )
         )
     assert (mean.status, mean.breaches) == ("over", ["daily_mean"])
@@ -396,12 +408,12 @@ def test_a_budget_decides_the_status_one_key_at_a_time() -> None:
 
 
 def test_half_a_budget_is_a_usage_error() -> None:
-    with console(THREE_DAYS) as url:
+    with console(KEPT_DAYS) as url:
         with pytest.raises(OpentideError) as raised:
-            run(connect(url).backtest(RULE, now=NOW, budget_daily_mean=1.0))
+            run(connect(url).backtest(RULE, now=KEPT_NOW, budget_daily_mean=1.0))
         assert raised.value.code == "usage_invalid_value"
         with pytest.raises(OpentideError) as raised:
-            run(connect(url).backtest(RULE, now=NOW, budget_daily_peak=1))
+            run(connect(url).backtest(RULE, now=KEPT_NOW, budget_daily_peak=1))
         assert raised.value.code == "usage_invalid_value"
         assert Console.asked == [], "nothing is sent for a refused option"
 
@@ -409,8 +421,8 @@ def test_half_a_budget_is_a_usage_error() -> None:
 def test_a_timeout_that_passes_is_an_incomplete_result_not_an_error() -> None:
     # A tenant that never answers: the deadline, not a race with a fast
     # answer, ends the run.
-    with console(THREE_DAYS, stall=True) as url:
-        result = run(connect(url).backtest(RULE, window="3d", now=NOW, timeout=0.3))
+    with console(KEPT_DAYS, stall=True) as url:
+        result = run(connect(url).backtest(RULE, window="3d", now=KEPT_NOW, timeout=0.3))
     assert result.status == "incomplete"
     assert result.lower_bound == ["timed_out"]
     assert result.is_lower_bound is True
@@ -423,13 +435,13 @@ def test_a_platform_without_a_backtest_is_operation_unsupported_before_anything_
     )
     connection = Connection.open(tenant, environment={"SYSDIG_SECURE_API_TOKEN": "t"})
     with pytest.raises(OpentideError) as raised:
-        run(connection.backtest(RULE.replace("sentinel_one", "sysdig"), now=NOW))
+        run(connection.backtest(RULE.replace("sentinel_one", "sysdig"), now=KEPT_NOW))
     assert raised.value.code == "operation_unsupported"
 
 
 def test_a_rule_with_no_block_for_the_connections_platform_is_a_usage_error() -> None:
-    with console(THREE_DAYS) as url, pytest.raises(OpentideError) as raised:
-        run(connect(url).backtest(RULE.replace("sentinel_one", "splunk"), now=NOW))
+    with console(KEPT_DAYS) as url, pytest.raises(OpentideError) as raised:
+        run(connect(url).backtest(RULE.replace("sentinel_one", "splunk"), now=KEPT_NOW))
     assert raised.value.code == "usage_invalid_value"
     assert Console.asked == []
 
@@ -452,7 +464,7 @@ def test_a_tenant_that_refuses_the_credential_is_authentication_failed() -> None
     try:
         connection = connect(f"http://127.0.0.1:{server.server_address[1]}")
         with pytest.raises(OpentideError) as raised:
-            run(connection.backtest(RULE, window="3d", now=NOW))
+            run(connection.backtest(RULE, window="3d", now=KEPT_NOW))
     finally:
         server.shutdown()
         server.server_close()
@@ -465,11 +477,11 @@ def test_a_tenant_that_refuses_the_credential_is_authentication_failed() -> None
 
 
 def test_cancelling_the_task_stops_the_backtest_and_the_tenant_sees_it() -> None:
-    with console(THREE_DAYS, stall=True) as url:
+    with console(KEPT_DAYS, stall=True) as url:
         connection = connect(url)
 
         async def main() -> float:
-            task = asyncio.ensure_future(connection.backtest(RULE, window="3d", now=NOW))
+            task = asyncio.ensure_future(connection.backtest(RULE, window="3d", now=KEPT_NOW))
             for _ in range(100):
                 if Console.asked:
                     break
@@ -487,12 +499,12 @@ def test_cancelling_the_task_stops_the_backtest_and_the_tenant_sees_it() -> None
 
 
 def test_a_cancelled_connection_is_interrupted() -> None:
-    with console(THREE_DAYS, stall=True) as url:
+    with console(KEPT_DAYS, stall=True) as url:
         connection = connect(url)
         canceller = connection.canceller()
 
         async def main() -> None:
-            task = asyncio.ensure_future(connection.backtest(RULE, window="3d", now=NOW))
+            task = asyncio.ensure_future(connection.backtest(RULE, window="3d", now=KEPT_NOW))
             await asyncio.sleep(0.3)
             canceller.cancel()
             await task
@@ -531,11 +543,11 @@ def workspace_tenant(url: str, table: str) -> TenantConfig:
 
 
 def test_a_workspace_tenant_backtests_with_its_read_only_credential() -> None:
-    with console(THREE_DAYS) as url:
+    with console(KEPT_DAYS) as url:
         tenant = workspace_tenant(url, RO_TABLE)
         assert tenant.backtest_keys == ["api_token"]
         connection = Connection.open(tenant, environment=ENV)
-        run(connection.backtest(RULE, window="3d", now=NOW))
+        run(connection.backtest(RULE, window="3d", now=KEPT_NOW))
         backtest_tokens = list(Console.tokens)
         Console.tokens.clear()
         run(connection.query("x"))
@@ -547,10 +559,10 @@ def test_a_workspace_tenant_backtests_with_its_read_only_credential() -> None:
 
 
 def test_a_workspace_tenant_without_the_table_and_a_raw_tenant_backtest_with_the_setups() -> None:
-    with console(THREE_DAYS) as url:
+    with console(KEPT_DAYS) as url:
         run(
             Connection.open(workspace_tenant(url, ""), environment=ENV).backtest(
-                RULE, window="3d", now=NOW
+                RULE, window="3d", now=KEPT_NOW
             )
         )
         from_workspace = list(Console.tokens)
@@ -561,7 +573,7 @@ def test_a_workspace_tenant_without_the_table_and_a_raw_tenant_backtest_with_the
             {"url": url, "api_token": "$S1_WRITE", "account_id": "42"},
         )
         assert raw.backtest_keys == []
-        run(Connection.open(raw, environment=ENV).backtest(RULE, window="3d", now=NOW))
+        run(Connection.open(raw, environment=ENV).backtest(RULE, window="3d", now=KEPT_NOW))
         from_raw = list(Console.tokens)
     assert from_workspace
     assert all(token.endswith("write-token") for token in from_workspace)
@@ -570,7 +582,7 @@ def test_a_workspace_tenant_without_the_table_and_a_raw_tenant_backtest_with_the
 
 
 def test_a_tenant_built_in_code_can_carry_a_table() -> None:
-    with console(THREE_DAYS) as url:
+    with console(KEPT_DAYS) as url:
         tenant = TenantConfig(
             "sentinel_one",
             "soc",
@@ -578,19 +590,19 @@ def test_a_tenant_built_in_code_can_carry_a_table() -> None:
             backtest={"api_token": "$S1_READ"},
         )
         assert tenant.backtest_keys == ["api_token"]
-        run(Connection.open(tenant, environment=ENV).backtest(RULE, window="3d", now=NOW))
+        run(Connection.open(tenant, environment=ENV).backtest(RULE, window="3d", now=KEPT_NOW))
         tokens = list(Console.tokens)
     assert tokens
     assert all(token.endswith("read-token") for token in tokens)
 
 
 def test_an_unset_variable_of_the_table_is_named_and_nothing_is_sent() -> None:
-    with console(THREE_DAYS) as url:
+    with console(KEPT_DAYS) as url:
         connection = Connection.open(
             workspace_tenant(url, RO_TABLE), environment={"S1_WRITE": "write-token"}
         )
         with pytest.raises(OpentideError) as raised:
-            run(connection.backtest(RULE, window="3d", now=NOW))
+            run(connection.backtest(RULE, window="3d", now=KEPT_NOW))
         assert Console.asked == []
     assert raised.value.code == "credential_unset"
     assert "S1_READ" in str(raised.value)
@@ -598,11 +610,11 @@ def test_an_unset_variable_of_the_table_is_named_and_nothing_is_sent() -> None:
 
 
 def test_a_connection_opens_with_only_the_read_only_variable_set_and_a_backtest_works() -> None:
-    with console(THREE_DAYS) as url:
+    with console(KEPT_DAYS) as url:
         connection = Connection.open(
             workspace_tenant(url, RO_TABLE), environment={"S1_READ": "read-token"}
         )
-        result = run(connection.backtest(RULE, window="3d", now=NOW))
+        result = run(connection.backtest(RULE, window="3d", now=KEPT_NOW))
         tokens = list(Console.tokens)
         assert result.alerts == 3
         assert tokens
@@ -619,7 +631,7 @@ def test_a_connection_opens_with_only_the_read_only_variable_set_and_a_backtest_
 
 
 def test_without_either_variable_the_open_still_names_the_setups() -> None:
-    with console(THREE_DAYS) as url:
+    with console(KEPT_DAYS) as url:
         tenant = workspace_tenant(url, RO_TABLE)
         connection = Connection.open(tenant, environment={"S1_READ": "read-token"})
         assert connection.tenant == "soc"
@@ -631,7 +643,7 @@ def test_without_either_variable_the_open_still_names_the_setups() -> None:
         # And a table whose own variable is unset fails the backtest, naming it.
         bare = Connection.open(tenant, environment={"S1_WRITE": "write-token"})
         with pytest.raises(OpentideError) as raised:
-            run(bare.backtest(RULE, window="3d", now=NOW))
+            run(bare.backtest(RULE, window="3d", now=KEPT_NOW))
         assert "S1_READ" in str(raised.value)
 
 
@@ -642,13 +654,13 @@ MODIFIER = (
 
 
 def test_the_workspaces_modifiers_change_the_query_a_backtest_counts() -> None:
-    with console(THREE_DAYS) as url:
+    with console(KEPT_DAYS) as url:
         plain = Connection.open(workspace_tenant(url, ""), environment=ENV)
-        run(plain.backtest(RULE, window="3d", now=NOW))
+        run(plain.backtest(RULE, window="3d", now=KEPT_NOW))
         before = " ".join(Console.bodies)
         Console.bodies.clear()
         modified = Connection.open(workspace_tenant(url, MODIFIER), environment=ENV)
-        run(modified.backtest(RULE, window="3d", now=NOW))
+        run(modified.backtest(RULE, window="3d", now=KEPT_NOW))
         after = " ".join(Console.bodies)
     assert "limit 5" not in before
     assert "limit 5" in after
@@ -669,7 +681,7 @@ def test_a_negative_or_zero_bound_is_a_usage_error_with_the_sdks_words() -> None
 
 
 def test_a_budget_the_command_would_refuse_is_a_usage_error_and_nothing_is_sent() -> None:
-    with console(THREE_DAYS) as url:
+    with console(KEPT_DAYS) as url:
         connection = connect(url)
         for budget in (
             {"budget_daily_mean": float("nan"), "budget_daily_peak": 1},
@@ -678,10 +690,10 @@ def test_a_budget_the_command_would_refuse_is_a_usage_error_and_nothing_is_sent(
             {"budget_daily_mean": 1.0, "budget_daily_peak": -1},
         ):
             with pytest.raises(OpentideError) as raised:
-                run(connection.backtest(RULE, window="3d", now=NOW, **budget))
+                run(connection.backtest(RULE, window="3d", now=KEPT_NOW, **budget))
             assert raised.value.code == "usage_invalid_value", budget
         with pytest.raises(OpentideError) as raised:
-            run(connection.backtest(RULE, window="3d", now=NOW, max_queries_per_rule=0))
+            run(connection.backtest(RULE, window="3d", now=KEPT_NOW, max_queries_per_rule=0))
         assert raised.value.code == "usage_invalid_value"
         assert Console.asked == []
 
@@ -698,7 +710,7 @@ def test_a_number_past_the_machines_width_is_a_usage_error_never_an_overflow_err
         assert raised.value.code == "usage_invalid_value", options
         # A positive count is not "from 0 up": the message names its range.
         assert "from 1 to 4294967295" in str(raised.value), options
-    with console(THREE_DAYS) as url:
+    with console(KEPT_DAYS) as url:
         connection = connect(url)
         for options in (
             {"budget_daily_mean": 1.0, "budget_daily_peak": 2**70},
@@ -707,19 +719,19 @@ def test_a_number_past_the_machines_width_is_a_usage_error_never_an_overflow_err
             {"max_queries_per_rule": 2**70},
         ):
             with pytest.raises(OpentideError) as raised:
-                run(connection.backtest(RULE, window="3d", now=NOW, **options))
+                run(connection.backtest(RULE, window="3d", now=KEPT_NOW, **options))
             assert raised.value.code == "usage_invalid_value", options
         assert Console.asked == []
 
 
 def test_each_half_of_a_budget_pair_names_the_one_that_is_missing() -> None:
-    with console(THREE_DAYS) as url:
+    with console(KEPT_DAYS) as url:
         connection = connect(url)
         with pytest.raises(OpentideError) as raised:
-            run(connection.backtest(RULE, now=NOW, budget_daily_mean=1.0))
+            run(connection.backtest(RULE, now=KEPT_NOW, budget_daily_mean=1.0))
         assert "budget_daily_mean: needs budget_daily_peak" in str(raised.value)
         with pytest.raises(OpentideError) as raised:
-            run(connection.backtest(RULE, now=NOW, budget_daily_peak=1))
+            run(connection.backtest(RULE, now=KEPT_NOW, budget_daily_peak=1))
         assert "budget_daily_peak: needs budget_daily_mean" in str(raised.value)
 
 
@@ -731,9 +743,11 @@ def test_a_window_between_two_days_that_is_too_long_says_it_without_the_commands
 
 
 def test_dates_work_alone_on_a_connection_because_the_window_defaults_to_none() -> None:
-    with console(THREE_DAYS) as url:
+    with console(KEPT_DAYS) as url:
         result = run(
-            connect(url).backtest(RULE, from_date="2026-12-11", to_date="2026-12-14", now=NOW)
+            connect(url).backtest(
+                RULE, from_date=TODAY.date() - timedelta(days=3), to_date=TODAY.date(), now=KEPT_NOW
+            )
         )
     assert result.window.days == 3
 
@@ -741,9 +755,9 @@ def test_dates_work_alone_on_a_connection_because_the_window_defaults_to_none() 
 def test_a_rule_from_a_file_names_its_path_in_the_document(tmp_path: Path) -> None:
     file = tmp_path / "rule.yaml"
     file.write_text(RULE, encoding="utf-8")
-    with console(THREE_DAYS) as url:
-        from_file = run(connect(url).backtest(file, window="3d", now=NOW))
-        from_text = run(connect(url).backtest(RULE, window="3d", now=NOW))
+    with console(KEPT_DAYS) as url:
+        from_file = run(connect(url).backtest(file, window="3d", now=KEPT_NOW))
+        from_text = run(connect(url).backtest(RULE, window="3d", now=KEPT_NOW))
     assert from_file.document["rule"]["path"] == str(file)
     assert from_text.document["rule"]["path"] == ""
 
@@ -886,7 +900,11 @@ def test_a_datadog_tenant_with_native_jobs_runs_its_job_and_a_failed_one_names_i
             environment={"DD_API": "api-3665-secret", "DD_APP": "app-3665-secret"},
         )
         with pytest.raises(OpentideError) as raised:
-            run(connection.backtest(DATADOG_RULE, compiled=DATADOG_COMPILED, window="3d", now=NOW))
+            run(
+                connection.backtest(
+                    DATADOG_RULE, compiled=DATADOG_COMPILED, window="3d", now=KEPT_NOW
+                )
+            )
     finally:
         server.shutdown()
         server.server_close()
@@ -1026,7 +1044,7 @@ def test_cancelling_a_backtest_deletes_the_datadog_job_before_the_cancellation_l
 
         async def go() -> list[str]:
             task = asyncio.ensure_future(
-                connection.backtest(ABORT_RULE, window="3d", now=NOW, compiled=ABORT_COMPILED)
+                connection.backtest(ABORT_RULE, window="3d", now=KEPT_NOW, compiled=ABORT_COMPILED)
             )
             loop = asyncio.get_running_loop()
             assert await loop.run_in_executor(None, DatadogJobs.polled.wait, 20)

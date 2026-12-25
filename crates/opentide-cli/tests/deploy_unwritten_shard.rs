@@ -966,6 +966,112 @@ fn a_crowdstrike_stop_bound_keeps_productions_rule_while_its_shard_is_not_writte
     assert!(calls.contains(&delete), "{calls:?}");
 }
 
+/// The requests a push of the pull request sends to a Falcon tenant that
+/// `[[tenants]]` names twice, `lab` for pull requests and `production` for the
+/// merge: the shard binds production's rule, *copy* is what the pull request's
+/// record binds, gone from the tenant, and the rule its marker finds is
+/// production's, with a stop bound the change removes.
+fn crowdstrike_lost_copy(copy: &str) -> Vec<String> {
+    let cassette =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cassettes/crowdstrike/deploy.json");
+    let mut cassette = Cassette::parse(&std::fs::read_to_string(cassette).unwrap()).unwrap();
+    let base = cassette.interactions[4].clone();
+    let get = |url: String, resources: Value| {
+        let mut get = base.clone();
+        get.request.method = "GET".into();
+        get.request.url = url;
+        let total = resources.as_array().map_or(0, Vec::len);
+        let body = json!({"meta": {"pagination": {"offset": 0, "limit": 100, "total": total}},
+            "errors": [], "resources": resources});
+        get.response.body = Body::Text(body.to_string());
+        get
+    };
+    let gone = get(format!("{CS_RULES}?ids={copy}"), json!([]));
+    let held = get(
+        format!("{CS_RULES}?ids={CS_RULE}"),
+        json!([{"id": CS_RULE, "rule_id": CS_RULE, "name": "Rule",
+            "description": format!("Rule.\nopentide: {UUID}"),
+            "operation": {"schedule": {"definition": "@every 1h0m"},
+                "start_on": "2025-04-15T19:00:00Z", "stop_on": "2027-01-01T10:00:00Z"}}]),
+    );
+    let listing = get(CS_LISTING.to_owned(), json!([CS_RULE]));
+    let token = cassette.interactions[0].clone();
+    cassette.interactions = vec![token, gone, listing, held.clone(), held, base];
+    let proxy = Proxy::start(
+        Mode::Replay { cassette },
+        Redaction::new([CS_SECRET.to_owned()]),
+    )
+    .unwrap();
+    let mut ca = tempfile::NamedTempFile::new().unwrap();
+    ca.write_all(proxy.ca_pem().as_bytes()).unwrap();
+    let mut env = proxy.client_env(ca.path().to_str().unwrap());
+    env.push(("CROWDSTRIKE_CLIENT_SECRET".to_owned(), CS_SECRET.to_owned()));
+
+    let block = "    query: index=main\n    details:\n      trigger: verbose\n      outcome: \
+                 detection\n    schedule:\n      frequency: 1h\n      lookback: 2h\n";
+    let setup = "ssl = true\napi = \"EU-1\"\nclient_id = \"opentide-client\"\nclient_secret = \
+                 \"$CROWDSTRIKE_CLIENT_SECRET\"\ncustomer_id = \"0123456789ABCDEF-12\"\n";
+    let tip = rule("Rule", "crowdstrike", "PRODUCTION", block);
+    let ws = workspace("crowdstrike", setup, Some(&tip));
+    let platform = ws
+        .path()
+        .join(".opentide/configurations/platforms/crowdstrike.toml");
+    let one = std::fs::read_to_string(&platform).unwrap();
+    let both = "strategies = [\"PREVIEW\", \"RELEASE\"]";
+    assert!(one.contains(both), "{one}");
+    let two = format!(
+        "{}\n[[tenants]]\nname = \"production\"\nstrategies = [\"RELEASE\"]\n\
+         [tenants.setup]\n{setup}",
+        one.replace(both, "strategies = [\"PREVIEW\"]")
+    );
+    std::fs::write(&platform, two).unwrap();
+    let write = |kind: &str, document: Value| {
+        let dir = ws.path().join(".opentide").join(kind);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(format!("{UUID}.json"));
+        std::fs::write(file, document.to_string()).unwrap();
+    };
+    write(
+        "states/deployment",
+        json!({"object_uuid": UUID, "platforms": {"crowdstrike": {"production": CS_RULE}},
+            "schema": "deployment.state::1.0"}),
+    );
+    commit(ws.path());
+    write_rule(
+        ws.path(),
+        &rule("Rule", "crowdstrike", "DEVELOPMENT", block),
+    );
+    write(
+        "inflight/deployment",
+        json!({
+            "changes": {"crowdstrike": {"lab": [{"number": 41, "platform": "github",
+                "recorded_at": "2026-12-21T10:15:00+00:00",
+                "url": "https://github.com/o/r/pull/41", "version": 1}]}},
+            "object_uuid": UUID, "platforms": {"crowdstrike": {"lab": copy}},
+            "schema": "inflight.deployment::1.0"}),
+    );
+    push(ws.path(), "crowdstrike", &env);
+    (proxy.requests().iter())
+        .map(|request| format!("{} {}", request.method, request.url))
+        .collect()
+}
+
+/// #4895: a pull request whose own copy is gone finds production's rule by its
+/// marker. It updates that rule, and does not delete it to make another
+/// without its stop bound.
+#[test]
+fn a_crowdstrike_copy_that_is_gone_leaves_productions_rule_in_place() {
+    let calls = crowdstrike_lost_copy("cs-rule-9");
+    let call = |method: &str, url: &str| calls.contains(&format!("{method} {CS_RULES}{url}"));
+    assert!(call("GET", "?ids=cs-rule-9"), "{calls:?}");
+    assert!(call("GET", &format!("?ids={CS_RULE}")), "{calls:?}");
+    assert!(call("PATCH", ""), "{calls:?}");
+    assert!(
+        !calls.iter().any(|call| call.starts_with("DELETE")),
+        "{calls:?}"
+    );
+}
+
 /// A push without `RELEASE` names no target branch. On the default branch the
 /// pushed commit says whether production deploys the rule; on another branch,
 /// the default branch does. Where neither deploys it, the stop bound goes.
