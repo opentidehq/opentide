@@ -21,9 +21,9 @@ Options:
           Exit non-zero when errors or warnings are left (CI gate). Advisories and notes never fail it
 
       --check <CHECK>
-          Limit to one check: filenames, metadata, recommended, placeholders or queries (repeatable). Runs it even when lint.toml disables it
+          Limit to one check: filenames, metadata, recommended, placeholders, queries or rules (repeatable). Runs it even when lint.toml disables it
           
-          [possible values: filenames, metadata, recommended, placeholders, queries]
+          [possible values: filenames, metadata, recommended, placeholders, queries, rules]
 
       --changed
           Lint only the object files this run changed: the pull or merge request, the push, or outside CI the last commit (the diff deploy reads)

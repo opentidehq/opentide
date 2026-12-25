@@ -12,7 +12,8 @@ exit: 1
     "metadata",
     "recommended",
     "placeholders",
-    "queries"
+    "queries",
+    "rules"
   ],
   "command": "lint",
   "count": 6,

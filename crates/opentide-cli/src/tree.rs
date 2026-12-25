@@ -227,6 +227,7 @@ impl From<Check2> for opentide_workspace::lint::LintCheck {
             Check2::Recommended => Self::Recommended,
             Check2::Placeholders => Self::Placeholders,
             Check2::Queries => Self::Queries,
+            Check2::Rules => Self::Rules,
         }
     }
 }
@@ -433,6 +434,8 @@ pub enum Check2 {
     Placeholders,
     #[value(name = "queries")]
     Queries,
+    #[value(name = "rules")]
+    Rules,
 }
 
 /// The values of `Ci`, as the command line spells them.
@@ -2195,7 +2198,7 @@ pub struct LintArgs {
         help = "Exit non-zero when errors or warnings are left (CI gate). Advisories and notes never fail it"
     )]
     pub strict: bool,
-    #[arg(long = "check", help = "Limit to one check: filenames, metadata, recommended, placeholders or queries (repeatable). Runs it even when lint.toml disables it", action = clap::ArgAction::Append, value_name = "CHECK")]
+    #[arg(long = "check", help = "Limit to one check: filenames, metadata, recommended, placeholders, queries or rules (repeatable). Runs it even when lint.toml disables it", action = clap::ArgAction::Append, value_name = "CHECK")]
     pub check: Vec<Check2>,
     #[arg(
         long = "changed",

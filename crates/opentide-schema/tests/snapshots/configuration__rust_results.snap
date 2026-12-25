@@ -841,6 +841,10 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       "recommended": {
         "enabled": true,
         "severity": null
+      },
+      "rules": {
+        "enabled": true,
+        "severity": null
       }
     },
     "filenames": {
@@ -891,6 +895,10 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "severity": null
       },
       "recommended": {
+        "enabled": true,
+        "severity": null
+      },
+      "rules": {
         "enabled": true,
         "severity": null
       }
@@ -955,6 +963,10 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
       "recommended": {
         "enabled": true,
         "severity": null
+      },
+      "rules": {
+        "enabled": true,
+        "severity": null
       }
     },
     "filenames": {
@@ -990,6 +1002,10 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         "severity": null
       },
       "recommended": {
+        "enabled": true,
+        "severity": null
+      },
+      "rules": {
         "enabled": true,
         "severity": null
       }
@@ -3148,6 +3164,9 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         },
         "recommended": {
           "enabled": true
+        },
+        "rules": {
+          "enabled": true
         }
       },
       "paths": {
@@ -3484,6 +3503,9 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         },
         "recommended": {
           "enabled": true
+        },
+        "rules": {
+          "enabled": true
         }
       },
       "paths": {
@@ -3791,6 +3813,9 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         },
         "recommended": {
           "enabled": true
+        },
+        "rules": {
+          "enabled": true
         }
       },
       "paths": {
@@ -4088,6 +4113,9 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         },
         "recommended": {
           "enabled": true
+        },
+        "rules": {
+          "enabled": true
         }
       },
       "paths": {
@@ -4380,6 +4408,9 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "enabled": true
         },
         "recommended": {
+          "enabled": true
+        },
+        "rules": {
           "enabled": true
         }
       },
@@ -4746,6 +4777,9 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         },
         "recommended": {
           "enabled": true
+        },
+        "rules": {
+          "enabled": true
         }
       },
       "paths": {
@@ -5052,6 +5086,9 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
         },
         "recommended": {
           "enabled": true
+        },
+        "rules": {
+          "enabled": true
         }
       },
       "paths": {
@@ -5348,6 +5385,9 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "enabled": true
         },
         "recommended": {
+          "enabled": true
+        },
+        "rules": {
           "enabled": true
         }
       },
@@ -5649,6 +5689,9 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "enabled": true
         },
         "recommended": {
+          "enabled": true
+        },
+        "rules": {
           "enabled": true
         }
       },
@@ -6019,6 +6062,9 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
           "enabled": true
         },
         "recommended": {
+          "enabled": true
+        },
+        "rules": {
           "enabled": true
         }
       },

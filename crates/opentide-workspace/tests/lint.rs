@@ -105,7 +105,8 @@ mod lint {
                 LintCheck::Metadata,
                 LintCheck::Recommended,
                 LintCheck::Placeholders,
-                LintCheck::Queries
+                LintCheck::Queries,
+                LintCheck::Rules
             ]
         );
     }
@@ -333,6 +334,190 @@ mod lint {
             report.outcome.as_deref(),
             Some("1 note in 1 file · 2 fixed")
         );
+    }
+
+    fn text_of(fs: &MemoryFs, path: &str) -> String {
+        String::from_utf8(fs.read(Path::new(path)).unwrap()).unwrap()
+    }
+
+    /// A threat that names `techniques` (a YAML list).
+    fn threat(name: &str, techniques: &str) -> String {
+        format!(
+            "name: {name}\nmetadata:\n  uuid: {U1}\n  schema: threat::1.0\n  author: me\n  organisation: us\nthreat:\n  mitre_attack: {techniques}  # kept\n"
+        )
+    }
+
+    #[test]
+    fn fix_writes_the_replacement_of_a_removed_technique() {
+        let fs = workspace();
+        let path = "/ws/objects/threats/a.yaml";
+        fs.write(path, threat("A", "[T1562.001, T0807]"));
+        let before = run(&fs, &LintConfig::default(), &options());
+        assert_eq!(
+            codes(&before),
+            [
+                ("technique_removed", "objects/threats/a.yaml"),
+                ("technique_removed", "objects/threats/a.yaml")
+            ]
+        );
+        assert_eq!(
+            json(&before.findings[0]),
+            format!(
+                r#"{{"check":"rules","severity":"advisory","path":"objects/threats/a.yaml","yaml_line":7,"uuid":"{U1}","message":"ATT&CK removed T1562.001 (Impair Defenses: Disable or Modify Tools): use T1685 (Disable or Modify Tools)","code":"technique_removed","field_path":["threat","mitre_attack","0"],"line":8,"column":18,"end_line":8,"end_column":27,"help":"replace it with T1685","fix":{{"safe":true,"edits":[{{"line":8,"column":18,"end_line":8,"end_column":27,"replacement":"T1685"}}]}},"explain":"opentide explain technique_removed","group":"hygiene","level_from":"default","assumes":[]}}"#
+            )
+        );
+        // The one with no replacement is not counted as fixable.
+        assert_eq!(entry(&before.findings[1])["fix"], serde_json::Value::Null);
+        assert_eq!(before.next_actions[0].command, "opentide lint --fix");
+        assert_eq!(before.next_actions[0].reason, "replace 1 removed technique");
+        assert_eq!(before.fixed, 0);
+
+        let fix = LintOptions {
+            fix: true,
+            ..options()
+        };
+        let after = run(&fs, &LintConfig::default(), &fix);
+        assert_eq!(
+            text_of(&fs, path),
+            threat("A", "[T1685, T0807]"),
+            "every other byte is kept"
+        );
+        assert_eq!(after.fixed, 1);
+        assert_eq!(
+            after.outcome.as_deref(),
+            Some("1 finding in 1 file · 1 fixed")
+        );
+        assert!(after.next_actions.is_empty());
+        let fixed = &after.findings[0];
+        assert!(fixed.is_fixed());
+        let shown = entry(fixed);
+        assert_eq!(shown["fixed"], true);
+        assert_eq!(shown["fix"], serde_json::Value::Null);
+        assert_eq!(shown["help"], serde_json::Value::Null);
+        assert_eq!(shown["end_column"], 23, "the text that is there now");
+        assert_eq!(
+            fixed.diagnostic.notes,
+            [(
+                "note".to_owned(),
+                "replaced T1562.001 with T1685".to_owned()
+            )]
+        );
+        assert!(!after.findings[1].is_fixed());
+        assert_eq!(entry(&after.findings[1]).get("fixed"), None);
+        // Run again, it changes nothing more.
+        let again = run(&fs, &LintConfig::default(), &fix);
+        assert_eq!(again.fixed, 0);
+        assert_eq!(again.findings.len(), 1);
+    }
+
+    #[test]
+    fn fix_replaces_a_technique_and_renames_its_file_in_one_run() {
+        let fs = workspace();
+        fs.write("/ws/objects/threats/x.yaml", threat("A", "[T1562.001]"));
+        let before = run(&fs, &LintConfig::default(), &options());
+        assert_eq!(
+            before.next_actions[0].reason,
+            "rename 1 file to match their names, replace 1 removed technique"
+        );
+        let after = run(
+            &fs,
+            &LintConfig::default(),
+            &LintOptions {
+                fix: true,
+                ..options()
+            },
+        );
+        assert_eq!(after.fixed, 2);
+        assert_eq!(
+            text_of(&fs, "/ws/objects/threats/a.yaml"),
+            threat("A", "[T1685]")
+        );
+        assert!(!fs.is_file(Path::new("/ws/objects/threats/x.yaml")));
+        assert_eq!(after.outcome.as_deref(), Some("1 file clean · 2 fixed"));
+    }
+
+    #[test]
+    fn fix_leaves_a_technique_whose_lint_is_off() {
+        let fs = workspace();
+        let path = "/ws/objects/threats/a.yaml";
+        fs.write(path, threat("A", "[T1562.001]"));
+        let fix = LintOptions {
+            fix: true,
+            ..options()
+        };
+        for off in [
+            "[codes]\ntechnique_removed = \"off\"\n",
+            "[rules]\nenabled = false\n",
+        ] {
+            let report = run(&fs, &config(off), &fix);
+            assert!(report.findings.is_empty(), "{off}");
+            assert_eq!(text_of(&fs, path), threat("A", "[T1562.001]"), "{off}");
+        }
+    }
+
+    /// An aliased list is written in one place and read in two: an edit would
+    /// change both, so the finding stays, and says that it was not fixed.
+    #[test]
+    fn fix_keeps_a_finding_it_cannot_write() {
+        let fs = workspace();
+        let path = "/ws/objects/threats/a.yaml";
+        let text = threat("A", "&t [T1562.001]\ncopy: *t");
+        fs.write(path, text.clone());
+        let report = run(
+            &fs,
+            &LintConfig::default(),
+            &LintOptions {
+                fix: true,
+                ..options()
+            },
+        );
+        assert_eq!(text_of(&fs, path), text);
+        assert_eq!(report.fixed, 0);
+        let left = entry(&report.findings[0]);
+        assert_eq!(left["fixed"], false);
+        assert!(left["fix"].is_object());
+        assert_eq!(left["help"], "replace it with T1685");
+    }
+
+    #[test]
+    fn a_rule_without_a_word_on_false_alarms_gets_a_note() {
+        let fs = workspace();
+        let path = "/ws/objects/rules/a.yaml";
+        let text = rule(U1, "A").replace(
+            "configurations: {}",
+            "configurations:\n  elastic:\n    false_positives: [Unknown]",
+        );
+        fs.write(path, text);
+        let report = run(&fs, &LintConfig::default(), &options());
+        assert_eq!(
+            codes(&report),
+            [("false_positives_empty", "objects/rules/a.yaml")]
+        );
+        assert_eq!(report.findings[0].check, LintCheck::Rules);
+        assert_eq!(report.findings[0].severity(), "info");
+        assert!(report.next_actions.is_empty(), "nothing to write for them");
+        // One the run is not asked about is not read for it.
+        fs.write("/ws/objects/rules/b.yaml", rule(U2, "B"));
+        let other = LintOptions {
+            files: vec!["objects/rules/b.yaml".to_owned()],
+            ..options()
+        };
+        let report = run(&fs, &LintConfig::default(), &other);
+        assert!(report.findings.is_empty(), "{:?}", codes(&report));
+    }
+
+    #[test]
+    fn the_editor_shows_what_the_rules_check_finds() {
+        let fs = workspace();
+        fs.write("/ws/objects/threats/a.yaml", threat("A", "[T1562.001]"));
+        let found = opentide_workspace::lint::lint_file(
+            &fs,
+            Path::new(ROOT),
+            &LintConfig::default(),
+            Path::new("/ws/objects/threats/a.yaml"),
+        );
+        let found: Vec<&str> = found.iter().map(LintFinding::code).collect();
+        assert_eq!(found, ["technique_removed"]);
     }
 
     #[test]
@@ -711,6 +896,8 @@ mod lint {
             (codes::REVIEWED_BEFORE_MODIFIED, LintCheck::Metadata),
             (codes::RECOMMENDED, LintCheck::Recommended),
             (codes::PLACEHOLDER, LintCheck::Placeholders),
+            (codes::TECHNIQUE_REMOVED, LintCheck::Rules),
+            (codes::FALSE_POSITIVES_EMPTY, LintCheck::Rules),
         ];
         let mut listed: Vec<&str> = opentide_workspace::lint::LINT_CODES.to_vec();
         let mut mapped: Vec<&str> = CATALOGUE

@@ -4251,6 +4251,10 @@ pub mod codes {
             => "A tenant's `[tenants.backtest]` table has a key it does not take (a setting of the tenant such as `url`, another platform's credential key, or `native_jobs` on a platform that is not Datadog), or `backtest.toml` has a table or key the budget file does not have.";
         BACKTEST_INVALID_VALUE = "backtest_invalid_value"
             => "A tenant's `[tenants.backtest]` value is of the wrong type (a `native_jobs` that is not a boolean, a credential written as a literal secret instead of a `$NAME` placeholder), or `backtest.toml` is not valid TOML or has a value of the wrong type or out of range: a level, a duration, a number, a date, a rule UUID, an empty or blank name, reason or owner.";
+        TECHNIQUE_REMOVED = "technique_removed"
+            => "The object names an ATT&CK technique that has been removed.";
+        FALSE_POSITIVES_EMPTY = "false_positives_empty"
+            => "The rule says nothing about its false alarms.";
 
         // --- a platform file's `[[tenants]]` names.
         TENANT_DUPLICATE_NAME = "tenant_duplicate_name"
@@ -4310,6 +4314,8 @@ pub mod codes {
         /// comment swallows the lines after it.
         QUERY_FOLDED_COMMENT = "query_folded_comment"
             => "A `//` comment in a query that YAML folds into one line comments out the lines after it.";
+        NAME_UNUSED = "name_unused"
+            => "The query defines a name that nothing reads.";
 
         // --- KQL (Kusto), Microsoft Sentinel and Defender queries.
         KQL_CONTROL_COMMAND_UNSUPPORTED = "kql_control_command_unsupported"

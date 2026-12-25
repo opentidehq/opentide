@@ -9,16 +9,16 @@ exit: 2
 {
   "command": "lint",
   "duration_ms": 0,
-  "error": "invalid value 'filenamez' for '--check <CHECK>' [possible values: filenames, metadata, recommended, placeholders, queries]",
+  "error": "invalid value 'filenamez' for '--check <CHECK>' [possible values: filenames, metadata, recommended, placeholders, queries, rules]",
   "exit_code": 2,
   "failure": {
     "argument": "--check",
     "code": "usage_invalid_choice",
     "crash_log": null,
-    "message": "invalid value 'filenamez' for '--check <CHECK>' [possible values: filenames, metadata, recommended, placeholders, queries]",
+    "message": "invalid value 'filenamez' for '--check <CHECK>' [possible values: filenames, metadata, recommended, placeholders, queries, rules]",
     "suggestion": "filenames"
   },
-  "message": "invalid value 'filenamez' for '--check <CHECK>' [possible values: filenames, metadata, recommended, placeholders, queries]",
+  "message": "invalid value 'filenamez' for '--check <CHECK>' [possible values: filenames, metadata, recommended, placeholders, queries, rules]",
   "next_actions": [],
   "ok": false,
   "schema_version": 1,

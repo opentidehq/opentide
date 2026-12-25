@@ -45,6 +45,7 @@ mod parser;
 #[doc(hidden)]
 pub mod syntax;
 mod syntax_util;
+mod unused;
 pub use literal::kql_string;
 pub use syntax_util::string_token_value;
 // The typed AST names the kinds from the crate root.

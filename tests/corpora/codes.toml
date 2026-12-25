@@ -228,6 +228,7 @@ validation = [
     "yaral_section_missing",
 ]
 lint = [
+    "false_positives_empty",
     "filename_mismatch",
     "filename_pattern",
     "metadata_recommended",
@@ -235,6 +236,7 @@ lint = [
     "placeholder",
     "recommended_field_missing",
     "reviewed_before_modified",
+    "technique_removed",
     "yaml_parse",
 ]
 configuration = [
@@ -470,6 +472,7 @@ query = [
     "lucene_unescaped_slash",
     "missing_author",
     "missing_organisation",
+    "name_unused",
     "recommended_field_missing",
     "risk_band",
     "schema_validation",

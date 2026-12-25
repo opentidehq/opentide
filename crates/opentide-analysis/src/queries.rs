@@ -170,6 +170,7 @@ pub fn lint_owned(code: &str) -> bool {
             .any(|(prefix, _, _)| code.starts_with(prefix))
         || ELASTIC_ADVISORIES.contains(&code)
         || code == opentide_core::codes::SYSDIG_LIST_SELF_REFERENCE
+        || code == opentide_core::codes::NAME_UNUSED
         || DECLARED_DATASET_CODES.contains(&code)
         || DEFENDER_OUTPUT_ADVISORIES.contains(&code)
 }
@@ -1923,7 +1924,7 @@ mod tests {
     /// Tide objects, the configuration files and the platform blocks, errors and warnings, which
     /// other checks report. A prefix a query language's findings use is never here: it goes in
     /// [`ENGINE_REFERENCES`].
-    const NOT_LINTS: [&str; 28] = [
+    const NOT_LINTS: [&str; 30] = [
         // Tide objects.
         "schema_validation",
         "vocab_unknown",
@@ -1937,6 +1938,9 @@ mod tests {
         "invalid_ref",
         "chaining_relation_",
         "deprecated_field",
+        // `opentide lint`'s `rules` check, on the object and not its query.
+        "technique_removed",
+        "false_positives_empty",
         // `validate`'s exclusion findings.
         "exclusion_",
         // Configuration files, macros and budgets.

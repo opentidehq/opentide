@@ -7,7 +7,8 @@
 //! (`metadata_recommended`), a field the templates ask for and validation
 //! does not require (`recommended_field_missing`), a value `opentide new`
 //! marked as a placeholder
-//! (`placeholder`), and a YAML file in a subfolder of an object folder
+//! (`placeholder`), a technique ATT&CK removed (`technique_removed`), a rule
+//! that says nothing of its false alarms (`false_positives_empty`), and a YAML file in a subfolder of an object folder
 //! (`nested_object_file`). The queries check's findings come from the host
 //! ([`LintQueryCheck`], UC-2.5).
 //!
@@ -16,9 +17,9 @@
 //! metadata and the file name convention of each object kind. `--check` runs a check the file disables;
 //! `--file` and `--changed` narrow every check to the files they select,
 //! though the filenames check still reads every file of the folder, so a
-//! stem another file holds is still a collision. `--fix` renames each file
-//! whose name is not its object's, unless another file already holds the
-//! name.
+//! stem another file holds is still a collision. `--fix` writes the one
+//! replacement of a removed technique over it, and renames each file whose
+//! name is not its object's, unless another file already holds the name.
 //!
 //! A finding is a [`LintFinding`]: its [`LintEntry`], the entry of
 //! `lint --json`'s `findings`, and the [`Diagnostic`] its frame, SARIF and CI
@@ -29,6 +30,7 @@
 mod expected;
 pub mod levels;
 pub mod plan;
+pub(crate) mod rules;
 pub mod stems;
 
 use std::path::{Path, PathBuf};
@@ -184,10 +186,14 @@ pub mod codes {
     pub const PLACEHOLDER: &str = "placeholder";
     /// A YAML file in a subfolder of an object folder.
     pub const NESTED: &str = "nested_object_file";
+    /// A technique that ATT&CK removed.
+    pub const TECHNIQUE_REMOVED: &str = opentide_core::codes::TECHNIQUE_REMOVED;
+    /// A rule that says nothing of its false alarms.
+    pub const FALSE_POSITIVES_EMPTY: &str = opentide_core::codes::FALSE_POSITIVES_EMPTY;
 }
 
 /// Every code a lint rule reports (`LINT_CODES.values()`).
-pub const LINT_CODES: [&str; 9] = [
+pub const LINT_CODES: [&str; 11] = [
     codes::PARSE,
     codes::NAME,
     codes::FILENAME,
@@ -197,6 +203,8 @@ pub const LINT_CODES: [&str; 9] = [
     codes::RECOMMENDED,
     codes::PLACEHOLDER,
     codes::NESTED,
+    codes::TECHNIQUE_REMOVED,
+    codes::FALSE_POSITIVES_EMPTY,
 ];
 
 /// The step a placeholder finding suggests.
@@ -223,16 +231,19 @@ pub enum LintCheck {
     Placeholders,
     /// The query engines' style findings (the host's, UC-2.5).
     Queries,
+    /// What an object's fields say, apart from its queries.
+    Rules,
 }
 
 impl LintCheck {
     /// Every check, in the order `lint.toml` lists them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Filenames,
         Self::Metadata,
         Self::Recommended,
         Self::Placeholders,
         Self::Queries,
+        Self::Rules,
     ];
 
     /// Its name.
@@ -243,6 +254,7 @@ impl LintCheck {
             Self::Recommended => "recommended",
             Self::Placeholders => "placeholders",
             Self::Queries => "queries",
+            Self::Rules => "rules",
         }
     }
 
@@ -367,7 +379,7 @@ pub trait LintQueryCheck: Sync {
 pub struct LintOptions<'a> {
     /// `--check`; empty runs the checks `lint.toml` enables.
     pub checks: Vec<LintCheck>,
-    /// `--fix`: rename files to their names.
+    /// `--fix`: replace removed techniques, and rename files to their names.
     pub fix: bool,
     /// `--strict`: an error or a warning left fails the run; an advisory and
     /// a note never do.
@@ -435,7 +447,7 @@ pub struct LintFinding {
 
 /// One entry of `lint --json`'s `findings`. A field without a value is
 /// `null`, except `expected`, `fixed` and `from`, which are left out: only
-/// a file name finding has them.
+/// a file name finding has them, and one with a fix has `fixed`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LintEntry {
     /// The check that found it.
@@ -453,7 +465,7 @@ pub struct LintEntry {
     pub expected: Option<String>,
     /// The problem, in words.
     pub message: String,
-    /// Whether `--fix` renamed the file, when it tried.
+    /// Whether `--fix` fixed it, when it tried.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fixed: Option<bool>,
     /// The file's path before `--fix` renamed it.
@@ -628,7 +640,7 @@ pub struct LintSummary {
     pub advisories: usize,
     /// Notes (`info`).
     pub notes: usize,
-    /// Files `--fix` renamed.
+    /// Findings `--fix` fixed.
     pub fixed: usize,
 }
 
@@ -960,7 +972,6 @@ fn lint_with(
     };
     let nested: Vec<&PathBuf> = nested.iter().filter(|p| in_scope(p)).collect();
     let every = reported.is_none() || selected.contains(&LintCheck::Filenames);
-    let recommended = selected.contains(&LintCheck::Recommended);
     let query_check = options
         .query_check
         .filter(|_| selected.contains(&LintCheck::Queries));
@@ -981,11 +992,12 @@ fn lint_with(
         parses,
         cache,
         query_check,
-        recommended,
+        recommended: selected.contains(&LintCheck::Recommended),
+        rules: selected.contains(&LintCheck::Rules),
         in_scope: &in_scope,
         judge: &judge,
     };
-    let (records, mut checked, missing) = loading.load(&candidates);
+    let (records, mut checked, fields) = loading.load(&candidates);
     let queried = match query_file_checks(fs, &target, options, query_check, &mut checked) {
         Ok(queried) => queried,
         Err(refused) => return refused_with_warnings(*refused, selected, config),
@@ -994,17 +1006,17 @@ fn lint_with(
     // that read only the files it reports on keeps the others: a kept record
     // stands only for the document it was made from, so one of a file gone
     // is never used, and the next run over every file forgets it.
-    if let Some(cache) = cache
-        && candidates.len() == object_files.len()
-    {
-        cache.retain(parses);
+    if candidates.len() == object_files.len() {
+        cache.inspect(|cache| cache.retain(parses));
     }
     let shown: Vec<usize> = (0..records.len())
         .filter(|&index| in_scope(&records[index].path))
         .collect();
     let objects = facts_of(&records, &shown);
-    let mut findings = record_findings(&selected, config, &records, &shown, missing);
+    let mut findings = record_findings(&selected, config, &records, &shown, fields);
     judge.drafts(&mut findings, &objects);
+    let fixer = writer.filter(|_| options.fix);
+    write_fixes(fs, fixer, &target, &mut findings);
     let mut engine = match engine_findings(checked, &target, &selected, config) {
         Ok(engine) => engine,
         Err(report) => return *report,
@@ -1019,7 +1031,7 @@ fn lint_with(
         };
         let mut named = filename_findings(
             fs,
-            writer.filter(|_| options.fix),
+            fixer,
             &judge,
             &target,
             &records,
@@ -1152,14 +1164,14 @@ fn query_file_checks(
     Err(Box::new(refused))
 }
 
-/// The metadata, recommended-field and placeholder findings of the records
-/// `shown` (indexes into `records`).
+/// The metadata, recommended-field, placeholder and rule findings of the
+/// records `shown` (indexes into `records`); `fields` are those the load made.
 fn record_findings(
     selected: &[LintCheck],
     config: &LintConfig,
     records: &[Record],
     shown: &[usize],
-    missing: Vec<Draft>,
+    fields: FieldFindings,
 ) -> Vec<Draft> {
     let mut findings: Vec<Draft> = Vec::new();
     if selected.contains(&LintCheck::Metadata) {
@@ -1169,10 +1181,11 @@ fn record_findings(
         ));
         findings.extend(reviewed_findings(shown.iter().map(|&i| &records[i])));
     }
-    findings.extend(missing);
+    findings.extend(fields.missing);
     if selected.contains(&LintCheck::Placeholders) {
         findings.extend(placeholder_findings(shown.iter().map(|&i| &records[i])));
     }
+    findings.extend(fields.rules);
     findings
 }
 
@@ -1209,20 +1222,30 @@ struct Loading<'a, 'p, F> {
     cache: Option<&'a RecordCache>,
     query_check: Option<&'a dyn LintQueryCheck>,
     recommended: bool,
+    rules: bool,
     in_scope: &'a F,
     judge: &'a Judge<'a>,
+}
+
+/// The findings made while an object's tree is held.
+#[derive(Default)]
+struct FieldFindings {
+    /// The recommended check's.
+    missing: Vec<Draft>,
+    /// The rules check's.
+    rules: Vec<Draft>,
 }
 
 /// What one pass over the candidate files makes.
 type Loaded = (
     Vec<Record>,
     Vec<Result<Vec<LintFinding>, LintCheckError>>,
-    Vec<Draft>,
+    FieldFindings,
 );
 
 impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
     /// The records of `candidates`, the queries check's results in the order
-    /// of the files it checked, and the recommended-field findings.
+    /// of the files it checked, and the findings on the objects' fields.
     // unproved(pending #5360)
     fn load(&self, candidates: &[&PathBuf]) -> Loaded {
         let (fs, target, parses, cache, query_check, recommended, in_scope) = (
@@ -1235,7 +1258,7 @@ impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
             self.in_scope,
         );
         let mut recommended_fields = RecommendedFields::default();
-        let mut missing: Vec<Draft> = Vec::new();
+        let mut fields = FieldFindings::default();
         let mut records: Vec<Record> = Vec::with_capacity(candidates.len());
         // The queries check's results, in the order of the files it checked.
         let mut checked: Vec<Result<Vec<LintFinding>, LintCheckError>> = Vec::new();
@@ -1265,11 +1288,15 @@ impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
                 .collect();
             let first = records.len();
             for mut record in loaded {
-                if let Some(root) = record.root.take()
-                    && recommended
-                    && in_scope(&record.path)
-                {
-                    missing.extend(recommended_fields.findings(&record, root.node()));
+                let root = record.root.take();
+                if (recommended || self.rules) && in_scope(&record.path) {
+                    if let (true, Some(root)) = (recommended, root) {
+                        let found = recommended_fields.findings(&record, root.node());
+                        fields.missing.extend(found);
+                    }
+                    if let (true, Some(document)) = (self.rules, &record.document) {
+                        fields.rules.extend(rules::findings(&record, document));
+                    }
                 }
                 records.push(record);
             }
@@ -1295,7 +1322,7 @@ impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
                 record.document = None;
             }
         }
-        (records, checked, missing)
+        (records, checked, fields)
     }
 }
 
@@ -1482,7 +1509,7 @@ fn finish_findings(
     all
 }
 
-/// Lint's file name, metadata and recommended findings on one object file:
+/// Lint's file name, metadata, recommended and rule findings on one object file:
 /// what the language server reports for an open file (KG-03 and KG-05,
 /// approved on #893; UC-2.6 wires it), `filename_mismatch` and
 /// `metadata_recommended` in place of the editor's `filename_slug`,
@@ -1545,7 +1572,10 @@ fn editor_findings(
         .filter(|check| {
             matches!(
                 check,
-                LintCheck::Filenames | LintCheck::Metadata | LintCheck::Recommended
+                LintCheck::Filenames
+                    | LintCheck::Metadata
+                    | LintCheck::Recommended
+                    | LintCheck::Rules
             )
         })
         .collect();
@@ -1576,6 +1606,8 @@ fn editor_findings(
                     | codes::METADATA
                     | codes::REVIEWED_BEFORE_MODIFIED
                     | codes::RECOMMENDED
+                    | codes::TECHNIQUE_REMOVED
+                    | codes::FALSE_POSITIVES_EMPTY
             )
         })
         .collect()
@@ -2050,8 +2082,12 @@ struct Draft {
     column: Option<usize>,
     end_column: Option<usize>,
     message: String,
-    /// Whether `--fix` renamed the file, when it tried.
+    /// Whether `--fix` fixed it, when it tried.
     fixed: Option<bool>,
+    /// What `--fix` writes in the file.
+    fix: Option<Fix>,
+    /// What `--fix` wrote, as the frame's note says it.
+    wrote: Option<String>,
     /// The file's path before the rename.
     from: Option<String>,
     code: &'static str,
@@ -2092,6 +2128,8 @@ impl Draft {
             end_column: None,
             message,
             fixed: None,
+            fix: None,
+            wrote: None,
             from: None,
             code,
             field_path: Vec::new(),
@@ -2189,6 +2227,9 @@ impl Draft {
         {
             notes.push(("note".to_owned(), format!("renamed from {from}")));
         }
+        if let Some(wrote) = &self.wrote {
+            notes.push(("note".to_owned(), wrote.clone()));
+        }
         let mut diagnostic = Diagnostic::new(
             self.code,
             levels::severity_of(self.level).unwrap_or(Severity::Warning),
@@ -2205,7 +2246,48 @@ impl Draft {
         diagnostic.end_column = end_column;
         diagnostic.help = help;
         diagnostic.notes = notes;
+        diagnostic.fix.clone_from(&self.fix);
         diagnostic
+    }
+}
+
+/// Writes the fix of each finding that has one, through [`crate::fix`]. A
+/// finding whose fix is in its file has none left; one whose file changed since
+/// it was read, or cannot be written, keeps it. Without a writer nothing is
+/// written.
+fn write_fixes(
+    fs: &dyn FileSystem,
+    writer: Option<&dyn WriteFs>,
+    root: &Path,
+    findings: &mut [Draft],
+) {
+    let Some(writer) = writer else {
+        return;
+    };
+    let asked: Vec<Diagnostic> = findings
+        .iter()
+        .filter(|draft| draft.fix.is_some())
+        .map(|draft| {
+            let mut asked = Diagnostic::new(draft.code, Severity::Warning, String::new())
+                .file(root.join(&draft.path));
+            asked.path = Some(draft.path.clone());
+            asked.fix.clone_from(&draft.fix);
+            asked
+        })
+        .collect();
+    let (written, _) = crate::fix::plan(fs, &asked).write(writer);
+    for draft in findings.iter_mut().filter(|draft| draft.fix.is_some()) {
+        let change = written.changes.iter().find(|change| {
+            change.path == draft.path
+                && (Some(change.line), Some(change.column)) == (draft.line, draft.column)
+        });
+        draft.fixed = Some(change.is_some());
+        if let Some(change) = change {
+            draft.fix = None;
+            draft.help = None;
+            draft.wrote = Some(format!("replaced {} with {}", change.before, change.after));
+            draft.end_column = Some(change.column + change.after.chars().count());
+        }
     }
 }
 
@@ -2706,6 +2788,24 @@ fn outcome_line(
     line + &done
 }
 
+/// What `--fix` would do: rename files, replace techniques, or both.
+fn fixes_text(renamable: usize, replaceable: usize) -> String {
+    let mut parts = Vec::new();
+    if renamable > 0 {
+        parts.push(format!(
+            "rename {} to match their names",
+            plural(renamable, "file")
+        ));
+    }
+    if replaceable > 0 {
+        parts.push(format!(
+            "replace {}",
+            plural(replaceable, "removed technique")
+        ));
+    }
+    parts.join(", ")
+}
+
 // unproved(pending #5360)
 fn report(
     fs: &dyn FileSystem,
@@ -2726,6 +2826,7 @@ fn report(
     } else {
         LintStatus::Completed
     };
+    let replaceable = findings.iter().filter(|f| f.entry.fix.is_some()).count();
     let renamable = findings
         .iter()
         .filter(|f| f.entry.expected.as_deref().is_some_and(|e| !e.is_empty()) && !f.is_fixed())
@@ -2768,7 +2869,7 @@ fn report(
             reason: "no workspace here: create one".to_owned(),
         }];
     }
-    if renamable > 0 {
+    if renamable + replaceable > 0 {
         let narrowed = if flags.is_empty() {
             String::new()
         } else {
@@ -2779,10 +2880,7 @@ fn report(
         };
         next_actions = vec![NextAction {
             command: format!("opentide lint --fix{narrowed}"),
-            reason: format!(
-                "rename {renamable} {} to match their names",
-                if renamable == 1 { "file" } else { "files" }
-            ),
+            reason: fixes_text(renamable, replaceable),
         }];
     }
     LintReport {

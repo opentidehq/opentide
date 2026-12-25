@@ -325,6 +325,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`falco_unknown_source`](#falco_unknown_source) | Reserved: an event source the engine had no field catalogue for. No longer reported, since every source a Sysdig custom rule may name has one; an unknown source is `sysdig_source_unknown`. |
 | [`falco_unsafe_na_check`](#falco_unsafe_na_check) | A `ka.` or `jevt.` field compared with `<NA>`, which Falco warns about: the field may hold that text. |
 | [`falco_value_type`](#falco_value_type) | The value cannot be parsed as the field's type (a number, `true` or `false`, an IP address or network, a hex string for `bcontains`); Falco refuses to load the rule. |
+| [`false_positives_empty`](#false_positives_empty) | A rule does not say what harmless activity sets it off. Whoever wrote the rule usually knows one harmless cause. The analyst who gets the alert does not. |
 | [`file_not_found`](#file_not_found) | A `--file` path names a file that does not exist, so it was not validated. |
 | [`filename_mismatch`](#filename_mismatch) | An object file's name is not the stem `lint.toml` `[filenames].style` (or its kind's `[filenames.<kind>].style`) asks for: `slugify(name)` by default. |
 | [`filename_pattern`](#filename_pattern) | An object file's name does not match the regular expression `lint.toml` sets for it. |
@@ -529,6 +530,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`modifier_legacy_syntax`](#modifier_legacy_syntax) | A platform file's `[[modifiers]]` entry has a `modifications` table, which opentide no longer reads. Nothing in it is applied. |
 | [`name_invalid`](#name_invalid) | A `sharing.toml` block name is not 1-64 lowercase letters, digits, `-` or `_`. |
 | [`name_missing`](#name_missing) | An object has no `name`, so lint cannot derive its file name. |
+| [`name_unused`](#name_unused) | A query names a value with `let`, and nothing after it reads the name. Often the line that used it was commented out or deleted: a threshold, or a filter that was meant to be there. |
 | [`needs_human_decision`](#needs_human_decision) | `migrate` cannot finish a rewrite without a decision of yours: `migrate vocab-scope` left values that only a person can place, or an old exclusion entry needs an owner or an end. |
 | [`nested_object_file`](#nested_object_file) | A YAML file sits in a subfolder of an object folder, so it is not an object and no command reads it. |
 | [`no_tenant_reached`](#no_tenant_reached) | `validate query --live` sent no query, because no configured tenant takes the rules. |
@@ -744,6 +746,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_tenant_unreachable`](#sysdig_tenant_unreachable) | A Sysdig tenant could not be reached. |
 | [`sysdig_tuning_keys`](#sysdig_tuning_keys) | A tuning (`append_to_rule`) inherits `output`, `priority`, `policies`, `source`, and `name` from the rule it tunes, so it must not set them. |
 | [`technique_not_enterprise`](#technique_not_enterprise) | The ATT&CK technique is not in the Enterprise matrix that Elastic maps. |
+| [`technique_removed`](#technique_removed) | A rule, a threat or an objective names an ATT&CK technique that ATT&CK has removed. It drops off a coverage map drawn for the current version. |
 | [`template_missing`](#template_missing) | `opentide new` found no generated template or schema for the object type it was asked for. |
 | [`templates_fresh`](#templates_fresh) | Every template this opentide version generates exists and matches what it would write. |
 | [`tenant_duplicate_name`](#tenant_duplicate_name) | Two `[[tenants]]` of one platform file have the same `name`. |
@@ -6752,6 +6755,38 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
 
+## false_positives_empty
+
+A rule does not say what harmless activity sets it off. Whoever wrote the rule usually knows one harmless cause. The analyst who gets the alert does not.
+
+Severity: info, a note. Reported by `opentide lint` (its `rules` check) and by the editor (`opentide lsp start`, `opentide tui`), at the field, or at the platform's block when the field is missing.
+
+It reads `configurations.elastic.false_positives` and `configurations.harfanglab.sigma.false_positives`, the fields a rule has for this. A rule with neither block gets no finding, because it has nowhere to write the answer. One cause in either field is enough for the rule.
+
+The field counts as empty when it holds nothing but one of these, in any letter case and with or without a full stop: `unknown`, `none`, `none known`, `unlikely`, `n/a`, `na`, `tbd`, `todo`, `-`.
+
+### Example
+
+```yaml
+configurations:
+  elastic:
+    false_positives:
+      - Unknown
+```
+
+### How to fix
+
+Name one harmless cause, and how to recognise it:
+
+```yaml
+configurations:
+  elastic:
+    false_positives:
+      - Backup agents that read the registry hive each night, started by svc_backup
+```
+
+If the behaviour has no harmless cause, say that in a sentence of your own.
+
 ## file_not_found
 
 A `--file` path names a file that does not exist, so it was not validated.
@@ -10523,6 +10558,36 @@ metadata:
 
 Give the object a `name`. The file name is derived from it.
 
+## name_unused
+
+A query names a value with `let`, and nothing after it reads the name. Often the line that used it was commented out or deleted: a threshold, or a filter that was meant to be there.
+
+Severity: info, a note. Reported by `opentide lint` (its `queries` check) and by the editor (`opentide lsp start`, `opentide tui`), in a KQL query of `sentinel` or `microsoft_defender`, at the name. `opentide validate` does not report it: the query runs.
+
+A name is read when a later statement writes it, also as part of another `let`, in a function's body, or as a table's name in a string. A name in a comment is not read. A column of the same name counts as a read, because the two cannot always be told apart. A `view` is also read by a table pattern (`union Up*`) and by `search` and `find`. Nothing is reported in a query that does not parse, or in one that holds definitions only.
+
+### Example
+
+```kusto
+let threshold = 2;
+Uploads
+| summarize Seen = count() by File
+// | where Seen > threshold
+```
+
+### How to fix
+
+Put back the line that used it, or delete the name:
+
+```kusto
+let threshold = 2;
+Uploads
+| summarize Seen = count() by File
+| where Seen > threshold
+```
+
+If the name is kept as a note to the reader, set `name_unused = "off"` under `[codes]` in `lint.toml`.
+
 ## needs_human_decision
 
 `migrate` cannot finish a rewrite without a decision of yours: `migrate vocab-scope` left values that only a person can place, or an old exclusion entry needs an owner or an end.
@@ -14281,6 +14346,37 @@ opentide lint --check queries
 ### How to fix
 
 Change the block's setting the frame points at, then run `opentide lint --check queries` again.
+
+## technique_removed
+
+A rule, a threat or an objective names an ATT&CK technique that ATT&CK has removed. It drops off a coverage map drawn for the current version.
+
+Severity: advisory. Reported by `opentide lint` (its `rules` check) and by the editor (`opentide lsp start`, `opentide tui`), at the technique. `opentide validate` accepts the id: an object may name a technique of an older version.
+
+It reads the object's own techniques: `techniques` of a rule, `threat.mitre_attack` and `objective.mitre_attack`. It does not read a platform's own field, such as `configurations.sentinel.alert.techniques`, which follows the version that platform is on.
+
+### Example
+
+```yaml
+threat:
+  mitre_attack:
+    - T1562.001   # T1685 replaced it
+```
+
+### How to fix
+
+Name the replacement, which the message gives. `opentide lint --fix` writes it when ATT&CK gives exactly one, and the editor has a quick fix:
+
+```yaml
+threat:
+  mitre_attack:
+    - T1685
+```
+
+- If the object already names the replacement, delete the old technique. `--fix` leaves this to you.
+- `T0807` and `T0853` have no replacement. Name the technique that describes the behaviour now, or delete them.
+
+If your coverage map is pinned to an older ATT&CK version, set `technique_removed = "off"` under `[codes]` in `lint.toml`.
 
 ## template_missing
 
