@@ -2,9 +2,10 @@
 
 use super::commands::{COMMAND_END, at_end, identifier, index_pattern, keyword, unknown_command};
 use super::expressions::{
-    constant, expr, map_expression, name_part, name_pattern, primary, qualified_name,
+    at_reserved, constant, expr, map_expression, name_part, name_pattern, pattern_token,
+    pattern_word, primary, qualified_name, reserved_word,
 };
-use super::{at_kw, comma_list, eat_kw, expect_kw, nth_kw, token_node};
+use super::{Reserved, at_kw, comma_list, eat_kw, expect_kw, nth_kw, token_node};
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::Parser;
 
@@ -111,7 +112,7 @@ fn field(p: &mut Parser<'_>, node: K, filter: bool) {
 }
 
 fn names(p: &mut Parser<'_>) {
-    comma_list(p, |p| name_pattern(p, None));
+    comma_list(p, |p| name_pattern(p, Reserved::Nothing));
 }
 
 fn string(p: &mut Parser<'_>) {
@@ -124,9 +125,9 @@ fn string(p: &mut Parser<'_>) {
 
 fn rename_clause(p: &mut Parser<'_>) {
     let m = p.start();
-    name_pattern(p, Some(K::AS_KW));
+    name_pattern(p, Reserved::Rename);
     if eat_kw(p, K::AS_KW) || p.eat(K::EQ.raw()) {
-        name_pattern(p, Some(K::AS_KW));
+        name_pattern(p, Reserved::Rename);
     } else {
         p.error("expected `as` or `=`");
     }
@@ -177,7 +178,10 @@ fn inline_stats(p: &mut Parser<'_>) {
 fn dissect(p: &mut Parser<'_>) {
     primary(p);
     string(p);
-    if p.current() == K::WORD.raw() {
+    if [K::WORD, K::QUOTED_IDENT]
+        .map(K::raw)
+        .contains(&p.current())
+    {
         comma_list(p, |p| {
             let m = p.start();
             identifier(p);
@@ -192,28 +196,36 @@ fn enrich(p: &mut Parser<'_>) {
     let m = p.start();
     if p.at(K::STRING_LIT.raw()) {
         string(p);
-    } else if nth_kw(p, 0, K::ON_KW) && p.nth(1) != K::COLON.raw() {
+    } else if p.nth(1) == K::COLON.raw() && p.at(K::POLICY_PART.raw()) {
+        // Elasticsearch reads `mode:policy` as one word.
+        let whole = p.touches(0) && p.touches(1) && p.nth(2) == K::POLICY_PART.raw();
+        token_node(p, K::POLICY_PART, K::ENRICH_MODE);
+        p.bump();
+        if whole {
+            token_node(p, K::POLICY_PART, K::POLICY_NAME);
+        } else {
+            p.error(
+                "expected the enrich policy right after the `:` of its mode, as in `_any:policy`",
+            );
+        }
+    } else if nth_kw(p, 0, K::ON_KW) || nth_kw(p, 0, K::WITH_KW) {
         // `ENRICH ON a`: the policy is missing, not named `on`.
         p.error("expected an enrich policy");
     } else if p.at(K::POLICY_PART.raw()) {
-        if p.nth(1) == K::COLON.raw() {
-            token_node(p, K::POLICY_PART, K::ENRICH_MODE);
-            p.bump();
-        }
         token_node(p, K::POLICY_PART, K::POLICY_NAME);
     } else {
         p.err_recover("expected an enrich policy", COMMAND_END);
     }
     m.complete(p, K::ENRICH_POLICY.raw());
     if eat_kw(p, K::ON_KW) {
-        name_pattern(p, Some(K::WITH_KW));
+        name_pattern(p, Reserved::Enrich);
     }
     if eat_kw(p, K::WITH_KW) {
         comma_list(p, |p| {
             let clause = p.start();
-            name_pattern(p, Some(K::WITH_KW));
+            name_pattern(p, Reserved::Enrich);
             if p.eat(K::EQ.raw()) {
-                name_pattern(p, Some(K::WITH_KW));
+                name_pattern(p, Reserved::Enrich);
             }
             clause.complete(p, K::ENRICH_WITH_CLAUSE.raw());
         });
@@ -224,13 +236,13 @@ fn join(p: &mut Parser<'_>, kind: K) {
     let m = p.start();
     p.bump_as(kind.raw());
     expect_kw(p, K::JOIN_KW);
-    index_pattern(p);
+    index_pattern(p, Reserved::Join);
     let alias = eat_kw(p, K::AS_KW);
-    if alias && p.at(K::SOURCE_TEXT.raw()) && p.current_text().eq_ignore_ascii_case("as") {
+    if alias && nth_kw(p, 0, K::AS_KW) {
         // `LOOKUP JOIN t AS AS ON x`: the second `AS` lexes as source text
         // here and read as the qualifier. A keyword is no qualifier.
         p.err_and_bump("expected a qualifier after `AS`, not `AS`");
-    } else if p.at(K::SOURCE_TEXT.raw()) {
+    } else if p.at(K::SOURCE_TEXT.raw()) && !Reserved::Join.at(p) && !nth_kw(p, 0, K::ON_KW) {
         token_node(p, K::SOURCE_TEXT, K::JOIN_QUALIFIER);
     } else if alias {
         // `AS` takes a qualifier: `LOOKUP JOIN t AS ON x` parsed with no
@@ -244,15 +256,34 @@ fn join(p: &mut Parser<'_>, kind: K) {
     m.complete(p, K::JOIN_COMMAND.raw());
 }
 
+/// `a.b` in a command that lexes its names itself: the `reserved` words are its keywords there,
+/// and no other word is one.
+fn own_name(p: &mut Parser<'_>, reserved: Reserved) {
+    let m = p.start();
+    loop {
+        if reserved.at(p) {
+            reserved_word(p);
+        } else if reserved == Reserved::ChangePoint && p.current() == K::PARAM.raw() {
+            p.err_and_bump("`CHANGE_POINT` takes no parameter for a name");
+        } else {
+            name_part(p);
+        }
+        if !p.eat(K::DOT.raw()) {
+            break;
+        }
+    }
+    m.complete(p, K::QUALIFIED_NAME.raw());
+}
+
 fn change_point(p: &mut Parser<'_>) {
-    qualified_name(p);
+    own_name(p, Reserved::ChangePoint);
     if eat_kw(p, K::ON_KW) {
-        qualified_name(p);
+        own_name(p, Reserved::ChangePoint);
     }
     if eat_kw(p, K::AS_KW) {
-        qualified_name(p);
+        own_name(p, Reserved::ChangePoint);
         p.expect(K::COMMA.raw(), "expected `,` and the name of the p-value");
-        qualified_name(p);
+        own_name(p, Reserved::ChangePoint);
     }
     if eat_kw(p, K::BY_KW) {
         comma_list(p, |p| {
@@ -304,7 +335,11 @@ fn completion(p: &mut Parser<'_>) {
             named_parameters(p);
         } else {
             p.bump_as(K::WITH_KW.raw());
-            name_part(p);
+            if at_reserved(p) {
+                reserved_word(p);
+            } else {
+                name_part(p);
+            }
         }
     }
 }
@@ -337,24 +372,24 @@ fn fork(p: &mut Parser<'_>) {
 }
 
 fn fuse(p: &mut Parser<'_>) {
-    let clause = [K::SCORE_KW, K::KEY_KW, K::GROUP_KW, K::WITH_KW];
-    if p.current() == K::WORD.raw() && !clause.iter().any(|&kw| at_kw(p, kw)) {
+    if p.current() == K::QUOTED_IDENT.raw() || p.current() == K::WORD.raw() && !Reserved::Fuse.at(p)
+    {
         identifier(p);
     }
     loop {
         if eat_kw(p, K::SCORE_KW) || eat_kw(p, K::GROUP_KW) {
             expect_kw(p, K::BY_KW);
-            qualified_name(p);
+            own_name(p, Reserved::Fuse);
         } else if eat_kw(p, K::KEY_KW) {
             expect_kw(p, K::BY_KW);
-            comma_list(p, |p| {
-                qualified_name(p);
-            });
-        } else if at_kw(p, K::WITH_KW) {
-            named_parameters(p);
+            comma_list(p, |p| own_name(p, Reserved::Fuse));
         } else {
             break;
         }
+    }
+    // After a `WITH` Elasticsearch lexes an expression: `KEY` is a word there, and starts no clause.
+    while at_kw(p, K::WITH_KW) {
+        named_parameters(p);
     }
 }
 
@@ -367,29 +402,109 @@ fn extract(p: &mut Parser<'_>) {
 
 fn mmr(p: &mut Parser<'_>) {
     if !at_kw(p, K::ON_KW) {
-        primary(p);
+        if Reserved::Mmr.at(p) {
+            reserved_word(p);
+        } else {
+            primary(p);
+        }
     }
     expect_kw(p, K::ON_KW);
-    qualified_name(p);
+    own_name(p, Reserved::Mmr);
     expect_kw(p, K::LIMIT_KW);
-    constant(p);
+    whole_number(p);
     named_parameters(p);
 }
 
+/// The whole number after `LIMIT` in `MMR`.
+fn whole_number(p: &mut Parser<'_>) {
+    if p.at(K::NUMBER_LIT.raw()) && p.current_text().bytes().all(|b| b.is_ascii_digit()) {
+        token_node(p, K::NUMBER_LIT, K::NUMBER);
+    } else {
+        p.err_recover("expected a whole number", COMMAND_END);
+    }
+}
+
+/// `prefix = "s"` before the query of `HIGHLIGHT`.
+fn prefix(p: &mut Parser<'_>) {
+    let named = [K::WORD, K::QUOTED_IDENT]
+        .map(K::raw)
+        .contains(&p.current())
+        && p.nth(1) == K::EQ.raw()
+        && !at_reserved(p);
+    if named {
+        identifier(p);
+        p.bump();
+        string(p);
+    }
+}
+
+/// A pattern after `HIGHLIGHT ... ON`. Elasticsearch lexes it as an expression, where `*` is a
+/// token of its own: words and stars in any order after the first star, blanks and all.
+fn highlight_pattern(p: &mut Parser<'_>) {
+    let m = p.start();
+    loop {
+        if p.current() == K::PARAM.raw() {
+            token_node(p, K::PARAM, K::PARAMETER);
+        } else if at_reserved(p) {
+            reserved_word(p);
+        } else {
+            highlight_part(p);
+        }
+        if !p.eat(K::DOT.raw()) {
+            break;
+        }
+    }
+    m.complete(p, K::NAME_PATTERN.raw());
+}
+
+/// `name`, or `name? '*' (name | '*')*`.
+fn highlight_part(p: &mut Parser<'_>) {
+    let star = K::STAR_TOKEN.raw();
+    let name = [K::WORD, K::QUOTED_IDENT]
+        .map(K::raw)
+        .contains(&p.current());
+    if p.current() != star && !(name && p.nth(1) == star) {
+        return pattern_word(p);
+    }
+    let m = p.start();
+    pattern_token(p);
+    while p.current() == star
+        || p.current() == K::QUOTED_IDENT.raw()
+        || p.current() == K::WORD.raw() && !at_reserved(p)
+    {
+        pattern_token(p);
+    }
+    m.complete(p, K::ID_PATTERN.raw());
+}
+
 fn highlight(p: &mut Parser<'_>) {
+    prefix(p);
     if !(at_kw(p, K::ON_KW) || at_kw(p, K::WITH_KW) || at_end(p)) {
         expr(p);
     }
     if eat_kw(p, K::ON_KW) {
-        names(p);
+        comma_list(p, highlight_pattern);
     }
     named_parameters(p);
 }
 
 fn dense_vector(p: &mut Parser<'_>) {
+    // `suffix = "s" ON a, b` names a field for each of its own.
+    let suffix = p.current() != K::PARAM.raw() && p.nth(1) == K::EQ.raw();
     target(p);
-    if !(at_kw(p, K::WITH_KW) || at_end(p)) {
-        comma_list(p, primary);
+    let text = p.at(K::STRING_LIT.raw());
+    if text {
+        string(p);
+    }
+    let names = if text {
+        suffix && eat_kw(p, K::ON_KW)
+    } else {
+        !(at_kw(p, K::WITH_KW) || at_end(p))
+    };
+    if names {
+        comma_list(p, |p| {
+            qualified_name(p);
+        });
     }
     named_parameters(p);
 }

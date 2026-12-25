@@ -1349,3 +1349,48 @@ fn the_lowerings_readers_say_what_the_text_says() {
     );
     assert_eq!(grok_names("%{UNNAMED}"), None);
 }
+
+/// #5221: Elasticsearch lexes the name after `MV_EXPAND` and the names of `CHANGE_POINT` in modes
+/// of their own, with no keyword but the command's. An option's name is an expression's word.
+#[test]
+fn a_keyword_is_a_name_where_its_command_does_not_reserve_it() {
+    let keywords = |q: &str| {
+        analyze(q)
+            .diagnostics
+            .iter()
+            .filter(|d| d.message.contains("keyword here"))
+            .count()
+    };
+    for (q, expected) in [
+        ("FROM a | MV_EXPAND first", 0),
+        ("FROM a | MV_EXPAND with.null", 0),
+        ("FROM a | CHANGE_POINT with ON first", 0),
+        ("FROM a | CHANGE_POINT a AS null, last BY b", 0),
+        ("FROM a | CHANGE_POINT with BY on", 1),
+        ("FROM a | CHANGE_POINT a.by", 1),
+        ("FROM a | DISSECT b \"%{c}\" null = 1", 1),
+        ("SET null = 1; FROM a", 1),
+        ("FROM a | SORT on", 1),
+    ] {
+        assert_eq!(keywords(q), expected, "{q}");
+    }
+}
+
+/// #5221: `` `my-*`b* `` keeps the columns that start with `my-*b`: the quoted star is a character.
+#[test]
+fn a_pattern_of_a_quoted_name_and_a_star_matches_columns() {
+    let kept = |command: &str| {
+        crate::columns::output_columns(&format!(
+            "ROW `my-field` = 1, `my-*b1` = 2, other = 3 | {command}"
+        ))
+        .unwrap()
+    };
+    assert_eq!(kept("KEEP `my-`f*"), ["my-field"]);
+    assert_eq!(kept("KEEP `my-*`b*"), ["my-*b1"]);
+    assert_eq!(kept("KEEP `my-`*"), ["my-field", "my-*b1"]);
+    assert_eq!(kept("DROP `my-`*"), ["other"]);
+    assert_eq!(
+        kept("RENAME oth`er` AS `new-`name"),
+        ["my-field", "my-*b1", "new-name"]
+    );
+}

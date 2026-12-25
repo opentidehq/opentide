@@ -12,7 +12,7 @@
 
 SourceFile = SetCommand* Query?
 
-SetCommand = 'set' name:Identifier '=' value:MapValue ';'
+SetCommand = 'set' name:OptionName '=' value:MapValue ';'
 
 // The first command is the source command: it and the processing commands share
 // the unknown command, so the accessor lists them as one.
@@ -108,7 +108,7 @@ FieldAssignmentOrExpression = BooleanExpression ('=' BooleanExpression)*
 DissectCommand =
   'dissect' PrimaryExpression PrimaryExpression* (CommandOption (',' CommandOption)*)?
 
-CommandOption = name:Identifier '=' value:Constant
+CommandOption = name:OptionName '=' value:Constant
 
 GrokCommand = 'grok' PrimaryExpression (','? PrimaryExpression)*
 
@@ -150,7 +150,7 @@ ForkCommand = 'fork' ForkBranch*
 ForkBranch = '(' ProcessingCommand ('|' ProcessingCommand)* ')'
 
 FuseCommand =
-  'fuse' Identifier? (('score' | 'key' | 'group' | 'by' | ',')* QualifiedName | NamedParameters)*
+  'fuse' method:OptionName? (('score' | 'key' | 'group' | 'by' | ',')* QualifiedName | NamedParameters)*
 
 UriPartsCommand = 'uri_parts' target:QualifiedName '=' input:PrimaryExpression
 
@@ -173,9 +173,9 @@ DedupCommand = 'dedup'
 MmrCommand = 'mmr' PrimaryExpression? (('on' | 'limit') PrimaryExpression)* NamedParameters?
 
 HighlightCommand =
-  'highlight' query:BooleanExpression? ('on' NamePattern (',' NamePattern)*)? NamedParameters?
+  'highlight' prefix_name:OptionName? '='? BooleanExpression* ('on' NamePattern (',' NamePattern)*)? NamedParameters?
 
-DenseVectorCommand = 'dense_vector' PrimaryExpression? (('=' | ',') PrimaryExpression)* NamedParameters?
+DenseVectorCommand = 'dense_vector' PrimaryExpression? (('=' | ',' | 'on') PrimaryExpression)* NamedParameters?
 
 FillNullCommand = 'fillnull' value:Constant 'on' NamePattern (',' NamePattern)*
 
@@ -208,7 +208,7 @@ IsNullExpression = operand:ValueExpression 'is' negated:'not'? 'null'
 LikeExpression =
   ValueExpression 'not'? ('like' | 'rlike') '('? ValueExpression (',' ValueExpression)* ')'?
 
-MatchExpression = PrimaryExpression (':' PrimaryExpression)*
+MatchExpression = PrimaryExpression (':' (PrimaryExpression | UnaryExpression))*
 
 ValueExpression = Comparison | OperatorExpression
 
@@ -229,7 +229,7 @@ ParenthesizedExpression = '(' BooleanExpression ')'
 
 InlineCast = value:PrimaryExpression '::' type_name:TypeName
 
-TypeName = Identifier
+TypeName = Identifier? QuotedIdentifier?
 
 FunctionCall =
   (Identifier | BooleanExpression) '('
@@ -259,7 +259,9 @@ Array = '[' ('+' | '-')? (Number | Boolean | String) (',' ('+' | '-')? (Number |
 String = 'string_lit'
 
 // Choices that are no node of their own in the tree.
-MapValue = Constant | MapExpression
+MapValue = Constant | UnaryExpression | MapExpression
+
+OptionName = Identifier | QuotedIdentifier
 
 InferenceId = Identifier | QuotedIdentifier | Parameter
 
@@ -274,7 +276,8 @@ NamePattern = PatternPart ('.' PatternPart)*
 
 PatternPart = IdPattern | QuotedIdentifier | Parameter
 
-IdPattern = 'id_pattern'
+// Words and quoted names with nothing between them; after `HIGHLIGHT ... ON`, words and stars.
+IdPattern = ('id_pattern' | 'quoted_ident')*
 
 QualifiedName = NamePart ('.' NamePart)*
 
