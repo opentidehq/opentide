@@ -3,12 +3,13 @@
 //!
 //! `data/catalogue.json` is a copy of the specifications'
 //! `fixtures/platforms/wiz/catalogue.json`, generated from Wiz's Terraform provider and
-//! never written by hand. The generator of opentidehq/opentide#5172 replaces the copy.
+//! never written by hand, and `data/raw-records.json` a copy of
+//! `fixtures/platforms/wiz/raw-records.json`. The generator of opentidehq/opentide#5172 replaces the copy.
 
 use std::sync::OnceLock;
 
 use crate::catalog_model::{ItemModel, Model, ShapeModel};
-use crate::filter::{Catalogue, Field, Group, Item, Shape};
+use crate::filter::{Catalogue, Field, Group, Item, Record, Shape};
 
 /// The catalogue, decoded on first use and shared by every thread.
 pub struct Loaded {
@@ -25,6 +26,7 @@ fn item(model: ItemModel) -> Item {
         ItemModel::Bool => Item::Bool,
         ItemModel::Str => Item::Str,
         ItemModel::Number => Item::Number,
+        ItemModel::Int => Item::Int,
         ItemModel::DateTime => Item::DateTime,
         ItemModel::Scalar => Item::Scalar,
         ItemModel::Enum(i) => Item::Enum(i as usize),
@@ -46,6 +48,7 @@ fn load(model: Model) -> Loaded {
         .groups
         .into_iter()
         .map(|g| Group {
+            name: g.name.into_bytes(),
             operators: g.operators,
             fields: g
                 .fields
@@ -62,9 +65,21 @@ fn load(model: Model) -> Loaded {
         .into_iter()
         .map(|(_, values)| values.map(|v| v.into_iter().map(String::into_bytes).collect()))
         .collect();
+    let records = model
+        .records
+        .into_iter()
+        .map(|(origins, fields)| Record {
+            origins: origins.into_iter().map(String::into_bytes).collect(),
+            fields: fields.into_iter().map(String::into_bytes).collect(),
+        })
+        .collect();
     Loaded {
         provider: model.provider,
-        catalogue: Catalogue { groups, enums },
+        catalogue: Catalogue {
+            groups,
+            enums,
+            records,
+        },
         group_names,
     }
 }

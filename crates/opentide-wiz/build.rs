@@ -15,6 +15,19 @@ use serde::Deserialize;
 use serde_json::Value;
 
 const CATALOGUE: &str = "data/catalogue.json";
+const RECORDS: &str = "data/raw-records.json";
+
+/// `raw-records.json`.
+#[derive(Deserialize)]
+struct Records {
+    records: Vec<Record>,
+}
+
+#[derive(Deserialize)]
+struct Record {
+    origins: Vec<String>,
+    fields: Vec<String>,
+}
 
 /// `catalogue.json`.
 #[derive(Deserialize)]
@@ -39,6 +52,7 @@ impl Names {
                 "bool" => Ok(ItemModel::Bool),
                 "string" => Ok(ItemModel::Str),
                 "number" => Ok(ItemModel::Number),
+                "int" => Ok(ItemModel::Int),
                 "datetime" => Ok(ItemModel::DateTime),
                 "interface {}" => Ok(ItemModel::Scalar),
                 _ => Err(unknown()),
@@ -69,7 +83,7 @@ fn index(i: usize) -> Result<u32, String> {
     u32::try_from(i).map_err(|_| "too many names".to_owned())
 }
 
-fn model(file: File) -> Result<Model, String> {
+fn model(file: File, records: Records) -> Result<Model, String> {
     // The top level is the empty prefix, which sorts first.
     let mut prefixes = BTreeSet::from([String::new()]);
     for key in file.keys.keys() {
@@ -151,6 +165,11 @@ fn model(file: File) -> Result<Model, String> {
         provider: file.provider,
         groups,
         enums: file.enums.into_iter().collect(),
+        records: records
+            .records
+            .into_iter()
+            .map(|r| (r.origins, r.fields))
+            .collect(),
     })
 }
 
@@ -162,6 +181,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let text = std::fs::read_to_string(&path).map_err(|error| format!("{CATALOGUE}: {error}"))?;
     let file: File =
         serde_json::from_str(&text).map_err(|error| format!("{CATALOGUE}: {error}"))?;
-    datasets.value("wiz-catalogue", &[], &model(file)?)?;
+    let path = std::path::Path::new(&manifest).join(RECORDS);
+    println!("cargo:rerun-if-changed={}", path.display());
+    let text = std::fs::read_to_string(&path).map_err(|error| format!("{RECORDS}: {error}"))?;
+    let records: Records =
+        serde_json::from_str(&text).map_err(|error| format!("{RECORDS}: {error}"))?;
+    datasets.value("wiz-catalogue", &[], &model(file, records)?)?;
     Ok(())
 }

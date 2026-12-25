@@ -22,6 +22,8 @@ pub enum Item {
     Str,
     /// A number.
     Number,
+    /// A whole number of 64 bits (Go's `int`).
+    Int,
     /// An RFC 3339 time.
     DateTime,
     /// A string, number or boolean.
@@ -62,6 +64,8 @@ pub struct Group {
     pub operators: bool,
     /// The fields.
     pub fields: Vec<Field>,
+    /// The group's dotted path, or the kind's name.
+    pub name: Vec<u8>,
 }
 
 /// The catalogue: groups and kinds (the top level first) and enums (`None`: open).
@@ -72,6 +76,18 @@ pub struct Catalogue {
     pub groups: Vec<Group>,
     /// The enums' values.
     pub enums: Vec<Option<Vec<Vec<u8>>>>,
+    /// The raw records whose top-level fields are published (`raw-records.json`).
+    pub records: Vec<Record>,
+}
+
+/// The top-level fields of one raw record, and the origins whose record it is.
+#[verus_verify]
+#[derive(Debug)]
+pub struct Record {
+    /// The origins.
+    pub origins: Vec<Vec<u8>>,
+    /// The fields.
+    pub fields: Vec<Vec<u8>>,
 }
 
 /// One node of a filter tree.
@@ -83,11 +99,13 @@ pub enum Value {
     /// A list: the indexes of its items.
     List(Vec<usize>),
     /// A boolean.
-    Bool,
+    Bool(bool),
     /// A string.
     String(Vec<u8>),
-    /// A finite number.
-    Number,
+    /// A whole number in the range of an `i64`, written with no fraction or exponent.
+    Int(i64),
+    /// Any other finite number, as its IEEE 754 bits.
+    Float(u64),
     /// `null`, or anything no shape takes.
     Null,
 }
@@ -106,6 +124,11 @@ pub enum Code {
     FilterValue,
     /// `wiz_filter_value_open`: a value of an open enum (a warning).
     ValueOpen,
+    /// `wiz_filter_path_origin`: a path whose source the filter does not name, or does
+    /// not have (a warning).
+    PathOrigin,
+    /// `wiz_filter_never_matches`: a filter that no event matches (a warning).
+    NeverMatches,
 }
 
 impl Code {
@@ -118,13 +141,18 @@ impl Code {
             Code::FilterOperator => "wiz_filter_operator",
             Code::FilterValue => "wiz_filter_value",
             Code::ValueOpen => "wiz_filter_value_open",
+            Code::PathOrigin => "wiz_filter_path_origin",
+            Code::NeverMatches => "wiz_filter_never_matches",
         }
     }
 
     /// Whether the finding is a warning, not an error.
     #[must_use]
     pub fn is_warning(self) -> bool {
-        matches!(self, Code::ValueOpen)
+        matches!(
+            self,
+            Code::ValueOpen | Code::PathOrigin | Code::NeverMatches
+        )
     }
 }
 
@@ -154,7 +182,7 @@ fn none() -> Vec<Finding> {
 
 /// Byte equality.
 #[verus_spec(r => ensures r == (a@ == b@))]
-fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -178,7 +206,7 @@ fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
 
 /// The shape of the first field named `name`.
 #[verus_spec(r => ensures r == field(fields@, name@))]
-fn find(fields: &[Field], name: &[u8]) -> Option<Shape> {
+pub(crate) fn find(fields: &[Field], name: &[u8]) -> Option<Shape> {
     let mut j = 0;
     proof! { assert(fields@.skip(0) =~= fields@); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -203,7 +231,7 @@ fn find(fields: &[Field], name: &[u8]) -> Option<Shape> {
 
 /// Whether `value` is one of `values`.
 #[verus_spec(r => ensures r == listed(values@, value@))]
-fn contains(values: &[Vec<u8>], value: &[u8]) -> bool {
+pub(crate) fn contains(values: &[Vec<u8>], value: &[u8]) -> bool {
     let mut j = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -255,14 +283,18 @@ fn check_item(tree: &[Value], c: &Catalogue, i: usize, item: Item) -> Vec<Findin
                 _ => one(Code::FilterValue, i),
             };
         }
-        Item::Bool => matches!(&tree[i], Value::Bool),
+        Item::Bool => matches!(&tree[i], Value::Bool(_)),
         Item::Str => matches!(&tree[i], Value::String(_)),
-        Item::Number => matches!(&tree[i], Value::Number),
+        Item::Number => matches!(&tree[i], Value::Int(_) | Value::Float(_)),
+        Item::Int => matches!(&tree[i], Value::Int(_)),
         Item::DateTime => match &tree[i] {
             Value::String(s) => crate::time::is_rfc3339(s.as_slice()),
             _ => false,
         },
-        Item::Scalar => matches!(&tree[i], Value::String(_) | Value::Number | Value::Bool),
+        Item::Scalar => matches!(
+            &tree[i],
+            Value::String(_) | Value::Int(_) | Value::Float(_) | Value::Bool(_)
+        ),
     };
     if ok {
         none()
@@ -483,9 +515,10 @@ pub open spec fn valid_item(tree: Seq<Value>, c: Catalogue, i: int, item: Item) 
     &&& match item {
         Item::Bool => tree[i] is Bool,
         Item::Str => tree[i] is String,
-        Item::Number => tree[i] is Number,
+        Item::Number => tree[i] is Int || tree[i] is Float,
+        Item::Int => tree[i] is Int,
         Item::DateTime => tree[i] matches Value::String(s) && crate::time::rfc3339(s@),
-        Item::Scalar => tree[i] is String || tree[i] is Number || tree[i] is Bool,
+        Item::Scalar => tree[i] is String || tree[i] is Int || tree[i] is Float || tree[i] is Bool,
         Item::Enum(e) => tree[i] matches Value::String(s) && e < c.enums@.len()
             && match c.enums@[e as int] {
             None => true,

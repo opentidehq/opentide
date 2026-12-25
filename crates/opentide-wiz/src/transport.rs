@@ -7,10 +7,20 @@ use opentide_core::suggest::closest;
 use crate::catalog::{self, Loaded};
 use crate::exclusion::Out;
 use crate::filter::{self, Code, Item, Shape, Value};
+use crate::scope;
 
 /// The depth a filter is read to. A deeper value is read as `null`, which no shape takes,
 /// so it is refused and the check's recursion is bounded.
 const MAX_DEPTH: usize = 128;
+
+/// A whole number past `i64::MAX`: a number, not a Go `int`, read as Go's `float64`.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "the nearest float is the value Go reads"
+)]
+fn past_i64(n: u64) -> Value {
+    Value::Float((n as f64).to_bits())
+}
 
 /// A finding with its place in the filter.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,9 +57,11 @@ impl Reader<'_> {
         let value = match json {
             _ if depth > MAX_DEPTH => Value::Null,
             Json::Null => Value::Null,
-            Json::Bool(_) => Value::Bool,
-            Json::Int(_) | Json::UInt(_) => Value::Number,
-            Json::Float(f) if f.is_finite() => Value::Number,
+            Json::Bool(b) => Value::Bool(*b),
+            Json::Int(n) => Value::Int(*n),
+            // `UInt` holds what is above `i64::MAX`; anything it holds below is an `Int`.
+            Json::UInt(n) => i64::try_from(*n).map_or_else(|_| past_i64(*n), Value::Int),
+            Json::Float(f) if f.is_finite() => Value::Float(f.to_bits()),
             Json::Float(_) => Value::Null,
             Json::Str(s) => Value::String(s.clone().into_bytes()),
             Json::Array(items) => Value::List(
@@ -141,7 +153,11 @@ pub fn check_filters(filters: &Json) -> Vec<Problem> {
         group: Some(0),
     };
     reader.read(filters, top, 0);
-    filter::check(&reader.tree, &loaded.catalogue)
+    let mut findings = filter::check(&reader.tree, &loaded.catalogue);
+    if findings.iter().all(|f| f.code.is_warning()) {
+        findings.extend(scope::warnings(&reader.tree, &loaded.catalogue));
+    }
+    findings
         .into_iter()
         .map(|finding| reader.problem(finding.code, finding.node))
         .collect()
