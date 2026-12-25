@@ -157,7 +157,7 @@ pub(super) proof fn lemma_picked(all: Seq<Made>, sort: Sort)
 }
 
 /// So they are the things of that kind in a set that the values are.
-proof fn lemma_set(all: Seq<Made>, set: Several, sort: Sort)
+pub(super) proof fn lemma_set(all: Seq<Made>, set: Several, sort: Sort)
     requires
         are(all, set),
     ensures
@@ -221,11 +221,10 @@ pub(super) open spec fn cased_as(q: Asked, op: Op, case: Case) -> bool {
 }
 
 /// A test of texts compares one value with a constant as two texts, where the value has one.
-proof fn lemma_texts(q: Asked, own: Map<Text, Text>, t: means::Test, a: Value, v: Value, b: Text)
+pub(super) proof fn lemma_texts(q: Asked, own: Map<Text, Text>, t: means::Test, a: Value, v: Value, b: Text)
     requires
         t.convert == Some(means::Choice::Set(As::Str)),
         t.op is Eq || t.op is Prefix || t.op is Suffix || t.op is Contains || t.op is Glob || t.op is Regex,
-        !(v is List),
         as_text(v) == Some(b),
     ensures
         compare(q.env, own, t, a, v) == match as_text(a) {
@@ -455,7 +454,7 @@ pub(super) open spec fn all_sound(all: Seq<Made>) -> bool {
 }
 
 /// One more value: it is one more of its kind, or none.
-proof fn lemma_one_more(all: Seq<Made>, n: int, sort: Sort)
+pub(super) proof fn lemma_one_more(all: Seq<Made>, n: int, sort: Sort)
     requires
         0 <= n < all.len(),
     ensures

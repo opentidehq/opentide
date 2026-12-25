@@ -757,7 +757,7 @@ pub open spec fn answer(q: Asked, name: Text, n: nat) -> int {
 
 /// The field of an event.
 pub open spec fn field_of(q: Asked, name: Text) -> Value {
-    column(Value::Map(q.row), name)
+    one(column(Value::Map(q.row), name))
 }
 
 /// How letter case is ignored: "A to Z, or Unicode's simple or full folding" (`letter_case`).
@@ -1024,7 +1024,7 @@ pub open spec fn within() -> Says {
 /// The values of another field that one is compared with, by what a field of several values does.
 pub open spec fn values_of(q: Asked, name: Text) -> Seq<Value> {
     let how = answer(q, "lists"@, 4);
-    match one(field_of(q, name)) {
+    match field_of(q, name) {
         Value::List(items) if how < 2 => if items.len() == 0 {
             seq![Value::Missing]
         } else {
