@@ -29,7 +29,7 @@ source = 'Elasticsearch 9.5.6: for s = [aa, bbbb], `s == "aa" and s == "bbbb"` a
 
 [[answer]]
 to = "conversion"
-says = "A literal is read as a value of the type of the field beside it, and beside a computed value as it is written: `n == \"7\"`, `b == \"true\"`, `k == 7` for a keyword of `7`, `a == \"10.0.0.0/8\"` for a network, and a date for all the time it names. `in` and `:` take texts for a text field alone. Two fields are not compared. Two whole numbers divide to a whole number, cut toward zero. Where a field's type is not known, a text is read as each type it is a value of, but as a time only where it has a month: of a year alone, and of a number, it is not said that a `date` field reads them as times."
+says = "A literal is read as a value of the type of the field beside it, and beside a computed value as it is written: `n == \"7\"`, `b == \"true\"`, `k == 7` for a keyword of `7`, `a == \"10.0.0.0/8\"` for a network, and a date for all the time it names. An address is the same however it is written; an event has one of IPv4 as such, and not as the IPv6 address it maps to. `in` and `:` take texts for a text field alone. Two fields are not compared. Two whole numbers divide to a whole number, cut toward zero. Where a field's type is not known, a text is read as each type it is a value of, but as a time only where it has a month: of a year alone, and of a number, it is not said that a `date` field reads them as times."
 status = "measured"
 source = 'Elasticsearch 9.5.6: `ts == "2024-03-06"` finds each time of that day, `ts > "2024-03-06"` none; `n / 2 == 3` holds for 7'
 

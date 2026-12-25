@@ -428,7 +428,7 @@ pub(crate) fn parse_memo(source: &str) -> Rc<Parsed> {
     LAST.with(|last| last.get(source, parse))
 }
 
-fn parse(source: &str) -> Parsed {
+pub(crate) fn parse(source: &str) -> Parsed {
     let grammar = Grammar {
         eof: K::Eof.raw(),
         error: K::Error.raw(),

@@ -19,12 +19,13 @@ use opentide_eql::{Catalog, SyntaxKind as K, SyntaxNode};
 use super::value::{
     Literal, Reading, expression, glob, in_both_cases, letters_folded, literally, wild,
 };
-use crate::esql::value::{Ty, address, has_every_ipv4, number, stored};
-use crate::form::{Argument, Boxed, Constant, Op, Predicate, Term, Unknown, Why};
+use crate::esql::value::{Ty, number, stored};
+use crate::form::{Constant, Op, Predicate, Term, Unknown};
+use crate::index::{Order, Val, any_of, equal, in_networks, negated, ordered, pure, test};
 use crate::profile::{Given, Lowers};
 use crate::seal::Connective;
 use crate::session::Session;
-use crate::words::{Case, Depends, Dialect, OnFailure, Repeats, Span, Truth, Wildcards};
+use crate::words::{Case, Dialect, Span, Truth, Wildcards};
 
 /// The nodes in a node.
 pub fn inside(node: &SyntaxNode) -> Vec<SyntaxNode> {
@@ -200,18 +201,6 @@ impl Cond {
     }
 }
 
-/// A value, and its type.
-struct Val {
-    term: Term,
-    ty: Ty,
-}
-
-impl Val {
-    const fn new(term: Term, ty: Ty) -> Self {
-        Self { term, ty }
-    }
-}
-
 /// What a condition computes with, gathered while it is read.
 #[derive(Default)]
 struct Reads {
@@ -236,41 +225,6 @@ pub struct Lower<'q> {
     reads: Reads,
     /// The key of a step, and that of the step whose condition is asked of it too.
     pub renamed: Option<(String, String)>,
-}
-
-/// A box of a call that nothing but its arguments decides.
-fn pure(name: &str, args: Vec<Term>) -> Term {
-    let mut of = Boxed::new(
-        name,
-        Why::Unsupported,
-        args.into_iter().map(Argument::Of).collect(),
-    );
-    of.reads = Some(Depends::Args);
-    of.same_answer = Some(Repeats::Always);
-    of.on_failure = Some(OnFailure::Missing);
-    Term::boxed(of)
-}
-
-fn test(of: Term, op: Op, values: Vec<Term>) -> Predicate {
-    Predicate::test(of, op, values, Truth::False)
-}
-
-/// One of some, which none is where there are none.
-fn any_of(mut of: Vec<Predicate>) -> Predicate {
-    if of.is_empty() {
-        return Predicate::literal(Truth::False);
-    }
-    match (of.pop(), of.is_empty()) {
-        (Some(only), true) => only,
-        (last, _) => {
-            of.extend(last);
-            Predicate::some_of(of)
-        }
-    }
-}
-
-fn negated(of: Predicate) -> Predicate {
-    Predicate::not(Predicate::settle(of))
 }
 
 fn utf16(of: Term) -> Term {
@@ -595,7 +549,7 @@ impl<'q> Lower<'q> {
                 let is = self.asked(script, false, |lower| {
                     let of = lower.value(left);
                     match literal {
-                        Some(literal) => lower.equal(&of, &literal),
+                        Some(literal) => equal(&of, &literal, lower.readings(&of, &literal)),
                         None => {
                             let value = lower.value(right).term;
                             test(of.term, Op::Eq(None), vec![value])
@@ -607,10 +561,14 @@ impl<'q> Lower<'q> {
             _ => self.asked(script, true, |lower| {
                 let of = lower.value(left);
                 match literal {
-                    Some(literal) => lower.ordered(&of, operator, &literal),
+                    Some(literal) => {
+                        let readings = lower.readings(&of, &literal);
+                        let version = lower.unknown("version", None);
+                        ordered(&of, order(operator), &literal, readings, &version)
+                    }
                     None => {
                         let value = lower.value(right).term;
-                        test(of.term, order(operator), vec![value])
+                        test(of.term, order(operator).op(), vec![value])
                     }
                 }
             }),
@@ -743,37 +701,6 @@ impl<'q> Lower<'q> {
         }
     }
 
-    /// Whether a value is what a literal stands for beside it.
-    fn equal(&self, of: &Val, literal: &Literal) -> Predicate {
-        let mut values = Vec::new();
-        let mut tests = Vec::new();
-        for reading in self.readings(of, literal) {
-            match reading {
-                Reading::Value(value) => values.push(value),
-                Reading::Version | Reading::Beyond(_) => {}
-                Reading::Network(network) => {
-                    tests.push(in_networks(&of.term, vec![network], of.ty == Ty::Ip));
-                }
-                Reading::Span(from, to) => {
-                    let at = |t| Term::constant(Constant::Time(t));
-                    let each = Predicate::all(vec![
-                        test(Term::element("t"), Op::Ge, vec![at(from)]),
-                        test(Term::element("t"), Op::Lt, vec![at(to)]),
-                    ]);
-                    let some = Predicate::some(of.term.again(), "t", each);
-                    tests.push(Predicate::settle(some));
-                }
-                Reading::Moment(_) | Reading::Unread => {
-                    tests.push(boxed_at_times("==", of, literal));
-                }
-            }
-        }
-        if !values.is_empty() {
-            tests.insert(0, test(of.term.again(), Op::Eq(None), values));
-        }
-        any_of(tests)
-    }
-
     /// What a literal stands for beside a value. Beside one that is computed it is
     /// only itself.
     fn readings(&self, of: &Val, literal: &Literal) -> Vec<Reading> {
@@ -781,63 +708,6 @@ impl<'q> Lower<'q> {
             vec![Reading::Value(literal.term())]
         } else {
             literal.beside(of.ty)
-        }
-    }
-
-    /// Whether a value is before or after a literal.
-    fn ordered(&self, of: &Val, operator: K, literal: &Literal) -> Predicate {
-        let boxed = || {
-            let args = vec![of.term.again(), literal.term()];
-            Predicate::settle(Predicate::truth(pure(node_operator(operator), args)))
-        };
-        let mut tests = Vec::new();
-        let mut version = false;
-        for reading in self.readings(of, literal) {
-            match reading {
-                Reading::Beyond(after) => {
-                    if after == matches!(operator, K::LT | K::LT_EQ) {
-                        let any = Predicate::literal(Truth::True);
-                        tests.push(only_of(of, "time", any));
-                    }
-                }
-                Reading::Unread if of.ty == Ty::Unknown => {
-                    tests.push(boxed_at_times(node_operator(operator), of, literal));
-                }
-                Reading::Value(value) => {
-                    tests.push(test(of.term.again(), order(operator), vec![value]));
-                }
-                // After a day is after its last moment, and before it before its
-                // first.
-                Reading::Span(from, to) => {
-                    let (op, at) = match operator {
-                        K::LT => (Op::Lt, from),
-                        K::LT_EQ => (Op::Lt, to),
-                        K::GT => (Op::Ge, to),
-                        _ => (Op::Ge, from),
-                    };
-                    let at = Term::constant(Constant::Time(at));
-                    tests.push(test(of.term.again(), op, vec![at]));
-                }
-                Reading::Moment(at) => {
-                    tests.push(test(of.term.again(), order(operator), vec![at]));
-                }
-                Reading::Network(_) if of.ty == Ty::Unknown => {
-                    let args = vec![Term::element("t"), literal.term()];
-                    let one = Predicate::truth(pure(node_operator(operator), args));
-                    tests.push(only_of(of, "ip", one));
-                }
-                Reading::Version => version = true,
-                Reading::Network(_) | Reading::Unread => tests.push(boxed()),
-            }
-        }
-        let plain = any_of(tests);
-        match (version, of.ty) {
-            (false, _) => plain,
-            (true, Ty::Version) => boxed(),
-            (true, _) => {
-                let why = self.unknown("version", None);
-                Predicate::open(&why, plain, boxed())
-            }
         }
     }
 
@@ -1393,25 +1263,6 @@ fn any_text(pattern: &str) -> bool {
     !pattern.is_empty() && pattern.bytes().all(|b| b == b'*')
 }
 
-/// A test of those values of a field that have a type.
-fn only_of(of: &Val, word: &str, then: Predicate) -> Predicate {
-    let kind = Term::call("type_of", vec![Term::element("t")]);
-    let is = test(kind, Op::Eq(None), vec![Term::text(word)]);
-    let each = Predicate::all(vec![is, then]);
-    Predicate::settle(Predicate::some(of.term.again(), "t", each))
-}
-
-/// A box of a comparison with a text that is some time, for the values that are
-/// times where the type of the field is not known.
-fn boxed_at_times(operator: &str, of: &Val, literal: &Literal) -> Predicate {
-    let made = |of: Term| Predicate::truth(pure(operator, vec![of, literal.term()]));
-    if of.ty == Ty::Unknown {
-        only_of(of, "time", made(Term::element("t")))
-    } else {
-        Predicate::settle(made(of.term.again()))
-    }
-}
-
 fn written(raw: &str) -> Option<Literal> {
     Some(match number(raw)?.0 {
         Constant::Int(n) => Literal::Int(n),
@@ -1438,12 +1289,12 @@ pub fn fields_in(node: &SyntaxNode, source: &str) -> Vec<(String, bool)> {
     all
 }
 
-fn order(operator: K) -> Op {
+const fn order(operator: K) -> Order {
     match operator {
-        K::LT => Op::Lt,
-        K::LT_EQ => Op::Le,
-        K::GT => Op::Gt,
-        _ => Op::Ge,
+        K::LT => Order::Lt,
+        K::LT_EQ => Order::Le,
+        K::GT => Order::Gt,
+        _ => Order::Ge,
     }
 }
 
@@ -1463,27 +1314,6 @@ const fn node_operator(operator: K) -> &'static str {
         K::REGEX_TILDE => "regex~",
         _ => ":",
     }
-}
-
-/// Whether an address is in one of some networks. An IPv4 address is the IPv6
-/// one it maps to. `sure` says that the value is an address and no text.
-fn in_networks(of: &Term, networks: Vec<String>, sure: bool) -> Predicate {
-    // `::ffff:10.0.0.1` is `10.0.0.1`.
-    let networks = networks.into_iter();
-    let mut networks: Vec<_> = networks.map(|n| address(&n).unwrap_or(n)).collect();
-    if networks.iter().any(|n| has_every_ipv4(n)) {
-        networks.push("0.0.0.0/0".to_owned());
-    }
-    let networks: Vec<_> = networks.iter().map(|n| Term::text(n)).collect();
-    if sure {
-        return test(of.again(), Op::Cidr, networks);
-    }
-    let kind = Term::call("type_of", vec![Term::element("t")]);
-    let each = Predicate::all(vec![
-        test(kind, Op::Eq(None), vec![Term::text("ip")]),
-        test(Term::element("t"), Op::Cidr, networks),
-    ]);
-    Predicate::settle(Predicate::some(of.again(), "t", each))
 }
 
 /// A value as `string` writes it. `None` where how it does is not one of the

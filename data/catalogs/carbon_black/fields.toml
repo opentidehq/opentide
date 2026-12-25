@@ -18,14 +18,14 @@
 # `tokenized = true`: Carbon Black lower-cases the field's tokens, so a regexp
 # with an upper-case letter never matches it (the upper-case regexp hint,
 # #1560). A field without the key is not tokenized: the hint stays quiet there.
-# Carbon Black documents tokenization only on developer.carbonblack.com, which
-# was not reachable when this was written (nor for #162), so the flag is set
-# for the free-text command-line fields only; set it on another field once
-# the documentation confirms it.
+# The mark is the "TOKENIZED" of
+# https://developer.carbonblack.com/reference/carbon-black-cloud/platform/latest/platform-search-fields/
+# (read on 2025-12-25).
 
 [[field]]
 name = "process_name"
 type = "string"
+tokenized = true
 description = "File path of the process's main module."
 source = "sdk"
 
@@ -73,6 +73,7 @@ source = "sdk"
 [[field]]
 name = "process_username"
 type = "string"
+tokenized = true
 list = true
 description = "User the process runs as."
 source = "sdk"
@@ -119,30 +120,35 @@ source = "pysigma"
 [[field]]
 name = "process_original_filename"
 type = "string"
+tokenized = true
 description = "Original file name in the main module's version resource."
 source = "pysigma"
 
 [[field]]
 name = "process_product_name"
 type = "string"
+tokenized = true
 description = "Product name in the main module's version resource."
 source = "pysigma"
 
 [[field]]
 name = "process_company_name"
 type = "string"
+tokenized = true
 description = "Company name in the main module's version resource."
 source = "pysigma"
 
 [[field]]
 name = "process_file_description"
 type = "string"
+tokenized = true
 description = "File description in the main module's version resource."
 source = "pysigma"
 
 [[field]]
 name = "parent_name"
 type = "string"
+tokenized = true
 description = "File path of the parent process's main module."
 source = "sdk"
 
@@ -194,6 +200,7 @@ source = "sdk"
 [[field]]
 name = "childproc_name"
 type = "string"
+tokenized = true
 description = "File path of a child process's main module."
 source = "sdk"
 
@@ -250,6 +257,7 @@ source = "sdk"
 [[field]]
 name = "modload_name"
 type = "string"
+tokenized = true
 description = "File path of a module the process loaded."
 source = "pysigma"
 
@@ -274,6 +282,7 @@ source = "sdk"
 [[field]]
 name = "filemod_name"
 type = "string"
+tokenized = true
 description = "File path of a file the process changed."
 source = "pysigma"
 
@@ -292,6 +301,7 @@ source = "sdk"
 [[field]]
 name = "regmod_name"
 type = "string"
+tokenized = true
 description = "Registry path the process changed."
 source = "pysigma"
 
@@ -310,6 +320,7 @@ source = "sdk"
 [[field]]
 name = "netconn_domain"
 type = "string"
+tokenized = true
 description = "Domain name of a network connection."
 source = "sdk"
 
@@ -358,6 +369,7 @@ source = "pysigma"
 [[field]]
 name = "netconn_location"
 type = "string"
+tokenized = true
 description = "Location of the remote end of a network connection."
 source = "sdk"
 
@@ -377,6 +389,7 @@ source = "sdk"
 [[field]]
 name = "device_name"
 type = "string"
+tokenized = true
 description = "Name of the endpoint."
 source = "sdk"
 
@@ -390,6 +403,7 @@ source = "sdk"
 [[field]]
 name = "device_os_version"
 type = "string"
+tokenized = true
 description = "Operating system version of the endpoint."
 source = "sdk"
 
