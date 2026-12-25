@@ -443,7 +443,7 @@ fn name_of(token: &SyntaxToken) -> String {
         .and_then(|t| t.strip_suffix(']'))
         .map_or(text, str::trim);
     if inner.starts_with(['"', '\'', '@']) {
-        literal::string(inner)
+        opentide_kql::string_token_value(inner)
     } else {
         inner.to_owned()
     }
