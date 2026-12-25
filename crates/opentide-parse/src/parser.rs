@@ -132,6 +132,14 @@ fn nodes_message() -> (u32, String) {
     (limit, message)
 }
 
+/// How many events a parse of `tokens` tokens usually records: each token, and
+/// the start and the end of a node for about each. Room for them is made at
+/// once; a parse that records more makes more room.
+#[verus_verify(external_body)]
+fn usual_events(tokens: usize) -> usize {
+    tokens.saturating_mul(3)
+}
+
 /// "expected *what*", in one allocation of its size.
 #[verus_verify(external_body)]
 fn expected_message(what: &str) -> String {
@@ -197,12 +205,12 @@ impl<'i> Parser<'i> {
             r@.errors == Seq::<ErrorKind>::empty(),
     )]
     pub fn with_fuel(input: &'i Input<'i>, fuel: u32) -> Self {
-        // Read for the invariant alone: how many tokens there are fits in a `usize`.
-        let _ = input.token_count();
+        // Read for the invariant too: how many tokens there are fits in a `usize`.
+        let tokens = input.token_count();
         Self {
             input,
             pos: 0,
-            rec: Recorder::new(),
+            rec: Recorder::with_room(usual_events(tokens)),
             expected: TokenSet::empty(),
             fuel: Tank::new(fuel),
             stall_reported: false,
