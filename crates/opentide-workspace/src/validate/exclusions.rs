@@ -27,6 +27,7 @@ use opentide_schema::configuration::exclusions::{
 };
 use opentide_schema::objects::platform::Exclusion;
 use opentide_schema::objects::platform::exclusion::{self, Entry};
+use opentide_schema::objects::platform::harfanglab;
 use opentide_schema::platforms::PlatformId;
 use opentide_schema::tree::{Node, Value};
 use opentide_schema::vocab::quote;
@@ -767,7 +768,10 @@ pub fn compiled_block(
     let name = platform.as_str();
     let block = Json::from_node(root.get("configurations")?.get(name)?);
     let bases = instead.query.map_or_else(
-        || block_queries(&block, platform),
+        || match platform {
+            PlatformId::Harfanglab => sigma_document(root).into_iter().collect(),
+            _ => block_queries(&block, platform),
+        },
         |query| vec![query.to_owned()],
     );
     if bases.is_empty() {
@@ -841,8 +845,17 @@ fn query_path(block: &Json, platform: PlatformId) -> &'static [&'static str] {
             }
         }
         PlatformId::Sysdig => &["condition"],
+        PlatformId::Harfanglab => &["sigma", "condition"],
         _ => &["query"],
     }
+}
+
+/// The Sigma document deploy writes of a HarfangLab rule, whose status, the
+/// rule's `maturity`, is left out.
+fn sigma_document(root: Node<'_>) -> Option<String> {
+    let mut text = String::new();
+    harfanglab::document::sigma::write(root, None, &mut text)?;
+    Some(text)
 }
 
 /// The queries of a `platform` block that its entries are compiled into.
@@ -887,7 +900,7 @@ fn joined(mut all: Vec<Variant>, next: Vec<Variant>) -> Vec<Variant> {
 /// What only a compiled query shows of an entry.
 struct QueryFault {
     /// `exclusion_query`, `exclusion_operator_unsupported`,
-    /// `exclusion_field` or `exclusion_duplicate`.
+    /// `exclusion_field`, `exclusion_invalid` or `exclusion_duplicate`.
     code: &'static str,
     message: String,
     culprit: Culprit,
@@ -915,7 +928,11 @@ fn query_faults(block: &CompiledBlock, platform: &str, written: Option<&Json>) -
             // Two entries of one name are the `schema` check's finding.
             let reserved = fault.finding.code == codes::EXCLUSION_DUPLICATE
                 && fault.culprit == Culprit::Together;
+            // A condition that repeats another of its entry (Sigma).
+            let repeated =
+                fault.finding.code == codes::EXCLUSION_INVALID && fault.condition.is_some();
             if !reserved
+                && !repeated
                 && !matches!(
                     fault.finding.code,
                     codes::EXCLUSION_QUERY
@@ -945,8 +962,15 @@ fn query_faults(block: &CompiledBlock, platform: &str, written: Option<&Json>) -
                         field_path.push(condition.to_string());
                     }
                 }
-                // A Sysdig block's own exception with a name opentide writes.
-                Culprit::Together if reserved => field_path.push("exceptions".to_owned()),
+                // A block's own exception or selection with a name opentide writes.
+                Culprit::Together if reserved => {
+                    let names: &[&str] = if platform == PlatformId::Harfanglab.as_str() {
+                        &["sigma", "selections"]
+                    } else {
+                        &["exceptions"]
+                    };
+                    field_path.extend(names.iter().map(|&key| key.to_owned()));
+                }
                 Culprit::Together if own(variant) => field_path.push("exclusions".to_owned()),
                 Culprit::Workspace(_) | Culprit::Together => {
                     field_path.extend(block.query_path.iter().map(|key| (*key).to_owned()));

@@ -280,7 +280,7 @@ An exclusion only removes events or rows. On a rule that alerts because somethin
 
 | Platform | Takes an entry |
 |----------|----------------|
-| `microsoft_defender`, `sentinel_one`, `crowdstrike`, `carbon_black_cloud`, `sysdig` | every rule |
+| `microsoft_defender`, `sentinel_one`, `crowdstrike`, `carbon_black_cloud`, `harfanglab`, `sysdig` | every rule |
 | `sentinel` | no `trigger`, an NRT rule, or `trigger.operator: GreaterThan` |
 | `splunk` | a trigger on every result, or on a number that is `greater than`; no custom condition |
 | `elastic` | `query`, `threshold`, `threat_match` and `esql`; `eql` with no missing event, no `until` and no pipe. A `new_terms` rule, and an `eql` sequence with a missing event or `until`, take an entry only on their keys |
@@ -304,7 +304,7 @@ Each platform has one mode: `inline` (compiled into the query or the rule's own 
 | Splunk Enterprise Security | `splunk` | available (inline) | SPL, after the query |
 | SentinelOne | `sentinel_one` | available (inline) | S1QL, every query of the rule |
 | CrowdStrike Falcon | `crowdstrike` | available (inline) | CQL, after the filter |
-| HarfangLab | `harfanglab` | no (target: inline) | the Sigma document; YARA rules take none |
+| HarfangLab | `harfanglab` | available (inline) | the Sigma rule's `condition`; YARA rules take none |
 | Carbon Black Cloud | `carbon_black_cloud` | available (inline) | Lucene, around the query |
 | Elastic Security | `elastic` | available (inline) | ES\|QL after the query on `esql` rules, else one negated filter; `machine_learning` rules take none |
 | Sysdig Secure | `sysdig` | available (native) | Falco `exceptions` |
@@ -325,6 +325,7 @@ An entry that applies where nothing compiles it is `exclusion_unsupported`, neve
 | `graylog` | `(<query>) AND NOT ((E1) OR (E2))`, a `raw` expression one more bracketed term. A string is a regular expression with both cases of each letter | a Lucene expression | `cidr`; `message` and `full_message`; a value whose expression is longer than 1,000 characters |
 | `sentinel_one` | `(<query>) AND !((E1) OR (E2))` in the single event's query, or in every sub-query of a correlation. Each condition first tests that the field is present (`endpoint.name = * AND endpoint.name in:anycase ('v')`), `cidr` is `net_ipsubnet` | an S1QL expression (`src.process.name matches '^tmp[0-9]+'`) | IPv6 `cidr`, and `cidr` on a field that holds no address; a string on a number or boolean field (write `is: 443`). A sub-query longer than 8,192 characters with its exclusions is `exclusion_query` |
 | `crowdstrike` | `\| !((E1) or (E2))` after the query, then one `\| !cidr(field, subnet=[…])` for each network. A string is a case-insensitive regular expression (`field=/^v$/i`) | stages of filters and filter functions (`\| !in(field="ComputerName", values=["scan-*"])`), which keep the events that match | `cidr` beside another condition: CQL joins no function to a filter |
+| `harfanglab` | One Sigma selection per entry, `opentide_exclusion_<name>`, and the condition becomes `(<condition>) and not 1 of opentide_exclusion_*`. Text is written as `Field`, `Field\|contains`, `Field\|startswith` or `Field\|endswith`, which Sigma compares without case, and `cidr` is `Field\|cidr`. The rule file does not change | none | a boolean in a list; one field with the same operator twice in an entry (`exclusion_invalid`). A field the log source does not have, or a condition that asks for every selection (`all of them`), is `exclusion_query`. A YARA rule takes no exclusion |
 | `carbon_black_cloud` | `(<query>) AND NOT ((E1) OR (E2))` in the report's query | a Lucene expression, which is how a string is excluded | every string comparison; `cidr` on a field that is no netconn address field, or of the other IP version. Numbers and booleans compile, and `cidr` on `netconn_ipv4`, `netconn_local_ipv4`, `netconn_remote_ipv4`, `netconn_proxy_ipv4` and the four `_ipv6` fields (`netconn_ipv4:10.20.0.0/24`, `netconn_ipv6:"2001:db8::/127"`) |
 | `elastic` | On an `esql` rule, the query, then `\| WHERE NOT COALESCE((E1) OR (E2), false)`. On every other rule, one negated filter after the block's `filters`, named `opentide exclusions`, a `bool` with one clause per entry; strings are `term` or `wildcard` with `case_insensitive`. No exception item is written | on `esql` rules, `\| WHERE` stages; on the others, none | on the others, a field ECS types as `text` or `match_only_text`. A `machine_learning` rule takes no exclusion |
 | `google_secops` | One line `not (E1)` per entry after the last line of `events`; strings compare without case (`nocase`, `strings.to_lower`), `cidr` is `net.ip_in_range_cidr` | a boolean expression | `is: 0` and `is: false`, which a missing field equals. A `field` starts with an event variable of `events` (`$e.principal.hostname`), `any` before a repeated one, and one entry reads one variable (`exclusion_field`). An enum field takes no string (`exclusion_query`) |
@@ -332,7 +333,7 @@ An entry that applies where nothing compiles it is `exclusion_unsupported`, neve
 | `sysdig` | One Falco exception per entry after the block's `exceptions`, named `opentide_<name>`. Text is a `glob` with both cases of each letter (`[nN][cC]`); numbers, booleans, IP addresses and networks compare with `=` | none | `cidr` on a field that is no network field (write `fd.snet`, not `fd.sip`); a number the field cannot hold; an unquoted `1.10` on a text; a letter such as `é`; a comparison on a list; on `evt.type`, all but `is` with the name of an event. On a `windows` rule, and on a tuning of a rule that is no Falco default rule, text takes only `contains` |
 | `datadog` | `(<query>) -((E1) OR (E2))` in every query of the rule | a search expression, with the case you write | a string that has a letter; `cidr` on a tag (it needs an `@` attribute) |
 
-One entry does not reach the same thing everywhere. Where the filter lands after the query (Sentinel, Defender, Splunk, CrowdStrike, Elastic `esql`), it removes result rows. Where it lands on events before the rule counts, orders or groups them (the other Elastic types, SentinelOne, Google SecOps, Datadog, Graylog), the rule then counts what is left: excluding a service account from a rule that asks for 25 failed logons also lowers the count of the address it signed in from.
+One entry does not reach the same thing everywhere. Where the filter lands after the query (Sentinel, Defender, Splunk, CrowdStrike, Elastic `esql`), it removes result rows. Where it lands on events before the rule counts, orders or groups them (the other Elastic types, SentinelOne, HarfangLab, Google SecOps, Datadog, Graylog), the rule then counts what is left: excluding a service account from a rule that asks for 25 failed logons also lowers the count of the address it signed in from.
 
 ## In the editor
 

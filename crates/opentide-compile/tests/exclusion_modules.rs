@@ -24,10 +24,11 @@ use opentide_compile::json::Json;
 use opentide_core::stitched::{Piece, Stitched, Whose};
 use opentide_lower::exclusions::Named;
 use opentide_lower::session::Lowered;
+use opentide_schema::objects::platform::harfanglab::document::sigma;
 use opentide_schema::platforms::PlatformId;
 use serde_json::{Value, json};
 
-const FILES: [(PlatformId, &str); 9] = [
+const FILES: [(PlatformId, &str); 10] = [
     (
         PlatformId::Graylog,
         include_str!("fixtures/exclusions/graylog.yaml"),
@@ -65,7 +66,46 @@ const FILES: [(PlatformId, &str); 9] = [
         PlatformId::GoogleSecops,
         include_str!("fixtures/exclusions/google_secops.yaml"),
     ),
+    (
+        PlatformId::Harfanglab,
+        include_str!("fixtures/exclusions/harfanglab.yaml"),
+    ),
 ];
+
+/// The Sigma document of a rule whose `detection` is this map, as deploy writes it.
+fn sigma_document(detection: &serde_json::Value) -> String {
+    let mut selections = Vec::new();
+    for (name, fields) in detection.as_object().unwrap() {
+        for (key, value) in fields.as_object().into_iter().flatten() {
+            let mut key = key.split('|');
+            selections.push(serde_json::json!({
+                "name": name,
+                "field": key.next(),
+                "modifiers": key.collect::<Vec<_>>(),
+                "value": value,
+            }));
+        }
+    }
+    let sigma = serde_json::json!({
+        "logsource": { "category": "network_connection", "product": "windows" },
+        "selections": selections,
+        "condition": detection["condition"],
+    });
+    let rule = serde_json::json!({ "configurations": { "harfanglab": { "sigma": sigma } } });
+    let rule = opentide_schema::node::load(&rule.to_string()).unwrap();
+    let mut document = String::new();
+    sigma::write(rule.root_node().unwrap(), None, &mut document).unwrap();
+    document
+}
+
+/// A golden's base as text: for HarfangLab, whose goldens are the `detection`,
+/// the document that has it.
+fn base_text(platform: PlatformId, base: &Value) -> String {
+    if platform == PlatformId::Harfanglab {
+        return sigma_document(base);
+    }
+    base.as_str().unwrap().to_owned()
+}
 
 fn lower(platform: PlatformId, query: &str) -> Lowered {
     let lowered = match platform {
@@ -97,6 +137,13 @@ fn lower(platform: PlatformId, query: &str) -> Lowered {
             opentide_lower::esql::lower(query, opentide_lower::esql::Context::default())
         }
         PlatformId::GoogleSecops => opentide_lower::yaral::lower(query),
+        PlatformId::Harfanglab => {
+            let context = opentide_lower::sigma::Context {
+                dialect: opentide_sigma::Dialect::HarfangLab,
+                files: &[],
+            };
+            opentide_lower::sigma::lower(query, &context)
+        }
         other => panic!("{} has no lowering here", other.as_str()),
     }
     .unwrap_or_else(|error| panic!("{query}: {error}"));
@@ -209,7 +256,7 @@ fn cases() -> Vec<Case> {
             } else {
                 &goldens["base"]
             };
-            let base = base.as_str().unwrap();
+            let base = &base_text(platform, base);
             for last_is_shared in [false, true] {
                 // An entry of the file has a `match`, never a `raw`.
                 let last = case["exclusions"].as_array().unwrap().last().unwrap();
@@ -472,7 +519,7 @@ fn no_exclusion_changes_nothing() {
         }
         let document = opentide_schema::node::load(file).unwrap();
         let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
-        let base = goldens["base"].as_str().unwrap();
+        let base = &base_text(platform, &goldens["base"]);
         let own = lower(platform, base);
         let expected = value(&own);
         let found = named(own, &Written::alone(base)).unwrap();

@@ -88,6 +88,7 @@ pub(super) async fn check(
     batches: &[Batch],
     timeout: f64,
     cx: &Context<'_>,
+    compile: &opentide_compile::Context<'_>,
     refusals: &Refusals,
     report: &mut CheckReport,
 ) -> Result<(), Early> {
@@ -105,7 +106,7 @@ pub(super) async fn check(
         let mut streak = Streak::new(PLATFORM, &tenant.name, &host, timeout);
         for rule in rules_with_block(batch, PLATFORM) {
             validating(rule, &tenant.name);
-            let body = match SigmaCheck::of_rule(rule, &batch.table) {
+            let body = match SigmaCheck::of_rule(compile, rule, &batch.table) {
                 Ok(body) => body,
                 Err(error) => {
                     let reason = format!("{}: {}", error.code, error.reason);

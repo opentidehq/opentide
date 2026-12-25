@@ -765,11 +765,17 @@ fn a_tenant_check_is_a_disabled_dry_run_under_its_own_id() {
     .unwrap();
     let of = |text: &str| {
         let workspace = workspace(text);
+        let owned = Owned::new(
+            &Vocabularies::bundled(),
+            &workspace.configuration().resolved,
+        )
+        .unwrap();
         let index = workspace.index().clone();
         let object = index
             .get("rule", "00000000-0000-4000-8003-000000000431")
             .unwrap();
-        SigmaCheck::of_rule(&Rule::new(object.root().unwrap(), None), &tenant)
+        let rule = Rule::new(object.root().unwrap(), None);
+        SigmaCheck::of_rule(&owned.context(&index), &rule, &tenant)
     };
     for status in ["STAGING", "PRODUCTION", "DISABLED"] {
         let check = of(&text.replace("status: STAGING", &format!("status: {status}"))).unwrap();
@@ -823,4 +829,59 @@ fn a_document_is_checked_under_an_id_of_its_own() {
     ] {
         assert_eq!(SigmaCheck::of_document(text, "src").unwrap_err(), why);
     }
+}
+
+/// The document a tenant is sent, and the one its check is sent, have the
+/// exclusions that apply there; a YARA file has none.
+#[test]
+fn a_tenant_s_document_has_its_exclusions() {
+    use opentide_compile::harfanglab::live_check::SigmaCheck;
+    let entries = "    exclusions:\n      - {name: lab, reason: r, owner: o, tenants: [t], \
+                   expires: 2999-01-01, match: [{field: User, starts_with: 'svc_'}]}\n      \
+                   - {name: gone, reason: r, owner: o, expires: 2020-01-01, \
+                   match: [{field: User, is: x}]}\n";
+    let text = rule("STAGING", "", &format!("{SIGMA}{entries}"));
+    let added = "    opentide_exclusion_lab:\n        User|startswith: svc_\n    \
+                 condition: (s) and not 1 of opentide_exclusion_*\n";
+    let content = |line: &str| {
+        let body: serde_json::Value = serde_json::from_str(line).unwrap();
+        body["content"].as_str().unwrap().to_owned()
+    };
+    let sent = |tenant: &str| {
+        let line = compiled_for(&text, tenant).unwrap().remove(0);
+        content(
+            line.split_once(" {")
+                .map(|(_, body)| format!("{{{body}"))
+                .unwrap()
+                .as_str(),
+        )
+    };
+    let mine = sent(TENANT);
+    assert!(mine.contains(added), "{mine}");
+    assert!(!mine.contains("gone"), "{mine}");
+    let other = sent(&TENANT.replace("\"t\"", "\"other\""));
+    assert!(other.contains("    condition: s\n"), "{other}");
+    assert!(!other.contains("opentide_exclusion"), "{other}");
+
+    let workspace = workspace(&text);
+    let resolved = &workspace.configuration().resolved;
+    let owned = Owned::new(&Vocabularies::bundled(), resolved).unwrap();
+    let index = workspace.index().clone();
+    let object = index.get("rule", "00000000-0000-4000-8005-0000000007e1");
+    let rule_ = Rule::new(object.unwrap().root().unwrap(), None);
+    let tenant =
+        opentide_compile::config::Tenant::from_json(&serde_json::from_str(TENANT).unwrap())
+            .unwrap();
+    let check = SigmaCheck::of_rule(&owned.context(&index), &rule_, &tenant).unwrap();
+    let asked = content(&check.body().to_compact());
+    assert!(asked.contains(added), "{asked}");
+    assert!(asked.contains(&format!("id: {}\n", check.id())), "{asked}");
+
+    // What the platform cannot write fails the rule at its entry.
+    let error = compiled(&text.replace("starts_with: 'svc_'", "is: [true, a]")).unwrap_err();
+    assert_eq!(
+        error.field,
+        ["configurations", "harfanglab", "exclusions", "0"],
+        "{error}"
+    );
 }
