@@ -663,7 +663,7 @@ These run once the file itself reads without an error. The budget is resolved on
 
 ## Exclusions
 
-`exclusions.toml` (contract `exclusions.policy::1.0`) holds the [exclusions](concepts/platforms.md#exclusions) that are not one rule's: a scanner or a service account that every rule with a flag should leave out. The file is optional. A rule's own `exclusions` stay in its block.
+`exclusions.toml` (contract `exclusions.policy::1.0`) holds the [exclusions](concepts/exclusions.md) that are not one rule's: a scanner or a service account that every rule with a flag should leave out. The file is optional. A rule's own `exclusions` stay in its block.
 
 ```toml
 # .opentide/configurations/exclusions.toml
@@ -706,7 +706,7 @@ An entry has a `name`, `reason`, `owner` and `expires`, all required, and may ha
 
 An entry needs `rules` or `flags`: there is no exclusion for every rule of a platform.
 
-Every rule an entry reaches has to [take it](concepts/platforms.md#which-rules-take-an-exclusion): on a rule that could then alert more, the entry is `exclusion_adds_alerts`, and `rules` or `flags` have to leave the rule out.
+Every rule an entry reaches has to [take it](concepts/exclusions.md#which-rules-take-an-exclusion): on a rule that could then alert more, the entry is `exclusion_adds_alerts`, and `rules` or `flags` have to leave the rule out.
 
 A rule on a tenant gets its own entries, then the file's, each sorted by `name`. A name used in both places for one rule and platform is `exclusion_duplicate`. The plan and `--json` say `source: "workspace"` for an entry of the file. Only Microsoft Sentinel, Microsoft Defender, Splunk, CrowdStrike, Graylog, Carbon Black Cloud, Elastic Security, Google SecOps, Exabeam, Datadog and Sysdig compile exclusions: an entry that applies to a block of another platform fails that rule (`exclusion_unsupported`) before anything is sent.
 

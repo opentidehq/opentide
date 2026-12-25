@@ -17,7 +17,7 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use opentide_compile::exclusions::{Target, Written, named, read, written_with};
+use opentide_compile::exclusions::{Target, Written, filtered, named, read, written_with};
 use opentide_compile::json::Json;
 use opentide_core::stitched::{Piece, Stitched, Whose};
 use opentide_lower::exclusions::Named;
@@ -25,7 +25,20 @@ use opentide_lower::session::Lowered;
 use opentide_schema::platforms::PlatformId;
 use serde_json::{Value, json};
 
-const FILES: [(PlatformId, &str); 6] = [
+const FILES: [(PlatformId, &str); 9] = [
+    (
+        PlatformId::Graylog,
+        include_str!("fixtures/exclusions/graylog.yaml"),
+    ),
+    (
+        PlatformId::CarbonBlackCloud,
+        include_str!("fixtures/exclusions/carbon_black_cloud.yaml"),
+    ),
+    // Its ES|QL rules: the others take their exclusions as a filter.
+    (
+        PlatformId::Elastic,
+        include_str!("fixtures/exclusions/elastic.yaml"),
+    ),
     (
         PlatformId::Exabeam,
         include_str!("fixtures/exclusions/exabeam.yaml"),
@@ -67,6 +80,20 @@ fn lower(platform: PlatformId, query: &str) -> Lowered {
         PlatformId::Exabeam => {
             opentide_lower::exabeam::lower(query, opentide_exabeam::Profile::Rule)
         }
+        PlatformId::Graylog | PlatformId::CarbonBlackCloud => {
+            let context = opentide_lower::lucene::Context {
+                dialect: if platform == PlatformId::Graylog {
+                    opentide_lucene::Dialect::Graylog
+                } else {
+                    opentide_lucene::Dialect::CarbonBlack
+                },
+                ..opentide_lower::lucene::Context::default()
+            };
+            opentide_lower::lucene::lower(query, context)
+        }
+        PlatformId::Elastic => {
+            opentide_lower::esql::lower(query, opentide_lower::esql::Context::default())
+        }
         PlatformId::GoogleSecops => opentide_lower::yaral::lower(query),
         other => panic!("{} has no lowering here", other.as_str()),
     }
@@ -82,12 +109,8 @@ fn written(
     entries: &Value,
     last_is_shared: bool,
 ) -> Option<Written> {
-    let mut entries = entries.clone();
-    for entry in entries.as_array_mut().unwrap() {
-        entry["reason"] = "r".into();
-        entry["owner"] = "o".into();
-    }
     let block = match platform {
+        PlatformId::Elastic => Json::object([("type", Json::str("esql"))]),
         PlatformId::Exabeam => Json::object([("sequences", Json::Array(Vec::new()))]),
         PlatformId::GoogleSecops => Json::object([("condition", Json::str("$e"))]),
         PlatformId::Datadog => Json::object([(
@@ -96,13 +119,29 @@ fn written(
         )]),
         _ => Json::object(Vec::<(String, Json)>::new()),
     };
+    written_in(platform, &block, base, entries, last_is_shared)
+}
+
+/// [`written`] for a rule whose block is this.
+fn written_in(
+    platform: PlatformId,
+    block: &Json,
+    base: &str,
+    entries: &Value,
+    last_is_shared: bool,
+) -> Option<Written> {
+    let mut entries = entries.clone();
+    for entry in entries.as_array_mut().unwrap() {
+        entry["reason"] = "r".into();
+        entry["owner"] = "o".into();
+    }
     let mut own = read(Some(&Json::from(&entries)), platform).ok()?;
     let shared: Vec<_> = if last_is_shared {
         own.pop().into_iter().collect()
     } else {
         Vec::new()
     };
-    let target = Target::of(platform, Some(&block), "r");
+    let target = Target::of(platform, Some(block), "r");
     let date = jiff::civil::date(2026, 12, 23);
     written_with(base, &own, &shared, &target, "contoso", date).ok()
 }
@@ -160,13 +199,21 @@ fn cases() -> Vec<Case> {
         let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
         let before = all.len();
         for case in goldens["cases"].as_array().unwrap() {
+            let base = if platform == PlatformId::Elastic {
+                if case["part"] != "esql" {
+                    continue;
+                }
+                &case["base"]
+            } else {
+                &goldens["base"]
+            };
+            let base = base.as_str().unwrap();
             for last_is_shared in [false, true] {
                 // An entry of the file has a `match`, never a `raw`.
                 let last = case["exclusions"].as_array().unwrap().last().unwrap();
                 if last_is_shared && last.get("raw").is_some() {
                     continue;
                 }
-                let base = goldens["base"].as_str().unwrap();
                 let Some(found) = written(platform, base, &case["exclusions"], last_is_shared)
                 else {
                     continue;
@@ -403,7 +450,7 @@ fn the_rest_is_the_author_s_query() {
 #[test]
 fn no_exclusion_changes_nothing() {
     for (platform, file) in FILES {
-        if platform == PlatformId::GoogleSecops {
+        if matches!(platform, PlatformId::GoogleSecops | PlatformId::Elastic) {
             continue;
         }
         let document = opentide_schema::node::load(file).unwrap();
@@ -454,6 +501,11 @@ fn runs(
     let found = written(platform, base, entries, false).unwrap();
     let (_, found) = whole(platform, base, tail, found);
     let named = named(lower(platform, &found.query), &found).unwrap();
+    run(name, &named.lowered, events, gives)
+}
+
+/// A case of the reference evaluator: what `events` give a module.
+fn run(name: &str, lowered: &Lowered, events: &Value, gives: (&str, Value)) -> Value {
     let events: Vec<Value> = events
         .as_array()
         .unwrap()
@@ -470,7 +522,7 @@ fn runs(
         .collect();
     let mut case = json!({
         "name": name,
-        "module": value(&named.lowered),
+        "module": value(lowered),
         "trace": { "now": "2026-01-02T00:00:00Z", "events": events },
         "environment": {},
     });
@@ -581,6 +633,256 @@ fn an_exclusion_takes_away_its_events() {
         ),
     ];
     let wrong = evaluate(&[cases.as_slice(), more.as_slice()].concat());
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The queries of an Elastic rule that takes `filters`: its type, its language and one
+/// with more than one source.
+const FILTERED: [(&str, &str, &str); 4] = [
+    (
+        "query",
+        "kuery",
+        "process.name: cmd.exe and not user.name: a*",
+    ),
+    (
+        "query",
+        "lucene",
+        "process.name:cmd.exe AND NOT user.name:a*",
+    ),
+    ("eql", "eql", "process where process.name == \"cmd.exe\""),
+    (
+        "eql",
+        "eql",
+        "sequence by host.id with maxspan=5m [process where process.name == \"a\"] \
+         ![process where process.name == \"b\"] [network where true]",
+    ),
+];
+
+/// Indices whose fields have the types of ECS.
+const ECS: &[&str] = &["logs-*"];
+
+fn elastic(language: &str, query: &str, indices: &[&str]) -> Lowered {
+    use opentide_lower::{eql, kuery, lucene};
+    let lowered = match language {
+        "kuery" => {
+            let reader = kuery::Reader::Kibana;
+            kuery::lower(query, kuery::Context { indices, reader })
+        }
+        "lucene" => {
+            let dialect = opentide_lucene::Dialect::Elastic;
+            lucene::lower(query, lucene::Context { indices, dialect })
+        }
+        "eql" => {
+            let context = eql::Context {
+                indices,
+                ..eql::Context::default()
+            };
+            eql::lower(query, context)
+        }
+        other => panic!("{other}"),
+    };
+    lowered.unwrap_or_else(|error| panic!("{query}: {error}"))
+}
+
+/// The filter that deploy writes for `entries` in an Elastic rule of a type. It does not
+/// depend on the query, but deploy refuses an entry that may add alerts, as one of a
+/// sequence with a missing event does: the query here is one that it never refuses.
+fn filter(kind: &str, entries: &Value, last_is_shared: bool) -> Option<Written> {
+    let query = if kind == "eql" {
+        "any where true"
+    } else {
+        "a: b"
+    };
+    let block = Json::object([("type", Json::str(kind)), ("query", Json::str(query))]);
+    let platform = PlatformId::Elastic;
+    written_in(platform, &block, query, entries, last_is_shared)
+}
+
+/// The exclusions of an Elastic rule that takes `filters` are a filter of the rule on
+/// each source of its query, each entry by its name, and the rest is the query's.
+#[test]
+fn a_filter_is_on_every_source() {
+    let file = include_str!("fixtures/exclusions/elastic.yaml");
+    let document = opentide_schema::node::load(file).unwrap();
+    let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
+    let mut ran = 0;
+    for case in goldens["cases"].as_array().unwrap() {
+        if case["part"] == "esql" {
+            continue;
+        }
+        for (kind, language, query) in FILTERED {
+            for (indices, shared) in [(ECS, false), (&[][..], true)] {
+                let raw = |entry: &Value| entry.get("raw").is_some();
+                if shared && case["exclusions"].as_array().unwrap().iter().any(raw) {
+                    continue;
+                }
+                let Some(written) = filter(kind, &case["exclusions"], shared) else {
+                    continue;
+                };
+                let name = format!("{} {query} {indices:?}", case["name"]);
+                let own = value(&elastic(language, query, indices));
+                let found = filtered(elastic(language, query, indices), &written, indices);
+                let found = value(&found.unwrap());
+                assert_eq!(without_exclusions(&found), own, "{name}");
+                let (mut sources, mut filters) = (0, 0);
+                let mut on_tests = Vec::new();
+                let expected: Vec<(String, String)> = written
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .map(|(n, (_, name))| {
+                        let last = shared && n + 1 == written.entries.len();
+                        let home = if last { "workspace" } else { "rule" };
+                        (name.clone(), home.to_owned())
+                    })
+                    .collect();
+                objects(&found, &mut |members| {
+                    let of = names(members);
+                    sources += usize::from(members.get("node") == Some(&json!("source")));
+                    if of.is_empty() {
+                        return;
+                    }
+                    assert_eq!(members.get("at"), None, "{name}");
+                    if members.get("node") == Some(&json!("filter")) {
+                        assert_eq!(members["from"], "rule", "{name}");
+                        assert_eq!(members["input"]["node"], "source", "{name}");
+                        assert_eq!(of, expected, "{name}");
+                        filters += 1;
+                    } else {
+                        on_tests.extend(of);
+                    }
+                });
+                assert_eq!(filters, sources, "{name}");
+                assert_eq!(sources, if query.contains('!') { 3 } else { 1 }, "{name}");
+                assert_eq!(on_tests, vec![expected; sources].concat(), "{name}");
+                ran += 1;
+            }
+        }
+    }
+    assert!(ran > 80, "{ran}");
+}
+
+/// A field of ECS is compared as its type is, and of another nobody knows whether it is
+/// cut into words.
+#[test]
+fn a_filter_reads_a_field_as_its_type() {
+    let test_of = |indices: &[&str], conditions: Value| {
+        let entries = json!([{ "name": "x", "match": conditions }]);
+        let written = filter("query", &entries, false).unwrap();
+        let lowered = filtered(elastic("kuery", "a: b", indices), &written, indices);
+        let mut test =
+            value(&lowered.unwrap())["plans"]["main"]["input"]["where"]["not"]["settle"].take();
+        test.as_object_mut().unwrap().remove("via").unwrap();
+        test
+    };
+    let one =
+        |field: &str, operator: &str, value: Value| json!([{ "field": field, operator: value }]);
+    let host = json!({ "field": "host.name" });
+    assert_eq!(
+        test_of(ECS, one("host.name", "is", json!("Build-01"))),
+        json!({
+            "test": host, "op": "eq", "values": [{ "const": "Build-01" }],
+            "case": "ascii", "missing": false,
+        })
+    );
+    assert_eq!(
+        test_of(ECS, one("host.name", "contains", json!("a*b?"))),
+        json!({
+            "test": host, "op": "glob", "values": [{ "const": "*a\\*b\\?*" }],
+            "case": "ascii", "wildcards": "*?", "missing": false,
+        })
+    );
+    assert_eq!(
+        test_of(ECS, one("source.ip", "cidr", json!("10.0.0.0/8"))),
+        json!({
+            "test": { "field": "source.ip" }, "op": "cidr",
+            "values": [{ "const": "10.0.0.0/8" }], "missing": false,
+        })
+    );
+    assert_eq!(
+        test_of(ECS, one("destination.port", "is", json!(443))),
+        json!({
+            "test": { "field": "destination.port" }, "op": "eq",
+            "values": [{ "const": 443 }], "missing": false,
+        })
+    );
+    let unknown = test_of(ECS, one("acme.tag", "starts_with", json!("lab-")));
+    assert_eq!(unknown["id"], "kuery:mapping:acme.tag", "{unknown}");
+    assert_eq!(unknown["open"][0]["op"], "glob", "{unknown}");
+}
+
+/// What a filter takes away: below a sequence, and at the step of an event that must be
+/// missing, where it takes away the one that would have stopped the alert.
+#[test]
+fn a_filter_takes_away_its_events() {
+    let case = |name: &str, (kind, language, query): (&str, &str, &str), entries, events, ids| {
+        let written = filter(kind, &entries, false).unwrap();
+        let lowered = filtered(elastic(language, query, ECS), &written, ECS).unwrap();
+        let mut case = run(name, &lowered, &events, ids);
+        for event in case["trace"]["events"].as_array_mut().unwrap() {
+            event["source"] = ECS[0].into();
+        }
+        case
+    };
+    let entries = json!([
+        { "name": "x", "match": [{ "field": "host.name", "is": ["build-01"] }] },
+        { "name": "y", "match": [
+            { "field": "host.name", "starts_with": "scan-" },
+            { "field": "source.port", "is": 443 },
+        ] },
+    ]);
+    let event = |host: Value, port: u32| json!({ "host.name": host, "source.port": port, "process.name": "a", "event.category": "process" });
+    let events = json!([
+        event(json!("BUILD-01"), 1),
+        event(json!("build-02"), 1),
+        event(Value::Null, 443),
+        event(json!("Scan-7"), 443),
+        event(json!("Scan-7"), 80),
+        event(json!(["x", "Build-01"]), 1),
+    ]);
+    let kept = || ("ids", json!(["1", "2", "4"]));
+    let step = |name: &str, user: &str| json!({ "event.category": "process", "process.name": name, "user.name": user, "host.name": user });
+    let office = json!([{ "name": "office", "match": [{ "field": "user.name", "is": "office" }] }]);
+    let sequence = "sequence with maxspan=5m [process where process.name == \"off\"] \
+                    ![process where process.name == \"on\"]";
+    let cases = [
+        case(
+            "kuery",
+            ("query", "kuery", "process.name: a"),
+            entries.clone(),
+            events.clone(),
+            kept(),
+        ),
+        case(
+            "lucene",
+            ("query", "lucene", "process.name:a"),
+            entries.clone(),
+            events.clone(),
+            kept(),
+        ),
+        case(
+            "eql",
+            ("eql", "eql", "process where process.name == \"a\""),
+            entries,
+            events,
+            kept(),
+        ),
+        case(
+            "stopped",
+            ("eql", "eql", sequence),
+            office.clone(),
+            json!([step("off", "ann"), step("on", "bob")]),
+            ("ids", json!([])),
+        ),
+        case(
+            "not stopped",
+            ("eql", "eql", sequence),
+            office,
+            json!([step("off", "ann"), step("on", "office")]),
+            ("ids", json!(["0"])),
+        ),
+    ];
+    let wrong = evaluate(&cases);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 

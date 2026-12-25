@@ -1,10 +1,10 @@
 # exclusion_unsupported
 
-An enabled, unexpired exclusion is on a platform that does not compile exclusions yet, so its rule would deploy without it.
+An enabled, unexpired exclusion is on a platform, or a kind of rule, that compiles none, so its rule would deploy without it.
 
 Severity: error. Reported by `opentide validate` (check `schema`).
 
-The message says why: the platform cannot take exclusions (Bitdefender, HarfangLab YARA rules, Elastic `machine_learning` rules), or this opentide does not compile the platform's exclusions yet. `opentide info --json` prints each platform's mode and state in `platforms[].exclusions`; Microsoft Sentinel and Microsoft Defender are `available`.
+The message says why: the platform cannot take exclusions (Bitdefender, HarfangLab YARA rules, Elastic `machine_learning` rules), or this opentide does not compile the platform's exclusions yet. `opentide info --json` prints each platform's mode and state in `platforms[].exclusions`: `available` where this opentide compiles it, `pending` where it does not yet.
 
 ## Example
 

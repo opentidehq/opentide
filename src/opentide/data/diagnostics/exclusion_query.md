@@ -1,6 +1,6 @@
 # exclusion_query
 
-The query compiled with an exclusion fails the KQL check, and the query without it passes.
+The query compiled with an exclusion fails the platform's offline check, and the query without it passes.
 
 Severity: error. Reported by `opentide validate` (check `schema`).
 
@@ -18,4 +18,4 @@ exclusions:
 
 ## How to fix
 
-Fix the `raw` text so the query followed by it is valid KQL.
+Fix the `raw` text, or the field or value the message names, so that the query with the exclusion passes the check of the platform's language.

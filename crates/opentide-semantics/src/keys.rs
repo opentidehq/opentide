@@ -278,9 +278,39 @@ pub open spec fn ordered(e: Env, order: Seq<By>, table: Table, rows: Seq<int>, a
     }
 }
 
+/// How often a row stands among some.
+pub open spec fn times_in(rows: Seq<int>, row: int) -> nat
+    decreases rows.len(),
+{
+    if rows.len() == 0 {
+        0
+    } else {
+        times_in(rows.drop_last(), row) + if rows.last() == row {
+            1nat
+        } else {
+            0
+        }
+    }
+}
+
+/// Some rows as an order has them, each as often as it stands among them: a
+/// `list_key` of `every` counts a row "once per element, repeats included".
+pub open spec fn as_ordered(order: Seq<int>, rows: Seq<int>) -> Seq<int>
+    decreases order.len(),
+{
+    if order.len() == 0 {
+        Seq::empty()
+    } else {
+        as_ordered(order.drop_last(), rows) + Seq::new(
+            times_in(rows, order.last()),
+            |k: int| order.last(),
+        )
+    }
+}
+
 /// Some rows of a table in the order the engine picks.
 pub open spec fn in_picked_order(e: Env, table: Table, rows: Seq<int>, at: Scope) -> Seq<int> {
-    picked(e, at.site, table.len()).filter(|i: int| rows.contains(i))
+    as_ordered(picked(e, at.site, table.len()), rows)
 }
 
 /// The rows for which a predicate is true: "a filter keeps a row when its

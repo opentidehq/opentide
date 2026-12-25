@@ -1,0 +1,49 @@
+{
+  "about": "which partition is counted first is the engine's pick: here the last",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {
+          "node": "session",
+          "input": {"node": "source", "name": "events"},
+          "partition": [{"field": "u"}],
+          "missing_key": "alone",
+          "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+          "time": {"field": "$time"},
+          "as": "s",
+          "ends": {"test": {"field": "k"}, "op": "eq", "values": [{"const": "off"}], "missing": false}
+        },
+        "keys": [["s", {"field": "s"}]],
+        "missing_key": "same",
+        "aggs": [{"name": "n", "agg": "count"}]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": 1, "k": "on"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:05:00Z", "fields": {"u": 1}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:10:00Z", "fields": {"u": 1, "k": "off"}},
+      {"id": "d", "source": "events", "time": "2026-01-01T11:11:00Z", "fields": {"u": 1}},
+      {"id": "e", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}},
+      {"id": "f", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {}}
+    ]
+  },
+  "environment": {"pick": "last"},
+  "expect": [
+    {
+      "rows": [
+        {"events": ["a", "b", "c"], "columns": {"n": 3, "s": 3}},
+        {"events": ["d"], "columns": {"n": 1, "s": 4}},
+        {"events": ["e"], "columns": {"n": 1, "s": 2}},
+        {"events": ["f"], "columns": {"n": 1, "s": 1}}
+      ]
+    }
+  ]
+}

@@ -1082,7 +1082,7 @@ exit: 0
     },
     {
       "code": "exclusion_expiring",
-      "meaning": "An exclusion expires within 14 days; from the day after its `expires`, a deploy no longer applies it."
+      "meaning": "An exclusion expires within `warn_before` of `exclusions.toml` (14 days by default); from the day after its `expires`, a deploy no longer applies it."
     },
     {
       "code": "exclusion_field",
@@ -1114,7 +1114,7 @@ exit: 0
     },
     {
       "code": "exclusion_query",
-      "meaning": "The query compiled with an exclusion fails the KQL check, and the query without it passes."
+      "meaning": "The query compiled with an exclusion fails the platform's offline check, and the query without it passes."
     },
     {
       "code": "exclusion_state_unreadable",
@@ -1130,7 +1130,7 @@ exit: 0
     },
     {
       "code": "exclusion_unsupported",
-      "meaning": "An enabled, unexpired exclusion is on a platform that does not compile exclusions yet, so its rule would deploy without it."
+      "meaning": "An enabled, unexpired exclusion is on a platform, or a kind of rule, that compiles none, so its rule would deploy without it."
     },
     {
       "code": "exclusion_unused",

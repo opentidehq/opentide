@@ -57,6 +57,8 @@ pub ghost enum Crumb {
     /// The named plan. One in `once` starts a way of its own, so that "every
     /// `ref` reads that table".
     Plan(Text),
+    /// The values that the aggregate of this name takes out of lists.
+    Values(Text),
 }
 
 /// Which run it is. One that an event starts goes by the event, so that an
