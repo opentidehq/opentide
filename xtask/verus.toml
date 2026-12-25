@@ -294,7 +294,7 @@ opentide-esql = 3
 opentide-kql = 4
 opentide-lsp = 7
 opentide-schema = 12
-opentide-workspace = 16
+opentide-workspace = 18
 
 # Source files of the verified crates that hold no proof and carry no
 # `//! Verus:` line, as of the day `cargo xtask verify-scope` landed (#4115):

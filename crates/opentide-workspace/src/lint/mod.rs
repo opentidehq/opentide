@@ -1008,7 +1008,8 @@ fn lint_with(
             .as_deref()
             .is_none_or(|files| crate::paths::any_is(files, path))
     };
-    let nested: Vec<&PathBuf> = nested.iter().filter(|p| in_scope(p)).collect();
+    let nested = nested.iter().filter(|p| in_scope(p));
+    let nested = nested_records(fs, &target, nested, &selected);
     let every = reported.is_none() || selected.contains(&LintCheck::Filenames);
     let recommended = selected.contains(&LintCheck::Recommended);
     let query_check = options
@@ -1040,15 +1041,7 @@ fn lint_with(
         Ok(queried) => queried,
         Err(refused) => return refused_with_warnings(*refused, selected, config),
     };
-    // A run that read every object file forgets the ones that are gone. One
-    // that read only the files it reports on keeps the others: a kept record
-    // stands only for the document it was made from, so one of a file gone
-    // is never used, and the next run over every file forgets it.
-    if let Some(cache) = cache
-        && candidates.len() == object_files.len()
-    {
-        cache.retain(parses);
-    }
+    forget_gone(cache, parses, candidates.len() == object_files.len());
     let shown: Vec<usize> = (0..records.len())
         .filter(|&index| in_scope(&records[index].path))
         .collect();
@@ -1061,21 +1054,10 @@ fn lint_with(
     };
     judge.engine(&mut engine, &objects);
     let engine_at = findings.len();
-    let mut commented: Vec<&Record> = shown.iter().map(|&index| &records[index]).collect();
-    let nested: Vec<Record> = nested
-        .iter()
-        .filter(|_| selected.contains(&LintCheck::Filenames))
-        .map(|path| Record {
-            nested: true,
-            ..load_record(fs, &target, path, None, false)
-        })
-        .collect();
-    commented.extend(&nested);
     if selected.contains(&LintCheck::Filenames) {
-        let naming = Naming {
-            stems: kept_stems.unwrap_or_else(|| made_stems(&records, config, cache)),
-            filenames: &config.filenames,
-        };
+        let stems = kept_stems.unwrap_or_else(|| made_stems(&records, config, cache));
+        let filenames = &config.filenames;
+        let naming = Naming { stems, filenames };
         let mut named = filename_findings(
             fs,
             writer.filter(|_| options.fix),
@@ -1085,11 +1067,7 @@ fn lint_with(
             &naming,
             reported,
         );
-        named.extend(
-            nested
-                .iter()
-                .map(|record| nested_finding(&target, folders, record)),
-        );
+        named.extend(nested.iter().map(|it| nested_finding(&target, folders, it)));
         judge.drafts(&mut named, &objects);
         findings.extend(named);
         rewrite_renamed_paths(&mut findings);
@@ -1098,12 +1076,46 @@ fn lint_with(
     // is there now is read.
     let held = writer.map_or(parses, |_| Parses::new());
     let all = finish_findings(fs, held, &target, findings, engine, engine_at);
+    let commented: Vec<&Record> = shown
+        .iter()
+        .map(|&at| &records[at])
+        .chain(&nested)
+        .collect();
     let all = allow::settle(fs, &target, all, &commented, &selected, &judge);
     let files = shown.len() + queried;
     let mut result = report(fs, &target, selected, all, scope, files, options);
     result.skipped = unjudged(config);
     warn_first(&mut result, config);
     result
+}
+
+/// Has `cache` forget the object files that are gone, after a run that read
+/// `every` one. One that read only the files it reports on keeps the others: a
+/// kept record stands only for the document it was made from, so one of a file
+/// gone is never used, and the next run over every file forgets it.
+// unproved(no-decision): one call, for a run over every file
+fn forget_gone(cache: Option<&RecordCache>, parses: Parses<'_>, every: bool) {
+    if let Some(cache) = cache.filter(|_| every) {
+        cache.retain(parses);
+    }
+}
+
+/// The files of `paths`, each in a subfolder of an object folder, when a check
+/// of `selected` looks for them.
+// unproved(no-decision): each file is loaded by `load_record`
+fn nested_records<'p>(
+    fs: &dyn FileSystem,
+    target: &Path,
+    paths: impl Iterator<Item = &'p PathBuf>,
+    selected: &[LintCheck],
+) -> Vec<Record> {
+    paths
+        .filter(|_| selected.contains(&LintCheck::Filenames))
+        .map(|path| Record {
+            nested: true,
+            ..load_record(fs, target, path, None, false)
+        })
+        .collect()
 }
 
 /// How the files of a run are to be named.
