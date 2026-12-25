@@ -2872,6 +2872,51 @@ mod tests {
         assert_eq!(texts.len(), 41_371);
     }
 
+    /// What libsinsp's own parser answers (`parser.cpp` compiled at the pinned
+    /// revision), its message and cursor (#5267).
+    #[test]
+    fn an_empty_list_at_the_limit_leaves_a_frame_open() {
+        let nested = |inner: &str, depth: usize, rest: &str| {
+            let text = format!(
+                "{}{inner}{}{rest}",
+                "a and(".repeat(depth),
+                ")".repeat(depth)
+            );
+            debug_refusal(&text)
+        };
+        let refused = |message: &str, at: usize| Some((message.to_owned(), at));
+        let unbalanced = "parser fatal error: recursion is unbalanced";
+        assert_eq!(nested("a.b in ()", 30, ""), None);
+        assert_eq!(nested("a.b in ()", 31, ""), refused(unbalanced, 226));
+        assert_eq!(nested("a.b in ( )", 31, " and b"), refused(unbalanced, 233));
+        assert_eq!(nested("a.b in ()", 31, " x"), refused(unbalanced, 227));
+        // The descent that follows fails first, one frame early or on a word.
+        assert_eq!(
+            nested("a.b in ()", 31, " orx"),
+            refused("expected blank or '(' after 'or'", 229)
+        );
+        // A vertical tab is looked at in the frame that fails.
+        assert_eq!(
+            debug_refusal(&format!("{}\u{b}", "not(".repeat(24))),
+            refused("exceeded max depth limit of 100", 96)
+        );
+    }
+
+    /// libsinsp reads a string to the first NUL: it is unclosed there (#5266).
+    #[test]
+    fn a_nul_leaves_a_string_unclosed() {
+        for text in [
+            "len(\"\0\") = 1",
+            "a.b[\"a\0\"] exists",
+            "join('\0', (a.b, a.b)) = x",
+            "a.b = \"a\0\"",
+            "a.b in ('a\0')",
+        ] {
+            assert!(debug_refusal(text).is_some(), "{text:?}");
+            assert_eq!(debug_refusal(&text.replace('\0', "b")), None, "{text:?}");
+        }
+    }
+
     /// libsinsp's `lex_blank` skips a backspace.
     #[test]
     fn a_backspace_is_a_blank_before_and_after_a_tunings_keyword() {

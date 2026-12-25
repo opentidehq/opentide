@@ -975,12 +975,12 @@ mod tests {
         }
     }
 
-    /// Falco's: a delimiter right after a `\` does not close.
+    /// Falco's: a delimiter right after a `\` does not close, and a NUL stops it.
     fn falco() -> QuoteRule {
         QuoteRule {
             delim: b'"',
             escape: Escape::Prev,
-            stops: ByteSet::none(),
+            stops: ByteSet::none().with(0),
             unescaped: ByteSet::none(),
         }
     }

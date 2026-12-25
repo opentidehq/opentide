@@ -110,6 +110,7 @@ fn the_depth_limit_is_libsinsps() {
         "proc.name = anyof (a)",
         "proc.name in tolower(fd.name)",
         "b64(proc.name) exists",
+        "proc.name in ()",
     ];
     let mut texts = Vec::new();
     for (open, close) in opens {
