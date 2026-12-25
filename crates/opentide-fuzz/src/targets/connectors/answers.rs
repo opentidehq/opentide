@@ -782,18 +782,22 @@ mod tests {
 
     #[test]
     fn every_connector_that_follows_paging_rs_has_a_paged_mode() {
-        // The connector files that read `paging.rs`, and the platform each
-        // is. MISP is `opentide share`'s, not a platform of the fourteen.
-        let paged: &[(&str, PlatformId)] = &[
-            ("sentinel.rs", PlatformId::Sentinel),
-            ("microsoft_defender.rs", PlatformId::MicrosoftDefender),
-            ("datadog.rs", PlatformId::Datadog),
-            ("carbon_black.rs", PlatformId::CarbonBlackCloud),
-            ("sentinel_one/listed.rs", PlatformId::SentinelOne),
-            ("crowdstrike.rs", PlatformId::Crowdstrike),
-            ("bitdefender.rs", PlatformId::Bitdefender),
-            ("graylog.rs", PlatformId::Graylog),
-            ("harfanglab/yara.rs", PlatformId::Harfanglab),
+        // The connector files that read `paging.rs`, and the platforms each
+        // lists: the shared listing is every connector's that is proved.
+        // MISP is `opentide share`'s, not a platform of the fourteen.
+        let paged: &[(&str, &[PlatformId])] = &[
+            ("sentinel.rs", &[PlatformId::Sentinel]),
+            ("microsoft_defender.rs", &[PlatformId::MicrosoftDefender]),
+            ("datadog.rs", &[PlatformId::Datadog]),
+            ("carbon_black.rs", &[PlatformId::CarbonBlackCloud]),
+            (
+                "deploy/listed.rs",
+                &[PlatformId::Datadog, PlatformId::SentinelOne],
+            ),
+            ("crowdstrike.rs", &[PlatformId::Crowdstrike]),
+            ("bitdefender.rs", &[PlatformId::Bitdefender]),
+            ("graylog.rs", &[PlatformId::Graylog]),
+            ("harfanglab/yara.rs", &[PlatformId::Harfanglab]),
         ];
         let dir =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../opentide-connectors/src");
@@ -810,17 +814,19 @@ mod tests {
                 continue;
             }
             found += 1;
-            let platform = paged
+            let platforms = paged
                 .iter()
                 .find(|(file, _)| *file == name)
                 .unwrap_or_else(|| panic!("{name} follows paging.rs and has no paged mode"))
                 .1;
-            assert!(
-                [Task::List, Task::Query]
-                    .into_iter()
-                    .any(|task| paged_style(task, platform).is_some()),
-                "{name}: no task of {platform} is served in pages"
-            );
+            for platform in platforms {
+                assert!(
+                    [Task::List, Task::Query]
+                        .into_iter()
+                        .any(|task| paged_style(task, *platform).is_some()),
+                    "{name}: no task of {platform} is served in pages"
+                );
+            }
         }
         assert_eq!(
             found,

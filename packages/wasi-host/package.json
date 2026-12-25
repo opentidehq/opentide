@@ -2,7 +2,7 @@
   "name": "@opentide/wasi-host",
   "version": "0.1.0",
   "description": "The extension host's half of opentide's `opentide/fetch`: tenant HTTP for the WASI build of opentide, made with Node's HTTP stack.",
-  "license": "MIT",
+  "license": "EUPL-1.2",
   "type": "module",
   "main": "./dist/index.js",
   "exports": {

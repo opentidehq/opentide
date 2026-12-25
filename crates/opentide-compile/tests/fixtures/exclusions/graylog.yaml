@@ -125,5 +125,5 @@ cases:
 - name: raw
   exclusions:
   - name: scanner-range
-    raw: source_ip:[10.20.0.0 TO 10.20.0.255]
-  compiled: (process_command_line:/.*[eE][nN][cC].*/ AND _exists_:destination_port) AND NOT ((source_ip:[10.20.0.0 TO 10.20.0.255]))
+    raw: source_ip:/10\.20\.0\.[0-9]+/
+  compiled: (process_command_line:/.*[eE][nN][cC].*/ AND _exists_:destination_port) AND NOT ((source_ip:/10\.20\.0\.[0-9]+/))

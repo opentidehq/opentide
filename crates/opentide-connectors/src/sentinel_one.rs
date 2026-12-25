@@ -22,8 +22,8 @@ use serde::Deserialize;
 use vstd::prelude::*;
 
 use self::deploy::{Cleaned, Staged, Unclean};
-use self::listed::{Held, Made, Place, Unlisted};
-use self::read::{RuleId, Shown, id_text};
+use self::listed::{Held, Place, Unlisted};
+use self::read::{RuleId, Shown};
 use crate::answer::Answer;
 use crate::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, Completeness, Deletion, DeployError,
@@ -32,14 +32,16 @@ use crate::connector::{
     TenantContext, TimeWindow, probe_verdict, quoted_code, refused_delete, utc_z,
 };
 use crate::deploy::adopt::Codes;
+use crate::deploy::listed::Why;
 use crate::deploy::listing::Listings;
+use crate::deploy::members::id_text;
 use crate::deploy::steps::{Ask, Rule};
 use crate::drift::path::{self, Segment};
 use crate::drift::{Difference, Kind, shown};
 use crate::error::ConnectorError;
 use crate::reply::{Lenient, Member, Obj, lenient, object};
 use crate::retry::RetryPolicy;
-use crate::wire::{Header, Line, Verb};
+use crate::wire::{Header, Line, Plain, Verb};
 use crate::{HttpSettings, Secret};
 
 /// The platform's identifier.
@@ -325,7 +327,7 @@ impl SentinelOne {
             Some(id) => deploy::update(&at, &known_id(id)?, &body),
             None => deploy::create(&at, &body),
         };
-        let answer = deploy::alone(Line::new(cx, &setup.headers()), call).await?;
+        let answer = deploy::alone(Line::new(&Plain::new(cx, &setup.headers())), call).await?;
         let id = deploy::taken(answer)?;
         id.as_str()
             .parse()
@@ -364,7 +366,7 @@ impl SentinelOne {
     ) -> Result<(), SentinelOneError> {
         let setup = setup(cx)?;
         let call = deploy::filtered(verb, &setup.place(), id);
-        let answer = deploy::alone(Line::new(cx, &setup.headers()), call).await?;
+        let answer = deploy::alone(Line::new(&Plain::new(cx, &setup.headers())), call).await?;
         if answer.status == 200 {
             return Ok(());
         }
@@ -1383,7 +1385,8 @@ impl SentinelOne {
     pub async fn list_marked(&self, cx: TenantContext<'_>) -> Result<Vec<Marked>, ConnectorError> {
         let tenant = &cx.tenant.label.tenant;
         let setup = setup(cx)?;
-        let listed = listed::list(Line::new(cx, &setup.headers()), &setup.place()).await;
+        let listed =
+            listed::list(Line::new(&Plain::new(cx, &setup.headers())), &setup.place()).await;
         let listed = listed.map_err(|why| unlisted_error(tenant, why));
         listed.map(Held::into_rules).map_err(|error| match error {
             SentinelOneError::Connector(error) => error,
@@ -1398,18 +1401,6 @@ impl SentinelOne {
     }
 }
 
-impl Clone for Held {
-    fn clone(&self) -> Self {
-        self.again()
-    }
-}
-
-impl Clone for Made {
-    fn clone(&self) -> Self {
-        self.again()
-    }
-}
-
 /// Why the rules of *tenant* are not listed. A key the console refuses (401)
 /// is [`SentinelOneError::Unauthorized`] with the console's answer, so a
 /// deploy reports it `sentinel_one_unauthorized` as a write's 401 is.
@@ -1420,10 +1411,10 @@ fn unlisted_error(tenant: &str, why: Unlisted) -> SentinelOneError {
             PLATFORM, tenant, status, message, detail,
         ))
     };
-    match why {
-        Unlisted::Failed(error) => error.into(),
-        Unlisted::Refused(answer) if answer.status == 401 => http_error(&answer),
-        Unlisted::Refused(answer) => {
+    match why.why {
+        Why::Failed(error) => error.into(),
+        Why::Refused(answer) if answer.status == 401 => http_error(&answer),
+        Why::Refused(answer) => {
             let text: String = answer.text().chars().take(500).collect();
             failed(
                 Some(answer.status),
@@ -1434,7 +1425,7 @@ fn unlisted_error(tenant: &str, why: Unlisted) -> SentinelOneError {
                 Some(text).filter(|text| !text.is_empty()),
             )
         }
-        Unlisted::Unreadable(answer) => failed(
+        Why::Unreadable(answer) => failed(
             Some(answer.status),
             format!(
                 "SentinelOne did not answer the listing of the STAR rules on {tenant} with a \
@@ -1442,7 +1433,7 @@ fn unlisted_error(tenant: &str, why: Unlisted) -> SentinelOneError {
             ),
             answer.not_json_detail(),
         ),
-        Unlisted::Short {
+        Why::Short {
             status,
             held,
             expected,
@@ -1454,7 +1445,7 @@ fn unlisted_error(tenant: &str, why: Unlisted) -> SentinelOneError {
             ),
             None,
         ),
-        Unlisted::Repeated(status, cursor) => failed(
+        Why::Repeated(status, cursor) => failed(
             Some(status),
             format!(
                 "SentinelOne repeated the cursor {cursor:?} in the listing of the STAR rules on \
@@ -1462,7 +1453,7 @@ fn unlisted_error(tenant: &str, why: Unlisted) -> SentinelOneError {
             ),
             None,
         ),
-        Unlisted::Capped => failed(
+        Why::Capped => failed(
             None,
             format!(
                 "the listing of the STAR rules still had a next cursor after \
@@ -1551,7 +1542,13 @@ impl Deployer for SentinelOne {
                 request,
                 ask: &ask,
             };
-            deploy::deploy(self, Line::new(cx, &headers), &setup.place(), rule).await
+            deploy::deploy(
+                self,
+                Line::new(&Plain::new(cx, &headers)),
+                &setup.place(),
+                rule,
+            )
+            .await
         })
     }
 
@@ -1607,7 +1604,8 @@ impl SentinelOne {
             marked: request.marker_required(),
             clearance: request.cleared(),
         };
-        let cleaned = deploy::retire(Line::new(cx, &setup.headers()), &at, &copy).await;
+        let cleaned =
+            deploy::retire(Line::new(&Plain::new(cx, &setup.headers())), &at, &copy).await;
         let left = |why: String| Ok(Retired::Left(why));
         match cleaned {
             Ok(Cleaned::NotAnId) => left(format!(
@@ -1768,9 +1766,10 @@ impl Platform for SentinelOne {
 
 #[cfg(test)]
 mod tests {
-    use super::read::{ListedPage, listed_page, marked_item};
+    use super::read::{listed_page, marked_item};
     use super::*;
     use crate::answer::{TEST_BEARER, answer_to_bearer};
+    use crate::deploy::listed::{Next, Page};
 
     fn json(text: &str) -> Json {
         Json::parse(text).unwrap()
@@ -2250,6 +2249,10 @@ mod tests {
         let neighbour = held_of(200, r#"{"data":[{"id":1900000000000000002}]}"#);
         assert_eq!(neighbour.unwrap(), None);
         assert_eq!(held_of(200, r#"{"data":[]}"#).unwrap(), None);
+        for clean in ["null", "[]"] {
+            let text = format!(r#"{{"data":[],"errors":{clean}}}"#);
+            assert_eq!(held_of(200, &text).unwrap(), None, "{text}");
+        }
         // Not the envelope, an item without a readable id, two items for one id,
         // an omitted id with an error or a next page: unreadable, never a pass.
         for text in [
@@ -2261,9 +2264,12 @@ mod tests {
             r#"{"data":[{"id":1.9e18}]}"#,
             r#"{"data":[{"id":"1900000000000000001"},{"id":1900000000000000001}]}"#,
             r#"{"data":[],"errors":[{"detail":"denied"}]}"#,
-            r#"{"data":[],"errors":{"detail":"denied"}}"#,
-            r#"{"data":[],"errors":"denied"}"#,
             r#"{"data":[{"id":"1900000000000000001"}],"errors":[{"detail":"x"}]}"#,
+            // An error in any form, not only a list of them.
+            r#"{"data":[],"errors":{"detail":"denied"}}"#,
+            r#"{"data":[],"errors":{}}"#,
+            r#"{"data":[],"errors":"denied"}"#,
+            r#"{"data":[{"id":"1900000000000000001"}],"errors":{"detail":"x"}}"#,
             r#"{"data":[],"pagination":{"nextCursor":"abc"}}"#,
         ] {
             let error = held_of(200, text).unwrap_err();
@@ -2952,9 +2958,10 @@ mod tests {
         );
         assert_eq!(
             page,
-            Some(ListedPage {
-                marked: vec![marked("1", &[]), marked("9", &[]), marked("2", &[])],
-                next: Some("c1".into()),
+            Some(Page {
+                rules: vec![marked("1", &[]), marked("9", &[]), marked("2", &[])],
+                others: vec![],
+                next: Next::At("c1".into()),
                 total: Some(7),
             })
         );
@@ -2965,9 +2972,10 @@ mod tests {
         ] {
             assert_eq!(
                 listed_page(&json(last), "77"),
-                Some(ListedPage {
-                    marked: vec![],
-                    next: None,
+                Some(Page {
+                    rules: vec![],
+                    others: vec![],
+                    next: Next::End,
                     total: None,
                 }),
                 "{last}"

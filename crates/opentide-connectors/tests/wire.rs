@@ -21,7 +21,22 @@ struct Proved {
     evidence: &'static [(&'static str, &'static str)],
 }
 
-const PROVED: [Proved; 1] = [Proved {
+/// The types that carry evidence, for every connector: nothing Verus does not
+/// read may stand in this file, since it could write their fields.
+const EVIDENCE: &str = "deploy/listed.rs";
+
+const PROVED: [Proved; 2] = [SHARED, SENTINEL_ONE];
+
+/// The listing of every connector: it reads.
+const SHARED: Proved = Proved {
+    files: &[EVIDENCE],
+    licences: &[("list", "reads_only()")],
+    beside: &[],
+    posts: &[],
+    evidence: &[],
+};
+
+const SENTINEL_ONE: Proved = Proved {
     files: &[
         "sentinel_one.rs",
         "sentinel_one/deploy.rs",
@@ -33,12 +48,11 @@ const PROVED: [Proved; 1] = [Proved {
         ("alone", "only(call@)"),
         ("deploy", "deploys(*rule.ask, at@)"),
         ("retire", "retires(*copy, at@)"),
-        ("list", "reads_only()"),
     ],
     beside: &["probe", "validate_query", "run", "get_rule"],
     posts: &["validate_query", "run"],
-    evidence: &[("Made::new(", "send_to"), ("Confirmed::new(", "remove")],
-}];
+    evidence: &[("Made::new(", "send_to"), ("Gone::new(", "remove")],
+};
 
 fn source() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
@@ -169,8 +183,7 @@ fn nothing_unread_touches_a_wire_or_evidence() {
             );
             // `Self {` and the fields: only what Verus reads makes or changes them.
             assert!(
-                *file != "sentinel_one/listed.rs"
-                    || (read && (!trusted || body.starts_with("fn encoded("))),
+                *file != EVIDENCE || (read && !trusted),
                 "{file}: unread beside evidence: {body}"
             );
         }
@@ -248,7 +261,6 @@ fn a_call_alone_is_the_sdks() {
     assert_eq!(filters, ["disable_rule", "delete_rule"]);
 }
 
-/// Every wire of the crate belongs to a connector this file holds.
 /// The state of the listing cache is proved step by step, so nothing Verus does
 /// not read may take one: every function beside its fields is read, and those
 /// of the cache that are not leave the locks alone.
@@ -275,8 +287,10 @@ fn nothing_unread_steps_the_listing_cache() {
     }
 }
 
+/// Every wire of the crate, and all evidence of an answer, belongs to a
+/// connector this file holds.
 #[test]
-fn no_other_file_opens_a_wire() {
+fn no_other_file_opens_a_wire_or_makes_evidence() {
     let mut folders = vec![source()];
     let mut open = Vec::new();
     while let Some(folder) = folders.pop() {
@@ -293,9 +307,9 @@ fn no_other_file_opens_a_wire() {
                 .any(|proved| proved.files.contains(&name.as_str()));
             if !held
                 && !matches!(name.as_str(), "wire.rs" | "wire_tests.rs")
-                && std::fs::read_to_string(&path)
-                    .unwrap()
-                    .contains("Wire::open(")
+                && ["Wire::open(", "Made::new(", "Gone::new("]
+                    .iter()
+                    .any(|what| std::fs::read_to_string(&path).unwrap().contains(what))
             {
                 open.push(name);
             }

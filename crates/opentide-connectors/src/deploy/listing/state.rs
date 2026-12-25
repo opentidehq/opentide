@@ -17,9 +17,11 @@ use super::clock::{Begun, Loads, Moment, Since};
 use super::lock::{Guarded, History};
 #[cfg(verus_keep_ghost)]
 use super::lock::{Locked, was};
-use super::rules::{Listed, ListedRule, Named, holds, owned_value};
 #[cfg(verus_keep_ghost)]
-use super::rules::{Keyed, Rules, Text, alike, keys_of, lemma_pushed, lemma_without, listed, name_of, without};
+use super::rules::{
+    Keyed, Rules, Text, alike, keys_of, lemma_pushed, lemma_without, listed, name_of, without,
+};
+use super::rules::{Listed, ListedRule, Named, holds, owned_value};
 
 /// A rule this run created.
 #[verus_verify(reject_recursive_types(T))]
@@ -141,10 +143,7 @@ impl<T: Listed> State<T> {
                 &&& old(self).served() matches Some(kept) ==> old(self).stale() || kept.0.count() <= moment.count()
             },
     )]
-    #[expect(
-        clippy::collapsible_if,
-        reason = "Verus has no `if let` chains"
-    )]
+    #[expect(clippy::collapsible_if, reason = "Verus has no `if let` chains")]
     pub(super) fn serve(&mut self, moment: Moment, clock: &Since<'_>) -> Served<T> {
         if !self.stale {
             if let Some((begun, listing)) = &self.listing {
@@ -488,10 +487,7 @@ impl<T: Listed> State<T> {
                 && listed(kept.1, name_of::<T>(id@)) && !old(self).contradicts()
                 && forall|name: Seq<char>, moment: Moment| #[trigger] stands(old(self).log(), name, moment) && kept.0.count() > moment.count() ==> !listed(kept.1, name)),
     )]
-    #[expect(
-        clippy::collapsible_if,
-        reason = "Verus has no `if let` chains"
-    )]
+    #[expect(clippy::collapsible_if, reason = "Verus has no `if let` chains")]
     pub(super) fn doubt(&mut self, id: &str, clock: &Since<'_>) {
         if !self.stale {
             if let Some((begun, listing)) = &self.listing {
@@ -577,10 +573,7 @@ impl<T: Listed> State<T> {
             r is Listed && final(self).served() is Some && final(self).served()->Some_0.0 == begun
                 ==> final(self).contradicts(),
     )]
-    #[expect(
-        clippy::collapsible_if,
-        reason = "Verus has no `if let` chains"
-    )]
+    #[expect(clippy::collapsible_if, reason = "Verus has no `if let` chains")]
     pub(super) fn judge(
         &mut self,
         begun: Begun,

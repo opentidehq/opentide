@@ -45,10 +45,8 @@ use vstd::prelude::*;
 use vstd::utf8::encode_utf8;
 
 #[cfg(verus_keep_ghost)]
-use super::listed::{
-    At, Change, Seen, lemma_unlisted, lists, marks_one, one_url, rule_url, rules_url, shows_gone,
-};
-use super::listed::{Confirmed, Held, Made, Place, list};
+use super::listed::{At, one_url, rule_url, rules_url, shows_gone};
+use super::listed::{Gone, Held, Made, Place, list};
 use super::read::{RuleId, Shown, affects_none, item_marker, named_rule, shown, sits_in};
 #[cfg(verus_keep_ghost)]
 use super::read::{holds, marker_in, matched_none, named, scope_in};
@@ -64,6 +62,10 @@ use crate::connector::{
 use crate::deploy::adopt::{self, Listing, Sent as Answered, Target};
 #[cfg(verus_keep_ghost)]
 use crate::deploy::adopt::{candidate, id_of, left, texts};
+#[cfg(verus_keep_ghost)]
+use crate::deploy::kept::lemma_unlisted;
+#[cfg(verus_keep_ghost)]
+use crate::deploy::listed::{Change, lists, marks_one};
 use crate::deploy::listing::Listings;
 #[cfg(verus_keep_ghost)]
 use crate::deploy::listing::{Keyed, listed, name_of};
@@ -92,7 +94,7 @@ pub(super) enum Untaken {
 #[verus_verify]
 pub(super) struct Removed {
     /// The read that shows it.
-    pub(super) gone: Confirmed,
+    pub(super) gone: Gone,
     /// Whether this run deleted it.
     pub(super) deletion: Deletion,
 }
@@ -346,9 +348,9 @@ pub(super) async fn remove(
         };
         match there {
             Shown::Absent => {
-                proof_decl! { let ghost by = wire.log().last(); }
+                proof_decl! { let ghost by = seq![wire.log().last()]; }
                 proof_with! { Ghost(by) }
-                let gone = Confirmed::new(at, &id);
+                let gone = Gone::new(at, id.as_str());
                 let deletion = if deleted {
                     Deletion::Deleted
                 } else if unanswered {
@@ -540,7 +542,7 @@ async fn send_to(
                 proof_decl! { let ghost by = wire.log().last(); }
                 let held = if is_uuid(uuid) { Some(uuid) } else { None };
                 proof_with! { Ghost(by) }
-                let made = Made::new(at, &id, held);
+                let made = Made::new(at, id.as_str(), held);
                 created(platform, rule, made);
             }
             Ok(Answered::Done(done(ask.operation, Some(id.as_str()))))
@@ -841,7 +843,7 @@ fn created(platform: &SentinelOne, rule: &Rule<'_>, made: Made) {
 /// The run deleted *gone*: it is never found again in the run (a delete then a
 /// create of the same rule on one SDK connection).
 #[verus_spec(ensures kept_by(*platform).deleted(tenant@, gone) || kept_by(*platform).unlisted(tenant@))]
-pub(super) fn deleted(platform: &SentinelOne, tenant: &str, gone: Confirmed) {
+pub(super) fn deleted(platform: &SentinelOne, tenant: &str, gone: Gone) {
     marked(platform).forget_rule(tenant, gone);
 }
 
@@ -994,6 +996,10 @@ fn not_removed(answer: &Answer, taken: bool, status: u16, there: Shown<'_>) -> S
 
 // The contract: which request may leave. Ghost only, erased from a normal build.
 verus! {
+
+/// What a listing was read from.
+#[cfg(verus_keep_ghost)]
+pub(super) type Seen = crate::deploy::listed::Seen<Place>;
 
 /// The create of `body` at `at`.
 pub(super) open(super) spec fn post_of(at: At, body: Seq<u8>) -> Sent {
@@ -1202,10 +1208,10 @@ pub(super) open(super) spec fn matched(exchange: Exchange, at: At, id: Seq<char>
 /// `change` says that the rule created carries the marker of `ask`, and no
 /// other: none when that is no UUID, which no marker can name.
 pub(super) open(super) spec fn marked_as(ask: Ask<'_>, change: Change) -> bool {
-    change matches Change::Made { rule, .. } && rule.uuid == if shaped(marker_of(ask), false) {
-        Some(marker_of(ask))
+    change matches Change::Made { rule, .. } && rule.uuids == if shaped(marker_of(ask), false) {
+        seq![marker_of(ask)]
     } else {
-        None
+        Seq::empty()
     }
 }
 
