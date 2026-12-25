@@ -159,6 +159,10 @@ fn characters(of: &str) -> Vec<char> {
     ensures
         r == meaning::has_digits(text@),
 )]
+#[expect(
+    clippy::bool_to_int_with_if,
+    reason = "the prover has no contract for a number made of a bool"
+)]
 fn has_digits(text: &str) -> bool {
     let all = characters(text);
     let from = if !all.is_empty() && all[0] == '-' {

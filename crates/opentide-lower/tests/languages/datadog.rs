@@ -200,6 +200,7 @@ fn corpus() {
 }
 
 /// The module of a query, which is one that the lowering does not give up.
+#[expect(clippy::unwrap_used, reason = "a test's helper")]
 fn module(query: &str) -> Value {
     let lowered = lower(query, Surface::Rule).unwrap();
     assert_eq!(lowered.gave_up, None, "{query}");
@@ -207,6 +208,7 @@ fn module(query: &str) -> Value {
 }
 
 /// What each box of a module is given beside the row, in the order it writes them.
+#[expect(clippy::unwrap_used, reason = "a test's helper")]
 fn boxes(of: &Value, into: &mut Vec<(String, Vec<String>)>) {
     match of {
         Value::Array(items) => items.iter().for_each(|one| boxes(one, into)),

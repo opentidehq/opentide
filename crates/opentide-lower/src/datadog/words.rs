@@ -178,7 +178,11 @@ fn row_expression(parts: &[Vec<Letter>]) -> String {
     ))]
     while i < parts.len() {
         if i > 0 {
-            out.push_str(" ");
+            out.push(' ');
+            proof! {
+                reveal_strlit(" ");
+                assert(" "@ =~= seq![' ']);
+            }
         }
         out.push_str(&scan::expression(&parts[i], "[^ ]*", "[^ ]"));
         proof! {
@@ -248,11 +252,11 @@ impl Lower<'_, '_> {
             forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> worth(w, r, s, searched(q, Searched::Text)),
     )]
     fn text_fields(&self, at: ByteSpan) -> Term {
-        let a = self.field("message", at);
-        let b = self.field("@title", at);
-        let c = self.field("@error.message", at);
-        let d = self.field("@error.stack", at);
-        let of = vec![a, b, c, d];
+        let message = self.field("message", at);
+        let title = self.field("@title", at);
+        let error = self.field("@error.message", at);
+        let stack = self.field("@error.stack", at);
+        let of = vec![message, title, error, stack];
         proof_decl! { let ghost given = of@; }
         let made = Term::call("list_concat", of);
         let r = self.term_at(made, at);
@@ -262,7 +266,7 @@ impl Lower<'_, '_> {
                 assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, s, searched(q, Searched::Text)) by {
                     assert(says_term(made.formal(), x));
                     let xs = x->Call_1;
-                    assert(given =~= seq![a, b, c, d]);
+                    assert(given =~= seq![message, title, error, stack]);
                     lemma_plain_names("list_concat"@, crate::made::each(given), x->Call_0);
                     assert forall|i: int| 0 <= i < xs.len() implies gives(w, #[trigger] xs[i], s, values[i]) by {
                         assert(crate::made::each(given)->List_0[i] == given[i].formal());

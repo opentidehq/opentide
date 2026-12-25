@@ -561,6 +561,7 @@ pub fn expression(of: &[Letter], any: &str, one: &str) -> String {
     while i < of.len() {
         proof! { assert(of@.take(i + 1).drop_last() =~= of@.take(i as int)); }
         proof_decl! { let ghost before = out@; }
+        proof! { assert(before =~= before + Seq::<char>::empty()); }
         if is(of[i], '*') {
             out.push_str(any);
         } else if is(of[i], '?') {
@@ -575,8 +576,6 @@ pub fn expression(of: &[Letter], any: &str, one: &str) -> String {
                 out.push(c);
                 proof! { assert(out@ =~= before + seq![c]); }
             }
-        } else {
-            proof! { assert(out@ =~= before + Seq::<char>::empty()); }
         }
         i += 1;
     }

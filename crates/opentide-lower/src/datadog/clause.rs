@@ -131,9 +131,7 @@ pub fn plain(name: Option<&str>, of: &[Written]) -> Option<Vec<Vec<Letter>>> {
     ))]
     while i < of.len() {
         proof! { assert(of@.take(i + 1).last() == of@[i as int]); }
-        let Some(source) = source(&of[i]) else {
-            return None;
-        };
+        let source = source(&of[i])?;
         let term = scan::read(source);
         if !matches!(leaf(name, &term), Leaf::Plain) {
             return None;
@@ -423,6 +421,10 @@ impl Lower<'_, '_> {
     #[verus_spec(r =>
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::clause_holds(q, *field, *value, depth as nat)),
+    )]
+    #[expect(
+        clippy::manual_map,
+        reason = "the prover has no contract for `as_deref`"
     )]
     fn field_clause(
         &self,

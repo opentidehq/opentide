@@ -276,11 +276,7 @@ impl Lower<'_, '_> {
     pub fn boxed_in(&self, field: Option<&str>, name: &str, why: Why, at: ByteSpan) -> Predicate {
         let written = Term::text(source(self.query, at));
         let text = self.term_at(written, at);
-        let column = match field {
-            Some(name) => name,
-            None => "$*",
-        };
-        let column = self.term_at(Term::text(column), at);
+        let column = self.term_at(Term::text(field.unwrap_or("$*")), at);
         proof_decl! { let ghost (said, whose) = (text, column); }
         let mut of = Boxed::new(
             name,
