@@ -157,13 +157,21 @@ impl Drop for Scope<'_> {
     }
 }
 
-/// `skip_hidden(source, i, end)`.
+/// `skip_hidden(source, i, end)`. The lints ask at every byte, and most open nothing: that answer
+/// is given in the caller.
+#[inline]
 pub(crate) fn skip_hidden_at(source: &str, i: usize, end: usize) -> Option<usize> {
     let stop = end.min(source.len());
     // Nothing starts hidden text outside the bound, or at a byte that is no backtick or quote.
     if i >= stop || !matches!(source.as_bytes()[i], b'`' | b'"' | b'\'') {
         return None;
     }
+    hidden_from(source, i, end, stop)
+}
+
+/// [`skip_hidden_at`] at a backtick or a quote before `stop`.
+#[inline(never)]
+fn hidden_from(source: &str, i: usize, end: usize, stop: usize) -> Option<usize> {
     match lookup(source, i) {
         Some(Found::Start(span)) if span.end <= stop => Some(span.end),
         Some(Found::Outside) => None,
