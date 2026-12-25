@@ -246,7 +246,7 @@ mod lint {
         assert_eq!(
             json(&report.findings[0]),
             format!(
-                r#"{{"check":"filenames","severity":"warning","path":"objects/rules/rule-0001.yaml","yaml_line":null,"uuid":"{U1}","expected":"objects/rules/sentinel-kql-rule.yaml","message":"Filename \"rule-0001.yaml\" does not match slugify(name)=\"sentinel-kql-rule\"","code":"filename_mismatch","field_path":[],"line":null,"column":null,"end_line":null,"end_column":null,"help":"rename it to objects/rules/sentinel-kql-rule.yaml","fix":null,"explain":"opentide explain filename_mismatch","group":"hygiene","level_from":"default","assumes":[]}}"#
+                r#"{{"check":"filenames","severity":"warning","path":"objects/rules/rule-0001.yaml","yaml_line":0,"uuid":"{U1}","expected":"objects/rules/sentinel-kql-rule.yaml","message":"Filename \"rule-0001.yaml\" does not match slugify(name)=\"sentinel-kql-rule\"","code":"filename_mismatch","field_path":[],"line":1,"column":null,"end_line":1,"end_column":null,"help":"rename it to objects/rules/sentinel-kql-rule.yaml","fix":null,"explain":"opentide explain filename_mismatch","group":"hygiene","level_from":"default","assumes":[]}}"#
             )
         );
         assert_eq!(report.status, LintStatus::Issues);
@@ -453,6 +453,30 @@ mod lint {
             assert!(report.findings.is_empty(), "{off}");
             assert_eq!(text_of(&fs, path), threat("A", "[T1562.001]"), "{off}");
         }
+    }
+
+    /// `# opentide:allow` keeps the technique, for a map of an older version.
+    #[test]
+    fn fix_leaves_a_technique_that_a_comment_allows() {
+        let fs = workspace();
+        let path = "/ws/objects/threats/a.yaml";
+        let text = threat(
+            "A",
+            "\n    - T1562.001  # opentide:allow technique_removed -- our map is ATT&CK 18\n    - T1562.002",
+        );
+        fs.write(path, text.clone());
+        let report = run(
+            &fs,
+            &LintConfig::default(),
+            &LintOptions {
+                fix: true,
+                ..options()
+            },
+        );
+        assert_eq!(text_of(&fs, path), text.replace("T1562.002", "T1685.001"));
+        assert_eq!(report.fixed, 1);
+        assert_eq!(report.summary.unwrap().allowed, 1);
+        assert_eq!(codes(&report).len(), 1);
     }
 
     /// An aliased list is written in one place and read in two: an edit would
@@ -898,6 +922,9 @@ mod lint {
             (codes::PLACEHOLDER, LintCheck::Placeholders),
             (codes::TECHNIQUE_REMOVED, LintCheck::Rules),
             (codes::FALSE_POSITIVES_EMPTY, LintCheck::Rules),
+            (codes::ALLOW_REASON_MISSING, LintCheck::Rules),
+            (codes::ALLOW_CODE_UNKNOWN, LintCheck::Rules),
+            (codes::ALLOW_UNUSED, LintCheck::Rules),
         ];
         let mut listed: Vec<&str> = opentide_workspace::lint::LINT_CODES.to_vec();
         let mut mapped: Vec<&str> = CATALOGUE
@@ -1556,6 +1583,7 @@ mod lint {
                 "findings",
                 "count",
                 "fixed",
+                "allowed",
                 "skipped",
                 "unmatched"
             ]

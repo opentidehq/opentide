@@ -220,6 +220,7 @@ impl From<Check> for opentide_workspace::validate::Check {
 }
 
 impl From<Check2> for opentide_workspace::lint::LintCheck {
+    // unproved(no-decision): one name for each name
     fn from(check: Check2) -> Self {
         match check {
             Check2::Filenames => Self::Filenames,

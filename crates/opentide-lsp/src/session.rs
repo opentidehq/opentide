@@ -2718,6 +2718,23 @@ impl Session {
         checked.diagnostics(&doc.text, analysis)
     }
 
+    /// The levels of the lints on the object in the open document `uri`, and
+    /// its file as they name it.
+    // unproved(no-decision): one look-up of the workspace that checks the file
+    pub(crate) fn levels_of(&self, uri: &str, doc: &Document) -> (Levels, PathBuf) {
+        let path = workspace_path(&uri_to_path(uri));
+        let of = |checks: &RootChecks| {
+            let key = checks.resolve(&path);
+            (checks.levels(Some(std::slice::from_ref(&key))), key)
+        };
+        if let Some(root) = doc.root.and_then(|at| self.roots.get(at)) {
+            return of(&root.checks.borrow());
+        }
+        let loose = self.loose_checks.borrow();
+        let checks = objects_root(&path).and_then(|root| loose.get(&root));
+        checks.map_or_else(|| (Levels::default(), path.clone()), of)
+    }
+
     /// `validate`'s findings for the Tide documents outside every root that
     /// no `objects/` folder holds (an unsaved buffer, a file opened on its
     /// own), and which of them are `uri`'s. Each is checked as a file of

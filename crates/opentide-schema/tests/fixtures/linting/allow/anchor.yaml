@@ -1,0 +1,4 @@
+query: &shared |
+  Events  # opentide:allow result_recomputed -- text of the query
+  | take 1
+other: *shared

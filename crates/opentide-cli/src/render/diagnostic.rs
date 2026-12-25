@@ -122,6 +122,10 @@ pub struct Diagnostic {
     /// rewording a message does not change them. Not in the JSON.
     #[serde(skip)]
     pub kind: Option<String>,
+    /// The reason of the comment in the file that allows it: SARIF's
+    /// `suppressions`, which no other report has.
+    #[serde(skip)]
+    pub allowed: Option<String>,
 }
 
 impl Diagnostic {
@@ -144,6 +148,7 @@ impl Diagnostic {
             notes: Vec::new(),
             object_uuid: None,
             kind: None,
+            allowed: None,
         }
     }
 
