@@ -1445,8 +1445,7 @@ impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
         found.retain(|finding| finding.subject.is_some());
         let found = judge.engine(found, &facts_of(&records, &every));
         let commented: Vec<&Record> = records.iter().collect();
-        // No check: what is wrong with a comment there is not this run's to say, and `fold`
-        // would leave it out, as it is about no subject.
+        // No check: what is wrong with a comment there is not this run's to say.
         let settled = allow::settle(fs, target, found, &commented, &[], judge);
         Ok(settled.findings)
     }
