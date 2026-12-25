@@ -5,17 +5,15 @@
 //! Verus: out of scope (rule 4): driven from `rowan` trees; `crate::seal` checks
 //! what comes out
 
-use std::net::IpAddr;
-
 use opentide_core::ByteSpan;
 use opentide_falco::expr::{Expr, Span, unescape_str};
 
+use super::constant::{self, Read};
 use super::field::{Cannot, Many, Operand, Ty};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     Sort, allowed, comparable, is_order, join_in, operator_in, sign_in, takes_list, text_in,
 };
-use super::number::{digits, letters, whole_number};
 use super::{Text as Written, Work, pattern};
 #[cfg(verus_keep_ghost)]
 use crate::called::lemma_find;
@@ -382,63 +380,6 @@ fn is_name(operand: &Operand) -> bool {
     operand.field.as_deref().is_some_and(|f| NAMES.contains(&f))
 }
 
-/// A whole number that a field holds, where the MIR has room for it: one of 64
-/// bits without a sign may be past what it has.
-fn number(value: &str, signed: bool, bits: u8) -> Result<Term, Why> {
-    let n = whole_number(value, signed, bits).ok_or(Why::Closed)?;
-    i64::try_from(n)
-        .map(|n| Term::constant(Constant::Int(n)))
-        .map_err(|_| Why::Unsupported)
-}
-
-/// A value as the type of its field reads it.
-///
-/// # Errors
-///
-/// `Closed` where Falco refuses it.
-fn constant(value: &str, ty: Ty) -> Result<Term, Why> {
-    let of = match ty {
-        Ty::Text | Ty::Bytes | Ty::Unknown => return Ok(Term::text(value)),
-        Ty::Number { signed, bits } => return number(value, signed, bits),
-        Ty::Port => {
-            let past = i64::from(i32::MAX);
-            match digits(&letters(value), 0).and_then(|n| i64::try_from(n).ok()) {
-                Some(n) if n <= past => Constant::Int(n % 0x1_0000),
-                _ => return Err(Why::Closed),
-            }
-        }
-        Ty::Bool => match value {
-            "true" => Constant::Bool(true),
-            "false" => Constant::Bool(false),
-            _ => return Err(Why::Closed),
-        },
-        Ty::Address => {
-            address(value).ok_or(Why::Closed)?;
-            Constant::Ip(value.to_owned())
-        }
-        Ty::Network => {
-            let (of, length) = value.split_once('/').ok_or(Why::Closed)?;
-            let most = if address(of).ok_or(Why::Closed)?.is_ipv4() {
-                32
-            } else {
-                128
-            };
-            let length = length.parse::<u8>().map_err(|_| Why::Closed)?;
-            if length > most {
-                return Err(Why::Closed);
-            }
-            Constant::Text(format!("{of}/{length}"))
-        }
-    };
-    Ok(Term::constant(of))
-}
-
-/// An address, which a point makes one of version 4.
-fn address(value: &str) -> Option<IpAddr> {
-    let of: IpAddr = value.parse().ok()?;
-    (of.is_ipv4() == value.contains('.')).then_some(of)
-}
-
 /// The text that the hexadecimal digits of `bcontains` say.
 ///
 /// # Errors
@@ -462,21 +403,6 @@ fn unhexed(digits: &str) -> Result<String, Why> {
         }
     }
     String::from_utf8(bytes).map_err(|_| Why::Unsupported)
-}
-
-/// Whether a value may be the name of a list that nobody gave: no text but a
-/// name, for a field that takes no text.
-fn may_name_a_list(value: &str, ty: Ty) -> bool {
-    let name = value.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_');
-    match ty {
-        Ty::Text | Ty::Bytes | Ty::Unknown => false,
-        // Names of services have no underscore.
-        Ty::Port => name && value.contains('_'),
-        _ => name,
-    }
 }
 
 fn converted(ty: Ty) -> Option<As> {
@@ -503,11 +429,6 @@ fn read_as(ty: Ty, test: Test) -> Option<As> {
     }
 }
 
-/// Whether a text that is no number may be the name of a service.
-fn names_a_service(value: &str) -> bool {
-    value.chars().all(|c| c.is_ascii_graphic()) && value.contains(|c: char| c.is_ascii_alphabetic())
-}
-
 /// The same comparison of a field of no known type, with its values read as the
 /// type they are written as; `None` where that is a text.
 fn typed(how: &How, values: &[String]) -> Option<(How, Vec<Term>)> {
@@ -525,8 +446,11 @@ fn typed(how: &How, values: &[String]) -> Option<(How, Vec<Term>)> {
         &[number, Ty::Bool, Ty::Address, Ty::Network][..]
     };
     types.iter().find_map(|ty| {
-        let terms = values.iter().map(|v| constant(v, *ty));
-        let terms: Vec<Term> = terms.collect::<Result<_, _>>().ok()?;
+        let terms = values.iter().map(|v| match constant::read(v, *ty, true) {
+            Read::Of(term) => Some(term),
+            _ => None,
+        });
+        let terms: Vec<Term> = terms.collect::<Option<_>>()?;
         let test = if *ty == Ty::Network {
             Test::Cidr
         } else {
@@ -827,19 +751,18 @@ impl Work<'_> {
         };
         let mut terms = Vec::with_capacity(values.len());
         for value in &values {
-            let term = match constant(value, left.ty) {
-                Ok(term) => term,
-                Err(_) if !self.definitions.complete && may_name_a_list(value, left.ty) => {
-                    let cannot = Cannot::new(value, Why::Unresolved);
-                    return self.cannot(cannot, vec![left.term], at);
+            let cannot = match constant::read(value, left.ty, self.definitions.complete) {
+                Read::Of(term) => {
+                    terms.push(term);
+                    continue;
                 }
-                // The host that runs Falco looks the name up.
-                Err(_) if left.ty == Ty::Port && names_a_service(value) => {
-                    Term::any(&self.session.profile.unknown("service_port"))
+                Read::AList => Cannot::new(value, Why::Unresolved),
+                Read::TooGreat => Cannot::new(base, Why::Unsupported),
+                Read::Refused => {
+                    return self.cannot(Cannot::new(base, Why::Closed), vec![whole], at);
                 }
-                Err(why) => return self.cannot(Cannot::new(base, why), vec![whole], at),
             };
-            terms.push(term);
+            return self.cannot(cannot, vec![left.term], at);
         }
         let mut modifier = operator.modifier;
         if left.many.ignores_modifiers() && (modifier.is_some() || left.many == Many::Nets) {

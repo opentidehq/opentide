@@ -10,6 +10,7 @@
 //! what comes out
 
 mod compare;
+mod constant;
 mod field;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;

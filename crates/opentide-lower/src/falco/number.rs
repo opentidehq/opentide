@@ -91,7 +91,7 @@ pub(super) fn digits(of: &[char], from: usize) -> Option<u128> {
         0 < bits <= 64,
     ensures
         match whole(value@) {
-            Some(n) => r == Some(wrapped(in_64_bits(n, signed), signed, bits) as i128),
+            Some(n) => r matches Some(k) && k == wrapped(in_64_bits(n, signed), signed, bits),
             None => r is None,
         },
 )]
@@ -237,6 +237,22 @@ proof fn lemma_mod(n: int, times: int, left: int, all: int)
         n % all == left,
 {
     lemma_fundamental_div_mod_converse(n, all, times, left);
+}
+
+/// No number in some bits is less than the least of 64.
+pub(super) proof fn lemma_least(n: int, signed: bool, bits: u8)
+    requires
+        0 < bits <= 64,
+    ensures
+        wrapped(n, signed, bits) >= i64::MIN,
+{
+    let all = pow2(bits as nat) as int;
+    lemma2_to64();
+    if bits < 64 {
+        vstd::arithmetic::power2::lemma_pow2_strictly_increases(bits as nat, 64);
+    }
+    vstd::arithmetic::power2::lemma_pow2_pos(bits as nat);
+    vstd::arithmetic::div_mod::lemma_mod_bound(n, all);
 }
 
 /// A text that starts with what is no number is none.

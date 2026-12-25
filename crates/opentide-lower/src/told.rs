@@ -1213,7 +1213,7 @@ pub open spec fn value_in(of: Constant) -> Option<Value> {
 }
 
 /// What a constant with its type is written as.
-proof fn lemma_typed(of: formal::Json, kind: Text)
+pub proof fn lemma_typed(of: formal::Json, kind: Text)
     ensures
         ({
             let j = formal::Json::Object(seq![("const"@, of), ("type"@, formal::Json::Str(kind))]);
