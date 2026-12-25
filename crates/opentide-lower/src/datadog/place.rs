@@ -5,23 +5,23 @@
 //! so, in every world a module is read in.
 use opentide_core::ByteSpan;
 use opentide_datadog::Profile as Surface;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::env::Scope;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::formed::admits;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::{World, visible};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::module as means;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Value;
 use opentide_mir::Json;
 #[cfg(verus_keep_ghost)]
 use opentide_mir::json;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{World, visible};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -29,12 +29,12 @@ use super::meaning::{Asked, field_name, open_name, other, picks, source_at, unsa
 use crate::form::{Argument, Boxed, Predicate, Term, Unknown, Value as _, Why, list, object, text};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    argument_says, box_says, each_says, lemma_absent, lemma_dressed, lemma_dressed_term, lemma_there, plainly, says,
-    says_term,
+    argument_says, box_says, each_says, lemma_absent, lemma_dressed, lemma_dressed_term,
+    lemma_there, plainly, says, says_term,
 };
 use crate::session::Session;
 #[cfg(verus_keep_ghost)]
-use crate::told::many::{lemma_event_box_gives, lemma_one_of_several, lemma_several_tell, is_open};
+use crate::told::many::{is_open, lemma_event_box_gives, lemma_one_of_several, lemma_several_tell};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
     answer, lemma_all_tells, lemma_any_tells, lemma_literal_tells, lemma_not_tells,

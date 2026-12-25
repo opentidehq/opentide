@@ -19,9 +19,9 @@ use opentide_semantics::value::{Text, Value, column, listed, one};
 use opentide_semantics::words::Wildcards;
 use vstd::prelude::*;
 
-use super::compared::{Asking, Letters};
 #[cfg(verus_keep_ghost)]
 use super::compared::one_takes;
+use super::compared::{Asking, Letters};
 use super::letters::{is_lower, is_upper};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
@@ -37,7 +37,10 @@ use super::scan::{lemma_glob_alone, lemma_glob_between, terms};
 use crate::form::Value as _;
 use crate::form::{Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
-use crate::made::{call_json, lemma_absent, lemma_there, plainly, put_in, says, says_function, says_term, terms_say};
+use crate::made::{
+    call_json, lemma_absent, lemma_there, plainly, put_in, says, says_function, says_term,
+    terms_say,
+};
 #[cfg(verus_keep_ghost)]
 use crate::told::many::{
     all_matches, every_match, has_text, is_call, lemma_call_gives, lemma_each_matched,
@@ -144,7 +147,11 @@ fn case_of(text: &str) -> Letters {
         }
     }
     if beyond {
-        Letters::Either("free_text_case", crate::words::Case::Ascii, crate::words::Case::Simple)
+        Letters::Either(
+            "free_text_case",
+            crate::words::Case::Ascii,
+            crate::words::Case::Simple,
+        )
     } else {
         Letters::Known(crate::words::Case::Simple)
     }
@@ -453,7 +460,13 @@ impl Lower<'_, '_> {
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::in_a_row(q, of, terms(parts@), case.case(q))),
     )]
-    fn in_a_row(&self, of: Searched, parts: &[Vec<Letter>], case: Letters, at: ByteSpan) -> Predicate {
+    fn in_a_row(
+        &self,
+        of: Searched,
+        parts: &[Vec<Letter>],
+        case: Letters,
+        at: ByteSpan,
+    ) -> Predicate {
         if parts.len() == 1 {
             let read = self.reads(of, at);
             let each = self.each_word(read, true, at);
@@ -539,10 +552,21 @@ impl Lower<'_, '_> {
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::between_words(q, of, term@, any@, case.case(q))),
     )]
-    fn between_words(&self, of: Searched, term: &[Letter], any: &str, case: Letters, at: ByteSpan) -> Predicate {
+    fn between_words(
+        &self,
+        of: Searched,
+        term: &[Letter],
+        any: &str,
+        case: Letters,
+        at: ByteSpan,
+    ) -> Predicate {
         let read = self.reads(of, at);
         let own = scan::expression(term, any, r"(?-i:[^\p{L}\p{M}\p{N}])");
-        let patterns = vec![between(r"(?:^|(?-i:[^\p{L}\p{M}\p{N}_]))", &own, r"(?:(?-i:[^\p{L}\p{M}\p{N}_])|$)")];
+        let patterns = vec![between(
+            r"(?:^|(?-i:[^\p{L}\p{M}\p{N}_]))",
+            &own,
+            r"(?:(?-i:[^\p{L}\p{M}\p{N}_])|$)",
+        )];
         let r = self.takes(read, Asking::Regex(false), case, &patterns, at);
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::between_words(q, of, term@, any@, case.case(q))) by {
@@ -784,13 +808,7 @@ spec fn in_order(q: Asked, parts: Seq<Seq<Letter>>, case: Case, v: Value) -> boo
 }
 
 /// What is asked of one pattern alone.
-pub proof fn lemma_one_pattern(
-    q: Asked,
-    asks: Asking,
-    case: Case,
-    patterns: Seq<String>,
-    v: Value,
-)
+pub proof fn lemma_one_pattern(q: Asked, asks: Asking, case: Case, patterns: Seq<String>, v: Value)
     requires
         patterns.len() == 1,
     ensures
@@ -884,11 +902,10 @@ proof fn lemma_joined_worth(w: World, call: Term, given: Seq<Term>, at: Scope, v
         worth(w, given[0], at, own_matches(word(), v)),
         worth(w, given[1], at, Value::Str(" "@)),
         forall|x: means::Term| #[trigger]
-            says_term(call.formal(), x) ==> (x matches means::Term::Call(f, xs, false)
-                && terms_say(crate::made::each(given), xs) && says_function(
-                call_json("join"@, crate::made::each(given)),
-                f,
-            )),
+            says_term(call.formal(), x) ==> (x matches means::Term::Call(f, xs, false) && terms_say(
+                crate::made::each(given),
+                xs,
+            ) && says_function(call_json("join"@, crate::made::each(given)), f)),
     ensures
         worth(w, call, at, matches_joined(word(), v, " "@)),
 {

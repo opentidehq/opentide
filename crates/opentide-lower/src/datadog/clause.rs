@@ -23,15 +23,15 @@ use super::bounds::views;
 use super::fields::{other_key, same};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked, field_of, key_of, other, text_in, value_of};
+use super::place::Lower;
 #[cfg(verus_keep_ghost)]
 use super::place::each_when;
-use super::place::Lower;
-use super::scan::{self, Letter};
 #[cfg(verus_keep_ghost)]
 use super::scan::terms;
-use super::values::{Leaf, leaf};
+use super::scan::{self, Letter};
 #[cfg(verus_keep_ghost)]
 use super::values::named;
+use super::values::{Leaf, leaf};
 use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -129,7 +129,12 @@ pub fn plain(name: Option<&str>, of: &[Written]) -> Option<Vec<Vec<Letter>>> {
     ensures
         views(r@) =~= meaning::bound(low, *from) + meaning::bound(high, *to),
 )]
-fn ends(low: Sign, from: &opentide_datadog::reading::Bound, high: Sign, to: &opentide_datadog::reading::Bound) -> Vec<Bound> {
+fn ends(
+    low: Sign,
+    from: &opentide_datadog::reading::Bound,
+    high: Sign,
+    to: &opentide_datadog::reading::Bound,
+) -> Vec<Bound> {
     let mut out: Vec<Bound> = Vec::new();
     if !same(&from.text, "*") {
         out.push(bound(low, from));
@@ -161,7 +166,13 @@ impl Lower<'_, '_> {
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, in_networks(value_of(q, name@), blocks@)),
     )]
-    fn networks(&self, name: &str, blocks: &[String], places: &[ByteSpan], at: ByteSpan) -> Predicate {
+    fn networks(
+        &self,
+        name: &str,
+        blocks: &[String],
+        places: &[ByteSpan],
+        at: ByteSpan,
+    ) -> Predicate {
         let field = self.field(name, at);
         let values = self.texts(blocks, places, at);
         let op = Op::Cidr;
@@ -200,7 +211,13 @@ impl Lower<'_, '_> {
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::cidr_holds(q, *field, blocks@, at)),
     )]
-    fn cidr(&self, field: &Field, blocks: &[String], places: &[ByteSpan], at: ByteSpan) -> Predicate {
+    fn cidr(
+        &self,
+        field: &Field,
+        blocks: &[String],
+        places: &[ByteSpan],
+        at: ByteSpan,
+    ) -> Predicate {
         let Some(name) = target(field) else {
             return self.boxed("CIDR", Why::Closed, at);
         };
@@ -376,7 +393,13 @@ impl Lower<'_, '_> {
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::clause_holds(q, *field, *value, depth as nat)),
     )]
-    fn field_clause(&self, field: &Field, value: &Written, depth: usize, at: ByteSpan) -> Predicate {
+    fn field_clause(
+        &self,
+        field: &Field,
+        value: &Written,
+        depth: usize,
+        at: ByteSpan,
+    ) -> Predicate {
         let name = target(field);
         let word = match &name {
             Some(name) if same(name, "_exists_") => Some(false),
@@ -391,7 +414,7 @@ impl Lower<'_, '_> {
                     None => None,
                 };
                 self.asks(name, value, depth)
-            },
+            }
         };
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, meets, s, named_holds(q, *field, *value, depth as nat)) by {}
@@ -589,7 +612,8 @@ proof fn lemma_networks(q: Asked, how: How, v: Value, blocks: Seq<String>, given
     lemma_compared(given);
     let of = listed(v);
     let op = means::Op::Cidr;
-    assert forall|i: int, j: int| 0 <= i < of.len() && 0 <= j < given.len() implies #[trigger] decided(
+    assert forall|i: int, j: int|
+        0 <= i < of.len() && 0 <= j < given.len() implies #[trigger] decided(
         q.env,
         q.own,
         op,
@@ -612,11 +636,20 @@ proof fn lemma_networks(q: Asked, how: How, v: Value, blocks: Seq<String>, given
         true,
         false,
     ) == (exists|j: int|
-        0 <= j < blocks.len() && in_network(of[i], Value::Str((#[trigger] blocks[j])@)) is True) by {
+        0 <= j < blocks.len() && in_network(
+            of[i],
+            Value::Str((#[trigger] blocks[j])@),
+        ) is True) by {
         if exists|j: int|
-            0 <= j < blocks.len() && in_network(of[i], Value::Str((#[trigger] blocks[j])@)) is True {
+            0 <= j < blocks.len() && in_network(
+                of[i],
+                Value::Str((#[trigger] blocks[j])@),
+            ) is True {
             let j = choose|j: int|
-                0 <= j < blocks.len() && in_network(of[i], Value::Str((#[trigger] blocks[j])@)) is True;
+                0 <= j < blocks.len() && in_network(
+                    of[i],
+                    Value::Str((#[trigger] blocks[j])@),
+                ) is True;
             assert(decided(q.env, q.own, op, Case::Exact, None, of[i], given[j], true));
         }
     }

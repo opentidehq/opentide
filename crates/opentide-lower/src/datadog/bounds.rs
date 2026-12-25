@@ -29,9 +29,9 @@ use super::meaning::{
     value_of, within,
 };
 use super::number::{self, Operand};
+use super::place::{Lower, several, unknown_of};
 #[cfg(verus_keep_ghost)]
 use super::place::{each_when, formals};
-use super::place::{Lower, several, unknown_of};
 #[cfg(verus_keep_ghost)]
 use super::words::each_meets;
 use crate::form::{Constant, Op, Predicate, Term, Value as _};
@@ -192,7 +192,15 @@ impl Lower<'_, '_> {
                 self.fits(q, w, s) && worth(w, of, s, v) && worth(w, than, s, b) && one(b) == b && !(b is List) ==>
                     true_when(w, r, s, if alone { so(sign, number, v, b) } else { exists|i: int| 0 <= i < listed(one(v)).len() && so(sign, number, #[trigger] listed(one(v))[i], b) }),
     )]
-    fn stands(&self, of: Term, alone: bool, sign: Sign, than: Term, number: bool, at: ByteSpan) -> Predicate {
+    fn stands(
+        &self,
+        of: Term,
+        alone: bool,
+        sign: Sign,
+        than: Term,
+        number: bool,
+        at: ByteSpan,
+    ) -> Predicate {
         let op = op_of(sign);
         let values = vec![than];
         proof_decl! { let ghost (given, asked) = (values@, op); }
@@ -226,7 +234,11 @@ impl Lower<'_, '_> {
         }
         let first = Predicate::test(of, op, values, Truth::False);
         proof_decl! { let ghost start = first.formal(); }
-        let second = if number { first.converted(As::Number) } else { first };
+        let second = if number {
+            first.converted(As::Number)
+        } else {
+            first
+        };
         proof_decl! { let ghost then = second.formal(); }
         let made = second.elements(Elements::Whole);
         let r = self.at(made, at);
@@ -331,8 +343,8 @@ proof fn lemma_alone(
         says(r, p),
         given.len() == 1,
     ensures
-        p matches means::Predicate::Test(t) && says_term(of.formal(), t.test) && t.values.len()
-            == 1 && says_term(given[0].formal(), t.values[0]) && crate::made::op_says(op, t.op)
+        p matches means::Predicate::Test(t) && says_term(of.formal(), t.test) && t.values.len() == 1
+            && says_term(given[0].formal(), t.values[0]) && crate::made::op_says(op, t.op)
             && crate::made::case_says(op, t.case) && is_alone(t, number),
 {
     letters!["match" "as" "elements" "negated" "both_missing" "from" "at" "via" "written" "test" "op" "values" "missing" "case"
@@ -600,7 +612,8 @@ proof fn lemma_readings(q: Asked, name: Text, bounds: Seq<(Sign, Text)>)
         assert(read_within(q, name, bounds, how[r]));
         assert(r == 0 || r == 1);
     }
-    assert forall|r: int| 0 <= r < how.len() && read_within(q, name, bounds, #[trigger] how[r]) implies column_within(
+    assert forall|r: int|
+        0 <= r < how.len() && read_within(q, name, bounds, #[trigger] how[r]) implies column_within(
         q,
         name,
         bounds,
@@ -733,7 +746,15 @@ impl Lower<'_, '_> {
                 self.fits(q, w, s) && worth(w, of, s, v) ==>
                     true_when(w, r, s, if alone { within(q, name@, (bound.sign, bound.text@), how.means(), v) } else { exists|i: int| 0 <= i < listed(one(v)).len() && within(q, name@, (bound.sign, bound.text@), how.means(), #[trigger] listed(one(v))[i]) }),
     )]
-    fn within_one(&self, name: &str, of: Term, alone: bool, bound: &Bound, how: Reads, at: ByteSpan) -> Predicate {
+    fn within_one(
+        &self,
+        name: &str,
+        of: Term,
+        alone: bool,
+        bound: &Bound,
+        how: Reads,
+        at: ByteSpan,
+    ) -> Predicate {
         let operand = number::operand(&bound.text);
         proof! { lemma_unit(bound.text@, 0); }
         let as_number = matches!(how, Reads::Number);
@@ -988,8 +1009,7 @@ proof fn lemma_one_bound(q: Asked, name: Text, bounds: Seq<Bound>, how: Reading)
     assert forall|i: int| 0 <= i < of.len() implies all_within(q, name, all, how, #[trigger] of[i])
         == within(q, name, all[0], how, of[i]) by {}
     if read_within(q, name, all, how) {
-        let i = choose|i: int|
-            0 <= i < of.len() && all_within(q, name, all, how, #[trigger] of[i]);
+        let i = choose|i: int| 0 <= i < of.len() && all_within(q, name, all, how, #[trigger] of[i]);
         assert(within(q, name, all[0], how, of[i]));
     }
 }

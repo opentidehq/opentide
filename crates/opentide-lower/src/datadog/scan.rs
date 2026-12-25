@@ -615,10 +615,12 @@ fn in_word(of: Letter) -> bool {
     }
     match shown(of) {
         None => false,
-        Some(c) => c == '_' || {
-            let (kind, _) = category(c);
-            kind == 'L' || kind == 'M' || kind == 'N'
-        },
+        Some(c) => {
+            c == '_' || {
+                let (kind, _) = category(c);
+                kind == 'L' || kind == 'M' || kind == 'N'
+            }
+        }
     }
 }
 

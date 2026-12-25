@@ -477,9 +477,7 @@ pub open spec fn word() -> Text {
 /// The words of a text that a pattern is held to: each match of [`word`].
 pub open spec fn words_in(s: Text) -> Seq<Text> {
     match regex_matches(Dialect::Pcre, word(), Seq::empty(), Case::Exact, Matches::Groups, s) {
-        Some(found) => captured(found, CaptureGroup::Number(0)).map_values(
-            |v: Value| v->Str_0,
-        ),
+        Some(found) => captured(found, CaptureGroup::Number(0)).map_values(|v: Value| v->Str_0),
         None => Seq::empty(),
     }
 }
@@ -528,10 +526,8 @@ pub open spec fn is_one_of(of: Letter, all: Text) -> bool {
 
 /// Whether a character of a term is inside a word: "`my.friend` is one word".
 pub open spec fn inside(of: Seq<Letter>, i: int) -> bool {
-    in_word(of[i]) || (0 < i < of.len() - 1 && ((is_one_of(
-        of[i],
-        seq!['.', ':', '\'', '’', '·'],
-    ) && is_letter(of[i - 1]) && is_letter(of[i + 1])) || (is_one_of(
+    in_word(of[i]) || (0 < i < of.len() - 1 && ((is_one_of(of[i], seq!['.', ':', '\'', '’', '·'])
+        && is_letter(of[i - 1]) && is_letter(of[i + 1])) || (is_one_of(
         of[i],
         seq!['.', ',', ';', '\'', '’'],
     ) && is_digit(of[i - 1]) && is_digit(of[i + 1]))))
@@ -636,7 +632,12 @@ pub open spec fn in_a_row(q: Asked, of: Searched, parts: Seq<Seq<Letter>>, case:
                         pattern(parts[0], case),
                     )
             } else {
-                words_in(s).len() > 0 && matches(row_of(parts), case, false, joined(words_in(s), " "@))
+                words_in(s).len() > 0 && matches(
+                    row_of(parts),
+                    case,
+                    false,
+                    joined(words_in(s), " "@),
+                )
             },
     )
 }
@@ -645,8 +646,7 @@ pub open spec fn in_a_row(q: Asked, of: Searched, parts: Seq<Seq<Letter>>, case:
 pub open spec fn anywhere(q: Asked, of: Searched, term: Seq<Letter>, case: Case) -> bool {
     some_text(
         searched(q, of),
-        |s: Text|
-            glob(fold(case, s), seq![Piece::Run] + pattern(term, case) + seq![Piece::Run]),
+        |s: Text| glob(fold(case, s), seq![Piece::Run] + pattern(term, case) + seq![Piece::Run]),
     )
 }
 
@@ -663,7 +663,11 @@ pub open spec fn between_words(
         searched(q, of),
         |s: Text|
             matches(
-                r"(?:^|(?-i:[^\p{L}\p{M}\p{N}_]))"@ + expression(term, any, r"(?-i:[^\p{L}\p{M}\p{N}])"@) + r"(?:(?-i:[^\p{L}\p{M}\p{N}_])|$)"@,
+                r"(?:^|(?-i:[^\p{L}\p{M}\p{N}_]))"@ + expression(
+                    term,
+                    any,
+                    r"(?-i:[^\p{L}\p{M}\p{N}])"@,
+                ) + r"(?:(?-i:[^\p{L}\p{M}\p{N}_])|$)"@,
                 case,
                 false,
                 s,
@@ -751,7 +755,11 @@ pub open spec fn free_letters(q: Asked, term: Seq<Letter>, at: ByteSpan) -> bool
     } else if !self::has(term, '!') {
         has_term(q, term, phrase)
     } else if one_bang(term) {
-        has_term(q, term.take(bang(term)), false) && !self::has_term(q, term.skip(bang(term) + 1), false)
+        has_term(q, term.take(bang(term)), false) && !self::has_term(
+            q,
+            term.skip(bang(term) + 1),
+            false,
+        )
     } else {
         unsaid(q, "!"@, at)
     }

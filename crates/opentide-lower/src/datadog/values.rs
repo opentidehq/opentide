@@ -20,15 +20,15 @@ use super::fields::{a_tag, other_key, same};
 use super::letters::{is_lower, is_upper};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked, is_tag, key_of, other, some_text, value_case, value_of};
+use super::place::Lower;
 #[cfg(verus_keep_ghost)]
 use super::place::each_when;
-use super::place::Lower;
 use super::scan::{self, Letter};
 #[cfg(verus_keep_ghost)]
 use super::scan::{glob_of, lemma_glob_alone, terms};
+use super::words::Searched;
 #[cfg(verus_keep_ghost)]
 use super::words::lemma_same;
-use super::words::Searched;
 use crate::form::{Predicate, Why};
 #[cfg(verus_keep_ghost)]
 use crate::told::{true_when, worth};
@@ -240,7 +240,11 @@ impl Lower<'_, '_> {
         let (wild, question) = wildcards(values);
         let case = value_letters(name, values);
         let field = self.field(name, at);
-        let (asks, how) = if wild { (Asking::Glob, Written::Glob) } else { (Asking::Same, Written::Text) };
+        let (asks, how) = if wild {
+            (Asking::Glob, Written::Glob)
+        } else {
+            (Asking::Same, Written::Text)
+        };
         let texts = write(values, how);
         let test = self.takes(field, asks, case, &texts, at);
         proof! {
@@ -562,7 +566,11 @@ fn both_ways(of: &[Vec<Letter>]) -> (Vec<Vec<Letter>>, Vec<Vec<Letter>>, bool) {
         let one = &of[i];
         let own = scan::glued(one);
         without.push(scan::grouped(one));
-        with.push(if own { scan::as_characters(one) } else { scan::grouped(one) });
+        with.push(if own {
+            scan::as_characters(one)
+        } else {
+            scan::grouped(one)
+        });
         proof! { assert(own == meaning::glued(of@[i as int]@)); }
         glued = glued || own;
         i += 1;
@@ -699,13 +707,7 @@ proof fn lemma_written(
 }
 
 /// The values are written as what they are.
-proof fn lemma_column(
-    q: Asked,
-    name: Text,
-    values: Seq<Seq<Letter>>,
-    how: Written,
-    asks: Asking,
-)
+proof fn lemma_column(q: Asked, name: Text, values: Seq<Seq<Letter>>, how: Written, asks: Asking)
     requires
         ({
             let wild = exists|i: int| 0 <= i < values.len() && meaning::wild(#[trigger] values[i]);

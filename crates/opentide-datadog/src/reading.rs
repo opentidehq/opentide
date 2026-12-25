@@ -428,8 +428,14 @@ mod tests {
             ("a b OR c", "((term a and term b) or term c)"),
             ("a && b || c", "((term a and term b) or term c)"),
             ("a (b OR c)", "(term a and (term b or term c))"),
-            ("a OR (b OR (c)) OR d", "(term a or term b or term c or term d)"),
-            ("((a AND b) c) d", "(term a and term b and term c and term d)"),
+            (
+                "a OR (b OR (c)) OR d",
+                "(term a or term b or term c or term d)",
+            ),
+            (
+                "((a AND b) c) d",
+                "(term a and term b and term c and term d)",
+            ),
             ("-a", "not term a"),
             ("!a", "not term a"),
             ("NOT a", "not term a"),
@@ -446,7 +452,10 @@ mod tests {
                 "@a:(x OR (y OR -z) OR (u v))",
                 "@a = (term x or term y or not term z or (term u and term v))",
             ),
-            ("@a:(x y (z w))", "@a = (term x and term y and term z and term w)"),
+            (
+                "@a:(x y (z w))",
+                "@a = (term x and term y and term z and term w)",
+            ),
             ("@a:(!x)", "@a = not term x"),
             ("@a:>5", "@a = Gt 5"),
             ("@a:>=5ms", "@a = Ge 5ms"),

@@ -107,7 +107,12 @@ pub fn lower(query: &str, surface: Surface) -> Result<Lowered, Refused> {
             &&& keeps(it.module@.plans["main"@], query@, surface, *part)
         },
 )]
-fn alerting(s: Session<'_>, query: &str, surface: Surface, part: &Part) -> Result<Lowered, Refused> {
+fn alerting(
+    s: Session<'_>,
+    query: &str,
+    surface: Surface,
+    part: &Part,
+) -> Result<Lowered, Refused> {
     let lower = Lower {
         s: &s,
         query,

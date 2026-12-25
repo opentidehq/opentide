@@ -102,12 +102,7 @@ pub proof fn lemma_several_tell(w: World, p: means::Predicate, id: Text, at: Sco
 }
 
 /// A term that is one of several is read as that.
-pub proof fn lemma_one_term_of_several(
-    j: formal::Json,
-    id: Text,
-    of: Seq<Term>,
-    x: means::Term,
-)
+pub proof fn lemma_one_term_of_several(j: formal::Json, id: Text, of: Seq<Term>, x: means::Term)
     requires
         is_open(j, id, of.map_values(|one: Term| one.formal())),
         forall|k: Text|
@@ -566,7 +561,9 @@ pub proof fn lemma_joined(e: Env, pattern: Text, v: Value, by: Text, args: Seq<V
         args == seq![own_matches(pattern, v), Value::Str(by)],
     ensures
         forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
-            call(e, means::Function::Join, args, false, inner) == Ok::<Value, Stop>(matches_joined(pattern, v, by)),
+            call(e, means::Function::Join, args, false, inner) == Ok::<Value, Stop>(
+                matches_joined(pattern, v, by),
+            ),
 {
     reveal(call);
     reveal(function);
@@ -708,12 +705,13 @@ pub proof fn lemma_some_match(pattern: Text, v: Value, is: spec_fn(Text) -> bool
             assert(!list(left[i]));
         }
         lemma_flat(left);
-        assert(has_text(all, is) == exists|i: int| 0 <= i < left.len() && so(#[trigger] left[i])) by {
+        assert(has_text(all, is) == exists|i: int| 0 <= i < left.len() && so(#[trigger] left[i]))
+            by {
             if has_text(all, is) {
                 let i = choose|i: int|
-                    0 <= i < listed(one(all)).len() && (as_text(#[trigger] listed(one(all))[i]) matches Some(
-                        s,
-                    ) && is(s));
+                    0 <= i < listed(one(all)).len() && (as_text(
+                        #[trigger] listed(one(all))[i],
+                    ) matches Some(s) && is(s));
                 assert(so(left[i]));
             }
             if exists|i: int| 0 <= i < left.len() && so(#[trigger] left[i]) {
@@ -808,16 +806,16 @@ pub proof fn lemma_leaves_are_flat(v: Value)
     match v {
         Value::List(items) => {
             let all = leaves_of(items);
-            assert forall|i: int, j: int| 0 <= i < all.len() && 0 <= j < all[i].len() implies !(
-            (#[trigger] all[i][j]) is List) by {
+            assert forall|i: int, j: int| 0 <= i < all.len() && 0 <= j < all[i].len() implies !((
+            #[trigger] all[i][j]) is List) by {
                 lemma_leaves_are_flat(items[i]);
             }
             lemma_flattened(all, list);
         },
         Value::Map(items) => {
             let all = leaves_under(items);
-            assert forall|i: int, j: int| 0 <= i < all.len() && 0 <= j < all[i].len() implies !(
-            (#[trigger] all[i][j]) is List) by {
+            assert forall|i: int, j: int| 0 <= i < all.len() && 0 <= j < all[i].len() implies !((
+            #[trigger] all[i][j]) is List) by {
                 lemma_leaves_are_flat(items[i].1);
             }
             lemma_flattened(all, list);

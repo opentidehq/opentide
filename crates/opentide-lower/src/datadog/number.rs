@@ -12,9 +12,7 @@ use opentide_semantics::number::is_finite;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Value, two_to};
 #[cfg(verus_keep_ghost)]
-use vstd::arithmetic::div_mod::{
-    lemma_fundamental_div_mod, lemma_fundamental_div_mod_converse,
-};
+use vstd::arithmetic::div_mod::{lemma_fundamental_div_mod, lemma_fundamental_div_mod_converse};
 #[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
@@ -163,7 +161,11 @@ fn characters(of: &str) -> Vec<char> {
 )]
 fn has_digits(text: &str) -> bool {
     let all = characters(text);
-    let from = if !all.is_empty() && all[0] == '-' { 1 } else { 0 };
+    let from = if !all.is_empty() && all[0] == '-' {
+        1
+    } else {
+        0
+    };
     proof_decl! { let ghost digits = meaning::unsigned(text@); }
     proof! { assert(digits =~= text@.skip(from as int)); }
     if from >= all.len() || !all[from].is_ascii_digit() {

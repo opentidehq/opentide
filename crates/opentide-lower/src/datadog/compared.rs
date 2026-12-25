@@ -33,9 +33,9 @@ use crate::form::Value as _;
 use crate::form::{Choice, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, case_says, op_says, open_json, says, says_term};
+use crate::tested::{How, tested};
 #[cfg(verus_keep_ghost)]
 use crate::tested::{asking, beside, comes_to, decided, lemma_made_so_tells, made_so, passes};
-use crate::tested::{How, tested};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_compared, lemma_text_worth, tells, true_when, worth};
 use crate::words::{As, Case, Dialect, Span, Truth, Wildcards, WordPart};
@@ -165,8 +165,11 @@ proof fn lemma_decided(q: Asked, asks: Asking, op: means::Op, case: Case, a: Val
         },
         Some(s) => {
             let to = opentide_semantics::test::conversion(op, Some(As::Str));
-            assert(opentide_semantics::test::converted(to, one(a), one(b)) == Some((Value::Str(s), b)));
-            assert(asks is Same ==> compare(q.env, q.own, p, a, b) == opentide_semantics::test::said(fold(case, s) == fold(case, v)));
+            assert(opentide_semantics::test::converted(to, one(a), one(b)) == Some(
+                (Value::Str(s), b),
+            ));
+            assert(asks is Same ==> compare(q.env, q.own, p, a, b)
+                == opentide_semantics::test::said(fold(case, s) == fold(case, v)));
         },
     }
 }
@@ -212,13 +215,7 @@ spec fn read_as(asks: Asking, op: means::Op) -> bool {
 
 /// How such a test is put together.
 spec fn usual() -> How {
-    How {
-        all: false,
-        every: None,
-        converted: Some(As::Str),
-        negated: false,
-        missing: Truth::False,
-    }
+    How { all: false, every: None, converted: Some(As::Str), negated: false, missing: Truth::False }
 }
 
 /// Whether it passes is what is asked of one of the texts.
@@ -401,7 +398,14 @@ impl Lower<'_, '_> {
             forall|q: Asked, w: World, s: Scope, v: Value| #![trigger self.fits(q, w, s), worth(w, of, s, v)]
                 self.fits(q, w, s) && worth(w, of, s, v) ==> true_when(w, r, s, some_text(v, |t: Text| one_takes(q, asks, case.case(q), values@, t))),
     )]
-    pub fn takes(&self, of: Term, asks: Asking, case: Letters, values: &[String], at: ByteSpan) -> Predicate {
+    pub fn takes(
+        &self,
+        of: Term,
+        asks: Asking,
+        case: Letters,
+        values: &[String],
+        at: ByteSpan,
+    ) -> Predicate {
         let terms = self.texts(values, &[], at);
         let op = asks.op(case);
         let how = How {
