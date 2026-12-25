@@ -1031,6 +1031,10 @@ pub struct Variant {
     pub faults: Vec<Fault>,
 }
 
+/// What the tenants of one variant share: the rule's entries by index, the
+/// file's by name, and the source of the rule a Sysdig block tunes.
+type Shared<'s> = (Vec<usize>, Vec<String>, Option<&'s str>);
+
 /// The queries of a block for `tenants`, one for each distinct set of entries
 /// that apply on `date` (exclusions 1.0, "The language server"): tenants with
 /// one set, and one source of the rule a Sysdig block tunes, share one compile. With no tenant, the query of the entries that
@@ -1049,7 +1053,7 @@ pub fn variants(
     } else {
         tenants
     };
-    let mut sets: IndexMap<(Vec<usize>, Vec<String>, Option<&str>), Vec<&String>> = IndexMap::new();
+    let mut sets: IndexMap<Shared<'_>, Vec<&String>> = IndexMap::new();
     for tenant in tenants {
         let (own, file) = applicable(exclusions, shared, tenant, date);
         let key = (
