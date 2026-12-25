@@ -1,0 +1,279 @@
+# Where the lists differ from Appendix A of RFC 0044, and why. One entry for each set, option,
+# alias, tool or field that differs; `cargo xtask robustness check` fails on one without an entry,
+# and on an entry that excuses nothing.
+
+[[changes]]
+file = "programs"
+name = "App-V injector"
+system = "windows"
+why = "Cited LOLBAS; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: mavinject32.exe, mavinject64.exe. One name was left, so the set is gone."
+
+[[changes]]
+file = "programs"
+name = "Netcat"
+system = "linux"
+why = "Cited GTFOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: socat2. Gone as wrong: netcat.openbsd. Debian installs nc.openbsd and links nc and netcat to it. Gone as wrong: netcat.traditional. Debian installs nc.traditional and links nc and netcat to it."
+
+[[changes]]
+file = "programs"
+name = "Unix shells"
+system = "linux"
+why = "Cited GTFOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none."
+
+[[changes]]
+file = "programs"
+name = "awk"
+system = "linux"
+why = "Cited GTFOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none."
+
+[[changes]]
+file = "programs"
+name = "C compilers"
+system = "linux"
+why = "Cited GTFOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none."
+
+[[changes]]
+file = "programs"
+name = "Print a file"
+system = "linux"
+why = "Cited GTFOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none."
+
+[[changes]]
+file = "programs"
+name = "Edit a file"
+system = "linux"
+why = "Cited GTFOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none."
+
+[[changes]]
+file = "programs"
+name = "Hex dumps"
+system = "linux"
+why = "Cited GTFOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none."
+
+[[changes]]
+file = "programs"
+name = "Copy to or from another host"
+system = "any"
+why = "Cited GTFOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none."
+
+[[changes]]
+file = "programs"
+name = "Trace or read another process"
+system = "linux"
+why = "Cited GTFOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none."
+
+[[changes]]
+file = "programs"
+name = "Web server processes"
+system = "linux"
+why = "Cited elastic/detection-rules; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: php-fcgi, sw-engine-fpm, php-cgi.cagefs, roadrunner."
+
+[[changes]]
+file = "programs"
+name = "Web server processes"
+system = "windows"
+why = "Cited elastic/detection-rules; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: ws_tomcatservice.exe, umworkerprocess.exe, roadrunner.exe, unitd.exe, openresty.exe. Gone as wrong: phpdbg.exe. it is a debugger, not a web server."
+
+[[changes]]
+file = "programs"
+name = "Script languages"
+system = "any"
+why = "Cited GTFOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none."
+
+[[changes]]
+file = "programs"
+name = "Programs that open a reverse shell"
+system = "linux"
+why = "Cited GTFOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: jjs, jrunscript."
+
+[[changes]]
+file = "programs"
+name = "Download a file"
+system = "linux"
+why = "Cited GTFOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: whois. Gone as wrong: dpkg. its manual says that another program has to download the packages."
+
+[[changes]]
+file = "programs"
+name = "Send a file out"
+system = "linux"
+why = "Cited GTFOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: whois, finger."
+
+[[changes]]
+file = "programs"
+name = "Chat programs"
+system = "any"
+why = "Cited SigmaHQ/sigma; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: webex.exe."
+
+[[changes]]
+file = "programs"
+name = "Download a file"
+system = "macos"
+why = "Cited LOOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: nscurl, osascript. With one core name left it cannot give a finding, so it is `lookup`."
+
+[[changes]]
+file = "programs"
+name = "Create or change a user"
+system = "macos"
+why = "Cited LOOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none. Gone as wrong: dscacheutil. it reads and clears a cache, and changes no user."
+
+[[changes]]
+file = "programs"
+name = "Read passwords"
+system = "macos"
+why = "Cited LOOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: sqlite3, dscl, sysadminctl."
+
+[[changes]]
+file = "programs"
+name = "Load an agent or a daemon"
+system = "macos"
+why = "Cited LOOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: sfltool."
+
+[[changes]]
+file = "programs"
+name = "Edit a plist"
+system = "macos"
+why = "Cited LOOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: cp."
+
+[[changes]]
+file = "programs"
+name = "Take a screenshot"
+system = "macos"
+why = "Cited LOOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: osascript. With one core name left it cannot give a finding, so it is `lookup`."
+
+[[changes]]
+file = "programs"
+name = "Turn off Gatekeeper"
+system = "macos"
+why = "Cited LOOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: profiles. Gone as wrong: csrutil. it turns off System Integrity Protection, not Gatekeeper. Gone as wrong: tccutil. it resets privacy permissions, not Gatekeeper."
+
+[[changes]]
+file = "programs"
+name = "Pack files"
+system = "macos"
+why = "Cited LOOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none."
+
+[[changes]]
+file = "programs"
+name = "System information"
+system = "macos"
+why = "Cited LOOBins; now cites the makers' own pages, or MITRE ATT&CK where they have none."
+
+[[changes]]
+file = "programs"
+name = "Download a file"
+system = "windows"
+why = "Cited LOLBAS; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: certreq.exe, certoc.exe, desktopimgdownldr.exe, extrac32.exe, hh.exe, imewdbld.exe, installutil.exe, ldifde.exe, makecab.exe, mpcmdrun.exe, msedge.exe, printbrm.exe, replace.exe, xwizard.exe, cmdl32.exe, configsecuritypolicy.exe, wsl.exe."
+
+[[changes]]
+file = "programs"
+name = "Run a DLL"
+system = "windows"
+why = "Cited LOLBAS; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: certoc.exe, xwizard.exe, rasautou.exe."
+
+[[changes]]
+file = "programs"
+name = "Run a script file"
+system = "windows"
+why = "Cited LOLBAS; now cites the makers' own pages, or MITRE ATT&CK where they have none."
+
+[[changes]]
+file = "programs"
+name = ".NET tools that run code"
+system = "windows"
+why = "Cited LOLBAS; now cites the makers' own pages, or MITRE ATT&CK where they have none."
+
+[[changes]]
+file = "programs"
+name = "Compile code"
+system = "windows"
+why = "Cited LOLBAS; now cites the makers' own pages, or MITRE ATT&CK where they have none. Gone as wrong: cvtres.exe. it converts resource files and compiles no code."
+
+[[changes]]
+file = "programs"
+name = "Start a program through another one"
+system = "windows"
+why = "Cited LOLBAS; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: appvlp.exe. Gone as wrong: waitfor.exe. it sends or waits for a signal, and starts no program."
+
+[[changes]]
+file = "programs"
+name = "Change the registry"
+system = "windows"
+why = "Cited LOLBAS; now cites the makers' own pages, or MITRE ATT&CK where they have none."
+
+[[changes]]
+file = "programs"
+name = "Dump a process's memory"
+system = "windows"
+why = "Cited LOLBAS; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: dump64.exe, rdrleakdiag.exe, tttracer.exe."
+
+[[changes]]
+file = "programs"
+name = "Copy the Active Directory database"
+system = "windows"
+why = "Cited LOLBAS; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: wmic.exe."
+
+[[changes]]
+file = "programs"
+name = "Copy a file that is in use"
+system = "windows"
+why = "Cited LOLBAS; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: extrac32.exe, expand.exe, print.exe, robocopy.exe."
+
+[[changes]]
+file = "programs"
+name = "Copy files"
+system = "windows"
+why = "Cited LOLBAS; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: print.exe, colorcpl.exe, makecab.exe, tar.exe."
+
+[[changes]]
+file = "programs"
+name = "Wipe free space or a disk"
+system = "windows"
+why = "Cited LOLBAS; now cites the makers' own pages, or MITRE ATT&CK where they have none. Gone as wrong: fsutil.exe. it zeroes a range of one file, not free space or a disk."
+
+[[changes]]
+file = "programs"
+name = "Programs that raise themselves"
+system = "windows"
+why = "Cited LOLBAS; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: iscsicpl.exe, odbcad32.exe, eudcedit.exe, changepk.exe, msconfig.exe, perfmon.exe, colorcpl.exe."
+
+[[changes]]
+file = "programs"
+name = "Office programs that start others"
+system = "windows"
+why = "Cited SigmaHQ/sigma; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: fltldr.exe."
+
+[[changes]]
+file = "programs"
+name = "PDF readers that start others"
+system = "windows"
+why = "Cited elastic/detection-rules; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: foxitpdfreader.exe, rdrcef.exe, acrocef.exe."
+
+[[changes]]
+file = "programs"
+name = "Browsers"
+system = "any"
+why = "Cited elastic/detection-rules; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: microsoftedge.exe, comet.exe. Gone as wrong: tor.exe. it is the network service, not the browser."
+
+[[changes]]
+file = "programs"
+name = "Archivers that start a file"
+system = "windows"
+why = "Cited elastic/detection-rules; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: winzip32.exe, winzip64.exe, explorer.exe."
+
+[[changes]]
+file = "programs"
+name = "Coding agents and local models"
+system = "any"
+why = "Cited elastic/detection-rules; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: text-generation-webui, lm_studio."
+
+[[changes]]
+file = "places"
+name = "Places a user can write to"
+system = "windows"
+why = "Cited api0cradle/UltimateAppLockerByPassList; now cites the makers' own pages, or MITRE ATT&CK where they have none. No such page shows that these do the job, so they are gone: \\PerfLogs\\, \\$Recycle.Bin\\, \\Windows\\SysWOW64\\Tasks\\, \\Windows\\debug\\WIA\\, \\Intel\\, \\Users\\Default\\."
+
+[[changes]]
+file = "programs"
+name = "Sysinternals cpustres"
+system = "windows"
+why = "https://live.sysinternals.com/ has it."

@@ -23,6 +23,7 @@ Commands:
   bench              Run the benchmarks against their budgets (UC-0.8, #806)
   throughput         Count each language's parse and analysis in instructions (callgrind) and hold them to tests/bench/instructions.toml (#1571, ADR 0014)
   vocab              The vocabularies: sync, generate and ingest (UC-1.6, #812); `vocab --help` lists the commands
+  robustness         The lists of the evasion lints (data/catalogs/robustness): their rules, and what is new in their sources
   spec-fields        Check every model field's description against its row in the field tables of the specifications checkout
   stubs              Generate src/opentide/_native/models.pyi and sdk.pyi from the extension's introspection data (UC-1.9, #815; UC-5.2b, #837)
   fuzz               Build and run the coverage-guided fuzzing engine: `fuzz build`, `fuzz run TARGET`, `fuzz list` and `fuzz smoke` (ADR 0020, #2761)

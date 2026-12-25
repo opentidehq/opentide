@@ -7394,6 +7394,7 @@ dependencies = [
  "opentide-connectors",
  "opentide-core",
  "opentide-fuzz",
+ "opentide-lower",
  "opentide-lsp",
  "opentide-schema",
  "opentide-workspace",

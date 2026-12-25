@@ -1,0 +1,568 @@
+# Folders, registry keys, file types and addresses that belong together.
+# Read by crates/opentide-analysis/src/robustness.rs, for the evasion lints (specs/evasion.md, "The lists").
+# README.md in this folder says what each key means and how a row changes.
+
+[[sets]]
+name = "Script files"
+system = "windows"
+kind = "extension"
+relation = "job"
+names = 3
+core = [".vbs", ".js", ".hta", ".bat", ".cmd", ".ps1", ".wsf"]
+also = [
+    ".vbe", ".jse", ".wsh", ".sct", ".psm1", ".psd1", ".py", ".pyw", ".msh", ".msh1", ".msh2",
+    ".cpl", ".reg", ".scf", ".url",
+]
+sources = ["https://attack.mitre.org/techniques/T1059/"]
+
+[[sets]]
+name = "Programs and libraries"
+system = "windows"
+kind = "extension"
+relation = "job"
+level = "lookup"
+core = [".exe", ".dll", ".scr", ".com"]
+also = [".pif", ".cpl", ".ocx", ".sys", ".drv", ".ax", ".efi", ".mui", ".tsp", ".acm"]
+sources = ["https://learn.microsoft.com/windows/win32/debug/pe-format"]
+note = "All are PE files"
+
+[[sets]]
+name = "Archives"
+system = "any"
+kind = "extension"
+relation = "job"
+names = 2
+core = [".zip", ".rar", ".7z"]
+also = [
+    ".tar", ".gz", ".tgz", ".bz2", ".xz", ".cab", ".arj", ".lzh", ".ace", ".zst", ".z", ".iso",
+    ".img", ".uue", ".wim",
+]
+sources = ["https://attack.mitre.org/techniques/T1560/"]
+
+[[sets]]
+name = "Disk images"
+system = "any"
+kind = "extension"
+relation = "job"
+names = 2
+core = [".iso", ".img"]
+also = [".vhd", ".vhdx", ".dmg", ".wim", ".vmdk"]
+sources = ["https://attack.mitre.org/techniques/T1553/005/"]
+note = "Files inside do not always keep the mark of the web"
+
+[[sets]]
+name = "Office files with macros"
+system = "windows"
+kind = "extension"
+relation = "job"
+names = 2
+core = [".docm", ".xlsm", ".pptm"]
+also = [
+    ".dotm", ".xltm", ".potm", ".xlsb", ".xlam", ".ppam", ".ppsm", ".sldm", ".doc", ".xls", ".ppt",
+    ".xll", ".wll", ".rtf", ".accde", ".mde", ".slk", ".iqy",
+]
+sources = ["https://learn.microsoft.com/office/compatibility/office-file-format-reference"]
+
+[[sets]]
+name = "Web shells, by server"
+system = "any"
+kind = "extension"
+relation = "job"
+names = 3
+core = [".php", ".jsp", ".asp", ".aspx"]
+also = [
+    ".phtml", ".php3", ".php4", ".php5", ".php7", ".phar", ".inc", ".jspx", ".jspf", ".jsw", ".jsv",
+    ".war", ".ashx", ".asmx", ".ascx", ".asax", ".cshtml", ".vbhtml", ".soap", ".cfm", ".cgi",
+    ".pl",
+]
+sources = ["https://attack.mitre.org/techniques/T1505/003/"]
+
+[[sets]]
+name = "Files that open something else"
+system = "windows"
+kind = "extension"
+relation = "job"
+names = 2
+core = [".lnk", ".url"]
+also = [
+    ".scf", ".library-ms", ".searchconnector-ms", ".search-ms", ".website", ".pif",
+    ".settingcontent-ms", ".rdp",
+]
+sources = ["https://attack.mitre.org/techniques/T1204/002/"]
+
+[[sets]]
+name = "Keys and certificates"
+system = "any"
+kind = "extension"
+relation = "job"
+names = 3
+core = [".pem", ".pfx", ".key"]
+also = [
+    ".p12", ".ppk", ".jks", ".keystore", ".kdbx", ".crt", ".cer", ".der", ".p7b", ".gpg", ".asc",
+    ".ovpn", ".rdg",
+]
+sources = ["https://attack.mitre.org/techniques/T1552/004/"]
+
+[[sets]]
+name = "Memory dumps"
+system = "windows"
+kind = "extension"
+relation = "job"
+names = 2
+core = [".dmp"]
+also = [".mdmp", ".hdmp", ".dump"]
+sources = ["https://attack.mitre.org/techniques/T1003/001/"]
+
+[[sets]]
+name = "Databases"
+system = "any"
+kind = "extension"
+relation = "job"
+names = 2
+core = [".mdf", ".bak", ".sql"]
+also = [
+    ".ldf", ".ndf", ".dbf", ".mdb", ".accdb", ".sqlite", ".db", ".ora", ".myd", ".ibd", ".edb",
+    ".dmp",
+]
+sources = ["https://attack.mitre.org/techniques/T1486/"]
+
+[[sets]]
+name = "Places anyone can write to"
+system = "linux"
+kind = "path"
+relation = "job"
+names = 2
+core = ["/tmp/", "/var/tmp/", "/dev/shm/"]
+also = [
+    "/run/user/", "/run/shm/", "/var/run/", "/run/", "/var/lock/", "/run/lock/", "/var/crash/",
+    "/dev/mqueue/", "/var/spool/cron/", "/home/",
+]
+sources = ["https://refspecs.linuxfoundation.org/FHS_3.0/fhs/index.html"]
+
+[[sets]]
+name = "Places anyone can write to"
+system = "macos"
+kind = "path"
+relation = "job"
+names = 2
+core = ["/tmp/", "/private/tmp/", "/Users/Shared/"]
+also = [
+    "/var/tmp/", "/private/var/tmp/", "/var/folders/", "/private/var/folders/", "/Library/Caches/",
+    "/Volumes/",
+]
+sources = [
+    "https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/",
+]
+note = "/tmp is a link to /private/tmp. Agents log the second"
+
+[[sets]]
+name = "Places a user can write to"
+system = "windows"
+kind = "path"
+relation = "job"
+names = 3
+core = ["\\Temp\\", "\\Users\\Public\\", "\\AppData\\", "\\ProgramData\\"]
+also = [
+    "\\Downloads\\", "\\Desktop\\", "\\Documents\\", "\\Windows\\Tasks\\", "\\Windows\\Tracing\\",
+    "\\Windows\\System32\\Tasks\\", "\\Windows\\System32\\spool\\drivers\\color\\",
+    "\\Windows\\System32\\spool\\PRINTERS\\", "\\Windows\\System32\\spool\\SERVERS\\",
+    "\\Windows\\System32\\Microsoft\\Crypto\\RSA\\MachineKeys\\",
+    "\\Windows\\Registration\\CRMLog\\", "\\Windows\\System32\\Com\\dmp\\",
+    "\\Windows\\SysWOW64\\Com\\dmp\\", "\\Music\\", "\\Pictures\\", "\\Videos\\", "\\Contacts\\",
+    "\\Favorites\\",
+]
+sources = [
+    "https://learn.microsoft.com/windows/win32/dxtecharts/user-account-control-for-game-developers",
+    "https://attack.mitre.org/versions/v16/techniques/T1053/005/",
+    "https://learn.microsoft.com/windows/win32/shell/knownfolderid",
+    "https://github.com/microsoft/AaronLocker/blob/main/AaronLocker/Support/Enum-WritableDirs.ps1",
+    "https://github.com/microsoft/AaronLocker/blob/main/AaronLocker/Support/Create-Policies-AppLocker.ps1",
+]
+note = "Which Windows folders a user can write to can vary by installation"
+
+[[sets]]
+name = "Places programs live"
+system = "linux"
+kind = "path"
+relation = "job"
+level = "lookup"
+core = ["/usr/bin/", "/bin/", "/usr/sbin/", "/sbin/"]
+also = [
+    "/usr/local/bin/", "/usr/local/sbin/", "/opt/", "/snap/bin/", "/usr/libexec/",
+    "/home/linuxbrew/.linuxbrew/bin/", "/nix/store/",
+]
+sources = ["https://refspecs.linuxfoundation.org/FHS_3.0/fhs/index.html"]
+
+[[sets]]
+name = "Places programs live"
+system = "macos"
+kind = "path"
+relation = "job"
+level = "lookup"
+core = ["/usr/bin/", "/bin/", "/usr/local/bin/"]
+also = [
+    "/opt/homebrew/bin/", "/opt/homebrew/Cellar/", "/usr/sbin/", "/sbin/", "/opt/local/bin/",
+    "/nix/store/",
+]
+sources = ["https://docs.brew.sh/Installation"]
+note = "Homebrew moved to /opt/homebrew on Apple silicon"
+
+[[sets]]
+name = "Windows program folders"
+system = "windows"
+kind = "path"
+relation = "same"
+level = "lookup"
+core = ["\\Windows\\System32\\", "\\Windows\\SysWOW64\\"]
+also = [
+    "\\Windows\\Sysnative\\", "\\Windows\\WinSxS\\", "\\Windows\\SysArm32\\",
+    "\\Windows\\SyChpe32\\",
+]
+sources = ["https://learn.microsoft.com/windows/win32/winprog64/file-system-redirector"]
+note = "A 32-bit program sees Sysnative"
+
+[[sets]]
+name = "Program Files"
+system = "windows"
+kind = "path"
+relation = "job"
+level = "lookup"
+core = ["\\Program Files\\", "\\Program Files (x86)\\"]
+also = ["\\Program Files (Arm)\\", "\\ProgramW6432\\", "\\PROGRA~1\\", "\\PROGRA~2\\"]
+sources = ["https://learn.microsoft.com/windows/win32/winprog64/wow64-implementation-details"]
+
+[[sets]]
+name = "Cron files"
+system = "linux"
+kind = "path"
+relation = "job"
+names = 2
+core = ["/etc/crontab", "/etc/cron.d/", "/var/spool/cron/"]
+also = [
+    "/etc/cron.hourly/", "/etc/cron.daily/", "/etc/cron.weekly/", "/etc/cron.monthly/",
+    "/var/spool/cron/crontabs/", "/etc/anacrontab", "/var/spool/anacron/",
+    "/var/spool/cron/atjobs/", "/var/spool/at/", "/etc/cron.allow", "/etc/cron.deny",
+]
+sources = ["https://attack.mitre.org/techniques/T1053/003/"]
+
+[[sets]]
+name = "systemd units"
+system = "linux"
+kind = "path"
+relation = "job"
+names = 2
+core = ["/etc/systemd/system/", "/usr/lib/systemd/system/", "/lib/systemd/system/"]
+also = [
+    "/usr/local/lib/systemd/system/", "/run/systemd/system/", "/run/systemd/generator/",
+    "/etc/systemd/user/", "/usr/lib/systemd/user/", "/usr/local/lib/systemd/user/",
+    "/home/*/.config/systemd/user/", "/home/*/.local/share/systemd/user/",
+    "/root/.config/systemd/user/", "/root/.local/share/systemd/user/",
+    "/etc/systemd/system-generators/", "/usr/lib/systemd/system-generators/",
+    "/usr/local/lib/systemd/system-generators/",
+]
+sources = ["https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html"]
+
+[[sets]]
+name = "Shell start files"
+system = "linux"
+kind = "path"
+relation = "job"
+names = 2
+core = [".bashrc", ".bash_profile", ".profile"]
+also = [
+    ".bash_login", ".bash_logout", ".bash_aliases", ".zshrc", ".zshenv", ".zprofile", ".zlogin",
+    ".zlogout", ".kshrc", ".cshrc", ".tcshrc", ".login", "config.fish", "/etc/profile",
+    "/etc/profile.d/", "/etc/bashrc", "/etc/bash.bashrc", "/etc/zsh/", "/etc/zshrc",
+    "/etc/environment",
+]
+sources = ["https://www.gnu.org/software/bash/manual/html_node/Bash-Startup-Files.html"]
+
+[[sets]]
+name = "Other files that start programs"
+system = "linux"
+kind = "path"
+relation = "job"
+names = 2
+core = ["/etc/rc.local", "/etc/init.d/", "/etc/rc.d/"]
+also = [
+    "/etc/ld.so.preload", "/etc/inittab", "/etc/xdg/autostart/", "/.config/autostart/",
+    "/etc/udev/rules.d/", "/usr/lib/udev/rules.d/", "/etc/update-motd.d/", "/etc/modules",
+    "/etc/modules-load.d/", "/etc/modprobe.d/", "/etc/NetworkManager/dispatcher.d/",
+    "/etc/apt/apt.conf.d/", "/etc/dnf/plugins/", "/usr/lib/python3/dist-packages/",
+    "/etc/dracut.conf.d/", "/etc/initramfs-tools/", "/etc/dbus-1/system.d/",
+    "/etc/polkit-1/rules.d/", "/etc/pam.d/", "/etc/git/hooks/",
+]
+sources = ["https://attack.mitre.org/techniques/T1546/"]
+
+[[sets]]
+name = "Agents and daemons"
+system = "macos"
+kind = "path"
+relation = "job"
+names = 2
+core = ["/Library/LaunchAgents/", "/Library/LaunchDaemons/"]
+also = [
+    "/System/Library/LaunchAgents/", "/System/Library/LaunchDaemons/",
+    "/Users/*/Library/LaunchAgents/", "/Library/StartupItems/",
+    "/Library/Security/SecurityAgentPlugins/", "/etc/periodic/", "/etc/emond.d/",
+    "/Library/Preferences/com.apple.loginitems.plist",
+]
+sources = [
+    "https://support.apple.com/guide/terminal/script-management-with-launchd-apdc6c1077b-5d5d-4d35-9c19-60f2397b2369/mac",
+]
+
+[[sets]]
+name = "Startup folders"
+system = "windows"
+kind = "path"
+relation = "job"
+names = 2
+core = ["\\Start Menu\\Programs\\Startup\\", "\\StartUp\\"]
+also = [
+    "\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\",
+    "\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\",
+]
+sources = ["https://attack.mitre.org/techniques/T1547/001/"]
+
+[[sets]]
+name = "Run keys"
+system = "windows"
+kind = "registry"
+relation = "job"
+names = 2
+core = ["\\CurrentVersion\\Run", "\\CurrentVersion\\RunOnce"]
+also = [
+    "\\CurrentVersion\\RunOnceEx", "\\CurrentVersion\\RunServices",
+    "\\CurrentVersion\\RunServicesOnce", "\\Policies\\Explorer\\Run",
+    "\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Run",
+    "\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
+    "\\Terminal Server\\Install\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+    "\\Windows NT\\CurrentVersion\\Windows\\Load", "\\Windows NT\\CurrentVersion\\Windows\\Run",
+]
+sources = ["https://learn.microsoft.com/windows/win32/setupapi/run-and-runonce-registry-keys"]
+
+[[sets]]
+name = "Other keys read at logon"
+system = "windows"
+kind = "registry"
+relation = "job"
+names = 2
+core = ["\\Winlogon\\Shell", "\\Winlogon\\Userinit"]
+also = [
+    "\\Winlogon\\Notify", "\\Winlogon\\Taskman", "\\Winlogon\\GPExtensions", "\\Winlogon\\VmApplet",
+    "\\Environment\\UserInitMprLogonScript", "\\Active Setup\\Installed Components",
+    "\\Windows\\AppInit_DLLs", "\\Session Manager\\BootExecute", "\\Session Manager\\AppCertDlls",
+    "\\Control\\Lsa\\Security Packages", "\\Control\\Lsa\\Authentication Packages",
+    "\\Control\\Lsa\\Notification Packages", "\\Control Panel\\Desktop\\SCRNSAVE.EXE",
+    "\\Command Processor\\AutoRun", "\\Image File Execution Options", "\\SilentProcessExit",
+    "\\Print\\Monitors", "\\Print\\Environments", "\\W32Time\\TimeProviders", "\\NetSh",
+    "\\Explorer\\ShellServiceObjects", "\\ShellServiceObjectDelayLoad",
+    "\\Explorer\\SharedTaskScheduler", "\\Explorer\\Browser Helper Objects",
+    "\\AppCompatFlags\\Custom", "\\AppCompatFlags\\InstalledSDB",
+]
+sources = ["https://learn.microsoft.com/sysinternals/downloads/autoruns"]
+
+[[sets]]
+name = "The machine hive"
+system = "windows"
+kind = "registry"
+relation = "same"
+level = "lookup"
+core = ["HKLM", "\\REGISTRY\\MACHINE"]
+also = ["HKEY_LOCAL_MACHINE", "MACHINE"]
+sources = ["https://learn.microsoft.com/windows/win32/sysinfo/registry-key-object-manager"]
+note = "One hive, spelled as the agent likes"
+
+[[sets]]
+name = "The user hive"
+system = "windows"
+kind = "registry"
+relation = "same"
+level = "lookup"
+core = ["HKCU", "HKEY_USERS"]
+also = ["HKEY_CURRENT_USER", "HKU", "\\REGISTRY\\USER", "USER"]
+sources = ["https://learn.microsoft.com/windows/win32/sysinfo/registry-key-object-manager"]
+note = "HKCU is a view of HKEY_USERS\\<SID>. Agents log the second"
+
+[[sets]]
+name = "Control sets"
+system = "windows"
+kind = "registry"
+relation = "same"
+level = "lookup"
+core = ["\\CurrentControlSet\\"]
+also = ["\\ControlSet001\\", "\\ControlSet002\\"]
+sources = [
+    "https://learn.microsoft.com/windows-hardware/drivers/install/hklm-system-currentcontrolset-control-registry-tree",
+]
+note = "Agents often log ControlSet001"
+
+[[sets]]
+name = "Libraries that write a dump"
+system = "windows"
+kind = "path"
+relation = "job"
+names = 2
+core = ["dbghelp.dll", "dbgcore.dll"]
+also = ["comsvcs.dll", "faultrep.dll", "dbgeng.dll"]
+sources = [
+    "https://learn.microsoft.com/windows/win32/api/minidumpapiset/nf-minidumpapiset-minidumpwritedump",
+]
+
+[[sets]]
+name = "The PowerShell engine"
+system = "windows"
+kind = "path"
+relation = "job"
+names = 2
+core = ["System.Management.Automation.dll", "System.Management.Automation.ni.dll"]
+sources = [
+    "https://learn.microsoft.com/powershell/scripting/developer/hosting/windows-powershell-host-quickstart",
+]
+
+[[sets]]
+name = "The task scheduler interface"
+system = "windows"
+kind = "path"
+relation = "job"
+names = 2
+core = ["taskschd.dll"]
+also = ["mstask.dll", "taskcomp.dll"]
+sources = ["https://learn.microsoft.com/windows/win32/taskschd/task-scheduler-start-page"]
+
+[[sets]]
+name = "Browser passwords"
+system = "any"
+kind = "path"
+relation = "job"
+names = 2
+core = ["Login Data", "logins.json"]
+also = [
+    "key4.db", "key3.db", "cookies.sqlite", "Cookies", "Local State", "Web Data", "signons.sqlite",
+    "Login Data For Account",
+]
+sources = ["https://attack.mitre.org/techniques/T1555/003/"]
+
+[[sets]]
+name = "Password files"
+system = "linux"
+kind = "path"
+relation = "job"
+names = 2
+core = ["/etc/shadow", "/etc/passwd"]
+also = [
+    "/etc/gshadow", "/etc/shadow-", "/etc/passwd-", "/etc/security/opasswd", "/etc/master.passwd",
+    "/run/shadow", "/var/backups/shadow.bak",
+]
+sources = ["https://attack.mitre.org/techniques/T1003/008/"]
+
+[[sets]]
+name = "Who may become root"
+system = "linux"
+kind = "path"
+relation = "job"
+names = 2
+core = ["/etc/sudoers"]
+also = ["/etc/sudoers.d/", "/etc/doas.conf", "/etc/polkit-1/", "/etc/pam.d/", "/etc/group"]
+sources = ["https://attack.mitre.org/techniques/T1548/003/"]
+
+[[sets]]
+name = "Cloud keys on disk"
+system = "any"
+kind = "path"
+relation = "job"
+names = 2
+core = ["/.aws/credentials", "/.kube/config", "/.azure/"]
+also = [
+    "/.aws/config", "/.config/gcloud/", "/.docker/config.json", "/.config/gh/hosts.yml",
+    "/.git-credentials", "/.netrc", "/.npmrc", "/.pypirc", "/.terraform.d/credentials.tfrc.json",
+    "/.oci/config", "/.config/doctl/config.yaml", "/.vault-token", "/.ssh/",
+]
+sources = ["https://attack.mitre.org/techniques/T1552/001/"]
+
+[[sets]]
+name = "SSH keys"
+system = "any"
+kind = "path"
+relation = "job"
+names = 2
+core = ["id_rsa", "id_ed25519"]
+also = ["id_ecdsa", "id_dsa", "id_ed25519_sk", "id_ecdsa_sk", "identity", "/etc/ssh/ssh_host_"]
+sources = ["https://man.openbsd.org/ssh-keygen"]
+
+[[sets]]
+name = "Files that let an SSH key in"
+system = "any"
+kind = "path"
+relation = "job"
+names = 2
+core = ["authorized_keys", "authorized_keys2"]
+also = ["/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/", ".ssh/rc", "/etc/ssh/sshrc"]
+sources = ["https://man.openbsd.org/sshd"]
+
+[[sets]]
+name = "Password stores"
+system = "windows"
+kind = "path"
+relation = "job"
+names = 2
+core = ["ntds.dit", "\\config\\SAM", "\\config\\SECURITY"]
+also = [
+    "\\config\\SYSTEM", "\\RegBack\\SAM", "\\RegBack\\SYSTEM", "\\Microsoft\\Credentials\\",
+    "\\Microsoft\\Protect\\", "\\Microsoft\\Vault\\", "\\repair\\SAM", "\\Panther\\unattend.xml",
+    "\\Sysprep\\unattend.xml", "\\Policies\\*\\Groups.xml",
+]
+sources = ["https://attack.mitre.org/techniques/T1003/"]
+
+[[sets]]
+name = "Logs worth wiping"
+system = "linux"
+kind = "path"
+relation = "job"
+names = 2
+core = ["/var/log/wtmp", "/var/log/auth.log", "/var/log/syslog"]
+also = [
+    "/var/log/btmp", "/var/log/lastlog", "/var/run/utmp", "/run/utmp", "/var/log/secure",
+    "/var/log/messages", "/var/log/audit/", "/var/log/journal/", "/run/log/journal/",
+    "/var/log/cron", ".bash_history", ".zsh_history",
+]
+sources = ["https://attack.mitre.org/techniques/T1070/002/"]
+
+[[sets]]
+name = "Cloud metadata address"
+system = "any"
+kind = "address"
+relation = "job"
+names = 2
+core = ["169.254.169.254"]
+also = [
+    "fd00:ec2::254", "169.254.170.2", "169.254.170.23", "fd00:ec2::23", "metadata.google.internal",
+    "metadata.goog", "168.63.129.16", "100.100.100.200", "2852039166", "0xa9fea9fe",
+    "0251.0376.0251.0376",
+]
+sources = ["https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instancedata-data-retrieval.html"]
+
+[[sets]]
+name = "Remote access ports"
+system = "any"
+kind = "port"
+relation = "job"
+level = "lookup"
+core = ["22", "3389", "5985"]
+also = ["5986", "23", "445", "135", "5900", "5800", "2222", "3388", "47001"]
+sources = ["https://www.iana.org/assignments/service-names-port-numbers/"]
+
+[[sets]]
+name = "Addresses that are not the internet"
+system = "any"
+kind = "address"
+relation = "job"
+level = "lookup"
+core = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+also = [
+    "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24",
+    "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4", "::1",
+    "fe80::/10", "fc00::/7", "ff00::/8", "2001:db8::/32",
+]
+sources = ["https://www.iana.org/assignments/iana-ipv4-special-registry/"]
+note = "A rule that means outside addresses should name the IPv6 ranges too"

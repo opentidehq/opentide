@@ -1,0 +1,5319 @@
+# Who writes each field, what it holds and on which system, and the system of each log source.
+# Read by crates/opentide-analysis/src/robustness.rs, for the evasion lints (specs/evasion.md, "The lists").
+# README.md in this folder says what each key means and how a row changes.
+
+[[sources]]
+schema = "ecs"
+name = "winlogbeat-*"
+system = "windows"
+
+[[sources]]
+schema = "ecs"
+name = "logs-windows.*"
+system = "windows"
+
+[[sources]]
+schema = "ecs"
+name = "logs-system.security*"
+system = "windows"
+
+[[sources]]
+schema = "ecs"
+name = "logs-system.system*"
+system = "windows"
+
+[[sources]]
+schema = "ecs"
+name = "logs-system.application*"
+system = "windows"
+
+[[sources]]
+schema = "ecs"
+name = "logs-endpoint.events.registry*"
+system = "windows"
+
+[[sources]]
+schema = "ecs"
+name = "logs-auditd.*"
+system = "linux"
+
+[[sources]]
+schema = "ecs"
+name = "logs-auditd_manager.*"
+system = "linux"
+
+[[sources]]
+schema = "ecs"
+name = "logs-sysmon_linux.*"
+system = "linux"
+
+[[sources]]
+schema = "sigma"
+name = "windows::*"
+system = "windows"
+
+[[sources]]
+schema = "sigma"
+name = "linux::*"
+system = "linux"
+
+[[sources]]
+schema = "sigma"
+name = "macos::*"
+system = "macos"
+
+[[sources]]
+schema = "microsoft"
+name = "SecurityEvent"
+system = "windows"
+
+[[sources]]
+schema = "microsoft"
+name = "WindowsEvent"
+system = "windows"
+
+[[sources]]
+schema = "microsoft"
+name = "Event"
+system = "windows"
+
+[[sources]]
+schema = "microsoft"
+name = "WindowsFirewall"
+system = "windows"
+
+[[sources]]
+schema = "microsoft"
+name = "DeviceRegistryEvents"
+system = "windows"
+
+[[sources]]
+schema = "microsoft"
+name = "LinuxAuditLog"
+system = "linux"
+
+[[fields]]
+schema = "ecs"
+name = "process.args"
+writer = "freely"
+role = "arguments"
+
+[[fields]]
+schema = "ecs"
+name = "process.command_line"
+writer = "freely"
+role = "command_line"
+
+[[fields]]
+schema = "ecs"
+name = "process.parent.args"
+writer = "freely"
+role = "parent_arguments"
+
+[[fields]]
+schema = "ecs"
+name = "process.parent.command_line"
+writer = "freely"
+role = "parent_command_line"
+
+[[fields]]
+schema = "ecs"
+name = "process.entry_leader.args"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "process.env_vars"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "process.title"
+writer = "freely"
+role = "command_line"
+
+[[fields]]
+schema = "ecs"
+name = "process.pe.original_file_name"
+writer = "freely"
+role = "original_name"
+system = "windows"
+note = "Set by whoever builds the file. A renamed system program keeps it"
+
+[[fields]]
+schema = "ecs"
+name = "process.pe.product"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "process.pe.company"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "process.pe.description"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "process.pe.file_version"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "file.pe.original_file_name"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "dll.pe.original_file_name"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "process.Ext.memfd.name"
+writer = "freely"
+system = "linux"
+
+[[fields]]
+schema = "ecs"
+name = "powershell.file.script_block_text"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "registry.data.strings"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "registry.value"
+writer = "freely"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "user_agent.original"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "user_agent.name"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "user_agent.version"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "user_agent.os.name"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "user_agent.device.name"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "url.full"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "url.original"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "url.path"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "url.query"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "url.domain"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "dns.question.name"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "dns.question.registered_domain"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "destination.domain"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "source.domain"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "http.request.method"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "http.request.referrer"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "http.request.body.content"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "http.request.headers.authorization"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "email.subject"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "email.from.address"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "email.sender.address"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "tls.client.server_name"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.ServiceName"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.TaskName"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.WorkstationName"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "aws.cloudtrail.request_parameters"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "aws.cloudtrail.flattened.request_parameters.key"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "azure.auditlogs.properties.userAgent"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "azure.signinlogs.properties.app_display_name"
+writer = "freely"
+note = "Anyone can register an application under any name. app_id is the one to use"
+
+[[fields]]
+schema = "ecs"
+name = "azure.signinlogs.properties.device_detail.browser"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "azure.signinlogs.properties.device_detail.operating_system"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "okta.client.user_agent.raw_user_agent"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "okta.actor.display_name"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "o365.audit.ClientInfoString"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "o365.audit.AffectedItems.Subject"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "kubernetes.audit.requestURI"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "kubernetes.audit.requestObject.spec.containers.image"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "kubernetes.audit.userAgent"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "aws.eks.audit.requestURI"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "aws.eks.audit.requestObject.spec.containers.image"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "gcp.audit.labels.command.gke.io/command"
+writer = "freely"
+
+[[fields]]
+schema = "ecs"
+name = "auditd.data.a0"
+writer = "freely"
+role = "arguments"
+system = "linux"
+
+[[fields]]
+schema = "ecs"
+name = "auditd.data.a1"
+writer = "freely"
+role = "arguments"
+system = "linux"
+
+[[fields]]
+schema = "ecs"
+name = "auditd.data.a2"
+writer = "freely"
+role = "arguments"
+system = "linux"
+
+[[fields]]
+schema = "ecs"
+name = "auditd.data.a3"
+writer = "freely"
+role = "arguments"
+system = "linux"
+
+[[fields]]
+schema = "ecs"
+name = "process.executable"
+writer = "renaming"
+role = "program_path"
+note = "Holder if the folder needs admin rights, for example C:\\Windows\\System32"
+
+[[fields]]
+schema = "ecs"
+name = "process.name"
+writer = "renaming"
+role = "program_name"
+note = "process.executable with a protected folder is harder to borrow"
+
+[[fields]]
+schema = "ecs"
+name = "process.working_directory"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "ecs"
+name = "process.parent.executable"
+writer = "renaming"
+role = "parent_path"
+
+[[fields]]
+schema = "ecs"
+name = "process.parent.name"
+writer = "renaming"
+role = "parent_name"
+
+[[fields]]
+schema = "ecs"
+name = "process.Ext.effective_parent.executable"
+writer = "renaming"
+role = "creator"
+
+[[fields]]
+schema = "ecs"
+name = "process.Ext.effective_parent.name"
+writer = "renaming"
+role = "creator"
+
+[[fields]]
+schema = "ecs"
+name = "Effective_process.executable"
+writer = "renaming"
+role = "creator"
+
+[[fields]]
+schema = "ecs"
+name = "process.entry_leader.executable"
+writer = "renaming"
+
+[[fields]]
+schema = "ecs"
+name = "process.entry_leader.name"
+writer = "renaming"
+
+[[fields]]
+schema = "ecs"
+name = "process.session_leader.name"
+writer = "renaming"
+
+[[fields]]
+schema = "ecs"
+name = "process.session_leader.executable"
+writer = "renaming"
+
+[[fields]]
+schema = "ecs"
+name = "process.group_leader.name"
+writer = "renaming"
+
+[[fields]]
+schema = "ecs"
+name = "process.group_leader.executable"
+writer = "renaming"
+
+[[fields]]
+schema = "ecs"
+name = "file.path"
+writer = "renaming"
+role = "path"
+note = "Holder if the folder needs admin rights"
+
+[[fields]]
+schema = "ecs"
+name = "file.name"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "ecs"
+name = "file.extension"
+writer = "renaming"
+role = "extension"
+
+[[fields]]
+schema = "ecs"
+name = "file.directory"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "ecs"
+name = "file.target_path"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "ecs"
+name = "file.Ext.original.name"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "ecs"
+name = "file.Ext.original.path"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "ecs"
+name = "file.Ext.original.extension"
+writer = "renaming"
+role = "extension"
+
+[[fields]]
+schema = "ecs"
+name = "file.Ext.windows.zone_identifier"
+writer = "renaming"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "dll.path"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "ecs"
+name = "dll.name"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "ecs"
+name = "driver.name"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "driver.path"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "registry.path"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "registry.key"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "network.application"
+writer = "renaming"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.ImagePath"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.ServiceFileName"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.ProcessName"
+writer = "renaming"
+role = "program_path"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.CallerProcessName"
+writer = "renaming"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.TargetImage"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.CallTrace"
+writer = "renaming"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "user.id"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "ecs"
+name = "user.name"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "ecs"
+name = "user.email"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "ecs"
+name = "user.domain"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "user.effective.id"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "ecs"
+name = "user.target.domain"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "user.Ext.real.id"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "ecs"
+name = "group.id"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "group.name"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "group.Ext.real.id"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "process.user.id"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "ecs"
+name = "process.group.id"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "process.parent.user.id"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "ecs"
+name = "process.parent.group.id"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "process.real_user.id"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "ecs"
+name = "client.user.email"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "ecs"
+name = "client.user.id"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "ecs"
+name = "client.ip"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "source.ip"
+writer = "account"
+note = "An address behind a shared proxy or cloud is available to anyone"
+
+[[fields]]
+schema = "ecs"
+name = "source.address"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "source.port"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "source.mac"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "destination.ip"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "destination.port"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "destination.address"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "host.name"
+writer = "account"
+role = "host"
+
+[[fields]]
+schema = "ecs"
+name = "host.id"
+writer = "account"
+role = "host"
+
+[[fields]]
+schema = "ecs"
+name = "host.ip"
+writer = "account"
+role = "host"
+
+[[fields]]
+schema = "ecs"
+name = "aws.cloudtrail.user_identity.arn"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "ecs"
+name = "aws.cloudtrail.user_identity.access_key_id"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "aws.cloudtrail.user_identity.session_context.session_issuer.arn"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "aws.cloudtrail.resources.arn"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "cloud.account.id"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "azure.signinlogs.properties.app_id"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "azure.signinlogs.properties.user_principal_name"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "ecs"
+name = "azure.signinlogs.properties.device_detail.device_id"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "azure.signinlogs.properties.app_owner_tenant_id"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "azure.graphactivitylogs.properties.service_principal_id"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "azure.activitylogs.identity.claims.appid"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "azure.platformlogs.identity.claim.appid"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "azure.platformlogs.properties.log.user.username"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "ecs"
+name = "azure.tenant_id"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "o365.audit.UserId"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "ecs"
+name = "o365.audit.ApplicationId"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "o365.audit.AppId"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "o365.audit.ClientAppId"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "okta.actor.id"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "ecs"
+name = "okta.actor.alternate_id"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "ecs"
+name = "okta.authentication_context.external_session_id"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "google_workspace.token.client.id"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "kubernetes.audit.user.username"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "ecs"
+name = "kubernetes.audit.user.groups"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "kubernetes.audit.impersonatedUser.username"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "ecs"
+name = "kubernetes.audit.sourceIPs"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "kubernetes.audit.objectRef.namespace"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "aws.eks.audit.user.username"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "ecs"
+name = "aws.eks.audit.user.groups"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "aws.eks.audit.sourceIPs"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "aws.eks.audit.objectRef.namespace"
+writer = "account"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.SubjectUserName"
+writer = "account"
+role = "user"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.SubjectUserSid"
+writer = "account"
+role = "user"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.SubjectLogonId"
+writer = "account"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.TargetUserName"
+writer = "account"
+role = "user"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.TargetUserSid"
+writer = "account"
+role = "user"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "event.action"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "ecs"
+name = "event.type"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "event.category"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "event.code"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "ecs"
+name = "event.kind"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "event.outcome"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "event.module"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "event.dataset"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "event.provider"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "event.duration"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "data_stream.dataset"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "host.os.type"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "process.pid"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "process.parent.pid"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "process.exit_code"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "process.args_count"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "process.parent.args_count"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "process.interactive"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "process.parent.interactive"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "process.entry_leader.entry_meta.type"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "process.hash.sha256"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "process.code_signature.trusted"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "process.code_signature.status"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "process.code_signature.exists"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "process.code_signature.subject_name"
+writer = "platform"
+note = "Only with process.code_signature.trusted. A signer’s name alone can be made up"
+
+[[fields]]
+schema = "ecs"
+name = "process.code_signature.signing_id"
+writer = "platform"
+system = "macos"
+
+[[fields]]
+schema = "ecs"
+name = "process.code_signature.team_id"
+writer = "platform"
+system = "macos"
+
+[[fields]]
+schema = "ecs"
+name = "process.parent.code_signature.trusted"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "process.parent.code_signature.subject_name"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "process.parent.code_signature.team_id"
+writer = "platform"
+system = "macos"
+
+[[fields]]
+schema = "ecs"
+name = "process.Ext.token.integrity_level_name"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "dll.code_signature.trusted"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "dll.code_signature.status"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "dll.code_signature.subject_name"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "dll.hash.sha256"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "file.code_signature.status"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "file.code_signature.trusted"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "file.hash.sha256"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "file.size"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "source.as.number"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "source.as.organization.name"
+writer = "platform"
+note = "A cloud provider’s network is open to every customer of it"
+
+[[fields]]
+schema = "ecs"
+name = "source.geo.country_iso_code"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "source.geo.country_name"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "destination.as.number"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "destination.as.organization.name"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "network.packets"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "network.bytes"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "network.protocol"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "network.transport"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "http.response.status_code"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "aws.cloudtrail.user_identity.type"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "aws.cloudtrail.user_identity.invoked_by"
+writer = "platform"
+note = "Set by AWS when a service makes the call"
+
+[[fields]]
+schema = "ecs"
+name = "aws.cloudtrail.event_category"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "aws.cloudtrail.session_credential_from_console"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "azure.signinlogs.category"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "azure.signinlogs.properties.incoming_token_type"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "azure.signinlogs.properties.authentication_protocol"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "azure.signinlogs.properties.authentication_requirement"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "azure.signinlogs.properties.authentication_processing_details"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "azure.signinlogs.properties.is_interactive"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "azure.signinlogs.properties.resource_id"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "azure.signinlogs.properties.risk_state"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "azure.signinlogs.properties.risk_level_aggregated"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "azure.signinlogs.properties.status.error_code"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "azure.signinlogs.properties.device_detail.is_managed"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "azure.signinlogs.properties.device_detail.is_compliant"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "azure.signinlogs.properties.device_detail.trust_type"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "azure.identityprotection.properties.risk_state"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "azure.identityprotection.properties.risk_level"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "azure.auditlogs.operation_name"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "ecs"
+name = "o365.audit.UserType"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "okta.outcome.reason"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "okta.security_context.is_proxy"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "github.actor_is_bot"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "gcp.audit.request.metadata.ownerReferences.kind"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "kubernetes.audit.verb"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "ecs"
+name = "kubernetes.audit.objectRef.resource"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "kubernetes.audit.objectRef.subresource"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "kubernetes.audit.annotations.authorization_k8s_io/decision"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "aws.eks.audit.verb"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "ecs"
+name = "aws.eks.audit.objectRef.resource"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "aws.eks.audit.objectRef.subresource"
+writer = "platform"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.IntegrityLevel"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.Status"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.GrantedAccess"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.ObjectClass"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.TicketOptions"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.PrivilegeList"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.CertIssuerName"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "CommandLine"
+writer = "freely"
+role = "command_line"
+
+[[fields]]
+schema = "sigma"
+name = "ParentCommandLine"
+writer = "freely"
+role = "parent_command_line"
+
+[[fields]]
+schema = "sigma"
+name = "SourceCommandLine"
+writer = "freely"
+role = "command_line"
+
+[[fields]]
+schema = "sigma"
+name = "ScriptBlockText"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "Payload"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "ContextInfo"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "Details"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "NewValue"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "OriginalFileName"
+writer = "freely"
+role = "original_name"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "Product"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "Company"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "Description"
+writer = "freely"
+
+[[fields]]
+schema = "sigma"
+name = "FileVersion"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "ServiceName"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "TaskName"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "QueryName"
+writer = "freely"
+
+[[fields]]
+schema = "sigma"
+name = "query"
+writer = "freely"
+
+[[fields]]
+schema = "sigma"
+name = "DestinationHostname"
+writer = "freely"
+
+[[fields]]
+schema = "sigma"
+name = "SourceHostname"
+writer = "freely"
+
+[[fields]]
+schema = "sigma"
+name = "c-uri"
+writer = "freely"
+
+[[fields]]
+schema = "sigma"
+name = "c-useragent"
+writer = "freely"
+
+[[fields]]
+schema = "sigma"
+name = "cs-user-agent"
+writer = "freely"
+note = "Free text"
+
+[[fields]]
+schema = "sigma"
+name = "cs-referer"
+writer = "freely"
+
+[[fields]]
+schema = "sigma"
+name = "cs-host"
+writer = "freely"
+
+[[fields]]
+schema = "sigma"
+name = "cs-method"
+writer = "freely"
+
+[[fields]]
+schema = "sigma"
+name = "cs-uri-query"
+writer = "freely"
+
+[[fields]]
+schema = "sigma"
+name = "cs-cookie"
+writer = "freely"
+
+[[fields]]
+schema = "sigma"
+name = "userAgent"
+writer = "freely"
+
+[[fields]]
+schema = "sigma"
+name = "errorMessage"
+writer = "freely"
+
+[[fields]]
+schema = "sigma"
+name = "Workstation"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "WorkstationName"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "Image"
+writer = "renaming"
+role = "program_path"
+
+[[fields]]
+schema = "sigma"
+name = "ParentImage"
+writer = "renaming"
+role = "parent_path"
+
+[[fields]]
+schema = "sigma"
+name = "SourceImage"
+writer = "renaming"
+role = "program_path"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "TargetImage"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "SourceParentImage"
+writer = "renaming"
+role = "parent_path"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "ImageLoaded"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "TargetFilename"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "sigma"
+name = "SourceFilename"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "sigma"
+name = "CurrentDirectory"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "sigma"
+name = "TargetObject"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "PipeName"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "ProcessName"
+writer = "renaming"
+role = "program_path"
+
+[[fields]]
+schema = "sigma"
+name = "ParentProcessName"
+writer = "renaming"
+role = "parent_path"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "NewProcessName"
+writer = "renaming"
+role = "program_path"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "CallingProcess"
+writer = "renaming"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "Application"
+writer = "renaming"
+role = "program_path"
+
+[[fields]]
+schema = "sigma"
+name = "ApplicationPath"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "sigma"
+name = "ModifyingApplication"
+writer = "renaming"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "ImagePath"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "ServiceFileName"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "ObjectName"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "RelativeTargetName"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "ShareName"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "FileNameBuffer"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "ProcessNameBuffer"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "CallTrace"
+writer = "renaming"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "StartFunction"
+writer = "renaming"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "StartModule"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "exe"
+writer = "renaming"
+role = "program_path"
+system = "linux"
+
+[[fields]]
+schema = "sigma"
+name = "RemoteName"
+writer = "renaming"
+
+[[fields]]
+schema = "sigma"
+name = "LocalName"
+writer = "renaming"
+
+[[fields]]
+schema = "sigma"
+name = "User"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "sigma"
+name = "SourceUser"
+writer = "account"
+role = "user"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "TargetUser"
+writer = "account"
+role = "user"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "ParentUser"
+writer = "account"
+role = "user"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "SubjectUserName"
+writer = "account"
+role = "user"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "SubjectUserSid"
+writer = "account"
+role = "user"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "SubjectDomainName"
+writer = "account"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "SubjectLogonId"
+writer = "account"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "TargetUserName"
+writer = "account"
+role = "user"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "TargetUserSid"
+writer = "account"
+role = "user"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "TargetLogonId"
+writer = "account"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "TargetServerName"
+writer = "account"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "LogonId"
+writer = "account"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "AccountName"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "sigma"
+name = "UserName"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "sigma"
+name = "ModifyingUser"
+writer = "account"
+role = "user"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "IpAddress"
+writer = "account"
+
+[[fields]]
+schema = "sigma"
+name = "IpPort"
+writer = "account"
+
+[[fields]]
+schema = "sigma"
+name = "SourceIp"
+writer = "account"
+
+[[fields]]
+schema = "sigma"
+name = "SourcePort"
+writer = "account"
+
+[[fields]]
+schema = "sigma"
+name = "DestinationIp"
+writer = "account"
+
+[[fields]]
+schema = "sigma"
+name = "DestinationPort"
+writer = "account"
+
+[[fields]]
+schema = "sigma"
+name = "ClientAddress"
+writer = "account"
+
+[[fields]]
+schema = "sigma"
+name = "RemoteAddress"
+writer = "account"
+
+[[fields]]
+schema = "sigma"
+name = "ServerAddress"
+writer = "account"
+
+[[fields]]
+schema = "sigma"
+name = "Computer"
+writer = "account"
+role = "host"
+
+[[fields]]
+schema = "sigma"
+name = "sourceIPAddress"
+writer = "account"
+
+[[fields]]
+schema = "sigma"
+name = "userIdentity.arn"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "sigma"
+name = "actor.alternateId"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "sigma"
+name = "EventID"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "sigma"
+name = "Channel"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "Provider_Name"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "EventType"
+writer = "platform"
+
+[[fields]]
+schema = "sigma"
+name = "Initiated"
+writer = "platform"
+
+[[fields]]
+schema = "sigma"
+name = "Protocol"
+writer = "platform"
+
+[[fields]]
+schema = "sigma"
+name = "Signed"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "Signature"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "SignatureStatus"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "Hashes"
+writer = "platform"
+
+[[fields]]
+schema = "sigma"
+name = "Imphash"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "IntegrityLevel"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "GrantedAccess"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "AccessMask"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "AccessList"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "ObjectClass"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "ObjectType"
+writer = "platform"
+
+[[fields]]
+schema = "sigma"
+name = "Attributes"
+writer = "platform"
+
+[[fields]]
+schema = "sigma"
+name = "Action"
+writer = "platform"
+
+[[fields]]
+schema = "sigma"
+name = "Status"
+writer = "platform"
+
+[[fields]]
+schema = "sigma"
+name = "SubStatus"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "Reason"
+writer = "platform"
+
+[[fields]]
+schema = "sigma"
+name = "LogonType"
+writer = "platform"
+
+[[fields]]
+schema = "sigma"
+name = "AuthenticationPackageName"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "TicketEncryptionType"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "TicketOptions"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "SidHistory"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "AllowedToDelegateTo"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "CertThumbprint"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "PackageFullName"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "sigma"
+name = "sc-status"
+writer = "platform"
+
+[[fields]]
+schema = "sigma"
+name = "eventSource"
+writer = "platform"
+
+[[fields]]
+schema = "sigma"
+name = "eventName"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "sigma"
+name = "eventType"
+writer = "platform"
+
+[[fields]]
+schema = "sigma"
+name = "errorCode"
+writer = "platform"
+
+[[fields]]
+schema = "sigma"
+name = "userIdentity.type"
+writer = "platform"
+
+[[fields]]
+schema = "sigma"
+name = "responseElements"
+writer = "platform"
+
+[[fields]]
+schema = "sigma"
+name = "QueryResults"
+writer = "platform"
+
+[[fields]]
+schema = "sigma"
+name = "OpNum"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "ProcessCommandLine"
+writer = "freely"
+role = "command_line"
+
+[[fields]]
+schema = "microsoft"
+name = "CommandLine"
+writer = "freely"
+role = "command_line"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingProcessCommandLine"
+writer = "freely"
+role = "command_line"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingProcessParentCommandLine"
+writer = "freely"
+role = "parent_command_line"
+
+[[fields]]
+schema = "microsoft"
+name = "ProcessVersionInfoOriginalFileName"
+writer = "freely"
+role = "original_name"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "ProcessVersionInfoProductName"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "ProcessVersionInfoCompanyName"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingProcessVersionInfoOriginalFileName"
+writer = "freely"
+role = "original_name"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingProcessVersionInfoProductName"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingProcessVersionInfoCompanyName"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "UserAgent"
+writer = "freely"
+
+[[fields]]
+schema = "microsoft"
+name = "HttpUserAgent"
+writer = "freely"
+
+[[fields]]
+schema = "microsoft"
+name = "HttpUserAgentOriginal"
+writer = "freely"
+
+[[fields]]
+schema = "microsoft"
+name = "UserAgentOriginal"
+writer = "freely"
+
+[[fields]]
+schema = "microsoft"
+name = "RequestURL"
+writer = "freely"
+
+[[fields]]
+schema = "microsoft"
+name = "RequestClientApplication"
+writer = "freely"
+
+[[fields]]
+schema = "microsoft"
+name = "RemoteUrl"
+writer = "freely"
+
+[[fields]]
+schema = "microsoft"
+name = "Url"
+writer = "freely"
+
+[[fields]]
+schema = "microsoft"
+name = "DnsQuery"
+writer = "freely"
+
+[[fields]]
+schema = "microsoft"
+name = "RegistryValueData"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "RegistryValueName"
+writer = "freely"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "Subject"
+writer = "freely"
+
+[[fields]]
+schema = "microsoft"
+name = "SenderDisplayName"
+writer = "freely"
+
+[[fields]]
+schema = "microsoft"
+name = "AppDisplayName"
+writer = "freely"
+note = "Anyone can register an application under any name. AppId is the one to use"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatedByDisplayName"
+writer = "freely"
+
+[[fields]]
+schema = "microsoft"
+name = "AdditionalFields"
+writer = "freely"
+
+[[fields]]
+schema = "microsoft"
+name = "Hostname"
+writer = "freely"
+
+[[fields]]
+schema = "microsoft"
+name = "SrcHostname"
+writer = "freely"
+
+[[fields]]
+schema = "microsoft"
+name = "FileName"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "microsoft"
+name = "FolderPath"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "microsoft"
+name = "PreviousFileName"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "microsoft"
+name = "PreviousFolderPath"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingProcessFileName"
+writer = "renaming"
+role = "program_name"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingProcessFolderPath"
+writer = "renaming"
+role = "program_path"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingProcessParentFileName"
+writer = "renaming"
+role = "parent_name"
+
+[[fields]]
+schema = "microsoft"
+name = "RegistryKey"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "ActingProcessName"
+writer = "renaming"
+role = "program_path"
+
+[[fields]]
+schema = "microsoft"
+name = "ParentProcessName"
+writer = "renaming"
+role = "parent_path"
+
+[[fields]]
+schema = "microsoft"
+name = "TargetProcessName"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "microsoft"
+name = "Process"
+writer = "renaming"
+role = "program_path"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "NewProcessName"
+writer = "renaming"
+role = "program_path"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "ObjectName"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "AccountName"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "microsoft"
+name = "AccountUpn"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "microsoft"
+name = "AccountSid"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "microsoft"
+name = "AccountDomain"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "AccountObjectId"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingProcessAccountName"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingProcessAccountSid"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingProcessAccountUpn"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingUserPrincipalName"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "microsoft"
+name = "UserPrincipalName"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "microsoft"
+name = "UserId"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "microsoft"
+name = "UserIdentityArn"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "microsoft"
+name = "UserIdentityUserName"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "microsoft"
+name = "SessionIssuerUserName"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "microsoft"
+name = "Caller"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "microsoft"
+name = "CallerIpAddress"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "CallerIPAddress"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "ActorUsername"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "microsoft"
+name = "TargetUsername"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "microsoft"
+name = "TargetUserName"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "microsoft"
+name = "SubjectUserName"
+writer = "account"
+role = "user"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "SubjectUserSid"
+writer = "account"
+role = "user"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "Account"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "microsoft"
+name = "Computer"
+writer = "account"
+role = "host"
+
+[[fields]]
+schema = "microsoft"
+name = "DeviceName"
+writer = "account"
+role = "host"
+
+[[fields]]
+schema = "microsoft"
+name = "DeviceId"
+writer = "account"
+role = "host"
+
+[[fields]]
+schema = "microsoft"
+name = "IPAddress"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "IpAddress"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "ClientIP"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "ClientIp"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "SrcIpAddr"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "DstIpAddr"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "SrcPortNumber"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "DstPortNumber"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "SourceIP"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "DestinationIP"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "DestinationPort"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "RemoteIP"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "RemotePort"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "LocalIP"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "SourceIpAddress"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "AppId"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "ApplicationId"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "ServicePrincipalId"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "SenderFromAddress"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "SenderFromDomain"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "RecipientEmailAddress"
+writer = "account"
+
+[[fields]]
+schema = "microsoft"
+name = "ActionType"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "microsoft"
+name = "OperationName"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "microsoft"
+name = "OperationNameValue"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "microsoft"
+name = "Operation"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "microsoft"
+name = "EventID"
+writer = "platform"
+role = "operation"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "EventName"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "microsoft"
+name = "EventSource"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "EventType"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "EventSubType"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "ResultType"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "ResultDescription"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "ResultReason"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "Result"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "Status"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "ActivityStatusValue"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "DvcAction"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "DeviceAction"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "DeliveryAction"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "EmailDirection"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "LogonType"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "AccountType"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "UserType"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "UserIdentityType"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "Category"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "Severity"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "RiskState"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "RiskLevelDuringSignIn"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "RiskLevelAggregated"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "ConditionalAccessStatus"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "AuthenticationRequirement"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "IsInteractive"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "AutonomousSystemNumber"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "Location"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "LocationDetails"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "Country"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "NetworkLocationDetails"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "NetworkProtocol"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "Protocol"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "LoginResult"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "SHA1"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "SHA256"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "MD5"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingProcessSHA256"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingProcessSignatureStatus"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingProcessSignerType"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingProcessIntegrityLevel"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "ProcessIntegrityLevel"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "ProcessTokenElevation"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "ObjectClass"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "ProviderName"
+writer = "platform"
+
+[[fields]]
+schema = "microsoft"
+name = "Type"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "process"
+writer = "freely"
+role = "command_line"
+
+[[fields]]
+schema = "splunk_cim"
+name = "parent_process"
+writer = "freely"
+role = "parent_command_line"
+
+[[fields]]
+schema = "splunk_cim"
+name = "process_command_line"
+writer = "freely"
+role = "command_line"
+
+[[fields]]
+schema = "splunk_cim"
+name = "original_file_name"
+writer = "freely"
+role = "original_name"
+system = "windows"
+
+[[fields]]
+schema = "splunk_cim"
+name = "service_name"
+writer = "freely"
+
+[[fields]]
+schema = "splunk_cim"
+name = "registry_value_data"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "splunk_cim"
+name = "registry_value_name"
+writer = "freely"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "splunk_cim"
+name = "http_user_agent"
+writer = "freely"
+
+[[fields]]
+schema = "splunk_cim"
+name = "http_referrer"
+writer = "freely"
+
+[[fields]]
+schema = "splunk_cim"
+name = "url"
+writer = "freely"
+
+[[fields]]
+schema = "splunk_cim"
+name = "url_domain"
+writer = "freely"
+
+[[fields]]
+schema = "splunk_cim"
+name = "uri_path"
+writer = "freely"
+
+[[fields]]
+schema = "splunk_cim"
+name = "uri_query"
+writer = "freely"
+
+[[fields]]
+schema = "splunk_cim"
+name = "http_method"
+writer = "freely"
+
+[[fields]]
+schema = "splunk_cim"
+name = "query"
+writer = "freely"
+
+[[fields]]
+schema = "splunk_cim"
+name = "userAgent"
+writer = "freely"
+
+[[fields]]
+schema = "splunk_cim"
+name = "subject"
+writer = "freely"
+
+[[fields]]
+schema = "splunk_cim"
+name = "src_nt_host"
+writer = "freely"
+role = "host"
+
+[[fields]]
+schema = "splunk_cim"
+name = "message"
+writer = "freely"
+
+[[fields]]
+schema = "splunk_cim"
+name = "process_name"
+writer = "renaming"
+role = "program_name"
+
+[[fields]]
+schema = "splunk_cim"
+name = "process_path"
+writer = "renaming"
+role = "program_path"
+
+[[fields]]
+schema = "splunk_cim"
+name = "process_exec"
+writer = "renaming"
+role = "program_path"
+
+[[fields]]
+schema = "splunk_cim"
+name = "process_current_directory"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "splunk_cim"
+name = "parent_process_name"
+writer = "renaming"
+role = "parent_name"
+
+[[fields]]
+schema = "splunk_cim"
+name = "parent_process_path"
+writer = "renaming"
+role = "parent_path"
+
+[[fields]]
+schema = "splunk_cim"
+name = "parent_process_exec"
+writer = "renaming"
+role = "parent_path"
+
+[[fields]]
+schema = "splunk_cim"
+name = "file_name"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "splunk_cim"
+name = "file_path"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "splunk_cim"
+name = "registry_path"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "splunk_cim"
+name = "registry_key_name"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "splunk_cim"
+name = "service_path"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "splunk_cim"
+name = "service_exec"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "splunk_cim"
+name = "loaded_file_path"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "splunk_cim"
+name = "user"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "splunk_cim"
+name = "user_id"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "splunk_cim"
+name = "src_user"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "splunk_cim"
+name = "src_user_id"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "splunk_cim"
+name = "dest_user"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "splunk_cim"
+name = "src"
+writer = "account"
+
+[[fields]]
+schema = "splunk_cim"
+name = "src_ip"
+writer = "account"
+
+[[fields]]
+schema = "splunk_cim"
+name = "src_port"
+writer = "account"
+
+[[fields]]
+schema = "splunk_cim"
+name = "src_mac"
+writer = "account"
+
+[[fields]]
+schema = "splunk_cim"
+name = "dest"
+writer = "account"
+role = "host"
+
+[[fields]]
+schema = "splunk_cim"
+name = "dest_ip"
+writer = "account"
+
+[[fields]]
+schema = "splunk_cim"
+name = "dest_port"
+writer = "account"
+
+[[fields]]
+schema = "splunk_cim"
+name = "dest_mac"
+writer = "account"
+
+[[fields]]
+schema = "splunk_cim"
+name = "dvc"
+writer = "account"
+role = "host"
+
+[[fields]]
+schema = "splunk_cim"
+name = "user_agent_id"
+writer = "account"
+
+[[fields]]
+schema = "splunk_cim"
+name = "src_zone"
+writer = "account"
+
+[[fields]]
+schema = "splunk_cim"
+name = "sender"
+writer = "account"
+
+[[fields]]
+schema = "splunk_cim"
+name = "recipient"
+writer = "account"
+
+[[fields]]
+schema = "splunk_cim"
+name = "action"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "status"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "status_code"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "signature"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "signature_id"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "splunk_cim"
+name = "vendor_product"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "eventtype"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "sourcetype"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "app"
+writer = "platform"
+note = "Depends on the add-on"
+
+[[fields]]
+schema = "splunk_cim"
+name = "authentication_method"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "signature_version"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "process_integrity_level"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "splunk_cim"
+name = "process_hash"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "file_hash"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "dest_category"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "src_category"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "user_category"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "record_type"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "reply_code"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "bytes_in"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "bytes_out"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "transport"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "direction"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "is_interactive"
+writer = "platform"
+
+[[fields]]
+schema = "splunk_cim"
+name = "severity"
+writer = "platform"
+
+[[fields]]
+schema = "crowdstrike"
+name = "CommandLine"
+writer = "freely"
+role = "command_line"
+
+[[fields]]
+schema = "crowdstrike"
+name = "ParentCommandLine"
+writer = "freely"
+role = "parent_command_line"
+
+[[fields]]
+schema = "crowdstrike"
+name = "GrandparentCommandLine"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "GrandParentCommandLine"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "CallStackModuleNames"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "crowdstrike"
+name = "CommandHistory"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "ScriptContent"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "ScriptContentName"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "HostUrl"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "ReferrerUrl"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "HttpUrl"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "HttpPath"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "HttpHost"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "HttpRequestHeader"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "HttpUserAgent"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "UserAgent"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "DomainName"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "OriginalFilename"
+writer = "freely"
+role = "original_name"
+system = "windows"
+
+[[fields]]
+schema = "crowdstrike"
+name = "WindowTitle"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "crowdstrike"
+name = "RegStringValue"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "crowdstrike"
+name = "RegValueName"
+writer = "freely"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "crowdstrike"
+name = "ServiceDisplayName"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "crowdstrike"
+name = "ServiceDescription"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "crowdstrike"
+name = "TaskName"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "crowdstrike"
+name = "TaskExecArguments"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "crowdstrike"
+name = "TaskAuthor"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "crowdstrike"
+name = "WmiQuery"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "crowdstrike"
+name = "ClientComputerName"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "RemoteHostname"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "url.original"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "url.path"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "user_agent.original"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "dns.question.name"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "destination.domain"
+writer = "freely"
+
+[[fields]]
+schema = "crowdstrike"
+name = "FileName"
+writer = "renaming"
+role = "program_name"
+
+[[fields]]
+schema = "crowdstrike"
+name = "ImageFileName"
+writer = "renaming"
+role = "program_path"
+
+[[fields]]
+schema = "crowdstrike"
+name = "FilePath"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "crowdstrike"
+name = "ParentBaseFileName"
+writer = "renaming"
+role = "parent_name"
+
+[[fields]]
+schema = "crowdstrike"
+name = "ParentImageFileName"
+writer = "renaming"
+role = "parent_path"
+
+[[fields]]
+schema = "crowdstrike"
+name = "ParentImageFilePath"
+writer = "renaming"
+role = "parent_path"
+
+[[fields]]
+schema = "crowdstrike"
+name = "GrandParentBaseFileName"
+writer = "renaming"
+
+[[fields]]
+schema = "crowdstrike"
+name = "ContextBaseFileName"
+writer = "renaming"
+role = "program_name"
+
+[[fields]]
+schema = "crowdstrike"
+name = "ContextImageFileName"
+writer = "renaming"
+role = "program_path"
+
+[[fields]]
+schema = "crowdstrike"
+name = "TargetFileName"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "crowdstrike"
+name = "TargetFilePath"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "crowdstrike"
+name = "SourceFileName"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "crowdstrike"
+name = "OriginalFilePath"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "crowdstrike"
+name = "ServiceImagePath"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "crowdstrike"
+name = "ServiceObjectName"
+writer = "renaming"
+system = "windows"
+
+[[fields]]
+schema = "crowdstrike"
+name = "TaskExecCommand"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "crowdstrike"
+name = "RegObjectName"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "crowdstrike"
+name = "NamedPipeName"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "crowdstrike"
+name = "ScriptingFileName"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "crowdstrike"
+name = "process.name"
+writer = "renaming"
+role = "program_name"
+
+[[fields]]
+schema = "crowdstrike"
+name = "process.executable"
+writer = "renaming"
+role = "program_path"
+
+[[fields]]
+schema = "crowdstrike"
+name = "file.name"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "crowdstrike"
+name = "file.path"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "crowdstrike"
+name = "UserName"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "crowdstrike"
+name = "UserPrincipal"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "crowdstrike"
+name = "UserSid"
+writer = "account"
+role = "user"
+system = "windows"
+
+[[fields]]
+schema = "crowdstrike"
+name = "SourceUserName"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "crowdstrike"
+name = "SourceAccountName"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "crowdstrike"
+name = "SourceAccountUserName"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "crowdstrike"
+name = "TargetAccountName"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "crowdstrike"
+name = "AccountName"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "crowdstrike"
+name = "ComputerName"
+writer = "account"
+role = "host"
+
+[[fields]]
+schema = "crowdstrike"
+name = "hostname"
+writer = "account"
+role = "host"
+
+[[fields]]
+schema = "crowdstrike"
+name = "aid"
+writer = "account"
+role = "host"
+
+[[fields]]
+schema = "crowdstrike"
+name = "RemoteAddressIP4"
+writer = "account"
+
+[[fields]]
+schema = "crowdstrike"
+name = "RemoteAddressIP6"
+writer = "account"
+
+[[fields]]
+schema = "crowdstrike"
+name = "RemotePort_decimal"
+writer = "account"
+
+[[fields]]
+schema = "crowdstrike"
+name = "RemotePort"
+writer = "account"
+
+[[fields]]
+schema = "crowdstrike"
+name = "RemoteIP"
+writer = "account"
+
+[[fields]]
+schema = "crowdstrike"
+name = "LocalAddressIP4"
+writer = "account"
+
+[[fields]]
+schema = "crowdstrike"
+name = "LocalPort"
+writer = "account"
+
+[[fields]]
+schema = "crowdstrike"
+name = "LocalPort_decimal"
+writer = "account"
+
+[[fields]]
+schema = "crowdstrike"
+name = "SourceEndpointAddressIP4"
+writer = "account"
+
+[[fields]]
+schema = "crowdstrike"
+name = "SourceEndpointHostName"
+writer = "account"
+
+[[fields]]
+schema = "crowdstrike"
+name = "aip"
+writer = "account"
+
+[[fields]]
+schema = "crowdstrike"
+name = "UserIp"
+writer = "account"
+
+[[fields]]
+schema = "crowdstrike"
+name = "source.ip"
+writer = "account"
+
+[[fields]]
+schema = "crowdstrike"
+name = "destination.ip"
+writer = "account"
+
+[[fields]]
+schema = "crowdstrike"
+name = "user.name"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "crowdstrike"
+name = "user.email"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "crowdstrike"
+name = "client.ip"
+writer = "account"
+
+[[fields]]
+schema = "crowdstrike"
+name = "#event_simpleName"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "crowdstrike"
+name = "event_simpleName"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "crowdstrike"
+name = "event_platform"
+writer = "platform"
+
+[[fields]]
+schema = "crowdstrike"
+name = "#repo"
+writer = "platform"
+
+[[fields]]
+schema = "crowdstrike"
+name = "#Vendor"
+writer = "platform"
+
+[[fields]]
+schema = "crowdstrike"
+name = "#type"
+writer = "platform"
+
+[[fields]]
+schema = "crowdstrike"
+name = "#event.module"
+writer = "platform"
+
+[[fields]]
+schema = "crowdstrike"
+name = "#event.dataset"
+writer = "platform"
+
+[[fields]]
+schema = "crowdstrike"
+name = "#event.kind"
+writer = "platform"
+
+[[fields]]
+schema = "crowdstrike"
+name = "#event.outcome"
+writer = "platform"
+
+[[fields]]
+schema = "crowdstrike"
+name = "event.action"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "crowdstrike"
+name = "event.outcome"
+writer = "platform"
+
+[[fields]]
+schema = "crowdstrike"
+name = "SHA256HashData"
+writer = "platform"
+
+[[fields]]
+schema = "crowdstrike"
+name = "MD5HashData"
+writer = "platform"
+
+[[fields]]
+schema = "crowdstrike"
+name = "SHA1HashData"
+writer = "platform"
+
+[[fields]]
+schema = "crowdstrike"
+name = "SignInfoFlags"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "crowdstrike"
+name = "LogonType"
+writer = "platform"
+
+[[fields]]
+schema = "crowdstrike"
+name = "ProductType"
+writer = "platform"
+
+[[fields]]
+schema = "crowdstrike"
+name = "IntegrityLevel"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "crowdstrike"
+name = "PatternId"
+writer = "platform"
+
+[[fields]]
+schema = "crowdstrike"
+name = "Severity"
+writer = "platform"
+
+[[fields]]
+schema = "crowdstrike"
+name = "Tactic"
+writer = "platform"
+
+[[fields]]
+schema = "crowdstrike"
+name = "Technique"
+writer = "platform"
+
+[[fields]]
+schema = "crowdstrike"
+name = "ExternalApiType"
+writer = "platform"
+
+[[fields]]
+schema = "crowdstrike"
+name = "RegOperationType"
+writer = "platform"
+system = "windows"
+
+[[fields]]
+schema = "crowdstrike"
+name = "FirewallRuleId"
+writer = "platform"
+
+[[fields]]
+schema = "udm"
+name = "command_line"
+writer = "freely"
+role = "command_line"
+
+[[fields]]
+schema = "udm"
+name = "network.http.user_agent"
+writer = "freely"
+
+[[fields]]
+schema = "udm"
+name = "network.http.referral_url"
+writer = "freely"
+
+[[fields]]
+schema = "udm"
+name = "network.http.method"
+writer = "freely"
+
+[[fields]]
+schema = "udm"
+name = "target.url"
+writer = "freely"
+
+[[fields]]
+schema = "udm"
+name = "principal.url"
+writer = "freely"
+
+[[fields]]
+schema = "udm"
+name = "src.url"
+writer = "freely"
+
+[[fields]]
+schema = "udm"
+name = "about.url"
+writer = "freely"
+
+[[fields]]
+schema = "udm"
+name = "network.dns.questions.name"
+writer = "freely"
+
+[[fields]]
+schema = "udm"
+name = "network.email.subject"
+writer = "freely"
+
+[[fields]]
+schema = "udm"
+name = "network.email.from"
+writer = "freely"
+
+[[fields]]
+schema = "udm"
+name = "target.registry.registry_value_data"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "udm"
+name = "target.registry.registry_value_name"
+writer = "freely"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "udm"
+name = "principal.process.file.file_metadata.pe.original_file_name"
+writer = "freely"
+role = "original_name"
+system = "windows"
+
+[[fields]]
+schema = "udm"
+name = "target.process.file.file_metadata.pe.original_file_name"
+writer = "freely"
+role = "original_name"
+system = "windows"
+
+[[fields]]
+schema = "udm"
+name = "file.exif_info.original_file"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "udm"
+name = "target.hostname"
+writer = "freely"
+
+[[fields]]
+schema = "udm"
+name = "process.file.full_path"
+writer = "renaming"
+role = "program_path"
+
+[[fields]]
+schema = "udm"
+name = "process.file.names"
+writer = "renaming"
+role = "program_name"
+
+[[fields]]
+schema = "udm"
+name = "file.full_path"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "udm"
+name = "file.names"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "udm"
+name = "registry.registry_key"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "udm"
+name = "resource.name.pipe"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "udm"
+name = "user.userid"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "udm"
+name = "user.user_display_name"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "udm"
+name = "user.email_addresses"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "udm"
+name = "user.windows_sid"
+writer = "account"
+role = "user"
+system = "windows"
+
+[[fields]]
+schema = "udm"
+name = "user.product_object_id"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "udm"
+name = "hostname"
+writer = "account"
+role = "host"
+
+[[fields]]
+schema = "udm"
+name = "asset.hostname"
+writer = "account"
+role = "host"
+
+[[fields]]
+schema = "udm"
+name = "asset.asset_id"
+writer = "account"
+role = "host"
+
+[[fields]]
+schema = "udm"
+name = "ip"
+writer = "account"
+
+[[fields]]
+schema = "udm"
+name = "port"
+writer = "account"
+
+[[fields]]
+schema = "udm"
+name = "principal.hostname"
+writer = "account"
+role = "host"
+
+[[fields]]
+schema = "udm"
+name = "mac"
+writer = "account"
+
+[[fields]]
+schema = "udm"
+name = "ip_geo_artifact.location.country_or_region"
+writer = "account"
+
+[[fields]]
+schema = "udm"
+name = "ip_geo_artifact.network.organization_name"
+writer = "account"
+
+[[fields]]
+schema = "udm"
+name = "ip_geo_artifact.network.asn"
+writer = "account"
+
+[[fields]]
+schema = "udm"
+name = "metadata.event_type"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "udm"
+name = "metadata.product_event_type"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "udm"
+name = "metadata.product_name"
+writer = "platform"
+
+[[fields]]
+schema = "udm"
+name = "metadata.vendor_name"
+writer = "platform"
+
+[[fields]]
+schema = "udm"
+name = "metadata.log_type"
+writer = "platform"
+
+[[fields]]
+schema = "udm"
+name = "metadata.description"
+writer = "platform"
+
+[[fields]]
+schema = "udm"
+name = "security_result.action"
+writer = "platform"
+
+[[fields]]
+schema = "udm"
+name = "security_result.severity"
+writer = "platform"
+
+[[fields]]
+schema = "udm"
+name = "security_result.rule_name"
+writer = "platform"
+
+[[fields]]
+schema = "udm"
+name = "security_result.category"
+writer = "platform"
+
+[[fields]]
+schema = "udm"
+name = "network.http.response_code"
+writer = "platform"
+
+[[fields]]
+schema = "udm"
+name = "network.direction"
+writer = "platform"
+
+[[fields]]
+schema = "udm"
+name = "network.ip_protocol"
+writer = "platform"
+
+[[fields]]
+schema = "udm"
+name = "network.application_protocol"
+writer = "platform"
+
+[[fields]]
+schema = "udm"
+name = "file.sha256"
+writer = "platform"
+
+[[fields]]
+schema = "udm"
+name = "file.md5"
+writer = "platform"
+
+[[fields]]
+schema = "udm"
+name = "file.sha1"
+writer = "platform"
+
+[[fields]]
+schema = "udm"
+name = "extensions.auth.mechanism"
+writer = "platform"
+
+[[fields]]
+schema = "udm"
+name = "extensions.auth.type"
+writer = "platform"
+
+[[fields]]
+schema = "falco"
+name = "proc.cmdline"
+writer = "freely"
+role = "command_line"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "proc.args"
+writer = "freely"
+role = "arguments"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "proc.exeline"
+writer = "freely"
+role = "command_line"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "proc.env"
+writer = "freely"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "evt.args"
+writer = "freely"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "evt.arg.exe"
+writer = "freely"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "ct.useragent"
+writer = "freely"
+
+[[fields]]
+schema = "falco"
+name = "ka.useragent"
+writer = "freely"
+
+[[fields]]
+schema = "falco"
+name = "ka.uri"
+writer = "freely"
+
+[[fields]]
+schema = "falco"
+name = "proc.title"
+writer = "freely"
+role = "command_line"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "proc.name"
+writer = "renaming"
+role = "program_name"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "proc.exe"
+writer = "renaming"
+role = "program_path"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "proc.exepath"
+writer = "renaming"
+role = "program_path"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "proc.cwd"
+writer = "renaming"
+role = "path"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "fd.name"
+writer = "renaming"
+role = "path"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "fd.filename"
+writer = "renaming"
+role = "path"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "fd.directory"
+writer = "renaming"
+role = "path"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "fd.nameraw"
+writer = "renaming"
+role = "path"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "evt.arg.path"
+writer = "renaming"
+role = "path"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "evt.arg.name"
+writer = "renaming"
+role = "path"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "evt.arg.oldpath"
+writer = "renaming"
+role = "path"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "evt.arg.newpath"
+writer = "renaming"
+role = "path"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "evt.arg.linkpath"
+writer = "renaming"
+role = "path"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "evt.arg.target"
+writer = "renaming"
+role = "path"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "evt.arg.filename"
+writer = "renaming"
+role = "path"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "user.name"
+writer = "account"
+role = "user"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "user.uid"
+writer = "account"
+role = "user"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "user.loginuid"
+writer = "account"
+role = "user"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "user.loginname"
+writer = "account"
+role = "user"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "group.name"
+writer = "account"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "group.gid"
+writer = "account"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "fd.sip"
+writer = "account"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "fd.cip"
+writer = "account"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "fd.rip"
+writer = "account"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "fd.lip"
+writer = "account"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "fd.sip.name"
+writer = "account"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "fd.sport"
+writer = "account"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "fd.cport"
+writer = "account"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "fd.rport"
+writer = "account"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "container.name"
+writer = "account"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "k8s.pod.name"
+writer = "account"
+
+[[fields]]
+schema = "falco"
+name = "k8s.ns.name"
+writer = "account"
+
+[[fields]]
+schema = "falco"
+name = "ka.user.name"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "falco"
+name = "ka.sourceips"
+writer = "account"
+
+[[fields]]
+schema = "falco"
+name = "ct.user"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "falco"
+name = "ct.user.arn"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "falco"
+name = "ct.srcip"
+writer = "account"
+
+[[fields]]
+schema = "falco"
+name = "okta.actor.name"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "falco"
+name = "gcp.user"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "falco"
+name = "gcp.callerIP"
+writer = "account"
+
+[[fields]]
+schema = "falco"
+name = "jevt.value[/actor]"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "falco"
+name = "evt.type"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "falco"
+name = "evt.dir"
+writer = "platform"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "evt.res"
+writer = "platform"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "evt.rawres"
+writer = "platform"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "fd.type"
+writer = "platform"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "fd.typechar"
+writer = "platform"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "fd.l4proto"
+writer = "platform"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "fd.connected"
+writer = "platform"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "container.id"
+writer = "platform"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "container.image.repository"
+writer = "platform"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "container.image.digest"
+writer = "platform"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "container.privileged"
+writer = "platform"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "proc.is_exe_upper_layer"
+writer = "platform"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "proc.is_exe_writable"
+writer = "platform"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "proc.is_exe_from_memfd"
+writer = "platform"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "proc.tty"
+writer = "platform"
+system = "linux"
+
+[[fields]]
+schema = "falco"
+name = "ka.verb"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "falco"
+name = "ka.target.resource"
+writer = "platform"
+
+[[fields]]
+schema = "falco"
+name = "ka.target.subresource"
+writer = "platform"
+
+[[fields]]
+schema = "falco"
+name = "ka.response.code"
+writer = "platform"
+
+[[fields]]
+schema = "falco"
+name = "ct.name"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "falco"
+name = "ct.src"
+writer = "platform"
+
+[[fields]]
+schema = "falco"
+name = "ct.error"
+writer = "platform"
+
+[[fields]]
+schema = "falco"
+name = "ct.user.identitytype"
+writer = "platform"
+
+[[fields]]
+schema = "falco"
+name = "gcp.methodName"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "falco"
+name = "gcp.serviceName"
+writer = "platform"
+
+[[fields]]
+schema = "falco"
+name = "github.type"
+writer = "platform"
+
+[[fields]]
+schema = "falco"
+name = "github.action"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "falco"
+name = "okta.evt.type"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "datadog"
+name = "@http.useragent"
+writer = "freely"
+
+[[fields]]
+schema = "datadog"
+name = "@http.url"
+writer = "freely"
+
+[[fields]]
+schema = "datadog"
+name = "@http.url_details.path"
+writer = "freely"
+
+[[fields]]
+schema = "datadog"
+name = "@http.referer"
+writer = "freely"
+
+[[fields]]
+schema = "datadog"
+name = "@process.cmdline"
+writer = "freely"
+role = "command_line"
+
+[[fields]]
+schema = "datadog"
+name = "@process.args"
+writer = "freely"
+role = "arguments"
+
+[[fields]]
+schema = "datadog"
+name = "@userAgent"
+writer = "freely"
+
+[[fields]]
+schema = "datadog"
+name = "@evt.request.userAgent"
+writer = "freely"
+
+[[fields]]
+schema = "datadog"
+name = "@process.executable.path"
+writer = "renaming"
+role = "program_path"
+
+[[fields]]
+schema = "datadog"
+name = "@process.executable.name"
+writer = "renaming"
+role = "program_name"
+
+[[fields]]
+schema = "datadog"
+name = "@process.name"
+writer = "renaming"
+role = "program_name"
+
+[[fields]]
+schema = "datadog"
+name = "@file.path"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "datadog"
+name = "@file.name"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "datadog"
+name = "@usr.id"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "datadog"
+name = "@usr.name"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "datadog"
+name = "@usr.email"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "datadog"
+name = "@network.client.ip"
+writer = "account"
+
+[[fields]]
+schema = "datadog"
+name = "host"
+writer = "account"
+role = "host"
+
+[[fields]]
+schema = "datadog"
+name = "@userIdentity.arn"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "datadog"
+name = "source"
+writer = "platform"
+
+[[fields]]
+schema = "datadog"
+name = "service"
+writer = "platform"
+
+[[fields]]
+schema = "datadog"
+name = "status"
+writer = "platform"
+
+[[fields]]
+schema = "datadog"
+name = "@evt.name"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "datadog"
+name = "@evt.outcome"
+writer = "platform"
+
+[[fields]]
+schema = "datadog"
+name = "@evt.category"
+writer = "platform"
+
+[[fields]]
+schema = "datadog"
+name = "@http.status_code"
+writer = "platform"
+
+[[fields]]
+schema = "datadog"
+name = "@http.method"
+writer = "platform"
+
+[[fields]]
+schema = "sentinel_one"
+name = "src.process.cmdline"
+writer = "freely"
+role = "command_line"
+
+[[fields]]
+schema = "sentinel_one"
+name = "tgt.process.cmdline"
+writer = "freely"
+role = "command_line"
+
+[[fields]]
+schema = "sentinel_one"
+name = "url.address"
+writer = "freely"
+
+[[fields]]
+schema = "sentinel_one"
+name = "event.dns.request"
+writer = "freely"
+
+[[fields]]
+schema = "sentinel_one"
+name = "cmdScript.content"
+writer = "freely"
+
+[[fields]]
+schema = "sentinel_one"
+name = "task.name"
+writer = "freely"
+
+[[fields]]
+schema = "sentinel_one"
+name = "src.process.name"
+writer = "renaming"
+role = "program_name"
+
+[[fields]]
+schema = "sentinel_one"
+name = "src.process.image.path"
+writer = "renaming"
+role = "program_path"
+
+[[fields]]
+schema = "sentinel_one"
+name = "tgt.process.name"
+writer = "renaming"
+role = "program_name"
+
+[[fields]]
+schema = "sentinel_one"
+name = "tgt.process.image.path"
+writer = "renaming"
+role = "program_path"
+
+[[fields]]
+schema = "sentinel_one"
+name = "tgt.file.path"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "sentinel_one"
+name = "registry.keyPath"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "sentinel_one"
+name = "src.process.user"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "sentinel_one"
+name = "endpoint.name"
+writer = "account"
+role = "host"
+
+[[fields]]
+schema = "sentinel_one"
+name = "src.ip.address"
+writer = "account"
+
+[[fields]]
+schema = "sentinel_one"
+name = "dst.ip.address"
+writer = "account"
+
+[[fields]]
+schema = "sentinel_one"
+name = "dst.port.number"
+writer = "account"
+
+[[fields]]
+schema = "sentinel_one"
+name = "event.type"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "sentinel_one"
+name = "event.category"
+writer = "platform"
+
+[[fields]]
+schema = "sentinel_one"
+name = "endpoint.os"
+writer = "platform"
+
+[[fields]]
+schema = "sentinel_one"
+name = "src.process.verifiedStatus"
+writer = "platform"
+
+[[fields]]
+schema = "sentinel_one"
+name = "tgt.file.sha256"
+writer = "platform"
+
+[[fields]]
+schema = "sentinel_one"
+name = "src.process.publisher"
+writer = "platform"
+
+[[fields]]
+schema = "exabeam"
+name = "process_command_line"
+writer = "freely"
+role = "command_line"
+
+[[fields]]
+schema = "exabeam"
+name = "url"
+writer = "freely"
+
+[[fields]]
+schema = "exabeam"
+name = "user_agent"
+writer = "freely"
+
+[[fields]]
+schema = "exabeam"
+name = "subject"
+writer = "freely"
+
+[[fields]]
+schema = "exabeam"
+name = "query"
+writer = "freely"
+
+[[fields]]
+schema = "exabeam"
+name = "domain"
+writer = "freely"
+
+[[fields]]
+schema = "exabeam"
+name = "web_domain"
+writer = "freely"
+
+[[fields]]
+schema = "exabeam"
+name = "process_name"
+writer = "renaming"
+role = "program_name"
+
+[[fields]]
+schema = "exabeam"
+name = "process_path"
+writer = "renaming"
+role = "program_path"
+
+[[fields]]
+schema = "exabeam"
+name = "file_name"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "exabeam"
+name = "file_path"
+writer = "renaming"
+role = "path"
+
+[[fields]]
+schema = "exabeam"
+name = "registry_path"
+writer = "renaming"
+role = "path"
+system = "windows"
+
+[[fields]]
+schema = "exabeam"
+name = "parent_process_name"
+writer = "renaming"
+role = "parent_name"
+
+[[fields]]
+schema = "exabeam"
+name = "user"
+writer = "account"
+role = "user"
+
+[[fields]]
+schema = "exabeam"
+name = "src_ip"
+writer = "account"
+
+[[fields]]
+schema = "exabeam"
+name = "dest_ip"
+writer = "account"
+
+[[fields]]
+schema = "exabeam"
+name = "src_host"
+writer = "account"
+role = "host"
+
+[[fields]]
+schema = "exabeam"
+name = "dest_host"
+writer = "account"
+role = "host"
+
+[[fields]]
+schema = "exabeam"
+name = "activity_type"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "exabeam"
+name = "outcome"
+writer = "platform"
+
+[[fields]]
+schema = "exabeam"
+name = "vendor"
+writer = "platform"
+
+[[fields]]
+schema = "exabeam"
+name = "product"
+writer = "platform"
+
+[[fields]]
+schema = "exabeam"
+name = "event_code"
+writer = "platform"
+role = "operation"
+
+[[fields]]
+schema = "exabeam"
+name = "method"
+writer = "platform"
+
+[[fields]]
+schema = "exabeam"
+name = "http_response_code"
+writer = "platform"
+
+# A name read together with its table or its event: these win over the row without one.
+
+[[fields]]
+schema = "microsoft"
+name = "FileName"
+source = "DeviceProcessEvents"
+writer = "renaming"
+role = "program_name"
+
+[[fields]]
+schema = "microsoft"
+name = "FolderPath"
+source = "DeviceProcessEvents"
+writer = "renaming"
+role = "program_path"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingProcessFileName"
+source = "DeviceProcessEvents"
+writer = "renaming"
+role = "parent_name"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingProcessFolderPath"
+source = "DeviceProcessEvents"
+writer = "renaming"
+role = "parent_path"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingProcessCommandLine"
+source = "DeviceProcessEvents"
+writer = "freely"
+role = "parent_command_line"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingProcessVersionInfoOriginalFileName"
+source = "DeviceProcessEvents"
+writer = "freely"
+system = "windows"
+
+[[fields]]
+schema = "microsoft"
+name = "InitiatingProcessParentFileName"
+source = "DeviceProcessEvents"
+writer = "renaming"
+
+[[fields]]
+schema = "ecs"
+name = "winlog.event_data.ServiceName"
+event = "4769"
+writer = "account"
+system = "windows"
+note = "An account of the directory"
+
+[[fields]]
+schema = "sigma"
+name = "ServiceName"
+event = "4769"
+writer = "account"
+system = "windows"
+note = "An account of the directory"
