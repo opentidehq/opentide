@@ -63,6 +63,7 @@ use crate::table::{line_of, lines_of};
 use crate::value::record_of;
 #[cfg(verus_keep_ghost)]
 use crate::view::{alert_of, module_of, plan_of, terms_of};
+use crate::work::compare_events;
 
 verus! {
 
@@ -504,7 +505,10 @@ pub(crate) fn units(w: &Here<'_>, rule: &Alert, rows: Vec<Line>) -> Result<Vec<V
     }
     match rule.unit {
         Unit::Row => Ok(each_alone(rows)),
-        Unit::Event => Ok(event_units(rows)),
+        Unit::Event => {
+            compare_events(w.budget, &rows)?;
+            Ok(event_units(rows))
+        }
         _ => {
             proof_decl! { let ghost all = rows@; }
             let one = vec![rows];

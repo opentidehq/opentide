@@ -227,3 +227,47 @@ fn an_undecided_test_has_the_value_it_states_and_is_not_negated() {
     of.missing = Truth::Unknown;
     assert_eq!(gives(of, &text("b"), two()), '?');
 }
+
+/// Every pattern and text of at most four characters, against the definition
+/// read as it is written.
+#[test]
+fn short_patterns_match_as_the_definition_says() {
+    fn whole(s: &[char], p: &[char]) -> bool {
+        match p.split_first() {
+            None => s.is_empty(),
+            Some(('*', rest)) => whole(s, rest) || (!s.is_empty() && whole(&s[1..], p)),
+            Some(('?', rest)) => !s.is_empty() && whole(&s[1..], rest),
+            Some((c, rest)) => s.first() == Some(c) && whole(&s[1..], rest),
+        }
+    }
+    fn words(of: &[char]) -> Vec<Vec<char>> {
+        let mut all = vec![vec![]];
+        let mut from = 0;
+        for _ in 0..4 {
+            let to = all.len();
+            for i in from..to {
+                for c in of {
+                    let mut word = all[i].clone();
+                    word.push(*c);
+                    all.push(word);
+                }
+            }
+            from = to;
+        }
+        all
+    }
+    let of = plain(Operator::Glob(Wildcards::StarMark));
+    let texts = words(&['a', 'b']);
+    for p in words(&['a', 'b', '*', '?']) {
+        let pattern: String = p.iter().collect();
+        for s in &texts {
+            let s_text: String = s.iter().collect();
+            let is = if whole(s, &p) { '+' } else { '-' };
+            assert_eq!(
+                gives(of, &text(&s_text), vec![text(&pattern)]),
+                is,
+                "{pattern} on {s_text}"
+            );
+        }
+    }
+}
