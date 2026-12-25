@@ -1738,7 +1738,7 @@ exit: 0
     },
     {
       "code": "kql_table_misspelt",
-      "meaning": "A KQL table is not one the engine knows or the workspace declares, but is a near miss of one that is (one edit for a name of up to seven characters, two for a longer one, and not a custom `_CL` table): most likely a typo."
+      "meaning": "A KQL table is not one the engine knows or the workspace declares, but is a near miss of one that is (one edit for a name of up to seven characters, two for a longer one, and not a custom `_CL` table): most likely a typo, unless the workspace saved a function of that name."
     },
     {
       "code": "kql_table_not_declared",
@@ -2475,6 +2475,10 @@ exit: 0
     {
       "code": "signal_tlp",
       "meaning": "An `objective::1.1` binds a signal whose owning objective has a more restrictive `metadata.tlp` than its own. A binding may not widen the signal's distribution."
+    },
+    {
+      "code": "spl_command_arguments",
+      "meaning": "An argument of a command that Splunk refuses, such as a field listed twice."
     },
     {
       "code": "spl_command_without_pipe",
@@ -3237,13 +3241,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "806 diagnostic codes",
+  "message": "807 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 806
+    "codes": 807
   }
 }
 

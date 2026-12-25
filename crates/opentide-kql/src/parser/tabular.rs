@@ -446,17 +446,14 @@ fn reread_called(p: &mut P<'_>) {
 /// `render` and its legacy properties.
 fn render_operator(p: &mut P<'_>) -> K {
     p.bump();
-    // `3Dchart`, Kusto's one chart type that starts with a digit, is the
-    // number `3` and the word `Dchart` to the lexer (#3440): both are the
-    // chart's name. Lower-case `3dchart`, a timespan then `chart`, Kusto
-    // rejects too.
-    if p.current() == K::NUMBER
-        && p.nth_text(0) == "3"
-        && p.nth_text(1) == "Dchart"
-        && p.tokens_touch(0, 1)
-    {
-        p.bump_as(K::IDENT);
-        p.bump_as(K::IDENT);
+    // `3Dchart` is Kusto's one chart type that starts with a digit (#3440):
+    // it rejects `3dchart` as it does any other name of the kind.
+    let chart = p.nth_text(0);
+    if chart.starts_with(|c: char| c.is_ascii_digit()) && chart != "3Dchart" {
+        p.expected("a name");
+        if p.name_at(0) {
+            p.bump_as(K::IDENT);
+        }
     } else {
         p.expect_name();
     }
@@ -768,14 +765,15 @@ fn gluable(p: &P<'_>) -> bool {
     matches!(p.current(), K::NUMBER | K::TIMESPAN | K::STAR) || p.name_at(0)
 }
 
-/// A name, or a pattern (`User*`, `*Id`, `*`): a run of touching words,
-/// numbers and stars with a star in it. A single token is a name.
+/// A name, or a pattern (`User*`, `3p*`, `*Id`, `*`): a run of touching
+/// words, numbers and stars with a star in it. A single token is a name.
 fn column_ref(p: &mut P<'_>) {
     if p.at(K::QUOTED_IDENT) {
         expr::name_ref(p);
         return;
     }
-    if !gluable(p) {
+    // A number starts neither (`project-away 3*`).
+    if !gluable(p) || matches!(p.current(), K::NUMBER | K::TIMESPAN) {
         name_ref(p);
         return;
     }
@@ -995,7 +993,9 @@ fn summarize(p: &mut P<'_>) -> K {
     K::SUMMARIZE_OPERATOR
 }
 
-/// `join` and `lookup`: options, the right side, `on`, conditions.
+/// `join` and `lookup`: options, the right side, `on`, conditions. A `join`
+/// may say `where` and one predicate over both sides in place of its `on`
+/// (#5200); Kusto refuses that of a `lookup`.
 fn join(p: &mut P<'_>) -> K {
     let kind = if p.current() == K::JOIN_KW {
         K::JOIN_OPERATOR
@@ -1007,8 +1007,12 @@ fn join(p: &mut P<'_>) -> K {
     let s = p.start();
     source(p);
     p.done(s, K::TABULAR_SOURCE);
-    p.expect(K::ON_KW);
-    list(p, expr_item);
+    if kind == K::JOIN_OPERATOR && p.eat(K::WHERE_KW) {
+        expr_item(p);
+    } else {
+        p.expect(K::ON_KW);
+        list(p, expr_item);
+    }
     kind
 }
 
@@ -1435,10 +1439,13 @@ fn datatable_value(p: &mut P<'_>) {
     expr::literal(p, "a value of `datatable`");
 }
 
-/// `(a: string, b: int, ...)`, with an optional trailing comma.
+/// `(a: string, b: int, ...)`, with an optional trailing comma, or `()`: a
+/// table of no columns (#5200).
 fn typed_columns(p: &mut P<'_>) {
     p.expect(K::L_PAREN);
-    column_types(p);
+    if !p.at(K::R_PAREN) {
+        column_types(p);
+    }
     p.expect(K::R_PAREN);
 }
 

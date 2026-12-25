@@ -79,6 +79,7 @@ use crate::view::{
     predicate_of, reach_of, renames_of, rows_of, span_of, term_of, terms_of,
 };
 use crate::window::window;
+use crate::work::{choose_columns, search_sources};
 
 verus! {
 
@@ -629,6 +630,7 @@ fn events(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
     }
     let (from, to, edges) = window_of(w, window, at)?;
     let clock = word(w.env, clock)?;
+    search_sources(w.budget, names, w.events)?;
     Ok(read_source(w.events, names, clock, &from, &to, edges))
 }
 
@@ -1456,6 +1458,7 @@ fn map(
             row: &rows[i].row,
             ..at
         };
+        choose_columns(w.budget, &rows[i].row, keep, drop, &names)?;
         let found = set_values(w, set, on);
         proof_decl! { let ghost given = to_values(found); }
         let made = match found {

@@ -1,7 +1,125 @@
 {
  "generated_by": "scripts/engine/sync_exabeam_conformance.py",
- "reference": "opentidehq/specifications@29eb21039d166318813c377cd67a4cdf323b708d scripts/exabeam_language.py, scripts/object_fixtures.py",
+ "reference": "opentidehq/specifications@9e1b656726c72859d6f2a2dbfed3d3256a173a9b scripts/exabeam_language.py, scripts/object_fixtures.py",
  "queries": [
+  {
+   "name": "valid/blanks-and-signs.rule.exabeam",
+   "profile": "rule",
+   "text": "activity_type:\"app-login\" AND outcome:\"fail\"\nAND user IN \"Privileged Accounts\" . \"User Name\"\nAND NOT bytes_out:[-10 TO-5]\n",
+   "diagnostics": [],
+   "tokens": [
+    [
+     0,
+     13,
+     "property"
+    ],
+    [
+     13,
+     14,
+     "operator"
+    ],
+    [
+     14,
+     25,
+     "string"
+    ],
+    [
+     26,
+     29,
+     "keyword"
+    ],
+    [
+     30,
+     37,
+     "property"
+    ],
+    [
+     37,
+     38,
+     "operator"
+    ],
+    [
+     38,
+     44,
+     "string"
+    ],
+    [
+     45,
+     48,
+     "keyword"
+    ],
+    [
+     49,
+     53,
+     "property"
+    ],
+    [
+     54,
+     56,
+     "keyword"
+    ],
+    [
+     57,
+     78,
+     "type"
+    ],
+    [
+     79,
+     80,
+     "punctuation.delimiter"
+    ],
+    [
+     81,
+     92,
+     "type"
+    ],
+    [
+     93,
+     96,
+     "keyword"
+    ],
+    [
+     97,
+     100,
+     "keyword"
+    ],
+    [
+     101,
+     110,
+     "property"
+    ],
+    [
+     110,
+     111,
+     "operator"
+    ],
+    [
+     111,
+     112,
+     "punctuation.bracket"
+    ],
+    [
+     112,
+     115,
+     "number"
+    ],
+    [
+     116,
+     118,
+     "keyword"
+    ],
+    [
+     118,
+     120,
+     "number"
+    ],
+    [
+     120,
+     121,
+     "punctuation.bracket"
+    ]
+   ]
+  },
   {
    "name": "valid/event-code-and-time-window.rule.exabeam",
    "profile": "rule",
@@ -2259,6 +2377,50 @@
      43,
      51,
      "string"
+    ]
+   ]
+  },
+  {
+   "name": "invalid/exabeam_parse_error.operand.rule.exabeam",
+   "profile": "rule",
+   "text": "activity_type:\"app-login\" AND outcome: AND user:\"joe\"\n",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     39,
+     40
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     13,
+     "property"
+    ],
+    [
+     13,
+     14,
+     "operator"
+    ],
+    [
+     14,
+     25,
+     "string"
+    ],
+    [
+     26,
+     29,
+     "keyword"
+    ],
+    [
+     30,
+     37,
+     "property"
+    ],
+    [
+     37,
+     38,
+     "operator"
     ]
    ]
   },
@@ -18840,6 +19002,1372 @@
     [
      24,
      25,
+     "punctuation.bracket"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:266",
+   "profile": "search",
+   "text": "a: AND b:\"c\"",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     3,
+     4
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     1,
+     "property"
+    ],
+    [
+     1,
+     2,
+     "operator"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:267",
+   "profile": "rule",
+   "text": "OR:\"x\"",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     0,
+     1
+    ]
+   ],
+   "tokens": []
+  },
+  {
+   "name": "probes.tsv:268",
+   "profile": "rule",
+   "text": "user:\"a\" AND OR(b)",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     13,
+     14
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     4,
+     "property"
+    ],
+    [
+     4,
+     5,
+     "operator"
+    ],
+    [
+     5,
+     8,
+     "string"
+    ],
+    [
+     9,
+     12,
+     "keyword"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:269",
+   "profile": "rule",
+   "text": "user:AND(b)",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     5,
+     6
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     4,
+     "property"
+    ],
+    [
+     4,
+     5,
+     "operator"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:270",
+   "profile": "rule",
+   "text": "user:(b, in)",
+   "diagnostics": [
+    [
+     "exabeam_unquoted_value",
+     6,
+     7
+    ],
+    [
+     "exabeam_parse_error",
+     9,
+     10
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     4,
+     "property"
+    ],
+    [
+     4,
+     5,
+     "operator"
+    ],
+    [
+     5,
+     6,
+     "punctuation.bracket"
+    ],
+    [
+     6,
+     7,
+     "string"
+    ],
+    [
+     7,
+     8,
+     "punctuation.delimiter"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:271",
+   "profile": "search",
+   "text": "WHERE a:\"b\" AND LIMIT 5",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     16,
+     17
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     5,
+     "keyword"
+    ],
+    [
+     6,
+     7,
+     "property"
+    ],
+    [
+     7,
+     8,
+     "operator"
+    ],
+    [
+     8,
+     11,
+     "string"
+    ],
+    [
+     12,
+     15,
+     "keyword"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:272",
+   "profile": "search",
+   "text": "WHERE SELECT a",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     6,
+     7
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     5,
+     "keyword"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:273",
+   "profile": "search",
+   "text": "WHERE (web OR limit)",
+   "diagnostics": [],
+   "tokens": [
+    [
+     0,
+     5,
+     "keyword"
+    ],
+    [
+     6,
+     7,
+     "punctuation.bracket"
+    ],
+    [
+     7,
+     10,
+     "string"
+    ],
+    [
+     11,
+     13,
+     "keyword"
+    ],
+    [
+     14,
+     19,
+     "string"
+    ],
+    [
+     19,
+     20,
+     "punctuation.bracket"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:274",
+   "profile": "search",
+   "text": "SELECT a AS b.c",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     12,
+     13
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     6,
+     "keyword"
+    ],
+    [
+     7,
+     8,
+     "property"
+    ],
+    [
+     9,
+     11,
+     "keyword"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:275",
+   "profile": "search",
+   "text": "FROM a.b c:\"d\"",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     5,
+     6
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     4,
+     "keyword"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:276",
+   "profile": "rule",
+   "text": "a:RGX(\"x\",)",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     10,
+     11
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     1,
+     "property"
+    ],
+    [
+     1,
+     2,
+     "operator"
+    ],
+    [
+     2,
+     5,
+     "function.builtin"
+    ],
+    [
+     5,
+     6,
+     "punctuation.bracket"
+    ],
+    [
+     6,
+     9,
+     "string"
+    ],
+    [
+     9,
+     10,
+     "punctuation.delimiter"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:277",
+   "profile": "search",
+   "text": "SELECT RGX_EXTRACT(a \"x\")",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     21,
+     22
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     6,
+     "keyword"
+    ],
+    [
+     7,
+     18,
+     "function.builtin"
+    ],
+    [
+     18,
+     19,
+     "punctuation.bracket"
+    ],
+    [
+     19,
+     20,
+     "property"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:278",
+   "profile": "search",
+   "text": "SELECT RGX_EXTRACT(\"x\", a)",
+   "diagnostics": [
+    [
+     "exabeam_function_arity",
+     7,
+     26
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     6,
+     "keyword"
+    ],
+    [
+     7,
+     18,
+     "function.builtin"
+    ],
+    [
+     18,
+     19,
+     "punctuation.bracket"
+    ],
+    [
+     19,
+     22,
+     "string"
+    ],
+    [
+     22,
+     23,
+     "punctuation.delimiter"
+    ],
+    [
+     24,
+     25,
+     "property"
+    ],
+    [
+     25,
+     26,
+     "punctuation.bracket"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:279",
+   "profile": "search",
+   "text": "SELECT a | FOREACH a [FOREACH b [SELECT c]]",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     22,
+     23
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     6,
+     "keyword"
+    ],
+    [
+     7,
+     8,
+     "property"
+    ],
+    [
+     9,
+     10,
+     "operator.pipe"
+    ],
+    [
+     11,
+     18,
+     "keyword"
+    ],
+    [
+     19,
+     20,
+     "property"
+    ],
+    [
+     21,
+     22,
+     "punctuation.bracket"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:280",
+   "profile": "search",
+   "text": "SELECT a | FOREACH a [WHERE b:@]",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     30,
+     31
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     6,
+     "keyword"
+    ],
+    [
+     7,
+     8,
+     "property"
+    ],
+    [
+     9,
+     10,
+     "operator.pipe"
+    ],
+    [
+     11,
+     18,
+     "keyword"
+    ],
+    [
+     19,
+     20,
+     "property"
+    ],
+    [
+     21,
+     22,
+     "punctuation.bracket"
+    ],
+    [
+     22,
+     27,
+     "keyword"
+    ],
+    [
+     28,
+     29,
+     "property"
+    ],
+    [
+     29,
+     30,
+     "operator"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:281",
+   "profile": "search",
+   "text": "SELECT a | FOREACH a [WHERE b < @a AND c:(@a, @a.b)]",
+   "diagnostics": [],
+   "tokens": [
+    [
+     0,
+     6,
+     "keyword"
+    ],
+    [
+     7,
+     8,
+     "property"
+    ],
+    [
+     9,
+     10,
+     "operator.pipe"
+    ],
+    [
+     11,
+     18,
+     "keyword"
+    ],
+    [
+     19,
+     20,
+     "property"
+    ],
+    [
+     21,
+     22,
+     "punctuation.bracket"
+    ],
+    [
+     22,
+     27,
+     "keyword"
+    ],
+    [
+     28,
+     29,
+     "property"
+    ],
+    [
+     30,
+     31,
+     "operator"
+    ],
+    [
+     32,
+     34,
+     "variable"
+    ],
+    [
+     35,
+     38,
+     "keyword"
+    ],
+    [
+     39,
+     40,
+     "property"
+    ],
+    [
+     40,
+     41,
+     "operator"
+    ],
+    [
+     41,
+     42,
+     "punctuation.bracket"
+    ],
+    [
+     42,
+     44,
+     "variable"
+    ],
+    [
+     44,
+     45,
+     "punctuation.delimiter"
+    ],
+    [
+     46,
+     50,
+     "variable"
+    ],
+    [
+     50,
+     51,
+     "punctuation.bracket"
+    ],
+    [
+     51,
+     52,
+     "punctuation.bracket"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:282",
+   "profile": "rule",
+   "text": "*\"x\"",
+   "diagnostics": [
+    [
+     "exabeam_bare_wildcard",
+     0,
+     1
+    ],
+    [
+     "exabeam_implicit_and",
+     1,
+     4
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     1,
+     "error"
+    ],
+    [
+     1,
+     4,
+     "string"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:283",
+   "profile": "rule",
+   "text": "from-host:\"x\"",
+   "diagnostics": [],
+   "tokens": [
+    [
+     0,
+     9,
+     "property"
+    ],
+    [
+     9,
+     10,
+     "operator"
+    ],
+    [
+     10,
+     13,
+     "string"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:284",
+   "profile": "rule",
+   "text": "web in-reply:\"x\"",
+   "diagnostics": [
+    [
+     "exabeam_implicit_and",
+     4,
+     16
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     3,
+     "string"
+    ],
+    [
+     4,
+     12,
+     "property"
+    ],
+    [
+     12,
+     13,
+     "operator"
+    ],
+    [
+     13,
+     16,
+     "string"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:285",
+   "profile": "rule",
+   "text": "to:\"joe\" AND in:\"x\"",
+   "diagnostics": [],
+   "tokens": [
+    [
+     0,
+     2,
+     "property"
+    ],
+    [
+     2,
+     3,
+     "operator"
+    ],
+    [
+     3,
+     8,
+     "string"
+    ],
+    [
+     9,
+     12,
+     "keyword"
+    ],
+    [
+     13,
+     15,
+     "property"
+    ],
+    [
+     15,
+     16,
+     "operator"
+    ],
+    [
+     16,
+     19,
+     "string"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:286",
+   "profile": "rule",
+   "text": "user IN \"a\" . \"b\"",
+   "diagnostics": [],
+   "tokens": [
+    [
+     0,
+     4,
+     "property"
+    ],
+    [
+     5,
+     7,
+     "keyword"
+    ],
+    [
+     8,
+     11,
+     "type"
+    ],
+    [
+     12,
+     13,
+     "punctuation.delimiter"
+    ],
+    [
+     14,
+     17,
+     "type"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:287",
+   "profile": "rule",
+   "text": "time: AND a:\"b\"",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     6,
+     7
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     4,
+     "property"
+    ],
+    [
+     4,
+     5,
+     "operator"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:288",
+   "profile": "rule",
+   "text": "time:@",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     5,
+     6
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     4,
+     "property"
+    ],
+    [
+     4,
+     5,
+     "operator"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:289",
+   "profile": "rule",
+   "text": "count:[-10 TO-5]",
+   "diagnostics": [],
+   "tokens": [
+    [
+     0,
+     5,
+     "property"
+    ],
+    [
+     5,
+     6,
+     "operator"
+    ],
+    [
+     6,
+     7,
+     "punctuation.bracket"
+    ],
+    [
+     7,
+     10,
+     "number"
+    ],
+    [
+     11,
+     13,
+     "keyword"
+    ],
+    [
+     13,
+     15,
+     "number"
+    ],
+    [
+     15,
+     16,
+     "punctuation.bracket"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:290",
+   "profile": "rule",
+   "text": "count:[1 TOx 5]",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     9,
+     10
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     5,
+     "property"
+    ],
+    [
+     5,
+     6,
+     "operator"
+    ],
+    [
+     6,
+     7,
+     "punctuation.bracket"
+    ],
+    [
+     7,
+     8,
+     "number"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:291",
+   "profile": "rule",
+   "text": "a:[10.0.0.0/008]",
+   "diagnostics": [
+    [
+     "exabeam_range",
+     3,
+     15
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     1,
+     "property"
+    ],
+    [
+     1,
+     2,
+     "operator"
+    ],
+    [
+     2,
+     3,
+     "punctuation.bracket"
+    ],
+    [
+     3,
+     15,
+     "constant"
+    ],
+    [
+     15,
+     16,
+     "punctuation.bracket"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:292",
+   "profile": "rule",
+   "text": "a < ٣",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     4,
+     6
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     1,
+     "property"
+    ],
+    [
+     2,
+     3,
+     "operator"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:293",
+   "profile": "search",
+   "text": "SELECT a LIMIT ٣",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     15,
+     17
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     6,
+     "keyword"
+    ],
+    [
+     7,
+     8,
+     "property"
+    ],
+    [
+     9,
+     14,
+     "keyword"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:294",
+   "profile": "search",
+   "text": "SELECT RGX_EXTRACT(\"a\", \"b\")",
+   "diagnostics": [
+    [
+     "exabeam_function_arity",
+     7,
+     28
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     6,
+     "keyword"
+    ],
+    [
+     7,
+     18,
+     "function.builtin"
+    ],
+    [
+     18,
+     19,
+     "punctuation.bracket"
+    ],
+    [
+     19,
+     22,
+     "string"
+    ],
+    [
+     22,
+     23,
+     "punctuation.delimiter"
+    ],
+    [
+     24,
+     27,
+     "string"
+    ],
+    [
+     27,
+     28,
+     "punctuation.bracket"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:295",
+   "profile": "search",
+   "text": "SELECT NOT",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     7,
+     8
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     6,
+     "keyword"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:296",
+   "profile": "search",
+   "text": "SELECT a, and",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     10,
+     11
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     6,
+     "keyword"
+    ],
+    [
+     7,
+     8,
+     "property"
+    ],
+    [
+     8,
+     9,
+     "punctuation.delimiter"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:297",
+   "profile": "search",
+   "text": "SELECT COUNT(or)",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     13,
+     14
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     6,
+     "keyword"
+    ],
+    [
+     7,
+     12,
+     "function.builtin"
+    ],
+    [
+     12,
+     13,
+     "punctuation.bracket"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:298",
+   "profile": "search",
+   "text": "SELECT a GROUP-BY not",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     18,
+     19
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     6,
+     "keyword"
+    ],
+    [
+     7,
+     8,
+     "property"
+    ],
+    [
+     9,
+     17,
+     "keyword"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:299",
+   "profile": "search",
+   "text": "WHERE a: LIMIT 5",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     9,
+     10
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     5,
+     "keyword"
+    ],
+    [
+     6,
+     7,
+     "property"
+    ],
+    [
+     7,
+     8,
+     "operator"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:300",
+   "profile": "search",
+   "text": "WHERE a:\"b\" AND limit:\"5\"",
+   "diagnostics": [],
+   "tokens": [
+    [
+     0,
+     5,
+     "keyword"
+    ],
+    [
+     6,
+     7,
+     "property"
+    ],
+    [
+     7,
+     8,
+     "operator"
+    ],
+    [
+     8,
+     11,
+     "string"
+    ],
+    [
+     12,
+     15,
+     "keyword"
+    ],
+    [
+     16,
+     21,
+     "property"
+    ],
+    [
+     21,
+     22,
+     "operator"
+    ],
+    [
+     22,
+     25,
+     "string"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:301",
+   "profile": "search",
+   "text": "WHERE a:\"b\" limit:\"5\"",
+   "diagnostics": [
+    [
+     "exabeam_parse_error",
+     17,
+     18
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     5,
+     "keyword"
+    ],
+    [
+     6,
+     7,
+     "property"
+    ],
+    [
+     7,
+     8,
+     "operator"
+    ],
+    [
+     8,
+     11,
+     "string"
+    ],
+    [
+     12,
+     17,
+     "keyword"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:302",
+   "profile": "search",
+   "text": "SELECT from",
+   "diagnostics": [],
+   "tokens": [
+    [
+     0,
+     6,
+     "keyword"
+    ],
+    [
+     7,
+     11,
+     "property"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:303",
+   "profile": "search",
+   "text": "known as speedlimit zone",
+   "diagnostics": [],
+   "tokens": [
+    [
+     0,
+     5,
+     "string"
+    ],
+    [
+     6,
+     8,
+     "string"
+    ],
+    [
+     9,
+     19,
+     "string"
+    ],
+    [
+     20,
+     24,
+     "string"
+    ]
+   ]
+  },
+  {
+   "name": "probes.tsv:304",
+   "profile": "rule",
+   "text": "a:b (c OR d)",
+   "diagnostics": [
+    [
+     "exabeam_unknown_function",
+     2,
+     3
+    ]
+   ],
+   "tokens": [
+    [
+     0,
+     1,
+     "property"
+    ],
+    [
+     1,
+     2,
+     "operator"
+    ],
+    [
+     2,
+     3,
+     "error"
+    ],
+    [
+     4,
+     5,
+     "punctuation.bracket"
+    ],
+    [
+     5,
+     6,
+     "error"
+    ],
+    [
+     7,
+     9,
+     "error"
+    ],
+    [
+     10,
+     11,
+     "error"
+    ],
+    [
+     11,
+     12,
      "punctuation.bracket"
     ]
    ]

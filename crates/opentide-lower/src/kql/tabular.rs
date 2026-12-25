@@ -200,6 +200,9 @@ impl Kql<'_> {
             },
             TabularPrimary::PrintOperator(of) => {
                 let one = Table::new(super::scalar::one_row(), Vec::new(), false);
+                if several_columns(of.column_items()) {
+                    return self.unlowered("print", of.syntax(), one, BoxRows::Any);
+                }
                 let mut items = Vec::new();
                 for (n, item) in of.column_items().enumerate() {
                     let mut row = Row::nothing();
@@ -1014,6 +1017,21 @@ impl Kql<'_> {
         match of {
             TabularOperator::WhereOperator(of) => self.filtered(table, of.predicate(), env),
             TabularOperator::FilterOperator(of) => self.filtered(table, of.predicate(), env),
+            TabularOperator::ExtendOperator(of) if several_columns(of.column_items()) => {
+                self.unlowered("extend", node, table, BoxRows::Each)
+            }
+            TabularOperator::SerializeOperator(of) if several_columns(of.column_items()) => {
+                self.unlowered("serialize", node, table, BoxRows::Each)
+            }
+            TabularOperator::ProjectOperator(of) if several_columns(of.column_items()) => {
+                self.unlowered("project", node, table, BoxRows::Any)
+            }
+            TabularOperator::DistinctOperator(of) if several_columns(of.column_items()) => {
+                self.unlowered("distinct", node, table, BoxRows::Any)
+            }
+            TabularOperator::SummarizeOperator(of) if several_columns(of.column_items()) => {
+                self.unlowered("summarize", node, table, BoxRows::Any)
+            }
             TabularOperator::ExtendOperator(of) => self.extended(table, of.column_items(), env),
             TabularOperator::SerializeOperator(of) => {
                 let mut items = of.column_items().peekable();
@@ -1159,7 +1177,8 @@ impl Kql<'_> {
                     table,
                     right.as_ref(),
                     kind.as_deref(),
-                    &on,
+                    // `join R where P`: a condition, not pairs of keys.
+                    of.where_token().is_none().then_some(on.as_slice()),
                     env,
                     node,
                     false,
@@ -1170,7 +1189,15 @@ impl Kql<'_> {
                 let kind = kind.unwrap_or_else(|| "leftouter".to_owned());
                 let on: Vec<Expr> = of.exprs().collect();
                 let right = of.tabular_source();
-                self.joined(table, right.as_ref(), Some(&kind), &on, env, node, true)
+                self.joined(
+                    table,
+                    right.as_ref(),
+                    Some(&kind),
+                    Some(&on),
+                    env,
+                    node,
+                    true,
+                )
             }
             TabularOperator::MvExpandOperator(of) => self.expanded_rows(table, of, env),
             TabularOperator::MvApplyOperator(of) => self.applied(table, of, env),
@@ -1851,7 +1878,7 @@ impl Kql<'_> {
         left: Table,
         right: Option<&TabularSource>,
         kind: Option<&str>,
-        on: &[Expr],
+        on: Option<&[Expr]>,
         env: &Scope,
         node: &SyntaxNode,
         looks_up: bool,
@@ -1864,17 +1891,19 @@ impl Kql<'_> {
         let right = Self::unordered(right);
         let mut pairs: Vec<(Term, Term)> = Vec::new();
         let mut same: Vec<(String, String)> = Vec::new();
-        for of in on {
-            if !self.pairs(of, &left, &right, &mut pairs, &mut same) {
-                let text = self.text(node).to_owned();
-                let of = Boxed::new(
-                    if looks_up { "lookup" } else { "join" },
-                    Why::Unsupported,
-                    vec![BoxArgument::Of(Term::text(&text))],
-                );
-                let plan = Plan::boxed(of, vec![left.plan, right.plan], BoxRows::Any);
-                return Self::nowhere(plan);
-            }
+        let paired = on.is_some_and(|on| {
+            on.iter()
+                .all(|of| self.pairs(of, &left, &right, &mut pairs, &mut same))
+        });
+        if !paired {
+            let text = self.text(node).to_owned();
+            let of = Boxed::new(
+                if looks_up { "lookup" } else { "join" },
+                Why::Unsupported,
+                vec![BoxArgument::Of(Term::text(&text))],
+            );
+            let plan = Plan::boxed(of, vec![left.plan, right.plan], BoxRows::Any);
+            return Self::nowhere(plan);
         }
         let flavour = kind.unwrap_or("innerunique");
         let (join, swapped) = match flavour {
@@ -2536,6 +2565,17 @@ fn named_call(of: &ColumnItem) -> Option<(FunctionCall, String, Vec<String>)> {
     };
     let name = name_of(&call.name()?);
     Some((call, name, names))
+}
+
+/// Whether one of the items is a function that makes several columns
+/// (`series_stats(a)`), which nothing here lowers. In parentheses, and under
+/// no name, it is one column.
+fn several_columns(mut items: impl Iterator<Item = ColumnItem>) -> bool {
+    items.any(|item| {
+        !matches!(&item, ColumnItem::Expr(Expr::ParenExpr(_)))
+            && named_call(&item)
+                .is_some_and(|(_, name, _)| opentide_kql::schema::returns_several_columns(&name))
+    })
 }
 
 /// The same, of a call that has a `*`.

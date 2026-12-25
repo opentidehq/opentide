@@ -147,15 +147,14 @@ short = ['int = f\)']
 
 [[kql]]
 id = "kql-short-empty-lists"
-reason = "Kept on purpose. Kusto.Language parses a function with no body and lists with nothing in them, or nothing before their first comma, where a query always means a value: `{ }`, `datatable () []`, `datatable (a:int) [, 1]`, `externaldata (a:int) []`, `parse a with`, `scan with ()`."
+reason = "Kept on purpose. Kusto.Language parses a function with no body and lists with nothing in them, or nothing before their first comma, where a query always means a value: `{ }`, `datatable (a:int) [, 1]`, `externaldata (a:int) []`, `parse a with`, `scan with ()`."
 ours = "rejects"
 short = [
   '\{ ;? ?\}+; T',
-  'datatable \( \) \[ \]',
   'datatable \(a:int\) \[ ,',
   'externaldata \(a:int\) \[ \]',
   "parse (kind = regex )?(a|with|regex|'s'( 's')?) with$",
-  'parse-kv a as \((,|\) with \(\)$)',
+  'parse-kv a as \(,',
   'timechart with \(,\)',
   'scan with \( \)',
 ]
@@ -707,12 +706,12 @@ short = [
 
 [[spl]]
 id = "spl-short-where-words"
-reason = "Kept on purpose. Splunk's `where` takes a dangling `NOT` or `AND` for a field (`a = NOT`), and an empty list, which no value is in."
+reason = "Kept on purpose. Splunk's `where` takes a dangling `NOT` or `AND` for a field (`a = NOT`)."
 ours = "rejects"
 short = [
   '\| where .*= (NOT|AND)\b',
   '\| where ((NOT )?(NOT|AND) =|AND IN)',
-  '\| where .*IN \( (AND )?\)',
+  '\| where .*IN \( AND \)',
 ]
 
 # The first part of a pattern steps over strings, comments and escaped characters.
@@ -721,7 +720,7 @@ id = "spl-short-search-nothing"
 reason = "Kept on purpose. Splunk's search skips what asks nothing: empty brackets and lists, a `NOT` with no term, and a comma or an `=` where a term or a value should be."
 ours = "rejects"
 short = [
-  '^([^"\\`]|\\.|"[^"]*"|```[^`]*```)*(\( +\)|(?<!a)\((``````)?\))',
+  '^(?!index=i \| where )([^"\\`]|\\.|"[^"]*"|```[^`]*```)*(\( +\)|(?<!a)\((``````)?\))',
   '\\a\(\)',
   'NOT NOT( [,)]|$| OR)',
   '^(.* )?(NOT|OR|=|\() ,',
@@ -734,6 +733,12 @@ short = [
   '^([^"\\`]|\\.|"[^"]*"|```[^`]*```)*(?<!=)===(?!=)',
   '^index=i *,,+(a|\\)',
 ]
+
+[[spl]]
+id = "spl-short-unknown-function"
+reason = "Kept on purpose. A function that eval does not have is a warning (spl_unknown_function), since a later Splunk may have it; Splunk 10.6.1 refuses it."
+ours = "accepts"
+short = ['^index=i \| where (.* )?a \(']
 
 [[spl]]
 id = "spl-short-last-backslash"

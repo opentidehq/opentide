@@ -20,7 +20,8 @@ use super::{
     Pipeline, Primary, Reference, Schema, Source, Stage, aggregate_columns_for,
     asim_argument_conflict, asim_schema, equality_operator, extra_asim_argument, glob_matches,
     merge_union, mismatch_message, primary_type, reshaped, resolve_column, source_schema,
-    type_mismatch, unknown_asim_parameter, unknown_column, unknown_value, unquote_name,
+    tuple_columns_of, type_mismatch, unknown_asim_parameter, unknown_column, unknown_value,
+    unquote_name,
 };
 mod removed;
 pub use removed::removing_operator;
@@ -389,6 +390,30 @@ fn aggregate_call(item: &SyntaxNode) -> Option<ast::FunctionCall> {
         None => item.clone(),
     };
     simple_call(&value).and_then(ast::FunctionCall::cast)
+}
+
+/// The call of an item, or of the value it assigns, to a function that
+/// returns several columns, and those columns. Parentheses around it leave an
+/// item one column (`(series_fft(A))` is `Column1`), but not a value that is
+/// assigned (`a = (series_fft(A))`, the KQL oracle).
+fn tuple_call(
+    item: &SyntaxNode,
+) -> Option<(ast::FunctionCall, &'static [(&'static str, &'static str)])> {
+    let value = match assigned_value(item) {
+        Some(value) => bare(value?),
+        None => item.clone(),
+    };
+    let call = simple_call(&value).and_then(ast::FunctionCall::cast)?;
+    let parts = tuple_columns_of(name_text(&call.name()?))?;
+    Some((call, parts))
+}
+
+/// An expression without the parentheses around it.
+fn bare(mut expr: SyntaxNode) -> SyntaxNode {
+    while let Some(inner) = ast::ParenExpr::cast(expr.clone()).and_then(|p| p.expr()) {
+        expr = inner.syntax().clone();
+    }
+    expr
 }
 
 /// The option of an operator that is named `wanted`, as written but in lower
@@ -868,13 +893,18 @@ impl<'a> Pass<'a> {
         // makes (`print a = 1, b = a + 1` is an error in Kusto, #3442).
         let no_input = Schema::print_input();
         let node_span = span(node.syntax());
+        let mut defined = Defined::default();
         for (index, item) in slots::<ast::ColumnItem>(node.syntax()).enumerate() {
-            match self.column_item(item.syntax(), &no_input, scope, node_span, None) {
+            let item = item.syntax();
+            match self.column_item(item, &no_input, scope, node_span, None) {
                 Item::Named(names, type_name) => {
                     for name in names {
                         schema.set(Column::new(name, type_name.clone()));
                     }
+                    self.tuple_rest(item, &no_input, None, &mut schema, &mut defined);
                 }
+                Item::Unnamed(_)
+                    if self.tuple_rest(item, &no_input, None, &mut schema, &mut defined) => {}
                 Item::Unnamed(_) => {
                     schema.set(Column::new(format!("print_{index}"), None));
                 }
@@ -1205,8 +1235,11 @@ impl<'a> Pass<'a> {
                         defined.insert(name);
                         out.set(column);
                     }
+                    self.tuple_rest(item, &input, Some(made_by), &mut out, &mut defined);
                 }
                 Item::Unnamed(Some(_)) => {}
+                Item::Unnamed(None)
+                    if self.tuple_rest(item, &input, Some(made_by), &mut out, &mut defined) => {}
                 // A derived name replaces the column it names (`extend
                 // tostring(N)` makes `N` a string); one this `extend` made, or
                 // a `ColumnN` the input has, Kusto renames, and `serialize`
@@ -1365,6 +1398,9 @@ impl<'a> Pass<'a> {
                             ..Column::new(name, type_name.clone())
                         });
                     }
+                    if self.tuple_call(item.syntax()).is_some() {
+                        out.make_open();
+                    }
                 }
                 Item::Unnamed(Some(column)) => by_columns.push(column),
                 // A key of a name another has already is suffixed where the
@@ -1397,6 +1433,70 @@ impl<'a> Pass<'a> {
         }
     }
 
+    /// Adds the columns of an item that calls a function which returns
+    /// several (`series_stats(A)`, [`tuple_columns_of`]), but for the ones the
+    /// item names itself: `a = series_stats(A)` gives `a`, then
+    /// `series_stats_A_min_idx` and the rest (the KQL oracle, #5200). False
+    /// for any other item. Kusto numbers a name that is taken, which leaves
+    /// the output open.
+    fn tuple_rest(
+        &self,
+        item: &SyntaxNode,
+        input: &Schema,
+        made_by: Option<MadeBy>,
+        out: &mut Schema,
+        defined: &mut Defined,
+    ) -> bool {
+        let Some((call, parts)) = self.tuple_call(item) else {
+            return false;
+        };
+        let argument = match call.arguments().next() {
+            Some(ast::Argument::Expr(expr)) => self.derived_name(expr.syntax(), input),
+            _ => None,
+        };
+        let argument = match argument {
+            Some(Derived::Named(name)) => name,
+            Some(Derived::Generated) => String::new(),
+            None => {
+                out.make_open();
+                return true;
+            }
+        };
+        let function = call.name().map(|n| self.token(&n)).unwrap_or_default();
+        let named = assigned_names(item).len();
+        if named > parts.len() {
+            out.make_open();
+        }
+        for (part, type_name) in parts.iter().skip(named) {
+            let name = format!("{function}_{argument}_{part}");
+            if out.has(&name) {
+                out.make_open();
+                continue;
+            }
+            defined.insert(name.clone());
+            out.set(Column {
+                made_by,
+                ..Column::new(name, Some((*type_name).to_owned()))
+            });
+        }
+        true
+    }
+
+    /// [`tuple_call`], of an item whose text can hold one: every item of a
+    /// query is asked, and reading its nodes, or its first and last token as
+    /// [`Self::text`] does, costs an allocation each.
+    fn tuple_call(
+        &self,
+        item: &SyntaxNode,
+    ) -> Option<(ast::FunctionCall, &'static [(&'static str, &'static str)])> {
+        let at = item.text_range();
+        self.source
+            .get(at.start().into()..at.end().into())?
+            .contains("series_")
+            .then(|| tuple_call(item))
+            .flatten()
+    }
+
     /// The column Kusto makes of an unnamed expression (`tostring(A)`,
     /// `strlen(A)`, `d.a`, `N + 1`): its name ([`Self::derived_name`]) and
     /// its type, and whether the name is a generated `ColumnN`. `generated`
@@ -1408,6 +1508,10 @@ impl<'a> Pass<'a> {
         input: &Schema,
         generated: &mut usize,
     ) -> Option<(Column, bool)> {
+        // Several columns, which only the callers of `tuple_rest` name.
+        if self.tuple_call(expr).is_some() {
+            return None;
+        }
         let (name, made_up) = match self.derived_name(expr, input)? {
             Derived::Named(name) => (name, false),
             Derived::Generated => {
@@ -1417,11 +1521,7 @@ impl<'a> Pass<'a> {
         };
         // The expression's own type, inside its parentheses; `bin`, `floor`,
         // `bin_at` and `startofday` keep their argument's.
-        let mut expr = expr.clone();
-        while let Some(inner) = ast::ParenExpr::cast(expr.clone()).and_then(|p| p.expr()) {
-            expr = inner.syntax().clone();
-        }
-        let expr = &expr;
+        let expr = &bare(expr.clone());
         let type_name = self.type_of(expr, input).or_else(|| {
             let call = ast::FunctionCall::cast(simple_call(expr)?)?;
             let keeps = matches!(
@@ -1613,6 +1713,9 @@ impl<'a> Pass<'a> {
                         self.define(span(node.syntax()), &column);
                         out.set(column);
                     }
+                    if self.tuple_call(&item).is_some() {
+                        out.make_open();
+                    }
                 }
                 Item::Unnamed(Some(column)) => out.set(column),
                 Item::Unnamed(None) => out.make_open(),
@@ -1665,7 +1768,10 @@ impl<'a> Pass<'a> {
                         defined.insert(name);
                         out.set(column);
                     }
+                    self.tuple_rest(item, &input, Some(made_by), &mut out, &mut defined);
                 }
+                Item::Unnamed(None)
+                    if self.tuple_rest(item, &input, Some(made_by), &mut out, &mut defined) => {}
                 // Two columns of one name: Kusto renames the second (`N`,
                 // `N1`) or rejects it, in ways the pass does not follow.
                 Item::Unnamed(Some(column)) => {
@@ -1768,7 +1874,8 @@ impl<'a> Pass<'a> {
                                 name_text(&n),
                                 "argmax" | "argmin" | "percentiles" | "percentilesw"
                             )
-                        }) =>
+                        })
+                        || self.tuple_call(item).is_some() =>
                 {
                     out.make_open();
                 }
@@ -1881,13 +1988,26 @@ impl<'a> Pass<'a> {
     ) -> Option<(Vec<Column>, bool)> {
         let call = aggregate_call(item)?;
         let name = self.token(&call.name()?).to_ascii_lowercase();
-        let args: Vec<AggArg> = slots::<ast::Argument>(call.syntax())
+        let mut args: Vec<AggArg> = slots::<ast::Argument>(call.syntax())
             .map(|arg| match arg {
                 Slot::Typed(ast::Argument::StarArg(_)) => AggArg::Star,
                 other => simple_ident(other.syntax())
                     .map_or(AggArg::Other, |n| AggArg::Name(self.text(&n).to_string())),
             })
             .collect();
+        // `make_bag(d.a)` is `bag_d_a`, `make_bag(todynamic(A))` `bag_A`, and
+        // `make_bag(bag_pack("a", A))`, whose argument has no name, `bag_`
+        // (the KQL oracle, #5200).
+        if matches!(name.as_str(), "make_bag" | "make_bag_if")
+            && let Some(AggArg::Other) = args.first()
+        {
+            let Some(ast::Argument::Expr(expr)) = call.arguments().next() else {
+                return None;
+            };
+            if let Derived::Named(name) = self.derived_name(expr.syntax(), input)? {
+                args[0] = AggArg::Name(name);
+            }
+        }
         // Only these copy the input's columns with a `*`.
         let star = matches!(name.as_str(), "arg_max" | "arg_min" | "take_any" | "any")
             && args.iter().any(|a| matches!(a, AggArg::Star));
@@ -1920,14 +2040,14 @@ impl<'a> Pass<'a> {
             .tabular_source()
             .map(|r| self.primary(&r, scope))
             .unwrap_or_else(Schema::open);
+        // `where P` in place of `on K`: a condition over both sides' columns.
+        let ctx = if crate::syntax_util::joins_where(op) {
+            Ctx::Either(&left, &right)
+        } else {
+            Ctx::Join(&left, &right)
+        };
         for condition in op.exprs() {
-            self.expression(
-                condition.syntax(),
-                Ctx::Join(&left, &right),
-                scope,
-                made_by.span,
-                None,
-            );
+            self.expression(condition.syntax(), ctx, scope, made_by.span, None);
         }
         let mut out = match kind.as_str() {
             "leftsemi" | "leftanti" | "leftantisemi" => left.clone(),
@@ -2177,7 +2297,9 @@ impl<'a> Pass<'a> {
                     };
                     let side = self.text(object.syntax()).trim();
                     if side == "$left" || side == "$right" {
-                        if let (Ctx::Join(left, right), Some(member)) = (ctx, member.member()) {
+                        if let (Ctx::Join(left, right) | Ctx::Either(left, right), Some(member)) =
+                            (ctx, member.member())
+                        {
                             let schema = if side == "$left" { left } else { right };
                             self.reference_in(
                                 member.text(),
@@ -2256,6 +2378,9 @@ impl<'a> Pass<'a> {
         let schemas: Vec<&Schema> = match ctx {
             Ctx::One(s) => vec![s],
             Ctx::Join(l, r) => vec![l, r],
+            // The side that has it.
+            Ctx::Either(l, r) if !l.has(name) && r.has(name) => vec![r],
+            Ctx::Either(l, _) => vec![l],
         };
         // A column of the rows comes before a table of the same name
         // (`Operation`, a table and a column of `OfficeActivity`, #4396).
@@ -2280,7 +2405,15 @@ impl<'a> Pass<'a> {
             return;
         }
         let bound = scope.in_other_case(name);
-        if let Some(d) = unknown_column(name, &schemas, bound, self.lines.range(name_span)) {
+        let range = self.lines.range(name_span);
+        // Either side may hold it: it is unknown where both say so. A
+        // documented table does not say it of a column it may have gained.
+        if let Ctx::Either(_, r) = ctx
+            && unknown_column(name, &[r], bound, range).is_none()
+        {
+            return;
+        }
+        if let Some(d) = unknown_column(name, &schemas, bound, range) {
             self.out.diagnostics.push(d);
         }
     }

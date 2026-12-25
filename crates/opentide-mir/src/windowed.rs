@@ -55,6 +55,7 @@ use crate::value::Value;
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
 use crate::view::{agg_of, aggregate_of, aggregates_of, frame_of, ordering_of, term_of};
+use crate::work::compare_key;
 
 verus! {
 
@@ -444,6 +445,7 @@ pub(crate) fn nth_value(
             }
         }
         Agg::Rank => {
+            compare_key(w.budget, &part[i].place, part.len())?;
             proof_with! { Ghost(table@.len() as int) }
             let first = before(ways, part, i);
             if first == usize::MAX {

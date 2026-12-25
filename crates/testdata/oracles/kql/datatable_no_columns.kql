@@ -1,0 +1,2 @@
+datatable() []
+| extend a = 1

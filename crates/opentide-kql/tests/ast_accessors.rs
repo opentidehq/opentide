@@ -191,7 +191,7 @@ accessors! {
         ProjectReorderOperator => [keyword, reorder_items, comma_token],
         ExtendOperator => [extend_token, column_items, comma_token],
         SummarizeOperator => [summarize_token, hint_options, column_items, comma_token, by_token],
-        JoinOperator => [join_token, operator_options, tabular_source, on_token, exprs, comma_token],
+        JoinOperator => [join_token, operator_options, tabular_source, on_token, exprs, comma_token, where_token],
         ParseOperator => [parse_token, operator_options, column, with_token, parse_parts],
         ParseWhereOperator => [keyword, operator_options, column, with_token, parse_parts],
         ParseKvOperator => [keyword, args, as_token, l_paren_token, datatable_columns, comma_token, r_paren_token, with_token, operator_options],
