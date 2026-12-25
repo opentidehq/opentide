@@ -170,6 +170,15 @@ fn each_word(text: &str) -> Option<Vec<String>> {
     Some(cut(text)?.into_iter().map(str::to_owned).collect())
 }
 
+/// Whether every character of a text is followed: then its words are known.
+#[verus_spec(r =>
+    ensures
+        r == (words_of(text@) is Some),
+)]
+pub fn followed(text: &str) -> bool {
+    each_word(text).is_some()
+}
+
 /// Words with a space between them.
 #[verus_spec(r =>
     ensures
@@ -374,7 +383,7 @@ fn never(pieces: &[String]) -> Option<bool> {
     ensures
         r == whole_word(text@),
 )]
-fn whole(text: &str) -> bool {
+pub fn whole(text: &str) -> bool {
     let Some(words) = each_word(text) else {
         return false;
     };

@@ -31,7 +31,7 @@ source = "Elasticsearch 9.5.6: for n = [1, 2], `n:(>1 AND <7)` holds"
 
 [[answer]]
 to = "conversion"
-says = "The index reads a text as one of the field's type: a number, an address or a network of them, a date for all the time it names, a whole number beside a date as milliseconds. One it cannot read finds nothing, and the search goes on. Where a field's type is not known a text is read as each type it is one of (as a time only where it has a month, or is a whole number of milliseconds later than 1973), or, for a field cut into words, as words: which of the two is open. A number past those of the field's type finds nothing in a field of whole numbers, also as the end of a range it is outside of, which a module of a field of unknown type does not say. A number of more than six digits beside a field with fractions is a box, for the index may keep 24 bits of it."
+says = "The index reads a text as one of the field's type: a number, an address or a network of them, a date for all the time it names, a whole number beside a date as milliseconds. One it cannot read finds nothing, and the search goes on: so where `index.query.default_field` is `*`, the default. An index that lists its default fields fails the search instead. Where a field's type is not known a text is read as each type it is one of (as a time only where it has a month, or is a whole number of milliseconds later than 1973), or, for a field cut into words, as words: which of the two is open. A number past those of the field's type finds nothing in a field of whole numbers, also as the end of a range it is outside of, which a module of a field of unknown type does not say. A number of more than six digits beside a field with fractions is a box, for the index may keep 24 bits of it."
 status = "measured"
 source = "Elasticsearch 9.5.6: `n:7.0` finds 7, `n:abc` finds nothing and `NOT n:abc` everything"
 
@@ -67,7 +67,7 @@ source = "https://www.elastic.co/docs/reference/ecs/ecs-field-reference and Elas
 
 [[answer]]
 to = "words"
-says = "In a field that is cut into words, a word is what Unicode's word boundaries give: letters, digits and `_`, joined by `.`, `'` and `:` between letters and by `.`, `'`, `,` and `;` between digits; `_` alone is none. A text finds any of its words, a phrase all of them in a row. A text without a word is no clause: `t:\"-\" AND n:1` is `n:1`, and a query of nothing else finds nothing. Three things of the analyzer are not followed: it cuts a word at 255 characters, makes a word of a symbol such as an emoji, and one of each character of a script without spaces."
+says = "In a field that is cut into words, a word is what Unicode's word boundaries give: letters, digits and `_`, joined by `.`, `'` and `:` between letters and by `.`, `'`, `,` and `;` between digits; `_` alone is none. A text finds any of its words, a phrase all of them in a row. A text without a word is no clause: `t:\"-\" AND n:1` is `n:1`, and a query of nothing else finds nothing. Neither is a prefix without one, `t:\\-*`, for Kibana sends `analyze_wildcard: true`. Three things of the analyzer are not followed: it cuts a word at 255 characters, makes a word of a symbol such as an emoji, and one of each character of a script without spaces."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/text-analysis/analysis-standard-analyzer and Elasticsearch 9.5.6"
 

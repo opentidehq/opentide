@@ -6,7 +6,8 @@
 //! same family and fields of its own.
 //!
 //! A clause is true or false for every document. One of a text without a word is
-//! no clause for a field that is cut into words: `a:"-" AND b:1` is `b:1` there.
+//! no clause for a field that is cut into words: `a:"-" AND b:1` is `b:1` there,
+//! and so is `a:\-* AND b:1` to Elasticsearch.
 //!
 //! What it all means are the profiles, `data/catalogs/lucene/mir/`.
 //!
@@ -149,8 +150,7 @@ pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
         s.used("index".to_owned());
     }
     let mut idle = Vec::new();
-    let solr = context.dialect == Dialect::CarbonBlack;
-    tree::connectives(&mut s, &tree::read(&part, solr, &mut idle));
+    tree::connectives(&mut s, &tree::read(&part, context.dialect, &mut idle));
     for at in idle {
         s.leave_out(at, IDLE);
     }
@@ -213,7 +213,7 @@ pub fn held(
     if let Some(body) = body {
         moved(&mut part, body);
         let mut idle = Vec::new();
-        tree::connectives(s, &tree::read(&part, false, &mut idle));
+        tree::connectives(s, &tree::read(&part, dialect, &mut idle));
         for at in idle {
             s.leave_out(at, IDLE);
         }
@@ -656,8 +656,7 @@ impl Lower<'_, '_> {
     )]
     fn whole(&self, part: &Part) -> Predicate {
         let mut idle = Vec::new();
-        let solr = matches!(self.dialect, Dialect::CarbonBlack);
-        let node = tree::read(part, solr, &mut idle);
+        let node = tree::read(part, self.dialect, &mut idle);
         let instead = Predicate::literal(Truth::False);
         proof! { self.lemma_literal(instead, false); }
         proof_with! {Ghost(|q: Asked| false)}
@@ -1061,12 +1060,20 @@ impl Lower<'_, '_> {
         {
             return Firm::Always;
         }
-        let Query::Text { text, quoted, near } = query else {
-            return Firm::Always;
-        };
-        let ranges = !*quoted && near.is_none() && one_sided(text).is_some();
-        if ranges || (distant(near) && !*quoted) || !words::none(text) {
-            return Firm::Always;
+        match query {
+            Query::Text { text, quoted, near } => {
+                let fuzzed = near.is_some() && !*quoted;
+                let ranges = !*quoted && near.is_none() && one_sided(text).is_some();
+                if fuzzed || ranges || !words::none(text) {
+                    return Firm::Always;
+                }
+            }
+            // Kibana has a prefix cut into words, and nothing is left of this one.
+            Query::Like(bits) if matches!(self.dialect, Dialect::Elastic) => match prefix(bits) {
+                Some(text) if words::none(text) => {}
+                _ => return Firm::Always,
+            },
+            _ => return Firm::Always,
         }
         let field = self.field(&name.text);
         if matches!(field.kept, Kept::Words) {
@@ -1439,10 +1446,89 @@ impl Lower<'_, '_> {
         if let Some((order, end)) = sided {
             return self.sided(field, how, order, &end);
         }
-        if distant(near) && !quoted {
-            return self.asked("fuzzy", field, text);
+        match near {
+            Some(distance) if !quoted => self.fuzzy(field, how, text, distance),
+            _ => self.equals(field, how, text, quoted, distant(near)),
         }
-        self.equals(field, how, text, quoted, distant(near))
+    }
+
+    /// `field:text~distance`, not within quotes.
+    #[verus_spec(r =>
+        requires
+            self.knows(*field),
+        ensures
+            self.right(r, |q: Asked| meaning::fuzzy(q, value_of(q, field.name@), *how, text@, distance@)),
+    )]
+    fn fuzzy(&self, field: &Field, how: &Kept, text: &str, distance: &str) -> Predicate {
+        match how {
+            // A fuzzy query is one of texts.
+            Kept::Stamp
+            | Kept::Whole(Ty::Int | Ty::Long | Ty::Double | Ty::Bool | Ty::Ip | Ty::Time) => {
+                return self.never();
+            }
+            Kept::Whole(Ty::Version) | Kept::Other => {
+                return self.asked_near(field, text, distance);
+            }
+            _ => {}
+        }
+        if !same(distance, "0") {
+            return self.asked_near(field, text, distance);
+        }
+        match how {
+            // The text is lowered and not cut: it is one word, or it is none.
+            Kept::Words => {
+                if words::whole(text) {
+                    let r = words::found(&field.of, text, false);
+                    proof! {
+                        assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies true_when(w, r, at, kibana::worded(q.env, q.own, value_of(q, field.name@), text@, false)) by {
+                            assert(worth(w, field.of, at, value_of(q, field.name@)));
+                        }
+                    }
+                    r
+                } else if words::followed(text) {
+                    self.never()
+                } else {
+                    self.asked_near(field, text, distance)
+                }
+            }
+            Kept::Folded => {
+                if folds_some(text) {
+                    return self.asked(":", field, text);
+                }
+                self.folded(field, text)
+            }
+            _ => {
+                let bits = vec![Bit::Is(text.to_owned())];
+                proof! { assert(meaning::shape(bits@) =~= seq![glob::Part::Is(text@)]); }
+                self.is_like(field, &bits, Case::Exact)
+            }
+        }
+    }
+
+    /// The values within a distance of a text, which the product is asked.
+    #[verus_spec(r =>
+        requires
+            self.reaches(field.of, field.name@),
+        ensures
+            self.right(r, |q: Asked| meaning::in_distance(q, value_of(q, field.name@), text@, distance@)),
+    )]
+    fn asked_near(&self, field: &Field, text: &str, distance: &str) -> Predicate {
+        let (own, shows, far) = (field.of.again(), Term::text(text), Term::text(distance));
+        proof_decl! { let ghost args = seq![own, shows, far]; }
+        let r = boxed("fuzzy", vec![own, shows, far]);
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies true_when(w, r, at, meaning::in_distance(q, value_of(q, field.name@), text@, distance@)) by {
+                let values = seq![value_of(q, field.name@), Value::Str(text@), Value::Str(distance@)];
+                assert(worth(w, field.of, at, values[0]));
+                assert(worth(w, own, at, values[0]));
+                lemma_text_worth(w, shows, at, text@);
+                lemma_text_worth(w, far, at, distance@);
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, meaning::product_says(q, "fuzzy"@, values)) by {
+                    lemma_box_of(w, at, p, "fuzzy"@, args, values);
+                }
+            }
+        }
+        r
     }
 
     /// `field:>text`.
@@ -1453,10 +1539,6 @@ impl Lower<'_, '_> {
             self.right(r, |q: Asked| meaning::sided(q, field.name@, value_of(q, field.name@), *how, order, end@)),
     )]
     fn sided(&self, field: &Field, how: &Kept, order: Order, end: &str) -> Predicate {
-        if empty(end) {
-            // Nothing is after no value.
-            return self.never();
-        }
         let within = matches!(order, Order::Ge | Order::Le);
         let bound = Bound {
             text: if same(end, "*") {
@@ -1961,11 +2043,7 @@ spec fn may_keep(of: (Kept, Option<(Kept, Unknown)>)) -> bool {
 /// Whether a query asks the same of a field whether it is kept whole or not.
 spec fn is_once(query: Query) -> bool {
     match query {
-        Query::Text { text, quoted, near } => if meaning::bare(quoted, near) {
-            meaning::one_sided(text@) matches Some((_, end)) && end.len() == 0
-        } else {
-            meaning::far(near) && !quoted
-        },
+        Query::Text { quoted, near, .. } => meaning::far(near) && !quoted,
         Query::Like(bits) => meaning::lone(bits@),
         Query::Regexp(body) => meaning::grouped(body@) is None,
         Query::Range(..) => false,
@@ -2320,7 +2398,7 @@ fn has_no_word(text: &str) -> bool {
     words::none(text) || words::doubtful(text)
 }
 
-/// Whether a text has a distance: with one of none it is a text as any other.
+/// Whether a distance is more than none.
 #[verus_spec(r =>
     ensures
         r == meaning::far(*near),
@@ -2336,7 +2414,8 @@ fn distant(near: &Option<String>) -> bool {
     }
 }
 
-/// `>=5`: the operator, and what follows it. `>=` alone is all after `=`.
+/// `>=5`: the operator, and what follows it. `>=` alone is all after `=`, and a
+/// sign alone is a text.
 #[verus_spec(r =>
     ensures
         match r {
@@ -2373,12 +2452,12 @@ fn one_sided(text: &str) -> Option<(Order, String)> {
         assert(text@.len() > 0 ==> after@ =~= text@.skip(1));
         assert(text@.len() > 1 ==> later@ =~= text@.skip(2));
     }
-    let more = !empty(&later);
+    let (alone, more) = (empty(&after), !empty(&later));
     match (first, second) {
         (Some('>'), Some('=')) if more => Some((Order::Ge, later)),
         (Some('<'), Some('=')) if more => Some((Order::Le, later)),
-        (Some('>'), _) => Some((Order::Gt, after)),
-        (Some('<'), _) => Some((Order::Lt, after)),
+        (Some('>'), _) if !alone => Some((Order::Gt, after)),
+        (Some('<'), _) if !alone => Some((Order::Lt, after)),
         _ => None,
     }
 }
@@ -2390,15 +2469,7 @@ fn one_sided(text: &str) -> Option<(Order, String)> {
 )]
 fn once(query: &Query) -> bool {
     match query {
-        Query::Text { text, quoted, near } => {
-            if *quoted || near.is_some() {
-                return distant(near) && !*quoted;
-            }
-            match one_sided(text) {
-                Some((_, end)) => empty(&end),
-                None => false,
-            }
-        }
+        Query::Text { quoted, near, .. } => distant(near) && !*quoted,
         Query::Like(bits) => lone(bits),
         Query::Regexp(body) => grouped(body).is_none(),
         Query::Range(..) => false,
@@ -2424,6 +2495,24 @@ fn anything(query: &Query) -> bool {
 )]
 fn lone(bits: &[Bit]) -> bool {
     bits.len() == 1 && matches!(bits[0], Bit::Run)
+}
+
+/// The text of a prefix.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(text) => meaning::prefix(bits@) == Some(text@),
+            None => meaning::prefix(bits@) is None,
+        },
+)]
+fn prefix(bits: &[Bit]) -> Option<&str> {
+    if bits.len() != 2 || !matches!(bits[1], Bit::Run) {
+        return None;
+    }
+    match &bits[0] {
+        Bit::Is(text) => Some(text.as_str()),
+        _ => None,
+    }
 }
 
 /// Whether a pattern is wildcards for any run alone.

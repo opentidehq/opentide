@@ -84,7 +84,7 @@ pub open spec fn said(q: Asked, part: Part, top: bool) -> Option<bool>
 {
     match part.says {
         Says::Asks(name, query) => clause(q, name, query),
-        Says::List { of, mixed } => if unstated(q.dialect is CarbonBlack, of@, mixed, top) {
+        Says::List { of, mixed } => if unstated(q.dialect, of@, mixed, top) {
             Some(product_says(q, "AND, OR"@, seq![every_value(q.row)]))
         } else if forall|i: int|
             0 <= i < of@.len() ==> said(q, (#[trigger] of@[i]).part, false) is None {
@@ -138,15 +138,22 @@ pub open spec fn said(q: Asked, part: Part, top: bool) -> Option<bool>
     }
 }
 
-/// Whether a part may be no clause.
-pub open spec fn gone(part: Part) -> bool
+/// Whether a part may be no clause: a text that may have no word, which a distance
+/// makes a clause whatever it has, and for Elasticsearch a prefix of such a text.
+/// Carbon Black leaves no clause out.
+pub open spec fn gone(dialect: Dialect, part: Part) -> bool
     decreases part,
 {
     match part.says {
-        Says::Asks(_, Query::Text { text, .. }) => wordless(text@) || unsure(text@),
+        Says::Asks(_, Query::Text { text, quoted, near }) => !(dialect is CarbonBlack) && !fuzzed(
+            quoted,
+            near,
+        ) && (wordless(text@) || unsure(text@)),
+        Says::Asks(_, Query::Like(bits)) => dialect is Elastic && (prefix(bits@) matches Some(text)
+            && (wordless(text) || unsure(text))),
         Says::Asks(..) => false,
         Says::List { of, .. } => forall|i: int|
-            0 <= i < of@.len() ==> gone((#[trigger] of@[i]).part),
+            0 <= i < of@.len() ==> gone(dialect, (#[trigger] of@[i]).part),
     }
 }
 
@@ -156,21 +163,25 @@ pub open spec fn some_are(of: Seq<Clause>, role: Role) -> bool {
 }
 
 /// The lists that are a box, for "nobody states them".
-pub open spec fn unstated(solr: bool, of: Seq<Clause>, mixed: bool, top: bool) -> bool {
+pub open spec fn unstated(dialect: Dialect, of: Seq<Clause>, mixed: bool, top: bool) -> bool {
     // "A list that has both `AND` and `OR`, and one of nothing but `NOT` within
     // another, are boxes" for Carbon Black.
-    ||| solr && (mixed || (!top && forall|i: int|
+    ||| dialect is CarbonBlack && (mixed || (!top && forall|i: int|
         0 <= i < of.len() ==> (
         #[trigger] of[i]).role is Not))
-    // An optional clause beside a required one that may be none, by which it would
-    // count, or beside one after it that may be, whose `AND` would require it.
-    ||| some_are(of, Role::Must) && some_are(of, Role::Should) && (!(exists|i: int|
-        0 <= i < of.len() && (#[trigger] of[i]).role is Must && !gone(of[i].part)) || exists|
-        i: int,
-        j: int,
-    |
-        0 <= i < j < of.len() && (#[trigger] of[i]).role is Should && !((
-        #[trigger] of[j]).role is Should) && gone(of[j].part))
+    // Optional clauses beside required ones that may all be none, by which they
+    // would count.
+    ||| some_are(of, Role::Must) && some_are(of, Role::Should) && forall|i: int|
+        0 <= i < of.len() && (#[trigger] of[i]).role is Must ==> gone(
+            dialect,
+            of[i].part,
+        )
+    // "`AND` then requires the one kept before it": where the clause just before it
+    // is none, that is an earlier one, which may be optional as the query writes it.
+    ||| exists|i: int, j: int, k: int|
+        0 <= i < j < k < of.len() && (#[trigger] of[i]).role is Should && !((
+        #[trigger] of[j]).role is Should) && gone(dialect, of[j].part) && !((
+        #[trigger] of[k]).role is Should)
 }
 
 /// The column a module has for a field.
@@ -267,10 +278,26 @@ pub open spec fn field_of(q: Asked, name: Option<Name>) -> Option<Text> {
     }
 }
 
-/// Whether a text has a distance: `foo~2`. "With a distance of none it is a text as
-/// any other."
+/// Whether a distance is more than none: `foo~2`, and `~` alone.
 pub open spec fn far(near: Option<String>) -> bool {
     near matches Some(n) && n@ != "0"@
+}
+
+/// Whether a text is a fuzzy query: it has a distance, also `~0`, and no quotes.
+pub open spec fn fuzzed(quoted: bool, near: Option<String>) -> bool {
+    near is Some && !quoted
+}
+
+/// The text of a prefix: a pattern whose one wildcard is a `*` after all of it.
+pub open spec fn prefix(bits: Seq<Bit>) -> Option<Text> {
+    if bits.len() == 2 && bits[1] is Run {
+        match bits[0] {
+            Bit::Is(text) => Some(text@),
+            _ => None,
+        }
+    } else {
+        None
+    }
 }
 
 /// Whether a text is written so that a sign before it makes it a range: "not within
@@ -279,10 +306,18 @@ pub open spec fn bare(quoted: bool, near: Option<String>) -> bool {
     !quoted && near is None
 }
 
-/// "A text without a word is no clause" of a field that is cut into words.
+/// "A text without a word is no clause" of a field that is cut into words. For
+/// Elasticsearch "a prefix whose text has no word" is none either.
 pub open spec fn no_clause(q: Asked, name: Text, query: Query) -> bool {
-    query matches Query::Text { text, quoted, near } && wordless(text@) && kept(q, name) is Words
-        && !(bare(quoted, near) && one_sided(text@) is Some) && !(far(near) && !quoted)
+    kept(q, name) is Words && match query {
+        Query::Text { text, quoted, near } => wordless(text@) && !(bare(quoted, near) && one_sided(
+            text@,
+        ) is Some) && !fuzzed(quoted, near),
+        Query::Like(bits) => q.dialect is Elastic && (prefix(bits@) matches Some(text) && wordless(
+            text,
+        )),
+        _ => false,
+    }
 }
 
 /// Whether a clause holds: `field:query`, or a query alone.
@@ -348,15 +383,15 @@ pub open spec fn boxed(q: Asked, name: Text, v: Value, text: Text) -> bool {
 }
 
 /// "A range with one end": the operator a text begins with, and what follows it.
-/// "`>=` alone is `>` of `=`."
+/// "A `>` or `<` alone is a text", and "`>=` alone is `>` of `=`."
 pub open spec fn one_sided(text: Text) -> Option<(Order, Text)> {
     if text.len() > 2 && text[0] == '>' && text[1] == '=' {
         Some((Order::Ge, text.skip(2)))
     } else if text.len() > 2 && text[0] == '<' && text[1] == '=' {
         Some((Order::Le, text.skip(2)))
-    } else if text.len() > 0 && text[0] == '>' {
+    } else if text.len() > 1 && text[0] == '>' {
         Some((Order::Gt, text.skip(1)))
-    } else if text.len() > 0 && text[0] == '<' {
+    } else if text.len() > 1 && text[0] == '<' {
         Some((Order::Lt, text.skip(1)))
     } else {
         None
@@ -376,12 +411,46 @@ pub open spec fn texted(
     match one_sided(text) {
         // "Also where the sign is escaped, and not within quotes."
         Some((order, end)) if bare(quoted, near) => sided(q, name, v, how, order, end),
-        _ => if far(near) && !quoted {
-            // "A box: the words within a distance."
-            boxed(q, "fuzzy"@, v, text)
-        } else {
-            equals(q, v, how, text, quoted, far(near))
+        _ => match near {
+            Some(distance) if !quoted => fuzzy(q, v, how, text, distance@),
+            _ => equals(q, v, how, text, quoted, far(near)),
         },
+    }
+}
+
+/// The values within a distance of a text: the product's to say.
+pub open spec fn in_distance(q: Asked, v: Value, text: Text, distance: Text) -> bool {
+    product_says(q, "fuzzy"@, seq![v, Value::Str(text), Value::Str(distance)])
+}
+
+/// `field:text~distance`: "without quotes a fuzzy query, also `~0`".
+pub open spec fn fuzzy(q: Asked, v: Value, how: Kept, text: Text, distance: Text) -> bool {
+    match how {
+        // "A field that is not of a text finds nothing, whatever the distance."
+        Kept::Stamp
+        | Kept::Whole(Ty::Int | Ty::Long | Ty::Double | Ty::Bool | Ty::Ip | Ty::Time) => false,
+        // "A field of versions, and one that holds others, are boxes."
+        Kept::Whole(Ty::Version) | Kept::Other => in_distance(q, v, text, distance),
+        _ if distance != "0"@ => in_distance(q, v, text, distance),
+        // "The word that is the text, which is lowered and not cut, so a text of two
+        // words finds nothing."
+        Kept::Words => if whole_word(text) {
+            worded(q.env, q.own, v, text, false)
+        } else {
+            words_of(text) is None && in_distance(q, v, text, distance)
+        },
+        Kept::Folded => if folds_some(text) {
+            boxed(q, ":"@, v, text)
+        } else {
+            folded(q, v, text)
+        },
+        // "The value that is the text exactly, as a text only, also for a `*` in a
+        // `constant_keyword` field."
+        Kept::Whole(_) | Kept::Wildcard | Kept::Constant => glob::is_like(
+            v,
+            seq![Shape::Is(text)],
+            Case::Exact,
+        ),
     }
 }
 
@@ -396,10 +465,7 @@ pub open spec fn sided(q: Asked, name: Text, v: Value, how: Kept, order: Order, 
         within: order is Ge || order is Le,
     };
     let none = End { text: None, within: bound.within };
-    if end.len() == 0 {
-        // Nothing is before or after no value.
-        false
-    } else if order is Gt || order is Ge {
+    if order is Gt || order is Ge {
         in_range(q, name, v, how, bound, none)
     } else {
         in_range(q, name, v, how, none, bound)

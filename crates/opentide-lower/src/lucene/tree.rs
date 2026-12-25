@@ -4,12 +4,13 @@
 //! list is, as [`super::meaning::said`] defines that (`read`).
 
 use opentide_core::ByteSpan;
+use opentide_lucene::Dialect;
 use opentide_lucene::reading::{Clause, Name, Part, Query, Role, Says};
 use vstd::prelude::*;
 
-use super::has_no_word;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, clause, gone, product_says, said, some_are, unstated};
+use super::{has_no_word, prefix};
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::every_value;
 use crate::seal::Connective;
@@ -298,13 +299,13 @@ proof fn lemma_counted(q: Asked, of: Seq<Clause>, n: nat)
 /// A part that may not be gone is a clause.
 proof fn lemma_lasting(q: Asked, part: Part)
     requires
-        !gone(part),
+        !gone(q.dialect, part),
     ensures
         said(q, part, false) is Some,
     decreases part,
 {
     if let Says::List { of, .. } = part.says {
-        let i = choose|i: int| 0 <= i < of@.len() && !gone((#[trigger] of@[i]).part);
+        let i = choose|i: int| 0 <= i < of@.len() && !gone(q.dialect, (#[trigger] of@[i]).part);
         lemma_lasting(q, of@[i].part);
     }
 }
@@ -312,12 +313,7 @@ proof fn lemma_lasting(q: Asked, part: Part)
 /// A list is its clauses, those that count and one of the optional ones.
 proof fn lemma_list(q: Asked, part: Part, top: bool)
     requires
-        part.says matches Says::List { of, mixed } && !unstated(
-            q.dialect is CarbonBlack,
-            of@,
-            mixed,
-            top,
-        ),
+        part.says matches Says::List { of, mixed } && !unstated(q.dialect, of@, mixed, top),
     ensures
         part.says matches Says::List { of, .. } ==> said(q, part, top) == if some_are(
             of@,
@@ -337,7 +333,7 @@ proof fn lemma_list(q: Asked, part: Part, top: bool)
         if some_are(of, Role::Must) {
             if some_are(of, Role::Should) {
                 let i = choose|i: int|
-                    0 <= i < n && (#[trigger] of[i]).role is Must && !gone(of[i].part);
+                    0 <= i < n && (#[trigger] of[i]).role is Must && !gone(q.dialect, of[i].part);
                 lemma_lasting(q, of[i].part);
             }
             let k = choose|k: int| 0 <= k < n && (#[trigger] of[k]).role == Role::Must;
@@ -351,23 +347,22 @@ proof fn lemma_list(q: Asked, part: Part, top: bool)
 
 /// What a query's tree is, and the clauses that change no result.
 ///
-/// `solr` is for Carbon Black's grammar, of which nobody states how `AND` and `OR`
-/// bind side by side, or what a list of nothing but `NOT` finds within another.
+/// The product decides which lists are a box, and which clauses may be none.
 #[verus_spec(r =>
     ensures
-        forall|q: Asked| (q.dialect is CarbonBlack) == solr ==> #[trigger] node_said(q, r) == said(q, *part, true),
+        forall|q: Asked| q.dialect == dialect ==> #[trigger] node_said(q, r) == said(q, *part, true),
 )]
-pub fn read<'p>(part: &'p Part, solr: bool, idle: &mut Vec<ByteSpan>) -> Node<'p> {
-    clauses(part, solr, true, idle)
+pub fn read<'p>(part: &'p Part, dialect: Dialect, idle: &mut Vec<ByteSpan>) -> Node<'p> {
+    clauses(part, dialect, true, idle)
 }
 
 #[verus_spec(r =>
     ensures
-        forall|q: Asked| (q.dialect is CarbonBlack) == solr ==> #[trigger] node_said(q, r) == said(q, *part, top),
+        forall|q: Asked| q.dialect == dialect ==> #[trigger] node_said(q, r) == said(q, *part, top),
     decreases *part
 )]
 #[expect(clippy::too_many_lines, reason = "most of them are its proof")]
-fn clauses<'p>(part: &'p Part, solr: bool, top: bool, idle: &mut Vec<ByteSpan>) -> Node<'p> {
+fn clauses<'p>(part: &'p Part, dialect: Dialect, top: bool, idle: &mut Vec<ByteSpan>) -> Node<'p> {
     let (of, mixed) = match &part.says {
         Says::Asks(name, query) => {
             let name = match name {
@@ -381,7 +376,7 @@ fn clauses<'p>(part: &'p Part, solr: bool, top: bool, idle: &mut Vec<ByteSpan>) 
         }
         Says::List { of, mixed } => (of, *mixed),
     };
-    if nobody_states(of, mixed, solr, top) {
+    if nobody_states(of, mixed, dialect, top) {
         return Node {
             at: part.at,
             is: Is::Unstated,
@@ -395,8 +390,8 @@ fn clauses<'p>(part: &'p Part, solr: bool, top: bool, idle: &mut Vec<ByteSpan>) 
             i <= of.len(),
             part.says matches Says::List { of: all, .. } && all == *of,
             required == some_are(of@, Role::Must),
-            forall|q: Asked| (q.dialect is CarbonBlack) == solr && !required ==> joined(false, #[trigger] saids(q, any@)) == wanted(q, of@, i as nat),
-            forall|q: Asked| (q.dialect is CarbonBlack) == solr ==> joined(true, #[trigger] saids(q, others@)) == counted(q, of@, i as nat),
+            forall|q: Asked| q.dialect == dialect && !required ==> joined(false, #[trigger] saids(q, any@)) == wanted(q, of@, i as nat),
+            forall|q: Asked| q.dialect == dialect ==> joined(true, #[trigger] saids(q, others@)) == counted(q, of@, i as nat),
         decreases of.len() - i
     ))]
     while i < of.len() {
@@ -407,20 +402,20 @@ fn clauses<'p>(part: &'p Part, solr: bool, top: bool, idle: &mut Vec<ByteSpan>) 
                 if required {
                     idle.push(clause.whole);
                 } else {
-                    let one = clauses(&clause.part, solr, false, idle);
+                    let one = clauses(&clause.part, dialect, false, idle);
                     proof_decl! { let ghost last = one; }
                     any.push(one);
                     proof! { lemma_more(false, some, last); }
                 }
             }
             Role::Must => {
-                let one = clauses(&clause.part, solr, false, idle);
+                let one = clauses(&clause.part, dialect, false, idle);
                 proof_decl! { let ghost last = one; }
                 others.push(one);
                 proof! { lemma_more(true, rest, last); }
             }
             Role::Not => {
-                let of = clauses(&clause.part, solr, false, idle);
+                let of = clauses(&clause.part, dialect, false, idle);
                 proof_decl! { let ghost inner = of; }
                 let one = Node {
                     at: clause.whole,
@@ -437,7 +432,7 @@ fn clauses<'p>(part: &'p Part, solr: bool, top: bool, idle: &mut Vec<ByteSpan>) 
         i += 1;
     }
     proof! {
-        assert forall|q: Asked| #![trigger said(q, *part, top)] (q.dialect is CarbonBlack) == solr implies said(q, *part, top) == (if required {
+        assert forall|q: Asked| #![trigger said(q, *part, top)] q.dialect == dialect implies said(q, *part, top) == (if required {
             counted(q, of@, of@.len())
         } else {
             with(true, wanted(q, of@, of@.len()), counted(q, of@, of@.len()))
@@ -447,7 +442,7 @@ fn clauses<'p>(part: &'p Part, solr: bool, top: bool, idle: &mut Vec<ByteSpan>) 
     }
     if required || any.is_empty() {
         proof! {
-            assert forall|q: Asked| (q.dialect is CarbonBlack) == solr implies #[trigger] said(q, *part, top) == joined(true, saids(q, others@)) by {
+            assert forall|q: Asked| q.dialect == dialect implies #[trigger] said(q, *part, top) == joined(true, saids(q, others@)) by {
                 assert(joined(true, saids(q, others@)) == counted(q, of@, of@.len()));
                 if !required {
                     assert(joined(false, saids(q, any@)) == wanted(q, of@, of@.len()));
@@ -458,7 +453,7 @@ fn clauses<'p>(part: &'p Part, solr: bool, top: bool, idle: &mut Vec<ByteSpan>) 
     }
     if others.is_empty() {
         proof! {
-            assert forall|q: Asked| (q.dialect is CarbonBlack) == solr implies #[trigger] said(q, *part, top) == joined(false, saids(q, any@)) by {
+            assert forall|q: Asked| q.dialect == dialect implies #[trigger] said(q, *part, top) == joined(false, saids(q, any@)) by {
                 assert(joined(true, saids(q, others@)) == counted(q, of@, of@.len()));
                 assert(joined(false, saids(q, any@)) == wanted(q, of@, of@.len()));
             }
@@ -527,16 +522,17 @@ fn across(of: &[Node<'_>]) -> ByteSpan {
 /// Whether a list is one whose reading nobody states.
 #[verus_spec(r =>
     ensures
-        r == unstated(solr, of@, mixed, top),
+        r == unstated(dialect, of@, mixed, top),
 )]
-fn nobody_states(of: &[Clause], mixed: bool, solr: bool, top: bool) -> bool {
+fn nobody_states(of: &[Clause], mixed: bool, dialect: Dialect, top: bool) -> bool {
+    let solr = matches!(dialect, Dialect::CarbonBlack);
     if solr && (mixed || !top && negative(of)) {
         return true;
     }
-    if !has(of, Role::Must) || !has(of, Role::Should) {
-        return false;
+    if has(of, Role::Must) && has(of, Role::Should) && !lasting(of, dialect) {
+        return true;
     }
-    !lasting(of) || shifting(of)
+    shifting(of, dialect)
 }
 
 /// Whether a list has a clause of a role.
@@ -590,22 +586,22 @@ fn negative(of: &[Clause]) -> bool {
     true
 }
 
-/// Whether a required clause is there whatever the field: one of a text without a
-/// word is none for a field cut into words, and then the others count.
+/// Whether a required clause is there whatever the field: one that may be none
+/// leaves the others to count.
 #[verus_spec(r =>
     ensures
-        r == exists|i: int| 0 <= i < of@.len() && (#[trigger] of@[i]).role is Must && !gone(of@[i].part),
+        r == exists|i: int| 0 <= i < of@.len() && (#[trigger] of@[i]).role is Must && !gone(dialect, of@[i].part),
 )]
-fn lasting(of: &[Clause]) -> bool {
+fn lasting(of: &[Clause], dialect: Dialect) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= of.len(),
-            forall|k: int| 0 <= k < i && (#[trigger] of@[k]).role is Must ==> gone(of@[k].part),
+            forall|k: int| 0 <= k < i && (#[trigger] of@[k]).role is Must ==> gone(dialect, of@[k].part),
         decreases of.len() - i
     ))]
     while i < of.len() {
-        if matches!(of[i].role, Role::Must) && !may_be_none(&of[i].part) {
+        if matches!(of[i].role, Role::Must) && !may_be_none(&of[i].part, dialect) {
             proof! { assert(of@[i as int].role is Must); }
             return true;
         }
@@ -614,31 +610,43 @@ fn lasting(of: &[Clause]) -> bool {
     false
 }
 
-/// Whether a clause that may be none comes after an optional one: an `AND` that
-/// follows it then makes the optional one required.
+/// Whether an optional clause has after it one that is not optional and may be
+/// none, and another that is not optional after that: an `AND` may then require the
+/// optional one.
 #[verus_spec(r =>
     ensures
-        r == exists|i: int, j: int| 0 <= i < j < of@.len() && (#[trigger] of@[i]).role is Should && !((#[trigger] of@[j]).role is Should) && gone(of@[j].part),
+        r == exists|i: int, j: int, k: int| 0 <= i < j < k < of@.len() && (#[trigger] of@[i]).role is Should && !((#[trigger] of@[j]).role is Should) && gone(dialect, of@[j].part) && !((#[trigger] of@[k]).role is Should),
 )]
-fn shifting(of: &[Clause]) -> bool {
-    let (mut i, mut after) = (0, false);
+fn shifting(of: &[Clause], dialect: Dialect) -> bool {
+    let (mut i, mut optional, mut dropped) = (0, false, false);
+    proof_decl! { let ghost (mut first, mut then) = (0int, 0int); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= of.len(),
-            after == exists|k: int| 0 <= k < i && (#[trigger] of@[k]).role is Should,
-            forall|k: int, j: int| 0 <= k < j < i && (#[trigger] of@[k]).role is Should && !((#[trigger] of@[j]).role is Should) ==> !gone(of@[j].part),
+            optional ==> 0 <= first < i && of@[first].role is Should,
+            !optional ==> forall|k: int| 0 <= k < i ==> !((#[trigger] of@[k]).role is Should),
+            dropped ==> 0 <= first < then < i && of@[first].role is Should && !(of@[then].role is Should) && gone(dialect, of@[then].part),
+            !dropped ==> forall|a: int, b: int| 0 <= a < b < i && (#[trigger] of@[a]).role is Should && !((#[trigger] of@[b]).role is Should) ==> !gone(dialect, of@[b].part),
+            forall|a: int, b: int, c: int| 0 <= a < b < c < i && (#[trigger] of@[a]).role is Should && !((#[trigger] of@[b]).role is Should) && gone(dialect, of@[b].part) ==> (#[trigger] of@[c]).role is Should,
         decreases of.len() - i
     ))]
     while i < of.len() {
         if matches!(of[i].role, Role::Should) {
-            proof! { assert(of@[i as int].role is Should); }
-            after = true;
-        } else if after && may_be_none(&of[i].part) {
             proof! {
-                let k = choose|k: int| 0 <= k < i && (#[trigger] of@[k]).role is Should;
-                assert(of@[k].role is Should && !(of@[i as int].role is Should));
+                assert(of@[i as int].role is Should);
+                if !optional { first = i as int; }
             }
-            return true;
+            optional = true;
+        } else {
+            proof! { assert(!(of@[i as int].role is Should)); }
+            if dropped {
+                proof! { assert(of@[first].role is Should && !(of@[then].role is Should) && !(of@[i as int].role is Should)); }
+                return true;
+            }
+            if optional && may_be_none(&of[i].part, dialect) {
+                proof! { then = i as int; }
+                dropped = true;
+            }
         }
         i += 1;
     }
@@ -648,12 +656,25 @@ fn shifting(of: &[Clause]) -> bool {
 /// Whether a part may be none.
 #[verus_spec(r =>
     ensures
-        r == gone(*part),
+        r == gone(dialect, *part),
     decreases *part
 )]
-fn may_be_none(part: &Part) -> bool {
+fn may_be_none(part: &Part, dialect: Dialect) -> bool {
     match &part.says {
-        Says::Asks(_, Query::Text { text, .. }) => has_no_word(text),
+        Says::Asks(_, Query::Text { text, quoted, near }) => {
+            let fuzzed = near.is_some() && !*quoted;
+            let kept = matches!(dialect, Dialect::CarbonBlack) || fuzzed;
+            !kept && has_no_word(text)
+        }
+        Says::Asks(_, Query::Like(bits)) => {
+            if !matches!(dialect, Dialect::Elastic) {
+                return false;
+            }
+            match prefix(bits) {
+                Some(text) => has_no_word(text),
+                None => false,
+            }
+        }
         Says::Asks(..) => false,
         Says::List { of, .. } => {
             let mut i = 0;
@@ -661,12 +682,12 @@ fn may_be_none(part: &Part) -> bool {
                 invariant
                     i <= of.len(),
                     part.says matches Says::List { of: all, .. } && all == *of,
-                    forall|k: int| 0 <= k < i ==> gone((#[trigger] of@[k]).part),
+                    forall|k: int| 0 <= k < i ==> gone(dialect, (#[trigger] of@[k]).part),
                 decreases of.len() - i
             ))]
             while i < of.len() {
-                if !may_be_none(&of[i].part) {
-                    proof! { assert(!gone(of@[i as int].part)); }
+                if !may_be_none(&of[i].part, dialect) {
+                    proof! { assert(!gone(dialect, of@[i as int].part)); }
                     return false;
                 }
                 i += 1;
@@ -797,5 +818,127 @@ pub fn connectives(s: &mut Session<'_>, node: &Node<'_>) {
     s.connective(node.at, what, &places);
     for node in of {
         connectives(s, node);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use opentide_lucene::Dialect;
+    use opentide_lucene::reading::{Query, read as parse};
+
+    use super::{Is, Node, read};
+
+    /// What a list finds, from what each of its clauses does: `None` where none of
+    /// them is kept. Lucene's `QueryParserBase.addClause`: `AND` requires the
+    /// clause kept before it, unless that is prohibited, also where the one it
+    /// introduces is not kept.
+    fn lucene(of: &[(&str, &str)], found: &[Option<bool>]) -> Option<bool> {
+        let mut kept: Vec<(char, bool)> = Vec::new();
+        for (&(operator, sign), &found) in of.iter().zip(found) {
+            if let Some(before) = kept.last_mut()
+                && operator == " AND "
+                && before.0 != '-'
+            {
+                before.0 = '+';
+            }
+            let Some(found) = found else { continue };
+            let role = match sign {
+                "NOT " => '-',
+                "+" => '+',
+                _ if operator == " AND " => '+',
+                _ => ' ',
+            };
+            kept.push((role, found));
+        }
+        let of = |role: char| kept.iter().filter(move |c| c.0 == role).map(|c| c.1);
+        (!kept.is_empty()).then(|| {
+            of('+').all(|found| found)
+                && !of('-').any(|found| found)
+                && (of('+').next().is_some() || of(' ').next().is_none() || of(' ').any(|f| f))
+        })
+    }
+
+    /// What the tree finds, where clause `i` asks `a<i>` or `g<i>`.
+    fn finds(node: &Node<'_>, found: &[Option<bool>]) -> Option<bool> {
+        match &node.is {
+            Is::Asks(Some(name), Query::Text { .. }) => {
+                let at = name.text.trim_start_matches(['a', 'g']);
+                found[at.parse::<usize>().unwrap()]
+            }
+            Is::Not(of) => finds(of, found).map(|found| !found),
+            Is::All(of) | Is::Any(of) => {
+                let all = matches!(node.is, Is::All(_));
+                let each: Vec<bool> = of.iter().filter_map(|n| finds(n, found)).collect();
+                (!each.is_empty()).then(|| {
+                    if all {
+                        each.iter().all(|&f| f)
+                    } else {
+                        each.iter().any(|&f| f)
+                    }
+                })
+            }
+            Is::Asks(..) | Is::Unstated => unreachable!("a list of fields, and read"),
+        }
+    }
+
+    /// Every list of up to four clauses, each with a word or without: where the tree
+    /// is not a box, it finds what Lucene's list does.
+    #[test]
+    fn a_list_that_is_read_is_lucenes() {
+        let (mut stated, mut boxed) = (0, 0);
+        for length in 1..=4_u32 {
+            // Each clause has an operator, a sign, and a word or none.
+            for shape in 0..18_usize.pow(length) {
+                // The first clause has no operator: one shape of the three.
+                if shape % 3 != 0 {
+                    continue;
+                }
+                let mut digits = shape;
+                let of: Vec<(&str, &str, bool)> = (0..length)
+                    .map(|i| {
+                        let digit = digits % 18;
+                        digits /= 18;
+                        let operator = match digit % 3 {
+                            _ if i == 0 => "",
+                            0 => " ",
+                            1 => " AND ",
+                            _ => " OR ",
+                        };
+                        (operator, ["", "NOT ", "+"][digit / 3 % 3], digit / 9 == 1)
+                    })
+                    .collect();
+                let clauses: Vec<String> = (of.iter().enumerate())
+                    .map(|(i, (operator, sign, gone))| {
+                        let term = if *gone {
+                            format!("g{i}:\"-\"")
+                        } else {
+                            format!("a{i}:1")
+                        };
+                        format!("{operator}{sign}{term}")
+                    })
+                    .collect();
+                let query = clauses.concat();
+                let part = parse(&query, Dialect::Elastic).unwrap().unwrap();
+                let tree = read(&part, Dialect::Elastic, &mut Vec::new());
+                if matches!(tree.is, Is::Unstated) {
+                    boxed += 1;
+                    continue;
+                }
+                stated += 1;
+                let clauses: Vec<(&str, &str)> = of.iter().map(|c| (c.0, c.1)).collect();
+                for truth in 0..1_u32 << length {
+                    let found: Vec<Option<bool>> = (of.iter().enumerate())
+                        .map(|(i, c)| (!c.2).then_some(truth >> i & 1 == 1))
+                        .collect();
+                    assert_eq!(
+                        finds(&tree, &found),
+                        lucene(&clauses, &found),
+                        "{query} {found:?}"
+                    );
+                }
+            }
+        }
+        // How many are read and how many are boxes, so that no more become boxes.
+        assert_eq!((stated, boxed), (28066, 8984));
     }
 }
