@@ -36,6 +36,9 @@ pub enum Severity {
     Error,
     /// Fails it under `--strict`, unless its code is exempt.
     Warning,
+    /// Worth doing, and the team's to decide: shown wherever a warning is, and
+    /// fails no run.
+    Advisory,
     /// A note: `lint`'s `info` (`metadata_recommended`, the queries check's
     /// advice), which fails no run. Its JSON says `info`; its frame says
     /// `note` ([`Severity::frame_label`]).
@@ -43,16 +46,17 @@ pub enum Severity {
 }
 
 impl Severity {
-    /// `error`, `warning` or `info`: the JSON value.
+    /// `error`, `warning`, `advisory` or `info`: the JSON value.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Error => "error",
             Self::Warning => "warning",
+            Self::Advisory => "advisory",
             Self::Info => "info",
         }
     }
 
-    /// The word a code frame starts with: `error`, `warning`, or `note` for
+    /// The word a code frame starts with: `error`, `warning`, `advisory`, or `note` for
     /// [`Severity::Info`] (`error[code]:`, `note[code]:`).
     pub const fn frame_label(self) -> &'static str {
         match self {
@@ -66,6 +70,7 @@ impl Severity {
         match text {
             "error" => Some(Self::Error),
             "warning" => Some(Self::Warning),
+            "advisory" => Some(Self::Advisory),
             "info" => Some(Self::Info),
             _ => None,
         }
@@ -480,14 +485,19 @@ mod tests {
         assert_eq!(Severity::Info.frame_label(), "note");
         assert_eq!(Severity::Error.frame_label(), "error");
         assert_eq!(Severity::Warning.frame_label(), "warning");
-        for word in ["error", "warning", "info"] {
+        for word in ["error", "warning", "advisory", "info"] {
             assert_eq!(Severity::parse(word).unwrap().as_str(), word);
         }
         assert_eq!(Severity::parse("note"), None);
         let back: Severity = serde_json::from_str("\"info\"").unwrap();
         assert_eq!(back, Severity::Info);
         // #1614: a severity prints as its JSON value.
-        for severity in [Severity::Error, Severity::Warning, Severity::Info] {
+        for severity in [
+            Severity::Error,
+            Severity::Warning,
+            Severity::Advisory,
+            Severity::Info,
+        ] {
             assert_eq!(severity.to_string(), severity.as_str());
         }
     }

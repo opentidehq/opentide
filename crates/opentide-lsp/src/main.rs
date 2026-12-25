@@ -194,7 +194,7 @@ fn cmd_analyze(
         (LanguageId::TideYaml, Some(workspace)) => {
             server::validate_file(workspace, file, &text, &analysis)
         }
-        _ => analysis,
+        _ => server::query_findings(server::workspace_root(file).as_deref(), &analysis),
     };
     println!("{}", serde_json::to_string_pretty(&diagnostics)?);
     Ok(())

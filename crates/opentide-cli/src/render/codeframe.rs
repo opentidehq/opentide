@@ -74,6 +74,7 @@ fn severity_style(severity: Severity) -> Style {
     match severity {
         Severity::Error => AnsiColor::Red.on_default().bold(),
         Severity::Warning => AnsiColor::Yellow.on_default().bold(),
+        Severity::Advisory => AnsiColor::Magenta.on_default().bold(),
         Severity::Note => AnsiColor::Blue.on_default().bold(),
     }
 }

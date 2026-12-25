@@ -16,6 +16,11 @@
 //!   ([`checks::workspace_issues`]);
 //! - [`sharing`]: `sharing.toml`, merged block by block;
 //! - [`backtest`]: `backtest.toml`, its arrays merged by name, whole;
+//! - [`conditions`]: when an `[[overrides]]` entry of `backtest.toml` or
+//!   `lint.toml` applies, and how the layers' entries merge;
+//! - [`level`]: the level of a lint's finding, from the catalogue and the file;
+//! - [`resolver`]: the level of a finding, for every host;
+//! - [`lints`]: the catalogue of lints;
 //! - [`lint`]: `lint.toml`, its `[lint]` tables checked in a fixed order.
 //!
 //! `$NAME` placeholders stay strings: resolving them is the connectors' work
@@ -27,14 +32,18 @@
 pub mod backtest;
 pub mod bundled;
 pub mod checks;
+pub mod conditions;
 pub mod errors;
 pub mod exclusions;
+pub mod level;
 pub mod lint;
+pub mod lints;
 pub mod merge;
 pub mod models;
 pub mod modifiers;
 pub mod repr;
 pub mod resolve;
+pub mod resolver;
 pub mod sharing;
 pub mod toml;
 pub mod types;
@@ -51,7 +60,9 @@ pub mod codes {
         BACKTEST_DUPLICATE_NAME, BACKTEST_EMPTY_CONDITIONS, BACKTEST_EXCEPTION_EXPIRED,
         BACKTEST_EXCEPTION_INCOMPLETE, BACKTEST_EXCEPTION_OVERLAP, BACKTEST_EXCEPTION_STALE,
         BACKTEST_EXCEPTION_TOO_LONG, BACKTEST_MISSING_KEY, BACKTEST_PEAK_BELOW_MEAN,
-        BACKTEST_UNKNOWN_SELECTOR, TENANT_DUPLICATE_NAME, TENANT_NAME_PADDED,
+        BACKTEST_UNKNOWN_SELECTOR, LINT_CODE_TWICE, LINT_CODE_WITHOUT_EFFECT, LINT_DUPLICATE_NAME,
+        LINT_EMPTY_CONDITIONS, LINT_INVALID_VALUE, LINT_MISSING_KEY, LINT_UNKNOWN_CODE,
+        LINT_UNKNOWN_KEY, LINT_UNKNOWN_SELECTOR, TENANT_DUPLICATE_NAME, TENANT_NAME_PADDED,
     };
     /// A key `[tenants.backtest]` does not take (`native_jobs` off Datadog, a setting).
     pub const BACKTEST_UNKNOWN_KEY: &str = "backtest_unknown_key";

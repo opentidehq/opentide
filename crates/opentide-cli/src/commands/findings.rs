@@ -20,6 +20,7 @@ pub fn diagnostic(item: &ws::Diagnostic) -> Diagnostic {
         severity: match item.severity {
             ws::Severity::Error => Severity::Error,
             ws::Severity::Warning => Severity::Warning,
+            ws::Severity::Advisory => Severity::Advisory,
             _ => Severity::Note,
         },
         message: item.frame_message().to_owned(),

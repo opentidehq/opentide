@@ -104,6 +104,7 @@ fn text_case(case: &toml::Value) -> Json {
             .and_then(toml::Value::as_bool)
             .unwrap_or(false),
         today: None,
+        lint_names: opentide_schema::configuration::lint::Names::default(),
     };
     let path = case["path"].as_str().unwrap();
     let text = case["text"].as_str().unwrap();
@@ -165,7 +166,7 @@ fn lint_case(case: &toml::Value) -> Json {
     let own = config_toml::parse(case["text"].as_str().unwrap()).unwrap();
     let merged = merge_layers([bundled.node(), own.node()]).unwrap();
     match parse_lint_config(Some(merged.node())) {
-        Err(error) => json!({"error": error.0}),
+        Err(error) => json!({"error": error.message}),
         Ok(config) => {
             let checks: Map<String, Json> = config
                 .checks
@@ -173,7 +174,7 @@ fn lint_case(case: &toml::Value) -> Json {
                 .map(|(name, check)| {
                     (
                         name.clone(),
-                        json!({"enabled": check.enabled, "severity": check.severity}),
+                        json!({"enabled": check.enabled, "severity": check.severity.map(|level| level.name())}),
                     )
                 })
                 .collect();
@@ -651,7 +652,7 @@ fn configuration_file_keys_route_as_the_models_routes_them() {
         ("platforms/foo.toml", Some("platforms/*.toml")),
         ("/w/.opentide/schemas/paths.toml", None),
         ("/w/.opentide/configurations/sharing/x.toml", None),
-        ("lint.toml", None),
+        ("lint.toml", Some("lint.toml")),
         ("deployment.TOML", None),
     ] {
         assert_eq!(checks::file_key(path).as_deref(), key, "{path}");

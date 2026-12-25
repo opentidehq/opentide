@@ -1,0 +1,5 @@
+# expect: lint_empty_conditions
+[[overrides]]
+name = "x"
+conditions = {}
+codes = { tests = "error" }

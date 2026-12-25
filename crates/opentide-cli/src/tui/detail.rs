@@ -19,12 +19,13 @@ use super::text::{WHITE, assemble, cells, inside, slashed};
 const FRAME: Color = Color::Blue;
 
 /// The style a severity is shown in: bold, and red for an error, yellow for a
-/// warning, blue for a note.
+/// warning, magenta for an advisory, blue for a note.
 pub fn severity_style(severity: &str) -> Style {
     let bold = Style::new().add_modifier(Modifier::BOLD);
     match severity {
         "error" => bold.fg(Color::Red),
         "warning" => bold.fg(Color::Yellow),
+        "advisory" => bold.fg(Color::Magenta),
         "note" => bold.fg(Color::Blue),
         _ => bold,
     }
@@ -35,8 +36,9 @@ fn rank(severity: &str) -> u8 {
     match severity {
         "error" => 0,
         "warning" => 1,
-        "note" => 2,
-        _ => 3,
+        "advisory" => 2,
+        "note" => 3,
+        _ => 4,
     }
 }
 
@@ -281,11 +283,16 @@ pub fn findings_summary(findings: &[&Finding], root: &Path, cwd: &Path) -> Vec<L
             .iter()
             .filter(|item| item.severity == "warning")
             .count();
-        let notes = placed.len() - errors - warnings;
+        let advisories = placed
+            .iter()
+            .filter(|item| item.severity == "advisory")
+            .count();
+        let notes = placed.len() - errors - warnings - advisories;
         let mut spans = Vec::new();
         for (count, mark, severity) in [
             (errors, "✗", "error"),
             (warnings, "!", "warning"),
+            (advisories, "!", "advisory"),
             (notes, "·", "note"),
         ] {
             if count > 0 {

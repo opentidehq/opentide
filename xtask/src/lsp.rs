@@ -231,7 +231,7 @@ fn validate(dir: &Path, files: &[PathBuf]) -> Result<ByFile> {
         workspace.configuration().resolved.get("lint"),
     ) {
         for file in files {
-            let found = workspace.lint_file(&config, file);
+            let found = workspace.lint_file(&config, file, None);
             for finding in found {
                 let file = finding.diagnostic.file_path.clone().unwrap_or(file.clone());
                 by_file.entry(file).or_default().push(finding.diagnostic);

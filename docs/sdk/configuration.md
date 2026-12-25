@@ -45,7 +45,7 @@ A file of yours is a partial override. It is merged onto the bundled file first,
 | `modifier_legacy_syntax` | error | A `[[modifiers]]` entry uses the removed `modifications` table. The message names the rewrite |
 | `modifier_invalid` | error | A [modifier](../usage/configuration.md#modifiers) cannot apply: unknown field, wrong value or bad condition |
 | `config_parse` | error | The text is not valid TOML |
-| `not_a_configuration_file` | warning | The path is not a file opentide reads, or has no model (`resources.toml`, `lint.toml`) |
+| `not_a_configuration_file` | warning | The path is not a file opentide reads, or has no model (`resources.toml`) |
 
 A `[[responders]]` entry that does not match its model is a warning. The entry is kept if it has a name, and skipped if not.
 
@@ -109,7 +109,7 @@ The language server uses these for hover and completion in `.opentide/configurat
 | `platforms/<id>.toml` | `SentinelConfiguration`, `SplunkConfiguration` and so on | `platforms.<id>.schema.json` |
 | Other `platforms/*.toml` | `PlatformConfiguration` | `platforms.schema.json` |
 
-`resources.toml` has no model. `lint.toml` is checked by `opentide lint` itself.
+`resources.toml` has no model. `lint.toml` has none either, and is checked key by key, with the `lint_*` codes.
 
 `opentide generate schemas` also writes an enriched `visibility.1.0.schema.json` into `.opentide/schemas/`, specific to your workspace.
 

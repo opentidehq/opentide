@@ -594,23 +594,27 @@ pub(crate) fn config_unread(command: &str, root: &Path, fault: &ConfigFault<'_>)
     let number = |value: Option<usize>| value.map_or(Json::Null, Json::from);
     // The drift policy's file that cannot be read is `drift_policy_invalid`,
     // as the rest of its faults are (specifications `specs/drift.md`,
-    // *Diagnostics*), not the `config_parse` of the other files.
-    let drift = is_drift_policy_file(path);
-    let code = if drift {
-        opentide_connectors::drift::policy::CODE
+    // *Diagnostics*), not the `config_parse` of the other files. So is
+    // `lint.toml`'s, which stops a run with exit 2 (`specs/linting.md`).
+    let (own, code, exit) = if is_configuration(path, "drift.toml") {
+        let code = opentide_connectors::drift::policy::CODE;
+        (Some("drift.toml"), code, ExitCode::Failure)
+    } else if is_configuration(path, "lint.toml") {
+        let code = opentide_schema::configuration::codes::LINT_INVALID_VALUE;
+        (Some("lint.toml"), code, ExitCode::Usage)
     } else {
-        CONFIG_PARSE
+        (None, CONFIG_PARSE, ExitCode::Failure)
     };
     let diagnostic = Json::object([
         ("code", Json::str(code)),
         ("severity", Json::str("error")),
         (
             "message",
-            Json::Str(match (drift, unreadable) {
-                (true, true) => format!("drift.toml cannot be read: {problem}"),
-                (true, false) => format!("drift.toml is not valid TOML: {problem}"),
-                (false, true) => format!("Could not read the configuration file: {problem}"),
-                (false, false) => format!("Could not parse configuration TOML: {problem}"),
+            Json::Str(match (own, unreadable) {
+                (Some(file), true) => format!("{file} cannot be read: {problem}"),
+                (Some(file), false) => format!("{file} is not valid TOML: {problem}"),
+                (None, true) => format!("Could not read the configuration file: {problem}"),
+                (None, false) => format!("Could not parse configuration TOML: {problem}"),
             }),
         ),
         ("path", Json::str(&shown)),
@@ -635,7 +639,7 @@ pub(crate) fn config_unread(command: &str, root: &Path, fault: &ConfigFault<'_>)
     } else {
         format!("{place}: {problem}")
     };
-    let mut report = Report::failed(command, ExitCode::Failure, Failure::new(code, message));
+    let mut report = Report::failed(command, exit, Failure::new(code, message));
     report
         .outcome
         .data
@@ -643,11 +647,11 @@ pub(crate) fn config_unread(command: &str, root: &Path, fault: &ConfigFault<'_>)
     report
 }
 
-/// Whether *path* is a `drift.toml` of a configuration folder (the
+/// Whether *path* is the file *name* of a configuration folder (the
 /// workspace's or its parent instance's).
-fn is_drift_policy_file(path: &str) -> bool {
+fn is_configuration(path: &str, name: &str) -> bool {
     let path = Path::new(path);
-    path == Path::new("drift.toml") || path.ends_with(".opentide/configurations/drift.toml")
+    path == Path::new(name) || path.ends_with(Path::new(".opentide/configurations").join(name))
 }
 
 /// The failed report of a workspace whose configuration holds a key of the
@@ -692,6 +696,7 @@ pub(crate) fn open_coded(
             CONFIG_PARSE,
             opentide_schema::configuration::codes::RETIRED_CONFIGURATION_FILE,
             opentide_connectors::drift::policy::CODE,
+            opentide_schema::configuration::codes::LINT_INVALID_VALUE,
         ];
         let code = known.into_iter().find(|known| *known == code);
         (code.unwrap_or(COMMAND_FAILED), message)

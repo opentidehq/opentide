@@ -1,0 +1,3 @@
+# expect: lint_unknown_code
+[metadata.codes]
+result_recomputed = "off"

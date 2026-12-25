@@ -1,0 +1,45 @@
+# A bracket in a path pattern is a bracket, and a mandatory setting stays mandatory.
+[[config.overrides]]
+name = "bracket"
+conditions = { paths = ["objects/rules/[SEN]*.yaml"] }
+codes = { tests = "error" }
+allow = false
+
+[[config.overrides]]
+name = "says nothing of allow"
+conditions = { platforms = ["sentinel"] }
+codes = { rule_tests_missing = "warning" }
+
+[rules.severe]
+kinds = "rule"
+paths = "objects/rules/[SEN]Root.yaml"
+blocks = [
+  { platforms = "sentinel", severity = "High", status = "PRODUCTION", tenants = ["soc"], flags = [], uses = [] },
+  { platforms = "splunk", severity = "High", status = "PRODUCTION", tenants = ["soc"], flags = [], uses = [] },
+]
+
+[rules.other]
+kinds = "rule"
+paths = "objects/rules/SRoot.yaml"
+blocks = [{ platforms = "sentinel", severity = "High", status = "DEVELOPMENT", tenants = ["soc"], flags = [], uses = [] }]
+
+[[case]]
+name = "the bracket matches itself, and allow = false outlives a later level"
+rule = "severe"
+code = "rule_tests_missing"
+platform = "sentinel"
+expect = { level = "warning", from = "override says nothing of allow", allow = false }
+
+[[case]]
+name = "on the other block, the first entry decides alone"
+rule = "severe"
+code = "rule_tests_missing"
+platform = "splunk"
+expect = { level = "error", from = "override bracket", allow = false }
+
+[[case]]
+name = "a bracket is no set of characters"
+rule = "other"
+code = "rule_tests_missing"
+platform = "sentinel"
+expect = { level = "warning", from = "override says nothing of allow", allow = true }

@@ -6,7 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
-use opentide_workspace::lint::{Changed, LintCheck, LintOptions, NO_COMMITS_ADVICE};
+use opentide_workspace::lint::plan::{Part, Plan, Planned};
+use opentide_workspace::lint::{Changed, LintCheck, LintOptions, NO_COMMITS_ADVICE, Skipped};
 use opentide_workspace::{FileSystem as _, OsFs};
 
 use super::findings::{self, diagnostic};
@@ -36,6 +37,8 @@ pub struct Args {
     pub changed: bool,
     /// `--file`, repeatable.
     pub files: Vec<String>,
+    /// `--plan`.
+    pub plan: Option<String>,
     /// `--format`.
     pub format: ReportFormat,
     /// `--output`.
@@ -50,6 +53,7 @@ impl From<&crate::tree::LintArgs> for Args {
             checks: args.check.iter().copied().map(LintCheck::from).collect(),
             changed: args.changed,
             files: args.file.clone(),
+            plan: args.plan.clone(),
             format: args.report_format.into(),
             output: args.output.clone(),
         }
@@ -143,8 +147,10 @@ fn run_lint(
         .iter()
         .cloned()
         .partition(|target| super::validate_query::is_query_file(target));
+    let routes = opentide_compile::lint::Routes::new(&ws.configuration().resolved);
     let options = LintOptions {
         checks: args.checks.clone(),
+        reach: Some(&routes),
         fix: args.fix,
         strict: args.strict,
         files,
@@ -211,6 +217,91 @@ fn base_report(lint: &opentide_workspace::lint::LintReport) -> Report {
     report
 }
 
+/// `opentide lint --plan`: each lint on the object in `file`, its level and the
+/// setting it came from.
+fn plan(file: &str, cx: &Context<'_>, ws: &opentide_workspace::Workspace) -> Report {
+    let resolved = &ws.configuration().resolved;
+    let config = match resolved.lint_config() {
+        Ok(config) => config,
+        Err(error) => {
+            let failure = Failure::new(error.code, error.message);
+            return Report::failed(COMMAND, ExitCode::Usage, failure);
+        }
+    };
+    let routes = opentide_compile::lint::Routes::new(resolved);
+    let Some(plan) = ws.lint_plan(&config, &cx.cwd.join(file), Some(&routes)) else {
+        return Report::error(
+            COMMAND,
+            format!("{file} is no object file of the workspace"),
+        );
+    };
+    let Json::Object(data) = super::json(&plan) else {
+        return Report::error(COMMAND, format!("{file} has no plan"));
+    };
+    let mut report = Report::completed(COMMAND, data);
+    report.warnings.clone_from(&config.warnings);
+    report.outcome.message = format!("The level of each lint on {}", plan.path);
+    if cx.terminal.text() {
+        let parts: Vec<String> = plan
+            .blocks
+            .iter()
+            .map(|part| part_text(&plan, part))
+            .collect();
+        report.body.push(Block::Raw(parts.join("\n")));
+    }
+    report
+}
+
+/// What a run could not judge, a line each (`--verbose`).
+fn skipped_text(skipped: &[Skipped]) -> String {
+    let mut text = String::new();
+    for entry in skipped {
+        text.push_str(&format!(
+            "skipped: override {} ({}): {}\n",
+            entry.name,
+            entry.codes.join(", "),
+            entry.reason
+        ));
+    }
+    text
+}
+
+/// One block of a plan: what it is, then a line for each lint.
+fn part_text(plan: &Plan, part: &Part) -> String {
+    let title = if plan.name.is_empty() {
+        &plan.path
+    } else {
+        &plan.name
+    };
+    let facts: Vec<&str> = part
+        .severity
+        .iter()
+        .chain(&part.status)
+        .map(String::as_str)
+        .collect();
+    let mut text = match &part.platform {
+        Some(platform) => format!("{title} on {platform} ({})\n", facts.join(", ")),
+        None => format!("{title} ({})\n", plan.kind),
+    };
+    let width = |of: fn(&Planned) -> &str| {
+        let lengths = part.lints.iter().map(|lint| of(lint).len());
+        lengths.max().unwrap_or_default()
+    };
+    let (codes, levels) = (width(|lint| &lint.code), width(|lint| lint.level));
+    for lint in &part.lints {
+        let allow = if lint.allow {
+            ""
+        } else {
+            ", no allow comments"
+        };
+        text.push_str(&format!(
+            "  {:codes$}  {:levels$}  {}{allow}\n",
+            lint.code, lint.level, lint.from
+        ));
+    }
+    text
+}
+
 /// `opentide lint`.
 pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     let terminal = cx.terminal;
@@ -238,6 +329,9 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
             return *report;
         }
     };
+    if let Some(file) = &args.plan {
+        return plan(file, cx, &ws);
+    }
     let lint = run_lint(args, cx, &ws);
     let mut report = base_report(&lint);
     if terminal.mode == crate::mode::Mode::Json && format == ReportFormat::Text {
@@ -274,6 +368,9 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
         terminal.verbose,
     );
     report.body.push(Block::Raw(text));
+    if terminal.verbose && !lint.skipped.is_empty() {
+        report.body.push(Block::Raw(skipped_text(&lint.skipped)));
+    }
     let outcome = lint.outcome.clone().unwrap_or_else(|| lint.message.clone());
     let published = findings::publish(
         &diagnostics,

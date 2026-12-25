@@ -1,0 +1,219 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: lint/json/tide-corpus-lint-code-note/plan
+---
+args: opentide --json lint --plan objects/rules/rule-0003-splunk-spl.yaml
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "blocks": [
+    {
+      "lints": [
+        {
+          "allow": true,
+          "check": "queries",
+          "code": "spl_dataset_not_declared",
+          "from": "default",
+          "group": "reliability",
+          "level": "warning"
+        },
+        {
+          "allow": true,
+          "check": "queries",
+          "code": "spl_subsearch_truncation",
+          "from": "default",
+          "group": "evasion",
+          "level": "warning"
+        },
+        {
+          "allow": true,
+          "check": "queries",
+          "code": "spl_leading_not",
+          "from": "default",
+          "group": "performance",
+          "level": "warning"
+        },
+        {
+          "allow": true,
+          "check": "queries",
+          "code": "spl_wildcard",
+          "from": "default",
+          "group": "performance",
+          "level": "warning"
+        },
+        {
+          "allow": true,
+          "check": "queries",
+          "code": "splunk_frequency_uneven",
+          "from": "default",
+          "group": "noise",
+          "level": "warning"
+        },
+        {
+          "allow": true,
+          "check": "queries",
+          "code": "splunk_real_time_bounds",
+          "from": "default",
+          "group": "reliability",
+          "level": "warning"
+        },
+        {
+          "allow": true,
+          "check": "filenames",
+          "code": "yaml_parse",
+          "from": "default",
+          "group": "hygiene",
+          "level": "error"
+        },
+        {
+          "allow": true,
+          "check": "filenames",
+          "code": "name_missing",
+          "from": "default",
+          "group": "hygiene",
+          "level": "error"
+        },
+        {
+          "allow": true,
+          "check": "filenames",
+          "code": "filename_mismatch",
+          "from": "[codes] filename_mismatch",
+          "group": "hygiene",
+          "level": "info"
+        },
+        {
+          "allow": true,
+          "check": "filenames",
+          "code": "filename_pattern",
+          "from": "default",
+          "group": "hygiene",
+          "level": "warning"
+        },
+        {
+          "allow": true,
+          "check": "filenames",
+          "code": "nested_object_file",
+          "from": "default",
+          "group": "hygiene",
+          "level": "warning"
+        },
+        {
+          "allow": true,
+          "check": "metadata",
+          "code": "metadata_recommended",
+          "from": "default",
+          "group": "hygiene",
+          "level": "info"
+        },
+        {
+          "allow": true,
+          "check": "metadata",
+          "code": "reviewed_before_modified",
+          "from": "default",
+          "group": "hygiene",
+          "level": "warning"
+        },
+        {
+          "allow": true,
+          "check": "recommended",
+          "code": "recommended_field_missing",
+          "from": "default",
+          "group": "hygiene",
+          "level": "info"
+        },
+        {
+          "allow": true,
+          "check": "placeholders",
+          "code": "placeholder",
+          "from": "default",
+          "group": "hygiene",
+          "level": "warning"
+        },
+        {
+          "allow": true,
+          "check": "queries",
+          "code": "technique_not_enterprise",
+          "from": "default",
+          "group": "portability",
+          "level": "warning"
+        },
+        {
+          "allow": true,
+          "check": "queries",
+          "code": "spl_unknown_command",
+          "from": "default",
+          "group": "reliability",
+          "level": "warning"
+        },
+        {
+          "allow": true,
+          "check": "queries",
+          "code": "spl_unknown_function",
+          "from": "default",
+          "group": "reliability",
+          "level": "warning"
+        },
+        {
+          "allow": true,
+          "check": "queries",
+          "code": "spl_search_operator",
+          "from": "default",
+          "group": "reliability",
+          "level": "warning"
+        },
+        {
+          "allow": true,
+          "check": "queries",
+          "code": "spl_empty_command",
+          "from": "default",
+          "group": "reliability",
+          "level": "warning"
+        },
+        {
+          "allow": true,
+          "check": "queries",
+          "code": "spl_unknown_datamodel_field",
+          "from": "default",
+          "group": "reliability",
+          "level": "warning"
+        },
+        {
+          "allow": true,
+          "check": "queries",
+          "code": "spl_datamodel_value",
+          "from": "default",
+          "group": "reliability",
+          "level": "info"
+        },
+        {
+          "allow": true,
+          "check": "queries",
+          "code": "spl_empty_stage",
+          "from": "default",
+          "group": "hygiene",
+          "level": "warning"
+        }
+      ],
+      "platform": "splunk",
+      "severity": "High",
+      "status": "STAGING",
+      "tenants": []
+    }
+  ],
+  "command": "lint",
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "kind": "rule",
+  "message": "The level of each lint on objects/rules/rule-0003-splunk-spl.yaml",
+  "name": "Splunk SPL Rule",
+  "next_actions": [],
+  "ok": true,
+  "path": "objects/rules/rule-0003-splunk-spl.yaml",
+  "schema_version": 1,
+  "status": "completed",
+  "summary": {}
+}
+
+━━━ stderr · empty

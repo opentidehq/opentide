@@ -1,0 +1,399 @@
+//! One finding has one level wherever it is shown (`specs/linting.md`, #5134):
+//! `opentide lint`, `opentide validate`, the language server and the MCP server
+//! read the same `lint.toml` through the same resolver. And what the command
+//! line prints of it: `--plan`, an advisory, what a run could not judge, and
+//! the tenants a condition names.
+
+#![expect(
+    clippy::unwrap_used,
+    reason = "test helpers: a command that does not answer as expected is a failure"
+)]
+
+#[path = "common/cli.rs"]
+mod cli;
+#[path = "common/isolate.rs"]
+mod isolate;
+
+use std::path::Path;
+
+use cli::Cli;
+use opentide_analysis::{AnalyzeRequest, MemoryWorkspace};
+use opentide_cli::env::Env;
+use opentide_cli::mcp::{Answer, Server};
+use opentide_core::LanguageId;
+use opentide_lsp::server::{ObjectFindings, query_findings};
+use serde_json::{Value, json};
+
+const RULE: &str = "objects/rules/encoded-powershell.yaml";
+const OBJECTIVE: &str = "objects/objectives/scripts.yaml";
+const LINT: &str = ".opentide/configurations/lint.toml";
+const CODE: &str = "kql_unscoped_search";
+const QUERY: &str = "search \"powershell\"\n| where TimeGenerated > ago(1h)\n";
+
+fn write(ws: &Path, path: &str, text: &str) {
+    let file = ws.join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, text).unwrap();
+}
+
+/// A workspace of one Sentinel rule whose query has one lint, with its
+/// objective, two tenants and `lint` as its `lint.toml`.
+fn workspace(lint: &str) -> tempfile::TempDir {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = scratch.path();
+    write(ws, LINT, lint);
+    write(
+        ws,
+        ".opentide/configurations/platforms/sentinel.toml",
+        "[platform]\nenabled = true\n\n[[tenants]]\nname = \"live\"\nstrategies = [\"RELEASE\"]\n\n\
+         [[tenants]]\nname = \"lab\"\nstrategies = [\"PREVIEW\"]\n",
+    );
+    write(
+        ws,
+        OBJECTIVE,
+        "name: Scripts\nmetadata:\n  uuid: 00000000-0000-4000-8002-000000000001\n  schema: objective::1.0\n  \
+         version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n  author: a@b.c\n\
+         objective:\n  priority: High\n",
+    );
+    write(ws, RULE, &rule());
+    scratch
+}
+
+fn rule() -> String {
+    let query = QUERY.replace('\n', "\n      ");
+    format!(
+        "name: Encoded PowerShell\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000001\n  schema: rule::1.0\n  \
+         version: 1\n  created: 2026-01-01\n  modified: 2026-01-02\n  tlp: clear\n  author: a@b.c\n\
+         detection_model: 00000000-0000-4000-8002-000000000001\nresponse:\n  alert_severity: High\n\
+         configurations:\n  sentinel:\n    status: PRODUCTION\n    query: |\n      {}\n",
+        query.trim_end()
+    )
+}
+
+fn lint(ws: &Path, args: &[&str]) -> (i32, Value) {
+    let line: Vec<&str> = ["--json", "lint"].iter().chain(args).copied().collect();
+    let ran = Cli::at(ws).run(&line);
+    (ran.code, ran.json())
+}
+
+/// The entry of `CODE` in `lint --json`.
+fn entry(ws: &Path) -> Option<Value> {
+    let (_, report) = lint(ws, &[]);
+    let findings = report["findings"].as_array().unwrap().clone();
+    findings.into_iter().find(|finding| finding["code"] == CODE)
+}
+
+/// The engine's findings on a text.
+fn analyzed(text: &str, language: LanguageId) -> Vec<opentide_core::Diagnostic> {
+    let request = AnalyzeRequest {
+        uri: "file:///it".to_owned(),
+        language,
+        text: text.to_owned(),
+    };
+    opentide_analysis::analyze(&MemoryWorkspace::default(), request).diagnostics
+}
+
+/// The severity the editor shows `code` of the rule at.
+fn in_editor(ws: &Path, code: &str) -> Option<opentide_core::Severity> {
+    let text = std::fs::read_to_string(ws.join(RULE)).unwrap();
+    let analysis = analyzed(&text, LanguageId::TideYaml);
+    ObjectFindings::validate(ws)
+        .for_file(&ws.join(RULE), &text, &analysis)
+        .into_iter()
+        .find(|found| found.code == code)
+        .map(|found| found.severity)
+}
+
+/// The severity the editor shows `CODE` of a query file of the workspace at.
+fn in_query_file(ws: &Path) -> Option<opentide_core::Severity> {
+    let analysis = analyzed(QUERY, LanguageId::Kql);
+    query_findings(Some(ws), &analysis)
+        .into_iter()
+        .find(|found| found.code == CODE)
+        .map(|found| found.severity)
+}
+
+/// What the MCP server's `validate_query` answers for the query.
+fn in_mcp(ws: &Path, query: &str) -> Value {
+    let shown = ws.to_string_lossy().into_owned();
+    let env = Env::from_pairs([
+        ("OPENTIDE_REPO_ROOT", shown.clone()),
+        ("OPENTIDE_TIDE_WORKSPACE", shown),
+    ]);
+    let server = Server::new(env, Some(ws.to_path_buf()), None, "1.0.0", None);
+    let arguments = json!({"query": query, "platform": "sentinel"});
+    let Answer::Result(result) = server.call("validate_query", arguments.as_object().unwrap())
+    else {
+        panic!("validate_query: not a result");
+    };
+    serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+
+fn mcp_severity(answer: &Value) -> Option<String> {
+    let diagnostics = answer["diagnostics"].as_array().unwrap();
+    let found = diagnostics.iter().find(|found| found["code"] == CODE)?;
+    Some(found["severity"].as_str().unwrap().to_owned())
+}
+
+#[test]
+fn one_finding_has_one_level_in_all_four_places() {
+    use opentide_core::Severity::{Error, Hint, Information, Warning};
+    for (level, severity, mcp) in [
+        ("error", Error, "error"),
+        ("warning", Warning, "warning"),
+        ("advisory", Information, "advisory"),
+        ("info", Hint, "note"),
+    ] {
+        let scratch = workspace(&format!("[codes]\n{CODE} = \"{level}\"\n"));
+        let ws = scratch.path();
+        let found = entry(ws).unwrap();
+        assert_eq!(found["severity"], level);
+        assert_eq!(found["level_from"], format!("[codes] {CODE}"));
+        assert_eq!(in_editor(ws, CODE), Some(severity), "{level}");
+        assert_eq!(in_query_file(ws), Some(severity), "{level}");
+        let answer = in_mcp(ws, QUERY);
+        assert_eq!(mcp_severity(&answer).as_deref(), Some(mcp));
+        // A lint says nothing of whether the platform takes the query.
+        assert_eq!(answer["valid"], true, "{level}: {answer}");
+        // Nor does `validate`, which reports no lint at another level.
+        let validated = Cli::at(ws).run(&["--json", "validate"]);
+        assert!(!validated.stdout.contains(CODE), "{}", validated.stdout);
+    }
+}
+
+#[test]
+fn a_lint_that_is_off_is_shown_nowhere() {
+    let scratch = workspace(&format!("[codes]\n{CODE} = \"off\"\n"));
+    let ws = scratch.path();
+    assert_eq!(entry(ws), None);
+    assert_eq!(in_editor(ws, CODE), None);
+    assert_eq!(in_query_file(ws), None);
+    assert_eq!(mcp_severity(&in_mcp(ws, QUERY)), None);
+}
+
+#[test]
+fn an_error_of_the_engine_is_no_lint_to_lower() {
+    let broken = "SecurityEvent\n| wher EventID == 4688\n";
+    let scratch = workspace("[queries]\nseverity = \"info\"\n");
+    let ws = scratch.path();
+    let answer = in_mcp(ws, broken);
+    assert_eq!(answer["valid"], false, "{answer}");
+    assert_eq!(answer["diagnostics"][0]["severity"], "error");
+}
+
+#[test]
+fn an_override_reaches_the_editor_by_every_fact_of_the_rule() {
+    for (conditions, applies) in [
+        ("kinds = [\"rule\"], platforms = [\"sentinel\"]", true),
+        ("paths = [\"objects/rules/encoded-*.yaml\"]", true),
+        ("paths = [\"rules/*.yaml\"]", false),
+        ("severity = [\"High\"], status = [\"PRODUCTION\"]", true),
+        ("severity = [\"Low\"]", false),
+        ("objective_priority = [\"High\"]", true),
+        ("objective_priority = [\"Low\"]", false),
+        // `live` takes released rules, `lab` the others.
+        ("tenants = [\"live\"]", true),
+        ("tenants = [\"lab\"]", false),
+        ("uses = [\"join\"]", false),
+    ] {
+        let scratch = workspace(&format!(
+            "[codes]\n{CODE} = \"info\"\n\n[[overrides]]\nname = \"it\"\nconditions = {{ {conditions} }}\n\
+             codes = {{ {CODE} = \"advisory\" }}\n"
+        ));
+        let ws = scratch.path();
+        let (level, editor) = if applies {
+            ("advisory", opentide_core::Severity::Information)
+        } else {
+            ("info", opentide_core::Severity::Hint)
+        };
+        let found = entry(ws).unwrap();
+        assert_eq!(found["severity"], level, "{conditions}");
+        assert_eq!(in_editor(ws, CODE), Some(editor), "{conditions}");
+        assert_eq!(
+            found["level_from"] == "override it",
+            applies,
+            "{conditions}"
+        );
+    }
+}
+
+#[test]
+fn an_advisory_is_shown_and_never_fails_strict() {
+    let scratch = workspace(&format!(
+        "[codes]\n{CODE} = \"advisory\"\nhygiene = \"off\"\n"
+    ));
+    let ws = scratch.path();
+    let ran = Cli::at(ws).run(&["lint", "--strict"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.stdout, ran.stderr);
+    let shown = format!("{}{}", ran.stdout, ran.stderr);
+    assert!(shown.contains(&format!("advisory[{CODE}]")), "{shown}");
+    assert!(shown.contains("1 finding in 1 file"), "{shown}");
+    let (code, report) = lint(ws, &["--strict"]);
+    assert_eq!((code, &report["summary"]["advisories"]), (0, &json!(1)));
+
+    let sarif = ws.join("lint.sarif");
+    Cli::at(ws).run(&["lint", "--format", "sarif", "--output", "lint.sarif"]);
+    let sarif: Value = serde_json::from_str(&std::fs::read_to_string(sarif).unwrap()).unwrap();
+    let results = sarif["runs"][0]["results"].as_array().unwrap();
+    let result = results
+        .iter()
+        .find(|result| result["ruleId"] == CODE)
+        .unwrap();
+    assert_eq!(result["level"], "note");
+    assert_eq!(result["properties"]["opentide.level"], "advisory");
+
+    let annotated = Cli::at(ws).env("GITHUB_ACTIONS", "true").run(&["lint"]);
+    let lines = format!("{}{}", annotated.stdout, annotated.stderr);
+    assert!(
+        lines
+            .lines()
+            .any(|line| line.starts_with("::warning ") && line.contains(CODE)),
+        "{lines}"
+    );
+}
+
+#[test]
+fn an_override_on_what_a_query_does_is_said_to_be_skipped() {
+    let scratch = workspace(
+        "[[overrides]]\nname = \"joins\"\nconditions = { uses = [\"join\"] }\ncodes = { performance = \"off\" }\n",
+    );
+    let ws = scratch.path();
+    let (_, report) = lint(ws, &[]);
+    let skipped = &report["skipped"];
+    assert_eq!(skipped[0]["name"], "joins", "{report}");
+    assert_eq!(skipped[0]["codes"], json!(["performance"]));
+    let line = "skipped: override joins (performance): ";
+    assert!(
+        Cli::at(ws)
+            .run(&["--verbose", "lint"])
+            .stdout
+            .contains(line)
+    );
+    assert!(!Cli::at(ws).run(&["lint"]).stdout.contains(line));
+}
+
+#[test]
+fn the_plan_says_the_level_of_each_lint_and_why() {
+    let scratch = workspace(&format!(
+        "[metadata]\nenabled = false\n\n[codes]\nperformance = \"advisory\"\n\n[[overrides]]\nname = \"severe\"\n\
+         conditions = {{ severity = [\"High\"] }}\ncodes = {{ {CODE} = \"error\" }}\nallow = false\n"
+    ));
+    let ws = scratch.path();
+    let ran = Cli::at(ws).run(&["lint", "--plan", RULE]);
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    let text = ran.stdout;
+    assert!(
+        text.contains("Encoded PowerShell on sentinel (High, PRODUCTION)\n"),
+        "{text}"
+    );
+    let row = |code: &str| {
+        let row = text
+            .lines()
+            .find(|line| line.split_whitespace().next() == Some(code));
+        row.map(|row| row.split_whitespace().skip(1).collect::<Vec<_>>().join(" "))
+    };
+    assert_eq!(
+        row(CODE).unwrap(),
+        "error override severe, no allow comments"
+    );
+    assert_eq!(
+        row("kql_join_summarize_before_project").unwrap(),
+        "advisory [codes] performance"
+    );
+    assert_eq!(row("filename_mismatch").unwrap(), "warning default");
+    assert_eq!(
+        row("metadata_recommended").unwrap(),
+        "off [metadata] enabled"
+    );
+    // Another platform's, another language's, and one that is not built yet.
+    for code in [
+        "sysdig_source",
+        "spl_wildcard",
+        "lookback_zero",
+        "rule_tests_missing",
+    ] {
+        assert_eq!(row(code), None, "{code}");
+    }
+
+    let (_, report) = lint(ws, &["--plan", RULE]);
+    let data = &report;
+    assert_eq!(data["path"], RULE);
+    assert_eq!(data["kind"], "rule");
+    let block = &data["blocks"][0];
+    assert_eq!(block["platform"], "sentinel");
+    assert_eq!(block["tenants"], json!(["live"]));
+
+    // An object without a block has the lints of a whole object.
+    let ran = Cli::at(ws).run(&["lint", "--plan", OBJECTIVE]);
+    assert!(
+        ran.stdout.starts_with("Scripts (objective)\n"),
+        "{}",
+        ran.stdout
+    );
+    assert!(ran.stdout.contains("filename_mismatch"));
+    assert!(!ran.stdout.contains(CODE));
+}
+
+#[test]
+fn a_plan_needs_an_object_and_a_lint_toml_that_loads() {
+    let scratch = workspace("");
+    let ws = scratch.path();
+    let (code, report) = lint(ws, &["--plan", "objects/rules/none.yaml"]);
+    assert_eq!(code, 1);
+    assert!(
+        report
+            .to_string()
+            .contains("is no object file of the workspace"),
+        "{report}"
+    );
+    write(ws, LINT, "[codes]\nperformance = \"loud\"\n");
+    for args in [&["--plan", RULE][..], &[]] {
+        let (code, report) = lint(ws, args);
+        assert_eq!(code, 2, "{report}");
+        assert_eq!(report["failure"]["code"], "lint_invalid_value", "{report}");
+    }
+    assert_eq!(
+        Cli::at(ws).run(&["lint", "--plan", RULE, "--strict"]).code,
+        2
+    );
+}
+
+#[test]
+fn validate_reports_every_fault_of_lint_toml_at_its_place() {
+    let scratch = workspace(
+        "[codes]\nnope_nope_nope = \"off\"\nperformance = \"loud\"\nkql_parse_error = \"off\"\n",
+    );
+    let ws = scratch.path();
+    let ran = Cli::at(ws).run(&["--json", "validate", "--check", "configuration"]);
+    let report = ran.json();
+    assert_eq!(ran.code, 1, "{report}");
+    let text = report.to_string();
+    for code in [
+        "lint_unknown_code",
+        "lint_invalid_value",
+        "lint_code_without_effect",
+    ] {
+        assert!(text.contains(code), "{code}: {report}");
+    }
+    // A file that is not TOML stops every command, with the file's own code.
+    write(ws, LINT, "[codes\n");
+    let ran = Cli::at(ws).run(&["--json", "lint"]);
+    assert_eq!(ran.json()["failure"]["code"], "lint_invalid_value");
+}
+
+/// Every code `opentide explain` has is in exactly one half of the catalogue: a
+/// lint, or one only `validate` reports. A retired code is in neither, and a
+/// code that a lint reports is a lint's.
+#[test]
+fn every_code_is_in_one_half_of_the_catalogue() {
+    use opentide_schema::configuration::lints::CATALOGUE;
+    let mut wrong = Vec::new();
+    for rule in opentide_cli::explain::rule_catalogue().rules {
+        let lint = CATALOGUE.lint(&rule.code).is_some();
+        let validate = CATALOGUE.validate_only.contains(&rule.code);
+        if (lint, validate) == (rule.retired, rule.retired) || (lint && validate) {
+            wrong.push((rule.code, rule.retired, lint, validate));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}

@@ -894,7 +894,8 @@ fn check_files(
                     severity: match item.severity {
                         opentide_core::Severity::Error => "error",
                         opentide_core::Severity::Warning => "warning",
-                        _ => "note",
+                        opentide_core::Severity::Information => "advisory",
+                        opentide_core::Severity::Hint => "note",
                     }
                     .to_owned(),
                     end_column: Some(if item.end_line == item.line {

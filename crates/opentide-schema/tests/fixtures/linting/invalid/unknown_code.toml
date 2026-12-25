@@ -1,0 +1,3 @@
+# expect: lint_unknown_code
+[codes]
+baseline_include_row = "error"

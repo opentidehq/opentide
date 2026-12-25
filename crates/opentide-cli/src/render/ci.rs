@@ -130,7 +130,7 @@ pub fn github_command(level: &str, message: &str, properties: &[(&str, Option<St
 fn github_level(severity: Severity) -> &'static str {
     match severity {
         Severity::Error => "error",
-        Severity::Warning => "warning",
+        Severity::Warning | Severity::Advisory => "warning",
         Severity::Note => "notice",
     }
 }
@@ -202,7 +202,7 @@ pub fn azure_command(area: &str, message: &str, properties: &[(&str, Option<Stri
 pub fn azure_annotation(diagnostic: &Diagnostic, root: Option<&Path>) -> Option<String> {
     let kind = match diagnostic.severity {
         Severity::Error => "error",
-        Severity::Warning => "warning",
+        Severity::Warning | Severity::Advisory => "warning",
         Severity::Note => return None,
     };
     let path = repository_path(diagnostic, root);
@@ -231,23 +231,24 @@ pub fn github_overflow_notice(count: usize) -> String {
     )
 }
 
-/// Errors, then warnings, then notes, each cut to what GitHub shows; and how many
+/// Errors, then warnings and advisories (one level to GitHub), then notes, each cut to what GitHub shows; and how many
 /// were cut. When anything is cut, one notice slot is kept for the overflow notice.
 fn github_capped(diagnostics: &[Diagnostic]) -> (Vec<&Diagnostic>, usize) {
     let mut ordered: Vec<&Diagnostic> = diagnostics.iter().collect();
     ordered.sort_by_key(|item| item.severity);
-    let mut levels: Vec<(Severity, Vec<&Diagnostic>)> = Vec::new();
+    let mut levels: Vec<(&str, Vec<&Diagnostic>)> = Vec::new();
     for item in &ordered {
-        match levels.iter_mut().find(|(level, _)| *level == item.severity) {
+        let own = github_level(item.severity);
+        match levels.iter_mut().find(|(level, _)| *level == own) {
             Some((_, items)) => items.push(item),
-            None => levels.push((item.severity, vec![item])),
+            None => levels.push((own, vec![item])),
         }
     }
     let limit = GITHUB_ANNOTATIONS_PER_LEVEL;
     let overflow = levels.iter().any(|(_, items)| items.len() > limit);
     let mut shown = Vec::new();
     for (level, items) in levels {
-        let keep = if overflow && level == Severity::Note {
+        let keep = if overflow && level == github_level(Severity::Note) {
             limit - 1
         } else {
             limit

@@ -241,6 +241,7 @@ impl Workspace {
                     query_check: Some(check),
                     selected: None,
                     query_files: Vec::new(),
+                    reach: None,
                 },
             )
         })

@@ -222,7 +222,7 @@ fn refused_check(workspace: &Workspace, report: &opentide_workspace::lint::LintR
     );
     check!(
         "lint_refused_editor",
-        workspace.editor_lint(None).is_empty(),
+        workspace.editor_lint(None, None).is_empty(),
         "lint_refused_editor: the editor reported findings under a lint.toml that refuses the run"
     );
 }
@@ -265,7 +265,7 @@ fn findings_check(fs: &MemoryFs, report: &opentide_workspace::lint::LintReport) 
 /// The editor's findings, for every file at once, are the command line's of
 /// the codes it keeps.
 fn editor_check(workspace: &Workspace, report: &opentide_workspace::lint::LintReport) {
-    let editor = keys(&workspace.editor_lint(None));
+    let editor = keys(&workspace.editor_lint(None, None));
     let cli = keys(
         report
             .findings
@@ -291,7 +291,7 @@ fn files_check(
 ) {
     for entry in generated.entries.iter().take(8) {
         let file = absolute(&entry.path);
-        let alone = keys(&workspace.lint_file(config, &file));
+        let alone = keys(&workspace.lint_file(config, &file, None));
         let whole = keys(
             report
                 .findings
@@ -306,7 +306,7 @@ fn files_check(
             entry.path
         );
         reach.mark("per-file");
-        let in_editor = keys(&workspace.editor_lint(Some(std::slice::from_ref(&file))));
+        let in_editor = keys(&workspace.editor_lint(Some(std::slice::from_ref(&file)), None));
         check!(
             "lint_file_editor",
             in_editor == alone,
@@ -1263,8 +1263,8 @@ pub fn index_check(draw: &mut Draw<'_, '_>, generated: &Generated, reach: &mut R
         // What the editor reports on a workspace kept warm is what it reports
         // on one loaded afresh.
         let (kept, loaded) = (
-            keys(&workspace.editor_lint(None)),
-            keys(&fresh.editor_lint(None)),
+            keys(&workspace.editor_lint(None, None)),
+            keys(&fresh.editor_lint(None, None)),
         );
         check!(
             "index_lint",

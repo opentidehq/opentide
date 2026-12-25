@@ -412,7 +412,7 @@ impl App {
         let found: Vec<&&Finding> = live
             .iter()
             .chain(&validated)
-            .filter(|item| item.severity != "note")
+            .filter(|item| !matches!(item.severity.as_str(), "advisory" | "note"))
             .collect();
         let errors = found.iter().filter(|item| item.severity == "error").count();
         let warnings = found.len() - errors;

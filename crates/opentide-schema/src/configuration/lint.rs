@@ -1,7 +1,12 @@
-//! `lint.toml`: which `opentide lint` checks run, at what severity, and what
-//! they demand ([`parse_lint_config`]). The merged `[lint]` tables are
-//! checked in a fixed order and the first problem stops, with a message
-//! naming the key.
+//! `lint.toml`: which `opentide lint` checks run, the level of each lint, and
+//! what the checks demand (`specs/linting.md`, "The file" to "Validation").
+//!
+//! A run reads the file layer by layer ([`Layers::read`]): each layer is
+//! checked alone, with every fault it holds ([`Issue`]), then the tables merge
+//! key by key, a code's setting whichever table spells it, and `[[overrides]]`
+//! by name. [`super::resolver`] gives a finding its level from the result. A
+//! reader of the merged tree alone, for what the checks demand, uses
+//! [`parse_lint_config`].
 //!
 //! A `[filenames]` `pattern` is compiled by the `regex` crate, which has no
 //! look-around or back-reference: such a pattern is refused with the crate's
@@ -9,21 +14,46 @@
 //! `lint-pattern-regex` in `tests/oracle/config_cases.toml` and in the
 //! CHANGELOG entry "Configuration files are read as TOML 1.0".
 
+use std::collections::BTreeSet;
+use std::time::Duration;
+
 use regex::Regex;
 
-use super::repr;
-use crate::tree::{Node, Value};
+use super::conditions::merge_by_name;
+use super::level::Level;
+use super::lints::{CATALOGUE, GROUPS, LEVELS};
+use super::{Severity, codes, repr};
+use crate::platforms::PlatformId;
+use crate::tree::{Node, NodeRef, Value};
 
 /// Check names, in the order `opentide lint` runs them.
-pub const CHECK_NAMES: [&str; 5] = [
+pub const CHECK_NAMES: [&str; 7] = [
     "filenames",
     "metadata",
     "recommended",
     "placeholders",
     "queries",
+    "rules",
+    "tests",
 ];
-/// Severities a check may be set to.
-pub const SEVERITIES: [&str; 3] = ["error", "warning", "info"];
+/// The severities `conditions.severity` takes (exact case).
+pub const ALERT_SEVERITIES: [&str; 5] = ["Informational", "Low", "Medium", "High", "Critical"];
+/// The kinds `conditions.kinds` takes.
+pub const KINDS: [&str; 3] = ["threat", "objective", "rule"];
+/// What `conditions.uses` takes.
+pub const USES: [&str; 5] = ["aggregate", "threshold", "join", "sequence", "baseline"];
+/// The keys of `conditions`, in the order of the specification.
+pub const CONDITION_KEYS: [&str; 9] = [
+    "kinds",
+    "paths",
+    "objective_priority",
+    "platforms",
+    "tenants",
+    "severity",
+    "status",
+    "flags",
+    "uses",
+];
 /// How `[filenames]` derives a stem from `name`.
 pub const FILENAME_STYLES: [&str; 3] = ["slug", "name", "none"];
 /// The object kinds a `[filenames.<kind>]` table configures.
@@ -47,26 +77,8 @@ pub const METADATA_KEYS: [&str; 10] = [
 
 const SOURCE: &str = "lint.toml";
 const COMMON_KEYS: [&str; 3] = ["enabled", "severity", "codes"];
-/// What a `[<check>.codes]` entry takes besides a severity: the finding is dropped.
-pub const CODE_OFF: &str = "off";
-
-/// The codes `opentide lint` reports itself, each with the check it belongs
-/// to. Every other code in [`opentide_core::codes`] is the analysis engine's,
-/// and belongs to `queries`.
-pub const LINT_CODE_CHECKS: [(&str, &str); 9] = [
-    ("yaml_parse", "filenames"),
-    ("name_missing", "filenames"),
-    ("filename_mismatch", "filenames"),
-    ("filename_pattern", "filenames"),
-    ("nested_object_file", "filenames"),
-    ("metadata_recommended", "metadata"),
-    ("reviewed_before_modified", "metadata"),
-    ("recommended_field_missing", "recommended"),
-    ("placeholder", "placeholders"),
-];
-
 /// Codes nothing reports any more (`opentide explain` keeps their pages), each
-/// with what replaced it. A `codes` table that still names one is accepted
+/// with what replaced it. A table of codes that still names one is accepted
 /// with a warning, so an old `lint.toml` keeps working: the entry has no effect.
 pub const RETIRED_CODES: [(&str, &str); 7] = [
     (
@@ -99,24 +111,9 @@ pub const RETIRED_CODES: [(&str, &str); 7] = [
     ),
 ];
 
-/// The check a finding with this code belongs to, `None` for an unknown code.
+/// The check that reports `code`, `None` for a code lint does not report.
 pub fn check_of_code(code: &str) -> Option<&'static str> {
-    LINT_CODE_CHECKS
-        .iter()
-        .find(|(known, _)| *known == code)
-        .map(|(_, check)| *check)
-        .or_else(|| {
-            opentide_core::codes::ALL
-                .contains(&code)
-                .then_some("queries")
-        })
-}
-
-fn every_code() -> impl Iterator<Item = &'static str> {
-    LINT_CODE_CHECKS
-        .iter()
-        .map(|(code, _)| *code)
-        .chain(opentide_core::codes::ALL.iter().copied())
+    CATALOGUE.lint(code).map(|lint| lint.check.as_str())
 }
 
 fn check_keys(name: &str) -> Vec<&'static str> {
@@ -127,6 +124,7 @@ fn check_keys(name: &str) -> Vec<&'static str> {
             keys.extend(FILENAME_KINDS);
         }
         "metadata" => keys.push("required"),
+        "queries" => keys.push("max_runtime"),
         _ => {}
     }
     keys.sort_unstable();
@@ -138,22 +136,48 @@ fn check_keys(name: &str) -> Vec<&'static str> {
 pub struct CheckConfig {
     /// Whether the check runs.
     pub enabled: bool,
-    /// The severity every finding takes, when set.
-    pub severity: Option<String>,
-    /// `[<check>.codes]`: the severity of one code's findings (`error`,
-    /// `warning`, `info`) or [`CODE_OFF`], which wins over `severity`. In the
-    /// order the file lists them.
-    pub codes: Vec<(String, String)>,
+    /// The level of every finding of the check, when set.
+    pub severity: Option<Level>,
 }
 
-impl CheckConfig {
-    /// What `[<check>.codes]` says of `code`, when it does.
-    pub fn code_level(&self, code: &str) -> Option<&str> {
-        self.codes
-            .iter()
-            .find(|(own, _)| own == code)
-            .map(|(_, level)| level.as_str())
-    }
+/// A table of codes and groups with their levels, as written.
+pub type Levels = Vec<(String, Level)>;
+
+/// When an `[[overrides]]` entry applies: every key that is written must
+/// match, and one of its values is enough.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Conditions {
+    /// The kinds of object.
+    pub kinds: Option<Vec<String>>,
+    /// Path patterns.
+    pub paths: Option<Vec<String>>,
+    /// Priorities of the objective.
+    pub objective_priority: Option<Vec<String>>,
+    /// Platform ids.
+    pub platforms: Option<Vec<String>>,
+    /// Tenant names.
+    pub tenants: Option<Vec<String>>,
+    /// Alert severities.
+    pub severity: Option<Vec<String>>,
+    /// Statuses.
+    pub status: Option<Vec<String>>,
+    /// Flags.
+    pub flags: Option<Vec<String>>,
+    /// What the query does.
+    pub uses: Option<Vec<String>>,
+}
+
+/// One `[[overrides]]` entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Override {
+    /// Its name.
+    pub name: String,
+    /// When it applies.
+    pub conditions: Conditions,
+    /// The levels it sets.
+    pub codes: Levels,
+    /// Whether a comment may allow a finding of these codes, when it says so.
+    pub allow: Option<bool>,
 }
 
 /// The `[filenames]` convention.
@@ -192,8 +216,15 @@ pub struct LintConfig {
     pub required_metadata: Vec<String>,
     /// `[filenames]`.
     pub filenames: FilenameConfig,
-    /// What the file asks of the reader without refusing it: a retired code
-    /// in a `codes` table.
+    /// `[queries]` `max_runtime`.
+    pub max_runtime: Option<Duration>,
+    /// `[codes]` and every `[<check>.codes]`: one table, whichever spells a
+    /// code. Codes only `validate` reports are left out.
+    pub codes: Levels,
+    /// `[[overrides]]`, in order.
+    pub overrides: Vec<Override>,
+    /// What the file asks of the reader without refusing it: a retired
+    /// code, or one only `validate` reports.
     pub warnings: Vec<String>,
 }
 
@@ -203,6 +234,9 @@ impl Default for LintConfig {
             checks: Vec::new(),
             required_metadata: DEFAULT_REQUIRED_METADATA.map(str::to_owned).to_vec(),
             filenames: FilenameConfig::default(),
+            max_runtime: None,
+            codes: Vec::new(),
+            overrides: Vec::new(),
             warnings: Vec::new(),
         }
     }
@@ -210,8 +244,36 @@ impl Default for LintConfig {
 
 /// A `lint.toml` value opentide cannot use; the message names the key.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0}")]
-pub struct LintConfigError(pub String);
+#[error("{message}")]
+pub struct LintConfigError {
+    /// The code of the fault (`lint_*`).
+    pub code: &'static str,
+    /// What is wrong.
+    pub message: String,
+}
+
+/// One fault of a layer, or something it asks of the reader (a warning).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Issue {
+    /// The code (`lint_*`).
+    pub code: &'static str,
+    /// `error`, or `warning` for what loads.
+    pub severity: Severity,
+    /// What is wrong, naming the table.
+    pub message: String,
+    /// The key path in the layer's file, list indexes as decimal strings.
+    pub field_path: Vec<String>,
+}
+
+/// The names of the workspace that `conditions` may use; `None` leaves them
+/// unchecked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Names {
+    /// Every configured tenant.
+    pub tenants: Option<BTreeSet<String>>,
+    /// The statuses of `deployment.toml`.
+    pub statuses: Option<BTreeSet<String>>,
+}
 
 fn quoted(names: &[String]) -> String {
     names
@@ -232,187 +294,817 @@ fn key_of(entry: crate::tree::Entry<'_>) -> String {
     entry.key.to_string()
 }
 
-/// Checks the merged `[lint]` tables (the resolved `lint` table, `None` when
-/// there is none).
+/// What a layer's reading collects.
+#[derive(Default)]
+struct Reading {
+    issues: Vec<Issue>,
+}
+
+impl Reading {
+    fn error(&mut self, code: &'static str, path: &[&str], message: String) {
+        self.issues.push(Issue {
+            code,
+            severity: Severity::Error,
+            message,
+            field_path: path.iter().map(|part| (*part).to_owned()).collect(),
+        });
+    }
+
+    fn warning(&mut self, code: &'static str, path: &[&str], message: String) {
+        self.error(code, path, message);
+        if let Some(issue) = self.issues.last_mut() {
+            issue.severity = Severity::Warning;
+        }
+    }
+
+    /// `result`'s value, its error kept as an invalid value at `path`.
+    fn keep<T>(&mut self, path: &[&str], result: Result<T, String>) -> Option<T> {
+        result
+            .map_err(|message| self.error(codes::LINT_INVALID_VALUE, path, message))
+            .ok()
+    }
+}
+
+/// A layer's own part of what merges in a way of its own.
+#[derive(Default)]
+struct Layer {
+    codes: Levels,
+    overrides: Vec<Override>,
+}
+
+/// The layers of `lint.toml`, the first read first: each the table of one
+/// file.
+#[derive(Debug, Clone, Default)]
+pub struct Layers(pub Vec<NodeRef>);
+
+/// What [`Layers::read`] read.
+#[derive(Debug, Clone)]
+pub struct Read {
+    /// The settings; `None` when a layer has an error.
+    pub config: Option<LintConfig>,
+    /// The issues of each layer, in the layers' order.
+    pub issues: Vec<Vec<Issue>>,
+}
+
+impl Layers {
+    /// Reads the layers, each checked alone, and merges them. `merged` is the
+    /// tree the layers' tables merge to key by key.
+    #[must_use]
+    pub fn read(&self, merged: Option<Node<'_>>, names: &Names) -> Read {
+        let mut issues = Vec::with_capacity(self.0.len());
+        let mut codes: Levels = Vec::new();
+        let mut overrides: Vec<Override> = Vec::new();
+        for layer in &self.0 {
+            let mut reading = Reading::default();
+            let own = read_layer(layer.node(), names, true, &mut reading);
+            for (name, level) in own.codes {
+                set_level(&mut codes, name, level);
+            }
+            overrides = merge_by_name(overrides, own.overrides, |entry| &entry.name);
+            issues.push(reading.issues);
+        }
+        let all = || issues.iter().flatten();
+        let failed = all().any(|issue| issue.severity == Severity::Error);
+        let config = (!failed).then(|| {
+            let warnings = all().map(|issue| issue.message.clone()).collect();
+            LintConfig {
+                codes,
+                overrides,
+                warnings,
+                ..tables(merged)
+            }
+        });
+        Read { config, issues }
+    }
+
+    /// [`Layers::read`] for a run, which stops on the first error.
+    ///
+    /// # Errors
+    ///
+    /// The first error of the layers, with how many more there are.
+    pub fn config(
+        &self,
+        merged: Option<Node<'_>>,
+        names: &Names,
+    ) -> Result<LintConfig, LintConfigError> {
+        let read = self.read(merged, names);
+        read.config
+            .ok_or_else(|| first_error(read.issues.into_iter().flatten()))
+    }
+}
+
+/// The first error of `issues`, saying how many more there are.
+fn first_error(issues: impl Iterator<Item = Issue>) -> LintConfigError {
+    let mut errors = issues.filter(|issue| issue.severity == Severity::Error);
+    let Some(first) = errors.next() else {
+        return LintConfigError {
+            code: codes::LINT_INVALID_VALUE,
+            message: format!("{SOURCE} cannot be read"),
+        };
+    };
+    let message = match errors.count() {
+        0 => first.message,
+        more => format!("{} (and {more} more)", first.message),
+    };
+    LintConfigError {
+        code: first.code,
+        message,
+    }
+}
+
+/// Reads one `lint` table on its own, or the merged one, for a reader that
+/// needs what the checks demand. A code set in two tables is not a fault here:
+/// two layers may have set it.
 ///
 /// # Errors
 ///
-/// The first problem, in the order the checks run, with a message naming
-/// the key.
+/// The first problem, in the order of the file, with a message naming the key.
 pub fn parse_lint_config(raw: Option<Node<'_>>) -> Result<LintConfig, LintConfigError> {
     let Some(raw) = raw else {
         return Ok(LintConfig::default());
     };
-    if !matches!(raw.value(), Value::Map(_)) {
-        return Err(LintConfigError(format!(
-            "{SOURCE} must hold tables, one per check"
-        )));
-    }
-    let mut unknown: Vec<String> = entries(raw)
+    let mut reading = Reading::default();
+    let own = read_layer(raw, &Names::default(), false, &mut reading);
+    if reading
+        .issues
         .iter()
-        .map(key_of)
-        .filter(|key| !CHECK_NAMES.contains(&key.as_str()))
-        .collect();
-    unknown.sort();
-    if !unknown.is_empty() {
-        return Err(LintConfigError(format!(
-            "{SOURCE}: unknown check(s) {}. Known checks: {}",
-            quoted(&unknown),
-            CHECK_NAMES.join(", ")
-        )));
+        .any(|issue| issue.severity == Severity::Error)
+    {
+        return Err(first_error(reading.issues.into_iter()));
     }
+    Ok(LintConfig {
+        codes: own.codes,
+        overrides: own.overrides,
+        warnings: reading
+            .issues
+            .into_iter()
+            .map(|issue| issue.message)
+            .collect(),
+        ..tables(Some(raw))
+    })
+}
+
+/// Sets `name` to `level`: a code has one setting.
+fn set_level(levels: &mut Levels, name: String, level: Level) {
+    match levels.iter_mut().find(|(known, _)| *known == name) {
+        Some((_, own)) => *own = level,
+        None => levels.push((name, level)),
+    }
+}
+
+/// The checks' tables of a tree whose layers hold no error.
+fn tables(raw: Option<Node<'_>>) -> LintConfig {
     let mut config = LintConfig::default();
+    for name in CHECK_NAMES {
+        let Some(table) = raw.and_then(|raw| raw.get(name)) else {
+            continue;
+        };
+        let place = format!("{SOURCE} [{name}]");
+        config.checks.push((
+            name.to_owned(),
+            CheckConfig {
+                enabled: !matches!(
+                    table.get("enabled").map(Node::value),
+                    Some(Value::Bool(false))
+                ),
+                severity: table
+                    .get("severity")
+                    .and_then(|node| Level::parse(node.as_str()?)),
+            },
+        ));
+        match name {
+            "metadata" => {
+                if let Some(Ok(required)) = table
+                    .get("required")
+                    .map(|required| required_metadata(required, &place))
+                {
+                    config.required_metadata = required;
+                }
+            }
+            "filenames" => {
+                if let Ok(filenames) = filename_config(table, "filenames", None) {
+                    config.filenames = filenames;
+                }
+            }
+            "queries" => {
+                config.max_runtime = table
+                    .get("max_runtime")
+                    .and_then(|node| max_runtime(node, &place).ok());
+            }
+            _ => {}
+        }
+    }
+    config
+}
+
+/// Checks one layer, and reads what merges in a way of its own. `whole` says
+/// that the layer is one file, where a code has one place.
+fn read_layer(raw: Node<'_>, names: &Names, whole: bool, out: &mut Reading) -> Layer {
+    let mut layer = Layer::default();
+    if !matches!(raw.value(), Value::Map(_)) {
+        out.error(
+            codes::LINT_INVALID_VALUE,
+            &[],
+            format!("{SOURCE} must hold tables"),
+        );
+        return layer;
+    }
+    let known = || CHECK_NAMES.into_iter().chain(["codes", "overrides"]);
+    for entry in entries(raw) {
+        let key = key_of(entry);
+        if !known().any(|table| table == key) {
+            let hint = ending(&key, known());
+            out.error(
+                codes::LINT_UNKNOWN_KEY,
+                &[&key],
+                format!(
+                    "{SOURCE}: unknown table {}{hint} Known tables: {}",
+                    repr::quote(&key),
+                    known().collect::<Vec<_>>().join(", ")
+                ),
+            );
+        }
+    }
+    if let Some(table) = raw.get("codes") {
+        let place = format!("{SOURCE} [codes]");
+        layer.codes = levels(table, &place, &["codes"], Table::Any, out);
+    }
     for name in CHECK_NAMES {
         let Some(table) = raw.get(name) else {
             continue;
         };
-        let place = format!("{SOURCE} [{name}]");
-        if !matches!(table.value(), Value::Map(_)) {
-            return Err(LintConfigError(format!("{place} must be a table")));
-        }
-        let known = check_keys(name);
-        let mut unknown: Vec<String> = entries(table)
-            .iter()
-            .map(key_of)
-            .filter(|key| !known.contains(&key.as_str()))
-            .collect();
-        unknown.sort();
-        if name == "filenames" {
-            reject_unknown_kinds(table, &unknown)?;
-        }
-        if !unknown.is_empty() {
-            return Err(LintConfigError(format!(
-                "{place}: unknown key(s) {}. Known keys: {}",
-                quoted(&unknown),
-                known.join(", ")
-            )));
-        }
-        let enabled = match table.get("enabled").map(Node::value) {
-            None => true,
-            Some(Value::Bool(flag)) => flag,
-            Some(_) => {
-                let value = table
-                    .get("enabled")
-                    .map_or_else(String::new, |n| repr::node(n));
-                return Err(LintConfigError(format!(
-                    "{place}.enabled must be true or false, got {value}"
-                )));
+        for (code, level) in check_table(table, name, out) {
+            if whole && layer.codes.iter().any(|(known, _)| *known == code) {
+                out.error(
+                    codes::LINT_CODE_TWICE,
+                    &[name, "codes", &code],
+                    format!(
+                        "{SOURCE} sets {} in [codes] and in [{name}.codes]: keep one",
+                        repr::quote(&code)
+                    ),
+                );
             }
-        };
-        let severity = match table.get("severity") {
-            None => None,
-            Some(node) => match node.as_str() {
-                Some(text) if SEVERITIES.contains(&text) => Some(text.to_owned()),
-                _ => {
-                    return Err(LintConfigError(format!(
-                        "{place}.severity must be one of {}, got {}",
-                        SEVERITIES.join(", "),
-                        repr::node(node)
-                    )));
-                }
-            },
-        };
-        let codes = match table.get("codes") {
-            None => Vec::new(),
-            Some(node) => code_levels(node, name, &mut config.warnings)?,
-        };
-        config.checks.push((
-            name.to_owned(),
-            CheckConfig {
-                enabled,
-                severity,
-                codes,
-            },
-        ));
-        if name == "metadata"
-            && let Some(required) = table.get("required")
-        {
-            config.required_metadata = required_metadata(required, &place)?;
-        }
-        if name == "filenames" {
-            config.filenames = filename_config(table, "filenames", None)?;
+            set_level(&mut layer.codes, code, level);
         }
     }
-    Ok(config)
+    if let Some(list) = raw.get("overrides") {
+        layer.overrides = overrides(list, names, out);
+    }
+    several_old_codes(&layer.codes, "[codes]", &["codes"], out);
+    for entry in &layer.overrides {
+        let place = format!("[[overrides]] {}", repr::quote(&entry.name));
+        several_old_codes(&entry.codes, &place, &["overrides"], out);
+    }
+    layer
 }
 
-/// `[<check>.codes]`: each key a code of that check, each value a severity or `off`.
-/// A retired code is skipped with a warning.
-fn code_levels(
+/// Says which entry to write where a table sets several codes that one lint
+/// took over in one language or platform: the most severe of them counts.
+fn several_old_codes(levels: &Levels, place: &str, path: &[&str], out: &mut Reading) {
+    let set = |code: &str| {
+        levels
+            .iter()
+            .find_map(|(name, level)| (name == code).then_some(*level))
+    };
+    for lint in CATALOGUE.lints.values().filter(|lint| lint.is_reported()) {
+        if set(&lint.code).is_some() {
+            continue;
+        }
+        for (scope, old) in &lint.replaces {
+            let found: Vec<(&str, Level)> = old
+                .iter()
+                .filter_map(|code| Some((code.as_str(), set(code)?)))
+                .collect();
+            let [(_, first), _, ..] = found.as_slice() else {
+                continue;
+            };
+            let level = found
+                .iter()
+                .fold(*first, |most, (_, level)| most.most_severe(*level));
+            let names: Vec<&str> = found.iter().map(|(code, _)| *code).collect();
+            out.warning(
+                codes::LINT_CODE_WITHOUT_EFFECT,
+                path,
+                format!(
+                    "{SOURCE} {place}: {} replaced {} for {scope}, and the most severe level \
+                     counts. Write {} = {}",
+                    lint.code,
+                    names.join(" and "),
+                    lint.code,
+                    repr::quote(level.name())
+                ),
+            );
+        }
+    }
+}
+
+/// Checks a `[<check>]` table, and returns its `codes`.
+fn check_table(table: Node<'_>, name: &str, out: &mut Reading) -> Levels {
+    let place = format!("{SOURCE} [{name}]");
+    if !matches!(table.value(), Value::Map(_)) {
+        out.error(
+            codes::LINT_INVALID_VALUE,
+            &[name],
+            format!("{place} must be a table"),
+        );
+        return Vec::new();
+    }
+    let known = check_keys(name);
+    for entry in entries(table) {
+        let key = key_of(entry);
+        if known.contains(&key.as_str()) {
+            continue;
+        }
+        let message = if name == "filenames" && matches!(entry.value.value(), Value::Map(_)) {
+            format!(
+                "{SOURCE} [filenames.{key}]: unknown object kind {}. Known kinds: {}",
+                repr::quote(&key),
+                FILENAME_KINDS.join(", ")
+            )
+        } else {
+            format!(
+                "{place}: unknown key {}. Known keys: {}",
+                repr::quote(&key),
+                known.join(", ")
+            )
+        };
+        out.error(codes::LINT_UNKNOWN_KEY, &[name, &key], message);
+    }
+    if let Some(node) = table.get("enabled")
+        && !matches!(node.value(), Value::Bool(_))
+    {
+        out.error(
+            codes::LINT_INVALID_VALUE,
+            &[name, "enabled"],
+            format!(
+                "{place}.enabled must be true or false, got {}",
+                repr::node(node)
+            ),
+        );
+    }
+    if let Some(node) = table.get("severity")
+        && !node
+            .as_str()
+            .and_then(Level::parse)
+            .is_some_and(|level| level != Level::Off)
+    {
+        out.error(
+            codes::LINT_INVALID_VALUE,
+            &[name, "severity"],
+            format!(
+                "{place}.severity must be one of {}, got {}",
+                level_names(&LEVELS[..4]),
+                repr::node(node)
+            ),
+        );
+    }
+    match name {
+        "metadata" => {
+            if let Some(node) = table.get("required") {
+                out.keep(&[name, "required"], required_metadata(node, &place));
+            }
+        }
+        "filenames" => {
+            if let Err((path, code, message)) = filename_config(table, "filenames", None) {
+                let path: Vec<&str> = path.iter().map(String::as_str).collect();
+                out.error(code, &path, message);
+            }
+        }
+        "queries" => {
+            if let Some(node) = table.get("max_runtime") {
+                out.keep(&[name, "max_runtime"], max_runtime(node, &place));
+            }
+        }
+        _ => {}
+    }
+    table.get("codes").map_or_else(Vec::new, |node| {
+        let place = format!("{SOURCE} [{name}.codes]");
+        levels(node, &place, &[name, "codes"], Table::Check(name), out)
+    })
+}
+
+/// `max_runtime`: a duration above zero.
+fn max_runtime(node: Node<'_>, place: &str) -> Result<Duration, String> {
+    node.as_str()
+        .and_then(|text| opentide_core::duration::duration_seconds(text, false).ok())
+        .and_then(|seconds| u64::try_from(seconds).ok())
+        .map(Duration::from_secs)
+        .ok_or_else(|| {
+            format!(
+                "{place}.max_runtime must be a duration such as \"60s\", got {}",
+                repr::node(node)
+            )
+        })
+}
+
+fn level_names(levels: &[Level]) -> String {
+    levels
+        .iter()
+        .map(|level| level.name())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The end of a sentence on an unknown name: `. Did you mean "x"?` with the name
+/// of `known` nearest to it, or a full stop.
+fn ending<'a>(name: &str, known: impl IntoIterator<Item = &'a str>) -> String {
+    let near = nearest(name, known);
+    if near.is_empty() {
+        ".".to_owned()
+    } else {
+        near
+    }
+}
+
+/// `. Did you mean "x"?` for the name of `known` nearest to `name`.
+fn nearest<'a>(name: &str, known: impl IntoIterator<Item = &'a str>) -> String {
+    opentide_core::suggest::closest(name, known).map_or_else(String::new, |near| {
+        format!(". Did you mean {}?", repr::quote(near))
+    })
+}
+
+/// Which names a table of levels takes.
+#[derive(Clone, Copy)]
+enum Table<'a> {
+    /// Every code and every group.
+    Any,
+    /// The codes of one check.
+    Check(&'a str),
+}
+
+/// A table of levels: each key a code or a group, each value a level. A code
+/// that sets nothing here is left out, with a warning.
+fn levels(
     node: Node<'_>,
-    check: &str,
-    warnings: &mut Vec<String>,
-) -> Result<Vec<(String, String)>, LintConfigError> {
-    let place = format!("{SOURCE} [{check}.codes]");
+    place: &str,
+    path: &[&str],
+    table: Table<'_>,
+    out: &mut Reading,
+) -> Levels {
     if !matches!(node.value(), Value::Map(_)) {
-        return Err(LintConfigError(format!("{place} must be a table")));
+        out.error(
+            codes::LINT_INVALID_VALUE,
+            path,
+            format!("{place} must be a table"),
+        );
+        return Vec::new();
     }
     let mut levels = Vec::new();
     for entry in entries(node) {
-        let code = key_of(entry);
-        if let Some((_, replacement)) = RETIRED_CODES.iter().find(|(old, _)| *old == code) {
-            warnings.push(format!(
-                "{place}: code {} is retired and has no effect: {replacement}",
-                repr::quote(&code)
-            ));
+        let name = key_of(entry);
+        let mut at = path.to_vec();
+        at.push(&name);
+        if let Some((_, replacement)) = RETIRED_CODES.iter().find(|(old, _)| *old == name) {
+            out.warning(
+                codes::LINT_CODE_WITHOUT_EFFECT,
+                &at,
+                format!(
+                    "{place}: code {} is retired and has no effect: {replacement}",
+                    repr::quote(&name)
+                ),
+            );
             continue;
         }
-        match check_of_code(&code) {
-            None => {
-                let hint = opentide_core::suggest::closest(&code, every_code())
-                    .map_or_else(String::new, |near| {
-                        format!(". Did you mean {}?", repr::quote(near))
-                    });
-                return Err(LintConfigError(format!(
-                    "{place}: unknown code {}{hint}",
-                    repr::quote(&code)
-                )));
-            }
-            Some(owner) if owner != check => {
-                return Err(LintConfigError(format!(
-                    "{place}: code {} belongs to the {owner} check; set it under [{owner}.codes]",
-                    repr::quote(&code)
-                )));
-            }
+        let sets = known_name(&name, place, &at, table, out);
+        let level = entry.value.as_str().and_then(Level::parse);
+        match level {
+            Some(level) if sets => levels.push((name, level)),
             Some(_) => {}
-        }
-        match entry.value.as_str() {
-            Some(text) if SEVERITIES.contains(&text) || text == CODE_OFF => {
-                levels.push((code, text.to_owned()));
-            }
-            _ => {
-                return Err(LintConfigError(format!(
-                    "{place}.{code} must be one of {}, {CODE_OFF}, got {}",
-                    SEVERITIES.join(", "),
+            None => out.error(
+                codes::LINT_INVALID_VALUE,
+                &at,
+                format!(
+                    "{place}.{name} must be one of {}, got {}",
+                    level_names(&LEVELS),
                     repr::node(entry.value)
-                )));
-            }
+                ),
+            ),
         }
     }
-    Ok(levels)
+    levels
 }
 
-fn reject_unknown_kinds(table: Node<'_>, unknown: &[String]) -> Result<(), LintConfigError> {
-    let tables: Vec<String> = unknown
-        .iter()
-        .filter(|key| {
-            table
-                .get(key)
-                .is_some_and(|node| matches!(node.value(), Value::Map(_)))
-        })
-        .cloned()
-        .collect();
-    if let Some(first) = tables.first() {
-        return Err(LintConfigError(format!(
-            "{SOURCE} [filenames.{first}]: unknown object kind(s) {}. Known kinds: {}",
-            quoted(&tables),
-            FILENAME_KINDS.join(", ")
-        )));
+/// Whether a setting on `name` in `table` sets the level of a lint; a name the
+/// table does not take is reported.
+fn known_name(name: &str, place: &str, at: &[&str], table: Table<'_>, out: &mut Reading) -> bool {
+    let any = matches!(table, Table::Any);
+    if any && GROUPS.contains(&name) {
+        return true;
     }
-    Ok(())
+    let validate_only = CATALOGUE.validate_only.contains(name);
+    let owner = if validate_only {
+        // The queries check is where such a code was accepted before.
+        "queries"
+    } else if let Some(lint) = CATALOGUE.lint(name) {
+        lint.check.as_str()
+    } else {
+        let groups = GROUPS.into_iter().filter(|_| any);
+        let hint = nearest(name, CATALOGUE.codes().chain(groups));
+        out.error(
+            codes::LINT_UNKNOWN_CODE,
+            at,
+            format!("{place}: unknown code {}{hint}", repr::quote(name)),
+        );
+        return false;
+    };
+    if let Table::Check(check) = table
+        && check != owner
+    {
+        out.error(
+            codes::LINT_UNKNOWN_CODE,
+            at,
+            format!(
+                "{place}: code {} belongs to the {owner} check; set it under [{owner}.codes]",
+                repr::quote(name)
+            ),
+        );
+        return false;
+    }
+    if validate_only {
+        out.warning(
+            codes::LINT_CODE_WITHOUT_EFFECT,
+            at,
+            format!(
+                "{place}: code {} has no effect: only opentide validate reports it",
+                repr::quote(name)
+            ),
+        );
+    }
+    !validate_only
 }
 
-fn compile(raw: &str, place: &str) -> Result<Regex, LintConfigError> {
+/// `[[overrides]]`: the entries that hold no error.
+fn overrides(list: Node<'_>, names: &Names, out: &mut Reading) -> Vec<Override> {
+    let Value::Seq(items) = list.value() else {
+        out.error(
+            codes::LINT_INVALID_VALUE,
+            &["overrides"],
+            format!("{SOURCE} [[overrides]] must be a list of tables"),
+        );
+        return Vec::new();
+    };
+    let mut read: Vec<Override> = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let at = index.to_string();
+        let Some(entry) = override_entry(item, &at, index, names, out) else {
+            continue;
+        };
+        if read.iter().any(|known| known.name == entry.name) {
+            out.error(
+                codes::LINT_DUPLICATE_NAME,
+                &["overrides", &at, "name"],
+                format!(
+                    "{SOURCE} [[overrides]] #{}: name {} is used by an earlier entry of the \
+                     same file",
+                    index + 1,
+                    repr::quote(&entry.name)
+                ),
+            );
+        }
+        read.push(entry);
+    }
+    read
+}
+
+fn override_entry(
+    item: Node<'_>,
+    at: &str,
+    index: usize,
+    names: &Names,
+    out: &mut Reading,
+) -> Option<Override> {
+    const KEYS: [&str; 4] = ["name", "conditions", "codes", "allow"];
+    let place = format!("{SOURCE} [[overrides]] #{}", index + 1);
+    if !matches!(item.value(), Value::Map(_)) {
+        out.error(
+            codes::LINT_INVALID_VALUE,
+            &["overrides", at],
+            format!("{place} must be a table"),
+        );
+        return None;
+    }
+    for entry in entries(item) {
+        let key = key_of(entry);
+        if !KEYS.contains(&key.as_str()) {
+            out.error(
+                codes::LINT_UNKNOWN_KEY,
+                &["overrides", at, &key],
+                format!(
+                    "{place}: unknown key {}. Known keys: {}",
+                    repr::quote(&key),
+                    KEYS.join(", ")
+                ),
+            );
+        }
+    }
+    for key in &KEYS[..3] {
+        if item.get(key).is_none() {
+            out.error(
+                codes::LINT_MISSING_KEY,
+                &["overrides", at],
+                format!("{place}: missing {key}"),
+            );
+        }
+    }
+    let name = item.get("name").and_then(|node| {
+        let name = node.as_str().filter(|name| !name.trim().is_empty());
+        if name.is_none() {
+            out.error(
+                codes::LINT_INVALID_VALUE,
+                &["overrides", at, "name"],
+                format!(
+                    "{place}.name must be a text that is not blank, got {}",
+                    repr::node(node)
+                ),
+            );
+        }
+        name.map(str::to_owned)
+    });
+    let conditions = item
+        .get("conditions")
+        .map(|node| conditions(node, &place, at, names, out));
+    let levels = item.get("codes").map(|node| {
+        let place = format!("{place}.codes");
+        if matches!(node.value(), Value::Map(set) if set.is_empty()) {
+            out.error(
+                codes::LINT_MISSING_KEY,
+                &["overrides", at, "codes"],
+                format!("{place} is empty: name at least one code or group"),
+            );
+        }
+        levels(node, &place, &["overrides", at, "codes"], Table::Any, out)
+    });
+    let allow = item.get("allow").and_then(|node| match node.value() {
+        Value::Bool(allow) => Some(allow),
+        _ => {
+            out.error(
+                codes::LINT_INVALID_VALUE,
+                &["overrides", at, "allow"],
+                format!(
+                    "{place}.allow must be true or false, got {}",
+                    repr::node(node)
+                ),
+            );
+            None
+        }
+    });
+    Some(Override {
+        name: name?,
+        conditions: conditions?,
+        codes: levels?,
+        allow,
+    })
+}
+
+/// An entry's `conditions`.
+fn conditions(
+    node: Node<'_>,
+    place: &str,
+    at: &str,
+    names: &Names,
+    out: &mut Reading,
+) -> Conditions {
+    let place = format!("{place}.conditions");
+    let mut read = Conditions::default();
+    let Value::Map(keys) = node.value() else {
+        out.error(
+            codes::LINT_INVALID_VALUE,
+            &["overrides", at, "conditions"],
+            format!("{place} must be a table"),
+        );
+        return read;
+    };
+    if keys.is_empty() {
+        out.error(
+            codes::LINT_EMPTY_CONDITIONS,
+            &["overrides", at, "conditions"],
+            format!("{place} is empty: [codes] is for every object"),
+        );
+    }
+    for entry in keys {
+        let key = key_of(entry);
+        let path = ["overrides", at, "conditions", key.as_str()];
+        let slot = match key.as_str() {
+            "kinds" => &mut read.kinds,
+            "paths" => &mut read.paths,
+            "objective_priority" => &mut read.objective_priority,
+            "platforms" => &mut read.platforms,
+            "tenants" => &mut read.tenants,
+            "severity" => &mut read.severity,
+            "status" => &mut read.status,
+            "flags" => &mut read.flags,
+            "uses" => &mut read.uses,
+            _ => {
+                let hint = ending(&key, CONDITION_KEYS);
+                out.error(
+                    codes::LINT_UNKNOWN_KEY,
+                    &path,
+                    format!(
+                        "{place}: unknown key {}{hint} Known keys: {}",
+                        repr::quote(&key),
+                        CONDITION_KEYS.join(", ")
+                    ),
+                );
+                continue;
+            }
+        };
+        let Some(values) = texts(entry.value) else {
+            out.error(
+                codes::LINT_INVALID_VALUE,
+                &path,
+                format!(
+                    "{place}.{key} must be a list of texts that are not empty, got {}",
+                    repr::node(entry.value)
+                ),
+            );
+            continue;
+        };
+        if values.is_empty() {
+            out.error(
+                codes::LINT_EMPTY_CONDITIONS,
+                &path,
+                format!("{place}.{key} is empty, so nothing matches it"),
+            );
+        }
+        for value in &values {
+            condition_value(&key, value, &place, &path, names, out);
+        }
+        *slot = Some(values);
+    }
+    read
+}
+
+/// A list of texts, none empty.
+fn texts(node: Node<'_>) -> Option<Vec<String>> {
+    let Value::Seq(items) = node.value() else {
+        return None;
+    };
+    items
+        .iter()
+        .map(|item| match item.value() {
+            Value::Str(text) if !text.is_empty() => Some(text.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Reports a value of a condition that names nothing, and a path that can
+/// match nothing. An objective's priority is free text, and so is a flag.
+fn condition_value(
+    key: &str,
+    value: &str,
+    place: &str,
+    path: &[&str],
+    names: &Names,
+    out: &mut Reading,
+) {
+    if key == "paths" {
+        if value.split('/').any(|part| matches!(part, "" | "." | "..")) {
+            out.error(
+                codes::LINT_INVALID_VALUE,
+                path,
+                format!(
+                    "{place}.paths: {} can match no path. Write it from the workspace root, \
+                     such as \"objects/rules/*.yaml\"",
+                    repr::quote(value)
+                ),
+            );
+        }
+        return;
+    }
+    let held = |names: &'_ Option<BTreeSet<String>>| {
+        names
+            .as_ref()
+            .map(|names| names.iter().cloned().collect::<Vec<String>>())
+    };
+    let listed = |names: &[&str]| Some(names.iter().map(|name| (*name).to_owned()).collect());
+    let known: Option<Vec<String>> = match key {
+        "kinds" => listed(&KINDS),
+        "severity" => listed(&ALERT_SEVERITIES),
+        "uses" => listed(&USES),
+        "platforms" => listed(&PlatformId::ALL.map(PlatformId::as_str)),
+        "tenants" => held(&names.tenants),
+        "status" => held(&names.statuses),
+        _ => None,
+    };
+    let Some(known) = known else {
+        return;
+    };
+    if !known.iter().any(|name| name == value) {
+        let hint = ending(value, known.iter().map(String::as_str));
+        out.error(
+            codes::LINT_UNKNOWN_SELECTOR,
+            path,
+            format!(
+                "{place}.{key}: {} does not exist{hint} Known values: {}",
+                repr::quote(value),
+                known.join(", ")
+            ),
+        );
+    }
+}
+
+fn compile(raw: &str, place: &str) -> Result<Regex, String> {
     // The pattern is checked as written, then anchored on its parsed form
     // (`fullmatch`): wrapping the text would accept an unbalanced `a)(b`,
     // and a verbose (`(?x)`) comment at its end would swallow the wrapper's
@@ -433,28 +1125,36 @@ fn compile(raw: &str, place: &str) -> Result<Regex, LintConfigError> {
                 .unwrap_or_default()
                 .trim()
                 .to_owned();
-            LintConfigError(format!(
-                "{place}.pattern: invalid regular expression {raw:?}: {reason}"
-            ))
+            format!("{place}.pattern: invalid regular expression {raw:?}: {reason}")
         })
 }
+
+/// What is wrong with a `[filenames]` table: where, the code, and why.
+type FilenamesFault = (Vec<String>, &'static str, String);
 
 fn filename_config(
     table: Node<'_>,
     key: &str,
     base: Option<&FilenameConfig>,
-) -> Result<FilenameConfig, LintConfigError> {
+) -> Result<FilenameConfig, FilenamesFault> {
     let place = format!("{SOURCE} [{key}]");
+    let invalid = |name: &str, message: String| {
+        let path = key.split('.').chain([name]).map(str::to_owned).collect();
+        (path, codes::LINT_INVALID_VALUE, message)
+    };
     let style = match table.get("style") {
         None => base.map_or_else(|| "slug".to_owned(), |base| base.style.clone()),
         Some(node) => match node.as_str() {
             Some(text) if FILENAME_STYLES.contains(&text) => text.to_owned(),
             _ => {
-                return Err(LintConfigError(format!(
-                    "{place}.style must be one of {}, got {}",
-                    FILENAME_STYLES.join(", "),
-                    repr::node(node)
-                )));
+                return Err(invalid(
+                    "style",
+                    format!(
+                        "{place}.style must be one of {}, got {}",
+                        FILENAME_STYLES.join(", "),
+                        repr::node(node)
+                    ),
+                ));
             }
         },
     };
@@ -466,17 +1166,18 @@ fn filename_config(
     );
     if let Some(node) = table.get("pattern") {
         let Value::Str(raw) = node.value() else {
-            return Err(LintConfigError(format!(
-                "{place}.pattern must be a string, got {}",
-                repr::node(node)
-            )));
+            return Err(invalid(
+                "pattern",
+                format!("{place}.pattern must be a string, got {}", repr::node(node)),
+            ));
         };
         if raw.is_empty() {
-            return Err(LintConfigError(format!(
-                "{place}.pattern must not be empty"
-            )));
+            return Err(invalid(
+                "pattern",
+                format!("{place}.pattern must not be empty"),
+            ));
         }
-        regex = Some(compile(raw, &place)?);
+        regex = Some(compile(raw, &place).map_err(|message| invalid("pattern", message))?);
         pattern = Some(raw.to_string());
         pattern_key = format!("[{key}].pattern");
     }
@@ -495,10 +1196,10 @@ fn filename_config(
             continue;
         };
         if !matches!(own.value(), Value::Map(_)) {
-            return Err(LintConfigError(format!(
-                "{place}.{kind} must be a table, got {}",
-                repr::node(own)
-            )));
+            return Err(invalid(
+                kind,
+                format!("{place}.{kind} must be a table, got {}", repr::node(own)),
+            ));
         }
         let mut unknown: Vec<String> = entries(own)
             .iter()
@@ -506,11 +1207,15 @@ fn filename_config(
             .filter(|name| name != "style" && name != "pattern")
             .collect();
         unknown.sort();
-        if !unknown.is_empty() {
-            return Err(LintConfigError(format!(
-                "{SOURCE} [{key}.{kind}]: unknown key(s) {}. Known keys: pattern, style",
-                quoted(&unknown)
-            )));
+        if let Some(first) = unknown.first() {
+            return Err((
+                vec![key.to_owned(), kind.to_owned(), first.clone()],
+                codes::LINT_UNKNOWN_KEY,
+                format!(
+                    "{SOURCE} [{key}.{kind}]: unknown key(s) {}. Known keys: pattern, style",
+                    quoted(&unknown)
+                ),
+            ));
         }
         let own_config = filename_config(own, &format!("{key}.{kind}"), Some(&config))?;
         config.kinds.push((kind.to_owned(), own_config));
@@ -518,18 +1223,14 @@ fn filename_config(
     Ok(config)
 }
 
-fn required_metadata(value: Node<'_>, place: &str) -> Result<Vec<String>, LintConfigError> {
+fn required_metadata(value: Node<'_>, place: &str) -> Result<Vec<String>, String> {
     let Value::Seq(items) = value.value() else {
-        return Err(LintConfigError(format!(
-            "{place}.required must be a list of metadata keys"
-        )));
+        return Err(format!("{place}.required must be a list of metadata keys"));
     };
     let mut names = Vec::with_capacity(items.len());
     for item in items {
         let Value::Str(name) = item.value() else {
-            return Err(LintConfigError(format!(
-                "{place}.required must be a list of metadata keys"
-            )));
+            return Err(format!("{place}.required must be a list of metadata keys"));
         };
         names.push(name.to_string());
     }
@@ -539,11 +1240,11 @@ fn required_metadata(value: Node<'_>, place: &str) -> Result<Vec<String>, LintCo
         .cloned()
         .collect();
     if !unknown.is_empty() {
-        return Err(LintConfigError(format!(
+        return Err(format!(
             "{place}.required: unknown metadata field(s) {}. Known fields: {}",
             quoted(&unknown),
             METADATA_KEYS.join(", ")
-        )));
+        ));
     }
     let mut unique: Vec<String> = Vec::new();
     for name in names {
@@ -592,43 +1293,52 @@ mod tests {
     }
 
     #[test]
-    fn codes_tables_set_a_severity_or_off_per_code() {
+    fn codes_tables_set_a_level_per_code_whichever_table_spells_it() {
         let config = filenames(
-            "[queries]\nseverity = \"warning\"\n[queries.codes]\nkql_join_summarize_before_project = \"info\"\nkql_unknown_table = \"off\"\n[filenames.codes]\nfilename_mismatch = \"error\"\n",
+            "[codes]\nevasion = \"advisory\"\n[queries]\nseverity = \"warning\"\n[queries.codes]\nkql_join_summarize_before_project = \"info\"\nkql_unknown_table = \"off\"\n[filenames.codes]\nfilename_mismatch = \"error\"\n",
         )
         .unwrap();
-        let queries = &config
-            .checks
-            .iter()
-            .find(|(name, _)| name == "queries")
-            .unwrap()
-            .1;
-        assert_eq!(queries.severity.as_deref(), Some("warning"));
+        let queries = CheckConfig {
+            enabled: true,
+            severity: Some(Level::Warning),
+        };
+        let names = CheckConfig {
+            enabled: true,
+            severity: None,
+        };
         assert_eq!(
-            queries.code_level("kql_join_summarize_before_project"),
-            Some("info")
+            config.checks,
+            [
+                ("filenames".to_owned(), names),
+                ("queries".to_owned(), queries)
+            ]
         );
-        assert_eq!(queries.code_level("kql_unknown_table"), Some(CODE_OFF));
-        assert_eq!(queries.code_level("kql_table_not_declared"), None);
-        let names = &config
-            .checks
+        let set: Vec<(&str, Level)> = config
+            .codes
             .iter()
-            .find(|(name, _)| name == "filenames")
-            .unwrap()
-            .1;
-        assert_eq!(names.code_level("filename_mismatch"), Some("error"));
+            .map(|(name, level)| (name.as_str(), *level))
+            .collect();
+        assert_eq!(
+            set,
+            [
+                ("evasion", Level::Advisory),
+                ("filename_mismatch", Level::Error),
+                ("kql_join_summarize_before_project", Level::Info),
+                ("kql_unknown_table", Level::Off),
+            ]
+        );
     }
 
     #[test]
     fn an_unknown_code_is_refused_with_the_nearest_known_one() {
         let error = filenames("[queries.codes]\nkql_unknown_tabel = \"off\"\n").unwrap_err();
         assert_eq!(
-            error.0,
+            error.message,
             "lint.toml [queries.codes]: unknown code \"kql_unknown_tabel\". Did you mean \"kql_unknown_table\"?"
         );
         let far = filenames("[queries.codes]\nzzzzzzzzzzzzzzzz = \"off\"\n").unwrap_err();
         assert_eq!(
-            far.0,
+            far.message,
             "lint.toml [queries.codes]: unknown code \"zzzzzzzzzzzzzzzz\""
         );
     }
@@ -637,7 +1347,7 @@ mod tests {
     fn a_code_under_the_wrong_check_is_refused_naming_its_own() {
         let error = filenames("[filenames.codes]\nkql_unknown_table = \"off\"\n").unwrap_err();
         assert_eq!(
-            error.0,
+            error.message,
             "lint.toml [filenames.codes]: code \"kql_unknown_table\" belongs to the queries check; set it under [queries.codes]"
         );
         assert!(filenames("[queries.codes]\nfilename_mismatch = \"off\"\n").is_err());
@@ -647,19 +1357,19 @@ mod tests {
     fn a_codes_value_is_a_severity_or_off() {
         let error = filenames("[queries.codes]\nkql_unknown_table = \"fatal\"\n").unwrap_err();
         assert_eq!(
-            error.0,
-            "lint.toml [queries.codes].kql_unknown_table must be one of error, warning, info, off, got \"fatal\""
+            error.message,
+            "lint.toml [queries.codes].kql_unknown_table must be one of error, warning, advisory, info, off, got \"fatal\""
         );
         assert!(filenames("[queries.codes]\nkql_unknown_table = true\n").is_err());
         let table = filenames("[queries]\ncodes = \"off\"\n").unwrap_err();
-        assert_eq!(table.0, "lint.toml [queries.codes] must be a table");
+        assert_eq!(table.message, "lint.toml [queries.codes] must be a table");
     }
 
     #[test]
-    fn every_lint_code_names_its_check() {
-        for (code, check) in LINT_CODE_CHECKS {
-            assert!(CHECK_NAMES.contains(&check), "{code}");
-            assert_eq!(check_of_code(code), Some(check));
+    fn every_lint_names_its_check() {
+        for lint in CATALOGUE.lints.values() {
+            assert!(CHECK_NAMES.contains(&lint.check.as_str()), "{}", lint.code);
+            assert_eq!(check_of_code(&lint.code), Some(lint.check.as_str()));
         }
         assert_eq!(check_of_code("kql_unknown_table"), Some("queries"));
         assert_eq!(check_of_code("nope"), None);
@@ -670,15 +1380,9 @@ mod tests {
         let config =
             filenames("[filenames.codes]\nfilename_slug = \"off\"\nfilename_mismatch = \"info\"\n")
                 .unwrap();
-        let own = &config
-            .checks
-            .iter()
-            .find(|(name, _)| name == "filenames")
-            .unwrap()
-            .1;
         assert_eq!(
-            own.codes,
-            [("filename_mismatch".to_owned(), "info".to_owned())]
+            config.codes,
+            [("filename_mismatch".to_owned(), Level::Info)]
         );
         assert_eq!(
             config.warnings,

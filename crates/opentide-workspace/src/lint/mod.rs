@@ -12,8 +12,8 @@
 //! ([`LintQueryCheck`], UC-2.5).
 //!
 //! `lint.toml` ([`opentide_schema::configuration::lint`]) enables the checks,
-//! sets their severity, the recommended metadata and the file name
-//! convention of each object kind. `--check` runs a check the file disables;
+//! sets the level of each code, for every object or for some, the recommended
+//! metadata and the file name convention of each object kind. `--check` runs a check the file disables;
 //! `--file` and `--changed` narrow every check to the files they select,
 //! though the filenames check still reads every file of the folder, so a
 //! stem another file holds is still a collision. `--fix` renames each file
@@ -23,16 +23,22 @@
 //! A finding is a [`LintFinding`]: its [`LintEntry`], the entry of
 //! `lint --json`'s `findings`, and the [`Diagnostic`] its frame, SARIF and CI
 //! annotations are drawn from. Lint's `info` is
-//! [`Severity::Info`]: the JSON says `info`, the frame says `note`. A note
-//! (a missing optional field) never fails a run, `--strict` included.
+//! [`Severity::Info`]: the JSON says `info`, the frame says `note`. An
+//! `advisory` and a note never fail a run, `--strict` included.
 
 mod expected;
+pub mod levels;
+pub mod plan;
 pub mod stems;
 
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
-use opentide_schema::configuration::lint::{CODE_OFF, FilenameConfig, LintConfig};
+use opentide_schema::configuration::conditions::Object;
+use opentide_schema::configuration::level::Level;
+use opentide_schema::configuration::lint::{FilenameConfig, LintConfig};
+use opentide_schema::configuration::lints::CATALOGUE;
+use opentide_schema::configuration::resolver::Resolver;
 use opentide_schema::node;
 use opentide_schema::objects::checks;
 use opentide_schema::tree::{Node, NodeRef, Value};
@@ -49,6 +55,7 @@ use crate::validate::annotate::Sources;
 use crate::validate::scope::Scope;
 
 use expected::{Claim, Stems};
+pub use levels::{Levels, TenantReach};
 pub use stems::{
     device_safe, expected_stem, is_windows_device, object_stem, slugify, split_object_name,
     with_object_stem,
@@ -76,6 +83,8 @@ struct ObjectFolder {
 /// What a run lints: a workspace's root and its object folders.
 struct Tree<'a> {
     root: &'a Path,
+    /// The workspace it is, whose index names the objectives of a rule.
+    workspace: Option<&'a crate::Workspace>,
     folders: Vec<ObjectFolder>,
 }
 
@@ -86,6 +95,7 @@ impl<'a> Tree<'a> {
         let objects = fs.resolve(root).join("objects");
         Self {
             root,
+            workspace: None,
             folders: OBJECT_KINDS
                 .iter()
                 .map(|&(kind, _)| ObjectFolder {
@@ -113,9 +123,19 @@ impl<'a> Tree<'a> {
         }
         Self {
             root: workspace.root(),
+            workspace: Some(workspace),
             folders,
         }
     }
+}
+
+/// The kind of the objects of the folder called `folder` (`rule` for `rules`),
+/// as `lint.toml`'s conditions name it.
+fn kind_of(folder: &str) -> &'static str {
+    OBJECT_KINDS
+        .iter()
+        .find(|(name, _)| *name == folder)
+        .map_or("", |(_, kind)| kind)
 }
 
 /// The folder `file` is directly in.
@@ -346,8 +366,8 @@ pub struct LintOptions<'a> {
     pub checks: Vec<LintCheck>,
     /// `--fix`: rename files to their names.
     pub fix: bool,
-    /// `--strict`: an error or a warning left fails the run; a note never
-    /// does.
+    /// `--strict`: an error or a warning left fails the run; an advisory and
+    /// a note never do.
     pub strict: bool,
     /// `--file`, repeatable.
     pub files: Vec<String>,
@@ -357,6 +377,9 @@ pub struct LintOptions<'a> {
     pub cwd: PathBuf,
     /// The queries check; without one it finds nothing.
     pub query_check: Option<&'a dyn LintQueryCheck>,
+    /// Where each rule deploys, for the `tenants` of an `[[overrides]]` entry;
+    /// without one no `tenants` condition matches.
+    pub reach: Option<&'a dyn TenantReach>,
     /// The object files to report on, as the workspace names them (its
     /// index's paths): given by a host that already holds the workspace, which
     /// resolves no path against the disk to find them. A file that is not an
@@ -381,6 +404,7 @@ impl std::fmt::Debug for LintOptions<'_> {
             .field("changed", &self.changed)
             .field("cwd", &self.cwd)
             .field("query_check", &self.query_check.is_some())
+            .field("reach", &self.reach.is_some())
             .field("selected", &self.selected)
             .field("query_files", &self.query_files)
             .finish()
@@ -407,8 +431,14 @@ pub struct LintFinding {
 pub struct LintEntry {
     /// The check that found it.
     pub check: LintCheck,
-    /// `error`, `warning` or `info`.
+    /// `error`, `warning`, `advisory` or `info`.
     pub severity: String,
+    /// The lint's group (`performance`); empty for a code of no group.
+    pub group: String,
+    /// The setting that decided the level, as `lint --plan` prints it.
+    pub level_from: String,
+    /// What the lint took for granted, as sentences.
+    pub assumes: Vec<String>,
     /// The file, relative to the workspace, `/` separated.
     pub path: String,
     /// The line of the field, from 0.
@@ -446,9 +476,28 @@ pub struct LintEntry {
     pub explain: String,
 }
 
+/// Where a level comes from that no setting changed.
+const DEFAULT_LEVEL: &str = "default";
+
+/// The check of one of this module's codes.
+fn check_of(code: &str) -> LintCheck {
+    CATALOGUE
+        .lint(code)
+        .and_then(|lint| LintCheck::parse(&lint.check))
+        .unwrap_or(LintCheck::Filenames)
+}
+
+fn group_of(code: &str) -> String {
+    CATALOGUE
+        .lint(code)
+        .map(|lint| lint.group.clone())
+        .unwrap_or_default()
+}
+
 impl LintFinding {
     /// A finding of the queries check, from the engine's diagnostic: the host
-    /// builds it (UC-2.5); `severity` is lint's (`warning` or `info`).
+    /// builds it (UC-2.5); its severity says whether the engine made it a
+    /// warning or a note (`info`), and the run gives it its level.
     pub fn from_engine(relative: &str, uuid: Option<&str>, mut diagnostic: Diagnostic) -> Self {
         if diagnostic.object_uuid.is_empty()
             && let Some(uuid) = uuid
@@ -458,6 +507,9 @@ impl LintFinding {
         let entry = LintEntry {
             check: LintCheck::Queries,
             severity: diagnostic.severity.as_str().to_owned(),
+            group: group_of(&diagnostic.code),
+            level_from: DEFAULT_LEVEL.to_owned(),
+            assumes: Vec::new(),
             path: relative.to_owned(),
             // The diagnostic's own, where it has one: a block's is the line its
             // value starts on, where its line is the key's (#922).
@@ -550,10 +602,27 @@ pub struct LintSummary {
     pub errors: usize,
     /// Warnings.
     pub warnings: usize,
+    /// Advisories.
+    pub advisories: usize,
     /// Notes (`info`).
     pub notes: usize,
     /// Files `--fix` renamed.
     pub fixed: usize,
+}
+
+/// Something a run could not judge, so that silence is not taken for a pass.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct Skipped {
+    /// The codes that were not judged, or a code or a group that an entry
+    /// sets.
+    pub codes: Vec<String>,
+    /// The `[[overrides]]` entry whose `uses` could not be judged.
+    pub name: String,
+    /// What was missing.
+    pub needs: &'static str,
+    /// Why, as a sentence without its full stop.
+    pub reason: String,
 }
 
 /// What `lint` reports.
@@ -566,6 +635,8 @@ pub struct LintReport {
     pub checks: Vec<LintCheck>,
     /// Every finding, in the order the checks found them.
     pub findings: Vec<LintFinding>,
+    /// What could not be judged.
+    pub skipped: Vec<Skipped>,
     /// How many `--fix` fixed.
     pub fixed: usize,
     /// Whether the run found nothing, found findings, or failed.
@@ -595,7 +666,8 @@ pub struct LintReport {
 
 impl LintReport {
     /// The command's own keys of `lint --json`, in order: `path`, `checks`,
-    /// `findings`, `count`, `fixed`, then `unmatched` and `scope` when set.
+    /// `findings`, `count`, `fixed`, `skipped`, then `unmatched` and `scope`
+    /// when set.
     /// The envelope (`ok`, `status`, `message`, `summary`, ...) is the CLI's.
     pub fn payload(&self) -> IndexMap<&'static str, Json> {
         let mut out = IndexMap::new();
@@ -610,6 +682,7 @@ impl LintReport {
         );
         out.insert("count", json!(self.findings.len()));
         out.insert("fixed", json!(self.fixed));
+        out.insert("skipped", json!(self.skipped));
         if !self.unmatched.is_empty() {
             out.insert("unmatched", json!(self.unmatched));
         }
@@ -624,6 +697,7 @@ impl LintReport {
             path: path.to_path_buf(),
             checks,
             findings: Vec::new(),
+            skipped: Vec::new(),
             fixed: 0,
             status: LintStatus::Failed,
             message,
@@ -673,6 +747,9 @@ struct Record {
     /// `text`'s parse, kept until the queries check of the record's chunk
     /// has read it (#1233).
     document: Option<std::sync::Arc<node::Document>>,
+    /// What the conditions of `lint.toml` read of it, for a file the run
+    /// reports on.
+    facts: Object,
 }
 
 /// Runs `lint` on the workspace at `root` with its resolved `config`, over the
@@ -838,6 +915,7 @@ fn lint_with(
 ) -> LintReport {
     let folders = tree.folders.as_slice();
     let target = fs.resolve(tree.root);
+    let judge = Judge::new(tree, config, options);
     let selected = selected_checks(config, options);
     let listed = listed(fs, folders, cache);
     let (object_files, nested) = (&listed.0, &listed.1);
@@ -880,6 +958,7 @@ fn lint_with(
         query_check,
         recommended,
         in_scope: &in_scope,
+        judge: &judge,
     };
     let (records, mut checked, missing) = loading.load(&candidates);
     let queried = match query_file_checks(fs, &target, options, query_check, &mut checked) {
@@ -898,50 +977,67 @@ fn lint_with(
     let shown: Vec<usize> = (0..records.len())
         .filter(|&index| in_scope(&records[index].path))
         .collect();
+    let objects = facts_of(&records, &shown);
     let mut findings = record_findings(&selected, config, &records, &shown, missing);
+    judge.drafts(&mut findings, &objects);
     let mut engine = match engine_findings(checked, &target, &selected, config) {
         Ok(engine) => engine,
         Err(report) => return *report,
     };
+    judge.engine(&mut engine, &objects);
     let engine_at = findings.len();
     if selected.contains(&LintCheck::Filenames) {
         let reported_set = reported.cloned();
-        let stems = kept_stems.unwrap_or_else(|| {
-            let stems = std::sync::Arc::new(stems_of(&records, &config.filenames));
-            if let Some(cache) = cache {
-                cache.keep_stems(std::sync::Arc::clone(&stems));
-            }
-            stems
-        });
-        findings.extend(filename_findings(
+        let naming = Naming {
+            stems: kept_stems.unwrap_or_else(|| made_stems(&records, config, cache)),
+            filenames: &config.filenames,
+        };
+        let mut named = filename_findings(
             fs,
-            // `off` means off: a mismatch lint.toml drops is not renamed either.
-            writer.filter(|_| {
-                options.fix
-                    && code_level(config, LintCheck::Filenames, codes::FILENAME) != Some(CODE_OFF)
-            }),
+            writer.filter(|_| options.fix),
+            &judge,
             &target,
             &records,
-            &stems,
-            &config.filenames,
+            &naming,
             reported_set.as_ref(),
-        ));
-        rewrite_renamed_paths(&mut findings);
-        findings.extend(
+        );
+        named.extend(
             nested
                 .iter()
                 .map(|path| nested_finding(&target, folders, path)),
         );
+        judge.drafts(&mut named, &objects);
+        findings.extend(named);
+        rewrite_renamed_paths(&mut findings);
     }
-    let engine_at = apply_severities(config, &mut findings, &mut engine, engine_at);
     // A run that renames files may have put one at the path of another: what
     // is there now is read.
     let held = writer.map_or(parses, |_| Parses::new());
     let all = finish_findings(fs, held, &target, findings, engine, engine_at);
     let files = shown.len() + queried;
     let mut result = report(fs, &target, selected, all, scope, files, options);
+    result.skipped = unjudged(config);
     warn_first(&mut result, config);
     result
+}
+
+/// How the files of a run are to be named.
+struct Naming<'a> {
+    stems: std::sync::Arc<Stems>,
+    filenames: &'a FilenameConfig,
+}
+
+/// The stems of `records`, which `cache` then keeps.
+fn made_stems(
+    records: &[Record],
+    config: &LintConfig,
+    cache: Option<&RecordCache>,
+) -> std::sync::Arc<Stems> {
+    let stems = std::sync::Arc::new(stems_of(records, &config.filenames));
+    if let Some(cache) = cache {
+        cache.keep_stems(std::sync::Arc::clone(&stems));
+    }
+    stems
 }
 
 /// The object files of `folders`: the listing `cache` keeps, where there is
@@ -1088,6 +1184,7 @@ struct Loading<'a, 'p, F> {
     query_check: Option<&'a dyn LintQueryCheck>,
     recommended: bool,
     in_scope: &'a F,
+    judge: &'a Judge<'a>,
 }
 
 /// What one pass over the candidate files makes.
@@ -1133,6 +1230,9 @@ impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
                     // Not kept with the record: `paths.toml` may give the
                     // folder to another kind while the file stays the same.
                     record.kind = folder_of(self.folders, path).map(|folder| folder.kind);
+                    if in_scope(path) {
+                        record.facts = self.judge.facts(&record);
+                    }
                     record
                 })
                 .collect();
@@ -1198,58 +1298,128 @@ fn engine_findings(
     Ok(engine)
 }
 
-/// Sets each finding's severity from `lint.toml` and drops the ones it turns
-/// off; returns where `engine_at` stands among the kept drafts.
-fn apply_severities(
-    config: &LintConfig,
-    findings: &mut Vec<Draft>,
-    engine: &mut Vec<LintFinding>,
-    engine_at: usize,
-) -> usize {
-    // Severity from `lint.toml`, for each check that sets one; a code's own
-    // setting wins over its check's, and `off` drops the finding.
-    let mut kept = 0;
-    let mut position = 0;
-    findings.retain_mut(|draft| {
-        let before = position;
-        position += 1;
-        let keep = match code_level(config, draft.check, draft.code) {
-            Some(CODE_OFF) => false,
-            Some(level) => {
-                level.clone_into(&mut draft.severity);
-                true
-            }
-            None => {
-                if let Some(severity) = check_severity(config, draft.check) {
-                    severity.clone_into(&mut draft.severity);
-                }
-                true
-            }
-        };
-        if keep && before < engine_at {
-            kept += 1;
+/// The facts of each object the run reports on, by its path from the root.
+type Objects<'r> = std::collections::HashMap<&'r str, &'r Object>;
+
+/// The facts of the records at `shown`.
+fn facts_of<'r>(records: &'r [Record], shown: &[usize]) -> Objects<'r> {
+    shown
+        .iter()
+        .map(|&at| (records[at].relative.as_str(), &records[at].facts))
+        .collect()
+}
+
+/// Gives each finding of a run its level.
+struct Judge<'a> {
+    resolver: Resolver,
+    reading: levels::Reading<'a>,
+}
+
+impl<'a> Judge<'a> {
+    /// The levels of `config` on the objects of `tree`.
+    fn new(tree: &Tree<'a>, config: &LintConfig, options: &LintOptions<'a>) -> Self {
+        Self {
+            resolver: Resolver::new(config),
+            reading: levels::Reading {
+                index: tree.workspace.map(|workspace| workspace.index().as_ref()),
+                reach: options.reach,
+            },
         }
-        keep
-    });
-    engine.retain_mut(
-        |finding| match code_level(config, finding.check, &finding.entry.code) {
-            Some(CODE_OFF) => false,
-            Some(level) => {
-                level.clone_into(&mut finding.entry.severity);
-                finding.diagnostic.severity = Severity::parse(level).unwrap_or(Severity::Warning);
-                true
-            }
-            None => {
-                if let Some(severity) = check_severity(config, finding.check) {
-                    severity.clone_into(&mut finding.entry.severity);
-                    finding.diagnostic.severity =
-                        Severity::parse(severity).unwrap_or(Severity::Warning);
-                }
-                true
-            }
-        },
-    );
-    kept
+    }
+
+    /// What the settings read of `record`; nothing where no setting reads an
+    /// object. A file that does not parse has its path and its kind alone.
+    fn facts(&self, record: &Record) -> Object {
+        if !self.resolver.reads_objects() {
+            return Object::default();
+        }
+        let kind = record.kind.map_or("", kind_of);
+        let root = record.root.as_ref().map(NodeRef::node);
+        levels::object_facts(kind, &record.relative, root, self.reading)
+    }
+
+    /// The level of each draft from `lint.toml`, the ones that are off
+    /// dropped.
+    fn drafts(&self, findings: &mut Vec<Draft>, objects: &Objects<'_>) {
+        let nowhere = Object::default();
+        findings.retain_mut(|draft| {
+            // A file `--fix` renamed is judged by the path it had.
+            let path = draft.from.as_deref().unwrap_or(&draft.path);
+            let object = objects.get(path).copied().unwrap_or(&nowhere);
+            self.draft(draft, object)
+        });
+    }
+
+    /// Sets the level of `draft`; whether it is on.
+    fn draft(&self, draft: &mut Draft, object: &Object) -> bool {
+        let found = levels::level_of(
+            &self.resolver,
+            draft.code,
+            false,
+            &draft.field_path,
+            None,
+            object,
+        );
+        if let Some(found) = found {
+            draft.level = found.level;
+            draft.level_from = found.from;
+        }
+        draft.level != Level::Off
+    }
+
+    /// Whether a file's name is checked at all: a mismatch that is off is not
+    /// renamed either.
+    fn renames(&self, record: &Record) -> bool {
+        self.draft(
+            &mut Draft::new(record, String::new(), codes::FILENAME, None, None),
+            &record.facts,
+        )
+    }
+
+    /// The level of each finding of the queries check, the ones that are off
+    /// dropped. The severity it comes with says whether it is a note.
+    fn engine(&self, findings: &mut Vec<LintFinding>, objects: &Objects<'_>) {
+        let nowhere = Object::default();
+        findings.retain_mut(|finding| {
+            let object = objects
+                .get(finding.entry.path.as_str())
+                .copied()
+                .unwrap_or(&nowhere);
+            let Some(found) = levels::level_of(
+                &self.resolver,
+                &finding.entry.code,
+                finding.diagnostic.severity == Severity::Info,
+                &finding.entry.field_path,
+                None,
+                object,
+            ) else {
+                return true;
+            };
+            let Some(severity) = levels::severity_of(found.level) else {
+                return false;
+            };
+            finding.diagnostic.severity = severity;
+            severity.as_str().clone_into(&mut finding.entry.severity);
+            finding.entry.level_from = found.from;
+            true
+        });
+    }
+}
+
+/// The `[[overrides]]` entries whose `uses` this version cannot judge: they
+/// apply to nothing, and the report says so.
+fn unjudged(config: &LintConfig) -> Vec<Skipped> {
+    config
+        .overrides
+        .iter()
+        .filter(|entry| entry.conditions.uses.is_some())
+        .map(|entry| Skipped {
+            codes: entry.codes.iter().map(|(name, _)| name.clone()).collect(),
+            name: entry.name.clone(),
+            needs: "mir",
+            reason: "what a query does is not read yet, so its `uses` matches nothing".to_owned(),
+        })
+        .collect()
 }
 
 /// The drafts made into findings, the engine's after the first `engine_at`.
@@ -1299,26 +1469,42 @@ pub fn lint_file(
         fs,
         &Tree::unconfigured(fs, root),
         config,
-        Some(vec![file.to_path_buf()]),
-        false,
+        Asked {
+            files: Some(vec![file.to_path_buf()]),
+            ..Asked::default()
+        },
         Parses::new(),
         None,
     )
 }
 
-/// [`lint_file`] on `files`, or on every object file for `None`, in one
-/// run, reading the files `parses` holds from there. `named`: `files` are
-/// the workspace's own names for them ([`LintOptions::selected`]), not paths
-/// to resolve.
+/// What the editor's lint is run on.
+#[derive(Default)]
+struct Asked<'a> {
+    /// The object files; `None` for every one.
+    files: Option<Vec<PathBuf>>,
+    /// Whether `files` are the workspace's own names for them
+    /// ([`LintOptions::selected`]), not paths to resolve.
+    named: bool,
+    /// Where a rule deploys ([`LintOptions::reach`]).
+    reach: Option<&'a dyn TenantReach>,
+}
+
+/// [`lint_file`] on the files `asked` for, in one run, reading the files
+/// `parses` holds from there.
 fn editor_findings(
     fs: &dyn FileSystem,
     tree: &Tree<'_>,
     config: &LintConfig,
-    files: Option<Vec<PathBuf>>,
-    named: bool,
+    asked: Asked<'_>,
     parses: Parses<'_>,
     cache: Option<&RecordCache>,
 ) -> Vec<LintFinding> {
+    let Asked {
+        files,
+        named,
+        reach,
+    } = asked;
     let checks: Vec<LintCheck> = enabled_checks(config)
         .into_iter()
         .filter(|check| {
@@ -1341,6 +1527,7 @@ fn editor_findings(
             .collect(),
         selected: files.filter(|_| named),
         cwd: tree.root.to_path_buf(),
+        reach,
         ..LintOptions::default()
     };
     let report = lint_with(fs, None, tree, config, &options, parses, cache);
@@ -1357,23 +1544,6 @@ fn editor_findings(
             )
         })
         .collect()
-}
-
-/// What `[<check>.codes]` sets for `code`: a severity, or `off`.
-fn code_level<'a>(config: &'a LintConfig, check: LintCheck, code: &str) -> Option<&'a str> {
-    config
-        .checks
-        .iter()
-        .find(|(name, _)| name == check.name())
-        .and_then(|(_, own)| own.code_level(code))
-}
-
-fn check_severity(config: &LintConfig, check: LintCheck) -> Option<&str> {
-    config
-        .checks
-        .iter()
-        .find(|(name, _)| name == check.name())
-        .and_then(|(_, own)| own.severity.as_deref())
 }
 
 /// The checks `lint.toml` enables, in their order.
@@ -1829,8 +1999,9 @@ fn placeholder_lines(text: &str) -> Vec<Marked> {
 /// A finding before its diagnostic: what the check found.
 #[derive(Debug, Clone)]
 struct Draft {
-    check: LintCheck,
-    severity: String,
+    /// Its level and the setting that decided ([`Judge`] sets both).
+    level: Level,
+    level_from: String,
     path: String,
     yaml_line: Option<usize>,
     uuid: Option<String>,
@@ -1854,8 +2025,6 @@ struct Draft {
 
 impl Draft {
     fn new(
-        check: LintCheck,
-        severity: &str,
         record: &Record,
         message: String,
         code: &'static str,
@@ -1868,21 +2037,15 @@ impl Draft {
             field_path: field
                 .map(|field| vec![field.to_owned()])
                 .unwrap_or_default(),
-            ..Self::bare(check, severity, record.relative.clone(), message, code)
+            ..Self::bare(record.relative.clone(), message, code)
         }
     }
 
     /// A finding at `path` with nothing more known.
-    fn bare(
-        check: LintCheck,
-        severity: &str,
-        path: String,
-        message: String,
-        code: &'static str,
-    ) -> Self {
+    fn bare(path: String, message: String, code: &'static str) -> Self {
         Self {
-            check,
-            severity: severity.to_owned(),
+            level: Level::Warning,
+            level_from: String::new(),
             path,
             yaml_line: None,
             uuid: None,
@@ -1907,9 +2070,13 @@ impl Draft {
     /// the check's own position, where the diagnostic takes the parser's.
     fn finish(self, root: &Path, sources: &mut Sources<'_>) -> LintFinding {
         let diagnostic = self.diagnostic(root, sources);
+        let check = check_of(self.code);
         let entry = LintEntry {
-            check: self.check,
-            severity: self.severity,
+            check,
+            severity: diagnostic.severity.as_str().to_owned(),
+            group: group_of(self.code),
+            level_from: self.level_from,
+            assumes: Vec::new(),
             path: self.path,
             yaml_line: self.yaml_line,
             uuid: self.uuid,
@@ -1928,7 +2095,7 @@ impl Draft {
             explain: diagnostic.explain(),
         };
         LintFinding {
-            check: self.check,
+            check,
             entry,
             diagnostic,
         }
@@ -1986,7 +2153,7 @@ impl Draft {
         }
         let mut diagnostic = Diagnostic::new(
             self.code,
-            Severity::parse(&self.severity).unwrap_or(Severity::Warning),
+            levels::severity_of(self.level).unwrap_or(Severity::Warning),
             message,
         )
         .file(file_path)
@@ -2067,8 +2234,6 @@ fn metadata_findings<'r>(
             continue;
         }
         findings.push(Draft::new(
-            LintCheck::Metadata,
-            "info",
             record,
             format!("Recommended metadata missing: {}", missing.join(", ")),
             codes::METADATA,
@@ -2114,8 +2279,6 @@ fn reviewed_findings<'r>(records: impl Iterator<Item = &'r Record>) -> Vec<Draft
             continue;
         }
         let mut draft = Draft::new(
-            LintCheck::Metadata,
-            "warning",
             record,
             format!("metadata.reviewed ({reviewed}) is before metadata.modified ({modified})"),
             codes::REVIEWED_BEFORE_MODIFIED,
@@ -2176,8 +2339,6 @@ impl RecommendedFields {
                 record.key_lines.get(top).copied()
             };
             let mut draft = Draft::new(
-                LintCheck::Recommended,
-                "info",
                 record,
                 format!("Recommended field missing: {path}"),
                 codes::RECOMMENDED,
@@ -2203,8 +2364,6 @@ fn placeholder_findings<'r>(records: impl Iterator<Item = &'r Record>) -> Vec<Dr
         }
         for marked in &record.placeholders {
             let mut draft = Draft::new(
-                LintCheck::Placeholders,
-                "warning",
                 record,
                 format!(
                     "{} holds a placeholder value written by opentide new",
@@ -2252,12 +2411,13 @@ fn file_name(path: &Path) -> String {
 fn filename_findings(
     fs: &dyn FileSystem,
     writer: Option<&dyn WriteFs>,
+    judge: &Judge<'_>,
     root: &Path,
     records: &[Record],
-    stems: &Stems,
-    filenames: &FilenameConfig,
+    naming: &Naming<'_>,
     reported: Option<&Vec<PathBuf>>,
 ) -> Vec<Draft> {
+    let (stems, filenames) = (naming.stems.as_ref(), naming.filenames);
     let mut findings = Vec::new();
     let reported_paths = reported.map(crate::paths::needles);
     for record in records {
@@ -2276,8 +2436,6 @@ fn filename_findings(
         if record.name.is_none() {
             let what = if config.style == "slug" { " slug" } else { "" };
             findings.push(Draft::new(
-                LintCheck::Filenames,
-                "error",
                 record,
                 format!("Object has no name; cannot check filename{what}"),
                 codes::NAME,
@@ -2287,6 +2445,7 @@ fn filename_findings(
         } else if let Some(expected) = stems.expected(&record.path)
             && expected != object_stem(&record.path)
         {
+            let writer = writer.filter(|_| judge.renames(record));
             let (draft, renamed) = mismatch_draft(fs, writer, root, record, config, expected);
             if let Some(renamed) = renamed {
                 current = renamed;
@@ -2303,8 +2462,6 @@ fn filename_findings(
 /// The finding for an object file that did not parse.
 fn parse_error_draft(record: &Record, error: &str) -> Draft {
     let mut draft = Draft::new(
-        LintCheck::Filenames,
-        "error",
         record,
         format!("Could not parse object YAML: {error}"),
         codes::PARSE,
@@ -2345,15 +2502,7 @@ fn mismatch_draft(
         )
     };
     let dest_relative = relative(root, &dest);
-    let mut draft = Draft::new(
-        LintCheck::Filenames,
-        "warning",
-        record,
-        message,
-        codes::FILENAME,
-        None,
-        None,
-    );
+    let mut draft = Draft::new(record, message, codes::FILENAME, None, None);
     let mut renamed = None;
     if let Some(writer) = writer {
         if fs.kind(&dest).is_ok() && !case_only_rename(writer, &record.path, &dest) {
@@ -2384,8 +2533,6 @@ fn pattern_draft(record: &Record, config: &FilenameConfig, current: &Path) -> Op
         return None;
     }
     let mut draft = Draft::new(
-        LintCheck::Filenames,
-        "warning",
         record,
         format!(
             "Filename {} does not match the configured filename pattern",
@@ -2432,13 +2579,7 @@ fn nested_finding(root: &Path, folders: &[ObjectFolder], path: &Path) -> Draft {
          indexed, validated, shared, documented or deployed (opentide reads only files \
          directly in {folder}; see {NESTED_OBJECTS_ISSUE})"
     );
-    Draft::bare(
-        LintCheck::Filenames,
-        "warning",
-        relative,
-        message,
-        codes::NESTED,
-    )
+    Draft::bare(relative, message, codes::NESTED)
 }
 
 fn plural(count: usize, noun: &str) -> String {
@@ -2495,13 +2636,21 @@ fn outcome_line(
         plural(left.len(), noun),
         plural(touched.len(), "file")
     );
-    let kinds: Vec<String> = [("error", "error"), ("warning", "warning"), ("info", "note")]
-        .iter()
-        .filter_map(|(severity, noun)| {
-            let count = left.iter().filter(|f| f.severity() == *severity).count();
-            (count > 0).then(|| plural(count, noun))
+    let kinds: Vec<String> = [
+        ("error", "error"),
+        ("warning", "warning"),
+        ("advisory", "advisory"),
+        ("info", "note"),
+    ]
+    .iter()
+    .filter_map(|(severity, noun)| {
+        let count = left.iter().filter(|f| f.severity() == *severity).count();
+        (count > 0).then(|| match *severity {
+            "advisory" if count > 1 => format!("{count} advisories"),
+            _ => plural(count, noun),
         })
-        .collect();
+    })
+    .collect();
     if kinds.len() > 1 {
         line.push_str(sep);
         line.push_str(&kinds.join(", "));
@@ -2519,8 +2668,9 @@ fn report(
     options: &LintOptions<'_>,
 ) -> LintReport {
     let left: Vec<&LintFinding> = findings.iter().filter(|f| !f.is_fixed()).collect();
-    // A note (a missing optional field) never fails a run, `--strict` or not.
-    let status = if options.strict && left.iter().any(|f| f.severity() != "info") {
+    // An advisory and a note never fail a run, `--strict` or not.
+    let strict = |f: &&LintFinding| matches!(f.severity(), "error" | "warning");
+    let status = if options.strict && left.iter().any(strict) {
         LintStatus::Failed
     } else if !left.is_empty() {
         LintStatus::Issues
@@ -2538,6 +2688,7 @@ fn report(
         findings: left.len(),
         errors: count("error"),
         warnings: count("warning"),
+        advisories: count("advisory"),
         notes: count("info"),
         fixed,
     };
@@ -2594,6 +2745,7 @@ fn report(
             "Catalogue lint found issues".to_owned()
         },
         findings,
+        skipped: Vec::new(),
         fixed,
         status,
         exit_code: i32::from(status == LintStatus::Failed),
@@ -2622,10 +2774,8 @@ impl crate::Workspace {
 
     /// Whether `lint.toml` has the editor check file names.
     fn checks_filenames(&self) -> bool {
-        opentide_schema::configuration::lint::parse_lint_config(
-            self.configuration().resolved.get("lint"),
-        )
-        .is_ok_and(|config| enabled_checks(&config).contains(&LintCheck::Filenames))
+        let config = self.configuration().resolved.lint_config();
+        config.is_ok_and(|config| enabled_checks(&config).contains(&LintCheck::Filenames))
     }
 
     /// [`lint_file`] on each of `files`, or on every object file for
@@ -2634,10 +2784,14 @@ impl crate::Workspace {
     /// server reports for its open documents, and for every file when a
     /// client pulls the workspace's diagnostics. A `lint.toml` opentide
     /// cannot use gives none (`lint` refuses to run).
-    pub fn editor_lint(&self, files: Option<&[PathBuf]>) -> Vec<LintFinding> {
-        let Ok(config) = opentide_schema::configuration::lint::parse_lint_config(
-            self.configuration().resolved.get("lint"),
-        ) else {
+    ///
+    /// `reach` says where a rule deploys, as [`LintOptions::reach`] does.
+    pub fn editor_lint(
+        &self,
+        files: Option<&[PathBuf]>,
+        reach: Option<&dyn TenantReach>,
+    ) -> Vec<LintFinding> {
+        let Ok(config) = self.configuration().resolved.lint_config() else {
             return Vec::new();
         };
         // The files as the index names them: a symbolic link is named by its
@@ -2677,8 +2831,11 @@ impl crate::Workspace {
             self.fs().as_ref(),
             &Tree::of(self),
             &config,
-            selected.clone(),
-            true,
+            Asked {
+                files: selected.clone(),
+                named: true,
+                reach,
+            },
             Parses(Some(self)),
             Some(&self.lint_records),
         );
@@ -2700,13 +2857,21 @@ impl crate::Workspace {
     /// [`lint_file`] with this workspace's `lint.toml` and object folders,
     /// each file read from the disk and not from this workspace's parse: what
     /// [`Self::editor_lint`] is held to.
-    pub fn lint_file(&self, config: &LintConfig, file: &Path) -> Vec<LintFinding> {
+    pub fn lint_file(
+        &self,
+        config: &LintConfig,
+        file: &Path,
+        reach: Option<&dyn TenantReach>,
+    ) -> Vec<LintFinding> {
         editor_findings(
             self.fs().as_ref(),
             &Tree::of(self),
             config,
-            Some(vec![file.to_path_buf()]),
-            false,
+            Asked {
+                files: Some(vec![file.to_path_buf()]),
+                named: false,
+                reach,
+            },
             Parses::new(),
             None,
         )
@@ -2742,9 +2907,7 @@ impl crate::Workspace {
         parses: Parses<'_>,
     ) -> LintReport {
         let root = self.root().to_path_buf();
-        match opentide_schema::configuration::lint::parse_lint_config(
-            self.configuration().resolved.get("lint"),
-        ) {
+        match self.configuration().resolved.lint_config() {
             Ok(config) => lint_with(
                 self.fs().as_ref(),
                 writer,
@@ -2761,7 +2924,7 @@ impl crate::Workspace {
                     error.to_string(),
                     2,
                 );
-                report.failure_code = None;
+                report.failure_code = Some(error.code);
                 report
             }
         }

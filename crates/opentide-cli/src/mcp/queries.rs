@@ -9,6 +9,7 @@ use crate::commands::validate_query::{live_query_platforms, offline_languages};
 use crate::json::{Json, Object};
 use crate::queries::Profiles;
 use opentide_schema::platforms::PlatformId;
+use opentide_workspace::lint::Levels;
 
 /// `run_query`'s default row limit (`MAX_QUERY_ROWS`).
 pub const MAX_QUERY_ROWS: i64 = 100;
@@ -312,28 +313,45 @@ fn with_verdict(mut result: Json, summary: Option<&Json>) -> Json {
     result
 }
 
-/// The workspace root whose `visibility.toml` declares the datasets, read afresh
-/// on each call as lint and validate read them. A configuration file that does
+/// The workspace root whose `visibility.toml` declares the datasets, and the
+/// levels of its `lint.toml`, read afresh on each call as lint and validate read them. A configuration file that does
 /// not parse is `config_parse`, its place in the message, not a workspace read
 /// as if it declared nothing (#1659).
-fn offline_workspace_root(context: &Context<'_>) -> Result<Option<PathBuf>, String> {
+fn offline_workspace(context: &Context<'_>) -> Result<Option<(PathBuf, Levels)>, String> {
     if context.workspace_problem.is_some() {
         return Ok(None);
     }
     match super::catalog::open(context) {
-        Ok(workspace) => Ok(Some(workspace.root().to_path_buf())),
+        Ok(workspace) => Ok(Some((
+            workspace.root().to_path_buf(),
+            Levels::of_configuration(&workspace),
+        ))),
         Err(error @ super::catalog::OpenError::ConfigParse(_)) => Err(error.to_string()),
         Err(super::catalog::OpenError::Other { .. }) => Ok(None),
     }
 }
 
+/// The severity of an engine finding as `opentide lint` gives it: an error is
+/// one whatever `lint.toml` says, and `None` is a lint that it turns off.
+fn severity_of(
+    finding: &opentide_analysis::queries::Finding,
+    platform: &str,
+    levels: &Levels,
+) -> Option<&'static str> {
+    use opentide_core::Severity;
+    if finding.severity == Severity::Error {
+        return Some("error");
+    }
+    let warning = finding.severity == Severity::Warning;
+    match levels.level_of(None, &finding.code, !warning, &[], Some(platform)) {
+        Some(found) => opentide_workspace::lint::levels::severity_of(found.level)
+            .map(opentide_workspace::Severity::frame_label),
+        None => Some(if warning { "warning" } else { "note" }),
+    }
+}
+
 /// One engine finding as the tool's diagnostic object.
-fn diagnostic_json(finding: &opentide_analysis::queries::Finding) -> Json {
-    let severity = match finding.severity.as_str() {
-        "error" => "error",
-        "warning" => "warning",
-        _ => "note",
-    };
+fn diagnostic_json(finding: &opentide_analysis::queries::Finding, severity: &str) -> Json {
     Json::object([
         ("code", Json::str(&finding.code)),
         ("severity", Json::str(severity)),
@@ -356,16 +374,9 @@ fn diagnostic_json(finding: &opentide_analysis::queries::Finding) -> Json {
     ])
 }
 
-fn offline(check: &QueryCheck, context: &Context<'_>) -> Json {
-    let QueryCheck {
-        query,
-        platform,
-        language,
-        stack,
-        position,
-        ..
-    } = check;
-    let live_step = next_action(
+/// The step that asks the tenant about the query.
+fn live_step(query: &str, platform: &str) -> Json {
+    next_action(
         "validate_query",
         Json::object([
             ("query", Json::str(query)),
@@ -377,7 +388,19 @@ fn offline(check: &QueryCheck, context: &Context<'_>) -> Json {
             "check the catalogue's {platform} rules: this contacts the {platform} tenant with \
              the configured credentials, so ask a person first"
         ),
-    );
+    )
+}
+
+fn offline(check: &QueryCheck, context: &Context<'_>) -> Json {
+    let QueryCheck {
+        query,
+        platform,
+        language,
+        stack,
+        position,
+        ..
+    } = check;
+    let live_step = live_step(query, platform);
     let payload = Object::from([
         ("supported".to_owned(), Json::Bool(true)),
         ("mode".to_owned(), Json::str("offline")),
@@ -435,8 +458,11 @@ fn offline(check: &QueryCheck, context: &Context<'_>) -> Json {
             ),
         ));
     };
-    let root = match offline_workspace_root(context) {
-        Ok(root) => root,
+    let (root, levels) = match offline_workspace(context) {
+        Ok(workspace) => workspace.map_or_else(
+            || (None, Levels::default()),
+            |(root, levels)| (Some(root), levels),
+        ),
         Err(message) => return Json::Object(failed(payload, message)),
     };
     let findings = Profiles::install(&opentide_workspace::OsFs, root.as_deref()).check_query(
@@ -446,7 +472,7 @@ fn offline(check: &QueryCheck, context: &Context<'_>) -> Json {
         (!stack.is_empty()).then_some(stack.as_str()),
         position,
     );
-    let diagnostics: Vec<Json> = findings.iter().map(diagnostic_json).collect();
+    let (valid, diagnostics) = verdict(&findings, platform, &levels);
     offline_report(
         OfflineReport {
             payload,
@@ -454,10 +480,30 @@ fn offline(check: &QueryCheck, context: &Context<'_>) -> Json {
             position,
             query,
             platform,
+            valid,
         },
         diagnostics,
         live_step,
     )
+}
+
+/// Whether the language accepts the query, and the findings to show.
+fn verdict(
+    findings: &[opentide_analysis::queries::Finding],
+    platform: &str,
+    levels: &Levels,
+) -> (bool, Vec<Json>) {
+    let valid = findings
+        .iter()
+        .all(|finding| finding.severity != opentide_core::Severity::Error);
+    let shown = findings
+        .iter()
+        .filter_map(|finding| {
+            let severity = severity_of(finding, platform, levels)?;
+            Some(diagnostic_json(finding, severity))
+        })
+        .collect();
+    (valid, shown)
 }
 
 /// What `offline` settled before it has a verdict to report.
@@ -467,6 +513,8 @@ struct OfflineReport<'a> {
     position: opentide_analysis::QueryPosition,
     query: &'a str,
     platform: &'a str,
+    /// Whether the language accepts the query: a lint never says it does not.
+    valid: bool,
 }
 
 /// The checked query's document: the errors and warnings among the
@@ -478,6 +526,7 @@ fn offline_report(report: OfflineReport<'_>, diagnostics: Vec<Json>, live_step: 
         position,
         query,
         platform,
+        valid,
     } = report;
     let of = |severity: &str| -> Vec<Json> {
         diagnostics
@@ -488,7 +537,7 @@ fn offline_report(report: OfflineReport<'_>, diagnostics: Vec<Json>, live_step: 
     };
     let errors = of("error");
     let warnings = of("warning");
-    let message = if errors.is_empty() {
+    let message = if valid {
         let mut text = format!("The {chosen} query is valid offline");
         if !warnings.is_empty() {
             text.push_str(&format!(", with {} warning(s)", warnings.len()));
@@ -518,14 +567,10 @@ fn offline_report(report: OfflineReport<'_>, diagnostics: Vec<Json>, live_step: 
     payload.extend([
         ("language".to_owned(), Json::str(chosen)),
         ("position".to_owned(), Json::str(position.as_str())),
-        ("valid".to_owned(), Json::Bool(errors.is_empty())),
+        ("valid".to_owned(), Json::Bool(valid)),
         (
             "status".to_owned(),
-            Json::str(if errors.is_empty() {
-                "passed"
-            } else {
-                "failed"
-            }),
+            Json::str(if valid { "passed" } else { "failed" }),
         ),
         ("message".to_owned(), Json::Str(message)),
         ("errors".to_owned(), Json::Array(errors)),

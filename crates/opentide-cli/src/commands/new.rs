@@ -1192,7 +1192,7 @@ fn start(
     let loaded = load_scaffold(command, family, &prepared.paths, || {
         parse_lint_config(config.get("lint"))
             .map(|lint| for_kind(&lint.filenames, &kind).clone())
-            .map_err(|error| error.0)
+            .map_err(|error| error.message)
     })
     .map_err(with_steps)?;
     Ok(Start {

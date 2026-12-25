@@ -1,0 +1,5 @@
+# expect: lint_unknown_selector
+[[overrides]]
+name = "x"
+conditions = { severity = ["high"] }
+codes = { tests = "error" }

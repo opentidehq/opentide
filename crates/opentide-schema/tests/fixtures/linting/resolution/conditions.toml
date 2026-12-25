@@ -1,0 +1,66 @@
+# Every condition of an entry must hold, for one block.
+[config]
+
+[[config.overrides]]
+name = "joins"
+conditions = { uses = ["join", "sequence"], tenants = ["soc"] }
+codes = { tests = "warning" }
+
+[[config.overrides]]
+name = "splunk-production"
+conditions = { platforms = ["splunk"], status = ["PRODUCTION"] }
+codes = { triage = "error" }
+
+[[config.overrides]]
+name = "important"
+conditions = { objective_priority = ["High"], paths = ["objects/**"] }
+codes = { reliability = "error" }
+
+[rules.severe]
+kinds = "rule"
+paths = "objects/rules/severe.yaml"
+objective_priority = "High"
+blocks = [
+  { platforms = "sentinel", severity = "High", status = "PRODUCTION", tenants = ["soc"], flags = [], uses = ["join"] },
+  { platforms = "splunk", severity = "High", status = "DEVELOPMENT", tenants = ["soc"], flags = [], uses = [] },
+]
+
+[rules.low]
+kinds = "rule"
+paths = "objects/rules/imported-low.yaml"
+blocks = [{ platforms = "sentinel", severity = "Low", status = "PRODUCTION", tenants = ["soc"], flags = [], uses = [] }]
+
+[rules.threat]
+kinds = "threat"
+paths = "objects/threats/a-threat.yaml"
+blocks = []
+
+[[case]]
+name = "one value of a list is enough"
+rule = "severe"
+code = "rule_tests_missing"
+platform = "sentinel"
+expect = { level = "warning", from = "override joins", allow = true }
+[[case]]
+name = "a block without a join"
+rule = "severe"
+code = "rule_tests_missing"
+platform = "splunk"
+expect = { level = "advisory", from = "default", allow = true }
+[[case]]
+name = "Splunk is in development and production is Sentinel: no one block meets both"
+rule = "severe"
+code = "false_positives_empty"
+expect = { level = "info", from = "default", allow = true }
+[[case]]
+name = "a priority and a path"
+rule = "severe"
+code = "name_unused"
+platform = "sentinel"
+expect = { level = "error", from = "override important", allow = true }
+[[case]]
+name = "no objective, so no priority to match"
+rule = "low"
+code = "name_unused"
+platform = "sentinel"
+expect = { level = "info", from = "default", allow = true }

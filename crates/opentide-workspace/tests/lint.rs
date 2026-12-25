@@ -184,7 +184,7 @@ mod lint {
         // The editor's.
         assert!(workspace.is_lint_candidate(&path));
         assert!(!workspace.is_lint_candidate(&Path::new(ROOT).join("objects/rules/ignored.yaml")));
-        let edited = workspace.editor_lint(Some(std::slice::from_ref(&path)));
+        let edited = workspace.editor_lint(Some(std::slice::from_ref(&path)), None);
         assert_eq!(
             edited.iter().map(LintFinding::code).collect::<Vec<_>>(),
             ["filename_mismatch"]
@@ -245,7 +245,7 @@ mod lint {
         assert_eq!(
             json(&report.findings[0]),
             format!(
-                r#"{{"check":"filenames","severity":"warning","path":"objects/rules/rule-0001.yaml","yaml_line":null,"uuid":"{U1}","expected":"objects/rules/sentinel-kql-rule.yaml","message":"Filename \"rule-0001.yaml\" does not match slugify(name)=\"sentinel-kql-rule\"","code":"filename_mismatch","field_path":[],"line":null,"column":null,"end_line":null,"end_column":null,"help":"rename it to objects/rules/sentinel-kql-rule.yaml","fix":null,"explain":"opentide explain filename_mismatch"}}"#
+                r#"{{"check":"filenames","severity":"warning","group":"hygiene","level_from":"default","assumes":[],"path":"objects/rules/rule-0001.yaml","yaml_line":null,"uuid":"{U1}","expected":"objects/rules/sentinel-kql-rule.yaml","message":"Filename \"rule-0001.yaml\" does not match slugify(name)=\"sentinel-kql-rule\"","code":"filename_mismatch","field_path":[],"line":null,"column":null,"end_line":null,"end_column":null,"help":"rename it to objects/rules/sentinel-kql-rule.yaml","fix":null,"explain":"opentide explain filename_mismatch"}}"#
             )
         );
         assert_eq!(report.status, LintStatus::Issues);
@@ -298,6 +298,7 @@ mod lint {
         assert_eq!(
             keys(first),
             [
+                "assumes",
                 "check",
                 "code",
                 "column",
@@ -309,7 +310,9 @@ mod lint {
                 "fix",
                 "fixed",
                 "from",
+                "group",
                 "help",
+                "level_from",
                 "line",
                 "message",
                 "path",
@@ -485,7 +488,7 @@ mod lint {
         assert_eq!(
             json(finding),
             format!(
-                r#"{{"check":"metadata","severity":"info","path":"objects/rules/a.yaml","yaml_line":1,"uuid":"{U1}","message":"Recommended metadata missing: author, reviewed","code":"metadata_recommended","field_path":["metadata"],"line":2,"column":1,"end_line":2,"end_column":9,"help":"add the missing keys under metadata","fix":null,"explain":"opentide explain metadata_recommended"}}"#
+                r#"{{"check":"metadata","severity":"info","group":"hygiene","level_from":"default","assumes":[],"path":"objects/rules/a.yaml","yaml_line":1,"uuid":"{U1}","message":"Recommended metadata missing: author, reviewed","code":"metadata_recommended","field_path":["metadata"],"line":2,"column":1,"end_line":2,"end_column":9,"help":"add the missing keys under metadata","fix":null,"explain":"opentide explain metadata_recommended"}}"#
             )
         );
         // Lint's info is a note: its frame says so, its run is not a warning.
@@ -523,7 +526,7 @@ mod lint {
         assert_eq!(
             json(finding),
             format!(
-                r#"{{"check":"recommended","severity":"info","path":"objects/rules/a.yaml","yaml_line":0,"uuid":"{U1}","message":"Recommended field missing: configurations","code":"recommended_field_missing","field_path":["configurations"],"line":1,"column":1,"end_line":1,"end_column":2,"help":null,"fix":null,"explain":"opentide explain recommended_field_missing"}}"#
+                r#"{{"check":"recommended","severity":"info","group":"hygiene","level_from":"default","assumes":[],"path":"objects/rules/a.yaml","yaml_line":0,"uuid":"{U1}","message":"Recommended field missing: configurations","code":"recommended_field_missing","field_path":["configurations"],"line":1,"column":1,"end_line":1,"end_column":2,"help":null,"fix":null,"explain":"opentide explain recommended_field_missing"}}"#
             )
         );
         assert_eq!(finding.diagnostic.severity, Severity::Info);
@@ -690,11 +693,12 @@ mod lint {
         assert!(fs.is_file(Path::new("/ws/objects/rules/sentinel-kql-rule.yaml")));
     }
 
-    /// The code to check map `lint.toml` validates against is lint's own list,
+    /// The catalogue `lint.toml` validates against has lint's own list,
     /// and names, for each code, the check that reports it.
     #[test]
     fn the_codes_tables_know_every_code_lint_reports_itself() {
-        use opentide_schema::configuration::lint::{LINT_CODE_CHECKS, RETIRED_CODES};
+        use opentide_schema::configuration::lint::RETIRED_CODES;
+        use opentide_schema::configuration::lints::CATALOGUE;
         use opentide_workspace::lint::codes;
         // Each lint code with the check that reports it, once.
         let reporters = [
@@ -709,10 +713,15 @@ mod lint {
             (codes::PLACEHOLDER, LintCheck::Placeholders),
         ];
         let mut listed: Vec<&str> = opentide_workspace::lint::LINT_CODES.to_vec();
-        let mut mapped: Vec<&str> = LINT_CODE_CHECKS.iter().map(|(code, _)| *code).collect();
+        let mut mapped: Vec<&str> = CATALOGUE
+            .lints
+            .values()
+            .filter(|lint| lint.is_reported() && lint.check != "queries")
+            .map(|lint| lint.code.as_str())
+            .collect();
         listed.sort_unstable();
         mapped.sort_unstable();
-        assert_eq!(mapped, listed, "LINT_CODE_CHECKS and LINT_CODES differ");
+        assert_eq!(mapped, listed, "the catalogue and LINT_CODES differ");
         let mut covered: Vec<&str> = reporters.iter().map(|(code, _)| *code).collect();
         covered.sort_unstable();
         assert_eq!(covered, listed, "a lint code has no reporter in this test");
@@ -1040,6 +1049,7 @@ mod lint {
         assert_eq!(
             keys(&report.findings[0]),
             [
+                "assumes",
                 "check",
                 "code",
                 "column",
@@ -1048,7 +1058,9 @@ mod lint {
                 "explain",
                 "field_path",
                 "fix",
+                "group",
                 "help",
+                "level_from",
                 "line",
                 "message",
                 "path",
@@ -1351,7 +1363,15 @@ mod lint {
         let payload = missing.payload();
         assert_eq!(
             payload.keys().copied().collect::<Vec<_>>(),
-            ["path", "checks", "findings", "count", "fixed", "unmatched"]
+            [
+                "path",
+                "checks",
+                "findings",
+                "count",
+                "fixed",
+                "skipped",
+                "unmatched"
+            ]
         );
     }
 
@@ -1668,13 +1688,13 @@ mod lint {
         ];
         assert_eq!(shown(&on_disk), expected);
         assert_eq!(
-            shown(&workspace.editor_lint(Some(std::slice::from_ref(&v2)))),
+            shown(&workspace.editor_lint(Some(std::slice::from_ref(&v2)), None)),
             expected
         );
         // A run over every file places its findings in the parse's text: no
         // object file is read again, not even one with a finding (#4816).
         fs.reset_reads();
-        let every = workspace.editor_lint(None);
+        let every = workspace.editor_lint(None, None);
         assert_eq!(shown(&every), expected);
         assert!(
             every.iter().any(|found| found.diagnostic.line.is_some()),
@@ -1686,12 +1706,12 @@ mod lint {
             .filter(|path| path.starts_with("/ws/objects"))
             .collect();
         assert!(objects.is_empty(), "read again: {objects:?}");
-        assert!(workspace.editor_lint(Some(&[])).is_empty());
+        assert!(workspace.editor_lint(Some(&[]), None).is_empty());
         // The file fixed on disk, the workspace not told: lint reads it
         // from the disk, the editor's from the workspace's parse.
         fs.write("/ws/objects/rules/a-v2.yaml", rule(U2, "A v2"));
         assert!(lint_file(fs.as_ref(), Path::new(ROOT), &LintConfig::default(), &v2).is_empty());
-        assert_eq!(shown(&workspace.editor_lint(Some(&[v2]))), expected);
+        assert_eq!(shown(&workspace.editor_lint(Some(&[v2]), None)), expected);
     }
 
     #[test]
