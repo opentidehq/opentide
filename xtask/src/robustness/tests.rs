@@ -485,6 +485,35 @@ fn what_a_source_has_more_is_written_into_the_list() {
 }
 
 #[test]
+fn an_option_is_named_by_its_longest_name_and_the_first_of_two() {
+    let (texts, mut upstream) = (texts(&repo_root()).unwrap(), like(&lists()));
+    upstream.parser.push_str(
+        "MatchSwitch(k, \"zy\", \"zy\") || MatchSwitch(k, \"zyx\", \"zyx\") || \
+         MatchSwitch(k, \"zyw\", \"zyw\")\n",
+    );
+    let outcome = sync::compare(&texts, &upstream).unwrap();
+    let last = Lists::read(&outcome.texts).unwrap().options.pop().unwrap();
+    assert_eq!(
+        (last.name.as_str(), last.forms.concat().as_str()),
+        ("-zyx", "zyzyxzyw")
+    );
+}
+
+#[test]
+fn a_line_of_a_list_has_a_hundred_characters_at_most() {
+    let of = |second: usize| {
+        let texts = ["a".repeat(38), "b".repeat(second), "c".repeat(60)];
+        let text = sync::listed("forms", &texts);
+        text.lines().map(str::len).collect::<Vec<_>>()
+    };
+    assert_eq!(of(51), [9, 100, 67, 1]);
+    assert_eq!(of(52), [9, 45, 59, 67, 1]);
+    // On one line, when that is no longer.
+    let one = |length: usize| sync::listed("forms", &["a".repeat(length)]).lines().count();
+    assert_eq!((one(88), one(89)), (1, 3));
+}
+
+#[test]
 fn a_long_list_of_forms_is_wrapped() {
     let (texts, before) = (texts(&repo_root()).unwrap(), lists());
     let mut upstream = like(&before);

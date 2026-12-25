@@ -275,7 +275,7 @@ pub(super) fn quoted(text: &str) -> String {
 }
 
 /// `key = [ … ]`, in lines of at most 100 characters.
-fn listed(key: &str, of: &[String]) -> String {
+pub(super) fn listed(key: &str, of: &[String]) -> String {
     let quoted: Vec<String> = of.iter().map(|text| quoted(text)).collect();
     let one = format!("{key} = [{}]\n", quoted.join(", "));
     if one.chars().count() <= 101 {
