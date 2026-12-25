@@ -1028,6 +1028,7 @@ proof fn ran_near(
     hide(found);
     hide(raising);
     hide(in_turn);
+    hide(led);
     hide(idle);
     let (most, columns) = (module_asks(m, shown, paid), of_main(m, shown, paid));
     keys_were(m, w, v, rule, h, g, shown, paid);
@@ -1044,6 +1045,8 @@ proof fn ran_near(
         if is_active(rule, w.run.now) {
             found_near(w, v, rule, a, b, columns);
             if let (Ok(a), Ok(b)) = (found(w, rule, a), found(v, rule, b)) {
+                led_near(w, v, rule, a, b, columns);
+                let (a, b) = (led(w, rule, a), led(v, rule, b));
                 in_turn_near(w, v, rule, a, b, columns);
                 raising_near(
                     m,

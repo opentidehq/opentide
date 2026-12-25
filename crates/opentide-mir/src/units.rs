@@ -4,7 +4,9 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::alert::{alert_scope, by_events, found, in_turn, rows_of, with_events};
+use opentide_semantics::alert::{
+    alert_scope, by_events, found, in_turn, led, rows_of, with_events,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{
     Crumb, Fate, Scope as Sees, Site, Table, Tuple, picked as picked_of, shuffled, taken,
@@ -40,7 +42,7 @@ use crate::given::given_of;
 use crate::given::{Ended, Row};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{Gathered, group_of, grouping_of, groups_of, ints_of, within};
-use crate::module::Alert;
+use crate::module::{Alert, Dedup};
 use crate::option::limit;
 #[cfg(verus_keep_ghost)]
 use crate::picks::numbers_of;
@@ -512,12 +514,79 @@ pub(crate) fn units(w: &Here<'_>, rule: &Alert, rows: Vec<Line>) -> Result<Vec<V
     }
 }
 
+/// Whether a part of a rule reads a row of an alert.
+#[verus_spec(r =>
+    ensures
+        r == opentide_semantics::alert::reads_a_row(alert_of(*rule)),
+)]
+fn reads_a_row(rule: &Alert) -> bool {
+    let by_values = matches!(rule.dedup, Some(Dedup::SameValues(..) | Dedup::Joins(..)));
+    let in_order = match &rule.cap {
+        Some(cap) => cap.order.is_some(),
+        None => false,
+    };
+    rule.consumes.is_some()
+        || by_values
+        || matches!(rule.suppression, Some((_, _, false)))
+        || in_order
+}
+
+/// The alerts of a run, each with the row it is known by first.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(r) => forall|f: World| #[trigger] suits(*w, f) ==> tables_of(r@) == led(
+                f, alert_of(*rule), tables_of(now@)),
+            Err(why) => lacks_here(*w, why),
+        },
+)]
+fn known_first(w: &Here<'_>, rule: &Alert, now: Vec<Vec<Line>>) -> Result<Vec<Vec<Line>>, Ended> {
+    if !reads_a_row(rule) {
+        return Ok(now);
+    }
+    let mut out: Vec<Vec<Line>> = Vec::with_capacity(now.len());
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= now@.len(),
+            out@.len() == i,
+            opentide_semantics::alert::reads_a_row(alert_of(*rule)),
+            forall|f: World, k: int| #[trigger] suits(*w, f) && 0 <= k < i ==> lines_of(
+                (#[trigger] out@[k])@) == led(f, alert_of(*rule), tables_of(now@))[k],
+        decreases now@.len() - i,
+    ))]
+    while i < now.len() {
+        let rows = &now[i];
+        let picks = order(w.env, rows.len())?;
+        out.push(picked(rows, &picks));
+        proof! {
+            let k = i as int;
+            assert forall|f: World| #[trigger] suits(*w, f) implies lines_of(out@[k]@) == led(
+                f, alert_of(*rule), tables_of(now@))[k] by {
+                let site = alert_scope(f.run.id, 6, Seq::empty()).site.at(Crumb::Row(k as nat));
+                assert(extends(f.env, given_of(*w.env)));
+                assert(picked_of(f.env, site, rows@.len()) == numbers_of(picks@));
+                assert(tables_of(now@)[k] == lines_of(rows@));
+                assert(lines_of(out@[k]@) =~= shuffled(f.env, site, lines_of(rows@)));
+            }
+        }
+        i += 1;
+    }
+    proof! {
+        assert forall|f: World| #[trigger] suits(*w, f) implies tables_of(out@) == led(
+            f, alert_of(*rule), tables_of(now@)) by {
+            assert(tables_of(out@) =~= led(f, alert_of(*rule), tables_of(now@)));
+        }
+    }
+    Ok(out)
+}
+
 /// The alerts of a run in the order they are looked at.
 #[verus_spec(r =>
     ensures
         match r {
             Ok(r) => forall|f: World| #[trigger] suits(*w, f) ==> tables_of(r@) == in_turn(
-                f, alert_of(*rule), tables_of(now@)),
+                f, alert_of(*rule), led(f, alert_of(*rule), tables_of(now@))),
             Err(why) => lacks_here(*w, why),
         },
 )]
@@ -526,6 +595,8 @@ pub(crate) fn turned(
     rule: &Alert,
     now: Vec<Vec<Line>>,
 ) -> Result<Vec<Vec<Line>>, Ended> {
+    proof_decl! { let ghost found = tables_of(now@); }
+    let now = known_first(w, rule, now)?;
     if rule.dedup.is_none() && !matches!(rule.suppression, Some((_, _, false))) {
         return Ok(now);
     }
@@ -547,7 +618,7 @@ pub(crate) fn turned(
     }
     proof! {
         assert forall|f: World| #[trigger] suits(*w, f) implies tables_of(out@) == in_turn(
-            f, alert_of(*rule), tables_of(now@)) by {
+            f, alert_of(*rule), led(f, alert_of(*rule), found)) by {
             let site = alert_scope(f.run.id, 5, Seq::empty()).site;
             assert(extends(f.env, given_of(*w.env)));
             assert(picked_of(f.env, site, now@.len()) == numbers_of(picks@));

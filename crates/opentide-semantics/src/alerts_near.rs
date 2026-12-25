@@ -330,6 +330,47 @@ proof fn by_events_near(a: Table, b: Table, columns: Columns)
     }
 }
 
+/// Alerts with the rows they are known by first.
+pub proof fn led_near(
+    w: World,
+    v: World,
+    rule: Rule,
+    a: Seq<Table>,
+    b: Seq<Table>,
+    columns: Columns,
+)
+    requires
+        w.env == v.env,
+        w.run.id == v.run.id,
+        lists_near(a, b, columns),
+    ensures
+        lists_near(led(w, rule, a), led(v, rule, b), columns),
+{
+    let (x, y) = (led(w, rule, a), led(v, rule, b));
+    if reads_a_row(rule) {
+        let site = alert_scope(w.run.id, 6, Seq::empty()).site;
+        assert forall|i: int| 0 <= i < x.len() implies tables_near(
+            #[trigger] x[i],
+            y[i],
+            columns,
+        ) by {
+            assert(tables_near(a[i], b[i], columns));
+            let n = a[i].len();
+            let of = picked(w.env, site.at(Crumb::Row(i as nat)), n);
+            assert(is_order(Seq::new(n, |k: int| k), n));
+            assert(is_order(of, n));
+            assert forall|k: int| 0 <= k < n implies near(
+                (#[trigger] x[i][k]).row,
+                y[i][k].row,
+                columns,
+            ) && x[i][k].behind == y[i][k].behind by {
+                assert(0 <= of[k] < n);
+                assert(x[i][k] == a[i][of[k]] && y[i][k] == b[i][of[k]]);
+            }
+        }
+    }
+}
+
 /// Alerts in the order the engine picks.
 pub proof fn in_turn_near(
     w: World,

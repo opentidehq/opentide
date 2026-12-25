@@ -831,6 +831,26 @@ pub open spec fn ran(w: World, rule: Rule, h: History) -> Fate<History> {
     }
 }
 
+/// Whether a part of a rule reads a row of an alert.
+pub open spec fn reads_a_row(rule: Rule) -> bool {
+    ||| rule.consumes is Some
+    ||| rule.dedup matches Some(Dedup::SameValues(..))
+    |  || rule.dedup matches Some(Dedup::Joins(..))
+    |  || rule.suppression matches Some((_, _, false))
+    |  || rule.cap matches Some(cap) && cap.order is Some
+}
+
+/// The alerts of a run, each with the row it is known by first: "an alert of
+/// several rows is known by one of them, which the engine picks once".
+pub open spec fn led(w: World, rule: Rule, now: Seq<Table>) -> Seq<Table> {
+    if reads_a_row(rule) {
+        let site = alert_scope(w.run.id, 6, Seq::empty()).site;
+        now.map(|i: int, rows: Table| shuffled(w.env, site.at(Crumb::Row(i as nat)), rows))
+    } else {
+        now
+    }
+}
+
 /// The alerts of a run in the order they are looked at. "A table has no order",
 /// so where only one of several alike is raised, "the engine picks" which.
 pub open spec fn in_turn(w: World, rule: Rule, now: Seq<Table>) -> Seq<Table> {
@@ -849,7 +869,7 @@ pub open spec fn ran_on(w: World, rule: Rule, h: History) -> Fate<History> {
         Ok(rows) => if is_active(rule, w.run.now) {
             match found(w, rule, rows) {
                 Err(stop) => Err(stop),
-                Ok(now) => raising(w, rule, h, in_turn(w, rule, now)),
+                Ok(now) => raising(w, rule, h, in_turn(w, rule, led(w, rule, now))),
             }
         } else {
             Ok(idle(w, rule, h))
