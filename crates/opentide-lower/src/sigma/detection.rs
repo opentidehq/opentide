@@ -198,24 +198,27 @@ pub(super) open spec fn is_file(
 }
 
 } // verus!
-/// Whether all of some documents are detection rules and filters.
+/// Whether all of some documents are detection rules and filters. A filter in a collection of
+/// Sigma 1 is not read, so it is no reason to say otherwise.
 #[verus_spec(r =>
     ensures
-        r == forall|i: int| 0 <= i < documents@.len() ==> (#[trigger] documents@[i]).action is None
-            && !(documents@[i].what is Correlation),
+        r == forall|i: int| 0 <= i < documents@.len() ==> ((#[trigger] documents@[i]).action is None
+            || documents@[i].what is Filter) && !(documents@[i].what is Correlation),
 )]
 pub(super) fn alone(documents: &[Document]) -> bool {
     let mut n = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             n <= documents.len(),
-            forall|i: int| 0 <= i < n ==> (#[trigger] documents@[i]).action is None
-                && !(documents@[i].what is Correlation),
+            forall|i: int| 0 <= i < n ==> ((#[trigger] documents@[i]).action is None
+                || documents@[i].what is Filter) && !(documents@[i].what is Correlation),
         decreases documents.len() - n,
     ))]
     while n < documents.len() {
         let of = &documents[n];
-        if of.action.is_some() || matches!(of.what, What::Correlation(_)) {
+        if of.action.is_some() && !matches!(of.what, What::Filter(_))
+            || matches!(of.what, What::Correlation(_))
+        {
             return false;
         }
         n += 1;

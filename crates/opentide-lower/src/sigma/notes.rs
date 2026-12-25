@@ -15,6 +15,13 @@ use crate::session::Session;
 /// operator a connective.
 pub(super) fn tell_document(session: &mut Session<'_>, document: &Document) {
     if document.action.is_some() {
+        if matches!(document.what, What::Filter(_)) {
+            session.leave_out(
+                document.at,
+                "a filter in a collection of Sigma 1 is not read",
+            );
+            return;
+        }
         // It is one box.
         session.stage(document.at);
         return;

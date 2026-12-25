@@ -148,8 +148,9 @@ fn filters<'r>(own: &'r File, others: &'r [(&'r str, File)]) -> Vec<Added<'r>> {
         .iter()
         .flat_map(|(name, file)| file.documents.iter().map(|d| (d, Some(*name))));
     own.chain(others)
+        // A collection of Sigma 1 (`action`) has no filters.
         .filter_map(|(document, file)| match &document.what {
-            What::Filter(of) => Some(Added {
+            What::Filter(of) if document.action.is_none() => Some(Added {
                 of,
                 at: document.at,
                 name: format!("filter::{}", titled(document)),
