@@ -1804,10 +1804,13 @@ fn as_word(all: &[Pattern], exact: bool) -> Option<Predicate> {
     ))]
     while n < all.len() {
         proof! { lemma_listed(all@, of); }
-        let Some(text) = all[n].as_plain() else {
-            proof! { lemma_not_plain(all@, of, n as int); }
-            return None;
-        };
+        let plain = all[n].as_plain();
+        proof! {
+            if plain is None {
+                lemma_not_plain(all@, of, n as int);
+            }
+        }
+        let text = plain?;
         let has = all[n].has_case();
         proof! {
             let w = What::Text(all@[n as int].syms());
@@ -1828,7 +1831,7 @@ fn as_word(all: &[Pattern], exact: bool) -> Option<Predicate> {
     let ignored = !exact && cased;
     let case = letter_case(ignored, false);
     let why = unknown("keyword_words");
-    let op = Op::Word(case, Choice::any(&why), WordPart::Whole.into());
+    let op = Op::Word(case, Choice::any(&why), WordPart::Whole);
     proof! {
         assert forall|q: Asked| #[trigger] cased_as(q, op, case_when(q, ignored)) by {}
     }
