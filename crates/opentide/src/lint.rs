@@ -2,5 +2,5 @@
 //! [`Workspace::lint`](crate::Workspace::lint) returns.
 
 pub use opentide_workspace::lint::{
-    LintCheck, LintFinding, LintReport, LintStatus, LintSummary, NextAction,
+    AllowedFinding, LintCheck, LintFinding, LintReport, LintStatus, LintSummary, NextAction,
 };

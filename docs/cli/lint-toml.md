@@ -36,6 +36,9 @@ enabled = true
 
 [queries]
 enabled = true
+
+[rules]
+enabled = true
 ```
 
 | Key | Tables | What it sets |
@@ -54,7 +57,7 @@ enabled = true
 - A key is missing when absent, `null`, blank or an empty list. `organisation` needs a `name`.
 - Each object is asked only for keys its schema accepts, so `reviewed` applies to `rule::1.1` only.
 - Turning `filenames` off also drops the unreadable-file and missing-`name` findings.
-- `[rules]` and `[tests]` take the same keys. No lint is under them yet.
+- `[tests]` takes the same keys. No lint is under it yet.
 - The editor and the MCP server give each finding the level `lint` gives it.
 
 For example, to require only authors and treat a missing one as an error:
@@ -136,31 +139,40 @@ allow = false
 - When several entries match, the last one that sets the code decides.
 - An entry in your file replaces the one of the same `name` in a shared configuration folder.
 - `uses` matches nothing yet: opentide does not read what a query does. `lint --verbose` says so.
-- `allow = false` makes [allow comments](#allow-one-finding) count for nothing on these codes and objects.
+- `allow = false` marks a level nobody may lift in the object's own file: an [allow comment](#allow-one-finding) does nothing there.
 
 ## Allow one finding
 
-When a finding is wrong about one rule, say so next to the line, with the reason:
+When a finding is right in general and wrong for one rule, accept it in the file, with the reason:
 
 ```yaml illustrative
-query: |  # opentide:allow kql_wildcard_table -- the connector creates one table a month
-  union VendorAudit_*
-  | where Action == "delete"
+configurations:
+  sentinel:
+    query: |  # opentide:allow kql_unscoped_search -- the host can appear in any table
+      search "HOST-0042"
+      | where TimeGenerated > ago(1h)
 ```
 
-- The form is `# opentide:allow <code>[, <code>…] -- <reason>`. It takes codes, not groups.
-- At the end of a line, it covers that line. On a line of its own, it covers the next line that is not blank and not a comment.
-- On the key of a block of text (`query: |`), it covers the whole text. Inside that text a `#` belongs to the query, so a comment there allows nothing.
-- `--fix` changes nothing that a comment allows.
-- `--json` lists the findings it dropped under `allowed`, each with its reason.
+The finding leaves the report and the editor, and no longer fails `--strict`. The run counts it (`✓ 1 file clean · 1 allowed`). `--verbose` and `--json` list it with its reason, and SARIF has it as a suppressed result.
 
-| Code | Severity | When |
-|------|----------|------|
-| `allow_reason_missing` | `warning` | The comment has no code or no reason. The finding stays |
-| `allow_code_unknown` | `warning` | The code does not exist |
-| `allow_unused` | `info` | The comment covers no finding of that code |
+Write the comment in one of three places:
 
-To drop a lint everywhere, set it to `"off"` in `[codes]` instead.
+| Place | It covers |
+|-------|-----------|
+| At the end of a line | That line |
+| Alone on a line | The next line that is neither blank nor a comment |
+| On the key that holds a query | The whole query |
+
+- Name several codes with commas: `# opentide:allow kql_wildcard_table, kql_leading_wildcard -- <reason>`. A [group](#groups) is not accepted.
+- A comment without a reason allows nothing, and is `allow_reason_missing`. A misspelt code is `allow_code_unknown`.
+- `allow_unused` tells you when the finding is gone, so you can delete the comment. It is not reported when the lint did not run.
+- A finding about something absent is at the nearest key: `metadata` for a missing author, the first line for a missing `response`. One about the file's name is at `name`, and `--fix` does not rename a file whose comment allows it.
+- Only a comment of the YAML file counts. A `#` inside the query is part of the query, so an allow comment is never deployed.
+- An error of [`validate`](./validate.md) cannot be allowed.
+
+In the editor, the quick fix **Allow `<code>` with a comment** writes it, and leaves the reason to you.
+
+To silence a code everywhere, or for some objects, set its [level](#level-per-code) instead. To forbid comments on a code, set `allow = false` in an [override](#levels-for-some-objects).
 
 ## See what applies
 

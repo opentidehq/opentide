@@ -1,0 +1,2 @@
+#### `opentide-lsp`
+- **Allow a finding from the editor** ([#5135](https://github.com/opentidehq/opentide/issues/5135)). `textDocument/codeAction` offers "Allow <code> with a comment" on a lint's finding, which writes `# opentide:allow <code> -- ` for you to end with the reason. A finding that such a comment allows is not published, and `allow_reason_missing`, `allow_code_unknown` and `allow_unused` are.

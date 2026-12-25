@@ -16949,7 +16949,8 @@ exit: 0
             "metadata",
             "recommended",
             "placeholders",
-            "queries"
+            "queries",
+            "rules"
           ],
           "default": [],
           "envvars": [],

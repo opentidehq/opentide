@@ -2,6 +2,7 @@
 title: opentide lint
 description: Keep your catalogue tidy with checks for file names, metadata, placeholders and query style.
 moved:
+  allow-one-finding: /docs/cli/lint-toml/#allow-one-finding
   level-per-code: /docs/cli/lint-toml/#level-per-code
   groups: /docs/cli/lint-toml/#groups
   levels-for-some-objects: /docs/cli/lint-toml/#levels-for-some-objects
@@ -48,7 +49,7 @@ Advisories and notes never fail the run.
 
 ## Checks
 
-All five run by default, unless [`lint.toml`](./lint-toml.md) turns one off.
+All six run by default, unless [`lint.toml`](./lint-toml.md) turns one off.
 
 | `--check` | What it reports | Fixed by `--fix` |
 |-----------|-----------------|:----------------:|
@@ -57,6 +58,7 @@ All five run by default, unless [`lint.toml`](./lint-toml.md) turns one off.
 | `recommended` | A missing recommended field: a rule's `configurations` and `response` (note) | |
 | `placeholders` | A value [`opentide new`](./new.md) filled in and you have not replaced | |
 | `queries` | Slow or deprecated query styles and risky Elastic settings | |
+| `rules` | An [allow comment](./lint-toml.md#allow-one-finding) that gives no reason, names an unknown code, or covers nothing | |
 
 The editor reports the same `recommended_field_missing` finding. `reviewed_before_modified` applies to `rule::1.1` only.
 
@@ -137,7 +139,7 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
 
 ### JSON findings
 
-`--json` returns `findings`, `count` and `fixed`. `summary` counts `files`, `findings` and `fixed`.
+`--json` returns `findings`, `count`, `fixed` and `allowed`. `summary` counts `files`, `findings`, `fixed` and `allowed`.
 
 | Key | Value |
 |-----|-------|
@@ -155,6 +157,8 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
 | `fix` | Always `null`: `--fix` renames files instead |
 | `explain` | The `opentide explain` command |
 | `assumes` | What the finding takes for granted, if anything |
+
+`allowed` lists the findings that [a comment allows](./lint-toml.md#allow-one-finding). Each has the keys above, its `reason`, and `comment_line`, the one-based line of the comment.
 
 `skipped` lists what the run could not judge, such as an override whose condition it cannot read yet, with the reason. In text, `--verbose` prints it.
 
@@ -174,6 +178,8 @@ A filename mismatch adds `expected`, the path the file should have. Under `--fix
 | `placeholder` | `warning` |
 | Query or Elastic block warning | `warning` |
 | Query note | `info` |
+| `allow_reason_missing`, `allow_code_unknown` | `warning` |
+| `allow_unused` | `info` |
 
 To fail CI on a missing author, raise `metadata`'s `severity` to `warning` or `error`.
 

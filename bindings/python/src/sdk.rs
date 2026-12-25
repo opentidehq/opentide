@@ -27,7 +27,9 @@ use serde::Serialize;
 mod backtest;
 mod tenants;
 
-use opentide::lint::{LintCheck, LintFinding, LintReport, LintStatus, LintSummary, NextAction};
+use opentide::lint::{
+    AllowedFinding, LintCheck, LintFinding, LintReport, LintStatus, LintSummary, NextAction,
+};
 use opentide::validate::{Check, QueriesMode, Report, Summary, Validation};
 
 create_exception!(
@@ -464,6 +466,7 @@ struct LintJson<'a> {
     path: String,
     checks: Vec<&'static str>,
     findings: &'a [LintFinding],
+    allowed: &'a [AllowedFinding],
     status: LintStatus,
     message: &'a str,
     exit_code: i32,
@@ -481,6 +484,7 @@ impl<'a> From<&'a LintReport> for LintJson<'a> {
             path: report.path.to_string_lossy().into_owned(),
             checks: report.checks.iter().map(|check| check.name()).collect(),
             findings: &report.findings,
+            allowed: &report.allowed,
             status: report.status,
             message: &report.message,
             exit_code: report.exit_code,

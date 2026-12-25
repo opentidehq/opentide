@@ -22,6 +22,8 @@ use opentide_core::{
     ByteSpan, CompletionKind, LanguageId, LineIndex, Position, Range, span_to_range,
 };
 use opentide_highlight::encode_lsp_semantic_tokens;
+use opentide_schema::configuration::allow;
+use opentide_workspace::lint::levels::Shown;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -2962,6 +2964,7 @@ fn handle_code_lens(
 struct Finding {
     diagnostic: lsp::Diagnostic,
     code: String,
+    field_path: Vec<String>,
     suggestion: Option<String>,
     undeclared: Option<UndeclaredDataset>,
 }
@@ -2969,6 +2972,7 @@ struct Finding {
 impl Finding {
     /// A diagnostic the client sends back: its `data` carries the suggestion
     /// and the undeclared dataset the server put there ([`finding_data`]).
+    // unproved(library): serde_json reads the client's data
     fn from_client(d: lsp::Diagnostic) -> Option<Self> {
         let lsp::NumberOrString::String(code) = d.code.clone()? else {
             return None;
@@ -2976,6 +2980,10 @@ impl Finding {
         let data = d.data.clone().unwrap_or(Value::Null);
         Some(Self {
             code,
+            field_path: data
+                .get("field_path")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default(),
             undeclared: data
                 .get("undeclared")
                 .and_then(|v| serde_json::from_value(v.clone()).ok()),
@@ -3029,6 +3037,7 @@ fn wanted(only: Option<&Vec<lsp::CodeActionKind>>, kind: &lsp::CodeActionKind) -
 /// suggestion in `data`), or for the diagnostics in the range when it names
 /// none; and, when asked for, `source.fixAll.opentide`, every suggestion of
 /// the document at once (P2.4, P3.4).
+// unproved(library): lsp-types' edits, one for each finding
 fn handle_code_action(
     session: &mut Session,
     params: lsp::CodeActionParams,
@@ -3050,6 +3059,7 @@ fn handle_code_action(
             .map(|d| Finding {
                 diagnostic: lsp_diagnostic(session, root, &path, d),
                 code: d.code.clone(),
+                field_path: d.field_path.clone().unwrap_or_default(),
                 suggestion: d.suggestion.clone(),
                 undeclared: d.undeclared.clone(),
             })
@@ -3131,6 +3141,7 @@ fn handle_code_action(
             }));
         }
         actions.extend(declare_actions(session, &uri, &findings));
+        actions.extend(allow_actions(session, &uri, &findings));
     }
     if wanted(only, &fix_all_kind())
         && let Some(action) = fix_all(session, &uri)
@@ -3138,6 +3149,81 @@ fn handle_code_action(
         actions.push(action);
     }
     Some(actions)
+}
+
+/// "Allow {code} with a comment" for each finding that a comment can accept
+/// (`specs/linting.md`, "Allow comments"). The author writes the reason after
+/// it: until then `allow_reason_missing` stands beside the finding.
+// unproved(library): saphyr-parser reads the text; where the comment goes is `insertion`'s answer
+fn allow_actions(
+    session: &Session,
+    uri: &lsp::Uri,
+    findings: &[Finding],
+) -> Vec<lsp::CodeActionOrCommand> {
+    let Some(doc) = session.docs.get(uri.as_str()) else {
+        return Vec::new();
+    };
+    if findings.is_empty() || doc.language != LanguageId::TideYaml {
+        return Vec::new();
+    }
+    let Ok(document) = opentide_schema::node::load(&doc.text) else {
+        return Vec::new();
+    };
+    let (levels, file) = session.levels_of(uri.as_str(), doc);
+    let mut seen = BTreeSet::new();
+    let mut actions = Vec::new();
+    for finding in findings {
+        let line = finding.diagnostic.range.start.line as usize + 1;
+        let severity = finding.diagnostic.severity;
+        let accepted = levels.accepts(
+            Some(&file),
+            &Shown {
+                code: &finding.code,
+                note: severity != Some(lsp::DiagnosticSeverity::WARNING),
+                field_path: &finding.field_path,
+                line,
+                error: severity == Some(lsp::DiagnosticSeverity::ERROR),
+            },
+        );
+        // One comment covers every finding of a code on its line.
+        if !accepted || !seen.insert((line, &finding.code)) {
+            continue;
+        }
+        let Some(insertion) = allow::insertion(&document, line, &finding.code) else {
+            continue;
+        };
+        let at = insertion_position(&doc.text, &insertion);
+        actions.push(lsp::CodeActionOrCommand::CodeAction(lsp::CodeAction {
+            title: format!("Allow {} with a comment", finding.code),
+            kind: Some(lsp::CodeActionKind::QUICKFIX),
+            diagnostics: Some(vec![finding.diagnostic.clone()]),
+            edit: Some(lsp::WorkspaceEdit {
+                changes: Some(HashMap::from([(
+                    uri.clone(),
+                    vec![lsp::TextEdit {
+                        range: lsp_range(Range::new(at, at)),
+                        new_text: insertion.text,
+                    }],
+                )])),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }));
+    }
+    actions
+}
+
+/// Where `insertion` goes in `text`, in LSP's lines and UTF-16 columns.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "LSP positions are u32: a document of more than 4 billion lines is not one an editor holds"
+)]
+// unproved(no-decision): the UTF-16 units of the characters before the column, added up
+fn insertion_position(text: &str, insertion: &allow::Insertion) -> Position {
+    let line = opentide_core::text::lines(text).nth(insertion.line - 1);
+    let before = line.unwrap_or_default().chars().take(insertion.column - 1);
+    let units: usize = before.map(char::len_utf16).sum();
+    Position::new(insertion.line as u32 - 1, units as u32)
 }
 
 /// lint's file-name finding, whose suggestion is the file name the object

@@ -7,7 +7,9 @@
 use std::path::{Path, PathBuf};
 
 use opentide_workspace::lint::plan::{Part, Plan, Planned};
-use opentide_workspace::lint::{Changed, LintCheck, LintOptions, NO_COMMITS_ADVICE, Skipped};
+use opentide_workspace::lint::{
+    AllowedFinding, Changed, LintCheck, LintOptions, NO_COMMITS_ADVICE, Skipped,
+};
 use opentide_workspace::{FileSystem as _, OsFs};
 
 use super::findings::{self, diagnostic};
@@ -175,16 +177,17 @@ fn run_lint(
 }
 
 /// The envelope a lint run reports, before any rendering.
+// unproved(no-decision): the fields of the lint's report, copied into the envelope's
 fn base_report(lint: &opentide_workspace::lint::LintReport) -> Report {
     // `payload()`'s order, with each finding's keys in its own order.
     let data: Object = lint
         .payload()
         .into_iter()
         .map(|(key, value)| {
-            let value = if key == "findings" {
-                super::json(&lint.findings)
-            } else {
-                super::json(&value)
+            let value = match key {
+                "findings" => super::json(&lint.findings),
+                "allowed" => super::json(&lint.allowed),
+                _ => super::json(&value),
             };
             (key.to_owned(), value)
         })
@@ -263,6 +266,22 @@ fn skipped_text(skipped: &[Skipped]) -> String {
             "skipped: override {} ({}): {}\n",
             entry.name,
             entry.codes.join(", "),
+            entry.reason
+        ));
+    }
+    text
+}
+
+/// What the comments allow, a line each (`--verbose`).
+// unproved(no-promise): the wording of a line for each entry
+fn allowed_text(allowed: &[AllowedFinding]) -> String {
+    let mut text = String::new();
+    for entry in allowed {
+        text.push_str(&format!(
+            "allowed: {} at {}:{}: {}\n",
+            entry.finding.code(),
+            entry.finding.path(),
+            entry.comment_line,
             entry.reason
         ));
     }
@@ -348,8 +367,16 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
         .map(|finding| diagnostic(&finding.diagnostic))
         .collect();
     if format != ReportFormat::Text {
+        let mut listed = diagnostics.clone();
+        if format == ReportFormat::Sarif {
+            // SARIF has a place for them; no other report shows one.
+            listed.extend(lint.allowed.iter().map(|allowed| Diagnostic {
+                allowed: Some(allowed.reason.clone()),
+                ..diagnostic(&allowed.finding.diagnostic)
+            }));
+        }
         let text =
-            findings::report(format, &diagnostics, COMMAND, cx.version, cx.env).unwrap_or_default();
+            findings::report(format, &listed, COMMAND, cx.version, cx.env).unwrap_or_default();
         if let Some(output) = &args.output {
             if let Err(error) = findings::write_report(output, cx.cwd, &text) {
                 return Report::error(
@@ -375,6 +402,9 @@ pub fn run(args: &Args, cx: &Context<'_>) -> Report {
     report.body.push(Block::Raw(text));
     if terminal.verbose && !lint.skipped.is_empty() {
         report.body.push(Block::Raw(skipped_text(&lint.skipped)));
+    }
+    if terminal.verbose && !lint.allowed.is_empty() {
+        report.body.push(Block::Raw(allowed_text(&lint.allowed)));
     }
     let outcome = lint.outcome.clone().unwrap_or_else(|| lint.message.clone());
     let published = findings::publish(

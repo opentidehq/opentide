@@ -220,6 +220,7 @@ impl From<Check> for opentide_workspace::validate::Check {
 }
 
 impl From<Check2> for opentide_workspace::lint::LintCheck {
+    // unproved(no-decision): one name for each name
     fn from(check: Check2) -> Self {
         match check {
             Check2::Filenames => Self::Filenames,
@@ -227,6 +228,7 @@ impl From<Check2> for opentide_workspace::lint::LintCheck {
             Check2::Recommended => Self::Recommended,
             Check2::Placeholders => Self::Placeholders,
             Check2::Queries => Self::Queries,
+            Check2::Rules => Self::Rules,
         }
     }
 }
@@ -433,6 +435,8 @@ pub enum Check2 {
     Placeholders,
     #[value(name = "queries")]
     Queries,
+    #[value(name = "rules")]
+    Rules,
 }
 
 /// The values of `Ci`, as the command line spells them.

@@ -1,0 +1,52 @@
+code = "allow_unused"
+title = "A comment with nothing to allow"
+why = "A comment left behind hides the next finding of that lint, one that nobody has looked at."
+how = "A `# opentide:allow` comment covers no finding of a code it names: the finding is gone, or the comment is on another line. Not reported when the lint did not run there, because it is `off` or `--check` left it out. It is a note, and prints only with `--verbose`."
+fix = "Delete the code from the comment, or the whole comment when it names no other. If the finding is still there, move the comment to its line, or for a query to the key that holds it (`query: |`)."
+ignore = "The finding comes and goes, for example with the tables that `visibility.toml` declares."
+
+[[finds]]
+language = "yaml"
+note = "The query names one table, so nothing is left to allow."
+text = '''
+name: Example
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000001
+  schema: rule::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+  author: analyst@example.com
+  organisation:
+    uuid: 00000000-0000-4000-8009-000000000001
+    name: Example
+configurations:
+  sentinel:
+    status: PRODUCTION
+    query: |  # opentide:allow kql_wildcard_table -- every event table is wanted
+      SecurityEvent | where EventID == 4688
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The comment covers a finding."
+text = '''
+name: Example
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000001
+  schema: rule::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+  author: analyst@example.com
+  organisation:
+    uuid: 00000000-0000-4000-8009-000000000001
+    name: Example
+configurations:
+  sentinel:
+    status: PRODUCTION
+    query: |  # opentide:allow kql_wildcard_table -- every event table is wanted
+      union Security* | where EventID == 4688
+'''

@@ -210,6 +210,9 @@ pub use offsets::{CharOffsets, block_text, scalar_end, value_start};
 /// Byte offsets the parser's marks turn into, proved with Verus (#2612).
 mod offsets;
 
+pub use comments::Comment;
+mod comments;
+
 pub mod repair;
 pub mod scalar;
 pub mod span_map;

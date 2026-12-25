@@ -109,6 +109,7 @@ async function call(ws, operation) {
         path: r.path,
         checks: r.checks,
         findings: r.findings,
+        allowed: r.allowed,
         status: r.status,
         message: r.message,
         exit_code: r.exitCode,

@@ -91,7 +91,7 @@ main()
 
 `validate` returns `checks`, `report` and `summary` as `validate --json` writes them, with `failed` and `exitCode`. The options are the command's flags: `check`, `files`, `uuids`, `types`, `strict` and `queries`.
 
-`lint` runs without `--fix`. Its `findings` and `summary` are those of `lint --json`.
+`lint` runs without `--fix`. Its `findings`, `allowed` and `summary` are those of `lint --json`.
 
 ## Read the catalogue and coverage
 

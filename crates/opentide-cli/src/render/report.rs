@@ -368,6 +368,13 @@ pub fn sarif_report(
         if let Some(fixes) = sarif_fixes(diagnostic, &path) {
             result.push(("fixes", fixes));
         }
+        if let Some(reason) = &diagnostic.allowed {
+            let suppression = Json::object([
+                ("kind", Json::str("inSource")),
+                ("justification", Json::str(reason)),
+            ]);
+            result.push(("suppressions", Json::Array(vec![suppression])));
+        }
         if diagnostic.severity == Severity::Advisory {
             // SARIF has no such level: the property tells it from a note.
             let level = Json::str(diagnostic.severity.as_str());

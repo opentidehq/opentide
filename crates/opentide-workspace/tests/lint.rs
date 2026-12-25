@@ -105,7 +105,8 @@ mod lint {
                 LintCheck::Metadata,
                 LintCheck::Recommended,
                 LintCheck::Placeholders,
-                LintCheck::Queries
+                LintCheck::Queries,
+                LintCheck::Rules
             ]
         );
     }
@@ -245,7 +246,7 @@ mod lint {
         assert_eq!(
             json(&report.findings[0]),
             format!(
-                r#"{{"check":"filenames","severity":"warning","path":"objects/rules/rule-0001.yaml","yaml_line":null,"uuid":"{U1}","expected":"objects/rules/sentinel-kql-rule.yaml","message":"Filename \"rule-0001.yaml\" does not match slugify(name)=\"sentinel-kql-rule\"","code":"filename_mismatch","field_path":[],"line":null,"column":null,"end_line":null,"end_column":null,"help":"rename it to objects/rules/sentinel-kql-rule.yaml (https://opentide.org/docs/cli/lint-rules/filename_mismatch/)","fix":null,"explain":"opentide explain filename_mismatch","group":"hygiene","level_from":"default","assumes":[]}}"#
+                r#"{{"check":"filenames","severity":"warning","path":"objects/rules/rule-0001.yaml","yaml_line":0,"uuid":"{U1}","expected":"objects/rules/sentinel-kql-rule.yaml","message":"Filename \"rule-0001.yaml\" does not match slugify(name)=\"sentinel-kql-rule\"","code":"filename_mismatch","field_path":[],"line":1,"column":null,"end_line":1,"end_column":null,"help":"rename it to objects/rules/sentinel-kql-rule.yaml (https://opentide.org/docs/cli/lint-rules/filename_mismatch/)","fix":null,"explain":"opentide explain filename_mismatch","group":"hygiene","level_from":"default","assumes":[]}}"#
             )
         );
         // The text for a person shows the step alone.
@@ -720,6 +721,9 @@ mod lint {
             (codes::REVIEWED_BEFORE_MODIFIED, LintCheck::Metadata),
             (codes::RECOMMENDED, LintCheck::Recommended),
             (codes::PLACEHOLDER, LintCheck::Placeholders),
+            (codes::ALLOW_REASON_MISSING, LintCheck::Rules),
+            (codes::ALLOW_CODE_UNKNOWN, LintCheck::Rules),
+            (codes::ALLOW_UNUSED, LintCheck::Rules),
         ];
         let mut listed: Vec<&str> = opentide_workspace::lint::LINT_CODES.to_vec();
         let mut mapped: Vec<&str> = CATALOGUE
@@ -1378,6 +1382,7 @@ mod lint {
                 "findings",
                 "count",
                 "fixed",
+                "allowed",
                 "skipped",
                 "unmatched"
             ]

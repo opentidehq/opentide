@@ -22,6 +22,7 @@
 //! - [`resolver`]: the level of a finding, for every host;
 //! - [`lints`]: the catalogue of lints;
 //! - [`pages`]: the documentation page of each lint;
+//! - [`allow`]: the comment that accepts one finding of a lint;
 //! - [`lint`]: `lint.toml`, its `[lint]` tables checked in a fixed order.
 //!
 //! `$NAME` placeholders stay strings: resolving them is the connectors' work
@@ -30,6 +31,7 @@
 //! The module is I/O-free: a host reads the files and hands their text over.
 //! The bundled defaults are compiled in ([`bundled`]).
 
+pub mod allow;
 pub mod backtest;
 pub mod bundled;
 pub mod checks;
@@ -59,12 +61,13 @@ use serde::Serialize;
 pub mod codes {
     pub use crate::error::codes::{CONFIG_PARSE, MISSING_FIELD, SCHEMA_VALIDATION, UNKNOWN_KEY};
     pub use opentide_core::codes::{
-        BACKTEST_DUPLICATE_NAME, BACKTEST_EMPTY_CONDITIONS, BACKTEST_EXCEPTION_EXPIRED,
-        BACKTEST_EXCEPTION_INCOMPLETE, BACKTEST_EXCEPTION_OVERLAP, BACKTEST_EXCEPTION_STALE,
-        BACKTEST_EXCEPTION_TOO_LONG, BACKTEST_MISSING_KEY, BACKTEST_PEAK_BELOW_MEAN,
-        BACKTEST_UNKNOWN_SELECTOR, LINT_CODE_TWICE, LINT_CODE_WITHOUT_EFFECT, LINT_DUPLICATE_NAME,
-        LINT_EMPTY_CONDITIONS, LINT_INVALID_VALUE, LINT_MISSING_KEY, LINT_UNKNOWN_CODE,
-        LINT_UNKNOWN_KEY, LINT_UNKNOWN_SELECTOR, TENANT_DUPLICATE_NAME, TENANT_NAME_PADDED,
+        ALLOW_CODE_UNKNOWN, ALLOW_REASON_MISSING, ALLOW_UNUSED, BACKTEST_DUPLICATE_NAME,
+        BACKTEST_EMPTY_CONDITIONS, BACKTEST_EXCEPTION_EXPIRED, BACKTEST_EXCEPTION_INCOMPLETE,
+        BACKTEST_EXCEPTION_OVERLAP, BACKTEST_EXCEPTION_STALE, BACKTEST_EXCEPTION_TOO_LONG,
+        BACKTEST_MISSING_KEY, BACKTEST_PEAK_BELOW_MEAN, BACKTEST_UNKNOWN_SELECTOR, LINT_CODE_TWICE,
+        LINT_CODE_WITHOUT_EFFECT, LINT_DUPLICATE_NAME, LINT_EMPTY_CONDITIONS, LINT_INVALID_VALUE,
+        LINT_MISSING_KEY, LINT_UNKNOWN_CODE, LINT_UNKNOWN_KEY, LINT_UNKNOWN_SELECTOR,
+        TENANT_DUPLICATE_NAME, TENANT_NAME_PADDED,
     };
     /// A key `[tenants.backtest]` does not take (`native_jobs` off Datadog, a setting).
     pub const BACKTEST_UNKNOWN_KEY: &str = "backtest_unknown_key";

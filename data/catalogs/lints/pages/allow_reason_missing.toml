@@ -1,0 +1,52 @@
+code = "allow_reason_missing"
+title = "No reason given"
+why = "The comment allows nothing, so the finding is still reported. Without a reason, nobody can judge later whether the exception still holds."
+how = "A `# opentide:allow` comment names no code, or has no text after `--`. It is reported at the comment."
+fix = "End the comment with two dashes and why the finding is fine here: `# opentide:allow kql_wildcard_table -- every event table is wanted`. If there is no reason, change the rule and delete the comment."
+ignore = "Never. The comment does nothing as it is."
+
+[[finds]]
+language = "yaml"
+note = "The comment says what it allows, not why."
+text = '''
+name: Example
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000001
+  schema: rule::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+  author: analyst@example.com
+  organisation:
+    uuid: 00000000-0000-4000-8009-000000000001
+    name: Example
+configurations:
+  sentinel:
+    status: PRODUCTION
+    query: |  # opentide:allow kql_wildcard_table
+      union Security* | where EventID == 4688
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The reason follows two dashes."
+text = '''
+name: Example
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000001
+  schema: rule::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+  author: analyst@example.com
+  organisation:
+    uuid: 00000000-0000-4000-8009-000000000001
+    name: Example
+configurations:
+  sentinel:
+    status: PRODUCTION
+    query: |  # opentide:allow kql_wildcard_table -- every event table is wanted
+      union Security* | where EventID == 4688
+'''

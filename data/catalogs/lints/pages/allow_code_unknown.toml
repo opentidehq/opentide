@@ -1,0 +1,52 @@
+code = "allow_code_unknown"
+title = "A code that is no lint"
+why = "The comment does not cover the finding you meant, so the finding is still reported."
+how = "A `# opentide:allow` comment names something that is not the code of a lint. The name is misspelt, is a group such as `performance`, is retired, or is a code that only `opentide validate` reports: no comment allows an error. The other codes of the comment still count."
+fix = "Write the code as the finding shows it, one for each lint: `# opentide:allow kql_wildcard_table, kql_leading_wildcard -- <reason>`."
+ignore = "Never. Correct the name or delete it."
+
+[[finds]]
+language = "yaml"
+note = "The code has a typo."
+text = '''
+name: Example
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000001
+  schema: rule::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+  author: analyst@example.com
+  organisation:
+    uuid: 00000000-0000-4000-8009-000000000001
+    name: Example
+configurations:
+  sentinel:
+    status: PRODUCTION
+    query: |  # opentide:allow kql_wildcard_tabel -- every event table is wanted
+      union Security* | where EventID == 4688
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The code is the one the finding shows."
+text = '''
+name: Example
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000001
+  schema: rule::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+  author: analyst@example.com
+  organisation:
+    uuid: 00000000-0000-4000-8009-000000000001
+    name: Example
+configurations:
+  sentinel:
+    status: PRODUCTION
+    query: |  # opentide:allow kql_wildcard_table -- every event table is wanted
+      union Security* | where EventID == 4688
+'''

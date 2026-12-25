@@ -1705,7 +1705,7 @@ fn lint_reports_a_misspelt_carbon_black_field() {
             )
         })
         .collect();
-    let help = "did you mean \"process_name\"?";
+    let help = "did you mean \"process_name\"? (https://opentide.org/docs/cli/lint-rules/cbc_unknown_field/)";
     assert_eq!(
         found,
         [("warning", 29, help), ("warning", 37, help)],
