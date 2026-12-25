@@ -35,6 +35,10 @@ workspace("other").SecurityEvent | where EventID == 1
 SecurityEvent | where Account in ((_GetWatchlist("vip") | project SearchKey))
 {"alert":null,"context":["columns::watchlist::vip"],"language":"kql","mir":"1.0","once":["set::1"],"plans":{"main":{"at":[16,77],"input":{"at":[0,13],"input":{"name":"SecurityEvent","node":"source"},"node":"map","set":[["Account",{"args":[{"field":"Account"},{"const":""}],"call":"coalesce"}]]},"node":"filter","where":{"at":[22,77],"missing":false,"op":"eq","test":{"at":[22,29],"field":"Account"},"values":[{"column":"SearchKey","scalar":{"node":"ref","plan":"set::1"}}],"written":"in"}},"set::1":{"aggs":[{"agg":"set","elements":"each","name":"SearchKey","of":{"field":"SearchKey"}}],"input":{"at":[58,75],"input":{"at":[35,55],"columns":["Account","SearchKey"],"name":"watchlist::vip","node":"reference"},"keep":["SearchKey"],"node":"map","set":[]},"keys":[],"node":"group","on_empty":"row"}},"profile":"kql/1"}
 
+## a star before a search's test
+SecurityEvent | search * and Account == "ann"
+{"alert":null,"language":"kql","mir":"1.0","plans":{"main":{"at":[16,45],"input":{"at":[0,13],"input":{"name":"SecurityEvent","node":"source"},"node":"map","set":[["Account",{"args":[{"field":"Account"},{"const":""}],"call":"coalesce"}]]},"node":"filter","where":{"at":[29,45],"missing":false,"op":"eq","test":{"at":[29,36],"field":"Account"},"values":[{"at":[40,45],"const":"ann"}],"written":"=="}}},"profile":"kql/1"}
+
 ## FileProfile keeps the rows past its limit
 DeviceFileEvents
 | project FileName, SHA1

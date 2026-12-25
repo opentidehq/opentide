@@ -116,9 +116,11 @@ pub(super) fn let_value(p: &mut P<'_>) {
 }
 
 /// Whether a function definition starts here: `(...) {`, or `view(...) {`.
+/// `view()` is one whatever follows it, as Kusto reads it.
 fn at_function_definition(p: &P<'_>) -> bool {
     let open = usize::from(p.current() == K::IDENT && p.nth_text(0) == "view");
-    p.nth(open) == K::L_PAREN && p.nth(p.after_group(open)) == K::L_BRACE
+    p.nth(open) == K::L_PAREN
+        && ((open == 1 && p.nth(2) == K::R_PAREN) || p.nth(p.after_group(open)) == K::L_BRACE)
 }
 
 /// Whether the value starts, past its opening parentheses, with `dynamic` or
@@ -140,7 +142,8 @@ fn is_tabular(p: &P<'_>) -> bool {
         )
     };
     match p.nth(0) {
-        K::L_PAREN => p.paren_is_tabular(0),
+        // `(a) / 2` is a value, though `(a)` alone is a table.
+        K::L_PAREN => p.paren_is_tabular(0) && !p.value_goes_on(p.after_group(0)),
         K::PRINT_KW
         | K::UNION_KW
         | K::DATATABLE_KW
@@ -190,14 +193,14 @@ fn function_definition(p: &mut P<'_>) {
     p.done(m, K::FUNCTION_DEFINITION);
 }
 
-/// `name: type = default`
+/// `name: type = default`, the default a literal.
 pub(super) fn parameter(p: &mut P<'_>) {
     let m = p.start();
     p.expect_name_at(Place::Declared);
     p.expect(K::COLON);
     type_(p);
     if p.eat(K::EQ) {
-        expr::expr(p);
+        expr::literal(p, "the default of a parameter");
     }
     p.done(m, K::PARAMETER);
 }
