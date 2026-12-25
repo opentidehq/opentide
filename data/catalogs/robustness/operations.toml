@@ -1,0 +1,1293 @@
+# Audit events with the same effect.
+# Read by crates/opentide-analysis/src/robustness.rs, for the evasion lints (specs/evasion.md, "The lists").
+# README.md in this folder says what each key means and how a row changes.
+
+[[sets]]
+name = "Attach a managed policy"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["AttachUserPolicy", "AttachRolePolicy", "AttachGroupPolicy"]
+also = [
+    "PutUserPolicy", "PutRolePolicy", "PutGroupPolicy", "CreatePolicyVersion",
+    "SetDefaultPolicyVersion", "AddUserToGroup",
+]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsidentityandaccessmanagementiam.html",
+]
+note = "An inline policy or a new version of an attached policy gives the same rights"
+
+[[sets]]
+name = "Write an inline policy"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["PutUserPolicy", "PutRolePolicy", "PutGroupPolicy"]
+also = ["AttachUserPolicy", "AttachRolePolicy", "AttachGroupPolicy", "CreatePolicyVersion"]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsidentityandaccessmanagementiam.html",
+]
+
+[[sets]]
+name = "Take a policy away"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["DetachUserPolicy", "DetachRolePolicy", "DetachGroupPolicy"]
+also = ["DeleteUserPolicy", "DeleteRolePolicy", "DeleteGroupPolicy", "DeletePolicy"]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsidentityandaccessmanagementiam.html",
+]
+
+[[sets]]
+name = "Change a managed policy"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["CreatePolicyVersion", "SetDefaultPolicyVersion"]
+also = ["CreatePolicy"]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsidentityandaccessmanagementiam.html",
+]
+
+[[sets]]
+name = "Remove a permissions boundary"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["DeleteUserPermissionsBoundary", "DeleteRolePermissionsBoundary"]
+also = ["PutUserPermissionsBoundary", "PutRolePermissionsBoundary"]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsidentityandaccessmanagementiam.html",
+]
+
+[[sets]]
+name = "Give a user a new way to sign in"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["CreateAccessKey", "CreateLoginProfile"]
+also = [
+    "UpdateLoginProfile", "CreateServiceSpecificCredential", "UploadSSHPublicKey",
+    "UploadSigningCertificate", "ResetServiceSpecificCredential", "UpdateAccessKey",
+]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsidentityandaccessmanagementiam.html",
+]
+
+[[sets]]
+name = "Remove MFA"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["DeactivateMFADevice", "DeleteVirtualMFADevice"]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsidentityandaccessmanagementiam.html",
+]
+
+[[sets]]
+name = "Trust another identity provider"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["CreateSAMLProvider", "CreateOpenIDConnectProvider"]
+also = [
+    "UpdateSAMLProvider", "AddClientIDToOpenIDConnectProvider",
+    "UpdateOpenIDConnectProviderThumbprint", "CreateTrustAnchor",
+]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsidentityandaccessmanagementiam.html",
+]
+
+[[sets]]
+name = "Get temporary credentials"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["AssumeRole", "AssumeRoleWithSAML", "AssumeRoleWithWebIdentity"]
+also = [
+    "GetSessionToken", "GetFederationToken", "AssumeRoot", "GetRoleCredentials", "CreateSession",
+]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_awssecuritytokenservice.html",
+]
+
+[[sets]]
+name = "Blind CloudTrail"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["StopLogging", "DeleteTrail"]
+also = [
+    "UpdateTrail", "PutEventSelectors", "PutInsightSelectors", "DeleteEventDataStore",
+    "StopEventDataStoreIngestion", "PutBucketLifecycle", "DeleteBucketPolicy",
+]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_awscloudtrail.html",
+]
+note = "PutEventSelectors can leave the trail running and record nothing"
+
+[[sets]]
+name = "Blind AWS Config"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["StopConfigurationRecorder", "DeleteConfigurationRecorder", "DeleteDeliveryChannel"]
+also = [
+    "DeleteConfigRule", "PutConfigurationRecorder", "DeleteConfigurationAggregator",
+    "DeleteRetentionConfiguration",
+]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsconfig.html"]
+
+[[sets]]
+name = "Blind GuardDuty"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["DeleteDetector", "UpdateDetector"]
+also = [
+    "StopMonitoringMembers", "DisassociateMembers", "DeleteMembers",
+    "DisassociateFromAdministratorAccount", "DisassociateFromMasterAccount", "CreateFilter",
+    "CreateIPSet", "UpdateIPSet", "DeletePublishingDestination", "ArchiveFindings",
+]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonguardduty.html",
+]
+note = "A filter that archives findings hides them without switching anything off"
+
+[[sets]]
+name = "Blind Security Hub"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["DisableSecurityHub", "DisableSecurityHubV2"]
+also = [
+    "BatchUpdateFindings", "BatchUpdateFindingsV2", "BatchDisableStandards", "DisassociateMembers",
+    "DeleteInsight", "UpdateFindings",
+]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_awssecurityhub.html",
+]
+
+[[sets]]
+name = "Blind the network logs"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["DeleteFlowLogs"]
+also = ["DeleteLogGroup", "DeleteLogStream", "PutRetentionPolicy", "DeleteResolverQueryLogConfig"]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonec2.html"]
+
+[[sets]]
+name = "Silence an alarm"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["DeleteAlarms", "DisableAlarmActions"]
+also = ["PutMetricAlarm", "SetAlarmState", "DeleteRule", "DisableRule", "RemoveTargets"]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazoncloudwatch.html",
+]
+
+[[sets]]
+name = "Delete stored logs"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["DeleteLogGroup", "DeleteLogStream"]
+also = ["PutRetentionPolicy"]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazoncloudwatchlogs.html",
+]
+
+[[sets]]
+name = "Remove a web firewall"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["DeleteWebACL", "DisassociateWebACL"]
+also = ["DeleteRule", "DeleteRuleGroup", "UpdateWebACL", "DeleteLoggingConfiguration"]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_awswafv2.html"]
+
+[[sets]]
+name = "Open a security group"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["AuthorizeSecurityGroupIngress"]
+also = [
+    "ModifySecurityGroupRules", "AuthorizeSecurityGroupEgress", "ModifyInstanceAttribute",
+    "ModifyNetworkInterfaceAttribute", "AuthorizeDBSecurityGroupIngress",
+]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonec2.html"]
+note = "ModifySecurityGroupRules changes a rule in place"
+
+[[sets]]
+name = "Change a network ACL"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["CreateNetworkAclEntry", "ReplaceNetworkAclEntry"]
+also = ["DeleteNetworkAclEntry", "CreateNetworkAcl", "ReplaceNetworkAclAssociation"]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonec2.html"]
+
+[[sets]]
+name = "Change a route"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["CreateRoute", "ReplaceRoute"]
+also = ["DeleteRoute", "CreateRouteTable", "ReplaceRouteTableAssociation", "AssociateRouteTable"]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonec2.html"]
+
+[[sets]]
+name = "Share a disk or database copy"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["ModifySnapshotAttribute"]
+also = [
+    "ModifyDBSnapshotAttribute", "ModifyDBClusterSnapshotAttribute", "ModifyImageAttribute",
+    "CopySnapshot", "CreateStoreImageTask", "ExportImage", "CreateInstanceExportTask",
+    "AuthorizeSnapshotAccess",
+]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonec2.html"]
+
+[[sets]]
+name = "Take an image out"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["ExportImage", "CreateInstanceExportTask"]
+also = ["CreateStoreImageTask", "ModifyImageAttribute", "CopyImage"]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonec2.html"]
+
+[[sets]]
+name = "Read or change user data"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["ModifyInstanceAttribute"]
+also = [
+    "DescribeInstanceAttribute", "RunInstances", "CreateLaunchTemplate",
+    "CreateLaunchTemplateVersion",
+]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonec2.html"]
+
+[[sets]]
+name = "Start machines"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["RunInstances"]
+also = [
+    "StartInstances", "RequestSpotInstances", "RequestSpotFleet", "CreateFleet",
+    "CreateAutoScalingGroup", "UpdateAutoScalingGroup",
+]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonec2.html"]
+
+[[sets]]
+name = "Get a key onto a machine"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["CreateKeyPair", "ImportKeyPair"]
+also = ["SendSSHPublicKey", "SendSerialConsoleSSHPublicKey"]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonec2.html"]
+
+[[sets]]
+name = "Open a shell on a machine"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["SendCommand", "StartSession"]
+also = [
+    "ResumeSession", "CreateAssociation", "StartAutomationExecution", "SendSSHPublicKey",
+    "ExecuteCommand",
+]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_awssystemsmanager.html",
+]
+
+[[sets]]
+name = "Read a secret"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["GetSecretValue"]
+also = [
+    "BatchGetSecretValue", "GetParameter", "GetParameters", "GetParametersByPath",
+    "GetParameterHistory", "Decrypt",
+]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_awssecretsmanager.html",
+]
+
+[[sets]]
+name = "Read a parameter"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["GetParameter", "GetParameters"]
+also = ["GetParametersByPath", "GetParameterHistory"]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_awssystemsmanager.html",
+]
+
+[[sets]]
+name = "List a bucket"
+log = "aws_cloudtrail"
+relation = "same"
+names = 1
+core = ["ListObjects", "ListObjectsV2"]
+also = ["ListObjectVersions"]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazons3.html"]
+
+[[sets]]
+name = "Copy an object"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["GetObject", "CopyObject"]
+also = ["SelectObjectContent", "UploadPartCopy", "CreateJob", "PutBucketReplication"]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazons3.html"]
+
+[[sets]]
+name = "Open a bucket"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["PutBucketPolicy", "PutBucketAcl"]
+also = [
+    "DeleteBucketPolicy", "DeletePublicAccessBlock", "PutPublicAccessBlock", "PutObjectAcl",
+    "PutAccessPointPolicy", "PutBucketWebsite", "PutBucketCors",
+]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazons3.html"]
+
+[[sets]]
+name = "Delete data"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["DeleteObject", "DeleteObjects"]
+also = [
+    "DeleteBucket", "PutBucketLifecycle", "PutBucketLifecycleConfiguration",
+    "PutLifecycleConfiguration", "PutBucketVersioning",
+]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazons3.html"]
+
+[[sets]]
+name = "Make a key unusable"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["DisableKey", "ScheduleKeyDeletion"]
+also = ["DeleteImportedKeyMaterial", "PutKeyPolicy", "DeleteAlias", "RevokeGrant", "RetireGrant"]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_awskeymanagementservice.html",
+]
+
+[[sets]]
+name = "Change a database"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["ModifyDBInstance", "ModifyDBCluster"]
+also = ["ResetDBParameterGroup", "ModifyDBParameterGroup", "ModifyDBClusterParameterGroup"]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonrds.html"]
+
+[[sets]]
+name = "Delete a database"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["DeleteDBInstance", "DeleteDBCluster"]
+also = [
+    "DeleteGlobalCluster", "DeleteDBSnapshot", "DeleteDBClusterSnapshot",
+    "DeleteDBInstanceAutomatedBackup",
+]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonrds.html"]
+
+[[sets]]
+name = "Restore a copy"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["RestoreDBInstanceFromDBSnapshot"]
+also = [
+    "RestoreDBInstanceToPointInTime", "RestoreDBInstanceFromS3", "RestoreDBClusterFromSnapshot",
+    "RestoreDBClusterToPointInTime", "StartExportTask",
+]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonrds.html"]
+
+[[sets]]
+name = "Delete a backup"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["DeleteRecoveryPoint", "DeleteBackupVault"]
+also = [
+    "DeleteBackupPlan", "DeleteBackupVaultLockConfiguration", "DisassociateRecoveryPoint",
+    "UpdateRecoveryPointLifecycle", "DeleteSnapshot",
+]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsbackup.html"]
+
+[[sets]]
+name = "Change a function"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["UpdateFunctionCode", "UpdateFunctionConfiguration"]
+also = [
+    "CreateFunction", "PublishLayerVersion", "PublishVersion", "UpdateAlias",
+    "CreateEventSourceMapping", "AddPermission",
+]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_awslambda.html"]
+note = "CloudTrail adds a date to these names, for example UpdateFunctionCode20150331v2. Match the start"
+
+[[sets]]
+name = "Expose a function"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["CreateFunctionUrlConfig"]
+also = ["UpdateFunctionUrlConfig", "AddPermission"]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_awslambda.html"]
+
+[[sets]]
+name = "Run a function"
+log = "aws_cloudtrail"
+relation = "same"
+names = 1
+core = ["Invoke", "InvokeAsync"]
+also = ["InvokeWithResponseStream"]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_awslambda.html"]
+
+[[sets]]
+name = "Call a model"
+log = "aws_cloudtrail"
+relation = "same"
+names = 1
+core = ["InvokeModel", "Converse"]
+also = [
+    "InvokeModelWithResponseStream", "ConverseStream", "InvokeModelWithBidirectionalStream",
+    "StartAsyncInvoke", "CreateModelInvocationJob",
+]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonbedrock.html",
+]
+
+[[sets]]
+name = "Blind Bedrock"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["DeleteModelInvocationLoggingConfiguration"]
+also = ["PutModelInvocationLoggingConfiguration", "DeleteGuardrail", "UpdateGuardrail"]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonbedrock.html",
+]
+
+[[sets]]
+name = "Send mail"
+log = "aws_cloudtrail"
+relation = "same"
+names = 1
+core = ["SendEmail", "SendRawEmail"]
+also = [
+    "SendBulkEmail", "SendTemplatedEmail", "SendBulkTemplatedEmail", "SendCustomVerificationEmail",
+]
+sources = ["https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonses.html"]
+
+[[sets]]
+name = "Leave the organization's guard rails"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["LeaveOrganization", "RemoveAccountFromOrganization"]
+also = ["DetachPolicy", "DeletePolicy", "DisablePolicyType", "UpdatePolicy", "MoveAccount"]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsorganizations.html",
+]
+
+[[sets]]
+name = "Give access through Identity Center"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["CreateAccountAssignment"]
+also = [
+    "AttachManagedPolicyToPermissionSet", "PutInlinePolicyToPermissionSet",
+    "ProvisionPermissionSet", "CreateGroupMembership",
+    "AttachCustomerManagedPolicyReferenceToPermissionSet",
+]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsiamidentitycenter.html",
+]
+
+[[sets]]
+name = "Give access to a cluster"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["CreateAccessEntry", "AssociateAccessPolicy"]
+also = ["UpdateAccessEntry", "UpdateClusterConfig", "AssociateIdentityProviderConfig"]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonelastickubernetesservice.html",
+]
+
+[[sets]]
+name = "Change an image"
+log = "aws_cloudtrail"
+relation = "job"
+names = 2
+core = ["PutImage"]
+also = [
+    "BatchDeleteImage", "SetRepositoryPolicy", "PutRegistryPolicy", "PutReplicationConfiguration",
+    "PutLifecyclePolicy",
+]
+sources = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonelasticcontainerregistry.html",
+]
+
+[[sets]]
+name = "Give a directory role"
+log = "entra_audit"
+relation = "job"
+names = 2
+core = ["Add member to role", "Add eligible member to role"]
+also = [
+    "Add member to role completed (PIM activation)",
+    "Add member to role in PIM requested (permanent)",
+    "Add member to role in PIM requested (timebound)",
+    "Add eligible member to role in PIM requested (permanent)",
+    "Add eligible member to role in PIM requested (timebound)",
+    "Add eligible member to role in PIM completed (timebound)",
+    "Add eligible member to role in PIM completed (permanent)",
+    "Add member to role outside of PIM (permanent)", "Add scoped member to role",
+]
+sources = [
+    "https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities",
+]
+note = "PIM writes its own names for the same change"
+
+[[sets]]
+name = "Give an application a credential"
+log = "entra_audit"
+relation = "same"
+names = 1
+core = [
+    "Add service principal credentials", "Update application – Certificates and secrets management",
+]
+also = ["Update application", "Update service principal"]
+sources = [
+    "https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities",
+    "https://learn.microsoft.com/en-us/security/operations/incident-response-playbook-compromised-malicious-app",
+]
+
+[[sets]]
+name = "Give an application rights"
+log = "entra_audit"
+relation = "job"
+names = 2
+core = ["Add delegated permission grant", "Add app role assignment to service principal"]
+also = [
+    "Consent to application", "Add app role assignment grant to user", "Update application",
+    "Add OAuth2PermissionGrant",
+]
+sources = [
+    "https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities",
+]
+
+[[sets]]
+name = "Take ownership of an application"
+log = "entra_audit"
+relation = "job"
+names = 2
+core = ["Add owner to application", "Add owner to service principal"]
+also = ["Add owner to group"]
+sources = [
+    "https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities",
+]
+
+[[sets]]
+name = "Weaken conditional access"
+log = "entra_audit"
+relation = "job"
+names = 2
+core = ["Update conditional access policy", "Delete conditional access policy"]
+also = [
+    "Add conditional access policy", "Update named location", "Add named location",
+    "Delete named location", "Update policy",
+]
+sources = [
+    "https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities",
+]
+
+[[sets]]
+name = "Change a user's sign-in methods"
+log = "entra_audit"
+relation = "job"
+names = 2
+core = ["User registered security info", "Admin registered security info"]
+also = [
+    "User deleted security info", "Admin deleted security info",
+    "User changed default security info", "Admin updated security info",
+    "User updated security info", "Update user", "Disable Strong Authentication",
+    "Add Windows Hello for Business credential", "Add Passkey (device-bound) security key",
+]
+sources = [
+    "https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities",
+]
+
+[[sets]]
+name = "Set a password"
+log = "entra_audit"
+relation = "job"
+names = 2
+core = ["Reset user password", "Reset password (by admin)"]
+also = [
+    "Change user password", "Change password (self-service)", "Reset password (self-service)",
+    "Update user",
+]
+sources = [
+    "https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities",
+    "https://learn.microsoft.com/en-us/purview/audit-log-activities",
+]
+
+[[sets]]
+name = "Federate a domain"
+log = "entra_audit"
+relation = "job"
+names = 2
+core = ["Set domain authentication", "Set federation settings on domain"]
+also = ["Add unverified domain", "Add verified domain", "Verify domain", "Update domain"]
+sources = [
+    "https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities",
+]
+
+[[sets]]
+name = "Bring in a device"
+log = "entra_audit"
+relation = "job"
+names = 2
+core = ["Add device", "Register device"]
+also = ["Add registered owner to device", "Add registered users to device", "Update device"]
+sources = [
+    "https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities",
+]
+
+[[sets]]
+name = "Bring in a guest"
+log = "entra_audit"
+relation = "job"
+names = 2
+core = ["Invite external user"]
+also = [
+    "Add user", "Redeem external user invite", "Create user",
+    "Invite external user with reset invitation status",
+]
+sources = [
+    "https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities",
+]
+
+[[sets]]
+name = "Hide or forward mail with a rule"
+log = "m365_audit"
+relation = "job"
+names = 2
+core = ["New-InboxRule", "Set-InboxRule"]
+also = [
+    "UpdateInboxRules", "Enable-InboxRule", "Set-Mailbox", "New-TransportRule", "Set-TransportRule",
+    "Set-MailboxJunkEmailConfiguration",
+]
+sources = [
+    "https://learn.microsoft.com/en-us/powershell/module/exchange/new-inboxrule",
+    "https://learn.microsoft.com/en-us/powershell/module/exchange/set-inboxrule",
+]
+note = "Outlook on the desktop logs UpdateInboxRules"
+
+[[sets]]
+name = "Reroute mail for everyone"
+log = "m365_audit"
+relation = "job"
+names = 2
+core = ["New-TransportRule", "Set-TransportRule"]
+also = [
+    "Enable-TransportRule", "Disable-TransportRule", "Remove-TransportRule", "New-JournalRule",
+    "New-InboundConnector", "New-OutboundConnector", "Set-OutboundConnector", "Set-RemoteDomain",
+]
+sources = [
+    "https://learn.microsoft.com/en-us/powershell/module/exchange/new-transportrule",
+    "https://learn.microsoft.com/en-us/powershell/module/exchange/set-transportrule",
+]
+
+[[sets]]
+name = "Open a mailbox to someone"
+log = "m365_audit"
+relation = "job"
+names = 2
+core = ["Add-MailboxPermission"]
+also = [
+    "Add-RecipientPermission", "Add-MailboxFolderPermission", "Set-MailboxFolderPermission",
+    "Set-Mailbox", "AddFolderPermissions", "ModifyFolderPermissions", "Add-RoleGroupMember",
+    "New-ManagementRoleAssignment",
+]
+sources = ["https://learn.microsoft.com/en-us/powershell/module/exchange/add-mailboxpermission"]
+
+[[sets]]
+name = "Blind the audit log"
+log = "m365_audit"
+relation = "job"
+names = 2
+core = ["Set-AdminAuditLogConfig", "Set-MailboxAuditBypassAssociation"]
+also = ["Set-Mailbox", "Set-OrganizationConfig", "Remove-UnifiedAuditLogRetentionPolicy"]
+sources = [
+    "https://learn.microsoft.com/en-us/powershell/module/exchange/set-adminauditlogconfig",
+    "https://learn.microsoft.com/en-us/powershell/module/exchange/set-mailboxauditbypassassociation",
+]
+
+[[sets]]
+name = "Weaken mail protection"
+log = "m365_audit"
+relation = "job"
+names = 2
+core = [
+    "Disable-AntiPhishRule", "Disable-SafeLinksRule", "Disable-SafeAttachmentRule",
+    "Disable-MalwareFilterRule",
+]
+also = [
+    "Remove-AntiPhishRule", "Remove-AntiPhishPolicy", "Remove-SafeLinksRule",
+    "Remove-SafeLinksPolicy", "Remove-SafeAttachmentRule", "Remove-SafeAttachmentPolicy",
+    "Remove-MalwareFilterRule", "Remove-MalwareFilterPolicy", "Set-HostedContentFilterPolicy",
+    "Set-HostedConnectionFilterPolicy", "Set-DkimSigningConfig", "New-TenantAllowBlockListItems",
+]
+sources = ["https://learn.microsoft.com/en-us/powershell/module/exchange/"]
+
+[[sets]]
+name = "Delete mail"
+log = "m365_audit"
+relation = "job"
+names = 2
+core = ["HardDelete", "SoftDelete"]
+also = ["MoveToDeletedItems", "Remove-MailboxExportRequest", "New-ComplianceSearchAction"]
+sources = ["https://learn.microsoft.com/en-us/purview/audit-mailboxes"]
+
+[[sets]]
+name = "Send mail as someone else"
+log = "m365_audit"
+relation = "job"
+names = 2
+core = ["SendAs", "SendOnBehalf"]
+also = ["Send"]
+sources = ["https://learn.microsoft.com/en-us/purview/audit-mailboxes"]
+
+[[sets]]
+name = "Take files"
+log = "m365_audit"
+relation = "job"
+names = 2
+core = ["FileDownloaded"]
+also = [
+    "FileSyncDownloadedFull", "FileSyncDownloadedPartial", "FileAccessed", "FileCopied",
+    "FilePreviewed", "FileAccessedExtended",
+]
+sources = ["https://learn.microsoft.com/en-us/purview/audit-log-activities"]
+note = "A sync client logs FileSyncDownloadedFull"
+
+[[sets]]
+name = "Share files outside"
+log = "m365_audit"
+relation = "job"
+names = 2
+core = ["AnonymousLinkCreated", "SharingInvitationCreated"]
+also = [
+    "SecureLinkCreated", "AddedToSecureLink", "CompanyLinkCreated", "SharingSet",
+    "AnonymousLinkUpdated", "AddedToGroup",
+]
+sources = ["https://learn.microsoft.com/en-us/purview/audit-log-activities"]
+
+[[sets]]
+name = "Run a command on a machine"
+log = "azure_activity"
+relation = "job"
+names = 2
+core = ["Microsoft.Compute/virtualMachines/runCommand/action"]
+also = [
+    "Microsoft.Compute/virtualMachines/runCommands/write",
+    "Microsoft.Compute/virtualMachines/extensions/write",
+    "Microsoft.Compute/virtualMachineScaleSets/virtualMachines/runCommand/action",
+    "Microsoft.Compute/virtualMachineScaleSets/extensions/write",
+    "Microsoft.HybridCompute/machines/extensions/write",
+    "Microsoft.HybridCompute/machines/runCommands/write",
+    "Microsoft.SerialConsole/serialPorts/connect/action",
+    "Microsoft.Automation/automationAccounts/jobs/write",
+]
+sources = ["https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/compute"]
+
+[[sets]]
+name = "Give a role"
+log = "azure_activity"
+relation = "job"
+names = 2
+core = ["Microsoft.Authorization/roleAssignments/write"]
+also = [
+    "Microsoft.Authorization/elevateAccess/Action", "Microsoft.Authorization/roleDefinitions/write",
+    "Microsoft.Authorization/roleEligibilityScheduleRequests/write",
+    "Microsoft.Authorization/roleAssignmentScheduleRequests/write",
+]
+sources = [
+    "https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/management-and-governance",
+]
+
+[[sets]]
+name = "Read storage keys"
+log = "azure_activity"
+relation = "job"
+names = 2
+core = ["Microsoft.Storage/storageAccounts/listKeys/action"]
+also = [
+    "Microsoft.Storage/storageAccounts/regenerateKey/action",
+    "Microsoft.Storage/storageAccounts/listAccountSas/action",
+    "Microsoft.Storage/storageAccounts/listServiceSas/action",
+]
+sources = ["https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/storage"]
+
+[[sets]]
+name = "Blind Azure"
+log = "azure_activity"
+relation = "job"
+names = 2
+core = ["Microsoft.Insights/diagnosticSettings/delete"]
+also = [
+    "Microsoft.Insights/diagnosticSettings/write",
+    "Microsoft.Network/networkWatchers/flowLogs/delete", "Microsoft.Network/networkWatchers/delete",
+    "Microsoft.OperationalInsights/workspaces/delete",
+    "Microsoft.EventHub/namespaces/eventhubs/delete", "Microsoft.EventHub/namespaces/delete",
+]
+sources = ["https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/monitor"]
+
+[[sets]]
+name = "Take a disk"
+log = "azure_activity"
+relation = "job"
+names = 2
+core = ["Microsoft.Compute/disks/beginGetAccess/action"]
+also = [
+    "Microsoft.Compute/snapshots/beginGetAccess/action", "Microsoft.Compute/snapshots/write",
+    "Microsoft.Compute/restorePointCollections/restorePoints/retrieveSasUris/action",
+]
+sources = ["https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/compute"]
+
+[[sets]]
+name = "Read a vault"
+log = "azure_key_vault"
+relation = "job"
+names = 2
+core = ["SecretGet", "KeyGet", "CertificateGet"]
+also = [
+    "SecretList", "KeyList", "CertificateList", "VaultGet", "SecretBackup", "KeyBackup",
+    "SecretListVersions", "KeyDecrypt", "KeyUnwrap",
+]
+sources = ["https://learn.microsoft.com/en-us/azure/key-vault/general/logging"]
+
+[[sets]]
+name = "Get a service account's credential"
+log = "gcp_audit"
+relation = "job"
+names = 2
+core = ["google.iam.admin.v1.CreateServiceAccountKey"]
+also = [
+    "google.iam.admin.v1.UploadServiceAccountKey", "GenerateAccessToken", "GenerateIdToken",
+    "SignBlob", "SignJwt",
+]
+sources = ["https://cloud.google.com/iam/docs/audit-logging"]
+
+[[sets]]
+name = "Give a role"
+log = "gcp_audit"
+relation = "job"
+names = 2
+core = ["SetIamPolicy"]
+also = [
+    "google.iam.admin.v1.CreateRole", "google.iam.admin.v1.UpdateRole",
+    "google.iam.admin.v1.SetIAMPolicy",
+]
+sources = ["https://cloud.google.com/iam/docs/audit-logging"]
+
+[[sets]]
+name = "Change the firewall"
+log = "gcp_audit"
+relation = "same"
+names = 1
+core = ["v1.compute.firewalls.insert", "v1.compute.firewalls.patch"]
+also = [
+    "beta.compute.firewalls.insert", "v1.compute.firewalls.update",
+    "v1.compute.firewallPolicies.addRule", "v1.compute.firewallPolicies.patchRule",
+    "v1.compute.networkFirewallPolicies.addRule", "google.appengine.v1.Firewall.CreateIngressRule",
+]
+sources = ["https://cloud.google.com/compute/docs/logging/audit-logging"]
+note = "The version at the front changes: v1, beta, alpha. Match the end"
+
+[[sets]]
+name = "Blind Google Cloud"
+log = "gcp_audit"
+relation = "job"
+names = 2
+core = [
+    "google.logging.v2.ConfigServiceV2.DeleteSink", "google.logging.v2.ConfigServiceV2.UpdateSink",
+]
+also = [
+    "google.logging.v2.ConfigServiceV2.DeleteBucket",
+    "google.logging.v2.ConfigServiceV2.UpdateBucket",
+    "google.logging.v2.ConfigServiceV2.CreateExclusion",
+    "google.logging.v2.ConfigServiceV2.UpdateExclusion",
+    "google.logging.v2.LoggingServiceV2.DeleteLog",
+]
+sources = ["https://cloud.google.com/logging/docs/audit-logging"]
+
+[[sets]]
+name = "Write an object"
+log = "kubernetes_audit"
+relation = "job"
+level = "lookup"
+core = ["create", "update", "patch"]
+also = ["deletecollection"]
+sources = ["https://kubernetes.io/docs/reference/access-authn-authz/authorization/"]
+note = "kubectl apply sends a patch when the object exists"
+
+[[sets]]
+name = "Read objects"
+log = "kubernetes_audit"
+relation = "job"
+level = "lookup"
+core = ["get", "list"]
+also = ["watch"]
+sources = ["https://kubernetes.io/docs/reference/access-authn-authz/authorization/"]
+note = "A list or a watch returns every secret in full"
+
+[[sets]]
+name = "Get into a pod"
+log = "kubernetes_audit"
+relation = "job"
+names = 2
+core = ["pods/exec", "pods/attach"]
+also = ["pods/portforward", "pods/ephemeralcontainers", "nodes/proxy", "pods/proxy"]
+sources = [
+    "https://kubernetes.io/docs/reference/access-authn-authz/authorization/",
+    "https://kubernetes.io/docs/reference/command-line-tools-reference/feature-gates/",
+]
+
+[[sets]]
+name = "Start a pod"
+log = "kubernetes_audit"
+relation = "job"
+names = 2
+core = ["pods", "deployments"]
+also = ["daemonsets", "statefulsets", "replicasets", "jobs", "cronjobs", "replicationcontrollers"]
+sources = ["https://kubernetes.io/docs/reference/access-authn-authz/authorization/"]
+note = "Each of these creates pods"
+
+[[sets]]
+name = "Give rights"
+log = "kubernetes_audit"
+relation = "job"
+names = 2
+core = ["rolebindings", "clusterrolebindings"]
+also = ["roles", "clusterroles", "serviceaccounts/token"]
+sources = [
+    "https://kubernetes.io/docs/reference/access-authn-authz/authorization/",
+    "https://kubernetes.io/docs/reference/access-authn-authz/rbac/",
+]
+
+[[sets]]
+name = "Take code"
+log = "github_audit"
+relation = "job"
+names = 2
+core = ["git.clone"]
+also = ["git.fetch", "repo.download_zip", "repo.create", "private_repository_forking.enable"]
+sources = [
+    "https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/audit-log-events-for-your-organization",
+]
+
+[[sets]]
+name = "Change a sign-on policy"
+log = "okta_system"
+relation = "job"
+names = 2
+core = ["application.policy.sign_on.update", "application.policy.sign_on.rule.delete"]
+also = [
+    "policy.rule.update", "policy.rule.delete", "policy.rule.deactivate",
+    "policy.lifecycle.deactivate", "policy.lifecycle.delete",
+    "application.policy.sign_on.deny_access",
+]
+sources = ["https://developer.okta.com/docs/reference/api/event-types/"]
+
+[[sets]]
+name = "Give admin rights"
+log = "okta_system"
+relation = "job"
+names = 2
+core = ["user.account.privilege.grant"]
+also = [
+    "group.privilege.grant", "iam.resourceset.bindings.add", "app.oauth2.client.privilege.grant",
+]
+sources = ["https://developer.okta.com/docs/reference/api/event-types/"]
+
+[[sets]]
+name = "Remove a factor"
+log = "okta_system"
+relation = "job"
+names = 2
+core = ["user.mfa.factor.deactivate", "user.mfa.factor.reset_all"]
+also = ["user.mfa.factor.suspend", "system.mfa.factor.deactivate", "user.mfa.factor.update"]
+sources = ["https://developer.okta.com/docs/reference/api/event-types/"]
+
+[[sets]]
+name = "Install a service"
+log = "windows_event_log"
+relation = "same"
+level = "lookup"
+core = ["7045", "4697"]
+sources = [
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4697",
+    "https://attack.mitre.org/techniques/T1569/002/",
+]
+note = "7045 is in System and 4697 in Security"
+
+[[sets]]
+name = "Create or change a task"
+log = "windows_event_log"
+relation = "job"
+names = 2
+core = ["4698"]
+also = ["4702", "4700", "106", "140"]
+sources = [
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4698",
+]
+note = "4702 is an update. 106 and 140 are in the TaskScheduler log"
+
+[[sets]]
+name = "Remove a task"
+log = "windows_event_log"
+relation = "job"
+names = 2
+core = ["4699"]
+also = ["141"]
+sources = [
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4699",
+]
+
+[[sets]]
+name = "Open an object"
+log = "windows_event_log"
+relation = "job"
+names = 2
+core = ["4656", "4663"]
+also = ["4658", "4661", "4662"]
+sources = [
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4663",
+]
+
+[[sets]]
+name = "Add a member to a group"
+log = "windows_event_log"
+relation = "same"
+names = 1
+core = ["4728", "4732", "4756"]
+also = ["4746", "4751", "4761"]
+sources = [
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/audit-security-group-management",
+]
+note = "Global, local and universal groups each have their own number. The second row is for distribution groups"
+
+[[sets]]
+name = "Create a group"
+log = "windows_event_log"
+relation = "same"
+names = 1
+core = ["4727", "4731", "4754"]
+also = ["4744", "4749", "4759"]
+sources = [
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/audit-security-group-management",
+]
+
+[[sets]]
+name = "Set a password"
+log = "windows_event_log"
+relation = "job"
+names = 2
+core = ["4723", "4724"]
+also = ["4738"]
+sources = [
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4724",
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4723",
+]
+note = "4723 is a user's own change and 4724 a reset"
+
+[[sets]]
+name = "Clear a log"
+log = "windows_event_log"
+relation = "same"
+names = 1
+core = ["1102", "104"]
+also = ["517"]
+sources = [
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-1102",
+]
+note = "1102 is for the Security log and 104 for the others"
+
+[[sets]]
+name = "Fail to sign in"
+log = "windows_event_log"
+relation = "job"
+names = 2
+core = ["4625"]
+also = ["4771", "4776", "4768"]
+sources = [
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4625",
+]
+note = "Kerberos and NTLM failures on a domain controller have numbers of their own"
+
+[[sets]]
+name = "Use someone else's credentials"
+log = "windows_event_log"
+relation = "job"
+names = 2
+core = ["4648"]
+also = ["4624"]
+sources = [
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4648",
+]
+
+[[sets]]
+name = "Add a firewall rule"
+log = "windows_event_log"
+relation = "same"
+names = 1
+core = ["2004"]
+also = ["2071", "2097", "4946"]
+sources = [
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4946",
+]
+note = "2071 and 2097 are the same event on Windows 11"
+
+[[sets]]
+name = "Reach a share"
+log = "windows_event_log"
+relation = "job"
+names = 2
+core = ["5140", "5145"]
+sources = [
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-5145",
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-5140",
+]
+
+[[sets]]
+name = "Change a directory object"
+log = "windows_event_log"
+relation = "job"
+names = 2
+core = ["5136"]
+also = ["5137", "5138", "5139", "5141"]
+sources = [
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-5136",
+]
+
+[[sets]]
+name = "Start a process"
+log = "windows_event_log"
+relation = "same"
+level = "lookup"
+core = ["4688", "1"]
+sources = [
+    "https://learn.microsoft.com/sysinternals/downloads/sysmon",
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4688",
+]
+note = "1 is Sysmon's"
+
+[[sets]]
+name = "Reach into another process"
+log = "windows_event_log"
+relation = "job"
+names = 2
+core = ["8", "10"]
+also = ["25"]
+sources = ["https://learn.microsoft.com/sysinternals/downloads/sysmon"]
+note = "Sysmon: remote thread, process access and process tampering"
+
+[[sets]]
+name = "Change the registry"
+log = "windows_event_log"
+relation = "job"
+names = 2
+core = ["12", "13"]
+also = ["14", "4657"]
+sources = ["https://learn.microsoft.com/sysinternals/downloads/sysmon"]
+note = "Sysmon: key created, value set, renamed"
+
+[[sets]]
+name = "Subscribe to WMI"
+log = "windows_event_log"
+relation = "job"
+names = 2
+core = ["19", "20", "21"]
+also = ["5861"]
+sources = ["https://learn.microsoft.com/sysinternals/downloads/sysmon"]
+
+[[sets]]
+name = "Blocked by AppLocker"
+log = "windows_event_log"
+relation = "same"
+names = 1
+core = ["8004", "8007"]
+also = ["8003", "8006", "8022", "8025"]
+sources = [
+    "https://learn.microsoft.com/windows/security/application-security/application-control/app-control-for-business/applocker/using-event-viewer-with-applocker",
+]
+
+[[sets]]
+name = "Defender found something"
+log = "windows_event_log"
+relation = "job"
+names = 2
+core = ["1116"]
+also = ["1117", "1006", "1007", "1015", "1118", "1119"]
+sources = [
+    "https://learn.microsoft.com/defender-endpoint/troubleshoot-microsoft-defender-antivirus",
+]
+
+[[sets]]
+name = "Defender switched off"
+log = "windows_event_log"
+relation = "job"
+names = 2
+core = ["5001"]
+also = ["5004", "5007", "5010", "5012", "5013"]
+sources = [
+    "https://learn.microsoft.com/defender-endpoint/troubleshoot-microsoft-defender-antivirus",
+]
+
+[[sets]]
+name = "Sign in by remote desktop"
+log = "windows_event_log"
+relation = "job"
+names = 2
+core = ["21", "25"]
+also = ["1149", "22", "4778", "4624"]
+sources = [
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4778",
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4624",
+]
+
+[[sets]]
+name = "Ask for a ticket"
+log = "windows_event_log"
+relation = "job"
+names = 2
+core = ["4768", "4769"]
+also = ["4770"]
+sources = [
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4769",
+]

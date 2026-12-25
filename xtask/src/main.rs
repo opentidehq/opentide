@@ -87,6 +87,12 @@ enum Cmd {
         #[command(subcommand)]
         command: xtask::vocab::Cmd,
     },
+    /// The lists of the evasion lints (data/catalogs/robustness): their rules,
+    /// and what is new in their sources
+    Robustness {
+        #[command(subcommand)]
+        command: xtask::robustness::Cmd,
+    },
     /// Check every model field's description against its row in the field
     /// tables of the specifications checkout
     ///
@@ -275,6 +281,10 @@ fn main() -> ExitCode {
         Cmd::Bench(args) => xtask::bench::main(args),
         Cmd::Throughput(args) => xtask::throughput::main(&args),
         Cmd::Vocab { command } => xtask::vocab::main(&command),
+        Cmd::Robustness { command } => verdict(
+            "robustness",
+            xtask::robustness::run(&xtask::corpus::cli::repo_root(), &command),
+        ),
         Cmd::SpecFields(args) => xtask::spec_fields::main(&args),
         Cmd::Stubs(args) => xtask::stubs::main(&args),
         Cmd::Fuzz { command } => status("fuzz", xtask::fuzz::run(&command)),

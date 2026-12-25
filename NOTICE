@@ -291,6 +291,18 @@ of musl libc (MIT, Copyright (c) 2005-2020 Rich Felker, et al.), cloudlibc
 web zip carries that folder, and each release attaches them as
 WASI-LIBC-LICENSES.txt.
 
+PowerShell (the options and aliases in data/catalogs/robustness/spellings.toml,
+read from PowerShell/PowerShell by `cargo xtask robustness sync`)
+Copyright (c) Microsoft Corporation.
+Licensed under the MIT License (data/catalogs/robustness/LICENSE-PowerShell.txt).
+Names only, with each form an option can be shortened to.
+
+botocore (the AWS operations in data/catalogs/robustness/operations.toml are
+checked against boto/botocore's service models)
+Copyright 2012-2022 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+Licensed under the Apache License, Version 2.0. Names of operations only;
+no file of botocore is included.
+
 The licence and notice files cited above (data/catalogs/...) ship beside this
 file at those paths in the wheel, each crate, each npm package of
 @opentide/opentide and the web zip; each release also attaches them, one

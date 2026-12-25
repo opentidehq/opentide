@@ -1,0 +1,852 @@
+# The ways to write one option or command.
+# Read by crates/opentide-analysis/src/robustness.rs, for the evasion lints (specs/evasion.md, "The lists").
+# README.md in this folder says what each key means and how a row changes.
+
+# PowerShell accepts each of these characters before an option.
+prefixes = ["-", "–", "—", "―", "/"]
+# `options` and `aliases` are read from PowerShell's source at this commit, by `cargo xtask robustness sync`.
+powershell = "6460b241f9291c850a0df92000b3544191739748"
+
+[[options]]
+name = "-encodedcommand"
+forms = [
+    "e", "en", "enc", "enco", "encod", "encode", "encoded", "encodedc", "encodedco", "encodedcom",
+    "encodedcomm", "encodedcomma", "encodedcomman", "encodedcommand", "ec",
+]
+
+[[options]]
+name = "-encodedarguments"
+forms = [
+    "encodeda", "encodedar", "encodedarg", "encodedargu", "encodedargum", "encodedargume",
+    "encodedargumen", "encodedargument", "encodedarguments", "ea",
+]
+
+[[options]]
+name = "-command"
+forms = ["c", "co", "com", "comm", "comma", "comman", "command"]
+
+[[options]]
+name = "-commandwithargs"
+forms = ["commandwithargs", "cwa"]
+
+[[options]]
+name = "-executionpolicy"
+forms = [
+    "ex", "exe", "exec", "execu", "execut", "executi", "executio", "execution", "executionp",
+    "executionpo", "executionpol", "executionpoli", "executionpolic", "executionpolicy", "ep",
+]
+
+[[options]]
+name = "-file"
+forms = ["f", "fi", "fil", "file"]
+
+[[options]]
+name = "-windowstyle"
+forms = [
+    "w", "wi", "win", "wind", "windo", "window", "windows", "windowst", "windowsty", "windowstyl",
+    "windowstyle",
+]
+
+[[options]]
+name = "-noprofile"
+forms = ["nop", "nopr", "nopro", "noprof", "noprofi", "noprofil", "noprofile"]
+
+[[options]]
+name = "-noninteractive"
+forms = [
+    "noni", "nonin", "nonint", "noninte", "noninter", "nonintera", "noninterac", "noninteract",
+    "noninteracti", "noninteractiv", "noninteractive",
+]
+
+[[options]]
+name = "-noexit"
+forms = ["noe", "noex", "noexi", "noexit"]
+
+[[options]]
+name = "-nologo"
+forms = ["nol", "nolo", "nolog", "nologo"]
+
+[[options]]
+name = "-inputformat"
+forms = [
+    "inp", "inpu", "input", "inputf", "inputfo", "inputfor", "inputform", "inputforma",
+    "inputformat", "if",
+]
+
+[[options]]
+name = "-outputformat"
+forms = [
+    "o", "ou", "out", "outp", "outpu", "output", "outputf", "outputfo", "outputfor", "outputform",
+    "outputforma", "outputformat", "of",
+]
+
+[[options]]
+name = "-version"
+forms = ["v", "ve", "ver", "vers", "versi", "versio", "version"]
+
+[[options]]
+name = "-sta"
+forms = ["sta"]
+
+[[options]]
+name = "-mta"
+forms = ["mta"]
+
+[[options]]
+name = "-configurationname"
+forms = [
+    "config", "configu", "configur", "configura", "configurat", "configurati", "configuratio",
+    "configuration", "configurationn", "configurationna", "configurationnam", "configurationname",
+]
+
+[[options]]
+name = "-configurationfile"
+forms = ["configurationfile"]
+
+[[options]]
+name = "-custompipename"
+forms = [
+    "cus", "cust", "custo", "custom", "customp", "custompi", "custompip", "custompipe",
+    "custompipen", "custompipena", "custompipenam", "custompipename",
+]
+
+[[options]]
+name = "-workingdirectory"
+forms = [
+    "wo", "wor", "work", "worki", "workin", "working", "workingd", "workingdi", "workingdir",
+    "workingdire", "workingdirec", "workingdirect", "workingdirecto", "workingdirector",
+    "workingdirectory", "wd",
+]
+
+[[options]]
+name = "-settingsfile"
+forms = ["settings", "settingsf", "settingsfi", "settingsfil", "settingsfile"]
+
+[[options]]
+name = "-interactive"
+forms = [
+    "i", "in", "int", "inte", "inter", "intera", "interac", "interact", "interacti", "interactiv",
+    "interactive",
+]
+
+[[options]]
+name = "-login"
+forms = ["l", "lo", "log", "logi", "login"]
+
+[[options]]
+name = "-help"
+forms = ["h", "he", "hel", "help"]
+
+[[aliases]]
+command = "Add-Content"
+forms = ["ac"]
+
+[[aliases]]
+command = "Clear-Content"
+forms = ["clc"]
+
+[[aliases]]
+command = "Clear-History"
+forms = ["clhy"]
+
+[[aliases]]
+command = "Clear-Host"
+forms = ["clear", "cls"]
+
+[[aliases]]
+command = "Clear-Item"
+forms = ["cli"]
+
+[[aliases]]
+command = "Clear-ItemProperty"
+forms = ["clp"]
+
+[[aliases]]
+command = "Clear-Variable"
+forms = ["clv"]
+
+[[aliases]]
+command = "Compare-Object"
+forms = ["compare", "diff"]
+
+[[aliases]]
+command = "Connect-PSSession"
+forms = ["cnsn"]
+
+[[aliases]]
+command = "Convert-Path"
+forms = ["cvpa"]
+
+[[aliases]]
+command = "Copy-Item"
+forms = ["copy", "cp", "cpi"]
+
+[[aliases]]
+command = "Copy-ItemProperty"
+forms = ["cpp"]
+
+[[aliases]]
+command = "Disable-PSBreakpoint"
+forms = ["dbp"]
+
+[[aliases]]
+command = "Disconnect-PSSession"
+forms = ["dnsn"]
+
+[[aliases]]
+command = "Enable-PSBreakpoint"
+forms = ["ebp"]
+
+[[aliases]]
+command = "Enter-PSSession"
+forms = ["etsn"]
+
+[[aliases]]
+command = "Exit-PSSession"
+forms = ["exsn"]
+
+[[aliases]]
+command = "Export-Alias"
+forms = ["epal"]
+
+[[aliases]]
+command = "Export-Csv"
+forms = ["epcsv"]
+
+[[aliases]]
+command = "Export-PSSession"
+forms = ["epsn"]
+
+[[aliases]]
+command = "ForEach-Object"
+forms = ["%", "foreach"]
+
+[[aliases]]
+command = "Format-Custom"
+forms = ["fc"]
+
+[[aliases]]
+command = "Format-List"
+forms = ["fl"]
+
+[[aliases]]
+command = "Format-Table"
+forms = ["ft"]
+
+[[aliases]]
+command = "Format-Wide"
+forms = ["fw"]
+
+[[aliases]]
+command = "Get-Alias"
+forms = ["gal"]
+
+[[aliases]]
+command = "Get-ChildItem"
+forms = ["dir", "gci", "ls"]
+
+[[aliases]]
+command = "Get-Command"
+forms = ["gcm"]
+
+[[aliases]]
+command = "Get-Content"
+forms = ["cat", "gc", "type"]
+
+[[aliases]]
+command = "Get-Error"
+forms = ["gerr"]
+
+[[aliases]]
+command = "Get-History"
+forms = ["ghy", "h", "history"]
+
+[[aliases]]
+command = "Get-Item"
+forms = ["gi"]
+
+[[aliases]]
+command = "Get-ItemProperty"
+forms = ["gp"]
+
+[[aliases]]
+command = "Get-ItemPropertyValue"
+forms = ["gpv"]
+
+[[aliases]]
+command = "Get-Job"
+forms = ["gjb"]
+
+[[aliases]]
+command = "Get-Location"
+forms = ["gl", "pwd"]
+
+[[aliases]]
+command = "Get-Member"
+forms = ["gm"]
+
+[[aliases]]
+command = "Get-Module"
+forms = ["gmo"]
+
+[[aliases]]
+command = "Get-PSBreakpoint"
+forms = ["gbp"]
+
+[[aliases]]
+command = "Get-PSCallStack"
+forms = ["gcs"]
+
+[[aliases]]
+command = "Get-PSDrive"
+forms = ["gdr"]
+
+[[aliases]]
+command = "Get-PSSession"
+forms = ["gsn"]
+
+[[aliases]]
+command = "Get-Process"
+forms = ["gps", "ps"]
+
+[[aliases]]
+command = "Get-Service"
+forms = ["gsv"]
+
+[[aliases]]
+command = "Get-Unique"
+forms = ["gu"]
+
+[[aliases]]
+command = "Get-Variable"
+forms = ["gv"]
+
+[[aliases]]
+command = "Get-WmiObject"
+forms = ["gwmi"]
+
+[[aliases]]
+command = "Group-Object"
+forms = ["group"]
+
+[[aliases]]
+command = "Import-Alias"
+forms = ["ipal"]
+
+[[aliases]]
+command = "Import-Csv"
+forms = ["ipcsv"]
+
+[[aliases]]
+command = "Import-Module"
+forms = ["ipmo"]
+
+[[aliases]]
+command = "Import-PSSession"
+forms = ["ipsn"]
+
+[[aliases]]
+command = "Invoke-Command"
+forms = ["icm"]
+
+[[aliases]]
+command = "Invoke-Expression"
+forms = ["iex"]
+
+[[aliases]]
+command = "Invoke-History"
+forms = ["ihy", "r"]
+
+[[aliases]]
+command = "Invoke-Item"
+forms = ["ii"]
+
+[[aliases]]
+command = "Invoke-RestMethod"
+forms = ["irm"]
+
+[[aliases]]
+command = "Invoke-WMIMethod"
+forms = ["iwmi"]
+
+[[aliases]]
+command = "Invoke-WebRequest"
+forms = ["curl", "iwr", "wget"]
+
+[[aliases]]
+command = "Measure-Object"
+forms = ["measure"]
+
+[[aliases]]
+command = "Move-Item"
+forms = ["mi", "move", "mv"]
+
+[[aliases]]
+command = "Move-ItemProperty"
+forms = ["mp"]
+
+[[aliases]]
+command = "New-Alias"
+forms = ["nal"]
+
+[[aliases]]
+command = "New-Item"
+forms = ["ni"]
+
+[[aliases]]
+command = "New-Module"
+forms = ["nmo"]
+
+[[aliases]]
+command = "New-PSDrive"
+forms = ["mount", "ndr"]
+
+[[aliases]]
+command = "New-PSSession"
+forms = ["nsn"]
+
+[[aliases]]
+command = "New-PSSessionConfigurationFile"
+forms = ["npssc"]
+
+[[aliases]]
+command = "New-Variable"
+forms = ["nv"]
+
+[[aliases]]
+command = "Out-GridView"
+forms = ["ogv"]
+
+[[aliases]]
+command = "Out-Host"
+forms = ["oh"]
+
+[[aliases]]
+command = "Pop-Location"
+forms = ["popd"]
+
+[[aliases]]
+command = "Push-Location"
+forms = ["pushd"]
+
+[[aliases]]
+command = "Receive-Job"
+forms = ["rcjb"]
+
+[[aliases]]
+command = "Receive-PSSession"
+forms = ["rcsn"]
+
+[[aliases]]
+command = "Remove-Item"
+forms = ["del", "erase", "rd", "ri", "rm", "rmdir"]
+
+[[aliases]]
+command = "Remove-ItemProperty"
+forms = ["rp"]
+
+[[aliases]]
+command = "Remove-Job"
+forms = ["rjb"]
+
+[[aliases]]
+command = "Remove-Module"
+forms = ["rmo"]
+
+[[aliases]]
+command = "Remove-PSBreakpoint"
+forms = ["rbp"]
+
+[[aliases]]
+command = "Remove-PSDrive"
+forms = ["rdr"]
+
+[[aliases]]
+command = "Remove-PSSession"
+forms = ["rsn"]
+
+[[aliases]]
+command = "Remove-Variable"
+forms = ["rv"]
+
+[[aliases]]
+command = "Remove-WMIObject"
+forms = ["rwmi"]
+
+[[aliases]]
+command = "Rename-Item"
+forms = ["ren", "rni"]
+
+[[aliases]]
+command = "Rename-ItemProperty"
+forms = ["rnp"]
+
+[[aliases]]
+command = "Resolve-Path"
+forms = ["rvpa"]
+
+[[aliases]]
+command = "Resume-Job"
+forms = ["rujb"]
+
+[[aliases]]
+command = "Select-Object"
+forms = ["select"]
+
+[[aliases]]
+command = "Select-String"
+forms = ["sls"]
+
+[[aliases]]
+command = "Set-Alias"
+forms = ["sal"]
+
+[[aliases]]
+command = "Set-Content"
+forms = ["sc"]
+
+[[aliases]]
+command = "Set-Item"
+forms = ["si"]
+
+[[aliases]]
+command = "Set-ItemProperty"
+forms = ["sp"]
+
+[[aliases]]
+command = "Set-Location"
+forms = ["cd", "chdir", "sl"]
+
+[[aliases]]
+command = "Set-PSBreakpoint"
+forms = ["sbp"]
+
+[[aliases]]
+command = "Set-Variable"
+forms = ["set", "sv"]
+
+[[aliases]]
+command = "Set-WMIInstance"
+forms = ["swmi"]
+
+[[aliases]]
+command = "Show-Command"
+forms = ["shcm"]
+
+[[aliases]]
+command = "Sort-Object"
+forms = ["sort"]
+
+[[aliases]]
+command = "Start-Job"
+forms = ["sajb"]
+
+[[aliases]]
+command = "Start-Process"
+forms = ["saps", "start"]
+
+[[aliases]]
+command = "Start-Service"
+forms = ["sasv"]
+
+[[aliases]]
+command = "Start-Sleep"
+forms = ["sleep"]
+
+[[aliases]]
+command = "Stop-Job"
+forms = ["spjb"]
+
+[[aliases]]
+command = "Stop-Process"
+forms = ["kill", "spps"]
+
+[[aliases]]
+command = "Stop-Service"
+forms = ["spsv"]
+
+[[aliases]]
+command = "Suspend-Job"
+forms = ["sujb"]
+
+[[aliases]]
+command = "Tee-Object"
+forms = ["tee"]
+
+[[aliases]]
+command = "Trace-Command"
+forms = ["trcm"]
+
+[[aliases]]
+command = "Wait-Job"
+forms = ["wjb"]
+
+[[aliases]]
+command = "Where-Object"
+forms = ["?", "where"]
+
+[[aliases]]
+command = "Write-Output"
+forms = ["echo", "write"]
+
+[[aliases]]
+command = "help"
+forms = ["man"]
+
+[[aliases]]
+command = "mkdir"
+forms = ["md"]
+
+[[aliases]]
+command = "powershell_ise.exe"
+forms = ["ise"]
+
+[[tools]]
+tool = "certutil"
+job = "fetch a file"
+forms = ["-urlcache -f", "-verifyctl -f", "-URL", "/urlcache"]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/certutil"]
+note = "Takes / and - alike"
+
+[[tools]]
+tool = "certutil"
+job = "decode"
+forms = ["-decode", "-decodehex", "/decode"]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/certutil"]
+
+[[tools]]
+tool = "bitsadmin"
+job = "fetch a file"
+forms = ["/transfer", "/addfile", "/create", "/SetNotifyCmdLine"]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/bitsadmin"]
+note = "A job can be built in steps, with no /transfer"
+
+[[tools]]
+tool = "schtasks"
+job = "create a task"
+forms = ["/create", "/change", "/run", "-create"]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/schtasks"]
+
+[[tools]]
+tool = "reg"
+job = "write a value"
+forms = ["add", "import", "restore", "load", "copy"]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/reg"]
+
+[[tools]]
+tool = "net"
+job = "work with users and groups"
+forms = ["user", "localgroup", "group", "accounts"]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/net-user"]
+note = "net accepts /add and /ad"
+
+[[tools]]
+tool = "netsh"
+job = "change the firewall"
+forms = ["advfirewall firewall", "firewall", "advfirewall set", "interface portproxy"]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/netsh-advfirewall"]
+
+[[tools]]
+tool = "sc"
+job = "change a service"
+forms = ["create", "config", "failure", "sdset", "start", "stop"]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/sc-config"]
+
+[[tools]]
+tool = "vssadmin"
+job = "lose shadow copies"
+forms = ["delete shadows", "resize shadowstorage"]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/vssadmin"]
+note = "Shrinking the storage deletes them too"
+
+[[tools]]
+tool = "wmic"
+job = "start or stop a process"
+forms = ["process call create", "process delete", "process terminate"]
+sources = ["https://learn.microsoft.com/windows/win32/wmisdk/wmic"]
+note = "wmic also takes /node and /format"
+
+[[tools]]
+tool = "rundll32"
+job = "name a function"
+forms = ["name", "#number"]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/rundll32"]
+note = "An export can be called by its number"
+
+[[tools]]
+tool = "regsvr32"
+job = "run a script"
+forms = ["/i:", "/n", "/u", "/s", "-i:"]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/regsvr32"]
+note = "Takes / and - alike"
+
+[[tools]]
+tool = "wevtutil"
+job = "clear a log"
+forms = ["cl", "clear-log"]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/wevtutil"]
+
+[[tools]]
+tool = "wevtutil"
+job = "switch a log off"
+forms = ["sl", "set-log"]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/wevtutil"]
+
+[[tools]]
+tool = "wevtutil"
+job = "read a log"
+forms = ["qe", "query-events", "epl", "export-log"]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/wevtutil"]
+
+[[tools]]
+tool = "fsutil"
+job = "delete the journal"
+forms = ["usn deletejournal"]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/fsutil-usn"]
+
+[[tools]]
+tool = "curl"
+job = "save to a file"
+forms = ["-o", "--output", "-O", "--remote-name", "-J", "> file"]
+sources = ["https://curl.se/docs/manpage.html"]
+note = "-o can stand inside a group: -sLo. Long options can be shortened"
+
+[[tools]]
+tool = "curl"
+job = "send data"
+forms = [
+    "-d", "--data", "--data-binary", "--data-raw", "--data-urlencode", "--json", "-F", "--form",
+    "-T", "--upload-file",
+]
+sources = ["https://curl.se/docs/manpage.html"]
+
+[[tools]]
+tool = "curl"
+job = "ignore certificates"
+forms = ["-k", "--insecure", "--proxy-insecure"]
+sources = ["https://curl.se/docs/manpage.html"]
+
+[[tools]]
+tool = "curl"
+job = "use a proxy"
+forms = ["-x", "--proxy", "--socks5", "--socks5-hostname", "--socks4", "--socks4a", "--preproxy"]
+sources = ["https://curl.se/docs/manpage.html"]
+
+[[tools]]
+tool = "wget"
+job = "save to a file"
+forms = ["-O", "--output-document", "-P", "--directory-prefix", "-i", "--input-file"]
+sources = ["https://www.gnu.org/software/wget/manual/wget.html"]
+
+[[tools]]
+tool = "wget"
+job = "send data"
+forms = ["--post-data", "--post-file", "--body-data", "--body-file"]
+sources = ["https://www.gnu.org/software/wget/manual/wget.html"]
+
+[[tools]]
+tool = "nc"
+job = "start a program"
+forms = ["-e", "-c", "--exec", "--sh-exec", "--lua-exec"]
+sources = ["https://nmap.org/ncat/guide/ncat-exec.html"]
+note = "The OpenBSD version has neither. A named pipe does the same job"
+
+[[tools]]
+tool = "base64"
+job = "decode"
+forms = ["-d", "--decode", "-D", "-di"]
+sources = ["https://man7.org/linux/man-pages/man1/base64.1.html"]
+note = "-D is macOS"
+
+[[tools]]
+tool = "tar"
+job = "unpack"
+forms = ["-x", "x", "--extract", "--get"]
+sources = ["https://man7.org/linux/man-pages/man1/tar.1.html"]
+note = "The dash is optional"
+
+[[tools]]
+tool = "tar"
+job = "run a command"
+forms = ["--checkpoint-action", "--to-command", "-I", "--use-compress-program"]
+sources = ["https://man7.org/linux/man-pages/man1/tar.1.html"]
+
+[[tools]]
+tool = "chmod"
+job = "make executable"
+forms = ["+x", "a+x", "u+x", "755", "0755", "777", "700", "744", "711"]
+sources = ["https://man7.org/linux/man-pages/man1/chmod.1.html"]
+
+[[tools]]
+tool = "chmod"
+job = "set the root bit"
+forms = ["u+s", "g+s", "4755", "4777", "2755", "6755", "+s"]
+sources = ["https://man7.org/linux/man-pages/man1/chmod.1.html"]
+
+[[tools]]
+tool = "chattr"
+job = "lock a file"
+forms = ["+i", "-i", "=i", "+a"]
+sources = ["https://man7.org/linux/man-pages/man1/chattr.1.html"]
+
+[[tools]]
+tool = "rm"
+job = "delete everything below"
+forms = ["-rf", "-fr", "-r -f", "-Rf", "--recursive --force"]
+sources = ["https://man7.org/linux/man-pages/man1/rm.1.html"]
+
+[[tools]]
+tool = "crontab"
+job = "install jobs"
+forms = ["-e", "file", "-", "-r"]
+sources = ["https://man7.org/linux/man-pages/man1/crontab.1.html"]
+note = "A list read from input has no -e"
+
+[[tools]]
+tool = "useradd"
+job = "make a second root"
+forms = ["-u 0 -o", "--uid 0 --non-unique", "-ou 0"]
+sources = ["https://man7.org/linux/man-pages/man8/useradd.8.html"]
+
+[[tools]]
+tool = "history"
+job = "leave no history"
+forms = [
+    "unset HISTFILE", "HISTFILE=/dev/null", "HISTSIZE=0", "HISTFILESIZE=0",
+    "HISTCONTROL=ignorespace", "history -c", "set +o history", "export HISTFILE=",
+    "ln -sf /dev/null",
+]
+sources = ["https://www.gnu.org/software/bash/manual/bash.html"]
+
+[[tools]]
+tool = "ssh"
+job = "open a tunnel"
+forms = ["-L", "-R", "-D", "-w", "-J", "-o LocalForward", "-o RemoteForward", "-o DynamicForward"]
+sources = ["https://man.openbsd.org/ssh"]
+
+[[tools]]
+tool = "systemctl"
+job = "switch a service off"
+forms = ["stop", "disable", "mask", "kill", "disable --now"]
+sources = ["https://man7.org/linux/man-pages/man1/systemctl.1.html"]
+
+[[tools]]
+tool = "iptables"
+job = "drop the rules"
+forms = ["-F", "--flush", "-X", "-P INPUT ACCEPT"]
+sources = ["https://man7.org/linux/man-pages/man8/iptables.8.html"]
+
+[[tools]]
+tool = "docker"
+job = "reach the host"
+forms = [
+    "--privileged", "--cap-add", "--pid=host", "--network=host", "--userns=host", "-v /", "--mount",
+    "--device", "--security-opt",
+]
+sources = ["https://docs.docker.com/reference/cli/docker/container/run/"]
+
+[[tools]]
+tool = "kubectl"
+job = "get into a pod"
+forms = ["exec", "attach", "debug", "cp", "port-forward", "run"]
+sources = ["https://kubernetes.io/docs/reference/kubectl/"]

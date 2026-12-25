@@ -1,0 +1,2182 @@
+# Programs that are one thing under several names, that start each other, or that do the same job.
+# Read by crates/opentide-analysis/src/robustness.rs, for the evasion lints (specs/evasion.md, "The lists").
+# README.md in this folder says what each key means and how a row changes.
+
+[[sets]]
+name = "PowerShell 5 and PowerShell 7"
+system = "windows"
+relation = "swap"
+names = 1
+code = "alternative_missing"
+core = ["powershell.exe", "pwsh.exe"]
+also = ["powershell_ise.exe", "pwsh.dll"]
+sources = [
+    "https://learn.microsoft.com/powershell/scripting/whats-new/migrating-from-windows-powershell-51-to-powershell-7",
+]
+note = "PowerShell 7 reports pwsh.dll as its original file name. ISE is the editor"
+
+[[sets]]
+name = "Windows Script Host, with and without a window"
+system = "windows"
+relation = "same"
+names = 1
+core = ["wscript.exe", "cscript.exe"]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/cscript"]
+
+[[sets]]
+name = "net and the program it starts"
+system = "windows"
+relation = "starts"
+names = 1
+core = ["net.exe", "net1.exe"]
+sources = [
+    "https://learn.microsoft.com/troubleshoot/windows-server/networking/net-commands-on-operating-systems",
+    "https://attack.mitre.org/software/S0039/",
+]
+note = "net.exe starts net1.exe for most commands, and net1.exe can be called alone"
+
+[[sets]]
+name = "Python on Windows"
+system = "windows"
+relation = "same"
+names = 1
+core = ["python.exe", "pythonw.exe"]
+also = ["python3.exe", "py.exe", "pyw.exe"]
+sources = ["https://docs.python.org/3/using/windows.html"]
+
+[[sets]]
+name = "Python"
+system = "linux"
+relation = "link"
+names = 1
+core = ["python", "python3"]
+also = [
+    "python2", "python2.7", "python3.8", "python3.9", "python3.10", "python3.11", "python3.12",
+    "python3.13", "python3.14", "pypy", "pypy3",
+]
+sources = ["https://docs.python.org/3/using/unix.html"]
+note = "A pattern such as python* covers them all"
+
+[[sets]]
+name = "Java, with and without a console"
+system = "windows"
+relation = "same"
+names = 1
+core = ["java.exe", "javaw.exe"]
+also = ["javaws.exe"]
+sources = ["https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html"]
+
+[[sets]]
+name = "Node.js"
+system = "linux"
+relation = "same"
+level = "lookup"
+core = ["node", "nodejs"]
+sources = [
+    "https://packages.debian.org/stable/nodejs",
+    "https://manpages.debian.org/stable/nodejs/node.1.en.html",
+    "https://manpages.debian.org/stable/nodejs/nodejs.1.en.html",
+]
+note = "Debian installs both names"
+
+[[sets]]
+name = "JavaScript runtimes"
+system = "any"
+relation = "job"
+names = 2
+core = ["node", "bun"]
+also = ["nodejs", "node.exe", "bun.exe", "deno.exe", "deno"]
+sources = ["https://bun.sh/docs"]
+
+[[sets]]
+name = "7-Zip"
+system = "windows"
+relation = "same"
+names = 1
+core = ["7z.exe", "7za.exe", "7zr.exe"]
+also = ["7zg.exe", "7zfm.exe"]
+sources = ["https://7-zip.org/download.html", "https://7-zip.org/faq.html"]
+
+[[sets]]
+name = "7-Zip"
+system = "linux"
+relation = "same"
+names = 1
+core = ["7z", "7za", "7zr"]
+also = ["7zz", "p7zip"]
+sources = [
+    "https://7-zip.org/download.html",
+    "https://manpages.debian.org/stable/7zip/7z.1.en.html",
+]
+
+[[sets]]
+name = "RAR"
+system = "windows"
+relation = "job"
+names = 2
+core = ["rar.exe", "winrar.exe"]
+sources = ["https://www.win-rar.com/"]
+
+[[sets]]
+name = "Netcat on Windows"
+system = "windows"
+relation = "swap"
+names = 1
+core = ["nc.exe", "ncat.exe"]
+also = ["nc64.exe", "netcat.exe"]
+sources = ["https://nmap.org/ncat/", "https://nmap.org/ncat/guide/index.html"]
+
+[[sets]]
+name = "Netcat"
+system = "linux"
+relation = "swap"
+names = 1
+core = ["nc", "ncat", "netcat"]
+also = ["nc.traditional", "nc.openbsd", "socat", "busybox"]
+sources = [
+    "https://manpages.debian.org/nc.openbsd", "https://manpages.debian.org/ncat",
+    "https://manpages.debian.org/nc.traditional", "https://manpages.debian.org/socat",
+    "https://manpages.debian.org/busybox",
+]
+
+[[sets]]
+name = "Unix shells"
+system = "linux"
+relation = "job"
+level = "lookup"
+core = ["sh", "bash", "dash", "zsh", "ksh"]
+also = ["ash", "mksh", "csh", "tcsh", "fish", "rbash", "busybox"]
+sources = [
+    "https://www.debian.org/doc/manuals/debian-reference/ch01.en.html",
+    "https://manpages.debian.org/bash", "https://manpages.debian.org/busybox",
+    "https://manpages.debian.org/fish",
+]
+note = "A list of shells that leaves out one the system has"
+
+[[sets]]
+name = "macOS shells"
+system = "macos"
+relation = "job"
+level = "lookup"
+core = ["sh", "bash", "zsh"]
+also = ["dash", "ksh", "csh", "tcsh"]
+sources = ["https://support.apple.com/102360"]
+note = "macOS ships these seven"
+
+[[sets]]
+name = "vi and its family"
+system = "linux"
+relation = "link"
+names = 1
+core = ["vi", "vim"]
+also = [
+    "vim.basic", "vim.tiny", "vim.nox", "vim.gtk3", "vimdiff", "view", "rvim", "rview", "ex",
+    "nvim", "busybox",
+]
+sources = [
+    "https://wiki.debian.org/DebianAlternatives",
+    "https://manpages.debian.org/stable/nvi/vi.1.en.html",
+    "https://manpages.debian.org/stable/vim-common/vim.1.en.html",
+]
+note = "vi and vim point to vim.basic or vim.tiny on Debian"
+
+[[sets]]
+name = "awk"
+system = "linux"
+relation = "link"
+names = 1
+core = ["awk", "mawk", "gawk"]
+also = ["nawk", "original-awk", "busybox", "goawk"]
+sources = [
+    "https://manpages.debian.org/mawk", "https://manpages.debian.org/gawk",
+    "https://manpages.debian.org/nawk", "https://manpages.debian.org/busybox",
+    "https://github.com/benhoyt/goawk/blob/master/README.md",
+]
+
+[[sets]]
+name = "grep"
+system = "linux"
+relation = "same"
+level = "lookup"
+core = ["grep", "egrep", "fgrep"]
+also = ["zgrep", "rg"]
+sources = [
+    "https://www.gnu.org/software/grep/manual/",
+    "https://manpages.debian.org/stable/grep/egrep.1.en.html",
+]
+
+[[sets]]
+name = "C compilers"
+system = "linux"
+relation = "swap"
+names = 2
+core = ["gcc", "cc", "clang", "g++"]
+also = ["c89", "c99", "tcc", "clang++", "c++"]
+sources = [
+    "https://gcc.gnu.org/onlinedocs/gcc/Invoking-G_002b_002b.html",
+    "https://manpages.debian.org/c89", "https://manpages.debian.org/c99",
+    "https://clang.llvm.org/docs/UsersManual.html", "https://manpages.debian.org/tcc",
+]
+
+[[sets]]
+name = "Debian packages"
+system = "linux"
+relation = "same"
+names = 1
+core = ["apt", "apt-get"]
+also = ["aptitude", "dpkg"]
+sources = ["https://manpages.debian.org/apt"]
+
+[[sets]]
+name = "Red Hat packages"
+system = "linux"
+relation = "swap"
+names = 1
+core = ["yum", "dnf"]
+also = ["microdnf", "dnf5", "rpm", "zypper"]
+sources = [
+    "https://docs.redhat.com/",
+    "https://man7.org/linux/man-pages/man8/yum.8.html",
+    "https://man7.org/linux/man-pages/man8/dnf.8.html",
+]
+
+[[sets]]
+name = "Python packages"
+system = "linux"
+relation = "same"
+names = 1
+core = ["pip", "pip3"]
+also = ["pipx", "uv", "easy_install"]
+sources = ["https://pip.pypa.io/", "https://manpages.debian.org/stable/python3-pip/pip3.1.en.html"]
+
+[[sets]]
+name = "Node packages"
+system = "any"
+relation = "swap"
+names = 2
+core = ["npm", "npx", "yarn", "pnpm"]
+also = ["bun", "bunx", "corepack"]
+sources = [
+    "https://docs.npmjs.com/",
+    "https://classic.yarnpkg.com/lang/en/docs/cli/",
+    "https://pnpm.io/installation",
+]
+
+[[sets]]
+name = "Create a user"
+system = "linux"
+relation = "swap"
+names = 1
+core = ["useradd", "adduser"]
+also = ["newusers"]
+sources = ["https://manpages.debian.org/adduser"]
+note = "adduser calls useradd on Debian. On Red Hat it is a link to it"
+
+[[sets]]
+name = "Remove a user"
+system = "linux"
+relation = "swap"
+names = 1
+core = ["userdel", "deluser"]
+sources = ["https://manpages.debian.org/deluser"]
+
+[[sets]]
+name = "Create a group"
+system = "linux"
+relation = "swap"
+names = 1
+core = ["groupadd", "addgroup"]
+sources = ["https://manpages.debian.org/addgroup"]
+
+[[sets]]
+name = "Add a user to a group"
+system = "linux"
+relation = "job"
+level = "lookup"
+core = ["usermod", "gpasswd", "adduser"]
+also = ["groupmod", "vigr"]
+sources = [
+    "https://manpages.debian.org/usermod",
+    "https://manpages.debian.org/stable/adduser/adduser.8.en.html",
+]
+
+[[sets]]
+name = "Load or remove a kernel module"
+system = "linux"
+relation = "link"
+names = 1
+core = ["insmod", "modprobe", "kmod"]
+also = ["rmmod", "lsmod", "depmod", "modinfo"]
+sources = ["https://man7.org/linux/man-pages/man8/kmod.8.html"]
+note = "All of them are links to kmod on current systems"
+
+[[sets]]
+name = "Manage services"
+system = "linux"
+relation = "job"
+names = 2
+core = ["systemctl", "service"]
+also = ["initctl", "rc-service", "chkconfig", "update-rc.d"]
+sources = ["https://man7.org/linux/man-pages/man1/systemctl.1.html"]
+
+[[sets]]
+name = "Run a container"
+system = "linux"
+relation = "job"
+names = 2
+core = ["docker", "podman", "nerdctl"]
+also = ["ctr", "crictl", "runc", "crun", "buildah"]
+sources = ["https://docs.podman.io/", "https://github.com/containerd/nerdctl/blob/main/README.md"]
+note = "podman and nerdctl take docker's arguments"
+
+[[sets]]
+name = "Kubernetes client"
+system = "any"
+relation = "job"
+names = 2
+core = ["kubectl", "oc"]
+also = ["k3s", "k9s", "helm"]
+sources = [
+    "https://docs.openshift.com/",
+    "https://kubernetes.io/docs/reference/kubectl/",
+    "https://github.com/openshift/oc/blob/main/README.md",
+]
+
+[[sets]]
+name = "Run as another user"
+system = "linux"
+relation = "job"
+names = 2
+core = ["sudo", "su", "pkexec"]
+also = ["doas", "run0", "runuser", "sudoedit", "setpriv"]
+sources = [
+    "https://man7.org/linux/man-pages/man8/sudo.8.html",
+    "https://man7.org/linux/man-pages/man1/su.1.html",
+    "https://manpages.debian.org/stable/pkexec/pkexec.1.en.html",
+]
+
+[[sets]]
+name = "Schedule a job"
+system = "linux"
+relation = "job"
+names = 2
+core = ["crontab", "at", "systemd-run"]
+also = ["atd", "batch", "anacron", "fcrontab"]
+sources = [
+    "https://man7.org/linux/man-pages/man1/crontab.1.html",
+    "https://man7.org/linux/man-pages/man1/systemd-run.1.html",
+]
+
+[[sets]]
+name = "Keep running after logout"
+system = "linux"
+relation = "job"
+names = 2
+core = ["nohup", "setsid"]
+also = ["disown", "screen", "tmux", "daemonize"]
+sources = [
+    "https://man7.org/linux/man-pages/man1/setsid.1.html",
+    "https://man7.org/linux/man-pages/man1/nohup.1.html",
+]
+
+[[sets]]
+name = "Print a file"
+system = "linux"
+relation = "job"
+names = 3
+core = ["cat", "more", "less", "head", "tail"]
+also = [
+    "tac", "nl", "od", "xxd", "strings", "nano", "vi", "grep", "fgrep", "egrep", "echo", "base64",
+    "dd", "sed", "awk", "cut", "sort", "view",
+]
+sources = [
+    "https://github.com/coreutils/coreutils/blob/master/doc/coreutils.texi",
+    "https://manpages.debian.org/less", "https://manpages.debian.org/grep",
+    "https://manpages.debian.org/view", "https://manpages.debian.org/busybox",
+    "https://manpages.debian.org/nano",
+]
+
+[[sets]]
+name = "Edit a file"
+system = "linux"
+relation = "job"
+names = 2
+core = ["vi", "vim", "nano"]
+also = ["emacs", "ed", "nvim", "pico", "joe", "micro", "mcedit", "sed", "tee"]
+sources = [
+    "https://www.debian.org/doc/manuals/debian-reference/ch01.en.html",
+    "https://manpages.debian.org/nano", "https://manpages.debian.org/nvim",
+    "https://manpages.debian.org/joe", "https://manpages.debian.org/micro",
+    "https://github.com/coreutils/coreutils/blob/master/doc/coreutils.texi",
+]
+
+[[sets]]
+name = "Encode or decode"
+system = "linux"
+relation = "job"
+names = 2
+core = ["base64", "base32", "openssl"]
+also = [
+    "basenc", "base16", "base64plain", "base64url", "base64mime", "base64pem", "xxd", "uudecode",
+    "uuencode", "python", "perl",
+]
+sources = [
+    "https://man7.org/linux/man-pages/man1/base64.1.html",
+    "https://man7.org/linux/man-pages/man1/base32.1.html",
+    "https://manpages.debian.org/stable/openssl/openssl.1.en.html",
+]
+
+[[sets]]
+name = "Hex dumps"
+system = "linux"
+relation = "job"
+names = 2
+core = ["xxd", "hexdump", "od"]
+also = ["hd"]
+sources = [
+    "https://manpages.debian.org/xxd", "https://manpages.debian.org/hexdump",
+    "https://github.com/coreutils/coreutils/blob/master/doc/coreutils.texi",
+]
+
+[[sets]]
+name = "Delete a file"
+system = "linux"
+relation = "job"
+names = 2
+core = ["rm", "shred", "unlink"]
+also = ["srm", "wipe", "find", "truncate"]
+sources = [
+    "https://man7.org/linux/man-pages/man1/rm.1.html",
+    "https://man7.org/linux/man-pages/man1/shred.1.html",
+    "https://man7.org/linux/man-pages/man1/unlink.1.html",
+]
+
+[[sets]]
+name = "Copy or move a file"
+system = "linux"
+relation = "job"
+names = 2
+core = ["cp", "mv"]
+also = ["rsync", "install", "dd", "ln"]
+sources = [
+    "https://man7.org/linux/man-pages/man1/cp.1.html",
+    "https://man7.org/linux/man-pages/man1/mv.1.html",
+]
+
+[[sets]]
+name = "Copy to or from another host"
+system = "any"
+relation = "job"
+names = 2
+core = ["scp", "sftp", "rsync"]
+also = ["ftp", "lftp", "tftp", "smbclient", "rclone", "curl", "croc", "wormhole"]
+sources = [
+    "https://github.com/openssh/openssh-portable/blob/master/README.md",
+    "https://download.samba.org/pub/rsync/rsync.1", "https://manpages.debian.org/inetutils-ftp",
+    "https://curl.se/docs/manpage.html", "https://rclone.org/",
+    "https://manpages.debian.org/smbclient", "https://manpages.debian.org/lftp",
+    "https://manpages.debian.org/tftp", "https://github.com/schollz/croc/blob/main/README.md",
+    "https://magic-wormhole.readthedocs.io/en/latest/welcome.html",
+]
+
+[[sets]]
+name = "Change the host firewall"
+system = "linux"
+relation = "job"
+names = 2
+core = ["iptables", "nft", "ufw", "firewall-cmd"]
+also = ["ip6tables", "iptables-legacy", "iptables-nft", "iptables-restore", "ebtables", "ipset"]
+sources = [
+    "https://man7.org/linux/man-pages/man8/iptables.8.html",
+    "https://manpages.debian.org/stable/nftables/nft.8.en.html",
+    "https://manpages.debian.org/stable/ufw/ufw.8.en.html",
+    "https://manpages.debian.org/stable/firewalld/firewall-cmd.1.en.html",
+]
+
+[[sets]]
+name = "Read or clear logs"
+system = "linux"
+relation = "job"
+names = 2
+core = ["journalctl", "dmesg", "last"]
+also = ["lastb", "who", "w", "utmpdump", "lastlog"]
+sources = ["https://man7.org/linux/man-pages/man1/journalctl.1.html"]
+
+[[sets]]
+name = "Network configuration"
+system = "linux"
+relation = "job"
+names = 2
+core = ["ifconfig", "ip", "route", "netstat", "ss"]
+also = ["arp", "hostname", "nmcli", "networkctl", "resolvectl"]
+sources = [
+    "https://man7.org/linux/man-pages/man8/ss.8.html",
+    "https://man7.org/linux/man-pages/man8/ifconfig.8.html",
+    "https://man7.org/linux/man-pages/man8/route.8.html",
+]
+note = "ip and ss replace ifconfig, route and netstat, which newer systems do not install"
+
+[[sets]]
+name = "Who am I"
+system = "linux"
+relation = "job"
+names = 2
+core = ["whoami", "id", "groups"]
+also = ["who", "w", "logname", "users"]
+sources = [
+    "https://www.gnu.org/software/coreutils/manual/",
+    "https://man7.org/linux/man-pages/man1/whoami.1.html",
+    "https://man7.org/linux/man-pages/man1/id.1.html",
+    "https://man7.org/linux/man-pages/man1/groups.1.html",
+]
+
+[[sets]]
+name = "List processes"
+system = "linux"
+relation = "job"
+names = 2
+core = ["ps", "top", "pgrep"]
+also = ["htop", "pstree", "pidof", "lsof", "btop"]
+sources = ["https://man7.org/linux/man-pages/man1/ps.1.html"]
+
+[[sets]]
+name = "Scan a network"
+system = "any"
+relation = "job"
+names = 2
+core = ["nmap", "masscan", "zmap"]
+also = ["nc", "ncat", "rustscan", "fping", "hping3", "naabu", "arp-scan", "nbtscan", "ipscan"]
+sources = [
+    "https://nmap.org/",
+    "https://manpages.debian.org/stable/masscan/masscan.8.en.html",
+    "https://manpages.debian.org/stable/zmap/zmap.1.en.html",
+]
+
+[[sets]]
+name = "Change file attributes or rights"
+system = "linux"
+relation = "job"
+names = 2
+core = ["chmod", "chown"]
+also = ["setfacl", "setcap", "chgrp", "install", "chattr"]
+sources = [
+    "https://man7.org/linux/man-pages/man1/chattr.1.html",
+    "https://man7.org/linux/man-pages/man1/chmod.1.html",
+    "https://man7.org/linux/man-pages/man1/chown.1.html",
+]
+
+[[sets]]
+name = "Trace or read another process"
+system = "linux"
+relation = "job"
+names = 2
+core = ["gdb", "strace"]
+also = ["ltrace", "gcore", "lldb", "bpftrace", "rr"]
+sources = [
+    "https://sourceware.org/gdb/current/onlinedocs/gdb.html/Core-File-Generation.html",
+    "https://manpages.debian.org/strace", "https://manpages.debian.org/ltrace",
+    "https://lldb.llvm.org/man/lldb.html", "https://manpages.debian.org/bpftrace",
+    "https://rr-project.org/", "https://manpages.debian.org/gcore",
+]
+
+[[sets]]
+name = "Web server processes"
+system = "linux"
+relation = "job"
+names = 3
+core = ["nginx", "httpd", "apache2", "caddy", "lighttpd", "php-fpm"]
+also = [
+    "php-cgi", "lsphp", "litespeed", "uwsgi", "gunicorn", "uvicorn", "hypercorn", "daphne",
+    "waitress-serve", "unicorn", "puma", "frankenphp", "node", "java", "tomcat", "catalina.sh",
+    "varnishd", "haproxy", "traefik", "apache", "openresty", "lswsctrl", "httpd.worker", "starman",
+    "mongrel", "mongrel_rails", "rails", "thin", "resin", "yaws", "webfsd", "hiawatha", "cherokee",
+    "h2o", "tornado", "twistd", "boa", "jetty", "flask", "unitd",
+]
+sources = [
+    "https://docs.cloudlinux.com/cloudlinuxos/cloudlinux_os_components/",
+    "https://manpages.debian.org/stable/lighttpd/lighttpd.8.en.html",
+    "https://caddyserver.com/docs/running",
+    "https://docs.djangoproject.com/en/stable/howto/deployment/asgi/",
+    "https://flask.palletsprojects.com/en/stable/deploying/waitress/",
+    "https://github.com/rack/rack/blob/main/README.md",
+    "https://tomcat.apache.org/tomcat-9.0-doc/RUNNING.txt", "https://frankenphp.dev/docs/",
+    "https://unit.nginx.org/installation/", "https://openresty.org/en/getting-started.html",
+    "https://doc.traefik.io/traefik/getting-started/install-traefik/",
+    "https://guides.rubyonrails.org/command_line.html",
+    "https://nginx.org/en/docs/beginners_guide.html",
+    "https://httpd.apache.org/docs/2.4/programs/httpd.html",
+    "https://manpages.debian.org/stable/apache2-bin/apache2.8.en.html",
+    "https://www.php.net/manual/en/install.fpm.php",
+    "https://www.php.net/manual/en/features.commandline.php",
+    "https://nodejs.org/api/synopsis.html",
+    "https://manpages.debian.org/stable/varnish/varnishd.1.en.html",
+    "https://manpages.debian.org/stable/haproxy/haproxy.1.en.html",
+    "https://manpages.debian.org/stable/starman/starman.1p.en.html",
+    "https://manpages.debian.org/stable/yaws/yaws.1.en.html",
+    "https://manpages.debian.org/stable/webfs/webfsd.1.en.html",
+    "https://docs.openlitespeed.org/installation/binary/",
+    "https://github.com/mongrel/mongrel/blob/master/README",
+    "https://caucho.com/resin-4.0/admin/starting-resin.xtp",
+    "https://gitlab.com/hsleisink/hiawatha/-/raw/master/man/hiawatha.1.in",
+    "https://cherokee-project.com/doc/", "https://h2o.examp1e.net/",
+    "https://www.tornadoweb.org/en/stable/guide/running.html",
+    "https://docs.twisted.org/en/stable/web/howto/using-twistedweb.html",
+    "http://www.boa.org/documentation/boa.html",
+    "https://jetty.org/docs/jetty/12/operations-guide/start/index.html",
+]
+
+[[sets]]
+name = "Web server processes"
+system = "windows"
+relation = "job"
+names = 2
+core = ["w3wp.exe", "httpd.exe", "nginx.exe", "php-cgi.exe", "tomcat.exe"]
+also = [
+    "php.exe", "php-win.exe", "caddy.exe", "java.exe", "javaw.exe", "node.exe", "tomcat8.exe",
+    "tomcat9.exe", "tomcat10.exe", "iisexpress.exe", "lighttpd.exe", "frankenphp.exe",
+    "traefik.exe", "arcsoc.exe",
+]
+sources = [
+    "https://learn.microsoft.com/troubleshoot/developer/webapps/iis/site-behavior-performance/process-termination-crash",
+    "https://httpd.apache.org/docs/2.4/platform/windows.html",
+    "https://nginx.org/en/docs/windows.html",
+    "https://www.php.net/manual/en/install.windows.iis.php",
+    "https://tomcat.apache.org/tomcat-6.0-doc/windows-service-howto.html",
+    "https://tomcat.apache.org/tomcat-9.0-doc/windows-service-howto.html",
+    "https://tomcat.apache.org/tomcat-10.1-doc/windows-service-howto.html",
+    "https://tomcat.apache.org/tomcat-8.5-doc/windows-service-howto.html",
+    "https://enterprise.arcgis.com/en/server/latest/administer/windows/inside-an-arcgis-server-site.htm",
+    "https://nodejs.org/api/cli.html",
+    "https://learn.microsoft.com/iis/extensions/using-iis-express/running-iis-express-from-the-command-line",
+    "https://caddyserver.com/docs/running",
+    "https://www.php.net/manual/en/features.commandline.php",
+    "https://www.lighttpd.net/2023/5/10/1.4.70/", "https://frankenphp.dev/docs/",
+    "https://github.com/traefik/traefik/blob/master/README.md",
+]
+
+[[sets]]
+name = "Script languages"
+system = "any"
+relation = "job"
+names = 2
+core = ["python", "perl", "ruby", "php"]
+also = [
+    "python3", "lua", "node", "tclsh", "awk", "julia", "deno", "bun", "jrunscript", "jjs",
+    "osascript",
+]
+sources = [
+    "https://www.debian.org/doc/manuals/debian-reference/ch12.en.html",
+    "https://manpages.debian.org/php", "https://docs.oracle.com/javase/8/docs/technotes/tools/",
+    "https://nodejs.org/api/cli.html", "https://manpages.debian.org/lua5.4",
+    "https://support.apple.com/guide/terminal/automate-tasks-using-applescript-and-terminal-trml1003/mac",
+    "https://manpages.debian.org/tclsh",
+    "https://docs.julialang.org/en/v1/manual/command-line-interface/",
+    "https://docs.deno.com/runtime/", "https://bun.sh/docs",
+]
+
+[[sets]]
+name = "Programs that open a reverse shell"
+system = "linux"
+relation = "job"
+names = 2
+core = ["nc", "ncat", "netcat", "socat"]
+also = [
+    "bash", "python", "perl", "php", "ruby", "busybox", "gawk", "go", "julia", "lua", "node",
+    "openssl", "tclsh", "telnet", "zsh", "code", "socket",
+]
+sources = [
+    "https://manpages.debian.org/nc.openbsd", "https://manpages.debian.org/ncat",
+    "https://manpages.debian.org/socat", "https://manpages.debian.org/bash",
+    "https://docs.python.org/3/library/socket.html", "https://manpages.debian.org/busybox",
+    "https://perldoc.perl.org/perlipc", "https://www.php.net/manual/en/function.fsockopen.php",
+    "https://docs.ruby-lang.org/en/master/TCPSocket.html", "https://manpages.debian.org/gawk",
+    "https://pkg.go.dev/net", "https://docs.julialang.org/en/v1/stdlib/Sockets/",
+    "https://www.lua.org/pil/9.4.html", "https://nodejs.org/api/net.html",
+    "https://manpages.debian.org/openssl-s_client", "https://www.tcl-lang.org/about/netserver.html",
+    "https://manpages.debian.org/telnet", "https://manpages.debian.org/zshmodules",
+    "https://code.visualstudio.com/docs/remote/tunnels", "https://manpages.debian.org/socket",
+]
+
+[[sets]]
+name = "Download a file"
+system = "linux"
+relation = "job"
+names = 2
+core = ["curl", "wget"]
+also = [
+    "aria2c", "ftp", "tftp", "scp", "sftp", "smbclient", "lwp-download", "openssl", "nc", "socat",
+    "finger", "python", "perl", "php", "ruby", "node", "lua", "julia", "jrunscript", "jjs",
+    "busybox", "httpie", "axel", "yum", "apt-get", "git",
+]
+sources = [
+    "https://curl.se/docs/manpage.html", "https://manpages.debian.org/wget",
+    "https://github.com/openssh/openssh-portable/blob/master/README.md",
+    "https://manpages.debian.org/busybox", "https://manpages.debian.org/aria2c",
+    "https://docs.python.org/3/library/urllib.request.html",
+    "https://manpages.debian.org/inetutils-ftp", "https://manpages.debian.org/smbclient",
+    "https://manpages.debian.org/lwp-download", "https://manpages.debian.org/openssl-s_client",
+    "https://manpages.debian.org/socat", "https://attack.mitre.org/techniques/T1105/",
+    "https://perldoc.perl.org/HTTP::Tiny",
+    "https://www.php.net/manual/function.file-get-contents.php",
+    "https://docs.ruby-lang.org/en/master/OpenURI.html", "https://nodejs.org/api/http.html",
+    "https://www.lua.org/pil/9.4.html", "https://docs.julialang.org/en/v1/stdlib/Downloads/",
+    "https://docs.oracle.com/javase/6/docs/technotes/tools/share/jsdocs/GLOBALS.html",
+    "https://docs.oracle.com/javase/8/docs/technotes/guides/scripting/nashorn/shell.html",
+    "https://httpie.io/docs/cli/download-mode",
+    "https://github.com/axel-download-accelerator/axel/blob/master/README.md",
+    "https://man7.org/linux/man-pages/man8/yum.8.html", "https://manpages.debian.org/apt-get",
+    "https://git-scm.com/docs/git-clone",
+]
+
+[[sets]]
+name = "Send a file out"
+system = "linux"
+relation = "job"
+names = 3
+core = ["scp", "rsync", "sftp", "ftp"]
+also = [
+    "curl", "wget", "tftp", "smbclient", "nc", "socat", "openssl", "busybox", "python", "perl",
+    "php", "ruby", "node", "restic", "rclone", "tailscale", "kubectl", "aws", "gsutil", "azcopy",
+]
+sources = [
+    "https://github.com/openssh/openssh-portable/blob/master/README.md",
+    "https://download.samba.org/pub/rsync/rsync.1", "https://manpages.debian.org/inetutils-ftp",
+    "https://curl.se/docs/manpage.html", "https://rclone.org/",
+    "https://manpages.debian.org/busybox", "https://manpages.debian.org/smbclient",
+    "https://manpages.debian.org/socat", "https://manpages.debian.org/openssl-s_client",
+    "https://docs.python.org/3/library/ftplib.html", "https://perldoc.perl.org/Net::FTP",
+    "https://www.php.net/manual/en/function.ftp-put.php",
+    "https://github.com/ruby/net-ftp/blob/master/lib/net/ftp.rb",
+    "https://nodejs.org/api/http.html",
+    "https://restic.readthedocs.io/en/stable/030_preparing_a_new_repo.html",
+    "https://tailscale.com/docs/reference/tailscale-cli",
+    "https://kubernetes.io/docs/reference/kubectl/generated/kubectl_cp/",
+    "https://docs.aws.amazon.com/cli/latest/reference/s3/cp.html",
+    "https://github.com/GoogleCloudPlatform/gsutil/blob/master/gslib/commands/cp.py",
+    "https://learn.microsoft.com/azure/storage/common/storage-use-azcopy-v10",
+]
+
+[[sets]]
+name = "Capture network traffic"
+system = "any"
+relation = "job"
+names = 2
+core = ["tcpdump", "tshark", "dumpcap"]
+also = ["wireshark", "ngrep", "ettercap", "bettercap", "pktmon.exe", "netsh.exe", "windump.exe"]
+sources = [
+    "https://attack.mitre.org/techniques/T1040/",
+    "https://www.wireshark.org/docs/man-pages/dumpcap.html",
+]
+
+[[sets]]
+name = "SSH server processes"
+system = "linux"
+relation = "job"
+names = 2
+core = ["sshd", "sshd-session"]
+also = ["sshd-auth", "dropbear"]
+sources = ["https://www.openssh.com/releasenotes.html"]
+note = "OpenSSH 9.8 moved each session into sshd-session"
+
+[[sets]]
+name = "Chat programs"
+system = "any"
+relation = "job"
+names = 2
+core = ["teams.exe", "slack.exe", "discord.exe"]
+also = [
+    "ms-teams.exe", "msteams.exe", "zoom.exe", "telegram.exe", "whatsapp.exe", "signal.exe",
+    "skype.exe",
+]
+sources = [
+    "https://learn.microsoft.com/windows-hardware/drivers/dashboard/graphics-user-mode-crashes-collaboration-standard",
+    "https://learn.microsoft.com/microsoftteams/troubleshoot/teams-administration/include-exclude-teams-from-antivirus-dlp",
+    "https://github.com/signalapp/Signal-Desktop/blob/main/README.md",
+    "https://learn.microsoft.com/microsoftteams/vdi-2",
+]
+
+[[sets]]
+name = "Windows processes that only the system starts"
+system = "windows"
+relation = "job"
+names = 3
+core = ["smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe"]
+also = [
+    "lsaiso.exe", "svchost.exe", "fontdrvhost.exe", "dwm.exe", "logonui.exe", "userinit.exe",
+    "spoolsv.exe", "taskhostw.exe", "wermgr.exe",
+]
+sources = [
+    "https://learn.microsoft.com/sysinternals/resources/windows-internals",
+    "https://attack.mitre.org/techniques/T1036/005/",
+    "https://learn.microsoft.com/windows-server/security/windows-authentication/credentials-processes-in-windows-authentication",
+    "https://learn.microsoft.com/windows/security/identity-protection/credential-guard/configure",
+    "https://learn.microsoft.com/windows-hardware/drivers/debugger/debugging-csrss",
+    "https://learn.microsoft.com/windows-hardware/drivers/debugger/bug-check-0xef--critical-process-died",
+]
+
+[[sets]]
+name = "Terminals and shells"
+system = "windows"
+relation = "job"
+names = 2
+core = ["cmd.exe", "powershell.exe", "pwsh.exe"]
+also = [
+    "wt.exe", "windowsterminal.exe", "openconsole.exe", "conhost.exe", "powershell_ise.exe",
+    "bash.exe", "wsl.exe",
+]
+sources = [
+    "https://learn.microsoft.com/windows/terminal/",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/cmd",
+]
+
+[[sets]]
+name = "Stop a process"
+system = "linux"
+relation = "job"
+names = 2
+core = ["kill", "pkill", "killall"]
+also = ["killall5", "skill", "xkill", "fuser", "systemctl", "busybox"]
+sources = ["https://man7.org/linux/man-pages/man1/pgrep.1.html"]
+
+[[sets]]
+name = "Search for files"
+system = "linux"
+relation = "job"
+names = 2
+core = ["find", "locate"]
+also = [
+    "mlocate", "plocate", "grep", "egrep", "fgrep", "rg", "fd", "ls", "tree", "whereis", "which",
+]
+sources = ["https://man7.org/linux/man-pages/man1/find.1.html"]
+
+[[sets]]
+name = "Encrypt with GnuPG"
+system = "any"
+relation = "link"
+names = 1
+core = ["gpg", "gpg2"]
+also = ["gpg.exe", "gpg2.exe", "gpgsm"]
+sources = [
+    "https://www.gnupg.org/documentation/manuals/gnupg/",
+    "https://manpages.debian.org/stable/gnupg2/gpg2.1.en.html",
+]
+
+[[sets]]
+name = "sh"
+system = "linux"
+relation = "link"
+names = 1
+core = ["sh", "dash"]
+also = ["bash", "busybox"]
+sources = [
+    "https://wiki.debian.org/Shell",
+    "https://manpages.debian.org/stable/dash/sh.1.en.html",
+    "https://man7.org/linux/man-pages/man1/dash.1.html",
+]
+note = "sh is dash on Debian and Ubuntu, bash on Red Hat and busybox on Alpine"
+
+[[sets]]
+name = "nc"
+system = "linux"
+relation = "link"
+names = 1
+core = ["nc", "ncat"]
+also = ["nc.openbsd", "nc.traditional", "busybox"]
+sources = [
+    "https://wiki.debian.org/DebianAlternatives",
+    "https://manpages.debian.org/stable/netcat-openbsd/nc.1.en.html",
+    "https://man7.org/linux/man-pages/man1/ncat.1.html",
+]
+note = "nc points to nc.openbsd or nc.traditional on Debian and to ncat on Red Hat"
+
+[[sets]]
+name = "Shut down"
+system = "linux"
+relation = "link"
+level = "lookup"
+core = ["reboot", "shutdown", "poweroff", "halt", "systemctl"]
+also = ["init", "telinit"]
+sources = ["https://man7.org/linux/man-pages/man8/reboot.8.html"]
+note = "All of them are links to systemctl under systemd"
+
+[[sets]]
+name = "iptables"
+system = "linux"
+relation = "link"
+level = "lookup"
+core = ["iptables", "xtables-nft-multi"]
+also = ["xtables-legacy-multi", "iptables-nft", "iptables-legacy"]
+sources = [
+    "https://wiki.debian.org/nftables",
+    "https://man7.org/linux/man-pages/man8/iptables.8.html",
+    "https://manpages.debian.org/stable/iptables/xtables-nft-multi.8.en.html",
+]
+note = "iptables points to xtables-nft-multi"
+
+[[sets]]
+name = "Compilers"
+system = "linux"
+relation = "link"
+level = "lookup"
+core = ["gcc", "cc"]
+also = ["x86_64-linux-gnu-gcc-*", "aarch64-linux-gnu-gcc-*", "clang-*"]
+sources = [
+    "https://wiki.debian.org/DebianAlternatives",
+    "https://man7.org/linux/man-pages/man1/gcc.1.html",
+]
+note = "gcc points to a file with the architecture and version in its name"
+
+[[sets]]
+name = "Alpine and small containers"
+system = "linux"
+relation = "link"
+level = "lookup"
+core = ["busybox"]
+also = [
+    "sh", "ash", "wget", "nc", "vi", "awk", "cat", "cp", "mv", "rm", "ls", "ps", "chmod", "chown",
+    "crontab", "nohup", "base64", "xxd", "tar", "gzip", "unzip", "find", "grep", "sed", "telnet",
+    "tftp", "ftpget", "httpd",
+]
+sources = ["https://busybox.net/downloads/BusyBox.html"]
+note = "One file does the work of hundreds of commands. The path in the log is /bin/busybox for all of them"
+
+[[sets]]
+name = "Download a file"
+system = "macos"
+relation = "job"
+level = "lookup"
+core = ["curl"]
+also = ["python3", "ruby", "perl", "php", "swift", "wget", "scp", "sftp"]
+sources = [
+    "https://curl.se/docs/manpage.html",
+    "https://attack.mitre.org/techniques/T1105/",
+    "https://perldoc.perl.org/HTTP::Tiny",
+    "https://docs.ruby-lang.org/en/master/OpenURI.html",
+    "https://www.php.net/manual/function.file-get-contents.php",
+    "https://developer.apple.com/documentation/foundation/downloading-files-from-websites",
+]
+
+[[sets]]
+name = "Create or change a user"
+system = "macos"
+relation = "job"
+names = 2
+core = ["dscl", "sysadminctl", "dseditgroup"]
+also = ["pwpolicy", "createhomedir"]
+sources = [
+    "https://github.com/apple-oss-distributions/DSTools/blob/main/dscl/dscl.1",
+    "https://support.apple.com/guide/deployment/dep24dbdcf9e/web",
+    "https://github.com/apple-oss-distributions/DSTools/blob/main/ugtools/dseditgroup.8",
+    "https://github.com/apple-oss-distributions/DSTools/blob/main/pwpolicy/pwpolicy.8",
+    "https://www.apple.com/server/docs/Command_Line.pdf",
+]
+
+[[sets]]
+name = "Read passwords"
+system = "macos"
+relation = "job"
+names = 2
+core = ["security", "osascript"]
+sources = [
+    "https://github.com/apple-oss-distributions/Security/blob/main/SecurityTool/macOS/security.1",
+    "https://attack.mitre.org/techniques/T1059/002/",
+]
+
+[[sets]]
+name = "Load an agent or a daemon"
+system = "macos"
+relation = "job"
+names = 2
+core = ["launchctl", "osascript"]
+also = ["defaults", "plutil", "PlistBuddy", "crontab"]
+sources = [
+    "https://github.com/apple-oss-distributions/launchd/blob/main/man/launchctl.1",
+    "https://github.com/apple-oss-distributions/cron/blob/main/crontab/crontab.1",
+    "https://attack.mitre.org/techniques/T1647/", "https://attack.mitre.org/techniques/T1059/002/",
+    "https://github.com/apple-oss-distributions/OpenSSH/blob/main/xcscripts/install-launch-daemons.sh",
+]
+
+[[sets]]
+name = "Edit a plist"
+system = "macos"
+relation = "job"
+names = 2
+core = ["defaults", "plutil", "PlistBuddy"]
+also = ["sed", "python3"]
+sources = [
+    "https://support.apple.com/guide/terminal/apda49a1bb2-577e-4721-8f25-ffc0836f6997/mac",
+    "https://attack.mitre.org/techniques/T1647/", "https://docs.python.org/3/library/plistlib.html",
+    "https://github.com/apple-oss-distributions/OpenSSH/blob/main/xcscripts/install-launch-daemons.sh",
+    "https://github.com/apple-oss-distributions/cups/blob/main/updatecups",
+]
+
+[[sets]]
+name = "Take a screenshot"
+system = "macos"
+relation = "job"
+level = "lookup"
+core = ["screencapture"]
+also = ["ffmpeg", "swift"]
+sources = [
+    "https://attack.mitre.org/techniques/T1113/", "https://ffmpeg.org/ffmpeg-devices.html",
+    "https://developer.apple.com/documentation/screencapturekit",
+]
+
+[[sets]]
+name = "Turn off Gatekeeper"
+system = "macos"
+relation = "job"
+names = 2
+core = ["spctl", "xattr"]
+sources = ["https://attack.mitre.org/techniques/T1553/001/"]
+note = "spctl can no longer do it on macOS 15 and later"
+
+[[sets]]
+name = "Pack files"
+system = "macos"
+relation = "job"
+names = 2
+core = ["zip", "ditto", "tar"]
+also = ["hdiutil", "7z", "rar", "gzip"]
+sources = [
+    "https://manpages.debian.org/zip",
+    "https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution",
+    "https://github.com/apple-oss-distributions/libarchive/blob/main/libarchive/tar/bsdtar.1",
+    "https://github.com/apple-oss-distributions/file_cmds/blob/main/gzip/gzip.1",
+    "https://www.7-zip.org/", "https://www.rarlab.com/",
+]
+
+[[sets]]
+name = "System information"
+system = "macos"
+relation = "job"
+names = 2
+core = ["system_profiler", "sw_vers", "sysctl"]
+also = ["ioreg", "uname", "hostinfo", "scutil"]
+sources = [
+    "https://github.com/apple-oss-distributions/system_cmds/blob/main/sysctl/sysctl.8",
+    "https://attack.mitre.org/techniques/T1497/001/", "https://attack.mitre.org/techniques/T1082/",
+    "https://github.com/apple-oss-distributions/shell_cmds/blob/main/uname/uname.1",
+    "https://github.com/apple-oss-distributions/system_cmds/blob/main/hostinfo/hostinfo.8",
+    "https://github.com/apple-oss-distributions/configd/blob/main/scutil.tproj/scutil.8",
+]
+
+[[sets]]
+name = "Download a file"
+system = "windows"
+relation = "job"
+names = 2
+core = ["certutil.exe", "bitsadmin.exe", "curl.exe"]
+also = [
+    "wget.exe", "powershell.exe", "pwsh.exe", "esentutl.exe", "expand.exe", "finger.exe", "ftp.exe",
+    "tftp.exe", "ieexec.exe", "diantz.exe", "mshta.exe", "msiexec.exe", "msxsl.exe",
+    "presentationhost.exe", "winget.exe", "appinstaller.exe", "squirrel.exe", "update.exe",
+    "excel.exe", "winword.exe", "powerpnt.exe",
+]
+sources = [
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/bitsadmin-transfer",
+    "https://curl.se/docs/manpage.html", "https://attack.mitre.org/techniques/T1105/",
+    "https://attack.mitre.org/techniques/T1218/005/",
+    "https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_pwsh",
+    "https://github.com/Squirrel/Squirrel.Windows/blob/develop/src/Update/Program.cs",
+    "https://attack.mitre.org/techniques/T1220/",
+    "https://learn.microsoft.com/windows/msix/app-installer/installing-windows10-apps-web",
+    "https://attack.mitre.org/techniques/T1570/", "https://attack.mitre.org/techniques/T1560/001/",
+    "https://learn.microsoft.com/office/client-developer/office-uri-schemes",
+    "https://learn.microsoft.com/dotnet/desktop/wpf/app-development/wpf-host-presentationhost-exe",
+    "https://learn.microsoft.com/archive/msdn-magazine/2002/july/net-zero-deployment-security-and-versioning-models-in-the-windows-forms-engine-help-you-create-and-deploy-smart-clients",
+]
+note = "mshta, msiexec and regsvr32 fetch and run in one step"
+
+[[sets]]
+name = "Run a DLL"
+system = "windows"
+relation = "job"
+names = 2
+core = ["rundll32.exe", "regsvr32.exe"]
+also = [
+    "control.exe", "odbcconf.exe", "mavinject.exe", "regasm.exe", "regsvcs.exe", "installutil.exe",
+    "msiexec.exe", "verclsid.exe", "register-cimprovider.exe",
+]
+sources = [
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/rundll32",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/regsvr32",
+    "https://attack.mitre.org/techniques/T1218/009/",
+    "https://attack.mitre.org/techniques/T1218/008/",
+    "https://attack.mitre.org/techniques/T1218/002/",
+    "https://attack.mitre.org/techniques/T1218/013/",
+    "https://learn.microsoft.com/previous-versions/windows/desktop/legacy/ms692759(v=vs.85)",
+    "https://attack.mitre.org/techniques/T1218/007/",
+    "https://attack.mitre.org/detectionstrategies/DET0042/",
+    "https://learn.microsoft.com/previous-versions/windows/desktop/wmi_v2/adapter-registerdll",
+]
+
+[[sets]]
+name = "Run a script file"
+system = "windows"
+relation = "job"
+names = 2
+core = ["wscript.exe", "cscript.exe", "mshta.exe", "powershell.exe", "cmd.exe"]
+also = [
+    "pwsh.exe", "regsvr32.exe", "msxsl.exe", "wmic.exe", "cmstp.exe", "scriptrunner.exe", "hh.exe",
+    "bash.exe", "wsl.exe", "python.exe", "node.exe",
+]
+sources = [
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/wscript",
+    "https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_powershell_exe",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/cmd",
+    "https://attack.mitre.org/techniques/T1218/005/", "https://attack.mitre.org/techniques/T1220/",
+    "https://learn.microsoft.com/windows/security/application-security/application-control/app-control-for-business/design/applications-that-can-bypass-appcontrol",
+    "https://attack.mitre.org/techniques/T1218/003/",
+    "https://learn.microsoft.com/microsoft-desktop-optimization-pack/appv-v5/about-app-v-51",
+    "https://attack.mitre.org/techniques/T1218/001/",
+    "https://docs.python.org/3/using/cmdline.html", "https://nodejs.org/api/cli.html",
+]
+
+[[sets]]
+name = ".NET tools that run code"
+system = "windows"
+relation = "swap"
+names = 1
+core = ["regasm.exe", "regsvcs.exe"]
+also = [
+    "installutil.exe", "msbuild.exe", "csi.exe", "rcsi.exe", "dnx.exe", "aspnet_compiler.exe",
+    "microsoft.workflow.compiler.exe", "addinprocess.exe", "addinprocess32.exe",
+]
+sources = [
+    "https://attack.mitre.org/techniques/T1218/009/",
+    "https://learn.microsoft.com/dotnet/framework/tools/installutil-exe-installer-tool",
+    "https://learn.microsoft.com/windows/security/application-security/application-control/app-control-for-business/design/applications-that-can-bypass-appcontrol",
+]
+note = "regasm and regsvcs take the same assembly"
+
+[[sets]]
+name = "Compile code"
+system = "windows"
+relation = "job"
+names = 2
+core = ["csc.exe", "vbc.exe", "jsc.exe"]
+also = ["ilasm.exe", "msbuild.exe", "fsi.exe", "dotnet.exe"]
+sources = [
+    "https://learn.microsoft.com/dotnet/csharp/language-reference/compiler-options/",
+    "https://learn.microsoft.com/dotnet/visual-basic/reference/command-line-compiler/",
+    "https://learn.microsoft.com/previous-versions/visualstudio/visual-studio-2010/7435xtz6(v=vs.100)",
+    "https://learn.microsoft.com/dotnet/framework/tools/ilasm-exe-il-assembler",
+    "https://learn.microsoft.com/visualstudio/msbuild/msbuild",
+    "https://learn.microsoft.com/dotnet/fsharp/tools/fsharp-interactive/",
+]
+
+[[sets]]
+name = "Start a program through another one"
+system = "windows"
+relation = "job"
+names = 2
+core = ["forfiles.exe", "pcalua.exe"]
+also = [
+    "scriptrunner.exe", "wmic.exe", "explorer.exe", "cmd.exe", "bash.exe", "wsl.exe",
+    "syncappvpublishingserver.exe", "ssh.exe", "wt.exe", "runscripthelper.exe", "openconsole.exe",
+    "conhost.exe",
+]
+sources = [
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/forfiles",
+    "https://attack.mitre.org/techniques/T1202/",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/cmd",
+    "https://attack.mitre.org/techniques/T1216/002/",
+    "https://learn.microsoft.com/windows/terminal/command-line-arguments",
+    "https://learn.microsoft.com/windows/security/application-security/application-control/app-control-for-business/design/applications-that-can-bypass-appcontrol",
+    "https://www.microsoft.com/en-us/security/blog/2020/03/23/latest-astaroth-living-off-the-land-attacks-are-even-more-invisible-but-not-less-observable/",
+    "https://www.microsoft.com/en-us/security/blog/2026/07/16/acr-stealer-two-observed-intrusion-chains-amid-increased-threat-activity/",
+    "https://github.com/microsoft/terminal/blob/main/README.md",
+]
+
+[[sets]]
+name = "Schedule a task"
+system = "windows"
+relation = "job"
+names = 2
+core = ["schtasks.exe", "at.exe"]
+also = ["powershell.exe", "pwsh.exe", "wmic.exe", "taskeng.exe"]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/schtasks"]
+note = "at.exe is refused since Windows 8 and Server 2012. The COM interface starts neither"
+
+[[sets]]
+name = "Create or change a service"
+system = "windows"
+relation = "job"
+names = 2
+core = ["sc.exe"]
+also = [
+    "net.exe", "net1.exe", "powershell.exe", "pwsh.exe", "wmic.exe", "reg.exe", "psservice.exe",
+    "nssm.exe", "instsrv.exe",
+]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/sc-create"]
+
+[[sets]]
+name = "Change the registry"
+system = "windows"
+relation = "job"
+names = 2
+core = ["reg.exe", "regedit.exe"]
+also = ["regini.exe", "powershell.exe", "pwsh.exe", "wmic.exe", "regedt32.exe"]
+sources = [
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/reg",
+    "https://learn.microsoft.com/troubleshoot/windows-server/performance/windows-registry-advanced-users",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/regini",
+    "https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_registry_provider",
+    "https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_pwsh",
+]
+
+[[sets]]
+name = "Delete shadow copies"
+system = "windows"
+relation = "job"
+names = 2
+core = ["vssadmin.exe", "wmic.exe"]
+also = ["wbadmin.exe", "diskshadow.exe", "powershell.exe", "pwsh.exe", "bcdedit.exe", "vshadow.exe"]
+sources = [
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/vssadmin-delete-shadows",
+    "https://learn.microsoft.com/windows/win32/wmisdk/wmic",
+]
+note = "WMI and COM can delete them with no process at all"
+
+[[sets]]
+name = "Dump a process's memory"
+system = "windows"
+relation = "job"
+names = 2
+core = ["procdump.exe", "rundll32.exe"]
+also = [
+    "procdump64.exe", "taskmgr.exe", "comsvcs.dll", "createdump.exe", "dumpminitool.exe",
+    "sqldumper.exe", "adplus.exe", "werfault.exe", "processhacker.exe", "procexp.exe",
+    "procexp64.exe",
+]
+sources = [
+    "https://learn.microsoft.com/sysinternals/downloads/procdump",
+    "https://attack.mitre.org/techniques/T1003/001/",
+    "https://github.com/microsoft/vstest/blob/main/docs/extensions/blame-datacollector.md",
+    "https://learn.microsoft.com/troubleshoot/sql/tools/use-sqldumper-generate-dump-file",
+    "https://learn.microsoft.com/dotnet/core/diagnostics/collect-dumps-crash",
+    "https://github.com/microsoft/vstest/blob/main/src/Microsoft.TestPlatform.Extensions.BlameDataCollector/WindowsHangDumper.cs",
+    "https://learn.microsoft.com/troubleshoot/windows-server/support-tools/support-tools-task-manager",
+    "https://techcommunity.microsoft.com/blog/askperf/capturing-application-crash-dumps/372417",
+    "https://techcommunity.microsoft.com/blog/sysinternals-blog/updates-autoruns-v10-process-explorer-v12-04-sigcheck-v1-7-procdump-v1-8-and-a-n/725910",
+    "https://learn.microsoft.com/sysinternals/downloads/microsoft-store",
+    "https://github.com/winsiderss/systeminformer/blob/master/CHANGELOG.txt",
+]
+
+[[sets]]
+name = "Copy the Active Directory database"
+system = "windows"
+relation = "job"
+names = 2
+core = ["ntdsutil.exe", "vssadmin.exe"]
+also = ["dsdbutil.exe", "diskshadow.exe", "esentutl.exe", "wbadmin.exe", "vshadow.exe"]
+sources = [
+    "https://attack.mitre.org/techniques/T1003/003/",
+    "https://learn.microsoft.com/previous-versions/windows/it-pro/windows-server-2012-r2-and-2012/cc753343(v=ws.11)",
+    "https://learn.microsoft.com/previous-versions/windows/it-pro/windows-server-2012-r2-and-2012/cc753151(v=ws.11)",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/diskshadow",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/wbadmin-start-backup",
+    "https://learn.microsoft.com/windows/win32/vss/vshadow-tool-and-sample",
+]
+
+[[sets]]
+name = "Copy a file that is in use"
+system = "windows"
+relation = "job"
+names = 2
+core = ["esentutl.exe"]
+also = ["diskshadow.exe", "vssadmin.exe", "rawcopy.exe", "rawcopy64.exe"]
+sources = [
+    "https://attack.mitre.org/software/S0404/", "https://attack.mitre.org/techniques/T1006/",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/diskshadow",
+    "https://github.com/jschicht/RawCopy/blob/master/readme.txt",
+    "https://github.com/jschicht/RawCopy/blob/master/RawCopy.au3",
+]
+
+[[sets]]
+name = "Copy files"
+system = "windows"
+relation = "job"
+names = 2
+core = ["robocopy.exe", "xcopy.exe"]
+also = ["cmd.exe", "esentutl.exe", "expand.exe", "extrac32.exe", "replace.exe", "bitsadmin.exe"]
+sources = [
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/robocopy",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/xcopy",
+    "https://attack.mitre.org/techniques/T1570/",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/replace",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/bitsadmin-transfer",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/extract",
+]
+
+[[sets]]
+name = "Pack files"
+system = "windows"
+relation = "job"
+names = 2
+core = ["rar.exe", "7z.exe"]
+also = [
+    "7za.exe", "7zr.exe", "tar.exe", "makecab.exe", "diantz.exe", "zip.exe", "winzip32.exe",
+    "winzip64.exe", "wzzip.exe", "powershell.exe", "compact.exe", "peazip.exe", "winrar.exe",
+]
+sources = ["https://attack.mitre.org/techniques/T1560/001/"]
+
+[[sets]]
+name = "Change file rights"
+system = "windows"
+relation = "swap"
+names = 1
+core = ["icacls.exe", "cacls.exe"]
+also = ["xcacls.exe", "takeown.exe", "subinacl.exe", "setacl.exe", "powershell.exe"]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/icacls"]
+
+[[sets]]
+name = "Run on another host"
+system = "windows"
+relation = "job"
+names = 2
+core = ["psexec.exe", "wmic.exe", "winrs.exe"]
+also = [
+    "psexec64.exe", "psexesvc.exe", "paexec.exe", "schtasks.exe", "sc.exe", "at.exe",
+    "powershell.exe", "pwsh.exe", "mstsc.exe", "ssh.exe", "csexec.exe", "remcom.exe",
+]
+sources = [
+    "https://attack.mitre.org/techniques/T1569/002/",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/winrs",
+    "https://attack.mitre.org/techniques/T1047/",
+]
+
+[[sets]]
+name = "Who and where am I"
+system = "windows"
+relation = "job"
+names = 3
+core = ["whoami.exe", "systeminfo.exe", "hostname.exe", "ipconfig.exe"]
+also = [
+    "net.exe", "net1.exe", "quser.exe", "qwinsta.exe", "query.exe", "tasklist.exe", "netstat.exe",
+    "route.exe", "arp.exe", "wmic.exe", "klist.exe", "cmdkey.exe",
+]
+sources = [
+    "https://attack.mitre.org/techniques/T1033/",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/ipconfig",
+]
+
+[[sets]]
+name = "Look around a domain"
+system = "windows"
+relation = "job"
+names = 2
+core = ["nltest.exe", "net.exe", "dsquery.exe"]
+also = [
+    "net1.exe", "adfind.exe", "csvde.exe", "ldifde.exe", "dsget.exe", "setspn.exe", "gpresult.exe",
+    "klist.exe", "nslookup.exe", "powershell.exe", "sharphound.exe", "adexplorer.exe",
+    "adexplorer64.exe",
+]
+sources = ["https://attack.mitre.org/techniques/T1482/", "https://attack.mitre.org/software/S0039/"]
+
+[[sets]]
+name = "List sessions"
+system = "windows"
+relation = "starts"
+names = 1
+core = ["query.exe", "quser.exe", "qwinsta.exe"]
+also = ["qprocess.exe", "qappsrv.exe"]
+sources = [
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/query",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/quser",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/qwinsta",
+]
+note = "query user and query session start quser and qwinsta"
+
+[[sets]]
+name = "Search text"
+system = "windows"
+relation = "job"
+level = "lookup"
+core = ["findstr.exe"]
+also = ["find.exe"]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/findstr"]
+note = "Named here so that a rule which wants tasklist and findstr in one event is found"
+
+[[sets]]
+name = "List processes"
+system = "windows"
+relation = "job"
+names = 2
+core = ["tasklist.exe"]
+also = ["qprocess.exe", "wmic.exe", "powershell.exe", "pwsh.exe", "pslist.exe", "pslist64.exe"]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/tasklist"]
+
+[[sets]]
+name = "Stop a process"
+system = "windows"
+relation = "job"
+names = 2
+core = ["taskkill.exe"]
+also = [
+    "tskill.exe", "wmic.exe", "powershell.exe", "pwsh.exe", "pskill.exe", "pskill64.exe",
+    "ntsd.exe", "net.exe", "sc.exe",
+]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/taskkill"]
+
+[[sets]]
+name = "Clear or stop event logs"
+system = "windows"
+relation = "job"
+names = 2
+core = ["wevtutil.exe"]
+also = [
+    "powershell.exe", "pwsh.exe", "wmic.exe", "auditpol.exe", "logman.exe", "reg.exe", "sc.exe",
+    "net.exe", "mmc.exe",
+]
+sources = ["https://learn.microsoft.com/windows-server/administration/windows-commands/wevtutil"]
+
+[[sets]]
+name = "Change the firewall"
+system = "windows"
+relation = "job"
+names = 2
+core = ["netsh.exe"]
+also = ["powershell.exe", "pwsh.exe", "reg.exe", "sc.exe", "wmic.exe"]
+sources = [
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/netsh-advfirewall",
+]
+
+[[sets]]
+name = "Wipe free space or a disk"
+system = "windows"
+relation = "job"
+names = 2
+core = ["cipher.exe", "sdelete.exe"]
+also = ["sdelete64.exe", "format.com", "diskpart.exe"]
+sources = [
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/cipher",
+    "https://learn.microsoft.com/sysinternals/downloads/sdelete",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/format",
+    "https://learn.microsoft.com/windows-server/administration/windows-commands/diskpart",
+    "https://live.sysinternals.com/",
+]
+
+[[sets]]
+name = "Programs that raise themselves"
+system = "windows"
+relation = "job"
+names = 2
+core = ["fodhelper.exe", "computerdefaults.exe", "eventvwr.exe", "sdclt.exe", "wsreset.exe"]
+also = ["slui.exe", "cmstp.exe", "mmc.exe", "silentcleanup.exe"]
+sources = [
+    "https://attack.mitre.org/techniques/T1548/002/",
+    "https://attack.mitre.org/detectionstrategies/DET0388/",
+    "https://www.microsoft.com/security/blog/2026/07/31/captivecrunch-midnight-blizzard-targets-travelers-worldwide-for-malware-delivery-and-credential-theft/",
+    "https://attack.mitre.org/techniques/T1218/003/",
+    "https://techcommunity.microsoft.com/blog/microsoft-security-blog/evolving-the-windows-user-model-%E2%80%93-introducing-administrator-protection/4370453",
+    "https://attack.mitre.org/versions/v17/techniques/T1548/002/",
+]
+
+[[sets]]
+name = "Tunnels"
+system = "any"
+relation = "job"
+names = 2
+core = ["ngrok.exe", "plink.exe", "ssh.exe"]
+also = [
+    "cloudflared.exe", "chisel.exe", "ligolo.exe", "devtunnel.exe", "code-tunnel.exe",
+    "tailscale.exe", "frpc.exe", "gost.exe", "rclone.exe", "netsh.exe", "zerotier-one.exe",
+    "localtonet.exe", "pinggy.exe",
+]
+sources = ["https://attack.mitre.org/techniques/T1572/"]
+
+[[sets]]
+name = "Copy to cloud storage"
+system = "any"
+relation = "job"
+names = 2
+core = ["rclone.exe"]
+also = [
+    "azcopy.exe", "megacmd.exe", "megasync.exe", "megacmdserver.exe", "winscp.exe", "winscp.com",
+    "s3browser-con.exe", "aws.exe", "gsutil", "restic.exe", "filezilla.exe", "pscp.exe",
+    "psftp.exe", "s5cmd.exe", "cyberduck.exe", "duck.exe",
+]
+sources = ["https://attack.mitre.org/techniques/T1567/002/"]
+
+[[sets]]
+name = "Office programs that start others"
+system = "windows"
+relation = "job"
+names = 2
+core = ["winword.exe", "excel.exe", "powerpnt.exe"]
+also = [
+    "mspub.exe", "visio.exe", "msaccess.exe", "onenote.exe", "onenotem.exe", "onenoteim.exe",
+    "winproj.exe", "graph.exe", "eqnedt32.exe", "wordpad.exe", "wordview.exe", "olk.exe",
+    "outlook.exe",
+]
+sources = [
+    "https://learn.microsoft.com/troubleshoot/microsoft-365/admin/miscellaneous/get-help-office-uninstall",
+    "https://learn.microsoft.com/defender-endpoint/migrating-asr-rules",
+    "https://support.microsoft.com/en-us/office/command-line-switches-for-microsoft-office-products-079164cd-4ef5-4178-b235-441737deb3a6",
+    "https://support.microsoft.com/en-us/office/command-line-switches-in-onenote-2016-34a1a0fc-891a-4660-b6ff-286ec3f1abfe",
+    "https://learn.microsoft.com/windows/whats-new/deprecated-features-resources",
+    "https://support.microsoft.com/en-us/topic/description-of-the-security-update-for-word-viewer-august-14-2018-684e3012-4c13-f641-be38-6c96494d16e2",
+    "https://learn.microsoft.com/microsoft-365-apps/deploy/onenote-for-windows-10-migration-guide",
+]
+
+[[sets]]
+name = "PDF readers that start others"
+system = "windows"
+relation = "job"
+names = 2
+core = ["acrord32.exe", "acrobat.exe"]
+also = ["foxitreader.exe", "sumatrapdf.exe", "pdfxedit.exe", "nitropdf.exe"]
+sources = [
+    "https://learn.microsoft.com/defender-endpoint/migrating-asr-rules",
+    "https://cdn01.foxitsoftware.com/pub/foxit/manual/reader/en_us/FoxitReader90_Manual.pdf",
+    "https://www.sumatrapdfreader.org/docs/Installer-cmd-line-arguments",
+    "https://help.pdf-xchange.com/pdfxe10/command-line-options_ed.html",
+    "https://www.gonitro.com/hubfs/deploymentguide-enterprise-sept2024.pdf",
+]
+
+[[sets]]
+name = "Browsers"
+system = "any"
+relation = "job"
+names = 2
+core = ["chrome.exe", "msedge.exe", "firefox.exe"]
+also = [
+    "brave.exe", "opera.exe", "vivaldi.exe", "iexplore.exe", "whale.exe", "dragon.exe",
+    "msedgewebview2.exe", "browser.exe", "safari", "chromium.exe", "arc.exe", "waterfox.exe",
+    "librewolf.exe",
+]
+sources = [
+    "https://www.chromium.org/developers/how-tos/run-chromium-with-flags/",
+    "https://learn.microsoft.com/microsoft-edge/devtools-protocol-chromium/",
+    "https://firefox-source-docs.mozilla.org/browser/CommandLineParameters.html",
+    "https://learn.microsoft.com/microsoft-edge/webview2/concepts/end-user-faq",
+    "https://learn.microsoft.com/previous-versions/windows/it-pro/windows-10/security/information-protection/windows-information-protection/enlightened-microsoft-apps-and-wip",
+    "https://brave.com/download/", "https://www.opera.com/download",
+    "https://help.vivaldi.com/desktop/privacy/private-windows/",
+    "https://yandex.com/support/browser/en/troubleshooting/media",
+    "https://support.apple.com/guide/safari/welcome/mac",
+    "https://www.comodo.com/home/browsers-toolbars/browser.php", "https://librewolf.net/",
+    "https://whale.naver.com/en/", "https://arc.net/", "https://www.waterfox.com/",
+]
+
+[[sets]]
+name = "Archivers that start a file"
+system = "windows"
+relation = "job"
+names = 2
+core = ["winrar.exe", "7zfm.exe"]
+also = ["7zg.exe", "peazip.exe", "bandizip.exe"]
+sources = [
+    "https://www.win-rar.com/open-zip-file.html",
+    "https://github.com/ip7z/7zip/blob/main/DOC/readme.txt",
+    "https://en.bandisoft.com/bandizip/help/parameter/",
+    "https://peazip.github.io/peazip-help.html",
+]
+
+[[sets]]
+name = "Coding agents and local models"
+system = "any"
+relation = "job"
+names = 2
+core = ["claude", "codex", "gemini-cli", "copilot", "cursor"]
+also = [
+    "claude.exe", "codex.exe", "grok", "qwen", "textgen", "oobabooga", "genaiscript", "llama-cli",
+    "llama-server", "vllm", "cursor.exe", "windsurf", "aider", "ollama", "lmstudio", "jan",
+    "gpt4all", "koboldcpp", "opencode", "goose", "amp",
+]
+sources = [
+    "https://code.claude.com/docs/en/setup", "https://github.com/openai/codex/blob/main/README.md",
+    "https://github.com/google-gemini/gemini-cli/blob/main/README.md",
+    "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
+    "https://cursor.com/docs/enterprise/deployment-patterns.md",
+    "https://github.com/oobabooga/textgen/blob/main/README.md",
+    "https://github.com/ggml-org/llama.cpp/blob/master/README.md", "https://lmstudio.ai/docs/app",
+    "https://github.com/ollama/ollama/blob/main/README.md",
+    "https://github.com/QwenLM/qwen-code/blob/main/README.md",
+    "https://aider.chat/docs/install.html", "https://opencode.ai/docs/",
+    "https://docs.vllm.ai/en/stable/cli/",
+    "https://github.com/aaif-goose/goose/blob/main/README.md", "https://ampcode.com/docs",
+    "https://github.com/janhq/jan/blob/main/README.md",
+    "https://github.com/nomic-ai/gpt4all/blob/main/README.md",
+    "https://github.com/LostRuins/koboldcpp/blob/concedo/README.md",
+    "https://github.com/microsoft/genaiscript/blob/main/README.md",
+    "https://docs.devin.ai/desktop/getting-started",
+]
+
+[[sets]]
+name = "Sysinternals accesschk"
+system = "windows"
+relation = "same"
+names = 1
+core = ["accesschk.exe", "accesschk64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals adexplorer"
+system = "windows"
+relation = "same"
+names = 1
+core = ["adexplorer.exe", "adexplorer64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals adinsight"
+system = "windows"
+relation = "same"
+names = 1
+core = ["adinsight.exe", "adinsight64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals adrestore"
+system = "windows"
+relation = "same"
+names = 1
+core = ["adrestore.exe", "adrestore64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals autologon"
+system = "windows"
+relation = "same"
+names = 1
+core = ["autologon.exe", "autologon64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals autoruns"
+system = "windows"
+relation = "same"
+names = 1
+core = ["autoruns.exe", "autoruns64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals autorunsc"
+system = "windows"
+relation = "same"
+names = 1
+core = ["autorunsc.exe", "autorunsc64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals bginfo"
+system = "windows"
+relation = "same"
+names = 1
+core = ["bginfo.exe", "bginfo64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals cacheset"
+system = "windows"
+relation = "same"
+names = 1
+core = ["cacheset.exe", "cacheset64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals clockres"
+system = "windows"
+relation = "same"
+names = 1
+core = ["clockres.exe", "clockres64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals contig"
+system = "windows"
+relation = "same"
+names = 1
+core = ["contig.exe", "contig64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals coreinfo"
+system = "windows"
+relation = "same"
+names = 1
+core = ["coreinfo.exe", "coreinfo64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals coreinfoex"
+system = "windows"
+relation = "same"
+names = 1
+core = ["coreinfoex.exe", "coreinfoex64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals dbgview"
+system = "windows"
+relation = "same"
+names = 1
+core = ["dbgview.exe", "dbgview64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals dbgviewcli"
+system = "windows"
+relation = "same"
+names = 1
+core = ["dbgviewcli.exe", "dbgviewcli64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals desktops"
+system = "windows"
+relation = "same"
+names = 1
+core = ["desktops.exe", "desktops64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals disk2vhd"
+system = "windows"
+relation = "same"
+names = 1
+core = ["disk2vhd.exe", "disk2vhd64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals diskext"
+system = "windows"
+relation = "same"
+names = 1
+core = ["diskext.exe", "diskext64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals diskmon"
+system = "windows"
+relation = "same"
+names = 1
+core = ["diskmon.exe", "diskmon64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals diskview"
+system = "windows"
+relation = "same"
+names = 1
+core = ["diskview.exe", "diskview64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals du"
+system = "windows"
+relation = "same"
+names = 1
+core = ["du.exe", "du64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals findlinks"
+system = "windows"
+relation = "same"
+names = 1
+core = ["findlinks.exe", "findlinks64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals handle"
+system = "windows"
+relation = "same"
+names = 1
+core = ["handle.exe", "handle64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals hex2dec"
+system = "windows"
+relation = "same"
+names = 1
+core = ["hex2dec.exe", "hex2dec64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals junction"
+system = "windows"
+relation = "same"
+names = 1
+core = ["junction.exe", "junction64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals listdlls"
+system = "windows"
+relation = "same"
+names = 1
+core = ["listdlls.exe", "listdlls64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals livekd"
+system = "windows"
+relation = "same"
+names = 1
+core = ["livekd.exe", "livekd64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals loadord"
+system = "windows"
+relation = "same"
+names = 1
+core = ["loadord.exe", "loadord64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals loadordc"
+system = "windows"
+relation = "same"
+names = 1
+core = ["loadordc.exe", "loadordc64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals logonsessions"
+system = "windows"
+relation = "same"
+names = 1
+core = ["logonsessions.exe", "logonsessions64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals movefile"
+system = "windows"
+relation = "same"
+names = 1
+core = ["movefile.exe", "movefile64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals notmyfault"
+system = "windows"
+relation = "same"
+names = 1
+core = ["notmyfault.exe", "notmyfault64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals notmyfaultc"
+system = "windows"
+relation = "same"
+names = 1
+core = ["notmyfaultc.exe", "notmyfaultc64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals ntfsinfo"
+system = "windows"
+relation = "same"
+names = 1
+core = ["ntfsinfo.exe", "ntfsinfo64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals pendmoves"
+system = "windows"
+relation = "same"
+names = 1
+core = ["pendmoves.exe", "pendmoves64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals pipelist"
+system = "windows"
+relation = "same"
+names = 1
+core = ["pipelist.exe", "pipelist64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals procdump"
+system = "windows"
+relation = "same"
+names = 1
+core = ["procdump.exe", "procdump64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals procexp"
+system = "windows"
+relation = "same"
+names = 1
+core = ["procexp.exe", "procexp64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals procmon"
+system = "windows"
+relation = "same"
+names = 1
+core = ["procmon.exe", "procmon64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals procmonc"
+system = "windows"
+relation = "same"
+names = 1
+core = ["procmonc.exe", "procmonc64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals psexec"
+system = "windows"
+relation = "same"
+names = 1
+core = ["psexec.exe", "psexec64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals psfile"
+system = "windows"
+relation = "same"
+names = 1
+core = ["psfile.exe", "psfile64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals psgetsid"
+system = "windows"
+relation = "same"
+names = 1
+core = ["psgetsid.exe", "psgetsid64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals psinfo"
+system = "windows"
+relation = "same"
+names = 1
+core = ["psinfo.exe", "psinfo64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals pskill"
+system = "windows"
+relation = "same"
+names = 1
+core = ["pskill.exe", "pskill64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals pslist"
+system = "windows"
+relation = "same"
+names = 1
+core = ["pslist.exe", "pslist64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals psloggedon"
+system = "windows"
+relation = "same"
+names = 1
+core = ["psloggedon.exe", "psloggedon64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals psloglist"
+system = "windows"
+relation = "same"
+names = 1
+core = ["psloglist.exe", "psloglist64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals pspasswd"
+system = "windows"
+relation = "same"
+names = 1
+core = ["pspasswd.exe", "pspasswd64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals psping"
+system = "windows"
+relation = "same"
+names = 1
+core = ["psping.exe", "psping64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals psservice"
+system = "windows"
+relation = "same"
+names = 1
+core = ["psservice.exe", "psservice64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals psshutdown"
+system = "windows"
+relation = "same"
+names = 1
+core = ["psshutdown.exe", "psshutdown64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals pssuspend"
+system = "windows"
+relation = "same"
+names = 1
+core = ["pssuspend.exe", "pssuspend64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals rammap"
+system = "windows"
+relation = "same"
+names = 1
+core = ["rammap.exe", "rammap64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals regdelnull"
+system = "windows"
+relation = "same"
+names = 1
+core = ["regdelnull.exe", "regdelnull64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals ru"
+system = "windows"
+relation = "same"
+names = 1
+core = ["ru.exe", "ru64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals sdelete"
+system = "windows"
+relation = "same"
+names = 1
+core = ["sdelete.exe", "sdelete64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals shareenum"
+system = "windows"
+relation = "same"
+names = 1
+core = ["shareenum.exe", "shareenum64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals sigcheck"
+system = "windows"
+relation = "same"
+names = 1
+core = ["sigcheck.exe", "sigcheck64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals streams"
+system = "windows"
+relation = "same"
+names = 1
+core = ["streams.exe", "streams64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals strings"
+system = "windows"
+relation = "same"
+names = 1
+core = ["strings.exe", "strings64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals sync"
+system = "windows"
+relation = "same"
+names = 1
+core = ["sync.exe", "sync64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals sysmon"
+system = "windows"
+relation = "same"
+names = 1
+core = ["sysmon.exe", "sysmon64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals tcpvcon"
+system = "windows"
+relation = "same"
+names = 1
+core = ["tcpvcon.exe", "tcpvcon64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals tcpview"
+system = "windows"
+relation = "same"
+names = 1
+core = ["tcpview.exe", "tcpview64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals testlimit"
+system = "windows"
+relation = "same"
+names = 1
+core = ["testlimit.exe", "testlimit64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals vmmap"
+system = "windows"
+relation = "same"
+names = 1
+core = ["vmmap.exe", "vmmap64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals volumeid"
+system = "windows"
+relation = "same"
+names = 1
+core = ["volumeid.exe", "volumeid64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals whois"
+system = "windows"
+relation = "same"
+names = 1
+core = ["whois.exe", "whois64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals winobj"
+system = "windows"
+relation = "same"
+names = 1
+core = ["winobj.exe", "winobj64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals zoomit"
+system = "windows"
+relation = "same"
+names = 1
+core = ["zoomit.exe", "zoomit64.exe"]
+sources = ["https://live.sysinternals.com/"]
+
+[[sets]]
+name = "Sysinternals cpustres"
+system = "windows"
+relation = "same"
+names = 1
+core = ["cpustres.exe", "cpustres64.exe"]
+sources = ["https://live.sysinternals.com/"]

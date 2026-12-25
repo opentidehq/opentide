@@ -39,6 +39,8 @@ opentide-cli.workspace = true
 # engine's own analysis it adds to validate's findings.
 opentide-lsp.workspace = true
 opentide-analysis = { workspace = true, features = ["queries"] }
+# `robustness sync` (#5142): public rules are read as modules of the MIR.
+opentide-lower.workspace = true
 # `coverage fuzz` (#2763): the targets' names, so the per-target maps follow
 # the replay's list.
 opentide-fuzz.workspace = true

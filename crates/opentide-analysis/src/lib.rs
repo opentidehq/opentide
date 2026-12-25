@@ -30,6 +30,7 @@ pub mod backtest;
 pub mod config;
 #[cfg(feature = "queries")]
 pub mod queries;
+pub mod robustness;
 pub mod splunk_macros;
 pub mod sysdig_falco;
 pub mod sysdig_setup;
