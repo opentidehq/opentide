@@ -47,11 +47,6 @@
           }
         },
         {
-          "type": "REMOVE",
-          "field": "technique",
-          "old_value": "T1110"
-        },
-        {
           "type": "ADD",
           "field": "technique",
           "new_value": "T1110.003"

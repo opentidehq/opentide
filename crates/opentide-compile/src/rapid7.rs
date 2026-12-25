@@ -4,11 +4,14 @@
 //! there yet.
 //!
 //! Proved with Verus (rapid7-1.0, Verification R5), for every input:
-//! [`set_fields`] names exactly the owned fields the body has and the read
-//! differs in, each once, in the body's order; [`missing`] is a difference of
-//! sets without a repeat. So the events applied to the read give the compiled
-//! body, there are none exactly when the two are equal, and each technique is
-//! added or removed once (`lemma_fields_reached`, `lemma_techniques_reached`).
+//! [`set_fields`] names exactly the compared fields the read differs in, each
+//! once, in the body's order; a field the body does not set is compared with
+//! what clears it ([`unset`]) or left as read; [`missing`] is a difference of
+//! sets without a repeat and [`with_parents`] adds exactly the parents of the
+//! techniques sent. So the events applied to the read give the compiled body,
+//! each technique is added or removed once, a parent of a sent sub-technique
+//! is never removed, and there are none exactly when nothing differs
+//! (`lemma_fields_reached`, `lemma_techniques_reached`).
 //! R1 is `crate::marker`'s, R2 to R4 are the block model's
 //! (`opentide_schema::objects::platform::rapid7`). The JSON shapes mirror the
 //! spec's tables and are held by its request goldens (rule 5).
@@ -18,10 +21,12 @@ use opentide_schema::objects::platform::rapid7::{
     PriorityFault, Rapid7Config, Rapid7Priority, Rapid7Threshold, condition, sent_action,
     sent_priority,
 };
+use opentide_schema::vocab::technique;
 use vstd::prelude::*;
 
 use crate::Context;
 use crate::deploy;
+use crate::elastic::rule_techniques;
 use crate::json::{Json, Object};
 use crate::marker::with_marker;
 use crate::rule::{CompileCode, CompileError, Rule};
@@ -29,6 +34,8 @@ use crate::typed::read_block;
 use crate::unique::{contains_text, push_unique};
 #[cfg(verus_keep_ghost)]
 use crate::unique::{distinct, lemma_contains_push, texts};
+#[cfg(verus_keep_ghost)]
+use opentide_schema::vocab::technique::parent_spec;
 
 /// The platform's key in a rule's `configurations`.
 const KEY: &str = "rapid7";
@@ -68,22 +75,6 @@ pub struct Rapid7Rule {
 /// White space collapsed to single spaces, none at either end.
 fn collapsed(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// The rule's `techniques`, each once, in order.
-fn techniques(rule: &Rule) -> Vec<String> {
-    let mut out = Vec::new();
-    for technique in rule
-        .data
-        .get("techniques")
-        .and_then(Json::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Json::as_str)
-    {
-        push_unique(&mut out, technique.to_owned());
-    }
-    out
 }
 
 fn texts_json(items: &[String]) -> Json {
@@ -193,7 +184,8 @@ pub fn compile(cx: &Context<'_>, rule: &Rule) -> Result<Rapid7Rule, CompileError
     {
         body.insert("recommendation".into(), recommendation.into());
     }
-    body.insert("techniques".into(), texts_json(&techniques(rule)));
+    // The rule's own and those of its detection model, as Datadog and Elastic read them.
+    body.insert("techniques".into(), texts_json(&rule_techniques(cx, rule)));
     body.insert("match_value".into(), block.query.trim().to_owned().into());
     if let Some(threshold) = &block.threshold {
         body.insert("threshold".into(), threshold_json(threshold)?);
@@ -354,7 +346,8 @@ impl<'a> Access<'a> {
 pub struct Remote {
     /// The rule's id.
     pub rrn: String,
-    /// The value read for each [`OWNED`] field, `null` for one not answered.
+    /// The value read for each [`OWNED`] field, `null` for one not answered;
+    /// a threshold holds its four compared keys.
     pub owned: Object,
     /// The `code` of each technique and sub-technique.
     pub techniques: Vec<String>,
@@ -438,13 +431,7 @@ pub fn read(resource: &Json) -> Result<Remote, Unreadable> {
                 .filter(|value| !value.is_null())
                 .cloned()
                 .unwrap_or_else(|| "".into()),
-            "threshold" => {
-                let mut threshold = rule.get(field).cloned().unwrap_or(Json::Null);
-                if let Json::Object(map) = &mut threshold {
-                    map.shift_remove("dynamic_priority_levels");
-                }
-                threshold
-            }
+            "threshold" => read_threshold(rule.get(field)),
             _ => rule.get(field).cloned().unwrap_or(Json::Null),
         };
         owned.insert(field.into(), value);
@@ -461,6 +448,57 @@ pub fn read(resource: &Json) -> Result<Remote, Unreadable> {
         reason: text(resource.get("state").and_then(|state| state.get("reason"))),
         state,
     })
+}
+
+/// A threshold as read: only `condition`, `timespan`, `group_by` and
+/// `count_by`, an absent list as `[]`. Every other key is not opentide's.
+fn read_threshold(threshold: Option<&Json>) -> Json {
+    let Some(map) = threshold.and_then(Json::as_object) else {
+        return threshold.cloned().unwrap_or(Json::Null);
+    };
+    let mut out = Object::new();
+    for key in ["condition", "timespan", "group_by", "count_by"] {
+        let value = map.get(key).filter(|value| !value.is_null()).cloned();
+        let absent = if key.ends_with("_by") {
+            Json::Array(Vec::new())
+        } else {
+            Json::Null
+        };
+        out.insert(key.into(), value.unwrap_or(absent));
+    }
+    Json::Object(out)
+}
+
+/// What a field of [`OWNED`] that the body does not set is compared with.
+#[verus_verify]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unset {
+    /// Left as read.
+    Kept,
+    /// Cleared to `""`.
+    EmptyText,
+    /// Cleared to `null`.
+    Null,
+}
+
+/// The place of `recommendation` in [`OWNED`].
+#[verus_verify]
+pub const RECOMMENDATION: usize = 4;
+/// The place of `threshold` in [`OWNED`].
+#[verus_verify]
+pub const THRESHOLD: usize = 6;
+
+/// A removed `recommendation` or `threshold` is cleared; anything else the
+/// body leaves out (a priority that no longer applies) is left as read.
+#[verus_spec(r => ensures r == unset_spec(at as int))]
+pub fn unset(at: usize) -> Unset {
+    if at == RECOMMENDATION {
+        Unset::EmptyText
+    } else if at == THRESHOLD {
+        Unset::Null
+    } else {
+        Unset::Kept
+    }
 }
 
 /// Whether a read value is the compiled one: queries by their LEQL tokens,
@@ -570,35 +608,92 @@ fn event(kind: &str, field: &str, old: Option<Json>, new: Option<Json>) -> Json 
     Json::Object(out)
 }
 
+/// `want` and the parent of each of its techniques: what a rule may hold
+/// without a `REMOVE`, since Rapid7 may answer a sub-technique under its
+/// parent.
+#[verus_spec(r =>
+    ensures
+        forall|x: Seq<char>| #[trigger] texts(r@).contains(x)
+            <==> texts(want@).contains(x) || is_parent(texts(want@), x),
+)]
+pub fn with_parents(want: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= want@.len(),
+            forall|x: Seq<char>| #[trigger] texts(out@).contains(x)
+                <==> texts(want@.take(i as int)).contains(x)
+                    || is_parent(texts(want@.take(i as int)), x),
+        decreases want@.len() - i,
+    ))]
+    while i < want.len() {
+        proof_decl! { let ghost before = texts(out@); }
+        push_unique(&mut out, want[i].clone());
+        proof_decl! { let ghost between = texts(out@); }
+        push_unique(&mut out, technique::parent(want[i].as_str()));
+        proof! {
+            let item = want@[i as int]@;
+            let done = texts(want@.take(i as int));
+            assert(texts(want@.take(i + 1)) =~= done.push(item));
+            lemma_parents_push(done, item);
+            assert forall|x: Seq<char>| #[trigger] texts(out@).contains(x)
+                <==> texts(want@.take(i + 1)).contains(x)
+                    || is_parent(texts(want@.take(i + 1)), x) by {
+                lemma_contains_push(done, item, x);
+                lemma_contains_push(before, item, x);
+                lemma_contains_push(between, parent_spec(item), x);
+            }
+        }
+        i += 1;
+    }
+    proof! { assert(want@.take(want@.len() as int) =~= want@); }
+    out
+}
+
 /// The events that make the rule read as `remote` the compiled one
-/// (rapid7-1.0, "Update"): a `SET` per owned field that differs, then a
-/// `REMOVE` per technique the body lacks, then an `ADD` per technique the rule
-/// lacks. None when nothing differs.
+/// (rapid7-1.0, "Update"): a `SET` per owned field that differs, a removed
+/// `recommendation` or `threshold` cleared, then a `REMOVE` per technique the
+/// body neither holds nor holds a sub-technique of, then an `ADD` per technique
+/// the rule lacks. None when nothing differs.
 pub fn update_events(compiled: &Rapid7Rule, remote: &Remote) -> Vec<Json> {
     let value = |fields: Option<&Json>| fields.cloned().unwrap_or(Json::Null);
-    let present: Vec<bool> = OWNED
+    let wanted: Vec<Option<Json>> = OWNED
         .iter()
-        .map(|field| compiled.body.get(field).is_some())
+        .enumerate()
+        .map(|(at, field)| {
+            compiled
+                .body
+                .get(field)
+                .cloned()
+                .or_else(|| match unset(at) {
+                    Unset::Kept => None,
+                    Unset::EmptyText => Some("".into()),
+                    Unset::Null => Some(Json::Null),
+                })
+        })
         .collect();
+    let present: Vec<bool> = wanted.iter().map(Option::is_some).collect();
     let equal: Vec<bool> = OWNED
         .iter()
-        .map(|field| {
+        .zip(&wanted)
+        .map(|(field, want)| {
             same(
                 field,
                 &value(remote.owned.get(*field)),
-                &value(compiled.body.get(field)),
+                &value(want.as_ref()),
             )
         })
         .collect();
     let mut events: Vec<Json> = set_fields(&present, &equal)
         .into_iter()
-        .filter_map(|at| OWNED.get(at))
-        .map(|field| {
+        .filter_map(|at| Some((OWNED.get(at)?, wanted.get(at)?)))
+        .map(|(field, want)| {
             event(
                 "SET",
                 field,
                 Some(value(remote.owned.get(*field))),
-                Some(value(compiled.body.get(field))),
+                Some(value(want.as_ref())),
             )
         })
         .collect();
@@ -611,7 +706,7 @@ pub fn update_events(compiled: &Rapid7Rule, remote: &Remote) -> Vec<Json> {
         .filter_map(|technique| technique.as_str().map(str::to_owned))
         .collect();
     events.extend(
-        missing(&remote.techniques, &want)
+        missing(&remote.techniques, &with_parents(&want))
             .into_iter()
             .map(|technique| event("REMOVE", "technique", Some(technique.into()), None)),
     );
@@ -682,64 +777,165 @@ proof fn lemma_push_distinct(list: Seq<Seq<char>>, item: Seq<char>)
     }
 }
 
-/// R5, the fields: once the `SET`s are applied, every field of the body holds
-/// the compiled value or one that was already the same; and there is no `SET`
-/// exactly when every field of the body is already the same.
-pub proof fn lemma_fields_reached<V>(
-    have: Seq<V>,
-    want: Seq<V>,
-    present: Seq<bool>,
-    equal: Seq<bool>,
-    sets: Seq<usize>,
-)
-    requires
-        have.len() == present.len(),
-        want.len() == present.len(),
-        equal.len() == present.len(),
-        present.len() <= usize::MAX,
-        sets_of(present, equal, sets),
-    ensures
-        forall|i: int|
-            0 <= i < present.len() && #[trigger] present[i] ==> applied(have, want, sets)[i]
-                == want[i] || equal[i],
-        sets.len() == 0 <==> forall|i: int|
-            0 <= i < present.len() && #[trigger] present[i] ==> equal[i],
-{
-    if sets.len() > 0 {
-        let at = sets[0] as int;
-        assert(present[at] && !equal[at]);
+/// The contract of [`unset`].
+pub open spec fn unset_spec(at: int) -> Unset {
+    if at == RECOMMENDATION {
+        Unset::EmptyText
+    } else if at == THRESHOLD {
+        Unset::Null
+    } else {
+        Unset::Kept
     }
 }
 
-/// R5, the techniques: removing what the read has and the body lacks, and
-/// adding what the body has and the read lacks, gives the body's set; there is
-/// nothing to remove or add exactly when the two sets are equal. No technique
-/// is both, and `missing` repeats none.
+/// The value each field is compared with: the body's, else what clears the
+/// field, else none.
+pub open spec fn target<V>(body: Seq<Option<V>>, empty: V, null: V) -> Seq<Option<V>> {
+    Seq::new(
+        body.len(),
+        |i: int|
+            if body[i] is Some {
+                body[i]
+            } else {
+                match unset_spec(i) {
+                    Unset::Kept => None,
+                    Unset::EmptyText => Some(empty),
+                    Unset::Null => Some(null),
+                }
+            },
+    )
+}
+
+/// R5, the fields: once the `SET`s are applied, every field the body sets
+/// holds the compiled value, a removed `recommendation` or `threshold` is
+/// cleared (or each was already the same), and every other field is as read;
+/// there is no `SET` exactly when every compared field is already the same.
+pub proof fn lemma_fields_reached<V>(
+    have: Seq<V>,
+    body: Seq<Option<V>>,
+    equal: Seq<bool>,
+    sets: Seq<usize>,
+    empty: V,
+    null: V,
+)
+    requires
+        have.len() == body.len(),
+        equal.len() == body.len(),
+        body.len() <= usize::MAX,
+        sets_of(target(body, empty, null).map_values(|v: Option<V>| v is Some), equal, sets),
+    ensures
+        ({
+            let want = target(body, empty, null);
+            let after = applied(
+                have,
+                Seq::new(
+                    have.len(),
+                    |i: int|
+                        if want[i] is Some {
+                            want[i]->0
+                        } else {
+                            have[i]
+                        },
+                ),
+                sets,
+            );
+            &&& forall|i: int|
+                0 <= i < body.len() && (#[trigger] want[i]) is Some ==> after[i] == want[i]->0
+                    || equal[i]
+            &&& forall|i: int|
+                0 <= i < body.len() && (#[trigger] want[i]) is None ==> after[i] == have[i]
+            &&& sets.len() == 0 <==> forall|i: int|
+                0 <= i < body.len() && (#[trigger] want[i]) is Some ==> equal[i]
+        }),
+{
+    let want = target(body, empty, null);
+    let present = want.map_values(|v: Option<V>| v is Some);
+    assert forall|i: int|
+        0 <= i < body.len() && (#[trigger] want[i]) is None implies !sets.contains(i as usize) by {
+        if sets.contains(i as usize) {
+            let k = sets.index_of(i as usize);
+            assert(present[sets[k] as int]);
+        }
+    }
+    assert forall|i: int|
+        0 <= i < body.len() && (#[trigger] want[i]) is Some && !equal[i] implies sets.contains(
+        i as usize,
+    ) by {
+        assert(present[i]);
+    }
+    if sets.len() > 0 {
+        let at = sets[0] as int;
+        assert(present[at] && !equal[at]);
+        assert(want[at] is Some);
+    }
+}
+
+/// Whether `x` is the parent of a technique of `list` (of a technique with no
+/// `.`, itself).
+pub open spec fn is_parent(list: Seq<Seq<char>>, x: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < list.len() && x == #[trigger] parent_spec(list[i])
+}
+
+proof fn lemma_parents_push(list: Seq<Seq<char>>, item: Seq<char>)
+    ensures
+        forall|x: Seq<char>| #[trigger]
+            is_parent(list.push(item), x) <==> is_parent(list, x) || x == parent_spec(item),
+{
+    let after = list.push(item);
+    assert forall|x: Seq<char>| #[trigger]
+        is_parent(after, x) <==> is_parent(list, x) || x == parent_spec(item) by {
+        if is_parent(list, x) {
+            let i = choose|i: int| 0 <= i < list.len() && x == #[trigger] parent_spec(list[i]);
+            assert(x == parent_spec(after[i]));
+        }
+        if x == parent_spec(item) {
+            assert(x == parent_spec(after[list.len() as int]));
+        }
+        if is_parent(after, x) {
+            let i = choose|i: int| 0 <= i < after.len() && x == #[trigger] parent_spec(after[i]);
+            if i < list.len() {
+                assert(x == parent_spec(list[i]));
+            }
+        }
+    }
+}
+
+/// R5, the techniques: removing what the read has and the body neither holds
+/// nor holds a sub-technique of (`parents`), and adding what the body has and
+/// the read lacks, gives the body's set and the parents already there; there
+/// is nothing to remove or add exactly when the read holds the body's set and
+/// nothing but it and its parents. No technique is both, and `missing` repeats
+/// none.
 pub proof fn lemma_techniques_reached(
     have: Set<Seq<char>>,
     want: Set<Seq<char>>,
+    parents: Set<Seq<char>>,
     removes: Set<Seq<char>>,
     adds: Set<Seq<char>>,
 )
     requires
         forall|x: Seq<char>| #[trigger]
-            removes.contains(x) <==> have.contains(x) && !want.contains(x),
+            removes.contains(x) <==> have.contains(x) && !want.contains(x) && !parents.contains(x),
         forall|x: Seq<char>| #[trigger] adds.contains(x) <==> want.contains(x) && !have.contains(x),
     ensures
-        have.difference(removes).union(adds) == want,
+        have.difference(removes).union(adds) == want.union(have.intersect(parents)),
         removes.disjoint(adds),
-        (removes == Set::<Seq<char>>::empty() && adds == Set::<Seq<char>>::empty()) <==> have
-            == want,
+        removes.disjoint(parents),
+        (removes == Set::<Seq<char>>::empty() && adds == Set::<Seq<char>>::empty()) <==> (
+        want.subset_of(have) && have.subset_of(want.union(parents))),
 {
-    assert(have.difference(removes).union(adds) =~= want);
+    assert(have.difference(removes).union(adds) =~= want.union(have.intersect(parents)));
     if removes == Set::<Seq<char>>::empty() && adds == Set::<Seq<char>>::empty() {
-        assert forall|x: Seq<char>| have.contains(x) <==> want.contains(x) by {
-            assert(!removes.contains(x));
+        assert forall|x: Seq<char>| #[trigger] want.contains(x) implies have.contains(x) by {
             assert(!adds.contains(x));
         }
-        assert(have =~= want);
+        assert forall|x: Seq<char>| #[trigger] have.contains(x) implies want.union(
+            parents,
+        ).contains(x) by {
+            assert(!removes.contains(x));
+        }
     }
-    if have == want {
+    if want.subset_of(have) && have.subset_of(want.union(parents)) {
         assert(removes =~= Set::<Seq<char>>::empty());
         assert(adds =~= Set::<Seq<char>>::empty());
     }

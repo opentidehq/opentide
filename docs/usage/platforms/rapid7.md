@@ -76,18 +76,19 @@ configurations:
 
 ## What a deploy will send
 
-`opentide validate` compiles each rule into the create request's body, offline. The rule's `name`, `description` and `techniques` go with it, and the last line of the description is `opentide: <uuid>`, by which opentide will find its own rules. In a status that previews, `alert` and `investigation` become `notable`.
+`opentide validate` compiles each rule into the create request's body, offline. The rule's `name`, `description` and `techniques` (its own and those of its `detection_model`) go with it, and the last line of the description is `opentide: <uuid>`, by which opentide will find its own rules. In a status that previews, `alert` and `investigation` become `notable`.
 
 ## Not verified on a tenant
 
 Each of these is settled by one recorded call:
 
 1. Whether Rapid7 stores and answers the query in another form than it was sent.
-2. Whether `POST /rules/update` takes `threshold` as an object.
-3. Whether an update with a stale `old_value` is refused.
-4. Whether a rule created through the API reads every log of its event type.
-5. Whether obsoleted rules are listed, and whether they count against the quota.
-6. Whether `POST /rules/_search` with `rule_set IN [CDR]` finds every custom rule.
-7. Whether a log's `event_type` in Log Search uses the rule's event-type names.
-8. Whether Log Search answers a statement it cannot parse with `400`.
-9. What `NOT` does with an event that lacks the key.
+2. Whether `POST /rules/update` takes `threshold` as an object, and clears it with `null`.
+3. Whether a sub-technique reads back nested under its parent.
+4. Whether an update with a stale `old_value` is refused.
+5. Whether a rule created through the API reads every log of its event type.
+6. Whether obsoleted rules are listed, and whether they count against the quota.
+7. Whether `POST /rules/_search` with `rule_set IN [CDR]` finds every custom rule.
+8. Whether a log's `event_type` in Log Search uses the rule's event-type names.
+9. Whether Log Search answers a statement it cannot parse with `400`.
+10. What `NOT` does with an event that lacks the key.
