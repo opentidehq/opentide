@@ -754,7 +754,7 @@ impl<'t> Language<'t> {
             PlatformId::SentinelOne => Some(Self::S1ql(opentide_s1ql::Context::RULE)),
             PlatformId::Sysdig => Some(Self::Falco(&target.falco)),
             PlatformId::Harfanglab => Some(Self::Sigma),
-            _ => None,
+            PlatformId::Bitdefender => None,
         }
     }
 

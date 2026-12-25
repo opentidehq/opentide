@@ -203,6 +203,84 @@ cases:
     - field: Image
       contains: b
   refused: exclusion_invalid
+- name: cidr-address
+  exclusions:
+  - name: scanner
+    match:
+    - field: DestinationIp
+      cidr:
+      - 10.20.0.5
+      - 2001:db8::5
+  compiled:
+    selection:
+      CommandLine|contains: -EncodedCommand
+    opentide_exclusion_scanner:
+      DestinationIp|cidr:
+      - 10.20.0.5/32
+      - 2001:db8::5/128
+    condition: (selection) and not 1 of opentide_exclusion_*
+- name: boolean-in-a-list
+  exclusions:
+  - name: x
+    match:
+    - field: Initiated
+      is:
+      - true
+      - other
+  refused: exclusion_operator_unsupported
+- name: one-of-them
+  base:
+    first:
+      Image: a.exe
+    second:
+      Image: b.exe
+    condition: 1 of them
+  exclusions:
+  - name: lab
+    match:
+    - field: AgentHostname
+      is: LAB-01
+  compiled:
+    first:
+      Image: a.exe
+    second:
+      Image: b.exe
+    opentide_exclusion_lab:
+      AgentHostname: LAB-01
+    condition: (1 of them) and not 1 of opentide_exclusion_*
+- name: all-of-them
+  base:
+    first:
+      Image: a.exe
+    second:
+      CommandLine|contains: b
+    condition: all of them
+  exclusions:
+  - name: lab
+    match:
+    - field: AgentHostname
+      is: LAB-01
+  refused: exclusion_query
+- name: all-of-a-pattern
+  base:
+    selection_a:
+      Image: a.exe
+    selection_b:
+      CommandLine|contains: b
+    condition: all of selection_*
+  exclusions:
+  - name: lab
+    match:
+    - field: AgentHostname
+      is: LAB-01
+  compiled:
+    selection_a:
+      Image: a.exe
+    selection_b:
+      CommandLine|contains: b
+    opentide_exclusion_lab:
+      AgentHostname: LAB-01
+    condition: (all of selection_*) and not 1 of opentide_exclusion_*
 - name: raw
   exclusions:
   - name: r

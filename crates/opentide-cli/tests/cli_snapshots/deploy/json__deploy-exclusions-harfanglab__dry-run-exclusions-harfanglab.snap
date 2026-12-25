@@ -1,0 +1,123 @@
+---
+source: crates/opentide-cli/tests/common/snapshot.rs
+description: deploy/json/deploy-exclusions-harfanglab/dry-run-exclusions-harfanglab
+---
+args: opentide --json deploy --dry-run --platform harfanglab --strategy PREVIEW --strategy RELEASE --uuid 00000000-0000-4000-8047-000000000051
+exit: 0
+
+━━━ stdout · json, 1 lines
+{
+  "changes": [
+    {
+      "action": "upsert",
+      "exclusions": [
+        {
+          "expires": "2999-01-01",
+          "mode": "inline",
+          "name": "scanner",
+          "owner": "soc",
+          "reason": "r",
+          "source": "workspace",
+          "status": "applied"
+        }
+      ],
+      "name": "HarfangLab Sigma rule",
+      "platform": "harfanglab",
+      "status": "STAGING",
+      "tenant": "lab",
+      "uuid": "00000000-0000-4000-8047-000000000051"
+    }
+  ],
+  "command": "deploy",
+  "deployed": [
+    "harfanglab"
+  ],
+  "dry_run": true,
+  "duration_ms": 0,
+  "exit_code": 0,
+  "failure": null,
+  "message": "Plan: 0 to create, 0 to update, 1 to create or update, 0 to disable, 0 to delete",
+  "next_actions": [],
+  "ok": true,
+  "payloads": {
+    "harfanglab": [
+      {
+        "api_request": [
+          {
+            "body": {
+              "block_on_agent": false,
+              "content": "title: HarfangLab Sigma rule\nid: 00000000-0000-4000-8047-000000000051\ndescription: A rule the harfanglab stand-in tenant receives in a deploy that sends.\ndate: \"2026-01-01\"\nmodified: \"2026-01-02\"\nstatus: experimental\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    selection:\n        Image: cmd.exe\n    opentide_exclusion_scanner:\n        Image|endswith: \\\\scanner.exe\n    condition: (selection) and not 1 of opentide_exclusion_*\nlevel: high\n",
+              "enabled": true,
+              "global_state": "alert",
+              "hl_status": "experimental",
+              "name": "HarfangLab Sigma rule",
+              "quarantine_on_agent": false,
+              "rule_confidence_override": null,
+              "rule_level_override": "high",
+              "source_id": "golden-source"
+            },
+            "method": "PUT",
+            "url": "https://hl-tenant.invalid/api/data/threat_intelligence/SigmaRule/00000000-0000-4000-8047-000000000051/"
+          }
+        ],
+        "bodies": {
+          "lab": [
+            {
+              "body": {
+                "block_on_agent": false,
+                "content": "title: HarfangLab Sigma rule\nid: 00000000-0000-4000-8047-000000000051\ndescription: A rule the harfanglab stand-in tenant receives in a deploy that sends.\ndate: \"2026-01-01\"\nmodified: \"2026-01-02\"\nstatus: experimental\nlogsource:\n    category: process_creation\n    product: windows\ndetection:\n    selection:\n        Image: cmd.exe\n    opentide_exclusion_scanner:\n        Image|endswith: \\\\scanner.exe\n    condition: (selection) and not 1 of opentide_exclusion_*\nlevel: high\n",
+                "enabled": true,
+                "global_state": "alert",
+                "hl_status": "experimental",
+                "name": "HarfangLab Sigma rule",
+                "quarantine_on_agent": false,
+                "rule_confidence_override": null,
+                "rule_level_override": "high",
+                "source_id": "golden-source"
+              },
+              "method": "PUT",
+              "url": "https://hl-tenant.invalid/api/data/threat_intelligence/SigmaRule/00000000-0000-4000-8047-000000000051/"
+            }
+          ]
+        },
+        "name": "HarfangLab Sigma rule",
+        "tenant": "lab",
+        "uuid": "00000000-0000-4000-8047-000000000051"
+      }
+    ]
+  },
+  "plan": {
+    "harfanglab": [
+      "00000000-0000-4000-8047-000000000051"
+    ]
+  },
+  "schema_version": 1,
+  "scope": "selected",
+  "status": "completed",
+  "strategies": [
+    "PREVIEW",
+    "RELEASE"
+  ],
+  "summary": {
+    "adopt": 0,
+    "create": 0,
+    "delete": 0,
+    "disable": 0,
+    "platforms": 1,
+    "tenants": 1,
+    "update": 0,
+    "upsert": 1
+  },
+  "tenants": {
+    "harfanglab": {
+      "lab": [
+        "00000000-0000-4000-8047-000000000051"
+      ]
+    }
+  },
+  "warnings": [
+    "a real deploy would need $HARFANGLAB_API_TOKEN, which is unset"
+  ]
+}
+
+━━━ stderr · empty

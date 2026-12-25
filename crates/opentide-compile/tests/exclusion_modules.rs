@@ -254,7 +254,8 @@ fn cases() -> Vec<Case> {
                 }
                 &case["base"]
             } else {
-                &goldens["base"]
+                let own = case.get("base").filter(|base| base.is_object());
+                own.unwrap_or(&goldens["base"])
             };
             let base = &base_text(platform, base);
             for last_is_shared in [false, true] {
@@ -483,6 +484,10 @@ fn without_defaults(part: &Value) -> Value {
     }
 }
 
+/// `1 of them` reads the selections an exclusion adds too, so the author's part is written
+/// longer. It means the same: what such a selection matches is then taken out.
+const ONE_OF_THEM: &str = "harfanglab/\"one-of-them\"";
+
 /// Without the exclusions the module is the one the author's query lowers to, with the
 /// same places.
 #[test]
@@ -490,6 +495,7 @@ fn the_rest_is_the_author_s_query() {
     for case in cases()
         .into_iter()
         .filter(|case| !LOOKUPS.contains(&case.name.as_str()))
+        .filter(|case| case.name != ONE_OF_THEM)
     {
         let own = lower(case.platform, &case.base);
         let expected: Vec<_> = own.left_out.iter().map(|one| one.at).collect();

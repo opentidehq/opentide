@@ -80,31 +80,6 @@ exit: 1
         "yaml_line": null
       },
       {
-        "code": "exclusion_unsupported",
-        "column": 20,
-        "context": {},
-        "end_column": 30,
-        "end_line": 45,
-        "explain": "opentide explain exclusion_unsupported",
-        "field_path": [
-          "exclusions",
-          "3",
-          "match",
-          "harfanglab"
-        ],
-        "file_path": "<WS>/.opentide/configurations/exclusions.toml",
-        "fix": null,
-        "help": null,
-        "line": 45,
-        "message": "exclusion `on-harfanglab`: this opentide does not compile the exclusions of harfanglab yet, so it would not apply to 00000000-0000-4000-8003-000000000007",
-        "object_type": "",
-        "object_uuid": "",
-        "path": ".opentide/configurations/exclusions.toml",
-        "severity": "error",
-        "suggestion": null,
-        "yaml_line": null
-      },
-      {
         "code": "exclusion_duplicate",
         "column": 15,
         "context": {},
@@ -195,7 +170,7 @@ exit: 1
   "schema_version": 1,
   "status": "failed",
   "summary": {
-    "errors": 3,
+    "errors": 2,
     "files": 2,
     "fixable": 0,
     "objects": 12,

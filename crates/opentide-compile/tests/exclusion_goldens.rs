@@ -200,9 +200,8 @@ fn harfanglab_goldens() {
     let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
     assert_eq!(text(&goldens, "platform"), Some("harfanglab"));
     let cases = goldens["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 17);
+    assert_eq!(cases.len(), 22);
     let harfanglab = PlatformId::Harfanglab;
-    let base = sigma_document(&goldens["base"]);
     let found: Vec<String> = cases
         .iter()
         .filter_map(|case| {
@@ -211,6 +210,8 @@ fn harfanglab_goldens() {
                 _ => serde_json::json!({ "sigma": {} }),
             };
             let target = Target::of(harfanglab, Some(&Json::from(&block)), "r");
+            let base = case.get("base").filter(|base| base.is_object());
+            let base = sigma_document(base.unwrap_or(&goldens["base"]));
             let found = compiled(case, harfanglab, &base, &target).map(|document| {
                 let document = opentide_schema::node::load(&document).unwrap();
                 let detection = document.root_node().unwrap().get("detection").unwrap();

@@ -1221,7 +1221,11 @@ fn a_harfanglab_condition_keeps_the_author_s() {
             .filter(|piece| matches!(piece.of, Whose::Query(_)))
             .map(of)
             .collect();
-        assert_eq!(texts.first().unwrap(), &document[..end], "{condition}");
+        assert_eq!(
+            texts.first().unwrap(),
+            document.get(..end).unwrap(),
+            "{condition}"
+        );
         assert_eq!(texts.last().unwrap(), "level: high\n", "{condition}");
         assert_eq!(texts[1..texts.len() - 1], *pieces, "{condition}");
     }
