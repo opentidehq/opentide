@@ -68,24 +68,22 @@ What opentide does on each one, from offline checks to backtests, is in [Platfor
 
 ## From a draft to production
 
-| Step | Command | What it does |
+| Step | `opentide …` | What it does |
 | --- | --- | --- |
-| Write | [`opentide new`](https://opentide.org/docs/cli/new/) | Starts a threat, an objective or a rule from its template |
-| Check | [`opentide validate`](https://opentide.org/docs/cli/validate/) | Checks objects and queries offline, or on your tenant with `validate query --live` |
-| Measure | [`opentide backtest`](https://opentide.org/docs/cli/backtest/) | Counts the alerts a rule would raise over a past window, against its budget |
-| Ship | [`opentide deploy`](https://opentide.org/docs/cli/deploy/) | Shows the plan with `--dry-run`, then deploys and reads each rule back |
-| Watch | [`opentide drift`](https://opentide.org/docs/cli/drift/) | Reports the rules someone changed in a console |
+| Write | [`new`](https://opentide.org/docs/cli/new/) | Starts a threat, an objective or a rule from its template |
+| Check | [`validate`](https://opentide.org/docs/cli/validate/) | Checks objects and queries offline, or on your tenant with `validate query --live` |
+| Measure | [`backtest`](https://opentide.org/docs/cli/backtest/) | Counts the alerts a rule would raise over a past window, against its budget |
+| Ship | [`deploy`](https://opentide.org/docs/cli/deploy/) | Shows the plan with `--dry-run`, then deploys and reads each rule back |
+| Watch | [`drift`](https://opentide.org/docs/cli/drift/) | Reports the rules someone changed in a console |
 
 `opentide setup ci` writes the pipeline that runs these on GitHub, GitLab or Azure DevOps. Today one step waits for a person, the merge. We are building towards people who set the limits and see only the exceptions: [Where people stand](https://opentide.org/docs/usage/why-opentide/#where-people-stand).
 
 ## Use it from
 
-| | |
-| --- | --- |
-| **A terminal or CI** | [The CLI](https://opentide.org/docs/cli/), with `--json` on every command |
-| **A coding agent** | [The MCP server](https://opentide.org/docs/mcp/) and the [skills](https://github.com/opentidehq/skills) |
-| **An editor** | [The VS Code extension](https://github.com/opentidehq/vscode-extension), or any editor that speaks the language server protocol |
-| **Code** | [The SDKs](https://opentide.org/docs/sdk/) for Python, TypeScript and Rust |
+- **A terminal or CI**: [the CLI](https://opentide.org/docs/cli/), with `--json` on every command
+- **A coding agent**: [the MCP server](https://opentide.org/docs/mcp/) and the [skills](https://github.com/opentidehq/skills)
+- **An editor**: [the VS Code extension](https://github.com/opentidehq/vscode-extension), or any editor that speaks the language server protocol
+- **Code**: [the SDKs](https://opentide.org/docs/sdk/) for Python, TypeScript and Rust
 
 ## The opentide project
 
