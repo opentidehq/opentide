@@ -162,3 +162,66 @@ fn one(key: String, mut places: Vec<(LintFinding, bool)>) -> Option<LintFinding>
     finding.places = all;
     Some(finding)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::diagnostic::{Diagnostic, Severity};
+
+    /// A place of the fixture, as the queries check's finding there.
+    fn finding(place: &Value, needs: usize) -> LintFinding {
+        let text = |key: &str| place[key].as_str().unwrap();
+        let path = text("path");
+        let severity = match text("level") {
+            "error" => Severity::Error,
+            "warning" => Severity::Warning,
+            _ => Severity::Info,
+        };
+        let mut found = Diagnostic::new("kql_unknown_table", severity, "unknown")
+            .file(path)
+            .at(["configurations", text("platform"), "query"]);
+        found.line = usize::try_from(place["line"].as_u64().unwrap()).ok();
+        LintFinding::from_engine(path, None, found).about(Subject {
+            key: text("key").to_owned(),
+            needs,
+        })
+    }
+
+    /// The specifications repository's cases (`fixtures/linting/workspace/`).
+    #[test]
+    fn the_specs_places_fold_into_the_findings_it_expects() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../opentide-schema/tests/fixtures/linting/workspace/places.json");
+        let spec: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let cases = spec["cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 7);
+        for case in cases {
+            let needs = usize::try_from(case["needs"].as_u64().unwrap()).unwrap();
+            let (selected, elsewhere): (Vec<_>, Vec<_>) = case["found"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .partition(|place| place["selected"] == true);
+            let all = |places: Vec<&Value>| -> Vec<LintFinding> {
+                places.into_iter().map(|at| finding(at, needs)).collect()
+            };
+            let folded: Vec<Value> = fold(all(selected), all(elsewhere))
+                .iter()
+                .map(|found| {
+                    let places = found.places.iter().map(|at| json!([at.path, at.line]));
+                    json!({
+                        "key": found.diagnostic.subject,
+                        "path": found.path(),
+                        "level": found.severity(),
+                        "places": places.collect::<Vec<_>>(),
+                    })
+                })
+                .collect();
+            assert_eq!(json!(folded), case["expect"], "{}", case["name"]);
+        }
+    }
+}

@@ -970,6 +970,48 @@ mod lint {
         }
     }
 
+    /// The queries check reads a file before `--fix` renames it.
+    #[test]
+    fn a_place_in_a_file_that_fix_renames_is_at_its_new_name() {
+        let fs = readers();
+        fs.write(
+            "/ws/objects/rules/wrong.yaml",
+            reader("d", "PRODUCTION", &["X"]).replace(U1, U2),
+        );
+        let tables = Tables::new(1);
+        let options = LintOptions {
+            checks: vec![LintCheck::Filenames, LintCheck::Queries],
+            fix: true,
+            ..queries(&tables, &["objects/rules/wrong.yaml"])
+        };
+        let report = lint(
+            &fs,
+            Some(&fs),
+            Path::new("/ws"),
+            &LintConfig::default(),
+            &options,
+        );
+        let shared = report
+            .findings
+            .iter()
+            .find(|finding| finding.code() == "kql_table_not_declared")
+            .unwrap();
+        assert_eq!(shared.path(), "objects/rules/d.yaml");
+        assert_eq!(
+            shared.diagnostic.path.as_deref(),
+            Some("objects/rules/d.yaml")
+        );
+        assert_eq!(
+            shared.diagnostic.file_path.as_deref(),
+            Some(Path::new("/ws/objects/rules/d.yaml"))
+        );
+        let places: Vec<&str> = shared.places.iter().map(|at| at.path.as_str()).collect();
+        assert_eq!(
+            places,
+            ["a", "b", "c", "d"].map(|name| format!("objects/rules/{name}.yaml"))
+        );
+    }
+
     #[test]
     fn a_file_the_engine_cannot_check_is_no_file_without_the_finding() {
         let fs = readers();
