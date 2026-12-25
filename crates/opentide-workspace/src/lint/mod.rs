@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 use opentide_schema::configuration::conditions::Object;
-use opentide_schema::configuration::level::Level;
+use opentide_schema::configuration::level::{Level, fails};
 use opentide_schema::configuration::lint::{FilenameConfig, LintConfig};
 use opentide_schema::configuration::lints::CATALOGUE;
 use opentide_schema::configuration::resolver::Resolver;
@@ -2717,9 +2717,12 @@ fn report(
     options: &LintOptions<'_>,
 ) -> LintReport {
     let left: Vec<&LintFinding> = findings.iter().filter(|f| !f.is_fixed()).collect();
-    // An advisory and a note never fail a run, `--strict` or not.
-    let strict = |f: &&LintFinding| matches!(f.severity(), "error" | "warning");
-    let status = if options.strict && left.iter().any(strict) {
+    // An advisory and a note never fail a run, `--strict` or not ([`fails`]).
+    let levels: Vec<Level> = left
+        .iter()
+        .filter_map(|f| Level::parse(f.severity()))
+        .collect();
+    let status = if fails(&levels, options.strict) {
         LintStatus::Failed
     } else if !left.is_empty() {
         LintStatus::Issues

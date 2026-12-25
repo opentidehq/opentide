@@ -314,9 +314,10 @@ fn with_verdict(mut result: Json, summary: Option<&Json>) -> Json {
 }
 
 /// The workspace root whose `visibility.toml` declares the datasets, and the
-/// levels of its `lint.toml`, read afresh on each call as lint and validate read them. A configuration file that does
-/// not parse is `config_parse`, its place in the message, not a workspace read
-/// as if it declared nothing (#1659).
+/// levels of its `lint.toml`, read afresh on each call as lint and validate
+/// read them. A configuration file that does not parse is `config_parse`, its
+/// place in the message, not a workspace read as if it declared nothing
+/// (#1659).
 // unproved(pending #5285)
 fn offline_workspace(context: &Context<'_>) -> Result<Option<(PathBuf, Levels)>, String> {
     if context.workspace_problem.is_some() {
