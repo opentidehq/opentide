@@ -110,9 +110,9 @@ impl<'a, 'n> Operands<'a, 'n> {
             K::NUMBER if inside => {
                 let text = written_at(self.source, range);
                 let digits = text.len() < 300 && text.bytes().all(|b| b.is_ascii_digit());
-                let none = !digits && !is_number(node);
-                self.malformed |= none;
-                none || self.source.as_bytes().get(usize::from(range.end())) == Some(&b'.')
+                let broken = !digits && !is_number(node);
+                self.malformed |= broken;
+                broken || self.source.as_bytes().get(usize::from(range.end())) == Some(&b'.')
             }
             K::IDENTIFIER if inside => holds_a_suspect(written_at(self.source, range)),
             _ => false,
