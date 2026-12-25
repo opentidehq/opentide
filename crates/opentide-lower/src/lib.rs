@@ -33,6 +33,7 @@ pub mod seal;
 pub mod session;
 pub mod sigma;
 pub mod spl;
+pub mod told;
 pub mod words;
 pub mod yaral;
 mod zone;

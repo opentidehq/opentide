@@ -48,6 +48,15 @@ ESQL = ("esql", "parse_corpus")
 KQL = ("kql", "parse_external")
 
 
+@pytest.fixture(autouse=True)
+def budgets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The checked-out budgets: the ones the runs here were held to."""
+    path = tmp_path / "instructions.toml"
+    path.write_text("[esql]\nparse_corpus = 1000\nparse_corpus_allocations = 20\n", "utf-8")
+    monkeypatch.setattr(throughput_drift, "BUDGETS", path)
+    return path
+
+
 def test_a_count_off_its_budget_in_every_run_drifts() -> None:
     documents = [
         counts("c", {ESQL: (1_026, 1_000)}),
@@ -274,6 +283,23 @@ def test_main_fails_on_a_gain_nobody_recorded(
     assert "| esql | parse_corpus | falling | -50.00%, -50.00%, -50.00% |" in out
     assert "| esql | parse_corpus_allocations | falling | -10 calls, -10 calls, -10 calls |" in out
     assert "::error::throughput: 0 count(s) rose and 2 fell" in out
+
+
+@pytest.mark.parametrize(
+    ("recorded", "code"),
+    [("[esql]\nparse_corpus = 500\n", 0), ("[esql]\nparse_corpus = 1000\n", 1), ("[kql]\n", 1)],
+    ids=["recorded since", "not recorded", "no budget of that name"],
+)
+def test_a_record_since_the_newest_run_ends_the_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, budgets: Path, recorded: str, code: int
+) -> None:
+    """The nightly of 25 December started minutes after the record, before a push had counted."""
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    budgets.write_text(recorded, "utf-8")
+    artifacts = [artifact(n, f"2026-12-0{n}T00:00:00Z") for n in (1, 2, 3)]
+    fell = {str(n): counts(str(n), {ESQL: (500, 1_000)}) for n in (1, 2, 3)}
+    assert throughput_drift.main([str(tmp_path / "fell")], run_gh=FakeGh(artifacts, fell)) == code
 
 
 def test_a_counts_file_of_another_layout_is_refused(tmp_path: Path) -> None:
