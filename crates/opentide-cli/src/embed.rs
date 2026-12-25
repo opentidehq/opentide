@@ -3,11 +3,10 @@
 //! `opentide._native`.
 //!
 //! - [`run_captured`]: one run of the command line with its own
-//!   environment, working directory and captured streams, as `serve` runs a
-//!   request; `warm` keeps its workspace for the next read-only run
-//!   ([`opentide_workspace::session`]).
-//! - [`interrupt`]: `serve`'s `$/cancelRequest` for the run in progress, as
-//!   Ctrl-C is for a terminal's.
+//!   environment, working directory and captured streams; `warm` keeps its
+//!   workspace for the next read-only run ([`opentide_workspace::session`]).
+//!   `run_interruptible` is the same with an [`Interrupt`] of its own, as
+//!   `serve` and the MCP server run a request.
 //! - [`validate_json`]: `validate`'s report, checks and summary as JSON, for
 //!   the SDK's `run_validation` and the MCP validation tools.
 
@@ -41,9 +40,6 @@ pub struct Captured {
     pub stderr: Vec<u8>,
 }
 
-/// The interrupt of the captured run in progress, if any.
-static CURRENT: Mutex<Option<Interrupt>> = Mutex::new(None);
-
 /// stderr of a captured run: the buffer its log lines go to as well.
 struct Shared(Arc<Mutex<Vec<u8>>>);
 
@@ -67,17 +63,15 @@ impl Write for Shared {
 /// stays in, the process's session ([`opentide_workspace::session`]); only
 /// for a run that writes no workspace file.
 pub fn run_captured(argv: &[String], env: &Env, cwd: &Path, version: &str, warm: bool) -> Captured {
-    let interrupt = Interrupt::default();
-    *CURRENT.lock().unwrap_or_else(PoisonError::into_inner) = Some(interrupt.clone());
-    let captured = run_interruptible(argv, env, cwd, version, warm, interrupt);
-    *CURRENT.lock().unwrap_or_else(PoisonError::into_inner) = None;
-    captured
+    run_interruptible(argv, env, cwd, version, warm, Interrupt::default())
 }
 
-/// [`run_captured`], stopped by `interrupt` alone, never by [`interrupt`]:
-/// for a host that runs several at once and stops each on its own (the MCP
-/// server's `notifications/cancelled`), so stopping one leaves the others,
-/// and every later run, uninterrupted.
+/// [`run_captured`], which `interrupt` stops.
+///
+/// `interrupt` is this run's own, as a Ctrl-C is a terminal's: one requested
+/// before or while it runs stops it (`error: interrupted`, exit 130) and no
+/// other run (`serve`'s `$/cancelRequest`, the MCP server's
+/// `notifications/cancelled`).
 pub(crate) fn run_interruptible(
     argv: &[String],
     env: &Env,
@@ -109,17 +103,6 @@ pub(crate) fn run_interruptible(
         stdout: out,
         stderr,
     }
-}
-
-/// Interrupts the captured run in progress, as a first Ctrl-C does: it
-/// stops, prints `error: interrupted` and exits 130. Whether one was running.
-pub fn interrupt() -> bool {
-    CURRENT
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .as_ref()
-        .map(Interrupt::request)
-        .is_some()
 }
 
 /// What a `validate` run reads, as `--repo`, `--check`, `--file`, `--uuid`,
@@ -249,7 +232,22 @@ mod tests {
         let text = String::from_utf8_lossy(&run.stdout);
         assert!(text.starts_with('{') && text.ends_with("}\n"), "{text}");
         assert!(text.contains("\"exit_code\":2"), "{text}");
-        assert!(!interrupt(), "no run is in progress once it returned");
+    }
+
+    /// #4998: a cancel that comes before the command starts stops it.
+    #[test]
+    fn a_run_interrupted_before_it_starts_stops() {
+        let interrupt = Interrupt::default();
+        interrupt.request();
+        let run = run_interruptible(
+            &["--json".to_owned(), "commands".to_owned()],
+            &Env::default(),
+            &current_dir(),
+            "0.0.0",
+            false,
+            interrupt,
+        );
+        assert_eq!(run.exit_code, 130);
     }
 
     #[test]

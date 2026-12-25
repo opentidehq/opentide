@@ -19,6 +19,7 @@ pub mod profile;
 pub mod s1ql;
 pub mod seal;
 pub mod session;
+pub mod sigma;
 pub mod spl;
 pub mod words;
 pub mod yaral;

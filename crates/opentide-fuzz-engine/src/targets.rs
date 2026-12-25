@@ -142,9 +142,26 @@ pub fn listed() -> Vec<&'static str> {
         .collect()
 }
 
-/// The target called `name`, a planted one included.
+/// A target to run, and the lock it runs under ([`opentide_fuzz::global`]): held
+/// as long as this is, so by every input a process runs.
+pub struct Found {
+    /// What runs an input.
+    pub run: RunFn,
+    _held: opentide_fuzz::global::Held,
+}
+
+/// The target called `name`, a planted one included, with its lock taken. A
+/// thread that has one asks for no other: some locks are exclusive.
 #[must_use]
-pub fn find(name: &str) -> Option<RunFn> {
+pub fn find(name: &str) -> Option<Found> {
+    run_of(name).map(|run| Found {
+        run,
+        _held: opentide_fuzz::global::hold(name),
+    })
+}
+
+/// What runs an input of the target called `name`.
+fn run_of(name: &str) -> Option<RunFn> {
     opentide_fuzz::find(name)
         .map(|target| target.run)
         .or_else(|| {
@@ -210,5 +227,17 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(plant_slow(&mut Unstructured::new(b"abc")).is_ok());
         assert!(started.elapsed() >= SLOW, "{:?}", started.elapsed());
+    }
+
+    /// #4973: the targets that install a transport refuse to run beside another
+    /// target, and the engine runs each under its lock, input after input.
+    #[test]
+    fn the_targets_that_run_alone_run_here() {
+        for name in opentide_fuzz::global::WRITERS {
+            let found = find(name).expect("a target");
+            for byte in [0_u8, 1, 7, 200] {
+                let _ = (found.run)(&mut Unstructured::new(&[byte; 256]));
+            }
+        }
     }
 }

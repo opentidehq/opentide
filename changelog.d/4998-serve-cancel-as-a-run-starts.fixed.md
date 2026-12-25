@@ -1,0 +1,1 @@
+- **`opentide serve` keeps a cancel sent as a run starts** ([#4998](https://github.com/opentidehq/opentide/issues/4998)). A `$/cancelRequest` that came between the queue and the command was dropped, and the end of input could take effect only once the command had ended. Both cancel the run, which answers `130`.

@@ -27,6 +27,7 @@ opentide-parse.workspace = true
 opentide-s1ql.workspace = true
 # The words of a module's options are the formal definition's own types.
 opentide-semantics.workspace = true
+opentide-sigma.workspace = true
 opentide-spl.workspace = true
 opentide-yaral.workspace = true
 rowan.workspace = true

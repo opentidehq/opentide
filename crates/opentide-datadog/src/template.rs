@@ -180,6 +180,11 @@ fn push(out: &mut Vec<TemplateToken>, start: usize, end: usize, class: TemplateC
     with
         Tracked(reads): Tracked<&mut Ghost<int>>
     ensures
+        forall|k: int|
+            from <= k < (match r {
+                Some(i) => i as int,
+                None => bytes@.len() as int,
+            }) ==> !#[trigger] opens_at(bytes@, k),
         r matches Some(i) ==> from <= i && i + 1 < bytes@.len() && bytes@[i as int] == 123u8
             && bytes@[i + 1] == 123u8,
         final(reads)@ <= old(reads)@ + 2 * (match r {
@@ -192,6 +197,7 @@ fn find_open(bytes: &[u8], from: usize) -> Option<usize> {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             from <= i,
+            forall|k: int| from <= k < i ==> !#[trigger] opens_at(bytes@, k),
             i <= bytes@.len() || i == from,
             reads@ <= old(reads)@ + 2 * (i - from),
         decreases bytes@.len() - i,
@@ -253,6 +259,11 @@ fn find_raw_close(bytes: &[u8], from: usize) -> Option<usize> {
     requires
         to <= bytes@.len(),
     ensures
+        forall|k: int|
+            from <= k < (match r {
+                Some(i) => i as int,
+                None => to as int,
+            }) ==> #[trigger] bytes@[k] != byte,
         r matches Some(i) ==> from <= i < to && bytes@[i as int] == byte,
         final(reads)@ <= old(reads)@ + (match r {
             Some(i) => i - from,
@@ -266,6 +277,7 @@ fn find_byte(bytes: &[u8], from: usize, to: usize, byte: u8) -> Option<usize> {
             from <= i,
             i <= to || i == from,
             to <= bytes@.len(),
+            forall|k: int| from <= k < i ==> #[trigger] bytes@[k] != byte,
             reads@ <= old(reads)@ + (i - from),
         decreases to - i,
     ))]
@@ -290,6 +302,11 @@ fn find_byte(bytes: &[u8], from: usize, to: usize, byte: u8) -> Option<usize> {
         to <= bytes@.len(),
         1 <= width <= 4,
     ensures
+        forall|k: int|
+            from <= k && (match r {
+                Some(i) => k < i,
+                None => k + width <= to,
+            }) ==> !#[trigger] closes_run(bytes@, k, width as int),
         r matches Some(i) ==> from <= i && i + width <= to && forall|k: int|
             i <= k < i + width ==> bytes@[k] == 125u8,
         final(reads)@ <= old(reads)@ + 4 * (match r {
@@ -302,6 +319,7 @@ fn find_close(bytes: &[u8], from: usize, to: usize, width: usize) -> Option<usiz
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             from <= i,
+            forall|k: int| from <= k < i ==> !#[trigger] closes_run(bytes@, k, width as int),
             i <= to || i == from,
             to <= bytes@.len(),
             1 <= width <= 4,
@@ -336,6 +354,9 @@ fn find_close(bytes: &[u8], from: usize, to: usize, width: usize) -> Option<usiz
         }
         if k == width {
             return Some(i);
+        }
+        proof! {
+            assert(bytes@[i + k] != 125u8);
         }
         i += 1;
     }
@@ -1145,6 +1166,18 @@ fn tag_body(text: &str, start: usize, end: usize, raw: bool, out: &mut Vec<Templ
 
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
+
+/// Whether a `{{` starts at `i`.
+pub open spec fn opens_at(bytes: Seq<u8>, i: int) -> bool {
+    0 <= i && i + 1 < bytes.len() && bytes[i] == 123u8 && bytes[i + 1] == 123u8
+}
+
+/// Whether `width` closing braces start at `i`.
+pub open spec fn closes_run(bytes: Seq<u8>, i: int, width: int) -> bool {
+    &&& 0 <= i
+    &&& i + width <= bytes.len()
+    &&& forall|k: int| i <= k < i + width ==> #[trigger] bytes[k] == 125u8
+}
 
 /// The run of backslashes that ends at byte `i` of `bytes`.
 pub open spec fn backslashes(bytes: Seq<u8>, i: int) -> nat
