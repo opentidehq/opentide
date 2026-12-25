@@ -40,7 +40,7 @@ use crate::Secret;
 use crate::answer::Answer;
 use crate::connector::{
     Audit, AuditError, AuditFailure, AuditRequest, BoxFuture, DELETE_PASSES, DELETE_UNDECIDED,
-    DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
+    Deletion, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest, DeployScope,
     DeployWarning, Deployer, Operation, Platform, Prober, QueryOutcome, QueryRequest, QueryRunner,
     RULE_UNCHANGED, Retired, Row, StagedDelete, TenantContext, columns_of, flatten, kept_undeleted,
     probe_verdict, refused_naming, undecided,
@@ -1337,7 +1337,7 @@ impl<'a> Session<'a> {
     }
 
     /// Deletes the rule *permit* is for (`delete_detection_rule`: `DELETE ?ids=`,
-    /// 200); `Ok(true)` when the tenant had it no longer. A `DELETE` answered
+    /// 200), and says what came of it ([`Deletion`]). A `DELETE` answered
     /// `404` (CrowdStrike's for a rule it does not hold, and a route's) or
     /// `409` (a rule being deleted) is followed by a read of the rule
     /// (`GET ?ids=`, as drift reads it): only a read that confirms it gone
@@ -1348,7 +1348,7 @@ impl<'a> Session<'a> {
     pub async fn delete_detection_rule(
         &self,
         permit: DeletePermit,
-    ) -> Result<bool, ConnectorError> {
+    ) -> Result<Deletion, ConnectorError> {
         let rule_id = permit.spend();
         let rule_id = rule_id.as_str();
         let url = self.ids_url(rule_id);
@@ -1356,7 +1356,7 @@ impl<'a> Session<'a> {
             .call(crate::transport::Method::DELETE, &url, None, self.cx.cancel)
             .await?;
         if answer.status == 200 {
-            return Ok(false);
+            return Ok(Deletion::Deleted);
         }
         let mut detail = "Verify API permission, and check if the rule was not already removed \
                           from the console"
@@ -1369,7 +1369,9 @@ impl<'a> Session<'a> {
                     .call(crate::transport::Method::GET, &url, None, self.cx.cancel)
                     .await?;
                 match confirms_gone(read.status, read.json().as_ref(), rule_id) {
-                    Ok(()) => return Ok(true),
+                    Ok(()) => {
+                        return Ok(Deletion::confirmed_gone(answer.earlier_copy_may_have_run));
+                    }
                     Err(NotGone::Deleting) if reads < DELETE_PASSES => {}
                     Err(NotGone::Deleting) => {
                         break format!("{} after {DELETE_PASSES} reads", NotGone::Deleting);
@@ -2007,16 +2009,13 @@ impl Crowdstrike {
             }
             failed
         })?;
-        if gone {
+        if gone == Deletion::AlreadyGone {
             self.marked.doubt(tenant, id);
+            Ok(Retired::Gone)
         } else {
             self.marked.forget(tenant, id);
+            Ok(Retired::Deleted)
         }
-        Ok(if gone {
-            Retired::Gone
-        } else {
-            Retired::Deleted
-        })
     }
 }
 
@@ -2325,9 +2324,13 @@ async fn apply(
         ),
         Target::Delete(permit) => {
             let id = permit.id().to_owned();
-            if session.delete_detection_rule(permit).await? {
-                events
-                    .push(DeployEvent::new(crate::connector::RULE_GONE).with_field("rule_id", id));
+            let deletion = session.delete_detection_rule(permit).await?;
+            if deletion != Deletion::Deleted {
+                if deletion == Deletion::AlreadyGone {
+                    events.push(
+                        DeployEvent::new(crate::connector::RULE_GONE).with_field("rule_id", id),
+                    );
+                }
                 return Ok(Sent::Gone(DeployOutcome {
                     id_change: None,
                     sysdig: None,

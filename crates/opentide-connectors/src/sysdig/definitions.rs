@@ -33,6 +33,7 @@ use super::{
 };
 use crate::ConnectorError;
 use crate::answer::Answer;
+use crate::connector::Deletion;
 use crate::deploy::listing::lists;
 use crate::segment::seg;
 use crate::transport::Method;
@@ -668,10 +669,11 @@ impl Client<'_> {
         Ok(entry)
     }
 
-    /// Deletes the entry; one already gone (`404`) is not an error, and is
-    /// `false`. A `400` that says `Undefined macro` is [`IN_USE`]: a rule
-    /// names the macro.
-    async fn delete_entry(&self, kind: EntryKind, id: &str) -> Result<bool, Failure> {
+    /// Deletes the entry; one already gone (`404`) is not an error
+    /// ([`Deletion::confirmed_gone`], which the caller still confirms). A
+    /// `400` that says `Undefined macro` is [`IN_USE`]: a rule names the
+    /// macro.
+    async fn delete_entry(&self, kind: EntryKind, id: &str) -> Result<Deletion, Failure> {
         let action = format!("delete {} {id}", kind.as_str());
         let answer = self
             .send(&Method::DELETE, &self.entry_path(kind, id)?, None, &action)
@@ -693,7 +695,11 @@ impl Client<'_> {
             return Err(http_failure(&action, &answer).into());
         }
         self.landed(format!("{} {id} deleted", kind.as_str()));
-        Ok(answer.status != 404)
+        Ok(if answer.status == 404 {
+            Deletion::confirmed_gone(answer.earlier_copy_may_have_run)
+        } else {
+            Deletion::Deleted
+        })
     }
 
     /// Creates or updates the entry on the tenant, as sysdig-falco-1.0's
@@ -817,11 +823,14 @@ impl Client<'_> {
                 ));
             }
         }
-        if self.delete_entry(key.kind, id).await? {
-            Ok(StagedRetire::Deleted)
-        } else {
-            self.confirm_gone(&key, id).await
+        let deletion = self.delete_entry(key.kind, id).await?;
+        if deletion == Deletion::Deleted {
+            return Ok(StagedRetire::Deleted);
         }
+        Ok(match self.confirm_gone(&key, id).await? {
+            StagedRetire::Gone if deletion == Deletion::DeletedUnanswered => StagedRetire::Deleted,
+            shown => shown,
+        })
     }
 
     /// A `404` for the entry *id* is gone only when the name lookup, which
@@ -1337,8 +1346,27 @@ mod tests {
         recorded: &StateEntry,
         own_appends: &[&str],
     ) -> (Result<StagedRetire, ConnectorError>, Vec<String>) {
+        retire_after(None, routes, recorded, own_appends)
+    }
+
+    /// [`retire`], with the first request *gateway* names answered `504`.
+    fn retire_after(
+        gateway: Option<(&str, &str)>,
+        routes: Vec<Route>,
+        recorded: &StateEntry,
+        own_appends: &[&str],
+    ) -> (Result<StagedRetire, ConnectorError>, Vec<String>) {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let server = rt.block_on(MockServer::start());
+        if let Some((method, path)) = gateway {
+            rt.block_on(
+                Mock::given(wiremock::matchers::method(method))
+                    .and(wiremock::matchers::path(path))
+                    .respond_with(ResponseTemplate::new(504))
+                    .up_to_n_times(1)
+                    .mount(&server),
+            );
+        }
         for (method, path, status, body) in routes {
             rt.block_on(
                 Mock::given(wiremock::matchers::method(method))
@@ -1468,6 +1496,23 @@ mod tests {
         let (result, requests) = retire(routes, &recorded(EntryKind::Macro, true), &[]);
         assert_eq!(result.unwrap(), StagedRetire::Gone);
         assert_eq!(requests, [READ, DELETE, LOOKUP]);
+    }
+
+    #[test]
+    fn a_staged_entry_gone_after_a_gateways_answer_to_its_delete_was_deleted() {
+        let routes = vec![
+            read(MACRO, held(true)),
+            ("DELETE", MACRO, 404, json!({})),
+            read(GROUPS, json!([])),
+        ];
+        let (result, requests) = retire_after(
+            Some(("DELETE", MACRO)),
+            routes,
+            &recorded(EntryKind::Macro, true),
+            &[],
+        );
+        assert_eq!(result.unwrap(), StagedRetire::Deleted);
+        assert_eq!(requests, [READ, DELETE, DELETE, LOOKUP]);
     }
 
     #[test]

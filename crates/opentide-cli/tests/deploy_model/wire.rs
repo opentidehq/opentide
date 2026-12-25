@@ -23,6 +23,9 @@ pub enum Trouble {
     Refused,
     /// The tenant takes it, but its answer never arrives. The job goes on.
     Unanswered,
+    /// The tenant takes it, and a gateway before it answers `504`. The job
+    /// goes on.
+    Gateway,
     /// The tenant takes it, and the deploy is killed (a job's time limit).
     /// The pipeline still publishes what the deploy had written by then.
     Killed,
@@ -165,7 +168,17 @@ impl Wire {
             _ => host.vendor.answer(&asked),
         };
         let left = (!asked.reads()).then(|| host.vendor.rules());
-        let lost = trouble.is_some_and(|trouble| trouble != Trouble::Refused);
+        let reply = match trouble {
+            Some(Trouble::Gateway) => Reply {
+                status: 504,
+                body: "<html><body>504 Gateway Time-out</body></html>".to_owned(),
+            },
+            _ => reply,
+        };
+        let lost = matches!(
+            trouble,
+            Some(Trouble::Unanswered | Trouble::Killed | Trouble::MachineLost)
+        );
         state.exchanges.push(Exchange {
             host: name,
             asked,

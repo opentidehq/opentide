@@ -949,14 +949,22 @@ fn retired_gone(outcome: &mut Traced) {
 /// rule list ([`Client::rule_listed`]) tells them apart (#3849): a list that
 /// answers and does not name the rule confirms it gone ([`retired_gone`]); a
 /// list that names it, or one that fails, fails the rule with *error* and
-/// what the list showed, and keeps its id.
+/// what the list showed, and keeps its id. *deleted* says an earlier copy of
+/// this run's `DELETE` may have run: a rule then confirmed gone is the one it
+/// deleted, with no warning (#5153), and still looked up by its marker.
 async fn confirm_gone(
     client: &Client<'_>,
     rule_id: &str,
     error: &ApiError,
+    deleted: bool,
     outcome: &mut Traced,
 ) -> Result<(), CodedError> {
     let shown = match shown(client.rule_listed(rule_id).await) {
+        Shown::Gone if deleted => {
+            outcome.missing = true;
+            outcome.state = IdChange::Forget;
+            return Ok(());
+        }
         Shown::Gone => {
             retired_gone(outcome);
             return Ok(());
@@ -999,7 +1007,8 @@ async fn retire(
     if !rule.delete {
         return archive(client, rule_id, outcome).await;
     }
-    if let Err(failure) = client.delete(permit.clone()).await {
+    let mut deleted = false;
+    if let Err(failure) = client.delete_noting(permit.clone(), &mut deleted).await {
         let error = api(failure)?;
         if error.refused_delete() {
             outcome.warn(
@@ -1013,7 +1022,7 @@ async fn retire(
             return archive(client, rule_id, outcome).await;
         }
         if rule_not_found(&error) {
-            return confirm_gone(client, rule_id, &error, outcome).await;
+            return confirm_gone(client, rule_id, &error, deleted, outcome).await;
         }
         outcome.request_failed(&error);
         return Ok(());
@@ -1030,7 +1039,8 @@ async fn archive(
     if let Err(failure) = disable_and_archive(client, rule_id).await {
         let error = api(failure)?;
         if rule_not_found(&error) {
-            return confirm_gone(client, rule_id, &error, outcome).await;
+            // Archiving deletes nothing.
+            return confirm_gone(client, rule_id, &error, false, outcome).await;
         }
         outcome.request_failed(&error);
     }

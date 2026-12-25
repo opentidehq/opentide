@@ -33,6 +33,10 @@ pub struct Answer {
     pub elapsed: Duration,
     /// What the request sent as a credential, masked in every quote.
     pub credentials: Credentials,
+    /// An earlier copy of the request, sent again, may have run on the tenant
+    /// ([`Response::earlier_copy_may_have_run`](crate::transport::Response::earlier_copy_may_have_run)):
+    /// a `404` to a `DELETE` may then be that copy's work.
+    pub earlier_copy_may_have_run: bool,
 }
 
 impl std::fmt::Debug for Answer {
@@ -43,6 +47,7 @@ impl std::fmt::Debug for Answer {
             .field("body_bytes", &self.body.len())
             .field("elapsed", &self.elapsed)
             .field("credentials", &self.credentials)
+            .field("earlier_copy_may_have_run", &self.earlier_copy_may_have_run)
             .finish()
     }
 }
@@ -312,6 +317,7 @@ impl Answer {
             body,
             elapsed,
             credentials: credentials.clone(),
+            earlier_copy_may_have_run: false,
         }
     }
 
@@ -328,13 +334,16 @@ impl Answer {
         // the body before `send` returns, so its reading is taken off.
         let elapsed = started.elapsed().saturating_sub(response.reading());
         let status = response.status().as_u16();
+        let earlier = response.earlier_copy_may_have_run();
         let content_type = response
             .headers()
             .get(http::header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
         let body = http.bytes(response, cancel).await?;
-        Ok(Self::new(status, content_type, body, elapsed, &credentials))
+        let mut answer = Self::new(status, content_type, body, elapsed, &credentials);
+        answer.earlier_copy_may_have_run = earlier;
+        Ok(answer)
     }
 
     /// The body as JSON, keys in order; `None` when it is not JSON
@@ -659,6 +668,7 @@ mod tests {
             body: br#"{"access_token":"eyJ.secret.token","expires_in":3599}"#.to_vec(),
             elapsed: Duration::from_millis(5),
             credentials: crate::answer::Credentials::default(),
+            earlier_copy_may_have_run: false,
         };
         let shown = format!("{answer:?}");
         assert!(!shown.contains("eyJ.secret.token"), "{shown}");

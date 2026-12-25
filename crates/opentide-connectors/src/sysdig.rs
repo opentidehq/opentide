@@ -785,11 +785,14 @@ impl<'a> Client<'a> {
         // most `MAX_BACKOFF`.
         let mut sends = RetryPolicy::standard().resends(gateway_retried);
         let mut last = None;
+        let mut may_have_run = false;
         loop {
             match sends.next(last.take()) {
                 Step::Send { .. } => {
-                    let reply = self.fetch(method.clone(), path, body).await?;
+                    let mut reply = self.fetch(method.clone(), path, body).await?;
                     let status = reply.answer.status;
+                    reply.answer.earlier_copy_may_have_run = may_have_run;
+                    may_have_run |= crate::retry::answer_may_have_run(status);
                     let ended = if status == 429 {
                         let wait = rate_limit_wait(
                             reply.retry_after.as_deref(),
@@ -5868,6 +5871,7 @@ mod tests {
 
     fn answer(status: u16, body: &str) -> Answer {
         Answer {
+            earlier_copy_may_have_run: false,
             status,
             content_type: Some("application/json".to_owned()),
             body: body.as_bytes().to_vec(),
