@@ -572,6 +572,41 @@ mod lint {
             left["help"],
             "replace it with T1685 (https://opentide.org/docs/cli/lint-rules/technique_removed/)"
         );
+        // It says why, and `--fix` is not offered again.
+        let why = |report: &LintReport| report.findings[0].diagnostic.notes[0].1.clone();
+        assert_eq!(
+            why(&report),
+            "not written: opentide cannot change this text safely, so edit it by hand"
+        );
+        assert!(report.next_actions.is_empty());
+    }
+
+    /// Two edits of one line, and a finding after them: each is placed in the
+    /// text that is there now.
+    #[test]
+    fn a_fix_moves_what_comes_after_it_on_its_line() {
+        let fs = workspace();
+        let path = "/ws/objects/threats/a.yaml";
+        fs.write(path, threat("A", "[T1562.001, T1562.004, T0807]"));
+        let options = LintOptions {
+            fix: true,
+            ..options()
+        };
+        let report = run(&fs, &LintConfig::default(), &options);
+        let text = text_of(&fs, path);
+        assert_eq!(text, threat("A", "[T1685, T1686, T0807]"));
+        let shown: Vec<String> = report
+            .findings
+            .iter()
+            .map(|finding| {
+                let entry = entry(finding);
+                let at = |key: &str| usize::try_from(entry[key].as_u64().unwrap()).unwrap() - 1;
+                let line = text.lines().nth(at("line")).unwrap();
+                assert_eq!(finding.diagnostic.column, Some(at("column") + 1));
+                line.get(at("column")..at("end_column")).unwrap().to_owned()
+            })
+            .collect();
+        assert_eq!(shown, ["T1685", "T1686", "T0807"]);
     }
 
     #[test]
@@ -599,6 +634,35 @@ mod lint {
         };
         let report = run(&fs, &LintConfig::default(), &other);
         assert!(report.findings.is_empty(), "{:?}", codes(&report));
+    }
+
+    /// A finding on the object takes the level of an override that one of its
+    /// blocks meets, whichever block it is shown at.
+    #[test]
+    fn a_finding_on_the_rule_is_judged_by_each_of_its_blocks() {
+        let level = |elastic: &str, harfanglab: &str| {
+            let fs = workspace();
+            let blocks = format!(
+                "configurations:\n  elastic:\n    status: {elastic}\n  harfanglab:\n    status: {harfanglab}\n    sigma: {{}}"
+            );
+            let text = rule(U1, "A").replace("configurations: {}", &blocks);
+            fs.write("/ws/objects/rules/a.yaml", text);
+            let config = config(
+                "[[overrides]]\nname = \"live\"\nconditions = { status = [\"PRODUCTION\"] }\ncodes = { false_positives_empty = \"warning\" }\n",
+            );
+            let report = run(&fs, &config, &options());
+            assert_eq!(
+                codes(&report),
+                [("false_positives_empty", "objects/rules/a.yaml")]
+            );
+            entry(&report.findings[0])["severity"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(level("DEVELOPMENT", "PRODUCTION"), "warning");
+        assert_eq!(level("PRODUCTION", "DEVELOPMENT"), "warning");
+        assert_eq!(level("DEVELOPMENT", "DEVELOPMENT"), "info");
     }
 
     #[test]
@@ -1261,6 +1325,10 @@ mod lint {
     impl opentide_workspace::lint::TenantReach for Sentinel {
         fn has_tenants(&self, platform: &str) -> bool {
             platform == "sentinel"
+        }
+
+        fn runs(&self, block: opentide_schema::tree::Node<'_>) -> bool {
+            block.get("status").and_then(|status| status.as_str()) != Some("DISABLED")
         }
 
         fn tenants(&self, _: &str, block: opentide_schema::tree::Node<'_>) -> Vec<String> {

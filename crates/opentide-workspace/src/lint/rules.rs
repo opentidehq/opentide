@@ -54,10 +54,11 @@ fn removed_techniques(record: &Record, document: &Document, root: Node<'_>) -> V
                 .collect(),
             _ => continue,
         };
-        // What the field names once the items before this one are replaced.
-        let mut listed: BTreeSet<&str> = items.iter().map(|(_, id)| *id).collect();
+        let listed: BTreeSet<&str> = items.iter().map(|(_, id)| *id).collect();
+        // What `--fix` writes over the items before this one.
+        let mut written: BTreeSet<&str> = BTreeSet::new();
         for (at, id) in items {
-            let Some(advice) = Advice::on(&vocabulary, id, &listed) else {
+            let Some(advice) = Advice::on(&vocabulary, id, (&listed, &written)) else {
                 continue;
             };
             let span = document.span(&at, false);
@@ -70,7 +71,7 @@ fn removed_techniques(record: &Record, document: &Document, root: Node<'_>) -> V
             );
             draft.help = Some(advice.help);
             if let Some(new) = advice.replacement {
-                listed.insert(new);
+                written.insert(new);
                 // Only the id as it is written: not one in a folded scalar.
                 draft.fix = span.filter(|span| span.found && span.text == id).map(|at| {
                     let edit = TextEdit::new(at.line, at.column, at.end_line, at.end_column, new);
@@ -102,6 +103,9 @@ pub(crate) fn is_only_successor(old: &str, new: &str) -> bool {
     matches!(successors(old).as_slice(), [(only, _)] if *only == new)
 }
 
+/// The ids a field names, and those the fixes before this one write there.
+type Named<'a> = (&'a BTreeSet<&'a str>, &'a BTreeSet<&'a str>);
+
 /// What to say of one removed technique.
 #[derive(Debug, PartialEq, Eq)]
 struct Advice {
@@ -113,14 +117,15 @@ struct Advice {
 }
 
 impl Advice {
-    /// The advice on `id` in a field that names `listed`; `None` for an id
+    /// The advice on `id` in a field that names `listed`, and in which `written`
+    /// replace the removed ids before this one; `None` for an id
     /// that is current, or that the vocabulary does not hold (`validate`
     /// reports it).
     // unproved(pending #5382)
-    fn on(vocabulary: &Vocabulary, id: &str, listed: &BTreeSet<&str>) -> Option<Self> {
+    fn on(vocabulary: &Vocabulary, id: &str, field: Named<'_>) -> Option<Self> {
         let entry = vocabulary.entries.get(id)?;
         entry.removed?;
-        Some(Self::of(id, &entry.name, &successors(id), listed))
+        Some(Self::of(id, &entry.name, &successors(id), field))
     }
 
     // unproved(pending #5382)
@@ -128,7 +133,7 @@ impl Advice {
         id: &str,
         name: &str,
         successors: &[(&'static str, &'static str)],
-        listed: &BTreeSet<&str>,
+        (listed, written): Named<'_>,
     ) -> Self {
         let shown: Vec<String> = successors
             .iter()
@@ -148,6 +153,10 @@ impl Advice {
             [(new, _)] if listed.contains(new) => {
                 (format!("delete it: {new} is listed already"), None)
             }
+            [(new, _)] if written.contains(new) => (
+                format!("delete it if you write {new} for the one before it: it replaces both"),
+                None,
+            ),
             [(new, _)] => (format!("replace it with {new}"), Some(*new)),
             _ => (
                 "write the one that describes the behaviour".to_owned(),
@@ -348,6 +357,12 @@ mod tests {
             fixes(&techniques("[T1562, T1562.001]")),
             [Some("T1685"), None]
         );
+        // The file does not name T1685 yet, and may never do: the advice on the
+        // second holds either way.
+        assert_eq!(
+            techniques("[T1562, T1562.001]")[1].help.as_deref(),
+            Some("delete it if you write T1685 for the one before it: it replaces both")
+        );
         // Another field's list is its own.
         assert_eq!(
             fixes(&techniques("[T1562.001, T1562.002]")),
@@ -358,7 +373,7 @@ mod tests {
     #[test]
     fn advice_depends_on_how_many_replacements_there_are() {
         let none = BTreeSet::new();
-        let gone = Advice::of("T1", "Old", &[], &none);
+        let gone = Advice::of("T1", "Old", &[], (&none, &none));
         assert_eq!(
             gone,
             Advice {
@@ -368,7 +383,12 @@ mod tests {
                 replacement: None,
             }
         );
-        let split = Advice::of("T1", "Old", &[("T2", "Two"), ("T3", "Three")], &none);
+        let split = Advice::of(
+            "T1",
+            "Old",
+            &[("T2", "Two"), ("T3", "Three")],
+            (&none, &none),
+        );
         assert_eq!(
             split,
             Advice {

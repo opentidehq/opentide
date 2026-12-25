@@ -12,7 +12,7 @@ use opentide_workspace::lint::TenantReach;
 
 use crate::config::Config;
 use crate::plan::{Tenant, rule_tenants, tenants};
-use crate::strategy::{DEPLOYABLE, Statuses};
+use crate::strategy::{DEPLOYABLE, StatusStrategy, Statuses};
 
 /// The routing of the configuration `resolved`, read when a block is first
 /// asked about: a `lint.toml` without `[[overrides]]` asks about none.
@@ -46,6 +46,16 @@ impl Routes<'_> {
     }
 }
 
+impl Routes<'_> {
+    /// What a deploy does with a block of this status; `None` for a block
+    /// without one, or with one the configuration does not map.
+    // unproved(library): the status is looked up in the configuration
+    fn strategy(&self, block: Node<'_>) -> Option<StatusStrategy> {
+        let status = crate::deploy::node_status(block.get("status"))?;
+        self.read().1.strategy(&status).ok()
+    }
+}
+
 impl TenantReach for Routes<'_> {
     // unproved(no-decision): whether the configured list is empty
     fn has_tenants(&self, platform: &str) -> bool {
@@ -54,14 +64,24 @@ impl TenantReach for Routes<'_> {
         })
     }
 
+    // A status that maps to nothing is `validate`'s to report.
+    // unproved(pending #5382)
+    fn runs(&self, block: Node<'_>) -> bool {
+        self.strategy(block).is_none_or(|strategy| {
+            matches!(
+                strategy,
+                StatusStrategy::Preview | StatusStrategy::Release | StatusStrategy::Universal
+            )
+        })
+    }
+
     /// The tenants the block reaches in a run of its own status's strategy. A
     /// configuration that cannot be read, which `validate` reports, has none.
     // unproved(pending #5360)
     fn tenants(&self, platform: &str, block: Node<'_>) -> Vec<String> {
-        let (config, statuses) = self.read();
-        let strategy = crate::deploy::node_status(block.get("status"))
-            .and_then(|status| statuses.strategy(&status).ok());
-        let (Some(platform), Some(strategy)) = (PlatformId::parse(platform), strategy) else {
+        let (config, _) = self.read();
+        let (Some(platform), Some(strategy)) = (PlatformId::parse(platform), self.strategy(block))
+        else {
             return Vec::new();
         };
         let configured: Vec<Tenant> = tenants(config, &PlatformKey::from(platform))

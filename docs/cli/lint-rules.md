@@ -8115,7 +8115,7 @@ Give the copy its own query, or keep one of the rules.
 
 ### How it is found
 
-Two or more enabled blocks on one platform, with a tenant in common, run the same query. Comments and spacing do not count. Every setting of the block that decides what is found or when it alerts does, such as a threshold, an index or an exclusion. The schedule, suppression, severity, title and response actions do not. The group is reported once, at the query of the first rule, with the others named beside it. The editor does not show it, because it needs the other files.
+Two or more enabled blocks on one platform, with a tenant in common, run the same query. Comments and spacing do not count. Every setting of the block that decides what is found or whether it alerts does, such as a threshold, an index or an exclusion. The schedule, suppression, severity, title and response actions do not. A HarfangLab YARA rule written as `strings` and `condition` is compared with its comments. A rule whose status disables or removes it is not compared. The group is reported once, at the query of the first rule, with the others named beside it. The editor does not show it, because it needs the other files.
 
 ### When to ignore it
 

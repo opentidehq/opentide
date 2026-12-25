@@ -746,7 +746,7 @@ impl opentide_workspace::lint::LintQueryCheck for EngineLintQueries {
     /// The enabled blocks of the rule `document`, by what they find
     /// (`tide::same_query`), each with the finding it has if another rule's is
     /// the same.
-    // unproved(library): the blocks are read from the YAML tree
+    // unproved(pending #5382)
     fn same_queries(
         &self,
         file: &Path,

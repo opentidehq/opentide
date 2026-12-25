@@ -791,6 +791,10 @@ fn two_rules_with_one_query_are_a_copy_on_a_tenant_they_share() {
     assert!(on("PRODUCTION", "[lab]").is_empty());
     assert!(on("STAGING", "[]").is_empty());
     assert!(on("PRODUCTION", "[elsewhere]").is_empty());
+    // A rule that is switched off or removed runs nowhere.
+    for status in ["DISABLED", "REMOVED"] {
+        assert!(on(status, "[]").is_empty(), "{status}");
+    }
     // Without a configured tenant, a block is where it says.
     write(
         ws,
@@ -798,4 +802,5 @@ fn two_rules_with_one_query_are_a_copy_on_a_tenant_they_share() {
         "[platform]\nenabled = true\n",
     );
     assert_eq!(on("PRODUCTION", "[elsewhere]").len(), 1);
+    assert!(on("DISABLED", "[]").is_empty());
 }
