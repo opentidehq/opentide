@@ -49,7 +49,7 @@ def test_the_browser_build_links_no_c() -> None:
     # is the crate's alone, and build-wasm.sh gives it no C toolchain or libc.
     script = (ROOT / "scripts" / "engine" / "build-wasm.sh").read_text(encoding="utf-8")
     browser = script.split("    browser)", 1)[1].split(";;", 1)[0]
-    assert "cargo build --release -p opentide-wasm --target wasm32-unknown-unknown" in browser
+    assert "cargo build --profile wasm-web -p opentide-wasm --target wasm32-unknown-unknown" in browser
     for c_toolchain in ("CC_wasm32", "libc.a", "WASI_SDK_PATH", "wasi_sdk"):
         assert c_toolchain not in browser
     assert not hasattr(sbom, "wasi_libc_component")
