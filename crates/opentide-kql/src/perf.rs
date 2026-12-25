@@ -284,7 +284,7 @@ impl Passes {
             }),
             // One left row for each value of the keys.
             // With a `where` in place of the `on`, no key is known (#5200).
-            None | Some("innerunique") if join.where_token().is_none() => Self::Keys(
+            None | Some("innerunique") if !crate::syntax_util::joins_where(join) => Self::Keys(
                 join.exprs()
                     .filter_map(|on| left_key(on.syntax()))
                     .collect(),

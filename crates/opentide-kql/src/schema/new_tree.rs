@@ -1469,12 +1469,15 @@ impl<'a> Pass<'a> {
     }
 
     /// [`tuple_call`], of an item whose text can hold one: every item of a
-    /// query is asked, and reading its nodes costs an allocation each.
+    /// query is asked, and reading its nodes, or its first and last token as
+    /// [`Self::text`] does, costs an allocation each.
     fn tuple_call(
         &self,
         item: &SyntaxNode,
     ) -> Option<(ast::FunctionCall, &'static [(&'static str, &'static str)])> {
-        self.text(item)
+        let at = item.text_range();
+        self.source
+            .get(at.start().into()..at.end().into())?
             .contains("series_")
             .then(|| tuple_call(item))
             .flatten()
@@ -2021,7 +2024,7 @@ impl<'a> Pass<'a> {
             .map(|r| self.primary(&r, scope))
             .unwrap_or_else(Schema::open);
         // `where P` in place of `on K`: a condition over both sides' columns.
-        let ctx = if op.where_token().is_some() {
+        let ctx = if crate::syntax_util::joins_where(op) {
             Ctx::Either(&left, &right)
         } else {
             Ctx::Join(&left, &right)

@@ -1196,12 +1196,17 @@ impl Catalog {
     }
 }
 
-/// The words of `source` that can be names: letters, digits and `_`, not
-/// digits alone.
+/// The words of `source` that can name a table: letters, digits and `_`, the
+/// first no digit (`[A-Za-z_][A-Za-z0-9_]*`), which no table of a workspace
+/// starts with.
 fn identifiers(source: &str) -> impl Iterator<Item = &str> {
     source
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .filter(|w| w.bytes().any(|b| !b.is_ascii_digit()))
+        .filter(|w| {
+            w.chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        })
 }
 
 /// Lowered HIR (snapshots via Display).
