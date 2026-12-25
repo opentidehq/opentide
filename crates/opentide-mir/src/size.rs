@@ -568,6 +568,7 @@ pub(crate) fn hold_test(
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= values@.len(),
+            copied > 0,
         decreases values@.len() - i,
     ))]
     while i < values.len() {
