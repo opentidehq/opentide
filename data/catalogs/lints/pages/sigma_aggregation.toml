@@ -1,0 +1,46 @@
+code = 'sigma_aggregation'
+title = 'Old aggregation syntax'
+why = 'Sigma 2 removed aggregations such as `| count()`. The platform may refuse the rule or not apply the threshold.'
+how = "A condition has a `|` followed by an aggregation. `opentide lint` warns in HarfangLab's block for an aggregation other than `count`, because HarfangLab does not say if it supports it. `count` in that block, and any aggregation in a `.sigma` file, is an error that `opentide validate` reports."
+fix = 'Remove the aggregation. To count events, write a correlation rule.'
+ignore = 'Only the warning, when you have tested that your HarfangLab tenant applies the aggregation.'
+platforms = ["harfanglab"]
+sources = ["https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html"]
+
+[[finds]]
+language = 'yaml'
+note = 'The condition uses the old `min` aggregation.'
+text = '''
+harfanglab:
+  schema: platform::harfanglab::1.0
+  status: PRODUCTION
+  sigma:
+    logsource:
+      category: process_creation
+      product: windows
+    selections:
+      - name: selection
+        field: CommandLine
+        value: -enc
+        modifiers: [contains]
+    condition: selection | min(ProcessId) > 5
+'''
+
+[[accepts]]
+language = 'yaml'
+note = 'The condition has no aggregation.'
+text = '''
+harfanglab:
+  schema: platform::harfanglab::1.0
+  status: PRODUCTION
+  sigma:
+    logsource:
+      category: process_creation
+      product: windows
+    selections:
+      - name: selection
+        field: CommandLine
+        value: -enc
+        modifiers: [contains]
+    condition: selection
+'''

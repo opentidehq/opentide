@@ -1,0 +1,37 @@
+code = "datadog_message_template"
+title = "A message tag looks misspelled"
+why = "Datadog may show a misspelled conditional or helper as written. The analyst then reads braces in the signal, or text that should be hidden."
+how = "Reported for a tag in the `message` that looks like a conditional or helper (it starts with `#`, `^` or `/`, or has quoted arguments) and is not one Datadog lists. Not reported: variables such as `{{service.name}}`, escaped tags, and text in a raw block."
+fix = "Spell the conditional or helper as Datadog's notification pages do. To show braces on purpose, use a raw block."
+ignore = "When Datadog has added a conditional or helper that opentide does not know yet, and you have seen it render."
+platforms = ["datadog"]
+
+[[finds]]
+language = "yaml"
+note = "`is_mtach` is a typo of `is_match`."
+text = '''
+datadog:
+  status: PRODUCTION
+  queries:
+    - name: a
+      query: source:okta
+  cases:
+    - condition: a > 0
+  message: |
+    {{#is_mtach "@evt.name" "login"}}A login{{/is_mtach}}
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The conditional is spelled correctly."
+text = '''
+datadog:
+  status: PRODUCTION
+  queries:
+    - name: a
+      query: source:okta
+  cases:
+    - condition: a > 0
+  message: |
+    {{#is_match "@evt.name" "login"}}A login{{/is_match}}
+'''

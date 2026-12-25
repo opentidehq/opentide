@@ -1,0 +1,24 @@
+code = "esql_metadata_id"
+title = "Query does not ask for the document id"
+why = "Before Kibana 9.4, Elastic Security cannot tell which events it has alerted on, so it repeats alerts."
+how = "Reported for a `FROM` query without `STATS` that has no `METADATA _id`. Not reported for hunts, or when all your Elastic tenants are on 9.4 or later or serverless."
+fix = "Add `METADATA _id, _version, _index` to `FROM`."
+ignore = "All your clusters are on 9.4 or later. Set the version on the tenant so that the lint knows it."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/esql"]
+
+[[finds]]
+language = "esql"
+note = "No `METADATA _id`."
+text = '''
+FROM logs-*
+| WHERE process.name == "mimikatz.exe"
+'''
+
+[[accepts]]
+language = "esql"
+note = "The id is requested."
+text = '''
+FROM logs-* METADATA _id, _version, _index
+| WHERE process.name == "mimikatz.exe"
+'''

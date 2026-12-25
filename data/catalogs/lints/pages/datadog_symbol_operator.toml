@@ -1,0 +1,29 @@
+code = "datadog_symbol_operator"
+title = "A symbol is used as an operator"
+why = "Datadog's documentation lists `&`, `|` and `!` as characters to escape, not as operators. When `&&` or `||` touches a word, it may not work as an operator at all."
+how = "Reported for `&&`, `||` or `!` used as an operator, and for `&&` or `||` that touches a word. Not reported: the words `AND`, `OR`, `NOT`, the `-` exclusion, and escaped or quoted symbols."
+fix = "Write `AND`, `OR`, `NOT` or `-`. To search for the characters, escape them."
+ignore = "Only when the query does what you expect in your tenant. The words are always safer."
+platforms = ["datadog"]
+sources = ["https://docs.datadoghq.com/logs/explorer/search_syntax/"]
+
+[[finds]]
+language = "datadog"
+note = "`&&` is used in place of `AND`."
+text = '''
+source:okta && @evt.outcome:FAILURE
+'''
+
+[[finds]]
+language = "datadog"
+note = "This searches for the value `y&&x`."
+text = '''
+@pa:y&&x
+'''
+
+[[accepts]]
+language = "datadog"
+note = "The operator is written as a word."
+text = '''
+source:okta AND @evt.outcome:FAILURE
+'''

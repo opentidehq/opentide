@@ -1,0 +1,38 @@
+code = 'sigma_missing_attribute'
+title = 'A required attribute is missing'
+why = 'The rule does not say something that Sigma requires. Tools may refuse it, or count events in another way than you meant.'
+how = '`opentide lint` warns about a correlation rule without `group-by`. Other missing keys are errors that `opentide validate` reports: a rule with no `title`, `logsource` or `detection`, a `logsource` with no `category`, `product` or `service`, or a correlation rule with no `type`, `rules` or `timespan`.'
+fix = 'Add the key that the message names.'
+ignore = 'Only the warning about `group-by`, when you mean to count all events together.'
+platforms = ["harfanglab"]
+sources = ["https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html"]
+
+[[finds]]
+language = 'sigma'
+note = 'The correlation has no `group-by`.'
+text = '''
+title: Many encoded commands
+correlation:
+  type: event_count
+  rules:
+    - encoded_powershell
+  timespan: 5m
+  condition:
+    gte: 10
+'''
+
+[[accepts]]
+language = 'sigma'
+note = 'The events are counted for each computer.'
+text = '''
+title: Many encoded commands
+correlation:
+  type: event_count
+  rules:
+    - encoded_powershell
+  group-by:
+    - ComputerName
+  timespan: 5m
+  condition:
+    gte: 10
+'''

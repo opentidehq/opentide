@@ -1195,6 +1195,9 @@ pub fn engine_help(code: &str, suggestion: Option<&str>) -> String {
         }
         return format!("try: {suggestion}");
     }
+    if let Some(address) = opentide_schema::configuration::pages::address(code) {
+        return address;
+    }
     if !DECLARED_DATASET_CODES.contains(&code)
         && let Some((_, language, url)) = ENGINE_REFERENCES
             .iter()

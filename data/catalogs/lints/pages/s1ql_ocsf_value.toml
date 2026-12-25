@@ -1,0 +1,21 @@
+code = "s1ql_ocsf_value"
+title = "An OCSF value does not exist"
+why = "An OCSF number attribute takes a fixed list of values. Another value never matches a normalised event."
+how = "Reported as a hint when `=`, `==`, `!=` or `in` compares an OCSF list attribute, such as `severity_id` or `class_uid`, with a value OCSF does not give it. Not reported: `>` and `<`, a vendor's own extension numbers, text attributes such as `severity`, and fields under SentinelOne's own roots."
+fix = "Use a number that OCSF lists. Write a label such as High as its number, `4`."
+ignore = "When the field is the producer's own and not the OCSF attribute."
+platforms = ["sentinel_one"]
+
+[[finds]]
+language = "s1ql"
+note = "OCSF has no severity 7."
+text = '''
+severity_id = 7
+'''
+
+[[accepts]]
+language = "s1ql"
+note = "4 and 5 are High and Critical."
+text = '''
+severity_id in (4, 5)
+'''

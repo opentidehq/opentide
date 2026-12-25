@@ -1,0 +1,22 @@
+code = 'exabeam_legacy_regex'
+title = 'A value between slashes'
+why = 'Exabeam may read `/.../` as a regular expression or as plain text. The rule can match other events than you meant.'
+how = 'A quoted value of more than two characters starts and ends with `/`. Not reported: a path that does not end with `/`, and a pattern written with `RGX()`.'
+fix = 'Write `RGX("...")` for a pattern. For a path, remove one of the slashes if the filter still says what you mean.'
+ignore = 'You mean a literal path such as `/tmp/` and you have checked that Exabeam matches it.'
+platforms = ["exabeam"]
+sources = ["https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html"]
+
+[[finds]]
+language = 'exabeam'
+note = 'It is not clear if this is a pattern.'
+text = '''
+process_command_line:"/enc[a-z]+/"
+'''
+
+[[accepts]]
+language = 'exabeam'
+note = '`RGX` says that it is a pattern.'
+text = '''
+process_command_line:RGX("enc[a-z]+")
+'''

@@ -1,0 +1,22 @@
+code = "falco_newer_syntax"
+title = "Syntax that needs a newer agent"
+why = "An agent older than the syntax refuses the rule, so hosts that are not upgraded are not watched."
+how = "The condition uses `join()`, `concat()`, `getopt()` or a field argument on a function, which only recent releases read. The message names the release. Operator modifiers are not reported here for Sysdig, which refuses them with another finding."
+fix = "Rewrite the condition without the new syntax, or make sure all agents run that release or later."
+ignore = "All agents that load the rule run the release named in the message."
+platforms = ["sysdig"]
+sources = ["https://falco.org/docs/concepts/rules/conditions/"]
+
+[[finds]]
+language = "falco"
+note = "`concat()` needs a recent release."
+text = '''
+spawned_process and proc.cmdline = concat((proc.name, proc.args))
+'''
+
+[[accepts]]
+language = "falco"
+note = "Two plain tests work on every agent."
+text = '''
+spawned_process and proc.name = nc and proc.args contains -e
+'''

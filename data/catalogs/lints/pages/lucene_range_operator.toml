@@ -1,0 +1,22 @@
+code = "lucene_range_operator"
+title = 'A space splits the range'
+why = 'The field is searched for the sign itself, and the number is searched in every field. The rule does not compare anything.'
+how = 'A field has `<`, `<=`, `>` or `>=` as its value, with a space before the number, as in `bytes:> 100`. Not reported: the form without a space.'
+fix = 'Remove the space: `field:>100`.'
+ignore = 'Never. The query does not do what it says.'
+platforms = ["elastic", "graylog"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query"]
+
+[[finds]]
+language = "lucene"
+note = '`bytes:>` searches for the text `>`.'
+text = '''
+network.bytes:> 1000000
+'''
+
+[[accepts]]
+language = "lucene"
+note = 'The value follows the sign directly.'
+text = '''
+network.bytes:>1000000
+'''

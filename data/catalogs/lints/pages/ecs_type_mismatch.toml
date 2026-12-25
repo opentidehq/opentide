@@ -1,0 +1,32 @@
+code = "ecs_type_mismatch"
+title = "Field cannot take this value"
+why = "Elasticsearch rejects the query, or the condition never matches."
+how = "Reported when a query uses a field in a way its type does not allow, such as `LIKE` on an IP field or a word compared with a number. The type comes from ECS or from `visibility.toml`, and only for `logs-*` indices. It is usually an error that `opentide validate` reports too. In `QSTR()` it is a warning, and the condition matches nothing."
+fix = "Use a value that fits the type, or use a text field."
+ignore = "Your mapping differs from ECS. Declare the field and its type in `visibility.toml`."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/ecs/ecs-field-reference"]
+
+[[finds]]
+language = "esql"
+note = 'A word is no address. `QSTR()` skips the condition without an error.'
+text = '''
+FROM logs-* METADATA _id
+| WHERE QSTR("source.ip:internal")
+'''
+
+[[finds]]
+language = "esql"
+note = "`source.ip` is an IP field, so `LIKE` does not work on it."
+text = '''
+FROM logs-* METADATA _id
+| WHERE source.ip LIKE "10.*"
+'''
+
+[[accepts]]
+language = "esql"
+note = "A network block matches the addresses."
+text = '''
+FROM logs-* METADATA _id
+| WHERE CIDR_MATCH(source.ip, "10.0.0.0/8")
+'''

@@ -1,0 +1,21 @@
+code = "s1ql_hyphen_field"
+title = "A minus sign joins two fields"
+why = "Without spaces, `a.x-b.y` is one field name. It is empty unless such a field exists, so the comparison never matches."
+how = "Reported when a `-` joins two dotted names with no spaces and the whole is not a documented field. Not reported: documented fields, and hyphenated names where only one side has a dot."
+fix = "To subtract, put spaces around the `-`."
+ignore = "When your data source really has a field with this hyphenated name."
+platforms = ["sentinel_one"]
+
+[[finds]]
+language = "s1ql"
+note = "This reads one long field name."
+text = '''
+src.process.pid-tgt.process.pid = 0
+'''
+
+[[accepts]]
+language = "s1ql"
+note = "The spaces make it a subtraction."
+text = '''
+src.process.pid - tgt.process.pid = 0
+'''

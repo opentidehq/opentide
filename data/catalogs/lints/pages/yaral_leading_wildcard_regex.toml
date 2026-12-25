@@ -1,0 +1,38 @@
+code = "yaral_leading_wildcard_regex"
+title = "A regex that starts with .*"
+why = "The `.*` adds matching work and finds nothing more."
+how = "A regular expression starts with `.*`, with or without flags such as `(?i)`. One that starts with `^.*` is not reported."
+fix = "Remove the leading `.*`. The regex already matches anywhere in the value."
+ignore = "Never. Removing it gives the same matches."
+platforms = ["google_secops"]
+sources = ["https://cloud.google.com/chronicle/docs/detection/yara-l-2-0-syntax"]
+
+[[finds]]
+language = "yaral"
+note = "The expression starts with `.*`."
+text = '''
+rule example {
+  meta:
+    author = "soc"
+  events:
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.principal.process.command_line = /.*mimikatz/ nocase
+  condition:
+    $e
+}
+'''
+
+[[accepts]]
+language = "yaral"
+note = "The prefix is gone."
+text = '''
+rule example {
+  meta:
+    author = "soc"
+  events:
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.principal.process.command_line = /mimikatz/ nocase
+  condition:
+    $e
+}
+'''

@@ -1,0 +1,42 @@
+code = "microsoft_defender_column_not_in_output"
+title = 'The mapped column is missing'
+why = 'Defender refuses the rule at deploy, or the alert gets no value for that field.'
+how = 'A column named in `entities`, in an action, in `alert.custom_details` or as `{{Column}}` in the alert text is not in the query result. Names are case-sensitive. When the query ends without a column list, only a near miss of a documented column is reported. Not reported: a query whose result columns cannot be worked out. It is an error: `opentide validate` reports it, and `opentide lint` does not list errors.'
+fix = 'Use a column that the query returns, spelled the same way, or add the column to the last `project`.'
+ignore = 'Never. The named column is not in the result.'
+platforms = ["microsoft_defender"]
+sources = ["https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules"]
+
+[[finds]]
+language = "yaml"
+note = 'The host is mapped from a column with a typing mistake.'
+text = '''
+microsoft_defender:
+  status: PRODUCTION
+  schedule:
+    frequency: 1H
+  query: |
+    DeviceProcessEvents
+    | where FileName =~ "powershell.exe"
+    | project Timestamp, ReportId, DeviceId
+  entities:
+    hosts:
+      - device_id: DevicId
+'''
+
+[[accepts]]
+language = "yaml"
+note = 'The mapped column is in the result.'
+text = '''
+microsoft_defender:
+  status: PRODUCTION
+  schedule:
+    frequency: 1H
+  query: |
+    DeviceProcessEvents
+    | where FileName =~ "powershell.exe"
+    | project Timestamp, ReportId, DeviceId
+  entities:
+    hosts:
+      - device_id: DeviceId
+'''

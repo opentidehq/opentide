@@ -1448,7 +1448,12 @@ fn lsp_diagnostic(
         });
     let code_description = caps
         .code_description
-        .then(|| format!("{DIAGNOSTICS_DOCS}#{}", d.code).parse().ok())
+        .then(|| {
+            opentide_schema::configuration::pages::address(&d.code)
+                .unwrap_or_else(|| format!("{DIAGNOSTICS_DOCS}#{}", d.code))
+                .parse()
+                .ok()
+        })
         .flatten()
         .map(|href| lsp::CodeDescription { href });
     let related_information = caps
@@ -1975,7 +1980,52 @@ fn workspace_report(
 // Hover, completion, signature help.
 
 fn handle_hover(session: &mut Session, params: lsp::HoverParams) -> Option<lsp::Hover> {
-    let (uri, doc, offset) = at(session, &params.text_document_position_params)?;
+    let position = params.text_document_position_params.position;
+    let documented = documentation(session, &params.text_document_position_params);
+    let lints = lint_pages(
+        session,
+        &params.text_document_position_params.text_document.uri,
+        position,
+    );
+    let value = match (documented, lints) {
+        (documented, None) => documented?,
+        (None, Some(lints)) => lints,
+        (Some(documented), Some(lints)) => {
+            format!("{}\n\n---\n\n{lints}", documented.trim_end())
+        }
+    };
+    Some(lsp::Hover {
+        contents: lsp::HoverContents::Markup(markup(session.caps.plaintext_hover, value)),
+        range: None,
+    })
+}
+
+/// The page of each lint reported at `position`: the text `opentide explain`
+/// prints.
+fn lint_pages(session: &Session, uri: &lsp::Uri, position: lsp::Position) -> Option<String> {
+    let mut codes: Vec<String> = Vec::new();
+    for found in diagnostics_for(session, uri.as_str()) {
+        if let Some(lsp::NumberOrString::String(code)) = found.code
+            && found.range.start <= position
+            && position <= found.range.end
+            && !codes.contains(&code)
+        {
+            codes.push(code);
+        }
+    }
+    let pages: Vec<String> = codes
+        .iter()
+        .filter_map(|code| opentide_schema::configuration::pages::markdown(code))
+        .collect();
+    (!pages.is_empty()).then(|| pages.join("\n---\n\n"))
+}
+
+/// What the editor knows of the word at a position.
+fn documentation(
+    session: &mut Session,
+    place: &lsp::TextDocumentPositionParams,
+) -> Option<String> {
+    let (uri, doc, offset) = at(session, place)?;
     let path = uri_to_path(uri);
     let setup = (doc.language == LanguageId::Config
         && opentide_analysis::sysdig_setup::is_sysdig_configuration(&path))
@@ -1997,15 +2047,15 @@ fn handle_hover(session: &mut Session, params: lsp::HoverParams) -> Option<lsp::
             .then(|| crate::splunk_config::hover(&doc.text, offset))
             .flatten()
     });
-    let value = if let Some(value) = setup {
-        value
+    if let Some(value) = setup {
+        Some(value)
     } else if doc.language == LanguageId::Config {
         configuration_hover(
             crate::models::configuration_schemas(),
             &uri_to_path(uri),
             &doc.text,
             offset,
-        )?
+        )
     } else {
         let host = session.host(doc.root);
         let documented = hover(&host, doc.language, &doc.text, offset);
@@ -2013,15 +2063,13 @@ fn handle_hover(session: &mut Session, params: lsp::HoverParams) -> Option<lsp::
             .then(|| crate::exclusions::reach_hover(&doc.text, offset))
             .flatten();
         match (documented, reach) {
-            (documented, None) => documented?,
-            (None, Some(reach)) => reach,
-            (Some(documented), Some(reach)) => format!("{}\n\n{reach}", documented.trim_end()),
+            (documented, None) => documented,
+            (None, Some(reach)) => Some(reach),
+            (Some(documented), Some(reach)) => {
+                Some(format!("{}\n\n{reach}", documented.trim_end()))
+            }
         }
-    };
-    Some(lsp::Hover {
-        contents: lsp::HoverContents::Markup(markup(session.caps.plaintext_hover, value)),
-        range: None,
-    })
+    }
 }
 
 /// The kind an editor shows for each kind of completion. No wildcard: a new

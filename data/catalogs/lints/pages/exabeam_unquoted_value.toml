@@ -1,0 +1,22 @@
+code = 'exabeam_unquoted_value'
+title = 'A value without quotes'
+why = 'Exabeam documents text values in double quotes. A bare word can be read in another way than you meant.'
+how = 'A field is compared to a bare word. Not reported: numbers, `true`, `false`, `null`, IP addresses, and `@` references.'
+fix = 'Put the value in double quotes.'
+ignore = 'Never: the quoted form is the documented one and costs nothing.'
+platforms = ["exabeam"]
+sources = ["https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html"]
+
+[[finds]]
+language = 'exabeam'
+note = 'The value `fail` has no quotes.'
+text = '''
+activity_type:"app-login" AND outcome:fail
+'''
+
+[[accepts]]
+language = 'exabeam'
+note = 'The value is quoted.'
+text = '''
+activity_type:"app-login" AND outcome:"fail"
+'''

@@ -1,0 +1,39 @@
+code = "microsoft_defender_no_entities"
+title = 'The alert names no entity'
+why = 'The alert shows no device, user or mailbox. An analyst cannot triage or act on it by entity.'
+how = 'The `entities` of a Defender block is missing, empty, or holds only empty kinds. The rule still deploys. `opentide validate` reports it too, as a warning.'
+fix = 'Map at least one column of the result, such as `hosts` with `device_id: DeviceId`.'
+ignore = 'The finding is about no single device or user, for example a change to a tenant setting.'
+platforms = ["microsoft_defender"]
+sources = ["https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules"]
+
+[[finds]]
+language = "yaml"
+note = 'No entity is mapped.'
+text = '''
+microsoft_defender:
+  status: PRODUCTION
+  schedule:
+    frequency: 1H
+  query: |
+    DeviceProcessEvents
+    | where FileName =~ "powershell.exe"
+    | project Timestamp, ReportId, DeviceId
+'''
+
+[[accepts]]
+language = "yaml"
+note = 'The device is mapped.'
+text = '''
+microsoft_defender:
+  status: PRODUCTION
+  schedule:
+    frequency: 1H
+  query: |
+    DeviceProcessEvents
+    | where FileName =~ "powershell.exe"
+    | project Timestamp, ReportId, DeviceId
+  entities:
+    hosts:
+      - device_id: DeviceId
+'''

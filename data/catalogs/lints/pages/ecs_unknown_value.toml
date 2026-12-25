@@ -1,0 +1,24 @@
+code = "ecs_unknown_value"
+title = "Value looks mistyped"
+why = "The comparison is exact, so a mistyped or wrongly capitalised value matches nothing."
+how = "Reported for a query on `logs-*` indices, when a value is very close to one of the values ECS allows for the field. Not reported for other values, for wildcards, for fields declared in `visibility.toml`, or when the comparison ignores case. A difference of case is not reported when the query also lists the correct spelling."
+fix = "Use the suggested value."
+ignore = "Your data really holds this spelling."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/ecs/ecs-field-reference"]
+
+[[finds]]
+language = "esql"
+note = "ECS writes `process` in lower case."
+text = '''
+FROM logs-* METADATA _id
+| WHERE event.category == "Process"
+'''
+
+[[accepts]]
+language = "esql"
+note = "The allowed value."
+text = '''
+FROM logs-* METADATA _id
+| WHERE event.category == "process"
+'''

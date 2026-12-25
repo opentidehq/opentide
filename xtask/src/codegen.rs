@@ -9,6 +9,8 @@
 //!   `generate templates` writes for the bundled configuration (#814; a file
 //!   there no snippet reads is stale). Without `--check` they are written;
 //!   with it, a difference fails.
+//! - **Lints reference** (committed): `docs/cli/lint-rules.md`, the page of each
+//!   lint (`opentide_cli::explain::lints_markdown`).
 //! - **Diagnostics reference** (committed): `docs/cli/diagnostics.md`, every
 //!   `opentide explain` page on one page, its prose made safe for MDX
 //!   (`opentide_cli::explain::reference_markdown`).
@@ -76,6 +78,10 @@ pub const PLATFORM_TEMPLATES: &str = "src/opentide/schemas/data/platform_templat
 /// page (`opentide_cli::explain::reference_markdown`), relative to the
 /// repository.
 pub const DIAGNOSTICS_REFERENCE: &str = "docs/cli/diagnostics.md";
+
+/// The lints, each with its page (`opentide_cli::explain::lints_markdown`),
+/// relative to the repository.
+pub const LINTS_REFERENCE: &str = "docs/cli/lint-rules.md";
 
 /// Where the object templates the language server offers as snippets live,
 /// relative to the repository (`opentide_analysis::tide::snippet`).
@@ -172,6 +178,10 @@ pub fn committed_artifacts() -> Result<Vec<(String, String)>> {
     out.push((
         DIAGNOSTICS_REFERENCE.to_owned(),
         opentide_cli::explain::reference_markdown(),
+    ));
+    out.push((
+        LINTS_REFERENCE.to_owned(),
+        opentide_cli::explain::lints_markdown(),
     ));
     Ok(out)
 }

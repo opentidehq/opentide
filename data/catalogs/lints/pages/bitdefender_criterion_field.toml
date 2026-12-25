@@ -1,0 +1,34 @@
+code = "bitdefender_criterion_field"
+title = "A field the target may not have"
+why = "GravityZone may refuse the rule, because the criteria list has no such field for its target."
+how = "`opentide lint` reports a criterion whose `field` is not listed for the block's `target`, on targets whose list is not complete, such as `user connection`. It is a warning. On `process`, `file`, `connection` and `registry` the same code is an error that `opentide validate` reports, because GravityZone refuses the field."
+fix = "Use a field of the target, spelled as the Bitdefender catalogue spells it, or change the target."
+ignore = "You have checked that GravityZone accepts the field for this target."
+platforms = ["bitdefender"]
+sources = ["https://www.bitdefender.com/business/support/en/77209-1486297-detection-and-exclusion-criteria.html"]
+
+[[finds]]
+language = "yaml"
+note = "The list has no `UserLogin.Nme` field."
+text = '''
+bitdefender:
+  status: PRODUCTION
+  detection:
+    target: user connection
+    criteria:
+      - field: UserLogin.Nme
+        is: admin
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The field is in the list."
+text = '''
+bitdefender:
+  status: PRODUCTION
+  detection:
+    target: user connection
+    criteria:
+      - field: UserLogin.Name
+        is: admin
+'''

@@ -1,0 +1,22 @@
+code = "lucene_regexp"
+title = 'The regular expression does not work as written'
+why = 'Lucene regular expressions differ from the common kind. The pattern can match nothing, so the rule never fires.'
+how = 'A `/.../` pattern uses `(?`, `^` or `$`, which Lucene reads as plain text or does not support. A pattern that Lucene rejects is an error that `opentide validate` reports, except in Carbon Black Cloud or without a field name, where it is a warning. In Carbon Black Cloud, an upper-case letter on a lower-cased field is a note.'
+fix = 'Remove `^`, `$` and `(?...)`: the pattern always has to match the whole term.'
+ignore = 'You search for the literal `^` or `$`. Escape it with a backslash to make that clear.'
+platforms = ["elastic", "graylog", "carbon_black_cloud"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query"]
+
+[[finds]]
+language = "lucene"
+note = '`^` and `$` are literal characters, not anchors.'
+text = '''
+process.name:/^power.*exe$/
+'''
+
+[[accepts]]
+language = "lucene"
+note = 'The pattern matches the whole term.'
+text = '''
+process.name:/power.*exe/
+'''

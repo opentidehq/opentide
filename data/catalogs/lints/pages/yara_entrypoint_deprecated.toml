@@ -1,0 +1,37 @@
+code = "yara_entrypoint_deprecated"
+title = "The old entrypoint keyword"
+why = "Newer YARA engines do not accept `entrypoint`, so the rule stops loading."
+how = "The condition uses the `entrypoint` keyword. It also comes with an error, because opentide does not support the keyword, and `opentide validate` fails on it."
+fix = "Use `pe.entry_point` or `elf.entry_point` and import that module."
+ignore = "Never. Use the module value."
+platforms = ["harfanglab", "bitdefender"]
+sources = ["https://virustotal.github.io/yara-x/"]
+
+[[finds]]
+language = "yara"
+note = "The old keyword is used."
+text = '''
+rule Packed_Entry {
+  meta:
+    context = "file"
+  strings:
+    $a = { 60 BE ?? ?? ?? ?? 8D BE }
+  condition:
+    $a at entrypoint
+}
+'''
+
+[[accepts]]
+language = "yara"
+note = "The `pe` module gives the entry point."
+text = '''
+import "pe"
+rule Packed_Entry {
+  meta:
+    context = "file"
+  strings:
+    $a = { 60 BE ?? ?? ?? ?? 8D BE }
+  condition:
+    $a at pe.entry_point
+}
+'''

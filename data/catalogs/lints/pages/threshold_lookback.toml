@@ -1,0 +1,41 @@
+code = "threshold_lookback"
+title = "Threshold counts the same events twice"
+why = "Runs overlap by more than one interval, so the same events are counted again. You get repeated alerts for one burst."
+how = "Reported for a `threshold` rule whose `scheduling.lookback` is longer than its `interval`. Elastic does not remove duplicate threshold alerts across overlapping runs. Other rule types are not reported."
+fix = "Make `lookback` no longer than `interval`."
+ignore = "Repeated alerts are wanted, or an alert suppression removes them."
+platforms = ["elastic"]
+
+[[finds]]
+language = "yaml"
+note = "The look-back is twice the interval."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: threshold
+  scheduling:
+    interval: 5m
+    lookback: 10m
+  threshold:
+    field: source.ip
+    value: 20
+  query: |
+    event.outcome: "failure"
+'''
+
+[[accepts]]
+language = "yaml"
+note = "A small overlap for late events."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: threshold
+  scheduling:
+    interval: 5m
+    lookback: 1m
+  threshold:
+    field: source.ip
+    value: 20
+  query: |
+    event.outcome: "failure"
+'''

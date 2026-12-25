@@ -1,0 +1,41 @@
+code = "eql_field_comparison"
+title = "Two fields are compared"
+why = "Elasticsearch EQL cannot compare one field with another, so the query fails."
+how = "Reported when both sides of a comparison, or a value in an `in` list, read a field. It is an error that `opentide validate` reports too. With an optional field (`?field`) it is a warning, because it only works while that field does not exist."
+fix = "Compare with a constant. To link events by a shared value, use `sequence by`."
+ignore = "Never. The query only works by accident."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators"]
+
+[[finds]]
+language = "eql"
+note = 'The `?` hides the error only while the field does not exist.'
+text = '''
+process where user.name == ?user.target.name
+'''
+
+[[finds]]
+language = "yaml"
+note = "A user is compared with another field."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  index:
+    - logs-endpoint.events.*
+  query: |
+    process where user.name == user.target.name
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The field is compared with a constant."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  index:
+    - logs-endpoint.events.*
+  query: |
+    process where user.name == "root"
+'''

@@ -1,0 +1,22 @@
+code = "datadog_cidr_as_value"
+title = "A network block is written as a value"
+why = "The block is compared as plain text, so the rule never matches an address inside it."
+how = "Reported when a field's value in a detection rule query is an IPv4 or IPv6 block with a prefix length, such as `10.0.0.0/8`. Not reported: single addresses, the `CIDR()` function, and `.datadog` files and hunts."
+fix = "Use the function: `CIDR(@network.client.ip, 10.0.0.0/8)`. It takes more than one block."
+ignore = "Only when the attribute holds the block itself as text, such as a firewall rule's source range."
+platforms = ["datadog"]
+sources = ["https://docs.datadoghq.com/logs/explorer/search_syntax/"]
+
+[[finds]]
+language = "datadog"
+note = "No address is equal to this text."
+text = '''
+source:vpc @network.client.ip:192.168.0.0/16
+'''
+
+[[accepts]]
+language = "datadog"
+note = "The function tests whether the address is in the block."
+text = '''
+source:vpc CIDR(@network.client.ip, 192.168.0.0/16)
+'''

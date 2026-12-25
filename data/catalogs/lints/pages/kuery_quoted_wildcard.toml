@@ -1,0 +1,22 @@
+code = "kuery_quoted_wildcard"
+title = "Wildcard inside quotes"
+why = "Inside quotes `*` is a plain asterisk, so the pattern does not match."
+how = "Reported when a quoted string contains `*`. A string that is only `\"*\"` is not reported."
+fix = "Remove the quotes and escape spaces with a backslash."
+ignore = "You search for a real asterisk."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/kql"]
+
+[[finds]]
+language = "kuery"
+note = "No command line holds these asterisks."
+text = '''
+process.command_line: "*mimikatz*"
+'''
+
+[[accepts]]
+language = "kuery"
+note = "Without quotes the `*` is a wildcard."
+text = '''
+process.command_line: *mimikatz*
+'''

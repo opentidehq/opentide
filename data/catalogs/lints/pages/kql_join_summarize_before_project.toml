@@ -1,0 +1,27 @@
+code = "kql_join_summarize_before_project"
+title = 'The join carries every column'
+why = 'The join moves all columns of its left side, also the ones that are dropped later. This costs time and memory, and a slow rule can time out.'
+how = 'A `join` comes before any step that narrows the columns, and a later `project` narrows them. Not reported: no `project` after the join, a left side already narrowed by `project` or `summarize`, and a left side that starts from a `let` that ends that way. The right side is not checked.'
+fix = 'Add a `project` of the needed columns on the left side, before the `join`.'
+ignore = 'The join needs all the columns, or the left side returns few rows.'
+platforms = ["sentinel", "microsoft_defender"]
+sources = ["https://learn.microsoft.com/en-us/kusto/query/best-practices", "https://learn.microsoft.com/kusto/query/join-operator"]
+
+[[finds]]
+language = "kql"
+note = 'Every column of the table goes into the join.'
+text = '''
+DeviceProcessEvents
+| join kind=inner (DeviceInfo | project DeviceId, OSPlatform) on DeviceId
+| project Timestamp, DeviceName, OSPlatform
+'''
+
+[[accepts]]
+language = "kql"
+note = 'The columns are narrowed before the join.'
+text = '''
+DeviceProcessEvents
+| project Timestamp, ReportId, DeviceId
+| join kind=inner (DeviceInfo | project DeviceId, OSPlatform) on DeviceId
+| project Timestamp, ReportId, DeviceId, OSPlatform
+'''

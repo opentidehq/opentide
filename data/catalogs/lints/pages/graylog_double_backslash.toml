@@ -1,0 +1,22 @@
+code = "graylog_double_backslash"
+title = 'Four backslashes match two'
+why = 'A path with one backslash is not found, because the query asks for two.'
+how = 'A Graylog query has four or more backslashes in a row. In Graylog, `\\` is already one literal backslash. Not reported: two backslashes.'
+fix = 'Write `\\` for each literal backslash.'
+ignore = 'The data really has two backslashes in a row, such as some escaped log formats.'
+platforms = ["graylog"]
+sources = ["https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html"]
+
+[[finds]]
+language = "lucene"
+note = 'The query asks for two backslashes.'
+text = '''
+image_lc:/.*\\\\mshta\.exe/
+'''
+
+[[accepts]]
+language = "lucene"
+note = 'Two backslashes match one.'
+text = '''
+image_lc:/.*\\mshta\.exe/
+'''

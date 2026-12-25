@@ -1,0 +1,37 @@
+code = "lookback_zero"
+title = "No extra look-back"
+why = "Each run starts exactly where the last one ended. An event that arrives late is never searched, so the rule misses it."
+how = "Reported when an Elastic rule sets `scheduling.lookback` to zero. Not reported when `lookback` is not set, because the default is `1m`."
+fix = "Set `lookback` to at least `1m`, or remove the line."
+ignore = "The data is never late. This is rare, and hard to promise."
+platforms = ["elastic"]
+
+[[finds]]
+language = "yaml"
+note = "The look-back is zero."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: query
+  language: kuery
+  scheduling:
+    interval: 5m
+    lookback: 0m
+  query: |
+    process.name: "mimikatz.exe"
+'''
+
+[[accepts]]
+language = "yaml"
+note = "One extra minute catches late events."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: query
+  language: kuery
+  scheduling:
+    interval: 5m
+    lookback: 1m
+  query: |
+    process.name: "mimikatz.exe"
+'''

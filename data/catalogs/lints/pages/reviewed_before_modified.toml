@@ -1,0 +1,42 @@
+code = "reviewed_before_modified"
+title = 'Changed after the last review'
+why = 'The rule changed and nobody has reviewed the change.'
+how = 'On a `rule::1.1` rule, the day of `metadata.reviewed` is before the day of `metadata.modified`. Not reported: the same day, a missing or invalid date, and objects without `reviewed`.'
+fix = 'Review the rule again, then set `metadata.reviewed` to the day of the review.'
+ignore = 'The later change was trivial, such as a typing correction, and your process needs no new review.'
+
+[[finds]]
+language = "yaml"
+note = 'The review is older than the change.'
+text = '''
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000001
+  schema: rule::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+  author: analyst@example.com
+  organisation:
+    uuid: 00000000-0000-4000-8009-000000000001
+    name: Example
+  reviewed: 2026-01-01
+'''
+
+[[accepts]]
+language = "yaml"
+note = 'The review is on the day of the change.'
+text = '''
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000001
+  schema: rule::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+  author: analyst@example.com
+  organisation:
+    uuid: 00000000-0000-4000-8009-000000000001
+    name: Example
+  reviewed: 2026-01-02
+'''

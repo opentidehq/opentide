@@ -1,0 +1,38 @@
+code = 'sigma_unknown_attribute'
+title = 'A key that Sigma does not define'
+why = 'A misspelled key is ignored, so what you wrote there is lost.'
+how = 'A top-level key is not one the Sigma specification defines. Custom keys are allowed, so the finding is for information.'
+fix = 'Correct the spelling. The message suggests a key when one is close.'
+ignore = 'The key is your own and you added it on purpose.'
+platforms = ["harfanglab"]
+sources = ["https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html"]
+
+[[finds]]
+language = 'sigma'
+note = '`descripton` misses a letter.'
+text = '''
+descripton: Looks for encoded commands
+title: Encoded PowerShell
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLine|contains: -enc
+  condition: selection
+'''
+
+[[accepts]]
+language = 'sigma'
+note = 'The key is spelled correctly.'
+text = '''
+description: Looks for encoded commands
+title: Encoded PowerShell
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLine|contains: -enc
+  condition: selection
+'''

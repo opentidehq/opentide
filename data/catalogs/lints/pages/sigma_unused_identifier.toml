@@ -1,0 +1,40 @@
+code = 'sigma_unused_identifier'
+title = 'A selection that no condition uses'
+why = 'The selection has no effect. A filter you wrote to remove false positives may not be applied.'
+how = 'A search identifier under `detection` is not named by any condition, directly or by a pattern. Not reported: identifiers that start with `_`.'
+fix = 'Add the identifier to the condition, or delete it.'
+ignore = 'You keep it for later on purpose. A name that starts with `_` says so.'
+platforms = ["harfanglab"]
+sources = ["https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html"]
+
+[[finds]]
+language = 'sigma'
+note = '`filter_admin` is never used.'
+text = '''
+title: Encoded PowerShell
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    Image|endswith: powershell.exe
+  filter_admin:
+    User: admin
+  condition: selection
+'''
+
+[[accepts]]
+language = 'sigma'
+note = 'The condition applies the filter.'
+text = '''
+title: Encoded PowerShell
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    Image|endswith: powershell.exe
+  filter_admin:
+    User: admin
+  condition: selection and not filter_admin
+'''

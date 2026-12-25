@@ -1,0 +1,22 @@
+code = "falco_field_as_value"
+title = "A field name used as text"
+why = "The condition compares with the field's name as plain text, not with the field's value. It almost never matches."
+how = "A value on the right side of a comparison is the name of a field of the rule's source. A value inside `val()` is read as a field and is not reported."
+fix = "Write `val(field.name)` to compare two fields."
+ignore = "You really search for that text, for example a command line that contains a field name."
+platforms = ["sysdig"]
+sources = ["https://falco.org/docs/concepts/rules/conditions/"]
+
+[[finds]]
+language = "falco"
+note = "This compares with the text `proc.pname`."
+text = '''
+spawned_process and proc.name = proc.pname
+'''
+
+[[accepts]]
+language = "falco"
+note = "`val()` reads the other field's value."
+text = '''
+spawned_process and proc.name = val(proc.pname)
+'''

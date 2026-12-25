@@ -1,0 +1,40 @@
+code = "eql_maxspan_lookback"
+title = "Sequence longer than the look-back"
+why = "A sequence that starts near the end of one run and ends in the next can be missed by both."
+how = "Reported for an EQL `sequence` whose `maxspan` is longer than `scheduling.lookback` (default `1m`) but not longer than the interval plus the look-back. A longer one is reported as `eql_maxspan_window` instead."
+fix = "Raise `lookback` to at least the `maxspan`, or make `maxspan` shorter."
+ignore = "You accept that some slow sequences are missed to save search load."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/eql"]
+
+[[finds]]
+language = "yaml"
+note = "The sequence may take 8 minutes, and the look-back is 1 minute."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  scheduling:
+    interval: 10m
+    lookback: 1m
+  query: |
+    sequence by host.id with maxspan=8m
+      [process where process.name == "cmd.exe"]
+      [network where destination.port == 445]
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The look-back is longer than the sequence."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  scheduling:
+    interval: 10m
+    lookback: 10m
+  query: |
+    sequence by host.id with maxspan=8m
+      [process where process.name == "cmd.exe"]
+      [network where destination.port == 445]
+'''

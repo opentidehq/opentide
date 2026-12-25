@@ -1,0 +1,42 @@
+code = "datadog_condition_mixed"
+title = "A condition mixes && and ||"
+why = "Datadog does not document which of `&&` and `||` binds tighter in a case condition. The case may trigger at other counts than you expect."
+how = "Reported when a case `condition` uses `&&` and `||` together with no parentheses to group them. Not reported: parentheses around one part, one operator only, or two sides of `THEN` that each use one."
+fix = "Add parentheses, or split the condition into two cases."
+ignore = "Only when you have tested in your tenant how the condition is read. Parentheses are cheaper."
+platforms = ["datadog"]
+sources = ["https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/"]
+
+[[finds]]
+language = "yaml"
+note = "It is not clear which parts belong together."
+text = '''
+datadog:
+  status: PRODUCTION
+  queries:
+    - name: a
+      query: source:okta
+    - name: b
+      query: source:auth0
+    - name: c
+      query: source:cloudtrail
+  cases:
+    - condition: a > 1 || b > 1 && c > 1
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The parentheses settle the order."
+text = '''
+datadog:
+  status: PRODUCTION
+  queries:
+    - name: a
+      query: source:okta
+    - name: b
+      query: source:auth0
+    - name: c
+      query: source:cloudtrail
+  cases:
+    - condition: (a > 1 || b > 1) && c > 1
+'''

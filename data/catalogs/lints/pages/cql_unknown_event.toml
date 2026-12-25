@@ -1,0 +1,22 @@
+code = 'cql_unknown_event'
+title = 'An event name that is not known'
+why = 'Event names are case-sensitive. A misspelled name matches no event, so the rule never fires.'
+how = '`#event_simpleName` or `event_simpleName` is compared, with `=` or `!=`, to one name that is not in the list of Falcon events that opentide knows. Not reported: a value with a `*`, a regular expression, and a name given to a function such as `in()`.'
+fix = 'Correct the name. The message suggests the closest known one.'
+ignore = 'The event is real and newer than the list: you can see it in your tenant.'
+platforms = ["crowdstrike"]
+sources = ["https://library.humio.com/crowdstrike-query-language/"]
+
+[[finds]]
+language = 'cql'
+note = 'The name is written in the wrong case.'
+text = '''
+#event_simpleName=processrollup2
+'''
+
+[[accepts]]
+language = 'cql'
+note = 'The name is written as Falcon sends it.'
+text = '''
+#event_simpleName=ProcessRollup2
+'''

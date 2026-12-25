@@ -1,0 +1,25 @@
+code = "elastic_dataset_not_declared"
+title = "Index pattern is not declared"
+why = "The rule reads an index that your workspace does not list, so it may be a typing error or data that you do not collect. Then the rule finds nothing."
+how = "Reported for an index pattern in the rule's `index`, in a threat match's `index`, or in an ES|QL `FROM`, when no `elastic` log source in `visibility.toml` names it or a pattern that covers it (`logs-*` covers `logs-azure.*`). Only reported when `visibility.toml` has at least one `elastic` log source. Not reported for data views or for patterns that start with `-`. `opentide validate` does not fail on it."
+fix = "Correct the pattern, or add an `elastic` log source in `visibility.toml` whose `name` is the pattern."
+ignore = "The data is collected and you do not want to list it. It is usually better to add the log source."
+platforms = ["elastic"]
+
+[[finds]]
+language = "esql"
+note = "The workspace declares only the endpoint data, and the rule reads Winlogbeat."
+text = '''
+// declared: logs-endpoint.events.*
+FROM winlogbeat-* METADATA _id
+| WHERE process.name == "powershell.exe"
+'''
+
+[[accepts]]
+language = "esql"
+note = "The declared pattern covers the index that the rule reads."
+text = '''
+// declared: logs-endpoint.events.*
+FROM logs-endpoint.events.process-* METADATA _id
+| WHERE process.name == "powershell.exe"
+'''

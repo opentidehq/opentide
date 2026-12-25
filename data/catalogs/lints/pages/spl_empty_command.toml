@@ -1,0 +1,22 @@
+code = "spl_empty_command"
+title = 'A command has no arguments'
+why = 'The command does nothing or returns nothing, so the rule does not do what it reads like. A condition may be missing.'
+how = '`where`, `search`, `fields`, `lookup`, `eventstats`, `streamstats` or `sistats` has no arguments. `stats` and `inputlookup` without arguments are errors that `opentide validate` reports. Not reported: a part of the query with a syntax error.'
+fix = 'Add the missing arguments, or remove the command.'
+ignore = 'Never. Remove the command, because it does nothing.'
+platforms = ["splunk"]
+sources = ["https://docs.splunk.com/Documentation/Splunk/latest/SearchReference"]
+
+[[finds]]
+language = "spl"
+note = 'The `where` has no condition, so it filters nothing.'
+text = '''
+index=main action=failure | where | stats count by user
+'''
+
+[[accepts]]
+language = "spl"
+note = 'The `where` has its condition.'
+text = '''
+index=main action=failure | stats count by user | where count > 5
+'''

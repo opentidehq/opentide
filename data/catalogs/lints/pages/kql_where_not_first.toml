@@ -1,0 +1,35 @@
+code = "kql_where_not_first"
+title = "The filter comes late"
+why = "Every step before the filter works on rows that the filter then throws away. On a large table that makes the query slow, and a slow rule can time out."
+how = "The first `where` of a query on a table comes after other steps, and could come first without changing the result. Not reported: a filter on a column that an earlier step made, a filter after a step that picks one row of each group, such as `arg_max`, unless it reads only the group's keys, and a query that starts from a `let`."
+fix = "Move the `where` directly below the table's name."
+ignore = "The table is small, and the query reads better this way."
+platforms = ["sentinel", "microsoft_defender"]
+sources = ["https://learn.microsoft.com/en-us/kusto/query/best-practices"]
+
+[[finds]]
+language = "kql"
+note = "The name is lower-cased for every process, then most rows are dropped."
+text = '''
+DeviceProcessEvents
+| extend Name = tolower(FileName)
+| where ActionType == "ProcessCreated"
+'''
+
+[[accepts]]
+language = "kql"
+note = "The filter comes first."
+text = '''
+DeviceProcessEvents
+| where ActionType == "ProcessCreated"
+| extend Name = tolower(FileName)
+'''
+
+[[accepts]]
+language = "kql"
+note = "The filter reads the column that the step before it makes, so it cannot move."
+text = '''
+DeviceProcessEvents
+| extend Name = tolower(FileName)
+| where Name == "netsh.exe"
+'''

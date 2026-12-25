@@ -1,0 +1,22 @@
+code = "graylog_analyzed_field"
+title = 'The field is split into words'
+why = 'A pattern, wildcard or range on an analysed field is tried on single lower-case words, never on the whole value. It usually matches nothing.'
+how = 'A regex, wildcard or range is on `message`, `full_message`, a text field of the Graylog Schema such as `http_url_analyzed`, or a `text` column declared in `visibility.toml`. Not reported: plain words, phrases, and fields that hold the whole value.'
+fix = 'Match a keyword field that a pipeline extracts, or search for the words as a phrase.'
+ignore = 'The pattern fits inside one lower-case word, and you have checked the matches.'
+platforms = ["graylog"]
+sources = ["https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html"]
+
+[[finds]]
+language = "lucene"
+note = 'No single word holds the space in the pattern.'
+text = '''
+message:/.*powershell -enc.*/
+'''
+
+[[accepts]]
+language = "lucene"
+note = 'A phrase matches the words in order.'
+text = '''
+message:"powershell -enc"
+'''

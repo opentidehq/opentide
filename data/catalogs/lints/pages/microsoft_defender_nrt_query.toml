@@ -1,0 +1,42 @@
+code = "microsoft_defender_nrt_query"
+title = 'The query cannot run continuously'
+why = 'Microsoft documents limits for near real-time rules. A query outside them may be refused or may not run as you expect.'
+how = 'The block has `frequency: NRT` and the query reads a second table, reads a table not on the Microsoft list, uses `join`, `union` or `externaldata`, has a comment, or reads an excluded `EmailEvents` column. Not reported: queries with syntax errors, and tables read through a function or another database.'
+fix = 'Filter one supported table and remove comments, or run the rule on a schedule such as `frequency: 1H`.'
+ignore = 'You have deployed this query as an NRT rule and seen it work.'
+platforms = ["microsoft_defender"]
+sources = ["https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules"]
+
+[[finds]]
+language = "yaml"
+note = 'A continuous rule that joins two tables.'
+text = '''
+microsoft_defender:
+  status: PRODUCTION
+  schedule:
+    frequency: NRT
+  query: |
+    DeviceProcessEvents
+    | join kind=inner (DeviceInfo) on DeviceId
+    | project Timestamp, ReportId, DeviceId
+  entities:
+    hosts:
+      - device_id: DeviceId
+'''
+
+[[accepts]]
+language = "yaml"
+note = 'A continuous rule on one table.'
+text = '''
+microsoft_defender:
+  status: PRODUCTION
+  schedule:
+    frequency: NRT
+  query: |
+    DeviceProcessEvents
+    | where FileName =~ "powershell.exe"
+    | project Timestamp, ReportId, DeviceId
+  entities:
+    hosts:
+      - device_id: DeviceId
+'''

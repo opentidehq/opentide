@@ -1,0 +1,22 @@
+code = "datadog_or_free_text"
+title = "A word after OR has no field"
+why = "`OR` does not carry the field over to the next word. The word is searched as free text, so events with that value in the field can be missed and unrelated events can match."
+how = "Reported when a plain word or number follows `OR` directly after a field with one value or one phrase. Not reported: words with wildcards or quotes, values inside a group, and `OR` between plain search words."
+fix = "Put the values in a group, such as `@evt.name:(StopLogging OR DeleteTrail)`."
+ignore = "When you really mean a free-text search for the second word."
+platforms = ["datadog"]
+sources = ["https://docs.datadoghq.com/logs/explorer/search_syntax/"]
+
+[[finds]]
+language = "datadog"
+note = "`DeleteTrail` is not tied to `@evt.name`."
+text = '''
+@evt.name:StopLogging OR DeleteTrail
+'''
+
+[[accepts]]
+language = "datadog"
+note = "Both values belong to the field."
+text = '''
+@evt.name:(StopLogging OR DeleteTrail)
+'''

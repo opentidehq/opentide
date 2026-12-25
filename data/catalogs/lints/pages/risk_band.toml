@@ -1,0 +1,35 @@
+code = "risk_band"
+title = "Risk score does not fit the severity"
+why = "Analysts sort alerts by severity and by risk score. When the two disagree, an alert lands in the wrong place in the queue."
+how = "Reported when an Elastic rule sets a risk score from 0 to 100 outside Kibana's band for its severity: low (and informational) 0 to 21, medium 22 to 47, high 48 to 73, critical 74 to 100. Without `severity` in the Elastic block, `response.alert_severity` is used. Not reported without a score."
+fix = "Change the score or the severity so that they agree."
+ignore = "Your team ranks by score on purpose and uses its own bands."
+platforms = ["elastic"]
+
+[[finds]]
+language = "yaml"
+note = "A high rule with a low score."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: query
+  language: kuery
+  severity: high
+  risk: 20
+  query: |
+    process.name: "mimikatz.exe"
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The score is in the band for high."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: query
+  language: kuery
+  severity: high
+  risk: 60
+  query: |
+    process.name: "mimikatz.exe"
+'''

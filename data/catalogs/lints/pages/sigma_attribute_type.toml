@@ -1,0 +1,38 @@
+code = 'sigma_attribute_type'
+title = 'An attribute with the wrong form'
+why = 'Sigma tools may refuse the rule or ignore the value.'
+how = "An attribute has a value in the wrong form. `opentide lint` warns about milder cases, such as a date with slashes, a very long `description`, or a tag with no namespace in HarfangLab's block. Most other cases are errors that `opentide validate` reports: an unknown `status` or `level`, an `id` that is not a UUID, a list where a text is needed."
+fix = 'Write the value in the form that the message names.'
+ignore = 'A warning, when the tools you use accept the value.'
+platforms = ["harfanglab"]
+sources = ["https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html"]
+
+[[finds]]
+language = 'sigma'
+note = 'The date is written with slashes.'
+text = '''
+date: 2026/1/5
+title: Encoded PowerShell
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    Image|endswith: powershell.exe
+  condition: selection
+'''
+
+[[accepts]]
+language = 'sigma'
+note = 'The date is written as YYYY-MM-DD.'
+text = '''
+date: 2026-01-05
+title: Encoded PowerShell
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    Image|endswith: powershell.exe
+  condition: selection
+'''

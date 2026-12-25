@@ -1,0 +1,22 @@
+code = "spl_subsearch_truncation"
+title = 'Results may be cut without an error'
+why = 'The rule can miss events, because Splunk drops what is over the limit without an error. It happens when the data is large, such as during an attack.'
+how = 'The query uses `join` or `append`, whose subsearch stops at 50,000 events or 60 seconds. It also uses this code for `transaction`, which drops events when too many groups are open (`maxopentxn`). Not reported: `appendcols` and a subsearch in a plain search filter.'
+fix = 'Read both sets of events in one search with `OR`, and group them with `stats`.'
+ignore = 'The subsearch or the number of open groups is small and cannot reach the limit, such as a short list of hosts.'
+platforms = ["splunk"]
+sources = ["https://docs.splunk.com/Documentation/Splunk/latest/Search/Aboutsubsearches", "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction"]
+
+[[finds]]
+language = "spl"
+note = 'Sign-ins past the subsearch limit are dropped from the join.'
+text = '''
+index=auth action=failure | stats count by user | join user [ search index=auth action=success | fields user, src ]
+'''
+
+[[accepts]]
+language = "spl"
+note = 'One search reads both kinds of event and `stats` groups them.'
+text = '''
+index=auth (action=failure OR action=success) | stats count(eval(action="failure")) as failures count(eval(action="success")) as successes by user
+'''

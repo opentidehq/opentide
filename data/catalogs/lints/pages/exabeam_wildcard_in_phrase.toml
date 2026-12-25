@@ -1,0 +1,22 @@
+code = 'exabeam_wildcard_in_phrase'
+title = 'A wildcard inside a quoted phrase'
+why = 'Exabeam does not expand a wildcard in a phrase with spaces. The filter looks for the `*` itself and usually matches nothing.'
+how = 'A quoted value holds a space and a `*` or `?`. Not reported: a wildcard in a value with no space, an escaped wildcard or escaped spaces, and a pattern written with `WLD()`.'
+fix = 'Use `WLD()` or `WLDi()` for the pattern.'
+ignore = 'The value really contains a `*` or `?` that you want to match.'
+platforms = ["exabeam"]
+sources = ["https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html"]
+
+[[finds]]
+language = 'exabeam'
+note = 'The wildcards are inside a phrase.'
+text = '''
+process_command_line:"powershell -enc *"
+'''
+
+[[accepts]]
+language = 'exabeam'
+note = '`WLDi` reads the value as a pattern.'
+text = '''
+process_command_line:WLDi("powershell -enc *")
+'''

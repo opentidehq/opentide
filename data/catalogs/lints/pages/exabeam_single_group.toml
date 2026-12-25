@@ -1,0 +1,22 @@
+code = 'exabeam_single_group'
+title = 'Parentheses around one term'
+why = "Exabeam's search guide calls this an error in one of its examples. The search may fail or behave in another way."
+how = 'Parentheses hold one term only. Not reported: parentheses around terms joined by `AND` or `OR`, and `NOT (...)`.'
+fix = 'Remove the parentheses.'
+ignore = 'The same query already runs as you expect in your tenant.'
+platforms = ["exabeam"]
+sources = ["https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html"]
+
+[[finds]]
+language = 'exabeam'
+note = 'The first parentheses hold one term.'
+text = '''
+(activity_type:"app-login") AND outcome:"fail"
+'''
+
+[[accepts]]
+language = 'exabeam'
+note = 'No extra parentheses.'
+text = '''
+activity_type:"app-login" AND outcome:"fail"
+'''

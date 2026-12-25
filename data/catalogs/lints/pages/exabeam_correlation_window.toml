@@ -1,0 +1,41 @@
+code = 'exabeam_correlation_window'
+title = 'The correlation window is too short'
+why = 'Exabeam checks ordered sequences one after the other. A short window may end before every condition is met, so the rule misses the attack.'
+how = '`correlation.within` of a block with two or more sequences is not more than the time they need: each `threshold.within` (one minute for a sequence without a threshold) plus one minute between sequences. Not reported: a block with one sequence or without `correlation`.'
+fix = 'Make `correlation.within` longer than the time that the message gives.'
+ignore = 'Never: the window cannot hold the sequences that you wrote.'
+platforms = ["exabeam"]
+
+[[finds]]
+language = 'yaml'
+note = 'The sequences need 62 minutes and the window is 15.'
+text = '''
+exabeam:
+  enabled: true
+  schema: platform::exabeam::1.0
+  status: STAGING
+  outcome: case
+  sequences:
+    - query: activity_type:"app-login" AND outcome:"fail"
+      threshold: {function: count, operator: more_than, value: 10, within: 1h}
+    - query: activity_type:"app-login" AND outcome:"success"
+  correlation:
+    within: 15m
+'''
+
+[[accepts]]
+language = 'yaml'
+note = 'The window is longer than 62 minutes.'
+text = '''
+exabeam:
+  enabled: true
+  schema: platform::exabeam::1.0
+  status: STAGING
+  outcome: case
+  sequences:
+    - query: activity_type:"app-login" AND outcome:"fail"
+      threshold: {function: count, operator: more_than, value: 10, within: 1h}
+    - query: activity_type:"app-login" AND outcome:"success"
+  correlation:
+    within: 2h
+'''

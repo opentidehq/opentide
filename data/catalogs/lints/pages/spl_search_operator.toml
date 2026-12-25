@@ -1,0 +1,22 @@
+code = "spl_search_operator"
+title = 'The comparison never matches'
+why = 'Splunk accepts the search but reads the operator as separate words, so the rule never fires.'
+how = 'A search clause uses `==`, `<>`, `=>`, `=<`, `!~` or `=~`. This covers the first search, `| search`, and the `where` of `tstats` and `inputlookup`. All but `=~` are errors that `opentide validate` reports. `=~` is a warning, because a value can start with `~`. Not reported: `where` and `eval`, quoted values and comments.'
+fix = 'Use `=`, `!=`, `<=` or `>=`. For a regular expression, use `match()` in a `where` command.'
+ignore = 'For `=~` only, when the value really starts with `~`. Quote the value to make that clear.'
+platforms = ["splunk"]
+sources = ["https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Search"]
+
+[[finds]]
+language = "spl"
+note = '`=~` looks like a regex match but searches the value `~powershell.*`.'
+text = '''
+index=main process=~powershell.*
+'''
+
+[[accepts]]
+language = "spl"
+note = '`match()` applies the regular expression.'
+text = '''
+index=main process=* | where match(process, "powershell.*")
+'''

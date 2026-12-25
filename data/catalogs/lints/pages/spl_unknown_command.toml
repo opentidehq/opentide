@@ -1,0 +1,22 @@
+code = "spl_unknown_command"
+title = 'The command is not a known one'
+why = 'Splunk refuses a search with a command it does not have, so the rule does not run.'
+how = 'A command is not in the Splunk Search Reference or a known app such as MLTK. This is a warning, because an app on your search head can add commands. It is an error that `opentide validate` reports when the name is one edit from a known command, or when a subsearch starts with search terms (`[ index=main ]`).'
+fix = 'Correct the spelling. Start a subsearch that searches events with `search`.'
+ignore = 'An app on your search head provides the command. Then lower this code to `info` in `lint.toml`.'
+platforms = ["splunk"]
+sources = ["https://docs.splunk.com/Documentation/Splunk/latest/SearchReference"]
+
+[[finds]]
+language = "spl"
+note = 'No known command has this name.'
+text = '''
+index=main sourcetype=misp | mispsearch value=evil.example | table value
+'''
+
+[[accepts]]
+language = "spl"
+note = 'Every command is a known one.'
+text = '''
+index=main sourcetype=misp | search value=evil.example | table value
+'''

@@ -1,0 +1,22 @@
+code = "lucene_bare_term"
+title = 'A word has no field'
+why = 'The word is searched in other fields than you expect, not only in the field before it. The rule can match unrelated events, or in Carbon Black Cloud require more than you meant.'
+how = 'A word or phrase follows a `field:value` clause with no operator and no field. In Carbon Black Cloud this is a warning. In Elastic and Graylog it is a note. Not reported: a word after `AND`, `OR` or `NOT`, and a query that starts with a word.'
+fix = 'Give the word its field, or write `field:(one two)` for both values.'
+ignore = 'You mean to search every field for the word. Write `AND` or `OR` before it to show that.'
+platforms = ["elastic", "graylog", "carbon_black_cloud"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query"]
+
+[[finds]]
+language = "lucene"
+note = '`powershell` has no field.'
+text = '''
+process_name:cmd.exe powershell
+'''
+
+[[accepts]]
+language = "lucene"
+note = 'Both values belong to the field.'
+text = '''
+process_name:(cmd.exe OR powershell.exe)
+'''

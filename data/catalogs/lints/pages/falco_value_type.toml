@@ -1,0 +1,22 @@
+code = "falco_value_type"
+title = "A value that may not fit the field"
+why = "The agent may not understand the value, and then it refuses the rule."
+how = "`opentide lint` reports values that Falco accepts only in some cases, such as a word compared with a port field: the agent looks it up as a service name on its host. A value that never fits the type, such as text for a process id, is an error that `opentide validate` reports."
+fix = "Write the number, or a service name that every host knows."
+ignore = "Every host that runs the rule knows the service name."
+platforms = ["sysdig"]
+sources = ["https://falco.org/docs/concepts/rules/conditions/"]
+
+[[finds]]
+language = "falco"
+note = "`htps` is not a known service name."
+text = '''
+evt.type = connect and fd.sport = htps
+'''
+
+[[accepts]]
+language = "falco"
+note = "A port number works on every host."
+text = '''
+evt.type = connect and fd.sport = 443
+'''

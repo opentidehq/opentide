@@ -1,0 +1,31 @@
+code = "splunk_real_time_bounds"
+title = 'The real-time rule never runs'
+why = 'The rule is saved but never raises an alert, and nothing tells you.'
+how = 'A rule with `scheduling.type: Real Time` has an `earliest` or `latest` time that does not start with `rt`. Not reported: a block whose `advanced` table sets `is_scheduled`, `dispatch.earliest_time` or `dispatch.latest_time`.'
+fix = 'Remove `earliest` and `latest` and set `lookback` for the window to watch. Or remove `type` and set a `schedule`.'
+ignore = 'Never. The rule does not run.'
+platforms = ["splunk"]
+
+[[finds]]
+language = "yaml"
+note = 'An ordinary start time on a real-time rule.'
+text = '''
+splunk:
+  query: index=main action=failure
+  scheduling:
+    type: Real Time
+    timerange:
+      earliest: -15m
+'''
+
+[[accepts]]
+language = "yaml"
+note = '`lookback` gives the window to watch.'
+text = '''
+splunk:
+  query: index=main action=failure
+  scheduling:
+    type: Real Time
+    timerange:
+      lookback: 15m
+'''

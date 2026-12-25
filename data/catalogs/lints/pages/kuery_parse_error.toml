@@ -1,0 +1,30 @@
+code = "kuery_parse_error"
+title = "KQL does not parse"
+why = "Kibana or Elasticsearch rejects the query, so the rule does not run."
+how = "Reported when the text of a `kuery` rule or of `KQL()` in ES|QL is not valid KQL, for example a missing bracket or a missing `and`. Some forms depend on the Kibana or Elasticsearch version. It is usually an error that `opentide validate` reports too."
+fix = "Correct the query at the marked place."
+ignore = "Never for errors: the query is refused."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/kql"]
+
+[[finds]]
+language = "esql"
+note = '`KQL()` does not end the string at the quote after two backslashes, so it runs on to a later one.'
+text = '''
+FROM logs-* METADATA _id
+| WHERE KQL("""file.directory: "C:\\" admin\"""")
+'''
+
+[[finds]]
+language = "kuery"
+note = "The bracket is not closed."
+text = '''
+process.name: (cmd.exe or powershell.exe
+'''
+
+[[accepts]]
+language = "kuery"
+note = "The brackets match."
+text = '''
+process.name: (cmd.exe or powershell.exe)
+'''

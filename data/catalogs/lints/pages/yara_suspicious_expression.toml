@@ -1,0 +1,36 @@
+code = "yara_suspicious_expression"
+title = "A condition that looks wrong"
+why = "Part of the condition is always true, always false, or not the test it looks like. The rule can then fire on everything or never."
+how = "Examples are a number or a text used as true or false, a comparison whose result never changes, a request for more strings than the rule has, and `0 of` where `none of` is meant."
+fix = "Write a real comparison, such as `#a > 3` or `filesize < 1MB`."
+ignore = "You have checked that the expression does what you want, for example in a test rule."
+platforms = ["harfanglab", "bitdefender"]
+sources = ["https://virustotal.github.io/yara-x/"]
+
+[[finds]]
+language = "yara"
+note = "A number used as true or false is true for any non-zero value."
+text = '''
+rule Encoded_PowerShell {
+  meta:
+    context = "file"
+  strings:
+    $a = "powershell -enc" ascii wide
+  condition:
+    $a and filesize
+}
+'''
+
+[[accepts]]
+language = "yara"
+note = "The size is compared with a limit."
+text = '''
+rule Encoded_PowerShell {
+  meta:
+    context = "file"
+  strings:
+    $a = "powershell -enc" ascii wide
+  condition:
+    $a and filesize < 1MB
+}
+'''

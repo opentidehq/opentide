@@ -1,0 +1,20 @@
+code = "yaml_parse"
+title = 'The file is not valid YAML'
+why = 'The object cannot be loaded. It is not indexed, checked or deployed.'
+how = 'An object file has a YAML syntax error, repeats a key, is not UTF-8, or does not hold one mapping of keys at the top. `opentide validate` reports it too, as an error.'
+fix = 'Correct the file at the line and column that the message gives. Look for an unclosed bracket or quote, a tab used to indent, or wrong indentation.'
+ignore = 'Never. Nothing else can check a file that does not load.'
+
+[[finds]]
+language = "yaml"
+note = 'The list is never closed.'
+text = '''
+tags: [windows
+'''
+
+[[accepts]]
+language = "yaml"
+note = 'The list is closed.'
+text = '''
+tags: [windows]
+'''

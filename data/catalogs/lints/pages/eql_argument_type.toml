@@ -1,0 +1,41 @@
+code = "eql_argument_type"
+title = "Wrong type of value"
+why = "Elasticsearch rejects the query, or the function cannot match."
+how = "Reported when a value or field given to a function or operator has the wrong type, for example a number where `:` needs a string. These are errors that `opentide validate` reports too. A softer note is given when `cidrMatch` reads an ECS field that is not an IP field."
+fix = "Pass the type that is asked for. Use `==` to compare numbers, and quote a field name that contains `-` with backticks."
+ignore = "Only for the `cidrMatch` note, when your own mapping makes the field an IP field. Declare it in `visibility.toml` if you can."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/eql"]
+
+[[finds]]
+language = "eql"
+note = '`cidrMatch` reads a field that holds a name.'
+text = '''
+network where cidrMatch(host.name, "10.0.0.0/8")
+'''
+
+[[finds]]
+language = "yaml"
+note = "`:` compares strings, not numbers."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  index:
+    - logs-endpoint.events.*
+  query: |
+    process where process.name : 4624
+'''
+
+[[accepts]]
+language = "yaml"
+note = "A number is compared with `==`."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  index:
+    - logs-endpoint.events.*
+  query: |
+    process where process.pid == 4624
+'''

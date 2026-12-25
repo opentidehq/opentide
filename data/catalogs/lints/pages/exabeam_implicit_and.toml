@@ -1,0 +1,22 @@
+code = 'exabeam_implicit_and'
+title = 'Two terms with no operator'
+why = 'Exabeam does not document what two filters side by side mean. The search can return other events than you expect.'
+how = 'Two terms stand side by side with no operator between them, and at least one is not free text. Not reported: two free-text words, such as `web application`, which Exabeam documents.'
+fix = 'Write `AND` between the two terms.'
+ignore = 'Never: writing `AND` costs nothing and removes the doubt.'
+platforms = ["exabeam"]
+sources = ["https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html"]
+
+[[finds]]
+language = 'exabeam'
+note = 'No operator joins the two filters.'
+text = '''
+activity_type:"app-login" outcome:"fail"
+'''
+
+[[accepts]]
+language = 'exabeam'
+note = '`AND` is written.'
+text = '''
+activity_type:"app-login" AND outcome:"fail"
+'''

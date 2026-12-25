@@ -1,0 +1,22 @@
+code = "graylog_regex_operator"
+title = 'A character is a regex operator'
+why = 'Lucene reads `#`, `&`, `@`, `~`, `<` and `>` as operators inside a pattern, so it does not match the character you wrote.'
+how = 'A Graylog `/.../` pattern has an unescaped `#`, `&`, `@`, `~`, `>`, or a `<` that does not start a number interval. Graylog still accepts the query. Not reported: escaped characters and characters inside `[...]`.'
+fix = 'Put a backslash before the character.'
+ignore = 'You use the operator on purpose.'
+platforms = ["graylog"]
+sources = ["https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html"]
+
+[[finds]]
+language = "lucene"
+note = '`&` is read as the intersection operator.'
+text = '''
+command_line:/.*cmd.exe&calc.*/
+'''
+
+[[accepts]]
+language = "lucene"
+note = 'The character is escaped.'
+text = '''
+command_line:/.*cmd.exe\&calc.*/
+'''

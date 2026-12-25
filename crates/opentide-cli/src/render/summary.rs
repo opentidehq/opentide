@@ -26,9 +26,11 @@ pub const MAX_ERROR_LINES: usize = 2;
 /// Characters of a deploy error shown after `would fail:`.
 pub const MAX_ERROR_CHARS: usize = 300;
 
-/// Where the published `opentide explain <code>` page lives.
+/// Where the published `opentide explain <code>` page lives: a lint has one of
+/// its own.
 pub fn explain_url(code: &str) -> String {
-    format!("{DIAGNOSTICS_DOCS_URL}#{code}")
+    opentide_schema::configuration::pages::address(code)
+        .unwrap_or_else(|| format!("{DIAGNOSTICS_DOCS_URL}#{code}"))
 }
 
 /// `&`, `<` and `>` as entities (and the quotes, when `quote`).

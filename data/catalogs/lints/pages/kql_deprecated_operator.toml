@@ -1,0 +1,23 @@
+code = "kql_deprecated_operator"
+title = 'An old operator spelling'
+why = 'The old spelling is kept for compatibility only. A reader can take it for another operator, and it can stop working later.'
+how = 'A comparison uses a legacy spelling of a text operator, such as `containscs` or `notcontains`.'
+fix = 'Use the spelling that the message gives, such as `contains_cs` or `!contains`.'
+ignore = 'You must run the same query on a system that only has the old spelling.'
+platforms = ["sentinel", "microsoft_defender"]
+
+[[finds]]
+language = "kql"
+note = '`containscs` is the old spelling.'
+text = '''
+DeviceProcessEvents
+| where ProcessCommandLine containscs "DownloadString"
+'''
+
+[[accepts]]
+language = "kql"
+note = 'The current spelling is used.'
+text = '''
+DeviceProcessEvents
+| where ProcessCommandLine contains_cs "DownloadString"
+'''

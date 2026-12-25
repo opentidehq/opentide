@@ -1,0 +1,20 @@
+code = "name_missing"
+title = 'The object has no name'
+why = 'Without a name there is no file name to check, and readers cannot tell the object apart.'
+how = 'The object file loads but its `name` is missing or empty.'
+fix = 'Add a `name`.'
+ignore = 'Never. Every object needs a name.'
+
+[[finds]]
+language = "yaml"
+note = 'The name is empty.'
+text = '''
+name: ""
+'''
+
+[[accepts]]
+language = "yaml"
+note = 'The object has a name.'
+text = '''
+name: Example
+'''

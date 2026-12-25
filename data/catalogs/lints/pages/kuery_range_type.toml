@@ -1,0 +1,22 @@
+code = "kuery_range_type"
+title = "Range on a text field"
+why = "A text field is compared letter by letter, so `10` comes before `9`. The range matches the wrong events."
+how = "Reported for `>`, `>=`, `<` or `<=` on a field that ECS defines as text or keyword. Fields that are not in ECS, and number, date and IP fields, are not reported."
+fix = "List the values you want, or use a number field."
+ignore = "All values have the same length, such as zero-padded codes, so text order is right."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/kql"]
+
+[[finds]]
+language = "kuery"
+note = "Version `9` sorts after version `10`."
+text = '''
+host.os.version >= "10"
+'''
+
+[[accepts]]
+language = "kuery"
+note = "The wanted versions are listed."
+text = '''
+host.os.version: (10* or 11*)
+'''

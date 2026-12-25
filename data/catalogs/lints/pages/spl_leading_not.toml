@@ -1,0 +1,22 @@
+code = "spl_leading_not"
+title = 'The search starts with NOT'
+why = 'Splunk reads the events and then throws away the ones that match. The search is slow, and a slow rule can time out or be skipped.'
+how = 'The first term of a base search is `NOT`, at the start of the query or of a subsearch. A leading `search` and opening parentheses are skipped. Not reported: a `NOT` after another term, `NOT` in `where`, and `NOT` in a later `| search`.'
+fix = 'Start with terms that narrow the read, such as `index` and `sourcetype`, and put `NOT` after them.'
+ignore = 'The data the search reads is very small.'
+platforms = ["splunk"]
+sources = ["https://docs.splunk.com/Documentation/Splunk/latest/Search/Booleanexpressions"]
+
+[[finds]]
+language = "spl"
+note = 'Nothing narrows the read before the exclusion.'
+text = '''
+NOT user=system EventCode=4625
+'''
+
+[[accepts]]
+language = "spl"
+note = 'The index and sourcetype narrow the read first.'
+text = '''
+index=wineventlog sourcetype=WinEventLog:Security EventCode=4625 NOT user=system
+'''

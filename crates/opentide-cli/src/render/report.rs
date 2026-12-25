@@ -101,7 +101,7 @@ pub struct RuleCatalogue {
 
 static PAGE_SEVERITY: LazyLock<Regex> = LazyLock::new(|| {
     #[expect(clippy::expect_used, reason = "a literal pattern")]
-    Regex::new(r"(?m)^Severity: (error|warning|note)\b").expect("valid regex")
+    Regex::new(r"(?m)^Severity: (error|warning|advisory|info|note)\b").expect("valid regex")
 });
 /// An explain page as the plain text SARIF wants in `help.text`
 /// (`opentide_core::markdown`): its lines kept, a link as `text (url)`.
@@ -166,7 +166,14 @@ pub fn sarif_rule(page: &RulePage) -> Json {
         {
             rule.push((
                 "defaultConfiguration",
-                Json::object([("level", Json::str(&found[1]))]),
+                Json::object([(
+                    "level",
+                    // SARIF has no `advisory` and no `info`.
+                    Json::str(match &found[1] {
+                        "advisory" | "info" => "note",
+                        level => level,
+                    }),
+                )]),
             ));
         }
     }

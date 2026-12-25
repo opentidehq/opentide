@@ -1,0 +1,22 @@
+code = "kuery_looks_like_lucene"
+title = "The query looks like Lucene"
+why = "The query was probably written for Lucene. Read as KQL, it matches something else or nothing."
+how = "Reported when a KQL query shows two different kinds of Lucene syntax, or one kind and text that only Lucene can parse. One sign alone is not enough."
+fix = "Set `language: lucene` on the rule, or rewrite the query in KQL. In ES|QL, use `QSTR()` for Lucene text."
+ignore = "Never. Either the language or the query is wrong."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/kql"]
+
+[[finds]]
+language = "kuery"
+note = "A range and a boost, both from Lucene."
+text = '''
+destination.port: [1 TO 1024] and process.name: nc^2
+'''
+
+[[accepts]]
+language = "kuery"
+note = "The same search in KQL."
+text = '''
+destination.port >= 1 and destination.port <= 1024 and process.name: nc
+'''

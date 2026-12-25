@@ -1,0 +1,36 @@
+code = 'sigma_invalid_regex'
+title = 'A regular expression that is not accepted'
+why = 'A platform or a converter may refuse the rule, or read the expression in another way than you meant.'
+how = "A value with the `re` modifier does not follow the accepted syntax. `opentide lint` warns, in a `.sigma` file, about a lazy quantifier such as `.*?` and a flag group such as `(?i)`. An expression that cannot be read at all is an error that `opentide validate` reports: a `.sigma` file follows RE2 syntax, HarfangLab's block the syntax of Rust's `regex`."
+fix = 'Correct the expression. Use `.*` in place of `.*?`, and the `i`, `m` and `s` modifiers in place of a flag group.'
+ignore = 'A warning is safe to allow when the tools that read your `.sigma` file accept the expression. An error must be fixed.'
+platforms = ["harfanglab"]
+sources = ["https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html"]
+
+[[finds]]
+language = 'sigma'
+note = 'The flag group is not in the Sigma list of constructs.'
+text = '''
+title: Encoded PowerShell
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLine|re: '(?i)powershell'
+  condition: selection
+'''
+
+[[accepts]]
+language = 'sigma'
+note = 'The `i` modifier does the same.'
+text = '''
+title: Encoded PowerShell
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLine|re|i: 'powershell'
+  condition: selection
+'''

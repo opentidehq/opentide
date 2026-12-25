@@ -1,0 +1,35 @@
+code = "s1ql_legacy_operator"
+title = "A version 1.0 operator is used"
+why = "Operators from S1QL 1.0 are accepted by a 2.0 query but never match. The rule stays silent."
+how = "Reported for `ContainsCIS`, `StartsWithCIS`, `EndsWithCIS`, `RegExp`, `In Contains` and `In AnyCase`; these are errors, which `opentide validate` reports too. `In (` with a capital `I` is a warning. Not reported: the 2.0 spellings, and these words inside a string."
+fix = "Use the 2.0 operator: `contains`, `matches`, `in` or `in:anycase`."
+ignore = "Never for the errors, because the condition cannot match. For `In (`, write `in` anyway."
+platforms = ["sentinel_one"]
+
+[[finds]]
+language = "s1ql"
+note = '`In` with a capital letter is the old spelling.'
+text = '''
+event.type In ('Process Creation')
+'''
+
+[[finds]]
+language = "s1ql"
+note = "`ContainsCIS` never matches in 2.0."
+text = '''
+src.process.cmdline ContainsCIS 'mimikatz'
+'''
+
+[[finds]]
+language = "s1ql"
+note = "`In` is the old spelling."
+text = '''
+src.process.name In ('cmd.exe')
+'''
+
+[[accepts]]
+language = "s1ql"
+note = "2.0 `contains` already ignores case."
+text = '''
+src.process.cmdline contains 'mimikatz'
+'''

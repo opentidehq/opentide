@@ -1,0 +1,24 @@
+code = "ecs_unknown_field"
+title = "Field name looks mistyped"
+why = "A field that does not exist is empty, so the condition never matches and the rule stays silent."
+how = "Reported for a query on `logs-*` indices, when a field is not in ECS but is very close to an ECS field, such as `process.nmae`. Not reported for your own fields, fields declared in `visibility.toml`, integration fields such as `winlog.*`, or `Ext` fields."
+fix = "Use the suggested name."
+ignore = "The field really exists in your data. Declare it in `visibility.toml`."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/ecs/ecs-field-reference"]
+
+[[finds]]
+language = "esql"
+note = "`process.nmae` is one swap from `process.name`."
+text = '''
+FROM logs-* METADATA _id
+| WHERE process.nmae == "cmd.exe"
+'''
+
+[[accepts]]
+language = "esql"
+note = "The ECS name."
+text = '''
+FROM logs-* METADATA _id
+| WHERE process.name == "cmd.exe"
+'''

@@ -1,0 +1,24 @@
+code = "kql_deprecated_function"
+title = 'An old function name'
+why = 'Microsoft keeps the old name for now, but recommends the newer one. A rule that uses it can stop working later.'
+how = 'The query calls a function that the KQL reference marks as deprecated, such as `makeset` or `makelist`. A function that the query defines with `let` is not reported.'
+fix = 'Use the name that the message gives.'
+ignore = 'You must run the same query on a system that only has the old name.'
+platforms = ["sentinel", "microsoft_defender"]
+sources = ["https://learn.microsoft.com/kusto/query/make-list-aggregation-function"]
+
+[[finds]]
+language = "kql"
+note = '`makeset` is the old name of `make_set`.'
+text = '''
+DeviceProcessEvents
+| summarize arg_max(Timestamp, ReportId), Names = makeset(FileName) by DeviceId
+'''
+
+[[accepts]]
+language = "kql"
+note = 'The current name is used.'
+text = '''
+DeviceProcessEvents
+| summarize arg_max(Timestamp, ReportId), Names = make_set(FileName) by DeviceId
+'''

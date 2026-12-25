@@ -1,0 +1,34 @@
+code = "eql_literal_wildcard"
+title = "Wildcard compared as a plain asterisk"
+why = "`==`, `!=` and `in` search for the `*` character itself. The rule misses what you meant to match, or with `!=` lets it through."
+how = "Reported when a string with `*` follows `==`, `!=`, `in` or `in~`. Not reported with `:` or `like`, which read wildcards, or when the `*` stands next to a backslash."
+fix = "Use `:` or `like` for a wildcard. For `!=`, write `not ... like`."
+ignore = "You search for a real asterisk."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators"]
+
+[[finds]]
+language = "yaml"
+note = "No file is named `*.ps1`, so nothing matches."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  index:
+    - logs-endpoint.events.*
+  query: |
+    process where process.name == "*.ps1"
+'''
+
+[[accepts]]
+language = "yaml"
+note = "`like` reads the wildcard."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  index:
+    - logs-endpoint.events.*
+  query: |
+    process where process.name like "*.ps1"
+'''

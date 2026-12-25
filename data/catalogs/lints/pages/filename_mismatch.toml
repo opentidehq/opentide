@@ -1,0 +1,22 @@
+code = "filename_mismatch"
+title = 'The file name does not fit the name'
+why = 'People cannot find the object by its file name.'
+how = 'The file name is not the one that the `name` gives. By default that is the name in lower case with `-` between words. `[filenames] style` in `lint.toml` can ask for the name itself, or for no check. Debug files are compared without `.debug`.'
+fix = 'Run `opentide lint --fix`, which renames the file.'
+ignore = 'Your catalogue follows another naming rule. Then set `style` in `lint.toml` instead.'
+
+[[finds]]
+language = "yaml"
+note = 'The file name does not follow the name.'
+text = '''
+# file: objects/rules/rule1.yaml
+name: Encoded PowerShell
+'''
+
+[[accepts]]
+language = "yaml"
+note = 'The file name follows the name.'
+text = '''
+# file: objects/rules/encoded-powershell.yaml
+name: Encoded PowerShell
+'''

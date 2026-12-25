@@ -1,0 +1,45 @@
+code = "s1ql_subquery_leading_not"
+title = "A sub-query starts with a negation"
+why = "SentinelOne accepts a correlation sub-query that starts with `!`, but the rule does not work as expected."
+how = "Reported when a sub-query of a correlation rule starts with `!`. Not reported: `!` after another term, a sub-query that starts with `not`, and single-event queries."
+fix = "Put a positive term first and the negation after it."
+ignore = "Only when you have tested in your tenant that the rule fires as it should."
+platforms = ["sentinel_one"]
+
+[[finds]]
+language = "yaml"
+note = "The negation comes first."
+text = '''
+sentinel_one:
+  status: PRODUCTION
+  condition:
+    correlation:
+      match_in_order: false
+      time_window: 1h
+      sub_queries:
+        - matches_required: 1
+          query: |
+            !(src.process.name = 'msiexec.exe') AND event.type = 'Process Creation'
+        - matches_required: 1
+          query: |
+            event.type = 'File Creation'
+'''
+
+[[accepts]]
+language = "yaml"
+note = "A positive term comes first."
+text = '''
+sentinel_one:
+  status: PRODUCTION
+  condition:
+    correlation:
+      match_in_order: false
+      time_window: 1h
+      sub_queries:
+        - matches_required: 1
+          query: |
+            event.type = 'Process Creation' AND !(src.process.name = 'msiexec.exe')
+        - matches_required: 1
+          query: |
+            event.type = 'File Creation'
+'''

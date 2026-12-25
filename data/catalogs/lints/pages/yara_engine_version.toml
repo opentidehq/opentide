@@ -1,0 +1,33 @@
+code = "yara_engine_version"
+title = "A feature too new for some agents"
+why = "Agents with an older YARA engine do not load the rule, so those endpoints are not protected."
+how = "The rule uses a feature that YARA added after 4.2, the oldest engine of HarfangLab's agents. Examples are `~` in a hex string, `of ... at`, the `string` module and `elf.telfhash`. The message names the agents that do not load it."
+fix = "Write the condition with features of YARA 4.2."
+ignore = "Every agent meant to run the rule has a new enough engine. Agent 3.7 or later runs YARA 4.5."
+platforms = ["harfanglab"]
+
+[[finds]]
+language = "yara"
+note = "`elf.telfhash` is newer than YARA 4.2."
+text = '''
+import "elf"
+rule Elf_Telfhash {
+  meta:
+    context = "file"
+  condition:
+    elf.telfhash() == "t1abc"
+}
+'''
+
+[[accepts]]
+language = "yara"
+note = "The section count is in every supported engine."
+text = '''
+import "elf"
+rule Elf_Sections {
+  meta:
+    context = "file"
+  condition:
+    elf.number_of_sections > 3
+}
+'''

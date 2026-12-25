@@ -1,0 +1,40 @@
+code = "esql_group_by_column"
+title = "Suppression field is not in the result"
+why = "Deploy rejects the rule, because it cannot group alerts by a column that the query does not return."
+how = "Reported for an `esql` rule when a field in `suppression.group_by` is not an output column of the query. Not reported when the columns cannot be known from the text alone."
+fix = "Add the field to `STATS ... BY` or `KEEP`, or group by a column that the query returns."
+ignore = "Never. Deploy checks the columns and refuses the rule."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/esql"]
+
+[[finds]]
+language = "yaml"
+note = "The query returns `source.ip` but not `user.name`."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: esql
+  suppression:
+    group_by:
+      - user.name
+  query: |
+    FROM logs-*
+    | STATS failures = COUNT(*) BY source.ip
+    | WHERE failures > 20
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The field is a column of the result."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: esql
+  suppression:
+    group_by:
+      - source.ip
+  query: |
+    FROM logs-*
+    | STATS failures = COUNT(*) BY source.ip
+    | WHERE failures > 20
+'''

@@ -1,0 +1,38 @@
+code = "yaral_reference_list_deprecated"
+title = "A deprecated reference list"
+why = "Google deprecates reference lists from May 2027, so the rule will need a change."
+how = "An `in` test reads a reference list, written `%name`. A data table column, written `%table.column`, is not reported."
+fix = "Move the values into a data table and read its column."
+ignore = "You plan to move the list before May 2027."
+platforms = ["google_secops"]
+sources = ["https://docs.cloud.google.com/chronicle/docs/investigation/data-tables"]
+
+[[finds]]
+language = "yaral"
+note = "The test reads a reference list."
+text = '''
+rule example {
+  meta:
+    author = "soc"
+  events:
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.principal.hostname in %admin_hosts
+  condition:
+    $e
+}
+'''
+
+[[accepts]]
+language = "yaral"
+note = "The test reads a data table column."
+text = '''
+rule example {
+  meta:
+    author = "soc"
+  events:
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.principal.hostname in %admin_hosts.host
+  condition:
+    $e
+}
+'''

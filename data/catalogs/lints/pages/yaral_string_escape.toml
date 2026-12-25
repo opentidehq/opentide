@@ -1,0 +1,38 @@
+code = "yaral_string_escape"
+title = "An escape YARA-L does not know"
+why = "The text may not hold what you meant, so a path or a pattern fails to match."
+how = "A double-quoted string has a backslash followed by something other than `\\`, `\"`, `n`, `r` or `t`."
+fix = "Double the backslash, or write a regex between back quotes."
+ignore = "Never. Writing the backslash twice says what you mean."
+platforms = ["google_secops"]
+sources = ["https://cloud.google.com/chronicle/docs/detection/yara-l-2-0-syntax"]
+
+[[finds]]
+language = "yaral"
+note = "`\\W` is not an escape."
+text = '''
+rule example {
+  meta:
+    author = "soc"
+  events:
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.principal.process.file.full_path = "C:\Windows\cmd.exe"
+  condition:
+    $e
+}
+'''
+
+[[accepts]]
+language = "yaral"
+note = "Each backslash is written twice."
+text = '''
+rule example {
+  meta:
+    author = "soc"
+  events:
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.principal.process.file.full_path = "C:\\Windows\\cmd.exe"
+  condition:
+    $e
+}
+'''

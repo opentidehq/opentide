@@ -1,0 +1,22 @@
+code = "datadog_detached_operator"
+title = "A space follows the minus sign"
+why = "A reader cannot see at once what the `-` excludes. Datadog's documentation always writes it against the term."
+how = "Reported when the exclusion `-` is followed by a space. Not reported: `-` written against a term, and the word `NOT`."
+fix = "Remove the space, or write `NOT`."
+ignore = "Only when you have checked that the query excludes what you expect. Removing the space is simpler."
+platforms = ["datadog"]
+sources = ["https://docs.datadoghq.com/logs/explorer/search_syntax/"]
+
+[[finds]]
+language = "datadog"
+note = "There is a space after the `-`."
+text = '''
+source:okta - @evt.outcome:SUCCESS
+'''
+
+[[accepts]]
+language = "datadog"
+note = "The `-` touches the clause it excludes."
+text = '''
+source:okta -@evt.outcome:SUCCESS
+'''

@@ -1,0 +1,22 @@
+code = "datadog_curly_quote"
+title = "A curly quote is used"
+why = "A curly quote does not start or end a phrase. Datadog searches the words separately, so the query does not find the text you meant."
+how = "Reported for `“` or `”` in a word of the query, once for each pair. Not reported: a curly quote inside a phrase that already has straight quotes, and single curly quotes."
+fix = "Replace the curly quotes with straight double quotes (`\"`). Text pasted from a document or a chat often has curly ones."
+ignore = "When the data holds a curly quote and you search for it. Put the text inside straight quotes, which also removes the finding."
+platforms = ["datadog"]
+sources = ["https://docs.datadoghq.com/logs/explorer/search_syntax/"]
+
+[[finds]]
+language = "datadog"
+note = "The quotes come from a text editor."
+text = '''
+@evt.name:“Console Login”
+'''
+
+[[accepts]]
+language = "datadog"
+note = "Straight quotes make one phrase."
+text = '''
+@evt.name:"Console Login"
+'''

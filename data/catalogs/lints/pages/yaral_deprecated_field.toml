@@ -1,0 +1,38 @@
+code = "yaral_deprecated_field"
+title = "A deprecated UDM field"
+why = "Google can stop filling a deprecated field, and the rule then stops matching."
+how = "The rule reads a field that the UDM field list marks as deprecated. The message gives Google's note, which often names the replacement."
+fix = "Use the field the message names."
+ignore = "Your data still fills only the old field, and you plan the change."
+platforms = ["google_secops"]
+sources = ["https://cloud.google.com/chronicle/docs/reference/udm-field-list"]
+
+[[finds]]
+language = "yaral"
+note = "The `ahash` hash field is deprecated."
+text = '''
+rule example {
+  meta:
+    author = "soc"
+  events:
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.principal.process.file.ahash = "abc"
+  condition:
+    $e
+}
+'''
+
+[[accepts]]
+language = "yaral"
+note = "`sha256` is a current field."
+text = '''
+rule example {
+  meta:
+    author = "soc"
+  events:
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.principal.process.file.sha256 = "abc"
+  condition:
+    $e
+}
+'''

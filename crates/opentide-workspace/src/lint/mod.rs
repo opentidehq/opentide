@@ -38,6 +38,7 @@ use opentide_schema::configuration::conditions::Object;
 use opentide_schema::configuration::level::Level;
 use opentide_schema::configuration::lint::{FilenameConfig, LintConfig};
 use opentide_schema::configuration::lints::CATALOGUE;
+use opentide_schema::configuration::pages;
 use opentide_schema::configuration::resolver::Resolver;
 use opentide_schema::node;
 use opentide_schema::objects::checks;
@@ -411,6 +412,19 @@ impl std::fmt::Debug for LintOptions<'_> {
     }
 }
 
+/// What to do about a finding of `code`, and the address of the lint's page,
+/// which its `help` holds (`specs/linting.md`, "Pages").
+fn with_address(code: &str, help: Option<String>) -> Option<String> {
+    let Some(address) = pages::address(code) else {
+        return help;
+    };
+    Some(match help {
+        Some(help) if help.contains(&address) => help,
+        Some(help) if !help.is_empty() => format!("{help} ({address})"),
+        _ => address,
+    })
+}
+
 /// One finding: its JSON entry and its diagnostic.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -504,6 +518,7 @@ impl LintFinding {
         {
             uuid.clone_into(&mut diagnostic.object_uuid);
         }
+        diagnostic.help = with_address(&diagnostic.code, diagnostic.help.take());
         let entry = LintEntry {
             check: LintCheck::Queries,
             severity: diagnostic.severity.as_str().to_owned(),
@@ -2180,7 +2195,7 @@ impl Draft {
         diagnostic.column = column;
         diagnostic.end_line = end_line.filter(|end| Some(*end) != line).or(line);
         diagnostic.end_column = end_column;
-        diagnostic.help = help;
+        diagnostic.help = with_address(self.code, help);
         diagnostic.notes = notes;
         diagnostic
     }

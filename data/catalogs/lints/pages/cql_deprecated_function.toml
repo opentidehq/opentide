@@ -1,0 +1,24 @@
+code = 'cql_deprecated_function'
+title = 'A deprecated function'
+why = 'CrowdStrike can remove a deprecated function. The rule then stops working.'
+how = 'The query calls a function that is marked deprecated and still works. A function that was already removed is a different finding, an error.'
+fix = 'Use the replacement, when the message names one. In a query, `lower()` replaces `lowercase()`.'
+ignore = "The function has no replacement yet and you follow CrowdStrike's release notes."
+platforms = ["crowdstrike"]
+sources = ["https://library.humio.com/crowdstrike-query-language/functions-lowercase.html"]
+
+[[finds]]
+language = 'cql'
+note = '`lowercase` is meant for parsers.'
+text = '''
+#event_simpleName=ProcessRollup2
+| lowercase(FileName)
+'''
+
+[[accepts]]
+language = 'cql'
+note = '`lower` does the same in a query.'
+text = '''
+#event_simpleName=ProcessRollup2
+| name := lower(FileName)
+'''

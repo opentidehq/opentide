@@ -1,0 +1,38 @@
+code = 'exabeam_pipe_misuse'
+title = 'A pipe that should be one query'
+why = 'Exabeam asks you not to use a pipe to add a filter. The second stage may not see the columns you expect.'
+how = 'A statement after a pipe follows a statement that has no `SELECT`, or uses none of the columns that statement selects. Not reported: a `FOREACH` after a pipe, and any statement after `SELECT *`. Pipes belong to searches, such as a hunt or a `.exabeam` file. In a rule sequence they are an error.'
+fix = 'Write one query with `AND` or `WHERE`, or select the columns that the next stage reads.'
+ignore = 'You tested the search and it returns what you expect.'
+platforms = ["exabeam"]
+sources = ["https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html"]
+
+[[finds]]
+language = 'yaml'
+note = 'The first stage selects nothing.'
+text = '''
+response:
+  alert_severity: High
+  procedure:
+    analysis: Read the alert.
+    searches:
+      - purpose: Look at the logins
+        system: exabeam
+        query: |
+          activity_type:"app-login" | outcome:"fail"
+'''
+
+[[accepts]]
+language = 'yaml'
+note = 'One query holds both filters.'
+text = '''
+response:
+  alert_severity: High
+  procedure:
+    analysis: Read the alert.
+    searches:
+      - purpose: Look at the logins
+        system: exabeam
+        query: |
+          activity_type:"app-login" AND outcome:"fail"
+'''

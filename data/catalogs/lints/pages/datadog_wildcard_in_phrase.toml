@@ -1,0 +1,22 @@
+code = "datadog_wildcard_in_phrase"
+title = "A wildcard is inside quotes"
+why = "Inside quotes, `*` and `?` are plain characters. A rule that expects a wildcard there never matches."
+how = "Reported when a quoted phrase has `*` or `?` directly next to a letter or a digit. Not reported: a `*` or `?` that stands alone, such as `\"SELECT * FROM\"`, and wildcards outside quotes."
+fix = "Take the wildcard out of the quotes, and escape each space with a backslash, such as `*my\\ test*`."
+ignore = "When you search for a real `*` or `?` next to a word, such as in a file pattern on a command line."
+platforms = ["datadog"]
+sources = ["https://docs.datadoghq.com/logs/explorer/search_syntax/"]
+
+[[finds]]
+language = "datadog"
+note = "This looks only for text that has the asterisks."
+text = '''
+@process.command_line:"*mimikatz*"
+'''
+
+[[accepts]]
+language = "datadog"
+note = "The wildcards are outside quotes."
+text = '''
+@process.command_line:*mimikatz*
+'''

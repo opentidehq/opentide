@@ -1,0 +1,30 @@
+code = "falco_output_syntax"
+title = "A broken alert output"
+why = "Falco refuses a rule with an output it cannot format, so the rule never runs."
+how = "A `%` in `output` is not followed by a known field or function, ends the text, or names a field that only a condition can use. `opentide lint` reports it when opentide does not know the rule's event source, where the field may belong to a plugin. For a known source the same code is an error that `opentide validate` reports."
+fix = "Write `%` followed by a field of the source, and remove any `%` that stands alone."
+ignore = "The plugin of this source really has the field. A lone `%` is never safe."
+platforms = ["sysdig"]
+sources = ["https://falco.org/docs/concepts/rules/conditions/"]
+
+[[finds]]
+language = "yaml"
+note = "`%nope` is not a field that opentide knows."
+text = '''
+sysdig:
+  status: PRODUCTION
+  source: my_plugin
+  condition: evt.type = plugin_event
+  output: Event seen %nope
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The output is plain text with no `%`."
+text = '''
+sysdig:
+  status: PRODUCTION
+  source: my_plugin
+  condition: evt.type = plugin_event
+  output: Plugin event seen
+'''

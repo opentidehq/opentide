@@ -33,7 +33,7 @@ titlecase.workspace = true
 # The bundled vocabularies are split and compressed by build.rs (the `text!` literals name only
 # the other data): `scripts/engine/release.py vendor` copies the folder into the published crate.
 [package.metadata.opentide]
-assets = ["src/opentide/data/vocabulary"]
+assets = ["src/opentide/data/vocabulary", "data/catalogs/lints/pages"]
 
 [features]
 # What a generator reads of each model that the engine does not: the field types as

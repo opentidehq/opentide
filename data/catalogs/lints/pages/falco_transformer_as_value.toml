@@ -1,0 +1,22 @@
+code = "falco_transformer_as_value"
+title = "A function used as text"
+why = "A function written as a value is not run. The condition compares with the text itself and almost never matches."
+how = "A value on the right side of a comparison looks like a call of a Falco transformer, such as `val(...)` or `tolower(...)`, but is read as plain text, for example because it is quoted."
+fix = "Remove the quotes, or apply the function to the field on the left side."
+ignore = "You really search for that text."
+platforms = ["sysdig"]
+sources = ["https://falco.org/docs/concepts/rules/conditions/"]
+
+[[finds]]
+language = "falco"
+note = "The quotes turn the function into plain text."
+text = '''
+spawned_process and proc.name = "tolower(proc.pname)"
+'''
+
+[[accepts]]
+language = "falco"
+note = "The function is applied to the field."
+text = '''
+spawned_process and tolower(proc.name) = nc
+'''

@@ -1,0 +1,22 @@
+code = 'exabeam_unknown_value'
+title = 'A value that Exabeam does not list'
+why = 'A value that no event carries makes the filter match nothing, so the rule never fires.'
+how = 'An `activity_type`, `subject` or `outcome` value is not one the Common Information Model lists. Letter case is ignored. Not reported: wildcards, `WLD` and `RGX` calls, values between slashes, `null`, empty values, unquoted numbers and IP addresses, `@` references and names made with `AS`. `opentide validate` does not fail on it.'
+fix = 'Use the listed value. The message suggests one when it is close.'
+ignore = 'A parser of your tenant really sends this value: check it with a search first.'
+platforms = ["exabeam"]
+sources = ["https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html"]
+
+[[finds]]
+language = 'exabeam'
+note = 'The model has no `network-connection`.'
+text = '''
+activity_type:"network-connection" AND process_name:"powershell.exe"
+'''
+
+[[accepts]]
+language = 'exabeam'
+note = '`network-session` is a listed activity type.'
+text = '''
+activity_type:"network-session" AND process_name:"powershell.exe"
+'''

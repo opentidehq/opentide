@@ -1,0 +1,22 @@
+code = "datadog_pipelines_only"
+title = "Observability Pipelines syntax is used"
+why = "`_exists_:`, `_missing_:` and quoted field names belong to Observability Pipelines. Log search does not read them the same way, so the query can match nothing."
+how = "Reported for a `_exists_:` or `_missing_:` clause and for a field name written in quotes. Not reported: quoted values."
+fix = "Write `@attribute:*` for a field that exists and `-@attribute:*` for one that is missing. Write field names without quotes."
+ignore = "When the file is meant for Observability Pipelines and is never run as a log search or a detection rule."
+platforms = ["datadog"]
+sources = ["https://docs.datadoghq.com/logs/explorer/search_syntax/"]
+
+[[finds]]
+language = "datadog"
+note = "This asks for a field in the pipeline syntax."
+text = '''
+source:okta _exists_:@usr.email
+'''
+
+[[accepts]]
+language = "datadog"
+note = "Log search asks for any value."
+text = '''
+source:okta @usr.email:*
+'''

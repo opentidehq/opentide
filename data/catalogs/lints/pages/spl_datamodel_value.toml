@@ -1,0 +1,21 @@
+code = "spl_datamodel_value"
+title = 'The value is not one CIM lists'
+why = 'The comparison may match nothing, for example when the value is misspelt.'
+how = 'A CIM field is compared with a value that is one edit or so from a listed one (`sucess`). For `action` of Authentication, Network_Traffic, Filesystem and Registry, and `severity` of Alerts and Intrusion_Detection, any unlisted value is reported. Not reported: case differences, wildcards, `IN` lists, macros and fields with no listed values.'
+fix = 'Use the listed value, such as `success`, `failure`, `pending` or `error`.'
+ignore = 'Your add-on writes this value. CIM values are recommendations, and you have checked your data.'
+platforms = ["splunk"]
+
+[[finds]]
+language = "spl"
+note = '`sucess` is a misspelling of `success`.'
+text = '''
+| tstats count from datamodel=Authentication where Authentication.action=sucess by Authentication.user
+'''
+
+[[accepts]]
+language = "spl"
+note = 'The value is one that CIM lists.'
+text = '''
+| tstats count from datamodel=Authentication where Authentication.action=success by Authentication.user
+'''

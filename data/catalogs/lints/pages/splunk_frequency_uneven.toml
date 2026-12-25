@@ -1,0 +1,33 @@
+code = "splunk_frequency_uneven"
+title = 'The runs are not evenly spaced'
+why = 'Some runs come sooner or later than the frequency says. With a lookback equal to the frequency, events are then searched twice or not at all.'
+how = 'A `frequency` does not divide its hour or day, such as `45m` or `5h`, or is more than one day. Splunk starts the count again with each hour, day or month. Not reported: a block with `cron`, a `cron_schedule` in `advanced`, and a `Real Time` rule.'
+fix = 'Use a frequency that divides its hour or day, such as `15m`, `30m` or `6h`, or write a `cron` schedule.'
+ignore = 'The `lookback` is long enough to cover the longest gap, and repeated alerts are suppressed.'
+platforms = ["splunk"]
+
+[[finds]]
+language = "yaml"
+note = '`45m` runs at minute 0 and 45, so the gaps are 45 and 15 minutes.'
+text = '''
+splunk:
+  query: index=main action=failure
+  scheduling:
+    schedule:
+      frequency: 45m
+    timerange:
+      lookback: 45m
+'''
+
+[[accepts]]
+language = "yaml"
+note = '`30m` divides the hour.'
+text = '''
+splunk:
+  query: index=main action=failure
+  scheduling:
+    schedule:
+      frequency: 30m
+    timerange:
+      lookback: 30m
+'''

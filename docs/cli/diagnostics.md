@@ -8,7 +8,7 @@ description: What each opentide diagnostic code means, an example, and how to fi
 
 # Diagnostic codes
 
-Every finding `opentide validate` and `opentide lint` report carries a stable `code`, and every command that fails sets a `failure.code` ([JSON output](./json-output.md#failure-codes)). `opentide explain <code>` prints the page for either; this reference collects them all. `opentide explain` with no code lists the codes.
+Every finding of `opentide validate` carries a stable `code`, and every command that fails sets a `failure.code` ([JSON output](./json-output.md#failure-codes)). `opentide explain <code>` prints the page for either; this reference collects them. `opentide explain` with no code lists the codes. What `opentide lint` finds is under [Lint rules](./lint-rules.md).
 
 | Code | Meaning |
 |------|---------|
@@ -32,11 +32,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`binding_requires_1_1`](#binding_requires_1_1) | A signal binding (`reuse`) is written on an `objective::1.0` document, which only takes signal definitions. |
 | [`bitdefender_action_scope`](#bitdefender_action_scope) | An automatic action is not allowed for the rule's kind or target. |
 | [`bitdefender_actions_unsupported`](#bitdefender_actions_unsupported) | The block sets `actions`, and the tenant's subscription has no automatic actions. |
-| [`bitdefender_contains_no_wildcard`](#bitdefender_contains_no_wildcard) | A `contains` criterion has neither `*` nor `?`, so GravityZone matches the value as written. |
 | [`bitdefender_create_no_id`](#bitdefender_create_no_id) | A GravityZone create answered something other than a 24-hex rule id. |
 | [`bitdefender_create_unconfirmed`](#bitdefender_create_unconfirmed) | A GravityZone create got no answer, and its retry found the name already taken. |
 | [`bitdefender_criteria_combination`](#bitdefender_criteria_combination) | The criteria combine fields or values GravityZone does not allow together. |
-| [`bitdefender_criterion_field`](#bitdefender_criterion_field) | A criterion's `field` does not belong to the block's `target`. |
 | [`bitdefender_criterion_relation`](#bitdefender_criterion_relation) | A criterion uses a relation its field does not take. |
 | [`bitdefender_criterion_shape`](#bitdefender_criterion_shape) | A criterion does not have `field` and exactly one of `is`, `contains` and `any`. |
 | [`bitdefender_criterion_value`](#bitdefender_criterion_value) | A criterion's value is not one its field accepts. |
@@ -44,7 +42,6 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`bitdefender_kind_changed`](#bitdefender_kind_changed) | An update was refused because the block's kind differs from the GravityZone rule's. |
 | [`bitdefender_name_conflict`](#bitdefender_name_conflict) | GravityZone refused a create because a rule with the same name exists in the company. |
 | [`bitdefender_name_duplicate`](#bitdefender_name_duplicate) | Two enabled Bitdefender blocks resolve to the same GravityZone rule name. |
-| [`bitdefender_registry_full_hive`](#bitdefender_registry_full_hive) | A `Registry.Key` criterion starts with a full hive name, which GravityZone accepts and never matches. |
 | [`bitdefender_request_failed`](#bitdefender_request_failed) | GravityZone refused a call for this rule with a JSON-RPC error. |
 | [`bitdefender_rule_adopted`](#bitdefender_rule_adopted) | A GravityZone rule that carries the rule's opentide marker was found and adopted: its id is recorded. |
 | [`bitdefender_rule_duplicated`](#bitdefender_rule_duplicated) | Several GravityZone rules carry the rule's opentide marker, so deploy cannot tell which one is the rule. |
@@ -53,7 +50,6 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`bitdefender_rule_missing`](#bitdefender_rule_missing) | The recorded GravityZone rule a disable was sent to is gone, so its id was removed. |
 | [`bitdefender_rule_recreated`](#bitdefender_rule_recreated) | The recorded GravityZone rule was gone, so it was created again. |
 | [`bitdefender_severity`](#bitdefender_severity) | The block `severity` is not `Low`, `Medium` or `High`. |
-| [`bitdefender_severity_collapsed`](#bitdefender_severity_collapsed) | `response.alert_severity` is `Critical` or `Informational`, which GravityZone sends as `High` or `Low`. |
 | [`bitdefender_target`](#bitdefender_target) | The `detection.target` is not a GravityZone detection target. |
 | [`bitdefender_target_unknown`](#bitdefender_target_unknown) | A `targets` alias is not in the tenant's `endpoint_tags` or `companies` table. |
 | [`bitdefender_targets_shape`](#bitdefender_targets_shape) | `targets` sets both `endpoint_tags` and `companies`, or an empty list. |
@@ -64,7 +60,6 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`carbon_black_report_collision`](#carbon_black_report_collision) | Two Carbon Black Cloud rules would deploy to one report: they have the same name and the same watchlist on a tenant both reach. |
 | [`carbon_black_report_removed`](#carbon_black_report_removed) | A Carbon Black Cloud block still sets `report`, which was removed: each rule deploys as its own report, titled with its name. |
 | [`carbon_black_tenant_watchlist_shared`](#carbon_black_tenant_watchlist_shared) | A Carbon Black Cloud block deploys to one watchlist on two tenants of one organization, so both would write one report. |
-| [`cbc_unknown_field`](#cbc_unknown_field) | A field in a Carbon Black Cloud query is one or two letters away from a Carbon Black process search field, and is not that field. |
 | [`chaining_relation_deprecated`](#chaining_relation_deprecated) | A threat's chaining relation is a spelling its schema revision still accepts and a later one removes: `preceeds`, a misspelling of `precedes`, on `threat::1.0`. |
 | [`chaining_relation_unknown`](#chaining_relation_unknown) | A threat's chaining relation is not a relation of the `chaining_relations` contract its schema revision pins. |
 | [`changed_diff`](#changed_diff) | `share push --changed` could not calculate which objects changed. |
@@ -83,9 +78,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`cql_assignment_as`](#cql_assignment_as) | A CQL assignment names the output field and the function's as= parameter names it again. |
 | [`cql_correlate_aggregate`](#cql_correlate_aggregate) | A Next-Gen SIEM correlation rule combines correlate() with another aggregate function, which CrowdStrike does not allow. |
 | [`cql_correlate_placement`](#cql_correlate_placement) | CQL correlate() stands where its reference forbids: after an aggregate or a source function, inside another function's arguments, or with an aggregate in its queries. |
-| [`cql_deprecated_function`](#cql_deprecated_function) | CrowdStrike's reference marks the CQL function deprecated. |
 | [`cql_duplicate_parameter`](#cql_duplicate_parameter) | A CQL function parameter is given more than once. |
-| [`cql_event_field_near_miss`](#cql_event_field_near_miss) | A CQL field is a near miss of a field seen with the Falcon event the query pins with #event_simpleName. |
 | [`cql_event_function_after_aggregate`](#cql_event_function_after_aggregate) | A CQL eventSize(), eventInternals() or eventFieldCount() call comes after the first aggregate function, which LogScale refuses since 1.190. |
 | [`cql_free_text_after_aggregate`](#cql_free_text_after_aggregate) | A CQL free-text filter comes after the first aggregate function, which LogScale refuses since 1.190. |
 | [`cql_link_outside_correlate`](#cql_link_outside_correlate) | The CQL link operator &lt;=> appears outside the queries of correlate(), the only place it links fields. |
@@ -94,11 +87,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`cql_parameter_value`](#cql_parameter_value) | A literal CQL argument is not one of the parameter's allowed values, or is outside its bounds. |
 | [`cql_parse_error`](#cql_parse_error) | The CrowdStrike Query Language (CQL) query does not parse. |
 | [`cql_regex_flag`](#cql_regex_flag) | A CQL regex literal has a flag other than d, g, i, m or F. |
-| [`cql_regex_group_under_or`](#cql_regex_group_under_or) | A CQL regex with named groups is an operand of or, where LogScale extracts none of its fields. |
 | [`cql_removed_function`](#cql_removed_function) | The CQL function was removed from LogScale and Next-Gen SIEM no longer runs it. |
-| [`cql_string_escape`](#cql_string_escape) | A CQL string has an escape LogScale does not translate; it keeps the backslash and the character. |
-| [`cql_unknown_event`](#cql_unknown_event) | The #event_simpleName value is not a Falcon sensor event the engine knows. |
-| [`cql_unknown_field`](#cql_unknown_field) | A CQL field is a near miss of an ECS field, in a query for third-party data parsed to the CrowdStrike Parsing Standard. |
 | [`cql_unknown_function`](#cql_unknown_function) | No CQL function has this name; function names are matched without regard to case. |
 | [`cql_unknown_parameter`](#cql_unknown_parameter) | The CQL function has no parameter with this name. |
 | [`cql_unnamed_argument`](#cql_unnamed_argument) | A CQL function gets an argument without a name that it cannot take: a second one, or one when every parameter needs its name. |
@@ -110,35 +99,21 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`crowdstrike_unsupported`](#crowdstrike_unsupported) | Retired in engine 0.12.0; CrowdStrike queries are now checked as CQL: see the `cql_*` codes. |
 | [`cve_lookup_unavailable`](#cve_lookup_unavailable) | A threat lists CVE identifiers, but Vulnerability-Lookup could not be reached to check them. |
 | [`datadog_calculated_field`](#datadog_calculated_field) | A Datadog calculated field is set on a rule with no `schedule`, has no `name` or `expression`, or shares its name with another. |
-| [`datadog_calculated_field_in_rule`](#datadog_calculated_field_in_rule) | A detection rule's query names a calculated field (`#name`): real-time detection rules have none, so the clause never matches. |
 | [`datadog_case_name`](#datadog_case_name) | A Datadog rule with more than one case leaves a case unnamed, or names two cases alike. |
 | [`datadog_cidr`](#datadog_cidr) | A Datadog `CIDR()` call does not name an `@attribute` first, has no block, or has an argument that is not an IPv4 or IPv6 CIDR block. |
-| [`datadog_cidr_as_value`](#datadog_cidr_as_value) | A detection rule's query writes a CIDR block as a value (`@ip:10.0.0.0/8`), which is compared as text and never matches an address: use `CIDR(@ip, 10.0.0.0/8)`. |
 | [`datadog_comparison_without_colon`](#datadog_comparison_without_colon) | A Datadog comparison is written without its colon (`@port>400`): Datadog accepts it but never matches it; write `@port:>400`. |
 | [`datadog_concurrent_modification`](#datadog_concurrent_modification) | The Datadog rule changed between deploy's read and its update. |
 | [`datadog_condition`](#datadog_condition) | A case's condition does not parse, names an unknown query, does not suit the method or the window, or a query is in no condition. |
-| [`datadog_condition_mixed`](#datadog_condition_mixed) | A condition mixes `&&` and `||` without parentheses, and Datadog does not document their precedence in a condition. |
 | [`datadog_create_confirmed`](#datadog_create_confirmed) | A Datadog create went unconfirmed, and the org's rules held the rule it made: its id is recorded. |
 | [`datadog_create_unconfirmed`](#datadog_create_unconfirmed) | A Datadog create got no answer, or a server error, and deploy could not find out whether it happened. |
-| [`datadog_curly_quote`](#datadog_curly_quote) | A Datadog search holds a curly quote, which is not a quote: the words around it are searched as separate terms. |
-| [`datadog_detached_operator`](#datadog_detached_operator) | A Datadog exclusion `-` is followed by a space. |
 | [`datadog_detection_option`](#datadog_detection_option) | A `detection` key the method does not take, or a `new_value` setting Datadog refuses. |
 | [`datadog_duration`](#datadog_duration) | A duration is not one of the values its key accepts. |
-| [`datadog_duration_in_rule`](#datadog_duration_in_rule) | A detection rule's comparison carries a duration unit (`@duration:>1s`): a rule never matches it; write the number in the attribute's own unit. |
 | [`datadog_full_text_in_rule`](#datadog_full_text_in_rule) | A detection rule's query searches every attribute with `*:term`, which Datadog refuses in a detection rule (`The syntax *: is not supported here`). |
-| [`datadog_lowercase_operator`](#datadog_lowercase_operator) | A lower-case `and`, `or` or `not` stands between field clauses or in a value group, where Datadog reads it as a search term, not an operator. |
 | [`datadog_measure`](#datadog_measure) | A query sets more than one measure, or a measure does not match the method. |
-| [`datadog_message_template`](#datadog_message_template) | A Datadog signal `message` holds a tag that is a conditional or a helper by its form, which Datadog's notification pages do not list. |
 | [`datadog_method_unsupported`](#datadog_method_unsupported) | `detection.method` is not a detection method of `platform::datadog::1.0`. |
-| [`datadog_mixed_boolean`](#datadog_mixed_boolean) | A Datadog search puts OR beside an AND, written or implied, without parentheses: AND binds tighter, so the AND group is one operand of the OR. |
 | [`datadog_notification_alias`](#datadog_notification_alias) | A case's `notify` names an alias the tenant does not define. |
-| [`datadog_ocsf_attribute`](#datadog_ocsf_attribute) | An `@ocsf.*` attribute is not an attribute of the Open Cybersecurity Schema Framework: OCSF fixes its attribute names, so a misspelling never matches an event. |
-| [`datadog_ocsf_value`](#datadog_ocsf_value) | A literal compared with an OCSF enum attribute (`@ocsf.class_uid`, `@ocsf.severity_id`, any `*_id`) is not one of the values OCSF defines for it, so it never matches an event. |
-| [`datadog_or_free_text`](#datadog_or_free_text) | A bare word follows `OR` right after a field clause (`@a:x OR y`): it is searched as free text, not as a value of the field; write `@a:(x OR y)`. |
 | [`datadog_parse_error`](#datadog_parse_error) | The Datadog search does not parse: an unbalanced bracket, a dangling operator, an empty group, a field with no value, two modifiers in a row, or an unclosed phrase. |
-| [`datadog_pipelines_only`](#datadog_pipelines_only) | A Datadog search uses Observability Pipelines syntax (`_exists_:`, `_missing_:`, a quoted field name), which log search does not read the same way. |
 | [`datadog_query_name`](#datadog_query_name) | A query name is not `[a-z][a-z0-9_]*`, or is a duplicate. |
-| [`datadog_range`](#datadog_range) | A Datadog range is malformed (a missing bound, a lower-case `to`), has an open bound (`*`) in a Logs Search, or mixes an inclusive and an exclusive bound. |
 | [`datadog_rate_limited`](#datadog_rate_limited) | Datadog's rate limit held after the waits a deploy allows. |
 | [`datadog_regex`](#datadog_regex) | A Datadog search term holds `~` or `^`: the search syntax has no regular expression, fuzzy or boost operator. |
 | [`datadog_request_failed`](#datadog_request_failed) | Datadog answered a rule's request with an error other than a refusal of the rule. |
@@ -155,8 +130,6 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_severity`](#datadog_severity) | A case severity is not one of Datadog's five statuses. |
 | [`datadog_signal_group_by`](#datadog_signal_group_by) | A `signal.group_by` field is in no query's `group_by`. |
 | [`datadog_site`](#datadog_site) | A tenant's `site` is not a Datadog site, and no `api_url` is set. |
-| [`datadog_slash_regex`](#datadog_slash_regex) | A Datadog search value is written as a regular expression (`/ab+c/`): the search syntax has none, so it is searched as that literal text. |
-| [`datadog_symbol_operator`](#datadog_symbol_operator) | `&&`, `||` or `!` stands as a Datadog search operator: Datadog reads them as AND, OR and NOT, but its docs list them as characters to escape; write AND, OR or NOT. |
 | [`datadog_tag`](#datadog_tag) | A tag Datadog would refuse. |
 | [`datadog_tenant_unauthorized`](#datadog_tenant_unauthorized) | Datadog refused the tenant's API or application key. |
 | [`datadog_tenant_unreachable`](#datadog_tenant_unreachable) | The Datadog tenant did not answer. |
@@ -164,8 +137,6 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_third_party_cases_kept`](#datadog_third_party_cases_kept) | A Datadog rule that is no longer `third_party` still holds its old third-party cases. |
 | [`datadog_unescaped_colon`](#datadog_unescaped_colon) | A Datadog search value holds an unescaped `:`, which Datadog refuses: only a field's `:` stands unescaped; escape it (`\:`). |
 | [`datadog_unescaped_special`](#datadog_unescaped_special) | A Datadog search term holds an unescaped `!`, or a value starts with an unescaped `-`, which Datadog reads as an exclusion: escape it with `\`. |
-| [`datadog_unknown_attribute`](#datadog_unknown_attribute) | A Datadog search field is a dotted bare key, searched as a tag, where an `@attribute` was probably meant. |
-| [`datadog_wildcard_in_phrase`](#datadog_wildcard_in_phrase) | A `*` or `?` touches a word inside a quoted phrase, where it is a literal character, not a wildcard: the phrase never matches what it seems to. |
 | [`datadog_window_order`](#datadog_window_order) | The signal durations do not fit the window: `detection.window` is longer than `signal.keep_alive` or `signal.max_duration`, `signal.keep_alive` is longer than `signal.max_duration`, or a threshold window of `0` keeps a signal open. |
 | [`defender_output_columns`](#defender_output_columns) | A Defender custom detection must return the columns Defender requires. |
 | [`deploy_bulk_refused`](#deploy_bulk_refused) | `deploy` would change more rules on a tenant than `max_changed_rules` allows, and was not asked to. |
@@ -178,36 +149,13 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`duplicate_id`](#duplicate_id) | Two object files carry the same UUID. |
 | [`duplicate_name`](#duplicate_name) | Two `sharing.toml` blocks share a name. |
 | [`duplicate_signal`](#duplicate_signal) | An entry of `objective.signals` on an `objective::1.1` document binds a signal (`reuse`) that an earlier binding of the same objective already names. |
-| [`ecs_type_mismatch`](#ecs_type_mismatch) | The operation cannot apply to the field's type, from ECS or from the columns visibility.toml declares for the index. |
-| [`ecs_unexpected_event_type`](#ecs_unexpected_event_type) | The `event.type` value is not one the Elastic Common Schema expects for the `event.category` the same query selects. |
-| [`ecs_unknown_field`](#ecs_unknown_field) | The field is not in the Elastic Common Schema, on indices that use it, nor declared for the index in visibility.toml; ECS allows custom fields. |
-| [`ecs_unknown_value`](#ecs_unknown_value) | The value is a near miss of one the Elastic Common Schema allows for the field, such as `event.category`, on indices that use it. |
-| [`elastic_dataset_not_declared`](#elastic_dataset_not_declared) | The index pattern is not one the workspace declares in visibility.toml. |
 | [`engine_unavailable`](#engine_unavailable) | The analysis engine (the Rust module compiled into opentide) does not load, so the command cannot check queries or serve the language server. |
-| [`eql_argument_type`](#eql_argument_type) | A literal has a type the EQL verifier rejects in this position. |
-| [`eql_case_sensitive`](#eql_case_sensitive) | The comparison is case-sensitive; the case-insensitive form may be meant. |
-| [`eql_expression_depth`](#eql_expression_depth) | The expression nests deeper than Elasticsearch accepts. |
-| [`eql_field_comparison`](#eql_field_comparison) | Both sides of a comparison read fields, which EQL does not support. |
 | [`eql_function_arity`](#eql_function_arity) | An EQL function is called with the wrong number of arguments. |
-| [`eql_literal_wildcard`](#eql_literal_wildcard) | A wildcard character is compared literally; use : or like for a pattern. |
-| [`eql_maxspan_lookback`](#eql_maxspan_lookback) | A sequence maxspan is longer than the rule's lookback. |
-| [`eql_maxspan_missing`](#eql_maxspan_missing) | A sequence has no maxspan, so partial sequences are held until they expire. |
 | [`eql_maxspan_unit`](#eql_maxspan_unit) | A sequence maxspan uses a unit Elasticsearch does not accept. |
-| [`eql_maxspan_window`](#eql_maxspan_window) | A sequence maxspan is longer than the rule's interval plus lookback, so the rule cannot see whole sequences. |
-| [`eql_nested_comment`](#eql_nested_comment) | Elasticsearch nests /* */ comments; the comment ends later than it looks. |
 | [`eql_not_boolean`](#eql_not_boolean) | A string or number literal is used as a condition. |
 | [`eql_parse_error`](#eql_parse_error) | The EQL query does not parse. |
-| [`eql_regex`](#eql_regex) | The regular expression trips a Lucene RegExp pitfall. |
-| [`eql_runs_ignored`](#eql_runs_ignored) | A decimal runs count is truncated by Elasticsearch. |
 | [`eql_unknown_function`](#eql_unknown_function) | The EQL function is not in the Elasticsearch function catalog. |
 | [`eql_unsupported`](#eql_unsupported) | Elasticsearch EQL does not support this construct (pipes, relationships, ...). |
-| [`eql_until_term`](#eql_until_term) | runs or a missing-event term ![ ] is not allowed on until. |
-| [`esql_expression_depth`](#esql_expression_depth) | The expression nests deeper than Elasticsearch accepts. |
-| [`esql_group_by_column`](#esql_group_by_column) | A suppression group_by field is not a column the ES|QL query returns. |
-| [`esql_metadata_id`](#esql_metadata_id) | A non-aggregating ES|QL rule query has no METADATA _id, so alerts cannot be deduplicated. |
-| [`esql_parse_error`](#esql_parse_error) | The ES|QL query does not parse. |
-| [`esql_pattern`](#esql_pattern) | A LIKE or RLIKE pattern escapes or matches differently than it reads. |
-| [`esql_unavailable`](#esql_unavailable) | The command, function or form is missing or in preview on a targeted stack version. |
 | [`esql_unknown_command`](#esql_unknown_command) | The ES|QL command is not one Elasticsearch knows. |
 | [`esql_unknown_function`](#esql_unknown_function) | The ES|QL function is not in the Elasticsearch function catalog. |
 | [`esql_unknown_type`](#esql_unknown_type) | The ::type cast names a type no Elasticsearch release can cast to. |
@@ -218,7 +166,6 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`exabeam_context_table_or`](#exabeam_context_table_or) | An Exabeam context table lookup is under OR; lookups combine with AND or AND NOT only. |
 | [`exabeam_context_table_trigger`](#exabeam_context_table_trigger) | A sequence whose query looks a value up in a context table has a threshold. |
 | [`exabeam_correlation`](#exabeam_correlation) | An Exabeam block with two or more sequences has no `correlation`, or one with a single sequence has one. |
-| [`exabeam_correlation_window`](#exabeam_correlation_window) | `correlation.within` is not more than the time the ordered sequences need. |
 | [`exabeam_create_no_id`](#exabeam_create_no_id) | Exabeam answered a create without a rule UUID. |
 | [`exabeam_create_unconfirmed`](#exabeam_create_unconfirmed) | An Exabeam create got no answer, or a server error, so it may or may not have happened. |
 | [`exabeam_duration`](#exabeam_duration) | A duration is not a whole number and a unit its field takes, or `delay` is outside 7 to 180 minutes. |
@@ -232,22 +179,17 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`exabeam_group_by`](#exabeam_group_by) | A `group_by` is not a list of one to three distinct field names. |
 | [`exabeam_group_by_column`](#exabeam_group_by_column) | An Exabeam selected column is neither in GROUP-BY nor aggregated. |
 | [`exabeam_group_by_select_star`](#exabeam_group_by_select_star) | An Exabeam GROUP-BY is combined with SELECT *. |
-| [`exabeam_implicit_and`](#exabeam_implicit_and) | Two Exabeam terms, not both free text, stand side by side and are read as AND; write AND. |
 | [`exabeam_implicit_operator`](#exabeam_implicit_operator) | An Exabeam NOT stands between two terms with no AND or OR before it, which Exabeam calls invalid; write AND NOT or OR NOT. |
 | [`exabeam_ipv6_range`](#exabeam_ipv6_range) | An Exabeam range or CIDR block holds an IPv6 address; Exabeam ranges are IPv4 only. |
 | [`exabeam_keyword_case`](#exabeam_keyword_case) | An Exabeam clause keyword, aggregation or RGX_EXTRACT is in mixed case; write it all upper or all lower case. |
 | [`exabeam_leading_slash`](#exabeam_leading_slash) | An Exabeam query cannot start with /. |
-| [`exabeam_legacy_regex`](#exabeam_legacy_regex) | An Exabeam value between slashes may be read as a regular expression; write RGX("...") for a pattern, or drop the slashes for a path. |
-| [`exabeam_mixed_boolean`](#exabeam_mixed_boolean) | Exabeam AND and OR are mixed at one level without parentheses; Exabeam does not document their precedence. |
 | [`exabeam_name_conflict`](#exabeam_name_conflict) | An Exabeam rule with the block's name already exists, so deploy did not create a second one. |
 | [`exabeam_name_duplicate`](#exabeam_name_duplicate) | Two enabled Exabeam blocks resolve to the same Exabeam rule name. |
 | [`exabeam_name_length`](#exabeam_name_length) | The Exabeam rule name is longer than 128 characters. |
 | [`exabeam_not_equal`](#exabeam_not_equal) | Exabeam filters have no != operator; write NOT field:value. |
 | [`exabeam_outcome`](#exabeam_outcome) | The block `outcome` is not `alert`, `case` or `none`. |
-| [`exabeam_outcome_silent`](#exabeam_outcome_silent) | An Exabeam block has `outcome: none` and no `email`, so nobody is told when it triggers. |
 | [`exabeam_parse_error`](#exabeam_parse_error) | The Exabeam query does not parse: an unterminated string, an unbalanced bracket, a missing operand, an empty sequence query, or a comparison with a non-number. |
 | [`exabeam_pipe_limit`](#exabeam_pipe_limit) | An Exabeam query has more than five pipes. |
-| [`exabeam_pipe_misuse`](#exabeam_pipe_misuse) | An Exabeam statement after a pipe follows no SELECT or uses none of its columns; write one query with AND or WHERE. |
 | [`exabeam_range`](#exabeam_range) | The Exabeam range or CIDR block is invalid: a bound that is not a number, IPv4 address, datetime or *, mixed kinds, low above high, two open bounds, mismatched brackets, or a bad network. |
 | [`exabeam_regex`](#exabeam_regex) | The Exabeam regular expression is not valid RE2: a syntax error, a back-reference, look-around, an atomic group or a possessive quantifier. |
 | [`exabeam_request_failed`](#exabeam_request_failed) | An Exabeam call for one rule failed. |
@@ -264,19 +206,13 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`exabeam_schedule_retained`](#exabeam_schedule_retained) | The Exabeam rule keeps a schedule the block no longer sets. |
 | [`exabeam_sequences`](#exabeam_sequences) | An Exabeam block has no sequences, or a sequence has no query. |
 | [`exabeam_severity`](#exabeam_severity) | The block `severity` is not `none`, `low`, `medium`, `high` or `critical`. |
-| [`exabeam_single_group`](#exabeam_single_group) | Parentheses hold a single Exabeam expression, which the Search guide calls an error; drop them. |
-| [`exabeam_string_field_number`](#exabeam_string_field_number) | An unquoted number is matched against a field the Exabeam Common Information Model types as a string; Exabeam requires the number in double quotes. |
 | [`exabeam_tenant_unauthorized`](#exabeam_tenant_unauthorized) | Exabeam refused the tenant's API key, so nothing more is sent to it. |
 | [`exabeam_tenant_unreachable`](#exabeam_tenant_unreachable) | An Exabeam tenant did not answer, so no rule deploys to it. |
 | [`exabeam_threshold_function`](#exabeam_threshold_function) | A threshold's `function` is not an Exabeam function, or its `field` is missing or blank. |
 | [`exabeam_threshold_operator`](#exabeam_threshold_operator) | A threshold's `operator` is not one its function takes. |
 | [`exabeam_threshold_value`](#exabeam_threshold_value) | A threshold's `value` does not have the shape its operator takes. |
 | [`exabeam_time_exact`](#exabeam_time_exact) | An Exabeam time field (time, approxLogTime, ingest_time, raw_log_time) is matched with an exact value; Search matches time with a range only. |
-| [`exabeam_unknown_field`](#exabeam_unknown_field) | The field is not in Exabeam's Common Information Model, a platform field, a c_ or m_ field, or an AS name defined earlier in the query; a tenant's parsers may still define it. |
 | [`exabeam_unknown_function`](#exabeam_unknown_function) | The call is not an Exabeam function: RGX, RGXi, WLD and WLDi in a filter, an aggregation or RGX_EXTRACT in SELECT. |
-| [`exabeam_unknown_value`](#exabeam_unknown_value) | An Exabeam `activity_type`, `subject` or `outcome` value is not one the Common Information Model lists. |
-| [`exabeam_unquoted_value`](#exabeam_unquoted_value) | An Exabeam field value is a bare word that is not a number, boolean, null, IP address or @field; Exabeam documents string values in double quotes. |
-| [`exabeam_wildcard_in_phrase`](#exabeam_wildcard_in_phrase) | A quoted Exabeam value with a space holds * or ?, which Exabeam does not expand inside a phrase. |
 | [`exclusion_adds_alerts`](#exclusion_adds_alerts) | An enabled, unexpired exclusion is on a rule whose form does not show that removing events can only remove alerts. An exclusion asks for fewer alerts, and on a rule that alerts because something is missing, too few or never seen before, it can raise one. |
 | [`exclusion_duplicate`](#exclusion_duplicate) | Two exclusions have the same `name`, so a finding or a deployment record could not say which one it means: twice in one block's `exclusions`, twice in one `exclusions.toml`, or in a block and in an entry of the file that targets it. |
 | [`exclusion_expired`](#exclusion_expired) | An exclusion's `expires` is past, so it is no longer applied: the next deploy of the rule sends the query without it. |
@@ -301,33 +237,16 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`falco_bare_list_operand`](#falco_bare_list_operand) | In a Sysdig rule of source `k8s_audit`, `in`, `intersects` or `pmatch` takes a bare word or list name instead of a list in parentheses: libsinsp accepts it, but Sysdig's `k8s_audit` validator refuses the rule at deploy. Write `in (create)`. |
 | [`falco_definition_cycle`](#falco_definition_cycle) | The `[[macros]]` and `[[lists]]` entries of `platforms/sysdig.toml` name each other in a cycle on a tenant. |
 | [`falco_definition_name`](#falco_definition_name) | A Falco macro's or list's name is not a Falco identifier. |
-| [`falco_deprecated_field`](#falco_deprecated_field) | A field Falco deprecates (`evt.dir`, `evt.latency`): it no longer carries the value it used to. |
-| [`falco_exception`](#falco_exception) | A rule exception Falco refuses: comparison operators, field and value counts, or a value the field's type cannot hold. |
 | [`falco_field_argument`](#falco_field_argument) | A known Falco field is used with an argument it refuses, or without one it requires (libsinsp's field rules: `proc.aname[N]` takes an index, `evt.arg.NAME` an event argument). |
-| [`falco_field_as_value`](#falco_field_as_value) | A constant value that is a field name: compare with `val(field)` to read the field. |
 | [`falco_invalid_regex`](#falco_invalid_regex) | The `regex` pattern does not compile. |
 | [`falco_misplaced_list`](#falco_misplaced_list) | A list is used where its expansion breaks the condition: as a macro, or as a single value; a list belongs inside a value list, `in (name)`. |
 | [`falco_modifier_unsupported`](#falco_modifier_unsupported) | An operator modifier (`anyof`, `allof`, `oneof`) in a Sysdig rule: none of Sysdig's validators parses one, so Sysdig refuses the rule. Write `in (...)`, or expand the comparison with `or` or `and`. |
-| [`falco_newer_syntax`](#falco_newer_syntax) | Syntax that only recent libsinsp releases parse (operator modifiers, `join`, `concat`, `getopt`, transformer arguments); an older Falco or Sysdig agent refuses the rule. |
-| [`falco_no_evttype`](#falco_no_evttype) | The rule cannot be narrowed to a few event types (`evt.type`), so it runs on every event; Falco and Sysdig warn about the performance penalty. |
 | [`falco_operator_type`](#falco_operator_type) | The operator does not apply to the field's type (libsinsp `flt_is_comparable`); Falco refuses to load the rule. |
-| [`falco_output_syntax`](#falco_output_syntax) | The output template does not format: a `%` at the end, a length with no field, or a token that is no field or transformer. |
 | [`falco_parse_error`](#falco_parse_error) | The Falco condition does not parse. |
-| [`falco_regex_simple`](#falco_regex_simple) | A `regex` check a plain operator (`=`, `contains`, `startswith`, `endswith`) could make, which libsinsp warns about: regex is the slowest check. |
 | [`falco_rhs_field`](#falco_rhs_field) | A field cannot be compared with another field here (`val(...)` or a transformer on the right): not with `pmatch` or `regex`, not on networks, not on fields that refuse it, and only between fields of the same type. |
 | [`falco_transformer`](#falco_transformer) | A field transformer cannot apply here: the field's type, a field that refuses transformers, or the arguments of `join`, `concat`, or `getopt`. |
-| [`falco_transformer_as_value`](#falco_transformer_as_value) | A constant value that looks like a transformer call, compared as text. |
-| [`falco_unknown_event`](#falco_unknown_event) | The event type is not in the driver's event table nor a syscall name; libsinsp refuses it. |
-| [`falco_unknown_field`](#falco_unknown_field) | The field is not one Falco or its plugins define for the rule's event source; in a Sysdig rule, not one Sysdig serves for the block's source. A warning where Sysdig runs no field validator for the source (`azure_platformlogs`). |
-| [`falco_unknown_list`](#falco_unknown_list) | The name after a list operator, without parentheses, is not a list of the block or of the Falco default rules, so it is compared as a single value. With a committed Sysdig snapshot (`opentide sync sysdig`) a list name, bare or inside parentheses, must be a list of the block or of each tenant's snapshot, and one a tenant lacks is an error that names it. |
-| [`falco_unknown_macro`](#falco_unknown_macro) | The name is not a macro of the block or of the Falco default rules; the tenant may define it, as Sysdig does for its managed macros. With a committed Sysdig snapshot (`opentide sync sysdig`) the name must be a macro of the block or of each tenant's snapshot, and one a tenant lacks is an error that names it. |
-| [`falco_unknown_rule`](#falco_unknown_rule) | A tuning (`append_to_rule`) names a rule the Falco default rules do not define: Falco refuses the append, and on Sysdig the tenant must have that rule. |
 | [`falco_unknown_source`](#falco_unknown_source) | Reserved: an event source the engine had no field catalogue for. No longer reported, since every source a Sysdig custom rule may name has one; an unknown source is `sysdig_source_unknown`. |
-| [`falco_unsafe_na_check`](#falco_unsafe_na_check) | A `ka.` or `jevt.` field compared with `<NA>`, which Falco warns about: the field may hold that text. |
-| [`falco_value_type`](#falco_value_type) | The value cannot be parsed as the field's type (a number, `true` or `false`, an IP address or network, a hex string for `bcontains`); Falco refuses to load the rule. |
 | [`file_not_found`](#file_not_found) | A `--file` path names a file that does not exist, so it was not validated. |
-| [`filename_mismatch`](#filename_mismatch) | An object file's name is not the stem `lint.toml` `[filenames].style` (or its kind's `[filenames.<kind>].style`) asks for: `slugify(name)` by default. |
-| [`filename_pattern`](#filename_pattern) | An object file's name does not match the regular expression `lint.toml` sets for it. |
 | [`filename_slug`](#filename_slug) | Retired in opentide 0.24.0; `opentide lint` reports a file name that is not the object's as `filename_mismatch`. |
 | [`git`](#git) | git is on `PATH`. |
 | [`git_repository`](#git_repository) | The workspace is in a git repository, and its default branch (`origin/HEAD`). |
@@ -338,17 +257,14 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`google_secops_credentials_missing`](#google_secops_credentials_missing) | opentide has no usable Google credentials for a Google SecOps tenant. |
 | [`google_secops_delete_refused`](#google_secops_delete_refused) | Google SecOps refused to delete a rule, so deploy archived it. |
 | [`google_secops_deployment_failed`](#google_secops_deployment_failed) | A Google SecOps rule exists, but its run state could not be set. |
-| [`google_secops_live_frequency_unavailable`](#google_secops_live_frequency_unavailable) | A Google SecOps rule with two or more event variables asks for `run_frequency: LIVE`. |
 | [`google_secops_meta_key`](#google_secops_meta_key) | A Google SecOps block's `meta` holds a key deploy cannot write. |
 | [`google_secops_name_duplicate`](#google_secops_name_duplicate) | Two enabled Google SecOps blocks resolve to one YARA-L rule name. |
 | [`google_secops_request_failed`](#google_secops_request_failed) | A Chronicle API request for one Google SecOps rule failed. |
-| [`google_secops_risk_score_missing`](#google_secops_risk_score_missing) | A Google SecOps rule's `outcome` assigns no `$risk_score`. |
 | [`google_secops_rule_adopted`](#google_secops_rule_adopted) | A Google SecOps rule that carries the rule's opentide marker was found and adopted: its id is recorded. |
 | [`google_secops_rule_compilation_failed`](#google_secops_rule_compilation_failed) | Google reports that a deployed Google SecOps rule no longer compiles. |
 | [`google_secops_rule_conflict`](#google_secops_rule_conflict) | A Google SecOps rule changed between deploy's read and its update. |
 | [`google_secops_rule_duplicated`](#google_secops_rule_duplicated) | Several Google SecOps rules carry the rule's opentide marker, so deploy cannot tell which one is the rule. |
 | [`google_secops_rule_execution_limited`](#google_secops_rule_execution_limited) | Google reports that it limits or pauses a Google SecOps rule's runs. |
-| [`google_secops_rule_id_literal`](#google_secops_rule_id_literal) | A Google SecOps rule matches a producer rule by a literal `ru_…` id. |
 | [`google_secops_rule_lookup_failed`](#google_secops_rule_lookup_failed) | The instance's Google SecOps rules could not be listed to look the rule up by its opentide marker, so nothing was written. |
 | [`google_secops_rule_missing`](#google_secops_rule_missing) | The Google SecOps rule a binding names no longer exists, and the rule is being retired. |
 | [`google_secops_rule_name`](#google_secops_rule_name) | A Google SecOps block's `name` is not a YARA-L rule name. |
@@ -362,15 +278,12 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`google_secops_verify_failed`](#google_secops_verify_failed) | Google SecOps does not compile a rule, so deploy neither creates nor updates it. |
 | [`graylog_aggregation`](#graylog_aggregation) | A Graylog aggregation condition does not parse, or a call has the wrong arguments. |
 | [`graylog_alias_unknown`](#graylog_alias_unknown) | A Graylog block names a stream or notification alias the tenant does not define. |
-| [`graylog_all_streams`](#graylog_all_streams) | A Graylog definition names no stream, so it searches every stream. |
-| [`graylog_analyzed_field`](#graylog_analyzed_field) | A regex, wildcard or range applies to Graylog's analysed message field. |
 | [`graylog_create_unconfirmed`](#graylog_create_unconfirmed) | A Graylog create got no answer, so the definition may exist without a binding. |
 | [`graylog_definition_immutable`](#graylog_definition_immutable) | Graylog refuses to change or delete an event definition outside the default scope. |
 | [`graylog_definition_in_use`](#graylog_definition_in_use) | Graylog refuses to delete an event definition another one depends on. |
 | [`graylog_definition_invalid`](#graylog_definition_invalid) | Graylog refused an event definition, naming the fields at fault. |
 | [`graylog_definition_missing`](#graylog_definition_missing) | The recorded Graylog event definition was gone when deploy came to disable it. |
 | [`graylog_definition_recreated`](#graylog_definition_recreated) | The recorded Graylog event definition was gone, so deploy created it again. |
-| [`graylog_double_backslash`](#graylog_double_backslash) | A Graylog query holds four backslashes in a row. |
 | [`graylog_event_field`](#graylog_event_field) | A Graylog event field has an invalid name or value. |
 | [`graylog_event_key`](#graylog_event_key) | A Graylog event_key item is not an event field of the block. |
 | [`graylog_event_limit`](#graylog_event_limit) | A Graylog block's event_limit is out of range, or set on an aggregation. |
@@ -381,21 +294,17 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`graylog_list_shape`](#graylog_list_shape) | A Graylog list field is not a string or a list of distinct, non-blank strings. |
 | [`graylog_notification_unchecked`](#graylog_notification_unchecked) | Deploy could not read a notification a Graylog event definition names, so nothing checked that it exists. |
 | [`graylog_open_range`](#graylog_open_range) | A Graylog range has an open end, which Graylog's validator refuses. |
-| [`graylog_overlapping_window`](#graylog_overlapping_window) | A Graylog filter searches a window longer than its interval. |
 | [`graylog_priority`](#graylog_priority) | A Graylog block's priority is not one of Graylog's priorities. |
 | [`graylog_priority_collapsed`](#graylog_priority_collapsed) | Graylog before 7.1 has no Informational priority: the definition is sent as Low. |
 | [`graylog_query_blank`](#graylog_query_blank) | A Graylog block has no query, or an empty one. |
 | [`graylog_query_invalid`](#graylog_query_invalid) | Graylog refused a query, so deploy saved nothing. |
 | [`graylog_query_warning`](#graylog_query_warning) | Graylog has a reservation about a query. |
-| [`graylog_regex_operator`](#graylog_regex_operator) | A Graylog regex holds a character Lucene reads as a regex operator. |
-| [`graylog_regex_quote`](#graylog_regex_quote) | A Graylog regex holds an unescaped double quote. |
 | [`graylog_regex_unsupported`](#graylog_regex_unsupported) | A Graylog regex uses syntax Lucene's regex engine does not have. |
 | [`graylog_request_failed`](#graylog_request_failed) | A Graylog request failed for a reason the failure table does not name. |
 | [`graylog_rule_adopted`](#graylog_rule_adopted) | A Graylog rule with no recorded id was found on the tenant by its opentide marker, and adopted: its id is recorded. |
 | [`graylog_rule_duplicated`](#graylog_rule_duplicated) | More than one of the tenant's event definitions carries a rule's opentide marker: deploy cannot tell which one is the rule, and writes nothing. |
 | [`graylog_rule_lookup_failed`](#graylog_rule_lookup_failed) | Listing the tenant's event definitions to find a Graylog rule by its opentide marker failed, so nothing was created. |
 | [`graylog_schedule`](#graylog_schedule) | A Graylog block's schedule is invalid. |
-| [`graylog_schema_field`](#graylog_schema_field) | A field in a Graylog query is one letter away from a field of the Graylog Schema, or the field in another case, and is not that field. |
 | [`graylog_tenant_unauthorized`](#graylog_tenant_unauthorized) | A Graylog tenant refused the access token. |
 | [`graylog_tenant_unreachable`](#graylog_tenant_unreachable) | A Graylog tenant did not answer. |
 | [`graylog_title_duplicate`](#graylog_title_duplicate) | Two enabled Graylog blocks resolve to one event definition title. |
@@ -403,7 +312,6 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`graylog_value_type`](#graylog_value_type) | A query compares a Graylog field with a value of the wrong type. |
 | [`graylog_version_unsupported`](#graylog_version_unsupported) | A Graylog tenant runs a version opentide does not deploy to. |
 | [`graylog_version_vulnerable`](#graylog_version_vulnerable) | A Graylog tenant runs a version affected by the access-token revocation flaw. |
-| [`harfanglab_block_not_stable`](#harfanglab_block_not_stable) | A HarfangLab block blocks or quarantines, but its maturity is not `Stable`, so the agent only alerts. |
 | [`harfanglab_rule_adopted`](#harfanglab_rule_adopted) | A HarfangLab YARA file that carries the rule's marker was found and adopted: its id is recorded. |
 | [`harfanglab_rule_duplicated`](#harfanglab_rule_duplicated) | Several HarfangLab YARA files carry the rule's marker, so deploy cannot tell which one is the rule. |
 | [`harfanglab_rule_kind`](#harfanglab_rule_kind) | A HarfangLab block sets both sigma and yara; a block is one kind. |
@@ -416,9 +324,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`harfanglab_source_id_deprecated`](#harfanglab_source_id_deprecated) | A HarfangLab tenant's `[tenants.setup]` still sets `source_id`, which `sigma_source_id` and `yara_source_id` replace. |
 | [`harfanglab_source_missing`](#harfanglab_source_missing) | `opentide doctor --live` found that a HarfangLab tenant setup names a source that is not on the tenant, or is a source of the other kind. |
 | [`harfanglab_source_unchecked`](#harfanglab_source_unchecked) | `opentide doctor --live` could not check a source a HarfangLab tenant setup names. |
-| [`harfanglab_unknown_setting`](#harfanglab_unknown_setting) | A HarfangLab `action`, `maturity` or `confidence` is not a word opentide knows, so the rule deploys with another one. |
 | [`harfanglab_write_unconfirmed`](#harfanglab_write_unconfirmed) | `opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files. |
-| [`harfanglab_yara_context`](#harfanglab_yara_context) | A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses. |
 | [`harfanglab_yara_form`](#harfanglab_yara_form) | A HarfangLab yara object sets signature together with decomposed keys (meta, strings, condition or imports). |
 | [`harfanglab_yara_import`](#harfanglab_yara_import) | A decomposed HarfangLab YARA imports entry is not a module the YARA language knows. |
 | [`harfanglab_yara_os`](#harfanglab_yara_os) | A decomposed HarfangLab YARA meta.os system is not Windows, MacOS or Linux (spelled so; a value may join several with commas and no blanks), or the list is empty or names a system twice. |
@@ -435,36 +341,15 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`issues_found`](#issues_found) | The command ran and failed on what it found. |
 | [`kql_asim_parameter`](#kql_asim_parameter) | An ASIM parser is called with a misspelling of one of its parameters, or with a value of the wrong type. |
 | [`kql_control_command_unsupported`](#kql_control_command_unsupported) | A KQL control command (.show, .create, ...) is not a detection query; rules cannot run it. |
-| [`kql_deprecated_function`](#kql_deprecated_function) | The KQL function is a deprecated alias; Microsoft Learn names its replacement. |
-| [`kql_deprecated_operator`](#kql_deprecated_operator) | The KQL scalar operator is a legacy spelling (containscs); use the current name (contains_cs). |
-| [`kql_function_unavailable`](#kql_function_unavailable) | A KQL query calls a function that exists in another product's dialect, not in this one: a Microsoft Defender advanced hunting function in a Microsoft Sentinel query. |
-| [`kql_join_summarize_before_project`](#kql_join_summarize_before_project) | A `join` runs while the pipeline it sits in still carries every column, and a later `project` would have narrowed it. |
 | [`kql_parse_error`](#kql_parse_error) | The KQL query does not parse. |
-| [`kql_render_not_valid`](#kql_render_not_valid) | render draws a chart; it has no effect in a detection rule. |
 | [`kql_rule_search_star`](#kql_rule_search_star) | A Microsoft Sentinel analytics rule's query contains `search *`, which Microsoft does not allow in a scheduled rule. |
 | [`kql_rule_too_long`](#kql_rule_too_long) | A Microsoft Sentinel analytics rule's query is longer than the 10,000 characters Microsoft allows. |
 | [`kql_rule_union_star`](#kql_rule_union_star) | A Microsoft Sentinel analytics rule's query contains `union *`, which Microsoft does not allow in a scheduled rule. |
 | [`kql_table_misspelt`](#kql_table_misspelt) | A KQL table is not one the engine knows or the workspace declares, but is a near miss of one that is (one edit for a name of up to seven characters, two for a longer one, and not a custom `_CL` table): most likely a typo, unless the workspace saved a function of that name. |
-| [`kql_table_not_declared`](#kql_table_not_declared) | The table is one the engine knows for the platform, but no log source of the workspace declares it in visibility.toml. |
 | [`kql_type_mismatch`](#kql_type_mismatch) | The operator cannot apply to the column's documented or declared type. |
 | [`kql_unknown_column`](#kql_unknown_column) | The column is not in the documented schema of the table or ASIM parser it comes from, or in the columns visibility.toml declares for the table. |
 | [`kql_unknown_function`](#kql_unknown_function) | The KQL function is not in the Kusto function catalog. |
 | [`kql_unknown_operator`](#kql_unknown_operator) | The KQL tabular operator is not one Kusto knows. |
-| [`kql_unknown_table`](#kql_unknown_table) | The table is neither one the engine knows for the platform nor one the workspace declares in visibility.toml: a warning under Sentinel, whose workspaces hold tables no catalog lists; an error under Defender's advanced hunting schema. Declaring it in visibility.toml makes it known. |
-| [`kql_unknown_value`](#kql_unknown_value) | A string compared with an ASIM column that has enumerated values is not one of them. |
-| [`kql_unscoped_search`](#kql_unscoped_search) | search without a table scans every table in the workspace. |
-| [`kql_unscoped_union`](#kql_unscoped_union) | union * or an unscoped union reads every table. |
-| [`kql_where_not_first`](#kql_where_not_first) | A filter comes after a more expensive operator; filtering first scans fewer rows. |
-| [`kql_wildcard_table`](#kql_wildcard_table) | A wildcard table name reads every matching table. |
-| [`kuery_escape`](#kuery_escape) | A character needs escaping in Kibana KQL (kuery). |
-| [`kuery_free_text`](#kuery_free_text) | A value with no field searches every field. |
-| [`kuery_looks_like_lucene`](#kuery_looks_like_lucene) | The query reads like Lucene; language: lucene may be meant. |
-| [`kuery_lucene_syntax`](#kuery_lucene_syntax) | Lucene syntax inside a Kibana KQL (kuery) query. |
-| [`kuery_mixed_operators`](#kuery_mixed_operators) | `and` and `or` are mixed without parentheses in the string of `KQL()`, and Elasticsearch groups them otherwise than Kibana. |
-| [`kuery_parse_error`](#kuery_parse_error) | The Kibana KQL (kuery) query does not parse. |
-| [`kuery_question_mark`](#kuery_question_mark) | ? is a literal in Kibana KQL (kuery), not a single-character wildcard. |
-| [`kuery_quoted_wildcard`](#kuery_quoted_wildcard) | A wildcard inside quotes is a literal * in Kibana KQL (kuery). |
-| [`kuery_range_type`](#kuery_range_type) | A range compares a value of the wrong type. |
 | [`lint_code_twice`](#lint_code_twice) | One `lint.toml` sets a code in `[codes]` and again in the `codes` of its check. |
 | [`lint_code_without_effect`](#lint_code_without_effect) | `lint.toml` sets the level of a code that no lint reports: the setting loads and changes nothing. |
 | [`lint_duplicate_name`](#lint_duplicate_name) | Two `[[overrides]]` entries of one `lint.toml` have the same `name`. |
@@ -474,29 +359,13 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`lint_unknown_code`](#lint_unknown_code) | A table of levels in `lint.toml` names something that is no code and no group of lints, or a code under the table of another check. |
 | [`lint_unknown_key`](#lint_unknown_key) | `lint.toml` has a table, a key or a condition that it does not take. |
 | [`lint_unknown_selector`](#lint_unknown_selector) | The `conditions` of an `[[overrides]]` entry of `lint.toml` name a platform, tenant, status, severity, kind or use that does not exist. |
-| [`lookback_long`](#lookback_long) | The Elastic rule's lookback exceeds an hour; it is added to the interval, not the whole window. |
-| [`lookback_zero`](#lookback_zero) | The Elastic rule's lookback is zero, so events that arrive late are missed. |
 | [`lsp_catalog`](#lsp_catalog) | opentide can generate the language server's catalog for this workspace, and a committed copy is current. |
-| [`lucene_bare_term`](#lucene_bare_term) | A term with no field searches every field. |
-| [`lucene_elasticsearch_only`](#lucene_elasticsearch_only) | The syntax works in Elasticsearch but not in Carbon Black Cloud. |
-| [`lucene_escape`](#lucene_escape) | A character needs escaping in Lucene. |
-| [`lucene_fuzzy`](#lucene_fuzzy) | Elasticsearch accepts only 0, 1, 2 or AUTO as a fuzziness. |
-| [`lucene_kuery_syntax`](#lucene_kuery_syntax) | Kibana KQL (kuery) syntax inside a Lucene query. |
-| [`lucene_looks_like_kuery`](#lucene_looks_like_kuery) | The query reads like Kibana KQL (kuery); language: kuery may be meant. |
-| [`lucene_lowercase_operator`](#lucene_lowercase_operator) | Lucene operators are upper case; lowercase and/or/not are search terms. |
-| [`lucene_mixed_operators`](#lucene_mixed_operators) | AND and OR mixed without parentheses do not bind as they read. |
 | [`lucene_parse_error`](#lucene_parse_error) | The Lucene query does not parse. |
-| [`lucene_range_operator`](#lucene_range_operator) | f:> 10 searches f for the text >; the value must follow the operator. |
-| [`lucene_regexp`](#lucene_regexp) | The /regexp/ body is rejected by, or too costly for, Lucene's RegExp. |
-| [`lucene_unescaped_slash`](#lucene_unescaped_slash) | An unescaped / starts a regular expression. |
 | [`max_tlp_unknown`](#max_tlp_unknown) | A `sharing.toml` block's `max_tlp` is not a TLP value. |
 | [`mcp_config`](#mcp_config) | An MCP configuration from `opentide setup mcp` runs `opentide mcp start`. Claude Desktop's configuration counts when its server's `OPENTIDE_REPO_ROOT` is this workspace. |
-| [`metadata_recommended`](#metadata_recommended) | An object has no `metadata.author` or `metadata.organisation`. |
 | [`microsoft_defender_action_kind`](#microsoft_defender_action_kind) | A key of a Microsoft Defender block's `actions` is not an automated action. |
 | [`microsoft_defender_action_target`](#microsoft_defender_action_target) | A Microsoft Defender automated action has no target, or a target is empty or names a field its action does not take. |
 | [`microsoft_defender_column`](#microsoft_defender_column) | A Microsoft Defender column name is blank or not a string. |
-| [`microsoft_defender_column_not_in_output`](#microsoft_defender_column_not_in_output) | A column a Microsoft Defender block names is not a column of its query's output. |
-| [`microsoft_defender_column_type`](#microsoft_defender_column_type) | A Microsoft Defender entity or action is mapped from a column that holds no identifier, name or address. |
 | [`microsoft_defender_custom_details`](#microsoft_defender_custom_details) | A Microsoft Defender block's `alert.custom_details` is not a mapping of non-blank names to result columns. |
 | [`microsoft_defender_custom_details_limit`](#microsoft_defender_custom_details_limit) | A Microsoft Defender block's `alert.custom_details` is past the limits Graph and Microsoft set. |
 | [`microsoft_defender_entity_identifier`](#microsoft_defender_entity_identifier) | A Microsoft Defender entity mapping sets more than the four identifier fields Graph accepts. |
@@ -504,12 +373,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`microsoft_defender_entity_mapping`](#microsoft_defender_entity_mapping) | A Microsoft Defender entity mapping is empty, is not a mapping, or names a field its kind does not have. |
 | [`microsoft_defender_frequency`](#microsoft_defender_frequency) | A Microsoft Defender block's `schedule.frequency` is not `NRT`, `<n>H` or `<n>D`. |
 | [`microsoft_defender_grouping`](#microsoft_defender_grouping) | A Microsoft Defender block's `alert.grouping` is not `alert_per_event` or `single_alert`. |
-| [`microsoft_defender_impacted_asset_identifier`](#microsoft_defender_impacted_asset_identifier) | A Microsoft Defender device or user mapping sets no strong identifier of its impacted asset. |
 | [`microsoft_defender_incident`](#microsoft_defender_incident) | A Microsoft Defender block's `incident` is not a mapping whose `exclude_from_correlation` is `true` or `false`. |
 | [`microsoft_defender_isolation_type`](#microsoft_defender_isolation_type) | A Microsoft Defender `isolate_devices` target's `isolation_type` is not `full` or `selective`. |
 | [`microsoft_defender_lookback`](#microsoft_defender_lookback) | A Microsoft Defender block's `schedule.lookback` is not a duration, is set on a near-real-time rule, is shorter than its frequency, or is over 30 days. |
-| [`microsoft_defender_no_entities`](#microsoft_defender_no_entities) | A Microsoft Defender block maps no entity. |
-| [`microsoft_defender_nrt_query`](#microsoft_defender_nrt_query) | A Microsoft Defender rule runs continuously (`frequency: NRT`), and its query is one Microsoft documents NRT cannot run. |
 | [`microsoft_defender_placeholder_limit`](#microsoft_defender_placeholder_limit) | A Microsoft Defender alert title or description references more than the three columns Graph accepts. |
 | [`microsoft_defender_required_columns`](#microsoft_defender_required_columns) | A Microsoft Defender query's output lacks a column a custom detection needs. |
 | [`microsoft_defender_route_not_found`](#microsoft_defender_route_not_found) | Graph answered `404` to a Microsoft Defender rule call, but not with its own not-found for the rule, so the rule was not read as gone or absent and nothing was written. |
@@ -518,7 +384,6 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`microsoft_defender_schema`](#microsoft_defender_schema) | A Microsoft Defender block's `schema` names another schema. |
 | [`microsoft_defender_scope`](#microsoft_defender_scope) | A Microsoft Defender block's `scope` is not a non-empty list of device group names. |
 | [`microsoft_defender_severity`](#microsoft_defender_severity) | A Microsoft Defender block's `alert.severity` is not one of opentide's five severities. |
-| [`microsoft_defender_unprojected_output`](#microsoft_defender_unprojected_output) | A Microsoft Defender query returns columns nothing in its block uses. |
 | [`microsoft_defender_xdr_schedule`](#microsoft_defender_xdr_schedule) | Retired in opentide 1.3.0; Graph accepts a frequency or lookback outside the ones Microsoft documents, so nothing reports one (microsoft-defender-1.0 1.6). |
 | [`missing_author`](#missing_author) | Retired in opentide 0.24.0; `opentide lint` reports a missing recommended metadata field as `metadata_recommended`. |
 | [`missing_field`](#missing_field) | A configuration file is missing a required key, once it is merged with the bundled file and the parent instance. |
@@ -528,9 +393,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`modifier_invalid_block`](#modifier_invalid_block) | A rule's block is invalid as a tenant receives it: a `[[modifiers]]` entry of the platform's file changes it into a block its model refuses, though the rule as written and the modifier on its own are both valid. The message ends with the tenants and the modifiers. |
 | [`modifier_legacy_syntax`](#modifier_legacy_syntax) | A platform file's `[[modifiers]]` entry has a `modifications` table, which opentide no longer reads. Nothing in it is applied. |
 | [`name_invalid`](#name_invalid) | A `sharing.toml` block name is not 1-64 lowercase letters, digits, `-` or `_`. |
-| [`name_missing`](#name_missing) | An object has no `name`, so lint cannot derive its file name. |
 | [`needs_human_decision`](#needs_human_decision) | `migrate` cannot finish a rewrite without a decision of yours: `migrate vocab-scope` left values that only a person can place, or an old exclusion entry needs an owner or an end. |
-| [`nested_object_file`](#nested_object_file) | A YAML file sits in a subfolder of an object folder, so it is not an object and no command reads it. |
 | [`no_tenant_reached`](#no_tenant_reached) | `validate query --live` sent no query, because no configured tenant takes the rules. |
 | [`not_a_configuration_file`](#not_a_configuration_file) | The file is not one opentide reads as configuration, or it has no configuration model to check it against. |
 | [`not_implemented`](#not_implemented) | The command is reserved and does nothing yet. |
@@ -542,7 +405,6 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`organisation_uuid_mismatch`](#organisation_uuid_mismatch) | The organisation configured for a sharing target is not the one its API key belongs to. |
 | [`path_exists`](#path_exists) | `opentide new` would write a file that already exists, and it never overwrites one. |
 | [`path_not_writable`](#path_not_writable) | `opentide new` could not create the folder or the file it scaffolds, because the operating system refused the write: a read-only checkout, a folder another user owns, or a full disk. |
-| [`placeholder`](#placeholder) | A value still holds the stand-in `opentide new` wrote for a required field nobody chose yet. |
 | [`platform_not_enabled`](#platform_not_enabled) | A rule has a block for a platform this workspace has not enabled, so it will not deploy there. |
 | [`platform_sdk`](#platform_sdk) | Each enabled platform's SDK imports. |
 | [`platforms_enabled`](#platforms_enabled) | Which platforms the workspace enables. |
@@ -554,14 +416,10 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`query_position_needs_platform`](#query_position_needs_platform) | A query on its own is to be checked as a rule's query, but no platform says whose rule block it is. |
 | [`query_rejected`](#query_rejected) | `validate query --live` failed because a tenant refused a rule's query as invalid. |
 | [`query_unverified`](#query_unverified) | `validate query --live` could not verify a query, because the tenant answered its check with a server error or a rate limit. |
-| [`recommended_field_missing`](#recommended_field_missing) | A field the templates ask for is missing; `opentide validate` accepts the object without it. |
 | [`reference_not_found`](#reference_not_found) | `--objective` or `--threat` names a UUID that no object in the catalogue carries. |
 | [`retired_configuration_file`](#retired_configuration_file) | A file or folder under `.opentide/configurations/` that opentide does not read. |
 | [`retract_unconfirmed`](#retract_unconfirmed) | `share retract` would delete a remote event, and was not confirmed. |
-| [`reviewed_before_modified`](#reviewed_before_modified) | A rule's `metadata.reviewed` date is earlier than its `metadata.modified` date: the rule changed after its last review. |
-| [`risk_band`](#risk_band) | The risk score is outside the band of the rule's severity. |
 | [`rule_status_unknown`](#rule_status_unknown) | A `sharing.toml` block lists a rule status your configuration does not declare. |
-| [`s1ql_all_field_search`](#s1ql_all_field_search) | `* contains …` or `* matches …` in an S1QL query: valid, but it searches every field, which is slow in a rule body. |
 | [`s1ql_ambiguous_hyphen`](#s1ql_ambiguous_hyphen) | A hyphen without spaces in a SentinelOne hunt joins names of which the query already uses one (`total-errors` after `total`), so SentinelOne cannot tell a name from a subtraction and refuses it (HTTP 400 `Identifier is ambiguous`). |
 | [`s1ql_any_quoted_field`](#s1ql_any_quoted_field) | A string literal in the field list of `any()` or `all()`, which SentinelOne refuses (HTTP 400 `Expected ")"`): the list takes bare field names, with an escaped space for a name that holds one. |
 | [`s1ql_anycase_eq`](#s1ql_anycase_eq) | `=:anycase` or `==:anycase` in an S1QL query, which matches nothing on a populated field: write `in:anycase ('value')`. |
@@ -573,28 +431,18 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`s1ql_contradiction`](#s1ql_contradiction) | An S1QL query ANDs one field with `=` to two different literals: no event carries both, so it matches nothing. Write `field in ('a', 'b')`. |
 | [`s1ql_dot_quote`](#s1ql_dot_quote) | A `columns`, `group` or `let` of a SentinelOne hunt names a field with a quoted key after a dot (`unmapped."user id"`), which SentinelOne refuses there (HTTP 400). |
 | [`s1ql_duplicate_let`](#s1ql_duplicate_let) | A `let` of a SentinelOne hunt defines a name that a `let` of the same pipeline has already defined, which SentinelOne refuses (HTTP 400 `duplicate definition of field`). |
-| [`s1ql_event_type_case`](#s1ql_event_type_case) | An S1QL `event.type` or `event.category` compared to a value that equals a documented one only without regard to case: `event.type` is matched exactly, so the rule matches nothing. |
-| [`s1ql_field_near_miss`](#s1ql_field_near_miss) | A field in an S1QL query that SentinelOne's documented schema does not list but is one edit (two for names of 16 characters or more) from one it does: a hint, since third-party sources carry fields of their own. |
 | [`s1ql_first_last_without_sort`](#s1ql_first_last_without_sort) | A `group` of a SentinelOne hunt uses `first()` or `last()` with no `sort` before it, which SentinelOne refuses (`requires a previous sort command`). |
-| [`s1ql_hyphen_field`](#s1ql_hyphen_field) | A hyphen without spaces joins two dotted field names into one name in an S1QL query (`a.b-c.d`), which is null when no such field exists: write `a.b - c.d` to subtract. |
 | [`s1ql_indexed_array`](#s1ql_indexed_array) | An indexed array field (`resources[0].name`, or the name quoted) in an S1QL query, which SentinelOne refuses (HTTP 400): use the `[*]` wildcard accessor. |
-| [`s1ql_legacy_operator`](#s1ql_legacy_operator) | An S1QL 1.0 operator (`ContainsCIS`, `StartsWithCIS`, `EndsWithCIS`, `RegExp`, `In Contains`, `In AnyCase`) in a 2.0 rule body, which SentinelOne accepts and never matches; `In (` is the 1.0 spelling of `in (` (warning). |
-| [`s1ql_literal_backslash`](#s1ql_literal_backslash) | A single backslash in an S1QL string literal that is not a `matches` pattern: the engine reads a backslash as an escape and drops it, so the value is not the path written. Double it, or use a raw string `r'…'`. |
 | [`s1ql_named_subquery`](#s1ql_named_subquery) | A `let`, a `columns` or a `group` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support. |
 | [`s1ql_nolimit_subquery`](#s1ql_nolimit_subquery) | A SentinelOne hunt has a `nolimit` and a membership subquery (`field in (filter | ...)`), which SentinelOne refuses together. |
 | [`s1ql_not_star`](#s1ql_not_star) | `field != *` in an S1QL query, which SentinelOne refuses (HTTP 400): absence is `!(field = *)`. |
 | [`s1ql_null_comparison`](#s1ql_null_comparison) | `field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body and in a hunt's filters before its first `limit`, `group` or `lookup` (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`. |
-| [`s1ql_ocsf_field`](#s1ql_ocsf_field) | A field path in an S1QL query is not an OCSF attribute path but is one edit from one: OCSF fixes its attribute names, so a misspelling never matches an OCSF-normalised event. |
-| [`s1ql_ocsf_value`](#s1ql_ocsf_value) | A literal compared with an OCSF enum attribute in an S1QL query (`severity_id`, `class_uid`, any `*_id`) is not one of the numbers OCSF defines for it, so no OCSF-normalised event carries it. |
 | [`s1ql_parse_error`](#s1ql_parse_error) | The S1QL query does not parse: an unbalanced bracket or parenthesis, a dangling operator, an empty group, a comparison with no right side, a list that holds a non-literal, an operator modifier the operator does not take, an unterminated string, a digit-led word that is not a number, or `->`. |
 | [`s1ql_pipe_in_rule`](#s1ql_pipe_in_rule) | A SentinelOne rule body holds a single `|`: a rule body is one filter expression, and the console refuses a pipeline (`Don't understand [|]`). |
 | [`s1ql_presence_in_expression`](#s1ql_presence_in_expression) | A SentinelOne hunt uses `field = *` as a value: in `let`, in `columns`, or in the argument of an aggregate. SentinelOne refuses it there (HTTP 400 `Don't understand [*]`). |
-| [`s1ql_regex_backslash`](#s1ql_regex_backslash) | A single backslash in the pattern of an S1QL `matches`: the string drops it before the regex sees it (`\d` reaches the regex as `d`). Error before a letter, a digit, a regex operator or at the end; warning before a dot or other punctuation. Double the backslash. |
-| [`s1ql_regex_dot`](#s1ql_regex_dot) | An unescaped dot between two word characters in the pattern of an S1QL `matches`, which matches any character. |
 | [`s1ql_regex_too_long`](#s1ql_regex_too_long) | The pattern of an S1QL `matches` is longer than 1,000 bytes, SentinelOne's ceiling for a regular expression. |
 | [`s1ql_shortcut_field`](#s1ql_shortcut_field) | A `#name` shortcut field (`#hash`, `#cmdline`, `#ip`, …) in an S1QL rule body, where SentinelOne auto-disables the rule, or after a `|` in a hunt, which it refuses (`Don't understand [#]`). Name the fields. |
 | [`s1ql_sort_direction`](#s1ql_sort_direction) | A key of `sort` in a SentinelOne hunt is followed by `asc` or `desc`, which SentinelOne refuses (HTTP 400). |
-| [`s1ql_subquery_leading_not`](#s1ql_subquery_leading_not) | A SentinelOne correlation sub-query starts with `!`: the API accepts it and the rule misbehaves. Start with a positive term. |
 | [`s1ql_subquery_position`](#s1ql_subquery_position) | A membership subquery (`field in (filter | ...)`) of a SentinelOne hunt stands after a `group`, a `sort` or a `limit`, which SentinelOne refuses (HTTP 400 `subqueries can't be used after group, sort, or limit`). |
 | [`s1ql_subquery_too_long`](#s1ql_subquery_too_long) | A SentinelOne correlation sub-query is longer than 8,192 characters, which the API refuses. |
 | [`s1ql_unknown_command`](#s1ql_unknown_command) | A stage of a SentinelOne hunt starts with a word that is no PowerQuery command, so SentinelOne refuses the query (HTTP 400 `Unknown command`). |
@@ -618,45 +466,23 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`share_unreachable`](#share_unreachable) | `share` could not authenticate to, or reach, any destination. |
 | [`sharing_config`](#sharing_config) | `sharing.toml` failed validation, so `share` did not run. |
 | [`sharing_directory`](#sharing_directory) | A `sharing/` configuration directory exists; sharing is configured in one `sharing.toml` file. |
-| [`sigma_aggregation`](#sigma_aggregation) | A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect; under HarfangLab's, an error for `count()`, which the tenant refuses, and a warning for the others, whose support is not documented. |
-| [`sigma_all_of_them`](#sigma_all_of_them) | A Sigma condition says `all of them`, which the specification discourages: downstream users cannot filter unwanted matches; use `all of <pattern>`. |
-| [`sigma_attribute_type`](#sigma_attribute_type) | A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `related` entry without its `id` or `type`, a `condition` that is null or not a string (a filter's cannot be a list), a field value that is an unquoted date, `.inf`, `.nan`, a number too large for a float or `!!binary` data, a `timespan` that is not `<n>[smhdMy]`, or, anywhere in the file, what YAML cannot load: a date the calendar does not have, or a tag it does not know or that does not fit its value. |
 | [`sigma_comparison_decimal`](#sigma_comparison_decimal) | A Sigma `gt`, `gte`, `lt` or `lte` value is a decimal, which HarfangLab's tenant refuses (HarfangLab dialect only). |
 | [`sigma_duplicate_key`](#sigma_duplicate_key) | A Sigma mapping repeats a key: YAML 1.2 forbids it and PyYAML silently keeps the last, so a selection loses a test. |
 | [`sigma_invalid_cidr`](#sigma_invalid_cidr) | A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block, or is one with host bits set (`10.0.0.1/8` for `10.0.0.0/8`). |
-| [`sigma_invalid_regex`](#sigma_invalid_regex) | A Sigma `re` value is not a regular expression that compiles (an error), or uses metacharacters the specification calls unsupported (a warning). |
-| [`sigma_missing_attribute`](#sigma_missing_attribute) | A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource` (with a `category`, a `product` or a `service`), `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory. |
-| [`sigma_modifier_combination`](#sigma_modifier_combination) | A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, a text modifier (`contains`, `cidr`, `base64`) on a number, a boolean or null, two value-type modifiers that conflict, or HarfangLab's `version` alone (an error the tenant refuses), beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`). |
 | [`sigma_modifier_unsupported`](#sigma_modifier_unsupported) | A Sigma field uses a modifier the specification defines but the dialect's list lacks (HarfangLab's closed list of modifiers, less those a 6.3.25 tenant refuses although its documentation lists them): an error, since the tenant refuses the rule. |
 | [`sigma_parse_error`](#sigma_parse_error) | The Sigma file does not parse: broken YAML (a tab in indentation, an unclosed quote or bracket, a mis-indented line, an escape YAML does not have in a double-quoted string) or a condition with a syntax error; only the first is reported. |
 | [`sigma_pattern_matches_none`](#sigma_pattern_matches_none) | A Sigma condition's `1 of` or `all of` pattern matches no search identifier of the detection. |
-| [`sigma_unknown_attribute`](#sigma_unknown_attribute) | A Sigma rule has a top-level key the specification does not define (custom attributes are allowed). |
-| [`sigma_unknown_field`](#sigma_unknown_field) | A Sigma field is not among the fields of its log source (under HarfangLab's catalogue: an error for one its tenant refuses, such as a field of another category, and a warning for a name not known to have been tried; a hint under the standard taxonomy, only where it lists that log source's fields). |
 | [`sigma_unknown_identifier`](#sigma_unknown_identifier) | A Sigma condition names a search identifier the detection does not define. |
-| [`sigma_unknown_logsource`](#sigma_unknown_logsource) | A Sigma log source's product, category or service is outside the dialect's catalogue (under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`: an error where its tenant refuses the log source, and a warning where that is not known; a hint under the standard taxonomy). |
 | [`sigma_unknown_modifier`](#sigma_unknown_modifier) | A Sigma field uses a value modifier the specification does not define. |
-| [`sigma_unused_identifier`](#sigma_unused_identifier) | A Sigma search identifier is defined but no condition reaches it: not named, not covered by `them` or a pattern, and not prefixed with an underscore. |
 | [`signal_entry_mixed`](#signal_entry_mixed) | An entry of `objective.signals` on an `objective::1.1` document is not exactly one of a binding and a definition: it has `reuse` and a definition field, or it has neither. |
 | [`signal_tlp`](#signal_tlp) | An `objective::1.1` binds a signal whose owning objective has a more restrictive `metadata.tlp` than its own. A binding may not widen the signal's distribution. |
 | [`spl_command_arguments`](#spl_command_arguments) | An argument of a command that Splunk refuses, such as a field listed twice. |
 | [`spl_command_without_pipe`](#spl_command_without_pipe) | The query starts with a command name but no |, so Splunk searches for the word instead of running the command. |
-| [`spl_datamodel_value`](#spl_datamodel_value) | The value is not one the CIM data model lists for the field (a hint: add-ons emit others). |
-| [`spl_dataset_not_declared`](#spl_dataset_not_declared) | The sourcetype is not one the workspace declares in visibility.toml. |
-| [`spl_empty_command`](#spl_empty_command) | A command with no arguments: Splunk runs it, but it does nothing, returns no results, or fails at run time. |
-| [`spl_empty_stage`](#spl_empty_stage) | A trailing | with no command; Splunk ignores it. |
 | [`spl_function_arguments`](#spl_function_arguments) | An eval function with too few or too many arguments, which Splunk refuses. |
-| [`spl_leading_not`](#spl_leading_not) | A base search that starts with NOT scans every event before excluding any. |
 | [`spl_parse_error`](#spl_parse_error) | The SPL search does not parse. |
-| [`spl_search_operator`](#spl_search_operator) | A search clause compares with an operator search does not have (`==`, `<>`, `=>`, `=<`, `!~`): Splunk accepts it but the comparison never matches, or `=~`, which compares with a value that starts with `~`. |
-| [`spl_subsearch_truncation`](#spl_subsearch_truncation) | A subsearch is silently truncated at its result or time limit. |
 | [`spl_type_mismatch`](#spl_type_mismatch) | An eval or where expression with a value of the wrong type, which Splunk refuses. |
-| [`spl_unknown_command`](#spl_unknown_command) | The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command or a subsearch starts with search terms. |
 | [`spl_unknown_datamodel`](#spl_unknown_datamodel) | The CIM data model or dataset is not one Splunk CIM defines. |
-| [`spl_unknown_datamodel_field`](#spl_unknown_datamodel_field) | The field is not in the CIM data model the search reads. |
-| [`spl_unknown_function`](#spl_unknown_function) | A function Splunk's eval and where do not have. |
-| [`spl_wildcard`](#spl_wildcard) | A leading or mid-token wildcard in a base search that nothing else narrows (no index, sourcetype, source, host, TERM() or macro) cannot use the index and scans every event. |
 | [`splunk_frequency`](#splunk_frequency) | A Splunk block's `scheduling.schedule.frequency` is not 1 to 60 minutes, 1 to 24 hours or 1 to 30 days, so Splunk refuses the rule. |
-| [`splunk_frequency_uneven`](#splunk_frequency_uneven) | A Splunk block's `scheduling.schedule.frequency` does not divide its hour or day, or is more than one day, so the rule's runs are not that far apart. |
 | [`splunk_macro_adopted`](#splunk_macro_adopted) | A pull-request run bound a Splunk search macro the tenant's inflight record lists. |
 | [`splunk_macro_args`](#splunk_macro_args) | An argument name of a `[[macros]]` entry is not valid, or is given twice. |
 | [`splunk_macro_arity`](#splunk_macro_arity) | A Splunk rule calls a macro with an argument count that no macro of that name has. |
@@ -684,7 +510,6 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`splunk_macro_unconfirmed`](#splunk_macro_unconfirmed) | A Splunk macro create got no answer, or a server error, and a read did not show it landed. |
 | [`splunk_macro_unknown`](#splunk_macro_unknown) | A Splunk rule calls a macro that no step of the resolution holds. |
 | [`splunk_macro_unverified`](#splunk_macro_unverified) | A Splunk search macro to retire is on a tenant with no committed snapshot. |
-| [`splunk_real_time_bounds`](#splunk_real_time_bounds) | A Splunk `Real Time` rule writes an `earliest` or `latest` time that is not a real-time one, so it never runs. |
 | [`splunk_snapshot_drift`](#splunk_snapshot_drift) | A Splunk tenant's snapshot in the workspace differs from the tenant. |
 | [`splunk_sync_failed`](#splunk_sync_failed) | A Splunk tenant's snapshot could not be read from the tenant, or written into the workspace. |
 | [`sysdig_create_unconfirmed`](#sysdig_create_unconfirmed) | A Sysdig rule create got no answer, or a server error, so whether the rule exists is unknown. |
@@ -713,7 +538,6 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_falco_tenant`](#sysdig_falco_tenant) | A `[[macros]]` or `[[lists]]` entry of `platforms/sysdig.toml` names a tenant that is not one of its `[[tenants]]`. |
 | [`sysdig_falco_unverified`](#sysdig_falco_unverified) | A Falco base to retire is on a tenant with no committed snapshot. |
 | [`sysdig_list_in_value`](#sysdig_list_in_value) | A block list name appears in an exception value where Falco's expansion would not produce a value list. |
-| [`sysdig_list_self_reference`](#sysdig_list_self_reference) | A block list names itself as one of its items, so its own name stays in the expanded condition. |
 | [`sysdig_policy_disabled`](#sysdig_policy_disabled) | A policy a Sysdig rule joins is disabled on the tenant. |
 | [`sysdig_policy_id`](#sysdig_policy_id) | An item of a Sysdig block's `policies` is not a Sysdig policy id, or an id is named twice. |
 | [`sysdig_policy_managed`](#sysdig_policy_managed) | A runtime policy a Sysdig rule should join is managed by Sysdig. |
@@ -743,13 +567,11 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sysdig_tenant_unauthorized`](#sysdig_tenant_unauthorized) | A Sysdig tenant refused the API token. |
 | [`sysdig_tenant_unreachable`](#sysdig_tenant_unreachable) | A Sysdig tenant could not be reached. |
 | [`sysdig_tuning_keys`](#sysdig_tuning_keys) | A tuning (`append_to_rule`) inherits `output`, `priority`, `policies`, `source`, and `name` from the rule it tunes, so it must not set them. |
-| [`technique_not_enterprise`](#technique_not_enterprise) | The ATT&CK technique is not in the Enterprise matrix that Elastic maps. |
 | [`template_missing`](#template_missing) | `opentide new` found no generated template or schema for the object type it was asked for. |
 | [`templates_fresh`](#templates_fresh) | Every template this opentide version generates exists and matches what it would write. |
 | [`tenant_duplicate_name`](#tenant_duplicate_name) | Two `[[tenants]]` of one platform file have the same `name`. |
 | [`tenant_name_padded`](#tenant_name_padded) | A tenant `name` has white space at the start or the end. |
 | [`tenant_unreachable`](#tenant_unreachable) | A tenant did not answer, so nothing was checked on it. |
-| [`threshold_lookback`](#threshold_lookback) | A threshold rule's lookback exceeds its interval, so windows overlap and alerts repeat. |
 | [`unknown_connector`](#unknown_connector) | `sharing.toml` has a top-level array that names a sharing connector opentide does not have; it was skipped. |
 | [`unknown_key`](#unknown_key) | A configuration file has a key opentide does not read, usually a misspelling. |
 | [`url_invalid`](#url_invalid) | A `sharing.toml` block's `url` is not an http(s) URL. |
@@ -767,26 +589,19 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`vscode_snippets`](#vscode_snippets) | The editor snippet file `opentide generate snippets` writes exists. |
 | [`workspace`](#workspace) | Where the workspace is, and how it was found. |
 | [`workspace_not_found`](#workspace_not_found) | `opentide new`, `opentide generate` or `opentide migrate vocab-scope` ran outside a workspace: neither `.opentide/` nor `objects/` is there. Or the MCP server has no workspace to serve: it was started in an Agent Plugin's directory, or in any folder that is not in a workspace, and nothing named one, or `OPENTIDE_REPO_ROOT` names a folder that does not exist. |
-| [`yaml_parse`](#yaml_parse) | An object file is not valid YAML, or not one mapping, so it could not be loaded. |
 | [`yara_duplicate_rule`](#yara_duplicate_rule) | Two YARA rules in one signature have the same name. |
 | [`yara_duplicate_string`](#yara_duplicate_string) | Two strings of one YARA rule have the same identifier. |
 | [`yara_duplicate_tag`](#yara_duplicate_tag) | A YARA rule repeats a tag. |
 | [`yara_empty_signature`](#yara_empty_signature) | The YARA signature has no rule, or only private or global rules. |
-| [`yara_engine_version`](#yara_engine_version) | This YARA uses a feature newer than the YARA engine the platform's oldest agents run: those agents do not load the rule. |
-| [`yara_entrypoint_deprecated`](#yara_entrypoint_deprecated) | entrypoint is deprecated in libyara and refused by YARA-X (yara_undefined_identifier); use pe.entry_point or elf.entry_point. |
 | [`yara_hex_string`](#yara_hex_string) | A YARA hex string is invalid: an odd number of nibbles, a bad jump, or unbalanced alternatives. |
 | [`yara_include`](#yara_include) | A YARA signature uses an include directive, which no platform resolves: each API takes one text with no file system behind it. |
-| [`yara_meta_missing`](#yara_meta_missing) | A HarfangLab YARA rule has no meta `context`, which the HarfangLab profile recommends on every rule that is not private. |
 | [`yara_module_not_imported`](#yara_module_not_imported) | A YARA module field or function is used without importing its module. |
-| [`yara_module_unconfirmed`](#yara_module_unconfirmed) | The YARA module is known but not confirmed on the platform's agents. |
 | [`yara_number_out_of_range`](#yara_number_out_of_range) | A YARA integer, size suffix, jump bound or string index is outside the range YARA-X accepts. |
 | [`yara_parse_error`](#yara_parse_error) | The YARA signature does not parse as YARA-X 1.x reads it. |
 | [`yara_regexp`](#yara_regexp) | A YARA regular expression is invalid. |
 | [`yara_rule_identifier_conflict`](#yara_rule_identifier_conflict) | A YARA rule is named like a keyword, a built-in or an imported module. |
 | [`yara_signature_alias`](#yara_signature_alias) | A `yara.signature` is a YAML alias of text anchored elsewhere in the file instead of YARA written in the block. |
-| [`yara_slow_pattern`](#yara_slow_pattern) | libyara warns that this YARA string or loop may slow scanning down. |
 | [`yara_string_modifier`](#yara_string_modifier) | YARA-X refuses this combination of YARA string modifiers, or an xor or base64 argument is out of range. |
-| [`yara_suspicious_expression`](#yara_suspicious_expression) | A YARA condition is invariant, unsatisfiable or not boolean, or compares an integer with a boolean. |
 | [`yara_type`](#yara_type) | A YARA operator or function is applied to a value of the wrong type. |
 | [`yara_undefined_identifier`](#yara_undefined_identifier) | A YARA identifier is neither a rule defined earlier in the signature nor an imported module, or is used as YARA-X refuses: a module field called as a function, a module function named without a call, or `entrypoint`. |
 | [`yara_undefined_string`](#yara_undefined_string) | A YARA condition names a string ($id, #id, @id, !id or $prefix*) that the rule does not define. |
@@ -796,11 +611,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`yara_x_incompatible`](#yara_x_incompatible) | Retired in opentide 0.29.0; YARA-X is the YARA language: what it refuses is an error with its own code (`yara_regexp`, `yara_type`, `yara_parse_error`, ...), and syntax only YARA-X has is `yara_x_only_syntax` under a profile that refuses it. |
 | [`yara_x_only_syntax`](#yara_x_only_syntax) | This YARA uses syntax only YARA-X has, and the platform profile has yara_x_syntax refused: the platform may not accept it. |
 | [`yaral_condition_shape`](#yaral_condition_shape) | The condition is not one Google compiles: `not` or a comma on event terms, `or` across too many event variables or in an unbounded condition, or non-existence without a window and a bounded event. |
-| [`yaral_deprecated_field`](#yaral_deprecated_field) | The UDM field is deprecated. |
 | [`yaral_enum_value`](#yaral_enum_value) | The value is not one of the enumerated UDM field's values. |
 | [`yaral_export_value`](#yaral_export_value) | An `export` `write_row` value is not an outcome variable: Google exports outcome variables only. |
 | [`yaral_function_unavailable`](#yaral_function_unavailable) | The function exists, but not in this profile (rules or search). |
-| [`yaral_leading_wildcard_regex`](#yaral_leading_wildcard_regex) | The regular expression starts with `.*` without an anchor: RE2 matches anywhere already, and the prefix only costs time. |
 | [`yaral_match_shape`](#yaral_match_shape) | A YARA-L `match` is not a `YaraLMatch` object. |
 | [`yaral_match_variable`](#yaral_match_variable) | A `match` name is not a placeholder bound in `events`. |
 | [`yaral_match_window`](#yaral_match_window) | A YARA-L `match` window is not a duration in `m`, `h` or `d`, or is longer than its kind allows. |
@@ -811,7 +624,6 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`yaral_outcome_aggregation`](#yaral_outcome_aggregation) | With `match`, an outcome reads an event field, or a placeholder that is not a `match` variable, outside an aggregation; or it aggregates an outcome variable. |
 | [`yaral_outcome_limit`](#yaral_outcome_limit) | A rule or search assigns more than 20 outcome variables. |
 | [`yaral_parse_error`](#yaral_parse_error) | The YARA-L text does not parse, or a text holds a second rule. |
-| [`yaral_reference_list_deprecated`](#yaral_reference_list_deprecated) | Reference lists are deprecated from May 2027 and migrate to data tables by July 2027: use a data table (`%table.column`). |
 | [`yaral_reference_list_limit`](#yaral_reference_list_limit) | More `in` statements than the profile allows (rules: 10, 5 with regex, 5 with cidr; search: 7, 4, 2). |
 | [`yaral_regex`](#yaral_regex) | The regular expression is not valid RE2. |
 | [`yaral_reserved_identifier`](#yaral_reserved_identifier) | A YARA-L keyword is used as a rule name, meta key or variable, or a variable is named `$window_start` or `$window_end`. |
@@ -821,10 +633,8 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`yaral_section_missing`](#yaral_section_missing) | A YARA-L rule has no `events` or no `condition` section. |
 | [`yaral_section_order`](#yaral_section_order) | A YARA-L section is repeated or out of order (meta, setup, events, match, outcome, condition, options, export). |
 | [`yaral_section_unavailable`](#yaral_section_unavailable) | The section is not part of this profile: `dedup`, `order`, `limit`, `select` and `unselect` are search sections; `meta`, `setup` and `options` are rule sections. |
-| [`yaral_string_escape`](#yaral_string_escape) | A double-quoted string holds an escape Google does not document (only backslash, double quote, n, r and t); the tenant decides whether it compiles. |
 | [`yaral_type`](#yaral_type) | An operator or function is applied to a value of the wrong type: a count compared with a string, `any` or `all` on a map key, `nocase` on a number. |
 | [`yaral_undefined_variable`](#yaral_undefined_variable) | A variable in `match`, `outcome` or `condition` is not defined by `events` or `outcome`, or an event variable of `events` is absent from `condition`. |
-| [`yaral_unfiltered_event`](#yaral_unfiltered_event) | An event variable has no equality on `metadata.event_type`, `metadata.log_type` or `metadata.product_name`, so the rule scans every event. |
 | [`yaral_unknown_function`](#yaral_unknown_function) | The function is not in Google's YARA-L function list, or it takes a different number of arguments. |
 | [`yaral_unknown_udm_field`](#yaral_unknown_udm_field) | The field path is not in the Unified Data Model. |
 | [`yaral_window_bound`](#yaral_window_bound) | `window_start` or `window_end` is used in `events`, or in a rule or search with no `match` window. |
@@ -1281,28 +1091,6 @@ configurations:
 
 Remove the block's `actions`, or set `automatic_actions = true` once the subscription includes them.
 
-## bitdefender_contains_no_wildcard
-
-A `contains` criterion has neither `*` nor `?`, so GravityZone matches the value as written.
-
-Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on a `bitdefender` block (bitdefender-1.0). It is an advisory: GravityZone's `contains` relation compares the whole value with `*` and `?` as wildcards, so a value without one is an exact match, and the author most likely meant a substring.
-
-### Example
-
-```yaml
-configurations:
-  bitdefender:
-    detection:
-      target: process
-      criteria:
-        - field: Process.CommandLine
-          contains: -enc
-```
-
-### How to fix
-
-Add the wildcards you mean (`contains: "*-enc*"`), or use `is` for an exact match.
-
 ## bitdefender_create_no_id
 
 A GravityZone create answered something other than a 24-hex rule id.
@@ -1357,28 +1145,6 @@ configurations:
 ### How to fix
 
 Add the field the pairing needs (`Connection.Domain`), or split EDR and XDR conditions into two rules.
-
-## bitdefender_criterion_field
-
-A criterion's `field` does not belong to the block's `target`.
-
-Severity: error. Reported by `opentide validate` on a `bitdefender` block (bitdefender-1.0). Each target has its own fields in Bitdefender's criteria catalogue: `process` has `Process.*`, `file` has `File.*`, `connection` has `Connection.*` and `registry` has `Registry.*`. A field the catalogue does not list for any other target is a warning. The alert filter (`detection`) is never a criterion, on any target: write it as the block's `alert`.
-
-### Example
-
-```yaml
-configurations:
-  bitdefender:
-    detection:
-      target: process
-      criteria:
-        - field: Process.Hash
-          is: 44d88612fea8a8f36de82e1278abb02f
-```
-
-### How to fix
-
-Use a field of the target, as the catalogue spells it (`Process.MD5`), or change the target.
 
 ## bitdefender_criterion_relation
 
@@ -1521,28 +1287,6 @@ configurations:
 ### How to fix
 
 Give one of the blocks its own `configurations.bitdefender.name`, or rename one of the rules.
-
-## bitdefender_registry_full_hive
-
-A `Registry.Key` criterion starts with a full hive name, which GravityZone accepts and never matches.
-
-Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on a `bitdefender` block (bitdefender-1.0). It is an advisory: the rule validates and deploys, but GravityZone stores registry keys under the short hive names, so `HKEY_LOCAL_MACHINE\…` never triggers.
-
-### Example
-
-```yaml
-configurations:
-  bitdefender:
-    detection:
-      target: registry
-      criteria:
-        - field: Registry.Key
-          contains: HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run*
-```
-
-### How to fix
-
-Write the short hive name, as in `HKLM\Software\Microsoft\Windows\CurrentVersion\Run*`: `HKLM`, `HKCU`, `HKCR` or `HKCC`; `HKU` for a user's hive, `HKEY_USERS\<SID>…`; and `HKLU` for any other `HKEY_USERS\…` key. The hive name is compared case-insensitively.
 
 ## bitdefender_request_failed
 
@@ -1691,26 +1435,6 @@ configurations:
 ### How to fix
 
 Use `Low`, `Medium` or `High`, or remove the key.
-
-## bitdefender_severity_collapsed
-
-`response.alert_severity` is `Critical` or `Informational`, which GravityZone sends as `High` or `Low`.
-
-Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on a rule with a `bitdefender` block that sets no `severity` (bitdefender-1.0). GravityZone has three severities: deploy sends `Critical` as `High` and `Informational` as `Low`. It is an advisory: the rule validates and deploys.
-
-### Example
-
-```yaml
-response:
-  alert_severity: Critical
-configurations:
-  bitdefender:
-    status: PRODUCTION
-```
-
-### How to fix
-
-Set `configurations.bitdefender.severity` to `Low`, `Medium` or `High` to choose the GravityZone level, or accept the mapping.
 
 ## bitdefender_target
 
@@ -1927,22 +1651,6 @@ watchlist = "opentide"          # the same watchlist
 ### How to fix
 
 Give one of the tenants its own watchlist (its `setup.watchlist`, or a modifier that sets the block's `watchlist` there), or limit the block's `tenants` to one of them.
-
-## cbc_unknown_field
-
-A field in a Carbon Black Cloud query is one or two letters away from a Carbon Black process search field, and is not that field.
-
-Severity: warning. Reported by `opentide lint` (its `queries` check), the MCP server's `validate_query` and an editor running `opentide lsp start` on `configurations.carbon_black_cloud.query`, and on hunts whose `system` is `carbon_black_cloud`, at the field name, with the field it is close to as the suggestion. The field list is the engine's Carbon Black process search catalog. A field far from every catalog field is not reported, because the catalog may not list it.
-
-### Example
-
-```text illustrative
-`process_nmae` is not a Carbon Black Cloud process search field; did you mean `process_name`?
-```
-
-### How to fix
-
-Use the suggested field (`process_name:cmd.exe`). If the field is right and Carbon Black accepts it, `opentide validate query --live` confirms it against the tenant; report the missing field to the language server's catalog (`catalogs/carbon_black/fields.toml`).
 
 ## chaining_relation_deprecated
 
@@ -2252,41 +1960,9 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [CQL reference](https://library.humio.com/crowdstrike-query-language/) describes the syntax and the commands the engine checks against.
 
-## cql_deprecated_function
-
-CrowdStrike's reference marks the CQL function deprecated.
-
-Reported by the analysis engine in a CQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [CQL reference](https://library.humio.com/crowdstrike-query-language/) describes the syntax and the commands the engine checks against.
-
 ## cql_duplicate_parameter
 
 A CQL function parameter is given more than once.
-
-Reported by the analysis engine in a CQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [CQL reference](https://library.humio.com/crowdstrike-query-language/) describes the syntax and the commands the engine checks against.
-
-## cql_event_field_near_miss
-
-A CQL field is a near miss of a field seen with the Falcon event the query pins with #event_simpleName.
 
 Reported by the analysis engine in a CQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -2428,73 +2104,9 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [CQL reference](https://library.humio.com/crowdstrike-query-language/) describes the syntax and the commands the engine checks against.
 
-## cql_regex_group_under_or
-
-A CQL regex with named groups is an operand of or, where LogScale extracts none of its fields.
-
-Reported by the analysis engine in a CQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [CQL reference](https://library.humio.com/crowdstrike-query-language/) describes the syntax and the commands the engine checks against.
-
 ## cql_removed_function
 
 The CQL function was removed from LogScale and Next-Gen SIEM no longer runs it.
-
-Reported by the analysis engine in a CQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [CQL reference](https://library.humio.com/crowdstrike-query-language/) describes the syntax and the commands the engine checks against.
-
-## cql_string_escape
-
-A CQL string has an escape LogScale does not translate; it keeps the backslash and the character.
-
-Reported by the analysis engine in a CQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [CQL reference](https://library.humio.com/crowdstrike-query-language/) describes the syntax and the commands the engine checks against.
-
-## cql_unknown_event
-
-The #event_simpleName value is not a Falcon sensor event the engine knows.
-
-Reported by the analysis engine in a CQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [CQL reference](https://library.humio.com/crowdstrike-query-language/) describes the syntax and the commands the engine checks against.
-
-## cql_unknown_field
-
-A CQL field is a near miss of an ECS field, in a query for third-party data parsed to the CrowdStrike Parsing Standard.
 
 Reported by the analysis engine in a CQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -2722,24 +2334,6 @@ configurations:
 
 Add a `schedule` to the block, or remove `calculated_fields` and search the attribute itself.
 
-## datadog_calculated_field_in_rule
-
-A detection rule's query names a calculated field (`#name`): real-time detection rules have none, so the clause never matches.
-
-Severity: warning. Reported by the analysis engine on a `datadog` block's queries (profile `rule`), in `opentide validate` and the editor; a `.datadog` file or a `system: datadog` hunt (profile `search`, Logs Search) does not report it.
-
-Calculated fields are defined in a Log Explorer view; a real-time detection rule evaluates incoming logs, which carry none. Datadog takes the rule, but the clause never matches: `#env:probe` matches no event where `env:probe` does (probes `hash_tag` and `hash_tag_wildcard`, #1918). In a `.datadog` file (profile `search`) `#name` is allowed.
-
-### Example
-
-```datadog
-#duration_ms:>500
-```
-
-### How to fix
-
-Use the attribute the calculated field is computed from (`@duration:>500000000`), or, for a tag, write it without `#` (`env:prod`).
-
 ## datadog_case_name
 
 A Datadog rule with more than one case leaves a case unnamed, or names two cases alike.
@@ -2779,24 +2373,6 @@ CIDR(@network.client.ip, 10.0.0.300)
 ### How to fix
 
 Name the attribute with `@` and write each block as an address and prefix: `CIDR(@network.client.ip, 10.0.0.0/8)`.
-
-## datadog_cidr_as_value
-
-A detection rule's query writes a CIDR block as a value (`@ip:10.0.0.0/8`), which is compared as text and never matches an address: use `CIDR(@ip, 10.0.0.0/8)`.
-
-Severity: warning. Reported by the analysis engine on a `datadog` block's queries (profile `rule`), in `opentide validate` and the editor; a `.datadog` file or a `system: datadog` hunt (profile `search`, Logs Search) does not report it.
-
-A value is compared as text: `@network.client.ip:192.168.0.0/16` matches only the text `192.168.0.0/16`, never an address in that block (probe `cidr_as_value`, #1918). The `CIDR()` function tests the block: `CIDR(@network.client.ip, 192.168.0.0/16)` matches `192.168.1.10` (probe `cidr_function`).
-
-### Example
-
-```datadog
-@network.client.ip:192.168.0.0/16
-```
-
-### How to fix
-
-Use `CIDR()`: `CIDR(@network.client.ip, 192.168.0.0/16)`. It takes several blocks: `CIDR(@network.client.ip, 10.0.0.0/8, 192.168.0.0/16)`.
 
 ## datadog_comparison_without_colon
 
@@ -2856,25 +2432,6 @@ configurations:
 
 Put the query name first (`failed > 3`), name a query the block has, use every query in some case, and under `anomaly` compare with one of the four percentiles.
 
-## datadog_condition_mixed
-
-A condition mixes `&&` and `||` without parentheses, and Datadog does not document their precedence in a condition.
-
-Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on a `datadog` block (`platform::datadog::1.0`). Datadog documents both operators but not which binds tighter in a case condition, so `a > 1 || b > 1 && c > 1` may not mean what it reads as. Parentheses settle it: `(a > 1 || b > 1) && c > 1` is not reported, nor are two sides of `THEN` that each keep to one operator. It is an advisory: the rule validates and deploys.
-
-### Example
-
-```yaml
-configurations:
-  datadog:
-    cases:
-      - condition: a > 1 || b > 1 && c > 1
-```
-
-### How to fix
-
-Add parentheses (`a > 1 || (b > 1 && c > 1)`), split the condition into two cases, which Datadog tests in order, or keep to one operator.
-
 ## datadog_create_confirmed
 
 A Datadog create went unconfirmed, and the org's rules held the rule it made: its id is recorded.
@@ -2906,42 +2463,6 @@ datadog_create_unconfirmed: the create of 'Okta brute force followed by a succes
 ### How to fix
 
 Look for the rule by its name, or by the tag `opentide_uuid:<uuid>`, in Datadog. Delete it and deploy again, or record its id under `platforms.datadog.<tenant>` in `.opentide/states/deployment/<uuid>.json` and commit it. If there is none, deploy again.
-
-## datadog_curly_quote
-
-A Datadog search holds a curly quote, which is not a quote: the words around it are searched as separate terms.
-
-Severity: warning. Reported by the analysis engine on a Datadog log search: in an editor on a `.datadog` file (`opentide lsp start`, profile `search`), and, once the `datadog` platform lands, on a detection rule's queries (profile `rule`).
-
-Only the straight double quote `"` delimits a phrase. Text pasted from a document often carries `“` and `”`, which Datadog searches as part of the words.
-
-### Example
-
-```datadog
-@evt.name:“Console Login”
-```
-
-### How to fix
-
-Use straight double quotes: `@evt.name:"Console Login"`.
-
-## datadog_detached_operator
-
-A Datadog exclusion `-` is followed by a space.
-
-Severity: warning. Reported by the analysis engine on a Datadog log search: in an editor on a `.datadog` file (`opentide lsp start`, profile `search`), and, once the `datadog` platform lands, on a detection rule's queries (profile `rule`).
-
-The exclusion is written against what it excludes. With a space after it, a reader cannot tell what is excluded, and the docs never write it so.
-
-### Example
-
-```datadog
-- @login_type:k
-```
-
-### How to fix
-
-Remove the space: `-@login_type:k`.
 
 ## datadog_detection_option
 
@@ -2985,25 +2506,6 @@ configurations:
 
 Pick the nearest value the key takes: `5m` or `10m` here. Under `anomaly`, remove `window` or write `30m`.
 
-## datadog_duration_in_rule
-
-A detection rule's comparison carries a duration unit (`@duration:>1s`): a rule never matches it; write the number in the attribute's own unit.
-
-Severity: warning. Reported by the analysis engine on a `datadog` block's queries (profile `rule`), in `opentide validate` and the editor; a `.datadog` file or a `system: datadog` hunt (profile `search`, Logs Search) does not report it.
-
-The Log Explorer converts a duration unit (`ns`, `us`, `ms`, `s`, `m`, `h`, `d`, `w` and their spellings) to the attribute's own unit, so `@duration:>1s` finds the logs that took over a second there. A detection rule does not: Datadog takes the rule, but neither the comparison nor a range with units ever matches (probes `duration_unit_s`, `duration_unit_ms` and `range_duration_units`, #1918), while `@duration:>1000000000` does.
-
-### Example
-
-```datadog
-@duration:>1s
-@http.elapsed:[100ms TO 2s]
-```
-
-### How to fix
-
-Write the number in the attribute's unit. Datadog's standard `@duration` is in nanoseconds: `@duration:>1000000000` for one second.
-
 ## datadog_full_text_in_rule
 
 A detection rule's query searches every attribute with `*:term`, which Datadog refuses in a detection rule (`The syntax *: is not supported here`).
@@ -3021,24 +2523,6 @@ Datadog's search syntax page documents `*:term` for Log Management's searches, a
 ### How to fix
 
 Name the attribute the term is in: `@process.command_line:*mimikatz*`.
-
-## datadog_lowercase_operator
-
-A lower-case `and`, `or` or `not` stands between field clauses or in a value group, where Datadog reads it as a search term, not an operator.
-
-Severity: warning. Reported by the analysis engine on a Datadog log search: in an editor on a `.datadog` file (`opentide lsp start`, profile `search`), and, once the `datadog` platform lands, on a detection rule's queries (profile `rule`).
-
-Operators are upper case only. A lower-case `or` between two field clauses is a free-text term joined to both by AND; in a value group it is a value. Between free-text words it is just a word, and is not reported (`not enough attributes`).
-
-### Example
-
-```datadog
-@login_type:(k OR n or E)
-```
-
-### How to fix
-
-Write the operator in upper case: `@login_type:(k OR n OR E)`.
 
 ## datadog_measure
 
@@ -3061,25 +2545,6 @@ configurations:
 
 Keep one measure per query, set `new_value` only under `method: new_value`, and `location` only under `method: impossible_travel`.
 
-## datadog_message_template
-
-A Datadog signal `message` holds a tag that is a conditional or a helper by its form, which Datadog's notification pages do not list.
-
-Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on a `datadog` block (`platform::datadog::1.0`). Datadog's notification pages (a security rule's and a monitor's share one template language) list the conditionals `is_match`, `is_exact_match`, `if`, `is_alert`, `is_warning`, `is_recovery`, `is_warning_recovery`, `is_alert_recovery`, `is_alert_to_warning`, `is_no_data`, `is_no_data_recovery`, `is_priority`, `is_unknown`, `is_renotify` and `else`, and the helpers `eval`, `local_time`, `urlencode` and `raw`. `#` opens a conditional, `^` negates it and `/` closes it. A tag that starts with `#`, `^` or `/` followed by another word, or a word followed by quoted arguments, is read as one of them, so `{{#is_mtach "x" "y"}}` or `{{evl "1+1"}}` is a typo that Datadog may render as written. A backslash-escaped `\{{...}}` and the text of a raw block are not tags and are not read. A variable is never reported: `{{env}}` and `{{service.name}}` are tag variables whatever they are called. It is an advisory: the rule validates and deploys.
-
-### Example
-
-```yaml
-configurations:
-  datadog:
-    message: |
-      {{#is_mtach "@evt.name" "login"}}A login{{/is_mtach}}
-```
-
-### How to fix
-
-Spell the conditional or helper as the page does, or, if the text is meant to show braces, wrap it in a raw block (`{{{{raw}}}}` ... `{{{{/raw}}}}`).
-
 ## datadog_method_unsupported
 
 `detection.method` is not a detection method of `platform::datadog::1.0`.
@@ -3099,24 +2564,6 @@ configurations:
 
 Use one of the six methods. To rebuild a built-in rule, write its query as a `threshold` rule.
 
-## datadog_mixed_boolean
-
-A Datadog search puts OR beside an AND, written or implied, without parentheses: AND binds tighter, so the AND group is one operand of the OR.
-
-Severity: warning. Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
-
-In Datadog's search syntax, a space between two clauses is AND, and AND binds tighter than OR, in detection rules and in Logs Search alike (probes `or_then_and` and `implicit_and_then_or`, #1918). `service:x status:error OR warning` reads as `(service:x status:error) OR warning`: any log containing the word `warning` matches. The same holds inside a value group: `@SourceFileName:(*.exe OR *.rar *.7z)` asks for a name ending in both `.rar` and `.7z`, so `a.rar` is not matched. The query does what Datadog says it does, rarely what it seems to: a warning.
-
-### Example
-
-```datadog
-service:azure-service-bus status:error OR warning
-```
-
-### How to fix
-
-Add parentheses to say which you mean: `service:azure-service-bus status:(error OR warning)`.
-
 ## datadog_notification_alias
 
 A case's `notify` names an alias the tenant does not define.
@@ -3134,60 +2581,6 @@ soc = "@slack-soc-alerts"
 ### How to fix
 
 Add the alias to the tenant's `notifications`, or write the `@handle` itself.
-
-## datadog_ocsf_attribute
-
-An `@ocsf.*` attribute is not an attribute of the Open Cybersecurity Schema Framework: OCSF fixes its attribute names, so a misspelling never matches an event.
-
-Severity: warning. Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
-
-Datadog Cloud SIEM puts an OCSF event under the dedicated `ocsf` attribute (`@ocsf.src_endpoint.ip`). Every name below it is OCSF's: an attribute of an event class at the root, then the attributes of the object each one holds (`src_endpoint` is a `network_endpoint`, which has `ip`, `port`, `hostname`). The engine checks each segment against the schema (OCSF 1.10: every class, object and attribute, with the Windows, Linux and macOS extensions' registry classes, objects and attributes such as `@ocsf.reg_key.path` and `@ocsf.process.euid`; a vendor's own extension is not in it) and, when the segment is one or two edits from a real one, names it. An array is addressed without an index (`@ocsf.evidences.actor.user.name`), and anything under `@ocsf.unmapped` is the producer's own, so it is not checked. A path that Datadog's own integrations write is not reported even where OCSF lacks it (the `tmp_*` scratch attributes, `@ocsf.metadata.environment.*`): a query on it matches. A warning, not an error, because an integration may add a field the schema does not have.
-
-### Example
-
-```datadog
-@ocsf.src_endpoint.ipp:10.0.0.1
-```
-
-### How to fix
-
-Write the attribute the schema names (`@ocsf.src_endpoint.ip`), or put a field of your own under `@ocsf.unmapped`.
-
-## datadog_ocsf_value
-
-A literal compared with an OCSF enum attribute (`@ocsf.class_uid`, `@ocsf.severity_id`, any `*_id`) is not one of the values OCSF defines for it, so it never matches an event.
-
-Severity: warning. Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
-
-An OCSF `*_id` attribute holds one number of a fixed list (`severity_id`: 0 to 6 and 99; `class_uid`: the uid of an event class, `3002` for Authentication; `type_uid`: `class_uid * 100 + activity_id`). A rule does not name the class it reads, so at the event root a value is reported only when no class has it. The name attributes whose list is closed (`@ocsf.class_name`, `@ocsf.category_name`) take the captions OCSF gives, compared without regard to case; the others (`@ocsf.severity`, `@ocsf.status`) carry a producer's own label when the id is 99 (Other), so they are not checked. A Windows, Linux or macOS extension's class is numbered from 100000 (`@ocsf.class_uid:201001` is Windows' Registry Key Activity) and is checked like a core one, so `@ocsf.class_uid:201099` is reported. The uids of a vendor's own extension (a `class_uid` from 400000, a `type_uid` from 40000000, a `category_uid` from 30) are not checked: OCSF's catalog does not hold them. A wildcard (`@ocsf.class_uid:30*`), a comparison (`>=4`) and a range (`[4 TO 6]`) are not checked.
-
-### Example
-
-```datadog
-@ocsf.severity_id:7
-```
-
-### How to fix
-
-Use a value OCSF lists: `@ocsf.severity_id:(4 OR 5)`. A caption written where the number goes (`@ocsf.severity_id:High`) belongs in the name attribute (`@ocsf.severity:High`) or is its number (`4`).
-
-## datadog_or_free_text
-
-A bare word follows `OR` right after a field clause (`@a:x OR y`): it is searched as free text, not as a value of the field; write `@a:(x OR y)`.
-
-Severity: warning. Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
-
-OR does not carry a field over to the next word: `@evt.name:StopLogging OR DeleteTrail` is `@evt.name:StopLogging` or any log whose text holds `DeleteTrail`, so an event with `evt.name: DeleteTrail` is not matched (probe `value_or_full_text`, #1918). The engine reports the first bare word (no field, wildcard or quotes) that follows `OR` right after a field clause whose value is a term or a phrase.
-
-### Example
-
-```datadog
-@evt.name:StopLogging OR DeleteTrail
-```
-
-### How to fix
-
-Put the values in a value group: `@evt.name:(StopLogging OR DeleteTrail)`, or repeat the field: `@evt.name:StopLogging OR @evt.name:DeleteTrail`.
 
 ## datadog_parse_error
 
@@ -3209,25 +2602,6 @@ service:(web OR api
 
 Close the bracket, give the field a value, write one modifier, and put the colon right after the field: `service:(web OR api)`, `@session.view.count:>3`.
 
-## datadog_pipelines_only
-
-A Datadog search uses Observability Pipelines syntax (`_exists_:`, `_missing_:`, a quoted field name), which log search does not read the same way.
-
-Severity: warning. Reported by the analysis engine on a Datadog log search: in an editor on a `.datadog` file (`opentide lsp start`, profile `search`), and, once the `datadog` platform lands, on a detection rule's queries (profile `rule`).
-
-Observability Pipelines (VRL) has its own search dialect. In log search, existence is `@attribute:*`, absence `-@attribute:*`, and a field name is written bare, with what needs it escaped.
-
-### Example
-
-```datadog
-_exists_:service
-"service.status":disabled
-```
-
-### How to fix
-
-Write the log search form: `service:*`, `service.status:disabled` (as a tag) or `@service.status:disabled` (as an attribute).
-
 ## datadog_query_name
 
 A query name is not `[a-z][a-z0-9_]*`, or is a duplicate.
@@ -3247,26 +2621,6 @@ configurations:
 ### How to fix
 
 Use lower-case letters, digits and underscores, starting with a letter (`failed_logins`), and give each query its own name.
-
-## datadog_range
-
-A Datadog range is malformed (a missing bound, a lower-case `to`), has an open bound (`*`) in a Logs Search, or mixes an inclusive and an exclusive bound.
-
-Severity: error (a malformed range, an open bound in profile `search`); warning (mixed bounds). Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
-
-A range is `[low TO high]` (inclusive) or `{low TO high}` (exclusive), with `TO` in upper case. A range that is never closed, or has no `TO`, is an error. `*` for an open end is taken by a detection rule but refused by Logs Search (`Found incomplete range query`, probes `range_open_upper` and `range_open_lower`, #3418), so it is an error in a `.datadog` file, a hunt and `opentide query` (profile `search`) only. `[1 TO 5}`, which mixes the two brackets, is a warning: Datadog does not document it.
-
-### Example
-
-```datadog
-@http.status_code:[400 to 499]
-@http.status_code:[400 TO 499}
-@network.destination.port:[443 TO *]
-```
-
-### How to fix
-
-Write `TO` in upper case and the same bracket on both ends: `@http.status_code:[400 TO 499]`. For an open end, write a comparison: `@network.destination.port:>=443` (`>443` for `{443 TO *}`, `<=5` for `[* TO 5]`).
 
 ## datadog_rate_limited
 
@@ -3557,44 +2911,6 @@ site = "app.datadoghq.eu"
 
 Write the site, not the web address (`datadoghq.eu`), or set `api_url` for a new site or a proxy.
 
-## datadog_slash_regex
-
-A Datadog search value is written as a regular expression (`/ab+c/`): the search syntax has none, so it is searched as that literal text.
-
-Severity: warning. Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
-
-Datadog's search syntax has no regular expression: `/` is an ordinary character, so `@x:/ab+c/` matches only the text `/ab+c/`, slashes included, and in a rule it never matches `abbc` (probe `slash_regex`, #1918). The engine reports a value that starts and ends with `/` and holds a character a pattern uses and a path does not (`+`, `|`, `$`, `.*`, `\d`, ...), so `@path:/var/log/` is not reported.
-
-### Example
-
-```datadog
-@x:/ab+c/
-```
-
-### How to fix
-
-Use wildcards (`*`, `?`) in a term, or list the values in a value group: `@x:(abc OR abbc)`.
-
-## datadog_symbol_operator
-
-`&&`, `||` or `!` stands as a Datadog search operator: Datadog reads them as AND, OR and NOT, but its docs list them as characters to escape; write AND, OR or NOT.
-
-Severity: warning. Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
-
-Between clauses, Datadog reads `&&` as AND, `||` as OR and `!` (touching what it negates) as NOT, in rules and in Logs Search alike (#1918), but its documentation lists them among the characters to escape, not the operators. Touching a term they are not what they look like: `a&&b` is AND between free-text words, but `@pa:y&&x` matches only the value `y&&x`, and `a||b` does not match `a` (probes `symbol_and_glued_free_text`, `symbol_and_glued_value`, `symbol_or_glued_free_text`). Where such an operator leaves the next field clause's colon in a value (`@pa:y&&@pb:y`), Datadog refuses the query: that is `datadog_unescaped_colon`. A space after `!` is a syntax error (`datadog_parse_error`).
-
-### Example
-
-```datadog
-source:okta && @evt.outcome:FAILURE
-!@evt.name:ConsoleLogin
-@pa:y&&x
-```
-
-### How to fix
-
-Write the operator: `source:okta AND @evt.outcome:FAILURE`, `NOT @evt.name:ConsoleLogin` or `-@evt.name:ConsoleLogin`. To search for the characters, escape them: `@pa:y\&\&x`.
-
 ## datadog_tag
 
 A tag Datadog would refuse.
@@ -3725,42 +3041,6 @@ foo!bar
 ### How to fix
 
 Escape the character (`foo\!bar`, `@x:\-1`) or quote the value (`@x:"-1"`). To exclude, put `-` before the field: `-@x:1`.
-
-## datadog_unknown_attribute
-
-A Datadog search field is a dotted bare key, searched as a tag, where an `@attribute` was probably meant.
-
-Severity: hint. Reported by the analysis engine on a Datadog log search: in an editor on a `.datadog` file (`opentide lsp start`, profile `search`), and, once the `datadog` platform lands, on a detection rule's queries (profile `rule`).
-
-A bare key (`host`, `service`, `env:prod`) searches a reserved attribute or a tag; an attribute of the log is written with `@`. A dotted bare key such as `evt.name` searches a tag named `evt.name`, which is rarely what was meant.
-
-### Example
-
-```datadog
-evt.name:ConsoleLogin
-```
-
-### How to fix
-
-Add `@` to search the attribute: `@evt.name:ConsoleLogin`. If the tag is meant, escape the dot (`evt\.name:ConsoleLogin`) to say so.
-
-## datadog_wildcard_in_phrase
-
-A `*` or `?` touches a word inside a quoted phrase, where it is a literal character, not a wildcard: the phrase never matches what it seems to.
-
-Severity: warning. Reported by the analysis engine on a Datadog log search: on a `datadog` block's queries (profile `rule`) in `opentide validate` and the editor, and on a `.datadog` file or a `system: datadog` hunt (profile `search`).
-
-Wildcards work in terms only. Inside quotes, `"*mimikatz*"` matches only text holding the asterisks themselves, so in a detection rule it never matches a command line that merely contains `mimikatz` (probes `phrase_wrapped_in_stars` and `wildcard_in_phrase`, #1918). Datadog takes the query, so this is a warning.
-
-### Example
-
-```datadog
-"*mimikatz*"
-```
-
-### How to fix
-
-Take the wildcard out of the quotes, escaping any space: `*mimikatz*`, `*my\ test*`.
 
 ## datadog_window_order
 
@@ -3980,103 +3260,6 @@ objective:
 
 Remove the second binding. A signal counts once toward an objective however often it is written.
 
-## ecs_type_mismatch
-
-The operation cannot apply to the field's type, from ECS or from the columns visibility.toml declares for the index.
-
-Reported by the analysis engine in an ECS field query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [ECS field reference](https://www.elastic.co/docs/reference/ecs/ecs-field-reference) describes the syntax and the commands the engine checks against.
-
-## ecs_unexpected_event_type
-
-The `event.type` value is not one the Elastic Common Schema expects for the `event.category` the same query selects.
-
-Reported by the analysis engine in an ECS field query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [ECS field reference](https://www.elastic.co/docs/reference/ecs/ecs-field-reference) describes the syntax and the commands the engine checks against.
-
-## ecs_unknown_field
-
-The field is not in the Elastic Common Schema, on indices that use it, nor declared for the index in visibility.toml; ECS allows custom fields.
-
-Reported by the analysis engine in an ECS field query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [ECS field reference](https://www.elastic.co/docs/reference/ecs/ecs-field-reference) describes the syntax and the commands the engine checks against.
-
-## ecs_unknown_value
-
-The value is a near miss of one the Elastic Common Schema allows for the field, such as `event.category`, on indices that use it.
-
-Reported by the analysis engine in an ECS field query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [ECS field reference](https://www.elastic.co/docs/reference/ecs/ecs-field-reference) describes the syntax and the commands the engine checks against.
-
-## elastic_dataset_not_declared
-
-The index pattern is not one the workspace declares in visibility.toml.
-
-Severity: warning. Reported by the analysis engine on an Elastic rule (`elastic`): its `index`, a threat match's `index`, or an ES|QL `FROM`. `opentide lint` (its `queries` check) and an editor running `opentide lsp start` show it, with the query's findings; `opentide validate` does not fail on it. It is opt-in: only a workspace whose `visibility.toml` has at least one `elastic` log source gets it, for an index pattern no log source names, whether or not the engine knows it otherwise. An Elastic log source's `name` is its index pattern or data stream; data views are not declared. A declared pattern covers the patterns inside it: `logs-*` covers `logs-azure.*`.
-
-### Example
-
-```toml
-[[logsources]]
-name = "logs-endpoint.events.*"
-description = "Elastic Defend endpoint data."
-system = "elastic"
-```
-
-```yaml
-configurations:
-  elastic:
-    index:
-      - winlogbeat-*   # not declared for elastic
-```
-
-### How to fix
-
-Correct the pattern, or declare it: add an `elastic` log source whose `name` is the index pattern in `visibility.toml`. The editor applies the change as you type it; the CLI reads the file on its next run. See [The datasets a log source fills](../usage/configuration.md#the-datasets-a-log-source-fills).
-
-```toml
-[[logsources]]
-name = "winlogbeat-*"
-description = "Windows event logs shipped by Winlogbeat."
-system = "elastic"
-```
-
 ## engine_unavailable
 
 The analysis engine (the Rust module compiled into opentide) does not load, so the command cannot check queries or serve the language server.
@@ -4094,70 +3277,6 @@ error: The opentide analysis engine does not load: cannot import name '_native' 
 
 The engine is part of the opentide package: each opentide wheel carries it, compiled for its platform, and there is nothing else to install. Reinstall opentide with the command it prints, in a clean environment (`uv tool install --reinstall opentide` for a uv tool install). When pip builds opentide from source instead of downloading a wheel, your platform has no prebuilt wheel and the build compiles the engine: install a Rust toolchain (https://rustup.rs) and reinstall, or report the platform at https://github.com/opentidehq/opentide/issues.
 
-## eql_argument_type
-
-A literal has a type the EQL verifier rejects in this position.
-
-Reported by the analysis engine in an EQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [EQL reference](https://www.elastic.co/docs/reference/query-languages/eql) describes the syntax and the commands the engine checks against.
-
-## eql_case_sensitive
-
-The comparison is case-sensitive; the case-insensitive form may be meant.
-
-Reported by the analysis engine in an EQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [EQL reference](https://www.elastic.co/docs/reference/query-languages/eql) describes the syntax and the commands the engine checks against.
-
-## eql_expression_depth
-
-The expression nests deeper than Elasticsearch accepts.
-
-Reported by the analysis engine in an EQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [EQL reference](https://www.elastic.co/docs/reference/query-languages/eql) describes the syntax and the commands the engine checks against.
-
-## eql_field_comparison
-
-Both sides of a comparison read fields, which EQL does not support.
-
-Reported by the analysis engine in an EQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [EQL reference](https://www.elastic.co/docs/reference/query-languages/eql) describes the syntax and the commands the engine checks against.
-
 ## eql_function_arity
 
 An EQL function is called with the wrong number of arguments.
@@ -4174,89 +3293,9 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [EQL reference](https://www.elastic.co/docs/reference/query-languages/eql) describes the syntax and the commands the engine checks against.
 
-## eql_literal_wildcard
-
-A wildcard character is compared literally; use : or like for a pattern.
-
-Reported by the analysis engine in an EQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [EQL reference](https://www.elastic.co/docs/reference/query-languages/eql) describes the syntax and the commands the engine checks against.
-
-## eql_maxspan_lookback
-
-A sequence maxspan is longer than the rule's lookback.
-
-Reported by the analysis engine in an EQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [EQL reference](https://www.elastic.co/docs/reference/query-languages/eql) describes the syntax and the commands the engine checks against.
-
-## eql_maxspan_missing
-
-A sequence has no maxspan, so partial sequences are held until they expire.
-
-Reported by the analysis engine in an EQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [EQL reference](https://www.elastic.co/docs/reference/query-languages/eql) describes the syntax and the commands the engine checks against.
-
 ## eql_maxspan_unit
 
 A sequence maxspan uses a unit Elasticsearch does not accept.
-
-Reported by the analysis engine in an EQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [EQL reference](https://www.elastic.co/docs/reference/query-languages/eql) describes the syntax and the commands the engine checks against.
-
-## eql_maxspan_window
-
-A sequence maxspan is longer than the rule's interval plus lookback, so the rule cannot see whole sequences.
-
-Reported by the analysis engine in an EQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [EQL reference](https://www.elastic.co/docs/reference/query-languages/eql) describes the syntax and the commands the engine checks against.
-
-## eql_nested_comment
-
-Elasticsearch nests /* */ comments; the comment ends later than it looks.
 
 Reported by the analysis engine in an EQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -4302,38 +3341,6 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [EQL reference](https://www.elastic.co/docs/reference/query-languages/eql) describes the syntax and the commands the engine checks against.
 
-## eql_regex
-
-The regular expression trips a Lucene RegExp pitfall.
-
-Reported by the analysis engine in an EQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [EQL reference](https://www.elastic.co/docs/reference/query-languages/eql) describes the syntax and the commands the engine checks against.
-
-## eql_runs_ignored
-
-A decimal runs count is truncated by Elasticsearch.
-
-Reported by the analysis engine in an EQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [EQL reference](https://www.elastic.co/docs/reference/query-languages/eql) describes the syntax and the commands the engine checks against.
-
 ## eql_unknown_function
 
 The EQL function is not in the Elasticsearch function catalog.
@@ -4365,118 +3372,6 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [EQL reference](https://www.elastic.co/docs/reference/query-languages/eql) describes the syntax and the commands the engine checks against.
-
-## eql_until_term
-
-runs or a missing-event term ![ ] is not allowed on until.
-
-Reported by the analysis engine in an EQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [EQL reference](https://www.elastic.co/docs/reference/query-languages/eql) describes the syntax and the commands the engine checks against.
-
-## esql_expression_depth
-
-The expression nests deeper than Elasticsearch accepts.
-
-Reported by the analysis engine in an ES|QL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [ES|QL reference](https://www.elastic.co/docs/reference/query-languages/esql) describes the syntax and the commands the engine checks against.
-
-## esql_group_by_column
-
-A suppression group_by field is not a column the ES|QL query returns.
-
-Reported by the analysis engine in an ES|QL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [ES|QL reference](https://www.elastic.co/docs/reference/query-languages/esql) describes the syntax and the commands the engine checks against.
-
-## esql_metadata_id
-
-A non-aggregating ES|QL rule query has no METADATA _id, so alerts cannot be deduplicated.
-
-Reported by the analysis engine in an ES|QL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [ES|QL reference](https://www.elastic.co/docs/reference/query-languages/esql) describes the syntax and the commands the engine checks against.
-
-## esql_parse_error
-
-The ES|QL query does not parse.
-
-Reported by the analysis engine in an ES|QL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [ES|QL reference](https://www.elastic.co/docs/reference/query-languages/esql) describes the syntax and the commands the engine checks against.
-
-## esql_pattern
-
-A LIKE or RLIKE pattern escapes or matches differently than it reads.
-
-Reported by the analysis engine in an ES|QL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [ES|QL reference](https://www.elastic.co/docs/reference/query-languages/esql) describes the syntax and the commands the engine checks against.
-
-## esql_unavailable
-
-The command, function or form is missing or in preview on a targeted stack version.
-
-Reported by the analysis engine in an ES|QL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [ES|QL reference](https://www.elastic.co/docs/reference/query-languages/esql) describes the syntax and the commands the engine checks against.
 
 ## esql_unknown_command
 
@@ -4648,27 +3543,6 @@ configurations:
 ### How to fix
 
 With one sequence, remove `correlation`. With two or more, set `correlation.within` (`15m`) and, optionally, `correlation.group_by`.
-
-## exabeam_correlation_window
-
-`correlation.within` is not more than the time the ordered sequences need.
-
-Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on an `exabeam` block with two or more sequences (exabeam-1.0). Exabeam evaluates the sequences in order: it waits one minute before it evaluates the next one, and an any-match sequence evaluates events for one minute. Its guide asks for a correlation window of more than the sum of the sequence windows (`threshold.within`, one minute for an any-match sequence) plus one minute for each sequence after the first: "more than nine minutes" for a 3-minute and a 5-minute sequence. A shorter window may never see every condition met. It is an advisory: the rule validates and deploys.
-
-### Example
-
-```yaml
-sequences:
-  - query: activity_type:"app-login" AND outcome:"fail"
-    threshold: {function: count, operator: more_than, value: 10, within: 1h}
-  - query: activity_type:"app-login" AND outcome:"success"
-correlation:
-  within: 15m
-```
-
-### How to fix
-
-Make `correlation.within` more than the minutes the sequences need: 60 + 1 + 1 = 62 here, so `63m` or `2h`.
 
 ## exabeam_create_no_id
 
@@ -4885,22 +3759,6 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Exabeam Query Language reference](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html) describes the syntax and the commands the engine checks against.
 
-## exabeam_implicit_and
-
-Two Exabeam terms, not both free text, stand side by side and are read as AND; write AND.
-
-Reported by the analysis engine in an Exabeam Query Language query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Exabeam Query Language reference](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html) describes the syntax and the commands the engine checks against.
-
 ## exabeam_implicit_operator
 
 An Exabeam NOT stands between two terms with no AND or OR before it, which Exabeam calls invalid; write AND NOT or OR NOT.
@@ -4952,38 +3810,6 @@ Change the query where the frame points, then run `opentide validate query` (`--
 ## exabeam_leading_slash
 
 An Exabeam query cannot start with /.
-
-Reported by the analysis engine in an Exabeam Query Language query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Exabeam Query Language reference](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html) describes the syntax and the commands the engine checks against.
-
-## exabeam_legacy_regex
-
-An Exabeam value between slashes may be read as a regular expression; write RGX("...") for a pattern, or drop the slashes for a path.
-
-Reported by the analysis engine in an Exabeam Query Language query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Exabeam Query Language reference](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html) describes the syntax and the commands the engine checks against.
-
-## exabeam_mixed_boolean
-
-Exabeam AND and OR are mixed at one level without parentheses; Exabeam does not document their precedence.
 
 Reported by the analysis engine in an Exabeam Query Language query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -5086,24 +3912,6 @@ configurations:
 
 Use `alert`, `case` or `none`. Webhooks are set in the Exabeam console, not through the API.
 
-## exabeam_outcome_silent
-
-An Exabeam block has `outcome: none` and no `email`, so nobody is told when it triggers.
-
-Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on an `exabeam` block (exabeam-1.0). The rule only writes a `rule-trigger` event. It is an advisory: the rule validates and deploys.
-
-### Example
-
-```yaml
-configurations:
-  exabeam:
-    outcome: none
-```
-
-### How to fix
-
-Use `outcome: alert` or `case`, add an `email`, or keep it if the trigger events are all you want.
-
 ## exabeam_parse_error
 
 The Exabeam query does not parse: an unterminated string, an unbalanced bracket, a missing operand, an empty sequence query, or a comparison with a non-number.
@@ -5123,22 +3931,6 @@ Change the query where the frame points, then run `opentide validate query` (`--
 ## exabeam_pipe_limit
 
 An Exabeam query has more than five pipes.
-
-Reported by the analysis engine in an Exabeam Query Language query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Exabeam Query Language reference](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html) describes the syntax and the commands the engine checks against.
-
-## exabeam_pipe_misuse
-
-An Exabeam statement after a pipe follows no SELECT or uses none of its columns; write one query with AND or WHERE.
 
 Reported by the analysis engine in an Exabeam Query Language query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -5422,38 +4214,6 @@ configurations:
 
 Use `none`, `low`, `medium`, `high` or `critical`, or remove the key.
 
-## exabeam_single_group
-
-Parentheses hold a single Exabeam expression, which the Search guide calls an error; drop them.
-
-Reported by the analysis engine in an Exabeam Query Language query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Exabeam Query Language reference](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html) describes the syntax and the commands the engine checks against.
-
-## exabeam_string_field_number
-
-An unquoted number is matched against a field the Exabeam Common Information Model types as a string; Exabeam requires the number in double quotes.
-
-Reported by the analysis engine in an Exabeam Query Language query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Exabeam Query Language reference](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html) describes the syntax and the commands the engine checks against.
-
 ## exabeam_tenant_unauthorized
 
 Exabeam refused the tenant's API key, so nothing more is sent to it.
@@ -5562,77 +4322,9 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Exabeam Query Language reference](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html) describes the syntax and the commands the engine checks against.
 
-## exabeam_unknown_field
-
-The field is not in Exabeam's Common Information Model, a platform field, a c_ or m_ field, or an AS name defined earlier in the query; a tenant's parsers may still define it.
-
-Reported by the analysis engine in an Exabeam Query Language query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Exabeam Query Language reference](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html) describes the syntax and the commands the engine checks against.
-
 ## exabeam_unknown_function
 
 The call is not an Exabeam function: RGX, RGXi, WLD and WLDi in a filter, an aggregation or RGX_EXTRACT in SELECT.
-
-Reported by the analysis engine in an Exabeam Query Language query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Exabeam Query Language reference](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html) describes the syntax and the commands the engine checks against.
-
-## exabeam_unknown_value
-
-An Exabeam `activity_type`, `subject` or `outcome` value is not one the Common Information Model lists.
-
-Severity: warning. Reported by the analysis engine in an Exabeam Query Language query (`exabeam`, language-exabeam 1.1), at the value: `opentide lint` (its `queries` check), `opentide validate query` and an editor running `opentide lsp start` show it, and `opentide validate` does not fail on it. A tenant's parsers may emit values the CIM lacks, so it is never an error, but a value no event carries makes the filter match nothing. Values compare without regard to case. Wildcards, `WLD`/`RGX` calls, values between slashes, `null`, an empty value, an unquoted number or IP address, a `@field` and an `AS` name defined earlier are not checked. Engines before language-server 0.16.1 do not report it.
-
-### Example
-
-```exabeam
-activity_type:"network-connection" AND process_name:"powershell.exe"
-```
-
-### How to fix
-
-Use the CIM's value, which the message suggests when one is close (`process_create` → `process-create`) and the editor completes: here `network-session` or `network-traffic`. An `activity_type` is `<subject>-<activity>`. If the tenant really emits the value, confirm it with `opentide query --platform exabeam` and keep it. Then run `opentide lint --check queries` again.
-
-```exabeam
-activity_type:"network-session" AND process_name:"powershell.exe"
-```
-
-## exabeam_unquoted_value
-
-An Exabeam field value is a bare word that is not a number, boolean, null, IP address or @field; Exabeam documents string values in double quotes.
-
-Reported by the analysis engine in an Exabeam Query Language query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Exabeam Query Language reference](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html) describes the syntax and the commands the engine checks against.
-
-## exabeam_wildcard_in_phrase
-
-A quoted Exabeam value with a space holds * or ?, which Exabeam does not expand inside a phrase.
 
 Reported by the analysis engine in an Exabeam Query Language query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -6368,57 +5060,9 @@ falco_definition_name: 'ci-runners' is not a Falco name
 
 Write the name with letters, digits and underscores, not starting with a digit, such as `ci_runners`.
 
-## falco_deprecated_field
-
-A field Falco deprecates (`evt.dir`, `evt.latency`): it no longer carries the value it used to.
-
-Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
-
-## falco_exception
-
-A rule exception Falco refuses: comparison operators, field and value counts, or a value the field's type cannot hold.
-
-Reported by the analysis engine on the Sysdig block's `exceptions`, with the condition's findings, since Falco appends them to the condition when it loads the rule: as an error, an exception Falco would reject, by `opentide validate` (its `queries` check); as a warning, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both. An exception whose shape the model refuses (fields, comps and values that do not align) is `sysdig_exception_shape` instead, which `validate` names in its `schema_validation` finding: Falco's checks leave that exception to it.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
-
 ## falco_field_argument
 
 A known Falco field is used with an argument it refuses, or without one it requires (libsinsp's field rules: `proc.aname[N]` takes an index, `evt.arg.NAME` an event argument).
-
-Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
-
-## falco_field_as_value
-
-A constant value that is a field name: compare with `val(field)` to read the field.
 
 Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -6480,38 +5124,6 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
 
-## falco_newer_syntax
-
-Syntax that only recent libsinsp releases parse (operator modifiers, `join`, `concat`, `getopt`, transformer arguments); an older Falco or Sysdig agent refuses the rule.
-
-Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
-
-## falco_no_evttype
-
-The rule cannot be narrowed to a few event types (`evt.type`), so it runs on every event; Falco and Sysdig warn about the performance penalty.
-
-Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
-
 ## falco_operator_type
 
 The operator does not apply to the field's type (libsinsp `flt_is_comparable`); Falco refuses to load the rule.
@@ -6528,41 +5140,9 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
 
-## falco_output_syntax
-
-The output template does not format: a `%` at the end, a length with no field, or a token that is no field or transformer.
-
-Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
-
 ## falco_parse_error
 
 The Falco condition does not parse.
-
-Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
-
-## falco_regex_simple
-
-A `regex` check a plain operator (`=`, `contains`, `startswith`, `endswith`) could make, which libsinsp warns about: regex is the slowest check.
 
 Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -6608,139 +5188,11 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
 
-## falco_transformer_as_value
-
-A constant value that looks like a transformer call, compared as text.
-
-Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
-
-## falco_unknown_event
-
-The event type is not in the driver's event table nor a syscall name; libsinsp refuses it.
-
-Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
-
-## falco_unknown_field
-
-The field is not one Falco or its plugins define for the rule's event source; in a Sysdig rule, not one Sysdig serves for the block's source. A warning where Sysdig runs no field validator for the source (`azure_platformlogs`).
-
-Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
-
-## falco_unknown_list
-
-The name after a list operator, without parentheses, is not a list of the block or of the Falco default rules, so it is compared as a single value. With a committed Sysdig snapshot (`opentide sync sysdig`) a list name, bare or inside parentheses, must be a list of the block or of each tenant's snapshot, and one a tenant lacks is an error that names it.
-
-Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
-
-## falco_unknown_macro
-
-The name is not a macro of the block or of the Falco default rules; the tenant may define it, as Sysdig does for its managed macros. With a committed Sysdig snapshot (`opentide sync sysdig`) the name must be a macro of the block or of each tenant's snapshot, and one a tenant lacks is an error that names it.
-
-Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
-
-## falco_unknown_rule
-
-A tuning (`append_to_rule`) names a rule the Falco default rules do not define: Falco refuses the append, and on Sysdig the tenant must have that rule.
-
-Reported by the analysis engine on the Sysdig block's `append_to_rule`, as a warning: `opentide lint` (its `queries` check) shows it. Since UC-2.6 an editor running `opentide lsp start` does not: it publishes what `opentide validate` reports on the object, and the block's advisories are lint's.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
-
 ## falco_unknown_source
 
 Reserved: an event source the engine had no field catalogue for. No longer reported, since every source a Sysdig custom rule may name has one; an unknown source is `sysdig_source_unknown`.
 
 Reserved, and no longer reported: every source a Sysdig custom rule may name has a field catalogue (#3454). A source Sysdig does not run is `sysdig_source_unknown`, and one only Sysdig-managed policies hold is `sysdig_source_managed_only`, both from the model.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
-
-## falco_unsafe_na_check
-
-A `ka.` or `jevt.` field compared with `<NA>`, which Falco warns about: the field may hold that text.
-
-Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
-
-## falco_value_type
-
-The value cannot be parsed as the field's type (a number, `true` or `false`, an IP address or network, a hex string for `bcontains`); Falco refuses to load the rule.
-
-Reported by the analysis engine in a Falco condition query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
 ### Example
 
@@ -6767,61 +5219,6 @@ opentide validate --file objects/rules/does-not-exist.yaml
 ### How to fix
 
 Fix the path: it is read relative to the working directory and to the workspace root, and whether its case matters depends on the filesystem. `--file` takes a path or a file name, not a glob: a quoted pattern such as `'objects/rules/*.yaml'` is reported here too, so let the shell expand it. Run `opentide validate` without `--file` to check every object.
-
-## filename_mismatch
-
-An object file's name is not the stem `lint.toml` `[filenames].style` (or its kind's `[filenames.<kind>].style`) asks for: `slugify(name)` by default.
-
-Severity: warning. Reported by `opentide lint` (filenames check).
-
-### Example
-
-```text illustrative
-objects/threats/Simulated Actor.yaml   # name: Simulated Actor → simulated-actor.yaml
-```
-
-With `style = "name"` the stem is the name, less the characters a file name cannot hold (`< > : " / \ | ? *`, control characters, and spaces or dots at either end):
-
-```text illustrative
-objects/threats/actor.yaml   # name: Simulated Actor → Simulated Actor.yaml
-```
-
-A stem Windows reserves for a device (`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM0`-`COM9`, `LPT0`-`LPT9`, in any case and with any extension) gets a `_` before it under either style:
-
-```text illustrative
-objects/rules/con.yaml   # name: CON → _con.yaml
-```
-
-### How to fix
-
-Run `opentide lint --fix`, which renames the file. When another file already has the expected name (compared without regard to case), the object gets the first eight characters of its UUID as a suffix.
-
-If the catalogue keeps another convention, set `style` in `.opentide/configurations/lint.toml`: `"name"` for the object's name as the file name, `"none"` to stop comparing the stem with the name. `pattern` checks the stem against a regular expression (`opentide explain filename_pattern`). `[filenames.threats]`, `[filenames.objectives]` and `[filenames.rules]` set either key for one kind of object.
-
-## filename_pattern
-
-An object file's name does not match the regular expression `lint.toml` sets for it.
-
-Severity: warning, or the severity `[filenames]` sets. Reported by `opentide lint` (filenames check), only when `[filenames].pattern`, or the object kind's `[filenames.<kind>].pattern`, is set.
-
-### Example
-
-```toml
-# .opentide/configurations/lint.toml
-[filenames]
-style = "name"
-pattern = '^\[(SEN|XDR)\]\[[^\]]+\].+\[[^\]]+\]$'
-```
-
-```text illustrative
-objects/rules/Some rule.yaml   # the stem is not [PLATFORM][GROUP]name[TENANT]
-```
-
-### How to fix
-
-The pattern is matched against the whole file name without its extension (`re.fullmatch`), whatever `style` is. `lint --fix` cannot rename the file, because no name derives from a pattern: rename it so the stem matches, or change `pattern` in `.opentide/configurations/lint.toml` if the convention changed.
-
-`pattern` applies together with `style`. When `style` asks for a stem and `lint --fix` renames the file to it, the pattern is checked against the new name. With `style = "name"` the stem is the object's `name`, so a stem that fails the pattern after `--fix` means the `name` itself does not fit it: change the name. With `style = "none"` only the pattern is checked.
 
 ## filename_slug
 
@@ -6986,27 +5383,6 @@ google_secops_deployment_failed: rule ru_cfc80c6b-f918-42ed-8d5c-9518c13586c1 is
 
 Read Google's error in the message (a permission such as `chronicle.ruleDeployments.update`, a run frequency) and deploy again.
 
-## google_secops_live_frequency_unavailable
-
-A Google SecOps rule with two or more event variables asks for `run_frequency: LIVE`.
-
-Severity: warning (an advisory). Reported by `opentide validate` and `opentide lint` on a `google_secops` block (google-secops-1.0). Google allows `LIVE` for single-event rules only: `verifyRuleText` does not list it for this rule, so deploy refuses it with `google_secops_run_frequency_not_allowed` before writing anything. Google also counts a single event variable with `match` and a count or outcome condition as multi-event; the advisory does not try to decide that, and deploy still refuses.
-
-### Example
-
-```yaml
-configurations:
-  google_secops:
-    run_frequency: LIVE
-    events: |
-      $fail.metadata.event_type = "USER_LOGIN"
-      $success.metadata.event_type = "USER_LOGIN"
-```
-
-### How to fix
-
-Write `run_frequency: LIVE_CUSTOMIZABLE`, or remove `run_frequency`: deploy then sends none, and Google gives the rule its default frequency.
-
 ## google_secops_meta_key
 
 A Google SecOps block's `meta` holds a key deploy cannot write.
@@ -7062,25 +5438,6 @@ google_secops_request_failed: INVALID_ARGUMENT: the rule text is too long
 ### How to fix
 
 Read Google's status and message; deploy again once the cause is fixed.
-
-## google_secops_risk_score_missing
-
-A Google SecOps rule's `outcome` assigns no `$risk_score`.
-
-Severity: warning (an advisory: the rule still validates and deploys). Reported by `opentide validate` and `opentide lint` (its `queries` check) on a `google_secops` block (google-secops-1.0). Without `$risk_score`, Google gives every detection of the rule the instance's default score, 40 for an alert and 15 otherwise unless the instance's settings change them, whatever it detects.
-
-### Example
-
-```yaml
-configurations:
-  google_secops:
-    outcome: |
-      $host = $e.principal.hostname
-```
-
-### How to fix
-
-Add a `$risk_score` line to `outcome`, an integer from 0 to 100 (`$risk_score = 70`), or an aggregation in a rule with `match` (`$risk_score = max(70)`).
 
 ## google_secops_rule_adopted
 
@@ -7170,25 +5527,6 @@ google_secops_rule_execution_limited: Google reports the rule's execution as PAU
 ### How to fix
 
 Open the rule in Google SecOps (Detection, Rules) to see why. Narrow `events` (filter on `metadata.event_type` or `metadata.log_type`), shorten the `match` window, or reduce the detections it produces, then deploy again.
-
-## google_secops_rule_id_literal
-
-A Google SecOps rule matches a producer rule by a literal `ru_…` id.
-
-Severity: warning (an advisory). Reported by `opentide validate` and `opentide lint` on a `google_secops` block (google-secops-1.0). A rule id differs on every instance and changes when the rule is recreated, so a composite rule that compares `detection.detection.rule_id` with a literal stops matching after a redeploy or on another tenant.
-
-### Example
-
-```yaml
-configurations:
-  google_secops:
-    events: |
-      $d.detection.detection.rule_id = "ru_cfc80c6b-f918-42ed-8d5c-9518c13586c1"
-```
-
-### How to fix
-
-Match the producer by its name, which opentide derives the same way on every instance: `$d.detection.detection.rule_name = "password_spray_then_success"`.
 
 ## google_secops_rule_lookup_failed
 
@@ -7426,42 +5764,6 @@ graylog_alias_unknown: tenant 'graylog-prod': stream alias(es) sysmon are not in
 
 Add the alias to the tenant's table in `platforms/graylog.toml`, or change the block.
 
-## graylog_all_streams
-
-A Graylog definition names no stream, so it searches every stream.
-
-Severity: warning. Reported by `opentide validate` on a `graylog` block (graylog-1.0); never fails a rule. The block sets no `streams` and no `stream_categories`, and a tenant it deploys to sets no default `streams`: Graylog then searches every stream the token's user can read.
-
-### Example
-
-```yaml
-configurations:
-  graylog:
-    query: EventID:1
-```
-
-### How to fix
-
-Set `streams` on the block, or default `streams` on the tenant's `[tenants.setup]`.
-
-## graylog_analyzed_field
-
-A regex, wildcard or range applies to Graylog's analysed message field.
-
-Severity: warning. Reported by the analysis engine on a Graylog query (graylog-1.0, Query diagnostics): the `query` of a `graylog` block and `.lucene` files under `--platform graylog`, in `opentide validate`, `opentide validate query`, `opentide lint`, the editor and `opentide tui`. `message`, `full_message` and the Graylog Schema's `text/standard` fields (`http_url_analyzed`, `http_user_agent_analyzed`) are tokenised and lower-cased, so a regex or wildcard matches single tokens, never the whole value. A field declared in the `columns` of a `graylog` log source in `visibility.toml` takes its declared type instead: `text` is analysed, any other type is not, even when the schema types that name as `text` (see [Columns](../usage/configuration.md#columns)); `message` and `full_message` stay analysed.
-
-### Example
-
-```yaml
-configurations:
-  graylog:
-    query: message:/.*powershell -enc.*/
-```
-
-### How to fix
-
-Match a keyword field the pipeline extracts, or search the words as a phrase (`message:"powershell -enc"`).
-
 ## graylog_create_unconfirmed
 
 A Graylog create got no answer, so the definition may exist without a binding.
@@ -7557,24 +5859,6 @@ graylog_definition_recreated: the recorded definition no longer exists on the te
 ### How to fix
 
 Commit the updated deployment state. Delete definitions through a `DELETION` status, not in Graylog.
-
-## graylog_double_backslash
-
-A Graylog query holds four backslashes in a row.
-
-Severity: warning. Reported by the analysis engine on a Graylog query (graylog-1.0, Query diagnostics): the `query` of a `graylog` block and `.lucene` files under `--platform graylog`, in `opentide validate`, `opentide validate query`, `opentide lint`, the editor and `opentide tui`. In a Graylog query, `\\` is one literal backslash, so `\\\\` matches two, which a Windows path does not have.
-
-### Example
-
-```yaml
-configurations:
-  graylog:
-    query: 'image_lc:/.*\\\\\\\\mshta\.exe/'
-```
-
-### How to fix
-
-Write one literal backslash as `\\` in the query text (in single-quoted YAML, as written).
 
 ## graylog_event_field
 
@@ -7754,24 +6038,6 @@ configurations:
 
 Write the bound as a comparison (`EventID:>=4624`), or give both ends.
 
-## graylog_overlapping_window
-
-A Graylog filter searches a window longer than its interval.
-
-Severity: warning. Reported by `opentide validate` on a `graylog` block (graylog-1.0), at `schedule`; never fails a rule. With `window` longer than `every`, consecutive runs search overlapping time ranges, and a filter (no `aggregation`) creates an event for each message once per run that sees it.
-
-### Example
-
-```yaml
-configurations:
-  graylog:
-    schedule: {every: 5m, window: 15m}
-```
-
-### How to fix
-
-Make `window` equal to `every` (the default), or turn the filter into an aggregation.
-
 ## graylog_priority
 
 A Graylog block's priority is not one of Graylog's priorities.
@@ -7857,42 +6123,6 @@ graylog_query_warning: Invalid operator: Query contains invalid operator "and" (
 ### How to fix
 
 Read Graylog's explanation and change the query; an operator is upper case (`AND`).
-
-## graylog_regex_operator
-
-A Graylog regex holds a character Lucene reads as a regex operator.
-
-Severity: warning. Reported by the analysis engine on a Graylog query (graylog-1.0, Query diagnostics): the `query` of a `graylog` block and `.lucene` files under `--platform graylog`, in `opentide validate`, `opentide validate query`, `opentide lint`, the editor and `opentide tui`. An unescaped `#`, `&`, `@`, `<`, `>` or `~`, other than a numeric interval `<n-m>`, is an operator in Lucene's regex syntax, and Graylog's validator still says OK. `@` is "any string": `/.*@contoso\.com/` also matches `alicecontoso.com`; write `\@`.
-
-### Example
-
-```yaml
-configurations:
-  graylog:
-    query: url_lc:/.*#section.*/
-```
-
-### How to fix
-
-Escape the character (`\#`) when you mean it literally.
-
-## graylog_regex_quote
-
-A Graylog regex holds an unescaped double quote.
-
-Severity: warning. Reported by the analysis engine on a Graylog query (graylog-1.0, Query diagnostics): the `query` of a `graylog` block and `.lucene` files under `--platform graylog`, in `opentide validate`, `opentide validate query`, `opentide lint`, the editor and `opentide tui`. Lucene reads a paired `"…"` in a regex as a literal string, so the quotes are not matched as characters: `/.*"c:".*/` matches `c:`, not `"c:"`. An unpaired `"` is the error `lucene_regexp` instead (Graylog's own answer is `expected '"'`).
-
-### Example
-
-```yaml
-configurations:
-  graylog:
-    query: 'command_line_lc:/.*"c:".*/'
-```
-
-### How to fix
-
-Escape each quote (`\"`) to match it as a character, or drop the quotes when the text between them is what you mean.
 
 ## graylog_regex_unsupported
 
@@ -7997,28 +6227,6 @@ configurations:
 ### How to fix
 
 Fix the key the finding names: with `cron`, also set `window` (`schedule: {cron: "0 */5 * * * ?", window: 5m}`).
-
-## graylog_schema_field
-
-A field in a Graylog query is one letter away from a field of the Graylog Schema, or the field in another case, and is not that field.
-
-Severity: warning. Reported by the analysis engine on a Graylog query (graylog-1.0, Query diagnostics): the `query` of a `graylog` block and `.lucene` files under `--platform graylog`, in `opentide validate`, `opentide validate query`, `opentide lint`, the editor and `opentide tui`, at the field name, with the schema field it is close to as the suggestion. Graylog Illuminate normalises log sources to the Graylog Schema, so a misspelt schema field matches nothing. The schema is open: a name far from every schema field is a custom field and is not reported, and neither are Graylog's built-in message fields, `_exists_` or a name with a wildcard. A name is a near miss when it is the schema field in another case, or one edit from it (a swapped pair is one edit), and is not likely a field of its own: a plural or singular of the field (`source_ips`), the field without or with an underscore (`username`), the HTTP header's spelling `http_referer`, a digit added or changed, and a letter added, removed or replaced in a word of four letters or fewer (`event_id` beside `event_uid`) are not reported. A field declared in the `columns` of a `graylog` log source in `visibility.toml` is not reported, whatever its spelling relative to the schema (the match is exact and case-sensitive); see [Columns](../usage/configuration.md#columns). This is the offline counterpart of `graylog_unknown_field`, which the tenant reports when no index maps the field.
-
-### Example
-
-```yaml
-configurations:
-  graylog:
-    query: soruce_ip:10.0.0.1
-```
-
-```text illustrative
-`soruce_ip` is not a field of the Graylog Schema; did you mean `source_ip`? A field the schema lacks matches nothing unless the messages hold it
-```
-
-### How to fix
-
-Use the suggested field (`source_ip:10.0.0.1`). If the name is right and your messages hold it, it is a custom field that happens to sit one edit from a schema field: declare it in the `columns` of a `graylog` log source in `.opentide/configurations/visibility.toml` (`soruce_ip = { type = "ip" }`), and the check leaves it alone. The values of the GIM fields (`gim_event_category`, `gim_event_type`) are not checked.
 
 ## graylog_tenant_unauthorized
 
@@ -8135,32 +6343,6 @@ graylog_version_vulnerable: Graylog 6.3.5 does not revoke access tokens reliably
 ### How to fix
 
 Upgrade the server to 6.3.12, 7.0.16, 7.1.12 or later.
-
-## harfanglab_block_not_stable
-
-A HarfangLab block blocks or quarantines, but its maturity is not `Stable`, so the agent only alerts.
-
-Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on a `harfanglab` block (harfanglab-1.0), at `configurations.harfanglab.action`. HarfangLab blocks or quarantines only with a stable rule; a rule deployed as testing or experimental never does. The warning fires when `action` is `Alert & Block` or `Alert, Block & Quarantine` and `maturity` is anything but `Stable`, including the default `Experimental` when the key is left out. Any other `action` deploys as an alert and earns no warning. It is an advisory: the rule validates and deploys.
-
-### Example
-
-```yaml
-configurations:
-  harfanglab:
-    action: Alert & Block
-    # maturity is left out: it defaults to Experimental
-```
-
-### How to fix
-
-Set `maturity: Stable` when the rule should block or quarantine, or set `action: Alert` when it should only alert. Then run `opentide lint --check queries` again.
-
-```yaml
-configurations:
-  harfanglab:
-    action: Alert & Block
-    maturity: Stable
-```
 
 ## harfanglab_rule_adopted
 
@@ -8385,40 +6567,6 @@ harfanglab_source_unchecked: the YARA source yara_source_id = "1d0c…" could no
 
 Check that the source is listed in the HarfangLab console under the id the tenant setup names. If the answer was a refusal, give the API token's user a role that may read the sources ("YARA, Sigma EDR, IOC & driver block list engines", under "Threat intelligence"). Then run `opentide doctor --live` again.
 
-## harfanglab_unknown_setting
-
-A HarfangLab `action`, `maturity` or `confidence` is not a word opentide knows, so the rule deploys with another one.
-
-Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on a `harfanglab` block (harfanglab-1.0), at the key it is about. The words are matched exactly, capitals included. Any other string deploys as the last column says, so `action: Block` only alerts.
-
-| Key | Words | Any other string deploys as |
-|---|---|---|
-| `action` | `Alert`, `Alert & Block`, `Alert, Block & Quarantine` | `Alert` |
-| `maturity` | `Stable`, `Testing`, `Experimental` | `Experimental` |
-| `confidence` | `Weak`, `Moderate`, `Strong` | `Moderate` |
-
-It is an advisory: the rule validates and deploys.
-
-### Example
-
-```yaml
-configurations:
-  harfanglab:
-    action: Block
-    maturity: stable
-```
-
-### How to fix
-
-Write one of the words in the table. Then run `opentide lint --check queries` again.
-
-```yaml
-configurations:
-  harfanglab:
-    action: Alert & Block
-    maturity: Stable
-```
-
 ## harfanglab_write_unconfirmed
 
 `opentide doctor --live` could not confirm that a HarfangLab tenant's API token may write Sigma rules or YARA files.
@@ -8434,38 +6582,6 @@ harfanglab_write_unconfirmed: the API token's permission to write YARA files is 
 ### How to fix
 
 Give the API token's user a role that may create, update and delete Sigma rules and YARA files in the HarfangLab console, then run `opentide doctor --live` again. A tenant whose answer never lists its actions keeps this warning: confirm the role in the console, then deploy.
-
-## harfanglab_yara_context
-
-A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses.
-
-Severity: warning. Reported by `opentide lint` (its `queries` check) on a HarfangLab rule (`harfanglab`). In the signature form, a rule that is not `private` sets meta `context` to something other than a comma-joined list, without blanks, of `file`, `memory`, `file.pe`, `file.elf`, `file.macho`, `file.pdf`, `process`, and `thread` (`file,memory` and `file.pe,memory` are lists), or to a value that is not a string (`context = 1`). In the decomposed form, the `context` deploy writes from `meta.context` and `meta.os` is checked the same way. `opentide validate` does not fail on it. `process` and `thread` are the defaults HarfangLab 6.3.25's documentation gives; `file`, `memory`, `file,memory` and `file.pdf` are values HarfangLab's published rules use; `file.pe`, `file.elf`, and `file.macho` are what the decomposed form writes for `file`. Another value may be accepted and never scanned.
-
-### Example
-
-```yaml
-configurations:
-  harfanglab:
-    yara:
-      signature: |
-        rule Cmd_String {
-          meta:
-            context = "disk"   # not a HarfangLab context
-          strings:
-            $a = "cmd.exe" ascii
-          condition:
-            $a
-        }
-```
-
-### How to fix
-
-Set `context` to where the agent should scan: `process`, `thread`, `file`, `memory`, or several (`file,memory`), or a file type (`file.pe`, `file.elf`, `file.macho`, `file.pdf`), joined with commas and no spaces. In the decomposed form, list them under `meta.context`. Then run `opentide lint --check queries` again.
-
-```yaml
-          meta:
-            context = "file,memory"
-```
 
 ## harfanglab_yara_form
 
@@ -8734,113 +6850,9 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [KQL reference](https://learn.microsoft.com/kusto/query/) describes the syntax and the commands the engine checks against.
 
-## kql_deprecated_function
-
-The KQL function is a deprecated alias; Microsoft Learn names its replacement.
-
-Reported by the analysis engine in a KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [KQL reference](https://learn.microsoft.com/kusto/query/) describes the syntax and the commands the engine checks against.
-
-## kql_deprecated_operator
-
-The KQL scalar operator is a legacy spelling (containscs); use the current name (contains_cs).
-
-Reported by the analysis engine in a KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [KQL reference](https://learn.microsoft.com/kusto/query/) describes the syntax and the commands the engine checks against.
-
-## kql_function_unavailable
-
-A KQL query calls a function that exists in another product's dialect, not in this one: a Microsoft Defender advanced hunting function in a Microsoft Sentinel query.
-
-Severity: warning. Reported by the analysis engine in a KQL query under the Sentinel dialect (a `sentinel` block, or a Sentinel hunt), at the function's name: `opentide lint` (its `queries` check) and an editor running `opentide lsp start` show it; `opentide validate` does not fail on it. `lint --strict` fails on it, as on every warning; `kql_function_unavailable = "info"` under `[queries.codes]` in `lint.toml` keeps it reported without failing. The functions are advanced hunting's own, which Microsoft documents for advanced hunting in the Microsoft Defender portal: [`FileProfile()`](https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-fileprofile-function), [`DeviceFromIP()`](https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-devicefromip-function) and [`SeenBy()`](https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-seenby-function), each called with `invoke`, and [`AssignedIPAddresses()`](https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-assignedipaddresses-function). A Log Analytics workspace, where Sentinel's analytics rules run, does not have them, so a rule that calls one fails to run. It is a warning, not an error, because a workspace can save a function of its own under the same name: declare it as a log source in `visibility.toml` under its exact name, as any workspace function is declared, and the call is not reported (a pattern such as `Device*` declares tables, not the function). Declaring a first `sentinel` log source turns on the log-source check for that platform: every other table the queries read must be declared too, or it is `kql_table_not_declared`. A function the query defines with `let` is not reported either.
-
-### Example
-
-```kql
-DeviceFileEvents
-| where Timestamp > ago(1d)
-| project SHA1
-| invoke FileProfile()
-```
-
-### How to fix
-
-Run the query in Microsoft Defender: move it to a `microsoft_defender` block. In Sentinel, read the same data from the workspace's own tables instead, or save a workspace function under that name and declare it as a log source in `visibility.toml` with the tables the queries read.
-
-## kql_join_summarize_before_project
-
-A `join` runs while the pipeline it sits in still carries every column, and a later `project` would have narrowed it.
-
-Severity: warning, a cost hint and never an error. Reported by the analysis engine on a KQL query: `opentide lint` (its `queries` check), an editor running `opentide lsp start`, the MCP tool `validate_query` and the TUI show it; `opentide validate` and `opentide validate query` drop engine warnings, so they never report it. The query is legal and returns the same rows: only the amount of data the join moves changes.
-
-The warning is about the **left** side of the join, the pipeline the `join` operator sits in. It does not look at the right side: a `let` or sub-query on the right that ends in `project`, `summarize` or `distinct` is narrow already, and making it narrower changes nothing here. The right side's shape does not matter; to clear the warning, narrow the left side before the `join`.
-
-It fires when the `join` comes before any `project` / `project-keep` / `project-away`, `summarize`, `distinct`, `count` or `make-series` in that pipeline, and a `project` / `project-keep` / `project-away` comes after it. It stays quiet when no `project` follows the `join`, when the pipeline starts from a `let` (or a `union` of `let`s) that ends in one of those operators, and for `summarize` itself, which returns only the columns it names.
-
-### Example
-
-```kusto
-let Admins = IdentityInfo
-| summarize by AccountUPN;               // the right side is already narrow
-AzureActivity                            // the left side carries every column
-| join kind=inner Admins on $left.Caller == $right.AccountUPN
-| project TimeGenerated, Caller, OperationNameValue
-```
-
-The warning points at the `join`: `AzureActivity` carries every column into it, however small `Admins` is.
-
-### How to fix
-
-Project the columns the rest of the query needs on the left side, before the `join`:
-
-```kusto
-let Admins = IdentityInfo
-| summarize by AccountUPN;
-AzureActivity
-| project TimeGenerated, Caller, OperationNameValue
-| join kind=inner Admins on $left.Caller == $right.AccountUPN
-| project TimeGenerated, Caller, OperationNameValue
-```
-
-Keep every column the `join` key and the later operators read. If the query needs all columns, for instance `arg_max(TimeGenerated, *)`, leave it: the warning is a hint about cost, and a rule can accept it.
-
 ## kql_parse_error
 
 The KQL query does not parse.
-
-Reported by the analysis engine in a KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [KQL reference](https://learn.microsoft.com/kusto/query/) describes the syntax and the commands the engine checks against.
-
-## kql_render_not_valid
-
-render draws a chart; it has no effect in a detection rule.
 
 Reported by the analysis engine in a KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -8934,39 +6946,6 @@ description = "A workspace table whose name is this close to a known one."
 system = "sentinel"
 ```
 
-## kql_table_not_declared
-
-The table is one the engine knows for the platform, but no log source of the workspace declares it in visibility.toml.
-
-Severity: warning. Reported by the analysis engine on a KQL query (`sentinel`, `microsoft_defender`): `opentide lint` (its `queries` check) and an editor running `opentide lsp start` show it; `opentide validate` does not fail on it. It is opt-in per system: only a workspace whose `visibility.toml` has at least one log source for that platform gets it. It applies to a table the engine's catalog knows (a built-in table such as `SigninLogs`) that no log source names; a table the catalog does not know and no log source names is `kql_unknown_table` instead. Every name a query reads from counts (a pipeline's first source, a `union` leg, a `join` or `lookup` right side), whatever its case, except a `let` binding, a query parameter or a function the engine knows, so a workspace function is declared as a log source too. `*` in a declared name matches any run of characters.
-
-### Example
-
-```toml
-[[logsources]]
-name = "NTANetAnalytics"
-description = "Traffic analytics on the production VNet flow logs."
-system = "sentinel"
-```
-
-```kusto
-NTAIpDetails   // known to the engine, not declared for sentinel
-| where FlowType == "MaliciousFlow"
-```
-
-### How to fix
-
-Declare the table: add a log source whose `name` is the table (or a pattern such as `*_CL` that covers it) in `visibility.toml`. The editor applies the change as you type it; the CLI reads the file on its next run. See [The datasets a log source fills](../usage/configuration.md#the-datasets-a-log-source-fills).
-
-```toml
-[[logsources]]
-name = "NTAIpDetails"
-description = "IP details from traffic analytics."
-system = "sentinel"
-```
-
-opentide offers no rename for this code: the table is a real one, so a declared log source's name is never a correction. A declared name that is not a bare KQL identifier (a display name such as `Azure Activity`) is never suggested for any table.
-
 ## kql_type_mismatch
 
 The operator cannot apply to the column's documented or declared type.
@@ -9030,249 +7009,6 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [KQL reference](https://learn.microsoft.com/kusto/query/) describes the syntax and the commands the engine checks against.
-
-## kql_unknown_table
-
-The table is neither one the engine knows for the platform nor one the workspace declares in visibility.toml: a warning under Sentinel, whose workspaces hold tables no catalog lists; an error under Defender's advanced hunting schema. Declaring it in visibility.toml makes it known.
-
-Reported by the analysis engine in a KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [KQL reference](https://learn.microsoft.com/kusto/query/) describes the syntax and the commands the engine checks against.
-
-## kql_unknown_value
-
-A string compared with an ASIM column that has enumerated values is not one of them.
-
-Reported by the analysis engine in a KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [KQL reference](https://learn.microsoft.com/kusto/query/) describes the syntax and the commands the engine checks against.
-
-## kql_unscoped_search
-
-search without a table scans every table in the workspace.
-
-Reported by the analysis engine in a KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [KQL reference](https://learn.microsoft.com/kusto/query/) describes the syntax and the commands the engine checks against.
-
-## kql_unscoped_union
-
-union * or an unscoped union reads every table.
-
-Reported by the analysis engine in a KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [KQL reference](https://learn.microsoft.com/kusto/query/) describes the syntax and the commands the engine checks against.
-
-## kql_where_not_first
-
-A filter comes after a more expensive operator; filtering first scans fewer rows.
-
-Reported by the analysis engine in a KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [KQL reference](https://learn.microsoft.com/kusto/query/) describes the syntax and the commands the engine checks against.
-
-## kql_wildcard_table
-
-A wildcard table name reads every matching table.
-
-Reported by the analysis engine in a KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [KQL reference](https://learn.microsoft.com/kusto/query/) describes the syntax and the commands the engine checks against.
-
-## kuery_escape
-
-A character needs escaping in Kibana KQL (kuery).
-
-Reported by the analysis engine in a Kibana KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Kibana KQL reference](https://www.elastic.co/docs/reference/query-languages/kql) describes the syntax and the commands the engine checks against.
-
-## kuery_free_text
-
-A value with no field searches every field.
-
-Reported by the analysis engine in a Kibana KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Kibana KQL reference](https://www.elastic.co/docs/reference/query-languages/kql) describes the syntax and the commands the engine checks against.
-
-## kuery_looks_like_lucene
-
-The query reads like Lucene; language: lucene may be meant.
-
-Reported by the analysis engine in a Kibana KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Kibana KQL reference](https://www.elastic.co/docs/reference/query-languages/kql) describes the syntax and the commands the engine checks against.
-
-## kuery_lucene_syntax
-
-Lucene syntax inside a Kibana KQL (kuery) query.
-
-Reported by the analysis engine in a Kibana KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Kibana KQL reference](https://www.elastic.co/docs/reference/query-languages/kql) describes the syntax and the commands the engine checks against.
-
-## kuery_mixed_operators
-
-`and` and `or` are mixed without parentheses in the string of `KQL()`, and Elasticsearch groups them otherwise than Kibana.
-
-Elasticsearch reads the string of `KQL("…")` with a grammar of its own. There `and` and `or` bind equally and group to the right, so `a:1 and b:2 or c:3` is `a:1 and (b:2 or c:3)`. Kibana's search bar and a `language: kuery` rule read the same text as `(a:1 and b:2) or c:3`. In a list of values they group to the left: `a:(1 or 2 and 3)` is `a:((1 or 2) and 3)`. Only a query the two read differently is reported.
-
-Reported by the analysis engine in an ES|QL query, at the operator: as a warning, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows it too.
-
-### Example
-
-```esql
-FROM logs-* METADATA _id
-| WHERE KQL("host.name:a and user.name:b or user.name:c")
-```
-
-### How to fix
-
-Add parentheses around the clauses that belong together: `KQL("host.name:a and (user.name:b or user.name:c)")` or `KQL("(host.name:a and user.name:b) or user.name:c")`. Then run `opentide lint --check queries` again.
-
-## kuery_parse_error
-
-The Kibana KQL (kuery) query does not parse.
-
-Reported by the analysis engine in a Kibana KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Kibana KQL reference](https://www.elastic.co/docs/reference/query-languages/kql) describes the syntax and the commands the engine checks against.
-
-## kuery_question_mark
-
-? is a literal in Kibana KQL (kuery), not a single-character wildcard.
-
-Reported by the analysis engine in a Kibana KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Kibana KQL reference](https://www.elastic.co/docs/reference/query-languages/kql) describes the syntax and the commands the engine checks against.
-
-## kuery_quoted_wildcard
-
-A wildcard inside quotes is a literal * in Kibana KQL (kuery).
-
-Reported by the analysis engine in a Kibana KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Kibana KQL reference](https://www.elastic.co/docs/reference/query-languages/kql) describes the syntax and the commands the engine checks against.
-
-## kuery_range_type
-
-A range compares a value of the wrong type.
-
-Reported by the analysis engine in a Kibana KQL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Kibana KQL reference](https://www.elastic.co/docs/reference/query-languages/kql) describes the syntax and the commands the engine checks against.
 
 ## lint_code_twice
 
@@ -9442,38 +7178,6 @@ codes = { tests = "error" }
 
 Spell the value as the message lists it: `"High"`.
 
-## lookback_long
-
-The Elastic rule's lookback exceeds an hour; it is added to the interval, not the whole window.
-
-Reported by the analysis engine on an Elastic rule block (elastic-1.0): `opentide lint` (its `queries` check) shows it, and `opentide validate query --platform elastic --live` checks the same settings. Since UC-2.6 an editor running `opentide lsp start` does not: it publishes what `opentide validate` reports on the object, and the block's advisories are lint's.
-
-### Example
-
-```bash
-opentide lint --check queries
-```
-
-### How to fix
-
-Change the block's setting the frame points at, then run `opentide lint --check queries` again.
-
-## lookback_zero
-
-The Elastic rule's lookback is zero, so events that arrive late are missed.
-
-Reported by the analysis engine on an Elastic rule block (elastic-1.0): `opentide lint` (its `queries` check) shows it, and `opentide validate query --platform elastic --live` checks the same settings. Since UC-2.6 an editor running `opentide lsp start` does not: it publishes what `opentide validate` reports on the object, and the block's advisories are lint's.
-
-### Example
-
-```bash
-opentide lint --check queries
-```
-
-### How to fix
-
-Change the block's setting the frame points at, then run `opentide lint --check queries` again.
-
 ## lsp_catalog
 
 opentide can generate the language server's catalog for this workspace, and a committed copy is current.
@@ -9491,185 +7195,9 @@ Reported by `opentide doctor`. `opentide lsp start`, the `opentide-lsp` binary o
 
 For a committed copy, run `opentide generate schemas` (or `opentide generate`) and commit the files it writes, so a tool that reads them sees this opentide's catalog, or delete the folder: opentide and its language server do not read it.
 
-## lucene_bare_term
-
-A term with no field searches every field.
-
-Reported by the analysis engine in a Lucene query string query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Lucene query string reference](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query) describes the syntax and the commands the engine checks against.
-
-## lucene_elasticsearch_only
-
-The syntax works in Elasticsearch but not in Carbon Black Cloud.
-
-Reported by the analysis engine in a Lucene query string query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Lucene query string reference](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query) describes the syntax and the commands the engine checks against.
-
-## lucene_escape
-
-A character needs escaping in Lucene.
-
-Reported by the analysis engine in a Lucene query string query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Lucene query string reference](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query) describes the syntax and the commands the engine checks against.
-
-## lucene_fuzzy
-
-Elasticsearch accepts only 0, 1, 2 or AUTO as a fuzziness.
-
-Reported by the analysis engine in a Lucene query string query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Lucene query string reference](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query) describes the syntax and the commands the engine checks against.
-
-## lucene_kuery_syntax
-
-Kibana KQL (kuery) syntax inside a Lucene query.
-
-Reported by the analysis engine in a Lucene query string query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Lucene query string reference](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query) describes the syntax and the commands the engine checks against.
-
-## lucene_looks_like_kuery
-
-The query reads like Kibana KQL (kuery); language: kuery may be meant.
-
-Reported by the analysis engine in a Lucene query string query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Lucene query string reference](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query) describes the syntax and the commands the engine checks against.
-
-## lucene_lowercase_operator
-
-Lucene operators are upper case; lowercase and/or/not are search terms.
-
-Reported by the analysis engine in a Lucene query string query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Lucene query string reference](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query) describes the syntax and the commands the engine checks against.
-
-## lucene_mixed_operators
-
-AND and OR mixed without parentheses do not bind as they read.
-
-Reported by the analysis engine in a Lucene query string query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Lucene query string reference](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query) describes the syntax and the commands the engine checks against.
-
 ## lucene_parse_error
 
 The Lucene query does not parse.
-
-Reported by the analysis engine in a Lucene query string query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Lucene query string reference](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query) describes the syntax and the commands the engine checks against.
-
-## lucene_range_operator
-
-f:> 10 searches f for the text >; the value must follow the operator.
-
-Reported by the analysis engine in a Lucene query string query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Lucene query string reference](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query) describes the syntax and the commands the engine checks against.
-
-## lucene_regexp
-
-The /regexp/ body is rejected by, or too costly for, Lucene's RegExp.
-
-Reported by the analysis engine in a Lucene query string query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Lucene query string reference](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query) describes the syntax and the commands the engine checks against.
-
-## lucene_unescaped_slash
-
-An unescaped / starts a regular expression.
 
 Reported by the analysis engine in a Lucene query string query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -9715,24 +7243,6 @@ Reported by `opentide doctor`. Warns when no configuration has such a server, or
 ### How to fix
 
 Run `opentide setup mcp` with your editor's flag (`--claude-desktop` for Claude Desktop).
-
-## metadata_recommended
-
-An object has no `metadata.author` or `metadata.organisation`.
-
-Severity: note. Reported by `opentide lint` (metadata check). The editor (`opentide lsp start`) and `opentide tui` report the same finding, at the severity `[metadata]` sets.
-
-### Example
-
-```yaml
-metadata:
-  uuid: 00000000-0000-4000-8001-000000000001
-  # author and organisation are missing
-```
-
-### How to fix
-
-Add the missing keys under `metadata`. They are optional, so the note never fails a run, `lint --strict` included, and prints only with `--verbose`. To require them, set `severity = "warning"` or `"error"` under `[metadata]` in `.opentide/configurations/lint.toml`; to stop asking for them, set `required = []`.
 
 ## microsoft_defender_action_kind
 
@@ -9794,58 +7304,6 @@ configurations:
 ### How to fix
 
 Name the result column (`device_id: DeviceId`), or remove the field.
-
-## microsoft_defender_column_not_in_output
-
-A column a Microsoft Defender block names is not a column of its query's output.
-
-Severity: error. Reported by the analysis engine on a `microsoft_defender` block (microsoft-defender-1.0), with its query's findings: `opentide validate` and `opentide lint` (their `queries` check) and an editor running `opentide lsp start` show it, without a tenant. Every column the block names is a column of what the query returns: an `entities` field, an action's column (not `isolation_type` or `device_groups`), an `alert.custom_details` value, and a `{{Column}}` placeholder in `alert.title` or `alert.description`. A column the query does not return cannot be filled from its results: Defender refuses the rule at deploy, or maps nothing. Column names compare as KQL's do: case-sensitively, so `deviceid` is not `DeviceId`. The finding is on the field (on the placeholder, in a title or description), with the output column it most likely means; an editor offers to replace it.
-
-The engine infers the output offline: the columns after the query's last operator. A query names its columns once a `project`, a `project-keep` without a pattern, a `summarize` (one without `arg_max(..., *)` or `arg_min(..., *)`, which copies a table's columns), `distinct` or `count` sets them and nothing after it adds a column the engine cannot name; any other name is then reported. Otherwise the query returns every column of its tables, and a table can have columns its reference does not list yet: only a near miss of a documented column is reported then (`DevicId`). When the engine cannot infer the output (a table or function it does not know, an `evaluate` plugin, `bag_unpack`, an expression whose column name it does not model, a `union` with such a leg, several tabular statements), nothing is reported. `opentide validate query --live` checks what the tenant returns.
-
-### Example
-
-```yaml
-configurations:
-  microsoft_defender:
-    query: |
-      DeviceProcessEvents
-      | where FileName =~ "powershell.exe"
-      | project Timestamp, ReportId, DeviceId, AccountUpn
-    alert:
-      title: Encoded PowerShell on {{DeviceName}}   # not projected
-    entities:
-      hosts:
-        - device_id: DevicId                         # did you mean DeviceId?
-```
-
-### How to fix
-
-Name a column the query returns, spelled as it is (`device_id: DeviceId`), or add the column to the query's final `project`.
-
-## microsoft_defender_column_type
-
-A Microsoft Defender entity or action is mapped from a column that holds no identifier, name or address.
-
-Severity: warning. Reported by the analysis engine on a `microsoft_defender` block (microsoft-defender-1.0), with its query's findings: `opentide lint` (its `queries` check) and an editor running `opentide lsp start` show it; `opentide validate` does not fail on it. An entity field (`hosts.device_id`, `ips.address`, `files.sha256`, ...) or an action's column holds an identifier, a name or an address, which Defender reads as text. The engine reports a mapping from an output column whose type it knows is `dynamic`, `datetime`, `bool` or `timespan`, none of which holds an identifier, a name or an address; a number may (`cloud_applications.app_id` from `ApplicationId`), and is not reported. Custom details and alert placeholders show any type and are not checked. When the engine does not know the column's type, or cannot infer the query's output, nothing is reported. The finding is on the field.
-
-### Example
-
-```yaml
-configurations:
-  microsoft_defender:
-    query: |
-      DeviceNetworkEvents
-      | extend Remote = parse_json(AdditionalFields)
-      | project Timestamp, ReportId, DeviceId, Remote
-    entities:
-      ips:
-        - address: Remote   # a dynamic column
-```
-
-### How to fix
-
-Map the column that holds the identifier, or extract it as text in the query: `| extend RemoteAddress = tostring(Remote.ip)`, then `address: RemoteAddress`.
 
 ## microsoft_defender_custom_details
 
@@ -9999,26 +7457,6 @@ configurations:
 
 Write `single_alert` or `alert_per_event`, or remove the key: Defender then creates one alert per event.
 
-## microsoft_defender_impacted_asset_identifier
-
-A Microsoft Defender device or user mapping sets no strong identifier of its impacted asset.
-
-Severity: warning; `opentide validate --strict` fails on it, as on every warning. Reported by `opentide validate`, `opentide lint` (its `queries` check) and an editor running `opentide lsp start`, on a `microsoft_defender` block (microsoft-defender-1.0). `hosts` and `accounts` map the alert's impacted devices and users. Microsoft's custom detection page lists the result columns its rule wizard maps to an impacted asset by itself, each a strong identifier: for a device `DeviceId` (`device_id`) or `DeviceName`, `RemoteDeviceName` (`name`); for a user `AccountObjectId` (`aad_user_id`), `AccountSid`, `InitiatingProcessAccountSid` (`sid`) or `AccountUpn`, `InitiatingProcessAccountUpn` (`upn`). Microsoft Sentinel's entity reference adds the strong combinations: a user's `name` with `nt_domain`, `dns_domain` or `upn_suffix`, and a device's `netbios_name` with `nt_domain` or `dns_domain`. A mapping with none of these (an account's `name` alone, a device's `dns_domain` alone) may not tell Defender which device or user the alert is about. Neither page says Graph refuses such a mapping, so the rule validates and deploys. The finding is on `entities.<kind>.<N>`.
-
-### Example
-
-```yaml
-configurations:
-  microsoft_defender:
-    entities:
-      accounts:
-        - name: AccountName
-```
-
-### How to fix
-
-Add an identifier to the mapping, and have the query return its column: `accounts: [{upn: AccountUpn}]`, or `accounts: [{name: AccountName, nt_domain: AccountDomain}]`.
-
 ## microsoft_defender_incident
 
 A Microsoft Defender block's `incident` is not a mapping whose `exclude_from_correlation` is `true` or `false`.
@@ -10078,54 +7516,6 @@ configurations:
 ### How to fix
 
 Remove `lookback` from a near-real-time rule, make it at least the frequency (`frequency: 1H`, `lookback: 4H`), and keep it to 30 days (`720H`) at most.
-
-## microsoft_defender_no_entities
-
-A Microsoft Defender block maps no entity.
-
-Severity: warning. Reported by `opentide validate` and `opentide lint` (its `queries` check) on a `microsoft_defender` block (microsoft-defender-1.0) whose `entities` is unset, empty, or holds only empty kinds. The alert then names no device, user or mailbox, so it cannot be triaged or acted on by entity. It is an advisory: the rule validates and deploys.
-
-### Example
-
-```yaml
-configurations:
-  microsoft_defender:
-    query: DeviceProcessEvents | where FileName =~ "powershell.exe"
-    schedule:
-      frequency: 1H
-```
-
-### How to fix
-
-Map the columns the query returns: `entities: {hosts: [{device_id: DeviceId}]}`.
-
-## microsoft_defender_nrt_query
-
-A Microsoft Defender rule runs continuously (`frequency: NRT`), and its query is one Microsoft documents NRT cannot run.
-
-Severity: warning. Reported by the analysis engine on the KQL query of a `microsoft_defender` block whose `schedule.frequency` is `NRT`: `opentide lint` (its `queries` check) and an editor running `opentide lsp start` show it; `opentide validate` does not report it. `lint --strict` fails on it, as on every warning; `microsoft_defender_nrt_query = "info"` under `[queries.codes]` in `lint.toml` keeps it reported without failing. Microsoft's [custom detection docs](https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules) (read 2026-11-26) say "You can run a query continuously as long as: The query references one table only. [...] The query doesn't use joins, unions, or the externaldata operator. The query doesn't include any comments line or information.", list the tables near real-time detections support, and leave out `EmailEvents`' `LatestDeliveryLocation` and `LatestDeliveryAction` columns. Each finding is where the query breaks one of these: a second table, a table off the list, each `join`, `union` and `externaldata`, the first comment (the message counts them), or an excluded `EmailEvents` column.
-
-The check is conservative. A query with a syntax error, a table read through a function or another database's table, and the docs' list of supported KQL operators are not judged. A `let` or a parameter name is not a table, and a column the query defines (`extend LatestDeliveryAction = ...`, a `project-rename`'s new name) is not `EmailEvents`' own. What Graph does with such a rule is not documented.
-
-The tables: `AlertEvidence`, `CloudAppEvents`, `DeviceEvents`, `DeviceFileCertificateInfo`, `DeviceFileEvents`, `DeviceImageLoadEvents`, `DeviceLogonEvents`, `DeviceNetworkEvents`, `DeviceNetworkInfo`, `DeviceInfo`, `DeviceProcessEvents`, `DeviceRegistryEvents`, `EmailAttachmentInfo`, `EmailEvents`, `EmailPostDeliveryEvents`, `EmailUrlInfo`, `IdentityDirectoryEvents`, `IdentityLogonEvents`, `IdentityQueryEvents` and `UrlClickEvents` from Defender XDR; `ABAPAuditLog_C`, `ABAPChangeDocsLog_CL`, `AuditLogs`, `AWSCloudTrail`, `AWSGuardDuty`, `AzureActivity`, `CommonSecurityLog`, `GCPAuditLogs`, `MicrosoftGraphActivityLogs`, `OfficeActivity`, `Okta_CL`, `OktaV2_CL`, `ProofpointPOD`, `ProofPointTAPClicksPermitted_CL`, `ProofPointTAPMessagesDelivered_CL`, `SecurityAlert`, `SecurityEvent` and `SigninLogs` from Microsoft Sentinel.
-
-### Example
-
-```yaml
-configurations:
-  microsoft_defender:
-    schedule:
-      frequency: NRT
-    query: |
-      // PowerShell on servers
-      DeviceProcessEvents
-      | where FileName =~ "powershell.exe"
-      | join (DeviceInfo | where DeviceType == "Server") on DeviceId
-```
-
-### How to fix
-
-Move comments to the rule's description, and filter one table from the list without a join, a union or `externaldata`. A detection that needs more than that runs on a schedule: `frequency: 1H`, `3H`, `12H` or `24H`.
 
 ## microsoft_defender_placeholder_limit
 
@@ -10270,29 +7660,6 @@ configurations:
 ### How to fix
 
 Write the severity with its capital (`High`), or remove it: deploy then uses `response.alert_severity`, else `Medium`.
-
-## microsoft_defender_unprojected_output
-
-A Microsoft Defender query returns columns nothing in its block uses.
-
-Severity: note. Reported by the analysis engine on a `microsoft_defender` block's `query` (microsoft-defender-1.0), at its last operator: `opentide lint` (its `queries` check) shows it with `--verbose` and counts it otherwise, and an editor running `opentide lsp start` shows it; a note never fails `validate` or `lint --strict`. It applies when the query's output has a column that no entity, action, custom detail or alert `{{placeholder}}` names and a custom detection does not require, typically because the query ends without a `project` and returns every column of its table. Defender derives entity mappings of its own from a rule's result columns (IP addresses, files, processes, URLs, registry values), beyond the ones the block declares. They are stored on the rule, opentide never sees them, and Graph can later refuse them when the rule is enabled: a rule could be disabled and then not enabled again until its `entityMappings` were rewritten by hand. Projecting only the columns the rule uses prevents it. When the engine cannot infer the output, nothing is reported.
-
-### Example
-
-```yaml
-configurations:
-  microsoft_defender:
-    query: |
-      DeviceProcessEvents
-      | where FileName =~ "powershell.exe"
-    entities:
-      accounts:
-        - upn: AccountUpn
-```
-
-### How to fix
-
-End the query with a `project` of the columns a custom detection needs and the ones the block names. The finding suggests it, and an editor offers to append it after the query's last operator: `| project Timestamp, DeviceId, ReportId, AccountUpn` (not after a final `render`, nor in a single-quoted YAML query where a bracketed column name would need escaping). Applying every suggestion of a file at once leaves it out: it changes what the rule returns.
 
 ## microsoft_defender_xdr_schedule
 
@@ -10505,24 +7872,6 @@ name = "MISP Prod"
 
 Rename the block, for example `misp-prod`.
 
-## name_missing
-
-An object has no `name`, so lint cannot derive its file name.
-
-Severity: error. Reported by `opentide lint` (filenames check).
-
-### Example
-
-```yaml
-name: ""
-metadata:
-  uuid: 00000000-0000-4000-8001-000000000001
-```
-
-### How to fix
-
-Give the object a `name`. The file name is derived from it.
-
 ## needs_human_decision
 
 `migrate` cannot finish a rewrite without a decision of yours: `migrate vocab-scope` left values that only a person can place, or an old exclusion entry needs an owner or an end.
@@ -10539,22 +7888,6 @@ opentide migrate
 ### How to fix
 
 For `vocab-scope`, edit each listed value by hand, then run the migration again. For exclusions, run `opentide migrate` with `--exclusions-owner <team>` and, where a tenant's entry has no `expires`, `--exclusions-expire-in <n>d`; nothing is written until both are there.
-
-## nested_object_file
-
-A YAML file sits in a subfolder of an object folder, so it is not an object and no command reads it.
-
-Severity: warning. Reported by `opentide validate` and `opentide lint`, and named in the `warnings` of `share`, `generate docs` and `export`. `validate --strict` and `lint --strict` fail on it. Only files placed directly in `objects/rules/`, `objects/threats/` and `objects/objectives/` (or the configured folders) are objects: a file one folder down is not indexed, validated, shared, documented or deployed ([#584](https://github.com/opentidehq/opentide/issues/584)).
-
-### Example
-
-```text illustrative
-objects/rules/team-a/rule.yaml is in a subfolder of objects/rules and is not an object instance
-```
-
-### How to fix
-
-Move the file up into its object folder (`git mv objects/rules/team-a/rule.yaml objects/rules/`), or delete it if it is a stale copy.
 
 ## no_tenant_reached
 
@@ -10734,26 +8067,6 @@ error: Could not write objects/threats/credential-dumping.yaml: Permission denie
 ### How to fix
 
 Make the folder writable (`ls -ld objects/threats` shows its owner and mode), run `opentide new` from a checkout you can write, or pass `--path` to write the file somewhere you can and move it later.
-
-## placeholder
-
-A value still holds the stand-in `opentide new` wrote for a required field nobody chose yet.
-
-Severity: warning. Reported by `opentide lint` (placeholders check).
-
-### Example
-
-```yaml
-threat:
-  mitre_attack:
-    - T1548  # opentide:placeholder
-  description: |  # opentide:placeholder
-    ...
-```
-
-### How to fix
-
-Replace the value with the real one, then delete the `# opentide:placeholder` comment on that line. The object validates with the stand-in, so only `lint` notices it; `lint --strict` fails until every marker is gone. A placeholder query (`...`) is not sent to the analysis engine either: `validate`'s and `validate query`'s queries checks skip it, and `lint`'s `queries` check leaves it to this one.
 
 ## platform_not_enabled
 
@@ -10972,27 +8285,6 @@ A Sentinel run where Log Analytics answered one query with HTTP 503 four times, 
 
 Nothing in the rule: run the check again later. When the tenant keeps answering 429, it is rate limiting the run: check fewer rules at once (`--uuid`, `--file`) or ask the platform for a higher limit.
 
-## recommended_field_missing
-
-A field the templates ask for is missing; `opentide validate` accepts the object without it.
-
-Severity: note. Reported by `opentide lint` (recommended check). Today it is a rule's `configurations` or `response`. The editor (`opentide lsp start`) and `opentide tui` report the same finding, at the severity `[recommended]` sets.
-
-### Example
-
-```yaml
-name: Suspicious sign-in
-metadata:
-  uuid: 00000000-0000-4000-8001-000000000002
-  schema: rule::1.0
-# no configurations: nothing to deploy yet
-# no response: no alert guidance for the analyst
-```
-
-### How to fix
-
-Add the field when the rule is ready for it: `configurations` with a block per platform to deploy to, `response` with the alert guidance. The note never fails a run, `lint --strict` included, and prints only with `--verbose`. To require them in `opentide lint`, set `severity = "warning"` or `"error"` under `[recommended]` in `.opentide/configurations/lint.toml`; to stop reporting them, set `enabled = false`.
-
 ## reference_not_found
 
 `--objective` or `--threat` names a UUID that no object in the catalogue carries.
@@ -11052,40 +8344,6 @@ opentide share retract --uuid 00000000-0000-4000-8003-000000000001
 
 Pass `--yes` to delete the remote event.
 
-## reviewed_before_modified
-
-A rule's `metadata.reviewed` date is earlier than its `metadata.modified` date: the rule changed after its last review.
-
-Severity: warning. Reported by `opentide lint` (metadata check), and by the editor (`opentide lsp start`, `opentide tui`) at the severity `[metadata]` sets. `opentide validate` does not report it. Nothing is compared when either date is missing or is not a valid date (the `schema` check reports those), or when the object's schema has no `reviewed` (a `rule::1.0` rule, a threat, an objective).
-
-### Example
-
-```yaml
-metadata:
-  modified: 2026-11-20
-  reviewed: 2026-09-01   # earlier than modified
-```
-
-### How to fix
-
-Review the rule again, then set `metadata.reviewed` to the day of that review (the same day as `modified`, or later). The comparison is by calendar day, as written: an offset is not applied, and a rule reviewed and modified on one day is not reported. To change the severity, set `severity = "info"` or `"error"` under `[metadata]`, or `reviewed_before_modified = "info"` under `[metadata.codes]`; to stop the warning, set `reviewed_before_modified = "off"` there, or `enabled = false` under `[metadata]` to turn the whole check off.
-
-## risk_band
-
-The risk score is outside the band of the rule's severity.
-
-Reported by the analysis engine on an Elastic rule block (elastic-1.0): `opentide lint` (its `queries` check) shows it, and `opentide validate query --platform elastic --live` checks the same settings. Since UC-2.6 an editor running `opentide lsp start` does not: it publishes what `opentide validate` reports on the object, and the block's advisories are lint's.
-
-### Example
-
-```bash
-opentide lint --check queries
-```
-
-### How to fix
-
-Change the block's setting the frame points at, then run `opentide lint --check queries` again.
-
 ## rule_status_unknown
 
 A `sharing.toml` block lists a rule status your configuration does not declare.
@@ -11101,22 +8359,6 @@ rule_statuses = ["PRODUCTON"]
 ### How to fix
 
 Use a status from your deployment configuration's statuses.
-
-## s1ql_all_field_search
-
-`* contains …` or `* matches …` in an S1QL query: valid, but it searches every field, which is slow in a rule body.
-
-Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
 
 ## s1ql_ambiguous_hyphen
 
@@ -11311,38 +8553,6 @@ event.type = 'Login'
 
 Give the second value a name of its own: `| let total_score = score + 1`.
 
-## s1ql_event_type_case
-
-An S1QL `event.type` or `event.category` compared to a value that equals a documented one only without regard to case: `event.type` is matched exactly, so the rule matches nothing.
-
-Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
-
-## s1ql_field_near_miss
-
-A field in an S1QL query that SentinelOne's documented schema does not list but is one edit (two for names of 16 characters or more) from one it does: a hint, since third-party sources carry fields of their own.
-
-Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
-
 ## s1ql_first_last_without_sort
 
 A `group` of a SentinelOne hunt uses `first()` or `last()` with no `sort` before it, which SentinelOne refuses (`requires a previous sort command`).
@@ -11362,57 +8572,9 @@ event.type = 'Login'
 
 Sort first (`| sort event.time` before the `group`), or ask for the value at an extreme: `max_by(src.process.user, event.time)`.
 
-## s1ql_hyphen_field
-
-A hyphen without spaces joins two dotted field names into one name in an S1QL query (`a.b-c.d`), which is null when no such field exists: write `a.b - c.d` to subtract.
-
-Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
-
 ## s1ql_indexed_array
 
 An indexed array field (`resources[0].name`, or the name quoted) in an S1QL query, which SentinelOne refuses (HTTP 400): use the `[*]` wildcard accessor.
-
-Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
-
-## s1ql_legacy_operator
-
-An S1QL 1.0 operator (`ContainsCIS`, `StartsWithCIS`, `EndsWithCIS`, `RegExp`, `In Contains`, `In AnyCase`) in a 2.0 rule body, which SentinelOne accepts and never matches; `In (` is the 1.0 spelling of `in (` (warning).
-
-Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
-
-## s1ql_literal_backslash
-
-A single backslash in an S1QL string literal that is not a `matches` pattern: the engine reads a backslash as an escape and drops it, so the value is not the path written. Double it, or use a raw string `r'…'`.
 
 Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -11497,44 +8659,6 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
 
-## s1ql_ocsf_field
-
-A field path in an S1QL query is not an OCSF attribute path but is one edit from one: OCSF fixes its attribute names, so a misspelling never matches an OCSF-normalised event.
-
-Severity: hint. Reported by the analysis engine on an S1QL 2.0 query (profile `rule`): on a `sentinel_one` block's `single_event.query` and `sub_queries[].query` in `opentide validate` and the editor, and on a `.s1ql` file. A hint never fails a run.
-
-SentinelOne AI SIEM normalises third-party data to the Open Cybersecurity Schema Framework and stores the OCSF attributes at the event root, with no prefix (`actor.user.name`, `severity_id`, `src_endpoint.ip`), next to SentinelOne's own fields and the producer's `unmapped.*`. That root is shared, so its namespace is open and a path OCSF does not know is not reported for that alone. The hint is for the near miss only: a path of two or more segments, not under a root SentinelOne's own fields use (`src`, `tgt`, `event`, `url`, ...), in which one segment is one edit (two from 16 characters, counted as written, case significant) from an attribute of OCSF 1.10 at that place (the event root for the first segment, otherwise the attributes of the object above it), and which resolves whole once corrected. A one-segment name, a path below a plain value (`severity_id.foo`), a path with an accessor, an escape, a hyphen join or a `:`, and a path far from every attribute get no hint. A path under SentinelOne's own roots that is near a catalogued field is `s1ql_field_near_miss` instead; a field has one finding.
-
-### Example
-
-```s1ql
-actor.usr.name = 'alice'
-```
-
-### How to fix
-
-Write the attribute the hint names (`actor.user.name`). If the field is the producer's own, it is not an OCSF attribute: leave it, or write it under `unmapped.` where the data source puts its own fields.
-
-## s1ql_ocsf_value
-
-A literal compared with an OCSF enum attribute in an S1QL query (`severity_id`, `class_uid`, any `*_id`) is not one of the numbers OCSF defines for it, so no OCSF-normalised event carries it.
-
-Severity: hint. Reported by the analysis engine on an S1QL 2.0 query (profile `rule`): on a `sentinel_one` block's `single_event.query` and `sub_queries[].query` in `opentide validate` and the editor, and on a `.s1ql` file. A hint never fails a run.
-
-SentinelOne AI SIEM normalises third-party data to the Open Cybersecurity Schema Framework and stores the OCSF attributes at the event root, with no prefix. An OCSF `*_id` attribute holds one number of a fixed list (`severity_id`: 0 to 6 and 99; `class_uid`: the uid of an event class, `3002` for Authentication; `type_uid`: `class_uid * 100 + activity_id`). A rule does not name the class it reads, so at the event root a value is reported only when no class has it. The root is shared with other sources, which may have a field of the same name, so this is a hint and not a warning.
-
-Each literal of `=`, `==`, `!=`, `in` and `in:anycase` is checked, those of a list one by one. A quoted number is the number (`'4'` is `4`). A string that is the caption of one number (`severity_id = 'High'`) has that number suggested. An ordering (`severity_id >= 4`), `true`, `false`, `null`, `*`, another field, a call and arithmetic are not checked, nor is a field with an accessor or one under a root SentinelOne's own fields use (`src`, `tgt`, `event`, `url`, ...). The name attributes (`class_name`, `severity`) are not checked either: other sources write their own text under those names. The uids of a vendor's own OCSF extension (a `class_uid` from 400000, such as SentinelOne's alerts at `99602001`, a `type_uid` from 40000000, a `category_uid` from 30) are not checked, because OCSF's catalog does not hold them.
-
-### Example
-
-```s1ql
-severity_id = 7
-```
-
-### How to fix
-
-Use a number OCSF lists (`severity_id in (4, 5)`), and write a caption as its number (`severity_id = 4` for High). If the field is the producer's own and not the OCSF attribute, leave it.
-
 ## s1ql_parse_error
 
 The S1QL query does not parse: an unbalanced bracket or parenthesis, a dangling operator, an empty group, a comparison with no right side, a list that holds a non-literal, an operator modifier the operator does not take, an unterminated string, a digit-led word that is not a number, or `->`.
@@ -11585,38 +8709,6 @@ event.type = 'Login'
 ### How to fix
 
 Compare with `null`: `count(src.process.user != null)` for presence, `== null` for absence.
-
-## s1ql_regex_backslash
-
-A single backslash in the pattern of an S1QL `matches`: the string drops it before the regex sees it (`\d` reaches the regex as `d`). Error before a letter, a digit, a regex operator or at the end; warning before a dot or other punctuation. Double the backslash.
-
-Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
-
-## s1ql_regex_dot
-
-An unescaped dot between two word characters in the pattern of an S1QL `matches`, which matches any character.
-
-Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
 
 ## s1ql_regex_too_long
 
@@ -11669,22 +8761,6 @@ event.type = 'Login'
 ### How to fix
 
 Write the sign before the key: `| sort -logins`.
-
-## s1ql_subquery_leading_not
-
-A SentinelOne correlation sub-query starts with `!`: the API accepts it and the rule misbehaves. Start with a positive term.
-
-Reported by the analysis engine in a S1QL 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [S1QL 2.0 reference](https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md) describes the syntax and the commands the engine checks against.
 
 ## s1ql_subquery_position
 
@@ -12134,54 +9210,6 @@ Severity: error. Reported by `opentide validate --check sharing-config` and `ope
 
 Move the blocks into `.opentide/configurations/sharing.toml` and remove the directory.
 
-## sigma_aggregation
-
-A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) or `near`, which Sigma 2 removed: an error under the standard dialect; under HarfangLab's, an error for `count()`, which the tenant refuses, and a warning for the others, whose support is not documented.
-
-Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
-
-## sigma_all_of_them
-
-A Sigma condition says `all of them`, which the specification discourages: downstream users cannot filter unwanted matches; use `all of <pattern>`.
-
-Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
-
-## sigma_attribute_type
-
-A Sigma attribute has the wrong type or value: a `status`, `level` or correlation `type` outside its enumeration, an `id` that is not a UUID, a `date` or `modified` that is not YYYY-MM-DD, a `logsource` that is not a mapping, a `related` entry without its `id` or `type`, a `condition` that is null or not a string (a filter's cannot be a list), a field value that is an unquoted date, `.inf`, `.nan`, a number too large for a float or `!!binary` data, a `timespan` that is not `<n>[smhdMy]`, or, anywhere in the file, what YAML cannot load: a date the calendar does not have, or a tag it does not know or that does not fit its value.
-
-Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
-
 ## sigma_comparison_decimal
 
 A Sigma `gt`, `gte`, `lt` or `lte` value is a decimal, which HarfangLab's tenant refuses (HarfangLab dialect only).
@@ -12217,54 +9245,6 @@ Change the query where the frame points, then run `opentide validate query` (`--
 ## sigma_invalid_cidr
 
 A Sigma `cidr` value is not an IPv4 or IPv6 CIDR block, or is one with host bits set (`10.0.0.1/8` for `10.0.0.0/8`).
-
-Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
-
-## sigma_invalid_regex
-
-A Sigma `re` value is not a regular expression that compiles (an error), or uses metacharacters the specification calls unsupported (a warning).
-
-Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
-
-## sigma_missing_attribute
-
-A required key of a Sigma rule, correlation rule or filter is missing: `title`, `logsource` (with a `category`, a `product` or a `service`), `detection` and its `condition`, or the correlation and filter keys the specification marks mandatory.
-
-Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
-
-## sigma_modifier_combination
-
-A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `s` without `re`, `utf16*` or `wide` without `base64` or `base64offset`, `all` on a single value, `exists` with a non-boolean, a numeric modifier on a non-number, a text modifier (`contains`, `cidr`, `base64`) on a number, a boolean or null, two value-type modifiers that conflict, or HarfangLab's `version` alone (an error the tenant refuses), beside a modifier other than `lt`/`lte`/`gt`/`gte`, or on a value that is not a quoted version (`'3.10'`).
 
 Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -12326,38 +9306,6 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
 
-## sigma_unknown_attribute
-
-A Sigma rule has a top-level key the specification does not define (custom attributes are allowed).
-
-Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
-
-## sigma_unknown_field
-
-A Sigma field is not among the fields of its log source (under HarfangLab's catalogue: an error for one its tenant refuses, such as a field of another category, and a warning for a name not known to have been tried; a hint under the standard taxonomy, only where it lists that log source's fields).
-
-Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
-
 ## sigma_unknown_identifier
 
 A Sigma condition names a search identifier the detection does not define.
@@ -12374,41 +9322,9 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
 
-## sigma_unknown_logsource
-
-A Sigma log source's product, category or service is outside the dialect's catalogue (under HarfangLab's, which also needs a `product`, and a `category` or a listed `service`: an error where its tenant refuses the log source, and a warning where that is not known; a hint under the standard taxonomy).
-
-Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
-
 ## sigma_unknown_modifier
 
 A Sigma field uses a value modifier the specification does not define.
-
-Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Sigma specification 2.1.0 reference](https://sigmahq.io/sigma-specification/) describes the syntax and the commands the engine checks against.
-
-## sigma_unused_identifier
-
-A Sigma search identifier is defined but no condition reaches it: not named, not covered by `them` or a pattern, and not prefixed with an underscore.
 
 Reported by the analysis engine in a Sigma specification 2.1.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -12508,84 +9424,6 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
 
-## spl_datamodel_value
-
-The value is not one the CIM data model lists for the field (a hint: add-ons emit others).
-
-Reported by the analysis engine in a SPL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
-
-## spl_dataset_not_declared
-
-The sourcetype is not one the workspace declares in visibility.toml.
-
-Severity: warning. Reported by the analysis engine on an SPL search (`splunk`): `opentide lint` (its `queries` check) and an editor running `opentide lsp start` show it; `opentide validate` does not fail on it. It is opt-in: only a workspace whose `visibility.toml` has at least one `splunk` log source gets it, for a sourcetype no log source names, whether or not the engine knows it otherwise. A Splunk log source's `name` is its sourcetype; indexes and macros are not declared. Names match regardless of case, and `*` matches any run of characters.
-
-### Example
-
-```toml
-[[logsources]]
-name = "WinEventLog:Security"
-description = "Security event log of the domain controllers."
-system = "splunk"
-```
-
-```spl
-sourcetype=XmlWinEventLog:Security EventCode=4688   # not declared
-```
-
-### How to fix
-
-Correct the sourcetype, or declare it: add a `splunk` log source whose `name` is the sourcetype (or a pattern that covers it) in `visibility.toml`. The editor applies the change as you type it; the CLI reads the file on its next run. See [The datasets a log source fills](../usage/configuration.md#the-datasets-a-log-source-fills).
-
-```toml
-[[logsources]]
-name = "XmlWinEventLog:Security"
-description = "Security event log, XML rendering."
-system = "splunk"
-```
-
-## spl_empty_command
-
-A command with no arguments: Splunk runs it, but it does nothing, returns no results, or fails at run time.
-
-Reported by the analysis engine in a SPL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
-
-## spl_empty_stage
-
-A trailing | with no command; Splunk ignores it.
-
-Reported by the analysis engine in a SPL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
-
 ## spl_function_arguments
 
 An eval function with too few or too many arguments, which Splunk refuses.
@@ -12602,57 +9440,9 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
 
-## spl_leading_not
-
-A base search that starts with NOT scans every event before excluding any.
-
-Reported by the analysis engine in a SPL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
-
 ## spl_parse_error
 
 The SPL search does not parse.
-
-Reported by the analysis engine in a SPL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
-
-## spl_search_operator
-
-A search clause compares with an operator search does not have (`==`, `<>`, `=>`, `=<`, `!~`): Splunk accepts it but the comparison never matches, or `=~`, which compares with a value that starts with `~`.
-
-Reported by the analysis engine in a SPL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
-
-## spl_subsearch_truncation
-
-A subsearch is silently truncated at its result or time limit.
 
 Reported by the analysis engine in a SPL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -12688,32 +9478,6 @@ index=main | eval hour=strftime(_time, "%H") | where strftime(_time, "%H") > 18
 
 Make both sides one type: `tonumber(strftime(_time, "%H")) > 18`, or `substr(code, 1, 2)="10"` with the number in quotes. Write a field whose name has a point in single quotes (`'foo.bar' > 5`). Give `where` a comparison (`where isnotnull(user)`, not `where user`), and give `eval` a value: `eval ok=if(a=1, 1, 0)`, not `eval ok=(a=1)`.
 
-## spl_unknown_command
-
-The SPL command is not in the Splunk Search Reference or a catalogued app such as MLTK: a warning, since an app on the search head can add commands, or an error when the name is one edit from a known command or a subsearch starts with search terms.
-
-Reported by the analysis engine in an SPL query (`splunk`), at the place in the query. One edit from a known command (`stas` for `stats`), it is an error, a query the platform would reject: `opentide validate` (its `queries` check) and `opentide validate query` fail on it, and the help names the command. A subsearch that starts with search terms is an error too: Splunk implies `search` at the start of a query only, so it takes the first word of `append [ index=main ]` for a command and fails the search; write `[ search index=main ]`. Further from every known command, a name is a warning: a command an app on the search head provides (`decrypt`, `mispsearch`) looks the same, so `validate` passes and `opentide lint` (its `queries` check) reports it. An editor running `opentide lsp start` shows both.
-
-opentide has no setting that declares a search head's app commands yet: neither `visibility.toml` nor `platforms/splunk.toml` takes a list of them. What `lint.toml` can do is change the warning's level, under [Level per code](lint.md#level-per-code). That reaches the warning only: `lint.toml` changes the engine's warnings and notes, never an error, so a typo's error stays whatever it says. `opentide lint`, the editor and the MCP server all follow it.
-
-### Example
-
-```spl
-index=main sourcetype=misp | mispsearch value=evil.example | table value
-```
-
-### How to fix
-
-When the name is a typo, correct it; the error cannot be lowered in `lint.toml`. When an app on the search head provides the command, the warning is expected and the query deploys as written. `opentide lint --strict` fails on a warning, so lower this one code and keep the check's other findings:
-
-```toml
-# .opentide/configurations/lint.toml
-[queries.codes]
-spl_unknown_command = "info"   # a note: --strict no longer fails on it ("off" drops it)
-```
-
-Or narrow the gate to the files a change touches (`opentide lint --strict --changed`).
-
 ## spl_unknown_datamodel
 
 The CIM data model or dataset is not one Splunk CIM defines.
@@ -12730,73 +9494,9 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
 
-## spl_unknown_datamodel_field
-
-The field is not in the CIM data model the search reads.
-
-Reported by the analysis engine in a SPL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
-
-## spl_unknown_function
-
-A function Splunk's eval and where do not have.
-
-Reported by the analysis engine in a SPL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
-
-## spl_wildcard
-
-A leading or mid-token wildcard in a base search that nothing else narrows (no index, sourcetype, source, host, TERM() or macro) cannot use the index and scans every event.
-
-Reported by the analysis engine in a SPL query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [SPL reference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference) describes the syntax and the commands the engine checks against.
-
 ## splunk_frequency
 
 A Splunk block's `scheduling.schedule.frequency` is not 1 to 60 minutes, 1 to 24 hours or 1 to 30 days, so Splunk refuses the rule.
-
-Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
-
-### Example
-
-```bash
-opentide validate
-```
-
-### How to fix
-
-Change the file where the frame points, then run `opentide validate` again.
-
-## splunk_frequency_uneven
-
-A Splunk block's `scheduling.schedule.frequency` does not divide its hour or day, or is more than one day, so the rule's runs are not that far apart.
 
 Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
 
@@ -13244,22 +9944,6 @@ splunk_macro_unverified: tenant prod has no committed snapshot, so deploy cannot
 ### How to fix
 
 Run `opentide sync splunk --tenant <tenant>`, commit the snapshot, and deploy again.
-
-## splunk_real_time_bounds
-
-A Splunk `Real Time` rule writes an `earliest` or `latest` time that is not a real-time one, so it never runs.
-
-Reported by the analysis engine for an object file: an editor running `opentide lsp start` shows it. `opentide validate` and `opentide lint` are the authority for objects and name the same problem with their own code.
-
-### Example
-
-```bash
-opentide validate
-```
-
-### How to fix
-
-Change the file where the frame points, then run `opentide validate` again.
 
 ## splunk_snapshot_drift
 
@@ -13710,35 +10394,6 @@ opentide validate
 ### How to fix
 
 Change the file where the frame points, then run `opentide validate` again.
-
-## sysdig_list_self_reference
-
-A block list names itself as one of its items, so its own name stays in the expanded condition.
-
-Severity: warning. Reported by the analysis engine on a Sysdig rule (`sysdig`): an item of one of the block's `lists` is that list's own name. `opentide lint` (its `queries` check) shows it; `opentide validate` does not fail on it, and since UC-2.6 an editor running `opentide lsp start` does not show it either: the editor publishes what `opentide validate` reports on the object, and the block's advisories are lint's. Falco loads the rule: it flattens a list with the lists defined before it only, and its `resolve_list` pass never re-scans the items it has just inserted, so the name is left in the text as a literal value. On Sysdig Secure that literal then resolves against any tenant list of the same name, or matches the bare string. A list naming a later block list is not this advisory: the later list's own pass expands it, as Falco does.
-
-### Example
-
-```yaml
-configurations:
-  sysdig:
-    condition: spawned_process and proc.name in (shells)
-    lists:
-      - name: shells
-        items: [bash, zsh, shells]   # deploys as proc.name in ( bash, zsh, shells )
-```
-
-### How to fix
-
-Remove the item, or name the other list you meant. To extend a list with another, define that list before it in the block, or after it if you prefer: both expand.
-
-```yaml
-    lists:
-      - name: more_shells
-        items: [fish, ksh]
-      - name: shells
-        items: [bash, zsh, more_shells]   # deploys as proc.name in ( bash, zsh, fish, ksh )
-```
 
 ## sysdig_policy_disabled
 
@@ -14266,22 +10921,6 @@ opentide validate
 
 Change the file where the frame points, then run `opentide validate` again.
 
-## technique_not_enterprise
-
-The ATT&CK technique is not in the Enterprise matrix that Elastic maps.
-
-Reported by the analysis engine on an Elastic rule block (elastic-1.0): `opentide lint` (its `queries` check) shows it, and `opentide validate query --platform elastic --live` checks the same settings. Since UC-2.6 an editor running `opentide lsp start` does not: it publishes what `opentide validate` reports on the object, and the block's advisories are lint's.
-
-### Example
-
-```bash
-opentide lint --check queries
-```
-
-### How to fix
-
-Change the block's setting the frame points at, then run `opentide lint --check queries` again.
-
 ## template_missing
 
 `opentide new` found no generated template or schema for the object type it was asked for.
@@ -14375,22 +11014,6 @@ opentide validate query --live --platform splunk
 ### How to fix
 
 Check the tenant's URL in `.opentide/configurations/platforms/<platform>.toml` and the network path to its host; behind a proxy, pass `opentide --proxy`. If the tenant is up and only slow, raise `--check-timeout` or `OPENTIDE_QUERY_CHECK_TIMEOUT`.
-
-## threshold_lookback
-
-A threshold rule's lookback exceeds its interval, so windows overlap and alerts repeat.
-
-Reported by the analysis engine on an Elastic rule block (elastic-1.0): `opentide lint` (its `queries` check) shows it, and `opentide validate query --platform elastic --live` checks the same settings. Since UC-2.6 an editor running `opentide lsp start` does not: it publishes what `opentide validate` reports on the object, and the block's advisories are lint's.
-
-### Example
-
-```bash
-opentide lint --check queries
-```
-
-### How to fix
-
-Change the block's setting the frame points at, then run `opentide lint --check queries` again.
 
 ## unknown_connector
 
@@ -14676,24 +11299,6 @@ Run it from inside your detection repository, or pass `--repo path/to/detections
 
 For the MCP server, set `OPENTIDE_REPO_ROOT` to the detection repository in the host's settings for the `opentide` server, or start the host from inside the repository, so its `PWD` (or Claude Code's `CLAUDE_PROJECT_DIR`) lies in it. `opentide setup mcp`, run in the repository, writes the host's MCP file with the project directory filled in.
 
-## yaml_parse
-
-An object file is not valid YAML, or not one mapping, so it could not be loaded.
-
-Severity: error. Reported by `opentide validate` (schema and id-uniqueness checks) and `opentide lint`. `opentide deploy` stops on a rule file whose YAML is a list or a single value, with exit 1 and `failure.code` `yaml_parse`.
-
-### Example
-
-```yaml
-metadata:
-  tlp: [clear        # the flow list is never closed
-  author: Tutorial Author
-```
-
-### How to fix
-
-Open the file at the line and column the diagnostic names. The note says what the parser was reading when it gave up, and where that started: an unclosed `[` or `{`, a missing quote, a tab used for indentation, or a key indented under a scalar. A key repeated in the same mapping is reported here too. A file whose top level is a list (`- name: …`) or a single value is reported as "expected a mapping at the top of the file": an object file is one mapping of keys such as `name`, `metadata` and `description`. The file is not indexed until it parses, so no other check can see it.
-
 ## yara_duplicate_rule
 
 Two YARA rules in one signature have the same name.
@@ -14758,64 +11363,6 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [YARA rule reference](https://virustotal.github.io/yara-x/) describes the syntax and the commands the engine checks against.
 
-## yara_engine_version
-
-This YARA uses a feature newer than the YARA engine the platform's oldest agents run: those agents do not load the rule.
-
-Severity: warning. Reported by `opentide lint` (its `queries` check) on a HarfangLab rule (`harfanglab`). HarfangLab's agents run YARA 4.5 (agent 3.7 or later), 4.3 or 4.2, so what YARA added after 4.2 is flagged, and the message names the agents that do not load the rule. `opentide validate` does not fail on it.
-
-- From YARA 4.3: the not operator `~` in a hex string, a set of strings `at` an offset (`any of ($a*) at 0`), a `for … in` loop over text strings, the `string` module, `math.to_string`, `elf.telfhash`, `elf.import_md5`, `dotnet.classes`, `dotnet.number_of_classes`, `pe.import_rva`, `pe.delayed_import_rva`, `pe.delayed_import_details` (YARA 4.2 names it `delay_import_details`) and the `rva` of `pe.import_details[i].functions[j]`.
-- From YARA 4.4: `pe.export_details[i].rva`.
-- From YARA 4.5: a `$_` string the condition does not use.
-
-The module members are what libyara's modules declare at one release and not at the one before. A use of a structure warns once, at the structure.
-
-### Example
-
-```yaml
-configurations:
-  harfanglab:
-    yara:
-      signature: |
-        import "elf"
-        rule Elf_Telfhash {
-          meta:
-            context = "file"
-          condition:
-            elf.telfhash() == "t1abc"
-        }
-```
-
-### How to fix
-
-Write the condition with what YARA 4.2 has, or keep the feature if every agent the rule is meant for runs a newer YARA (agent 3.7 or later runs 4.5). Then run `opentide lint --check queries` again.
-
-```yaml
-        import "elf"
-        rule Elf_Sections {
-          meta:
-            context = "file"
-          condition:
-            elf.number_of_sections > 3
-        }
-```
-
-## yara_entrypoint_deprecated
-
-entrypoint is deprecated in libyara and refused by YARA-X (yara_undefined_identifier); use pe.entry_point or elf.entry_point.
-
-Reported by the analysis engine in a YARA rule query, at the place in the query, as a warning that names the replacement, together with the error `yara_undefined_identifier` at the same place: YARA-X refuses `entrypoint`, so `opentide validate` (its `queries` check) and `opentide validate query` fail on the rule; `opentide lint` (its `queries` check) and an editor running `opentide lsp start` show both.
-
-### Example
-
-```bash
-opentide lint --check queries
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [YARA rule reference](https://virustotal.github.io/yara-x/) describes the syntax and the commands the engine checks against.
-
 ## yara_hex_string
 
 A YARA hex string is invalid: an odd number of nibbles, a bad jump, or unbalanced alternatives.
@@ -14848,42 +11395,6 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [YARA rule reference](https://virustotal.github.io/yara-x/) describes the syntax and the commands the engine checks against.
 
-## yara_meta_missing
-
-A HarfangLab YARA rule has no meta `context`, which the HarfangLab profile recommends on every rule that is not private.
-
-Severity: warning. Reported by `opentide lint` (its `queries` check) on a HarfangLab rule (`harfanglab`). In the signature form, a rule that is not `private` has no `meta:` section, or one without `context`. `opentide validate` does not fail on it. Deploy sends the signature verbatim and adds no meta, so the agent receives the rule without saying where to scan. In the decomposed form, an empty `meta.context: []` is the same finding: deploy then writes the rule with no `context` line.
-
-### Example
-
-```yaml
-configurations:
-  harfanglab:
-    yara:
-      signature: |
-        rule Cmd_String {
-          strings:
-            $a = "cmd.exe" ascii
-          condition:
-            $a
-        }
-```
-
-### How to fix
-
-Add a `meta:` section with `context` to the rule (`file`, `memory`, or `file,memory`), then run `opentide lint --check queries` again. A `private` helper rule needs none.
-
-```yaml
-        rule Cmd_String {
-          meta:
-            context = "file"
-          strings:
-            $a = "cmd.exe" ascii
-          condition:
-            $a
-        }
-```
-
 ## yara_module_not_imported
 
 A YARA module field or function is used without importing its module.
@@ -14894,22 +11405,6 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ```bash
 opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [YARA rule reference](https://virustotal.github.io/yara-x/) describes the syntax and the commands the engine checks against.
-
-## yara_module_unconfirmed
-
-The YARA module is known but not confirmed on the platform's agents.
-
-Reported by the analysis engine in a YARA rule query, at the place in the query, always as a warning: the platform takes the rule, so `opentide validate` does not fail on it, and `opentide lint` (its `queries` check) and an editor running `opentide lsp start` show it.
-
-### Example
-
-```bash
-opentide lint --check queries
 ```
 
 ### How to fix
@@ -15014,22 +11509,6 @@ configurations:
         }
 ```
 
-## yara_slow_pattern
-
-libyara warns that this YARA string or loop may slow scanning down.
-
-Reported by the analysis engine in a YARA rule query, at the place in the query, always as a warning: the platform takes the rule, so `opentide validate` does not fail on it, and `opentide lint` (its `queries` check) and an editor running `opentide lsp start` show it.
-
-### Example
-
-```bash
-opentide lint --check queries
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [YARA rule reference](https://virustotal.github.io/yara-x/) describes the syntax and the commands the engine checks against.
-
 ## yara_string_modifier
 
 YARA-X refuses this combination of YARA string modifiers, or an xor or base64 argument is out of range.
@@ -15040,22 +11519,6 @@ Reported by the analysis engine in a YARA rule query, at the place in the query:
 
 ```bash
 opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [YARA rule reference](https://virustotal.github.io/yara-x/) describes the syntax and the commands the engine checks against.
-
-## yara_suspicious_expression
-
-A YARA condition is invariant, unsatisfiable or not boolean, or compares an integer with a boolean.
-
-Reported by the analysis engine in a YARA rule query, at the place in the query, always as a warning: the platform takes the rule, so `opentide validate` does not fail on it, and `opentide lint` (its `queries` check) and an editor running `opentide lsp start` show it.
-
-### Example
-
-```bash
-opentide lint --check queries
 ```
 
 ### How to fix
@@ -15208,22 +11671,6 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [YARA-L 2.0 reference](https://cloud.google.com/chronicle/docs/detection/yara-l-2-0-syntax) describes the syntax and the commands the engine checks against.
 
-## yaral_deprecated_field
-
-The UDM field is deprecated.
-
-Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [YARA-L 2.0 reference](https://cloud.google.com/chronicle/docs/detection/yara-l-2-0-syntax) describes the syntax and the commands the engine checks against.
-
 ## yaral_enum_value
 
 The value is not one of the enumerated UDM field's values.
@@ -15259,22 +11706,6 @@ Change the query where the frame points, then run `opentide validate query` (`--
 ## yaral_function_unavailable
 
 The function exists, but not in this profile (rules or search).
-
-Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [YARA-L 2.0 reference](https://cloud.google.com/chronicle/docs/detection/yara-l-2-0-syntax) describes the syntax and the commands the engine checks against.
-
-## yaral_leading_wildcard_regex
-
-The regular expression starts with `.*` without an anchor: RE2 matches anywhere already, and the prefix only costs time.
 
 Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -15458,22 +11889,6 @@ Change the query where the frame points, then run `opentide validate query` (`--
 ## yaral_parse_error
 
 The YARA-L text does not parse, or a text holds a second rule.
-
-Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [YARA-L 2.0 reference](https://cloud.google.com/chronicle/docs/detection/yara-l-2-0-syntax) describes the syntax and the commands the engine checks against.
-
-## yaral_reference_list_deprecated
-
-Reference lists are deprecated from May 2027 and migrate to data tables by July 2027: use a data table (`%table.column`).
 
 Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 
@@ -15671,22 +12086,6 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [YARA-L 2.0 reference](https://cloud.google.com/chronicle/docs/detection/yara-l-2-0-syntax) describes the syntax and the commands the engine checks against.
 
-## yaral_string_escape
-
-A double-quoted string holds an escape Google does not document (only backslash, double quote, n, r and t); the tenant decides whether it compiles.
-
-Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [YARA-L 2.0 reference](https://cloud.google.com/chronicle/docs/detection/yara-l-2-0-syntax) describes the syntax and the commands the engine checks against.
-
 ## yaral_type
 
 An operator or function is applied to a value of the wrong type: a count compared with a string, `any` or `all` on a map key, `nocase` on a number.
@@ -15706,22 +12105,6 @@ Change the query where the frame points, then run `opentide validate query` (`--
 ## yaral_undefined_variable
 
 A variable in `match`, `outcome` or `condition` is not defined by `events` or `outcome`, or an event variable of `events` is absent from `condition`.
-
-Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
-
-### Example
-
-```bash
-opentide validate query
-```
-
-### How to fix
-
-Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [YARA-L 2.0 reference](https://cloud.google.com/chronicle/docs/detection/yara-l-2-0-syntax) describes the syntax and the commands the engine checks against.
-
-## yaral_unfiltered_event
-
-An event variable has no equality on `metadata.event_type`, `metadata.log_type` or `metadata.product_name`, so the rule scans every event.
 
 Reported by the analysis engine in a YARA-L 2.0 query, at the place in the query: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; as a warning or a note, style, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both.
 

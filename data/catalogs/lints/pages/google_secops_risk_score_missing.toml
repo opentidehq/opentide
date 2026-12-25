@@ -1,0 +1,36 @@
+code = "google_secops_risk_score_missing"
+title = "No risk score"
+why = "Every detection of the rule gets the same default score, so analysts cannot rank it by risk."
+how = "The block's `outcome` assigns no `$risk_score`, or there is no `outcome`. The default score is 40 for an alert and 15 otherwise, unless your instance settings change it."
+fix = "Add `$risk_score` to `outcome` with a number from 0 to 100."
+ignore = "The default score is what you want for this rule."
+platforms = ["google_secops"]
+sources = ["https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax"]
+
+[[finds]]
+language = "yaml"
+note = "The outcome sets no risk score."
+text = '''
+google_secops:
+  status: PRODUCTION
+  events: |
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+  outcome: |
+    $host = $e.principal.hostname
+  condition: |
+    $e
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The outcome sets a score."
+text = '''
+google_secops:
+  status: PRODUCTION
+  events: |
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+  outcome: |
+    $risk_score = 70
+  condition: |
+    $e
+'''

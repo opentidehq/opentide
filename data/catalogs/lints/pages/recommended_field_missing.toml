@@ -1,0 +1,36 @@
+code = "recommended_field_missing"
+title = 'A recommended field is missing'
+why = 'A rule without `configurations` deploys nowhere, and without `response` the analyst gets no guidance.'
+how = 'A rule has no `configurations` or no `response` key. Both are optional for `opentide validate`. It is a note and fails no run.'
+fix = 'Add `configurations` with a block per platform, and `response` with the alert guidance.'
+ignore = 'The rule is still a draft.'
+
+[[finds]]
+language = "yaml"
+note = 'The rule has no `response` key.'
+text = '''
+name: Example
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000001
+  schema: rule::1.1
+configurations:
+  sentinel:
+    status: PRODUCTION
+    query: SigninLogs
+'''
+
+[[accepts]]
+language = "yaml"
+note = 'The rule has a `response`.'
+text = '''
+name: Example
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000001
+  schema: rule::1.1
+configurations:
+  sentinel:
+    status: PRODUCTION
+    query: SigninLogs
+response:
+  alert_severity: High
+'''

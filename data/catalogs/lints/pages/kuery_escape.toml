@@ -1,0 +1,22 @@
+code = "kuery_escape"
+title = "Backslash changes the value"
+why = "`\\t`, `\\r` and `\\n` become a tab or a new line. A Windows path such as `C:\\temp` then never matches."
+how = "Reported when a quoted string has `\\t`, `\\r` or `\\n` followed by a letter or digit. Also reported for `\\not` in an unquoted value, which Kibana reads as a new line and then `ot`."
+fix = "Write two backslashes for one backslash. For `\\not`, use the replacement that the finding suggests."
+ignore = "You really want a tab or a new line in the value."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/kql"]
+
+[[finds]]
+language = "kuery"
+note = "`\\t` is a tab, not a backslash and a `t`."
+text = '''
+file.path: "C:\temp\evil.exe"
+'''
+
+[[accepts]]
+language = "kuery"
+note = "Each backslash is written twice."
+text = '''
+file.path: "C:\\temp\\evil.exe"
+'''

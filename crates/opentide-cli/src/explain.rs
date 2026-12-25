@@ -4,7 +4,11 @@
 //! `src/opentide/data/diagnostics/`, compiled in by `build.rs`. The analysis
 //! engine's codes get a page built from the engine's own sentence
 //! (`opentide_core::codes::describe`); a file of the same name wins. A code
-//! nothing reports any more keeps a page that says so ([`RETIRED`]).
+//! nothing reports any more keeps a page that says so ([`RETIRED`]). A lint's
+//! page is the one every host shows (`opentide_schema::configuration::pages`).
+
+use opentide_schema::configuration::lints::CATALOGUE;
+use opentide_schema::configuration::pages as lint_pages;
 
 use crate::render::report::{RuleCatalogue, RulePage};
 
@@ -246,6 +250,7 @@ fn summary_of(markdown: &str) -> String {
 pub fn codes() -> Vec<&'static str> {
     let mut codes: Vec<&'static str> = pages::PAGES.iter().map(|(code, _)| *code).collect();
     codes.extend(opentide_core::codes::ALL.iter().copied());
+    codes.extend(lint_pages::all().iter().map(|page| page.code.as_str()));
     codes.extend(RETIRED.iter().map(|retired| retired.code));
     codes.sort_unstable();
     codes.dedup();
@@ -257,6 +262,16 @@ pub fn page(code: &str) -> Option<Page> {
     let code = code.trim().to_lowercase();
     if code.is_empty() || code.contains(['/', '\\']) || code == "." || code == ".." {
         return None;
+    }
+    if let Some(lint) = CATALOGUE.lint(&code)
+        && let Some(page) = lint_pages::page(&code)
+    {
+        return Some(Page {
+            code,
+            summary: lint_pages::summary(lint).to_owned(),
+            markdown: page.markdown(lint),
+            retired: false,
+        });
     }
     if let Some((code, markdown)) = pages::PAGES.iter().find(|(name, _)| *name == code) {
         return Some(file_page(code, markdown()));
@@ -432,23 +447,87 @@ const REFERENCE_HEAD: &[&str] = &[
     "",
     "# Diagnostic codes",
     "",
-    "Every finding `opentide validate` and `opentide lint` report carries a stable `code`, \
+    "Every finding of `opentide validate` carries a stable `code`, \
      and every command that fails sets a `failure.code` \
      ([JSON output](./json-output.md#failure-codes)). \
-     `opentide explain <code>` prints the page for either; this reference collects them all. \
-     `opentide explain` with no code lists the codes.",
+     `opentide explain <code>` prints the page for either; this reference collects them. \
+     `opentide explain` with no code lists the codes. \
+     What `opentide lint` finds is under [Lint rules](./lint-rules.md).",
     "",
     "| Code | Meaning |",
     "|------|---------|",
 ];
 
+/// The lines of `docs/cli/lint-rules.md` above the table of lints.
+const LINTS_HEAD: &[&str] = &[
+    "---",
+    "title: Lint rules",
+    "description: Every lint opentide reports, why it matters, how to fix it and when to ignore it.",
+    "---",
+    "",
+    "<!-- Generated from data/catalogs/lints/ by `cargo xtask codegen`. Edit the pages there. -->",
+    "",
+    "# Lint rules",
+    "",
+    "A lint is a finding about an object that is valid and still worth a second look. \
+     [`opentide lint`](./lint.md), your editor and the MCP server report them, \
+     and `opentide explain <code>` prints the same page. \
+     Your team decides which ones matter: [Configure lints](./lint-toml.md).",
+    "",
+    "Each group asks one question:",
+    "",
+    "- `reliability`: can the rule fire, on every event it should?",
+    "- `evasion`: could an attacker slip past it?",
+    "- `performance`: does it do more work than it needs?",
+    "- `noise`: does it match more than its author meant?",
+    "- `triage`: does the alert help whoever gets it?",
+    "- `tests`: does the rule have tests?",
+    "- `hygiene`: is the file complete, current and in its place?",
+    "- `portability`: will it still mean the same elsewhere, or after an upgrade?",
+    "",
+    "The evasion lints build on the \
+     [Adversarial Detection Engineering framework](https://github.com/Adversarial-Detection-Engineering/Adversarial-Detection-Engineering-Framework) \
+     by Nikolas Bielski and Daniel Koifman (MIT licence). \
+     A lint that comes from one of its classes says so on its page.",
+    "",
+    "| Lint | Group | Level | Platforms | What it finds |",
+    "|------|-------|-------|-----------|---------------|",
+];
+
+/// `docs/cli/lint-rules.md`: a table of the lints this version reports, then
+/// the page of each. opentide.org gives each its own address
+/// ([`lint_pages::address`]). `cargo xtask codegen` writes it.
+pub fn lints_markdown() -> String {
+    let mut lines: Vec<String> = LINTS_HEAD.iter().map(|line| (*line).to_owned()).collect();
+    let mut shown: Vec<Page> = Vec::new();
+    for lint in lint_pages::all() {
+        let (Some(entry), Some(page)) = (CATALOGUE.lint(&lint.code), page(&lint.code)) else {
+            continue;
+        };
+        let platforms = lint.platform_labels().join(", ");
+        lines.push(format!(
+            "| [`{code}`](#{code}) | {} | {} | {} | {} |",
+            entry.group,
+            entry.level.name(),
+            if platforms.is_empty() { "All" } else { &platforms },
+            mdx_prose(&page.summary).replace('|', "\\|"),
+            code = lint.code,
+        ));
+        shown.push(page);
+    }
+    sections(lines, &shown)
+}
+
 /// `docs/cli/diagnostics.md` (`reference_markdown`): a table of every code
-/// and its summary, then every page with its headings one level down. A
+/// that is no lint and its summary, then every page with its headings one level down. A
 /// `text` fence that does not hold a command is marked `illustrative`, so
 /// the docs check does not run it; prose is made safe for MDX
 /// ([`mdx_prose`]). `cargo xtask codegen` writes it.
 pub fn reference_markdown() -> String {
-    let pages = all();
+    let pages: Vec<Page> = all()
+        .into_iter()
+        .filter(|page| lint_pages::page(&page.code).is_none())
+        .collect();
     let mut lines: Vec<String> = REFERENCE_HEAD
         .iter()
         .map(|line| (*line).to_owned())
@@ -460,7 +539,12 @@ pub fn reference_markdown() -> String {
             code = page.code
         )
     }));
-    for page in &pages {
+    sections(lines, &pages)
+}
+
+/// `lines`, then each of `pages` with its headings one level down.
+fn sections(mut lines: Vec<String>, pages: &[Page]) -> String {
+    for page in pages {
         lines.push(String::new());
         let source: Vec<&str> = page.markdown.trim_end_matches('\n').lines().collect();
         let mut in_fence = false;

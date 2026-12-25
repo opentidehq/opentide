@@ -1,0 +1,24 @@
+code = "kuery_mixed_operators"
+title = "`and` and `or` mixed in KQL()"
+why = "Elasticsearch groups them differently from Kibana, so the query matches other events than the same text in the search bar."
+how = "In `KQL()` in ES|QL, `and` and `or` bind equally and group to the right: `a and b or c` means `a and (b or c)`. Only reported where the two readings differ. Not reported for `kuery` rules, which Kibana reads."
+fix = "Add brackets around the parts that belong together."
+ignore = "Never. Brackets cost nothing and make the meaning clear."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/kql"]
+
+[[finds]]
+language = "esql"
+note = "Read as `a and (b or c)`."
+text = '''
+FROM logs-* METADATA _id
+| WHERE KQL("host.name:a and user.name:b or user.name:c")
+'''
+
+[[accepts]]
+language = "esql"
+note = "Brackets fix the meaning."
+text = '''
+FROM logs-* METADATA _id
+| WHERE KQL("(host.name:a and user.name:b) or user.name:c")
+'''

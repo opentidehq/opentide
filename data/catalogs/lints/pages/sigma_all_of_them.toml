@@ -1,0 +1,40 @@
+code = 'sigma_all_of_them'
+title = 'all of them blocks later filters'
+why = 'A filter that someone adds later becomes one more thing that must match. The rule then does the opposite of what they meant.'
+how = 'A condition says `all of them`. Not reported: `1 of them`, and `all of` with a name pattern.'
+fix = 'Name your selections with a common start and write `all of selection*`.'
+ignore = 'Nobody adds filters to this rule from outside.'
+platforms = ["harfanglab"]
+sources = ["https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html"]
+
+[[finds]]
+language = 'sigma'
+note = '`them` takes every identifier.'
+text = '''
+title: Encoded PowerShell
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection_image:
+    Image|endswith: powershell.exe
+  selection_args:
+    CommandLine|contains: -enc
+  condition: all of them
+'''
+
+[[accepts]]
+language = 'sigma'
+note = 'The pattern names the selections.'
+text = '''
+title: Encoded PowerShell
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection_image:
+    Image|endswith: powershell.exe
+  selection_args:
+    CommandLine|contains: -enc
+  condition: all of selection_*
+'''

@@ -1,0 +1,33 @@
+code = 'exabeam_outcome_silent'
+title = 'Nobody is told when the rule fires'
+why = 'The rule only writes a `rule-trigger` event. No analyst gets an alert.'
+how = 'A block has `outcome: none` and no `email`. Not reported: any other outcome, and `outcome: none` with an `email`.'
+fix = 'Use `outcome: alert` or `outcome: case`, or add an `email`.'
+ignore = 'You only want the trigger events, for example to feed another rule.'
+platforms = ["exabeam"]
+
+[[finds]]
+language = 'yaml'
+note = 'No alert and no email.'
+text = '''
+exabeam:
+  enabled: true
+  schema: platform::exabeam::1.0
+  status: STAGING
+  outcome: none
+  sequences:
+    - query: activity_type:"app-login" AND outcome:"fail"
+'''
+
+[[accepts]]
+language = 'yaml'
+note = 'The rule opens a case.'
+text = '''
+exabeam:
+  enabled: true
+  schema: platform::exabeam::1.0
+  status: STAGING
+  outcome: case
+  sequences:
+    - query: activity_type:"app-login" AND outcome:"fail"
+'''

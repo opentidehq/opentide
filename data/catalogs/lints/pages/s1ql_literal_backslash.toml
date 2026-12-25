@@ -1,0 +1,21 @@
+code = "s1ql_literal_backslash"
+title = "A backslash in a string is dropped"
+why = "A single backslash is read as an escape and removed. The value is then not the text you wrote, so a Windows path does not match."
+how = "Reported for a normal string, outside a `matches` pattern, with a backslash that is not followed by another backslash or a quote. Not reported: doubled backslashes and raw strings."
+fix = "Double each backslash, or use a raw string `r'...'`."
+ignore = "Never when the backslash is part of the value. If it was not meant, delete it."
+platforms = ["sentinel_one"]
+
+[[finds]]
+language = "s1ql"
+note = "The value becomes `C:WindowsTemp`."
+text = '''
+tgt.file.path contains 'C:\Windows\Temp'
+'''
+
+[[accepts]]
+language = "s1ql"
+note = "Each backslash is doubled."
+text = '''
+tgt.file.path contains 'C:\\Windows\\Temp'
+'''

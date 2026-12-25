@@ -1,0 +1,24 @@
+code = "esql_expression_depth"
+title = "Condition nested too deeply"
+why = "Elasticsearch rejects the query on some or all versions, so the rule does not run."
+how = "Reported when an ES|QL expression nests more than 300 levels, counting brackets and long chains of `AND` or `OR`. Recent versions reject more than 300. Above 400 every version rejects it, and it is an error that `opentide validate` reports too."
+fix = "Split the condition into several `WHERE` steps, or use `IN` for a long list of values."
+ignore = "All your clusters are on a version that allows up to 400, and you do not plan to upgrade."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/esql"]
+
+[[finds]]
+language = "esql"
+note = "301 brackets around one condition."
+text = '''
+FROM logs-* METADATA _id
+| WHERE (((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((process.name == "a")))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+'''
+
+[[accepts]]
+language = "esql"
+note = "A list with `IN` does not nest."
+text = '''
+FROM logs-* METADATA _id
+| WHERE process.name IN ("cmd.exe", "powershell.exe")
+'''

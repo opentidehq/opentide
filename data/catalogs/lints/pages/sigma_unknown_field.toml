@@ -1,0 +1,36 @@
+code = 'sigma_unknown_field'
+title = 'A field the log source does not have'
+why = 'A field that the events do not carry never matches, so the rule can miss everything.'
+how = "A field name is not in the list for the rule's log source. Not reported: log sources with no field list. In a `.sigma` file the list is the SigmaHQ taxonomy and the finding is for information. In HarfangLab's block it is a warning, or an error when the tenant is known to refuse the field, and `opentide validate` reports the error."
+fix = 'Use a field of the log source. The message suggests one when it is close.'
+ignore = 'Your pipeline adds this field to the events.'
+platforms = ["harfanglab"]
+sources = ["https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html"]
+
+[[finds]]
+language = 'sigma'
+note = '`CommandLin` misses its last letter.'
+text = '''
+title: Encoded PowerShell
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLin|contains: -enc
+  condition: selection
+'''
+
+[[accepts]]
+language = 'sigma'
+note = 'The field name is complete.'
+text = '''
+title: Encoded PowerShell
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLine|contains: -enc
+  condition: selection
+'''

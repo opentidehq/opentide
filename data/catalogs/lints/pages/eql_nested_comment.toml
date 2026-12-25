@@ -1,0 +1,36 @@
+code = "eql_nested_comment"
+title = "Comment inside a comment"
+why = "Elasticsearch nests block comments, so more of your query can be commented out than you think."
+how = "Reported when `/*` appears inside a block comment that is still closed somewhere later. When it is never closed, a parse error is reported instead."
+fix = "Remove the inner `/*`, or use `//` line comments."
+ignore = "You know where the comment ends and the query is as you want it. Removing the inner `/*` is still safer."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/eql"]
+
+[[finds]]
+language = "yaml"
+note = "The comment holds a second `/*`."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  index:
+    - logs-endpoint.events.*
+  query: |
+    /* match /* shells */ here */
+    process where process.name == "cmd.exe"
+'''
+
+[[accepts]]
+language = "yaml"
+note = "A line comment."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  index:
+    - logs-endpoint.events.*
+  query: |
+    // match shells
+    process where process.name == "cmd.exe"
+'''

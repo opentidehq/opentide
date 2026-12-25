@@ -1,0 +1,25 @@
+code = "kql_render_not_valid"
+title = '`render` in a detection query'
+why = '`render` draws a chart, and a detection rule shows none. It is not valid in a detection query.'
+how = 'The query holds a `render` step.'
+fix = 'Remove the `render` step.'
+ignore = 'The query is only run by hand, to look at a chart.'
+platforms = ["sentinel", "microsoft_defender"]
+sources = ["https://learn.microsoft.com/kusto/query/render-operator"]
+
+[[finds]]
+language = "kql"
+note = 'The query draws a chart.'
+text = '''
+DeviceProcessEvents
+| summarize arg_max(Timestamp, ReportId), count() by DeviceId
+| render barchart
+'''
+
+[[accepts]]
+language = "kql"
+note = 'The query returns rows only.'
+text = '''
+DeviceProcessEvents
+| summarize arg_max(Timestamp, ReportId), count() by DeviceId
+'''

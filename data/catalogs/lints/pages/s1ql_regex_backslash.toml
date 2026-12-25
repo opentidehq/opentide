@@ -1,0 +1,28 @@
+code = "s1ql_regex_backslash"
+title = "A regex backslash is dropped"
+why = "The string removes a single backslash before the regular expression sees it. The pattern then means something else, and the rule matches the wrong text or nothing."
+how = "Reported for a single backslash in the pattern of `matches` written in a normal string. It is an error, which `opentide validate` reports too, before a letter, a digit, a regex operator or at the end; before most other punctuation it is a warning. Not reported: `\\\\`, `\\'`, `\\\"`, a backslash before `/` or `:`, and raw strings."
+fix = "Double the backslash, or use a raw string `r'...'`."
+ignore = "Never for an error. For a warning, only when you want the plain character and not the escaped one."
+platforms = ["sentinel_one"]
+
+[[finds]]
+language = "s1ql"
+note = 'The string drops the backslash before `@`.'
+text = '''
+src.process.cmdline matches 'user\@example'
+'''
+
+[[finds]]
+language = "s1ql"
+note = "The regex receives `d+`, not `\\d+`."
+text = '''
+src.process.cmdline matches 'port \d+'
+'''
+
+[[accepts]]
+language = "s1ql"
+note = "The doubled backslash reaches the regex."
+text = '''
+src.process.cmdline matches 'port \\d+'
+'''

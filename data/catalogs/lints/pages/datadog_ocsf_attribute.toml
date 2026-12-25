@@ -1,0 +1,22 @@
+code = "datadog_ocsf_attribute"
+title = "An OCSF attribute does not exist"
+why = "OCSF fixes its attribute names. A misspelled name matches no event, and the rule stays silent."
+how = "Reported for an `@ocsf.` path that no OCSF class or object has. Not reported: anything under `@ocsf.unmapped`, paths that Datadog's own integrations write, and paths with a wildcard or an escape."
+fix = "Write the name from the OCSF schema; the message suggests one when it is close. Put your own fields under `@ocsf.unmapped`."
+ignore = "When a pipeline or integration of yours really writes this attribute, or a vendor's OCSF extension defines it."
+platforms = ["datadog"]
+sources = ["https://docs.datadoghq.com/security/cloud_siem/ingest_and_enrich/open_cybersecurity_schema_framework/"]
+
+[[finds]]
+language = "datadog"
+note = "`ipp` is not an attribute of the source endpoint."
+text = '''
+@ocsf.src_endpoint.ipp:10.0.0.1
+'''
+
+[[accepts]]
+language = "datadog"
+note = "The attribute is in the schema."
+text = '''
+@ocsf.src_endpoint.ip:10.0.0.1
+'''

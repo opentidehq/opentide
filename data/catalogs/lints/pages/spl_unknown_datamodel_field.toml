@@ -1,0 +1,21 @@
+code = "spl_unknown_datamodel_field"
+title = 'The field name looks misspelt'
+why = 'A field that the data model does not have matches nothing, so the rule misses what it should find.'
+how = 'A name is very close to a field of the CIM dataset the search reads. With a `tag=` search on raw events it is a warning, for names of six characters or more. In `Dataset.field` form, or in a data model name, it is an error that `opentide validate` reports. Not reported: names far from every CIM field, and columns declared in `visibility.toml`.'
+fix = 'Use the suggested field name.'
+ignore = 'Your events really have a field of this name. Declare it in the `columns` of a `splunk` log source.'
+platforms = ["splunk"]
+
+[[finds]]
+language = "spl"
+note = '`process_nam` is one letter from `process_name`.'
+text = '''
+tag=process tag=report process_nam=cmd.exe
+'''
+
+[[accepts]]
+language = "spl"
+note = 'The field name is the one CIM has.'
+text = '''
+tag=process tag=report process_name=cmd.exe
+'''

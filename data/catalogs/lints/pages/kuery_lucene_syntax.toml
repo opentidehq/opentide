@@ -1,0 +1,22 @@
+code = "kuery_lucene_syntax"
+title = "Lucene syntax in a KQL query"
+why = "KQL reads much of Lucene syntax as plain text, so the rule searches for something else and may find nothing."
+how = "Reported in KQL for Lucene ranges such as `[1 TO 5]`, `_exists_`, `&&`, `||` and `+` or `-` before a field name. A regular expression, `~` or `^` gets a softer note, because file paths can look the same."
+fix = "Use the KQL form (`>=` and `<=`, `field:*`, `and`, `or`, `not`), or set `language: lucene`."
+ignore = "The `/`, `~` or `^` is really part of the value you search."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/kql"]
+
+[[finds]]
+language = "kuery"
+note = "KQL searches the range as text."
+text = '''
+destination.port: [1 TO 1024]
+'''
+
+[[accepts]]
+language = "kuery"
+note = "The KQL form of a range."
+text = '''
+destination.port >= 1 and destination.port <= 1024
+'''

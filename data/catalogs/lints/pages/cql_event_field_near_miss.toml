@@ -1,0 +1,24 @@
+code = 'cql_event_field_near_miss'
+title = 'A field name close to a field of the event'
+why = 'Field names are case-sensitive. A misspelled field is empty, so the filter matches nothing.'
+how = 'The query names its events with `#event_simpleName`, and a field name is not known for them but is very close to one that is. Not reported: names with a dot, names shorter than four characters, names the query makes itself, names read after a step that brings in fields, names known for any other event, and names that are close to nothing. The list holds the fields that public queries read, not the full event schema.'
+fix = 'Use the field name that the message suggests.'
+ignore = 'The field exists in your events: the list is not complete.'
+platforms = ["crowdstrike"]
+sources = ["https://library.humio.com/crowdstrike-query-language/"]
+
+[[finds]]
+language = 'cql'
+note = '`CommandLin` misses its last letter.'
+text = '''
+#event_simpleName=ProcessRollup2
+| CommandLin=/mimikatz/i
+'''
+
+[[accepts]]
+language = 'cql'
+note = 'The field name is complete.'
+text = '''
+#event_simpleName=ProcessRollup2
+| CommandLine=/mimikatz/i
+'''

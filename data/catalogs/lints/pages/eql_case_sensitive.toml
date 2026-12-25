@@ -1,0 +1,34 @@
+code = "eql_case_sensitive"
+title = "Upper case where EQL wants lower case"
+why = "The rule may match nothing. EQL keywords are lower case, and event categories are compared with their case."
+how = "Reported when a keyword such as `true` or `null` is written with capitals, so that EQL reads it as a field name. Also reported when the event category before `where` has a capital letter, such as `Process`. Values in strings are not reported."
+fix = "Write the keyword or the category in lower case."
+ignore = "You really have a field or a category with capitals in your own data."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators"]
+
+[[finds]]
+language = "yaml"
+note = "`Process` does not match the category `process`."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  index:
+    - logs-endpoint.events.*
+  query: |
+    Process where process.name == "cmd.exe"
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The category is lower case."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  index:
+    - logs-endpoint.events.*
+  query: |
+    process where process.name == "cmd.exe"
+'''
