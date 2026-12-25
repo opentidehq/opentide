@@ -2462,4 +2462,351 @@ mod tests {
         );
         assert_eq!(unset_credentials("splunk", &tenant, &env), None);
     }
+
+    /// A civil time that names its zone and no offset is read in that zone.
+    #[test]
+    fn a_time_with_a_zone_name_is_read_in_that_zone() {
+        let now = at("2026-10-27T12:00:00Z");
+        let moment = parse_instant("2026-07-01T08:00:00[Europe/Paris]", "--from", now).unwrap();
+        assert_eq!(TimeWindow::utc_z(moment), "2026-07-01T06:00:00.000Z");
+    }
+
+    /// What `run_tenants` and `run_runner` read, on a fixed clock.
+    fn with_context<R>(
+        interrupted: &(dyn Fn() -> bool + Sync),
+        run: impl FnOnce(&Context<'_>) -> R,
+    ) -> R {
+        let env = Env::from_pairs::<&str, &str>([]);
+        let terminal = Terminal::plain(crate::mode::Mode::Json);
+        let stdin = || Ok(String::new());
+        let log: crate::logging::Sink = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let scratch = tempfile::tempdir().unwrap();
+        run(&Context {
+            repo: None,
+            env: &env,
+            cwd: scratch.path(),
+            proxy: None,
+            terminal: &terminal,
+            interrupted,
+            stdin: &stdin,
+            now: at("2026-10-27T08:00:00Z"),
+            log: &log,
+        })
+    }
+
+    /// A tenant `soc` at an address nothing listens at.
+    fn unreachable_tenant() -> Configured {
+        let mut setup = opentide_compile::json::Object::new();
+        for key in ["url", "elasticsearch_url"] {
+            setup.insert(
+                key.into(),
+                opentide_compile::Json::str("http://127.0.0.1:1"),
+            );
+        }
+        setup.insert("api_key".into(), opentide_compile::Json::str("key"));
+        Configured {
+            name: "soc".into(),
+            setup,
+        }
+    }
+
+    /// A rule's query that an exclusion fault keeps from being sent, under
+    /// `label`.
+    fn faulted(label: &str) -> RuleQuery {
+        RuleQuery {
+            text: "FROM x".into(),
+            label: Some(label.into()),
+            faults: vec![opentide_compile::exclusions::Finding {
+                code: opentide_core::codes::EXCLUSION_UNSUPPORTED,
+                index: None,
+                message: format!("{label} would not apply"),
+            }],
+            ..RuleQuery::default()
+        }
+    }
+
+    /// A query its exclusions cannot be written into is that query's failure:
+    /// nothing is sent, and the next query still runs.
+    #[test]
+    fn a_query_whose_exclusions_cannot_apply_fails_and_the_next_one_runs() {
+        let tenant = unreachable_tenant();
+        let queries = [faulted("first"), faulted("second")];
+        let args = Args {
+            platform: "elastic".into(),
+            limit: 100,
+            timeout: 5.0,
+            ..Args::default()
+        };
+        let outcomes = with_context(&|| false, |cx| {
+            run_tenants(&args, cx, &[&tenant], &queries, window())
+        });
+        let told: Vec<(&str, Option<&str>, bool, Option<&str>)> = outcomes
+            .iter()
+            .map(|outcome| {
+                (
+                    outcome.tenant.as_str(),
+                    outcome.label.as_deref(),
+                    outcome.result.is_some(),
+                    outcome.error.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            told,
+            [
+                (
+                    "soc",
+                    Some("first"),
+                    false,
+                    Some("exclusion_unsupported: first would not apply")
+                ),
+                (
+                    "soc",
+                    Some("second"),
+                    false,
+                    Some("exclusion_unsupported: second would not apply")
+                ),
+            ]
+        );
+    }
+
+    /// Ctrl-C stops the run before the next query, on this tenant and on
+    /// those after it.
+    #[test]
+    fn ctrl_c_stops_the_queries_that_have_not_started() {
+        let tenants = [unreachable_tenant(), unreachable_tenant()];
+        let queries = [faulted("first"), faulted("second")];
+        let args = Args {
+            platform: "elastic".into(),
+            ..Args::default()
+        };
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let pressed_after_one = || asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1;
+        let outcomes = with_context(&pressed_after_one, |cx| {
+            run_tenants(&args, cx, &[&tenants[0], &tenants[1]], &queries, window())
+        });
+        let labels: Vec<Option<&str>> = outcomes.iter().map(|o| o.label.as_deref()).collect();
+        assert_eq!(labels, [Some("first")]);
+    }
+
+    /// A runner that panics.
+    struct Panicking;
+
+    impl opentide_connectors::connector::QueryRunner for Panicking {
+        fn run<'a>(
+            &'a self,
+            _cx: TenantContext<'a>,
+            _request: &'a QueryRequest,
+        ) -> opentide_connectors::connector::BoxFuture<'a, Result<QueryOutcome, ConnectorError>>
+        {
+            Box::pin(async { panic!("a connector's bug") })
+        }
+    }
+
+    /// The failure of a runner that panics, run on the caller's thread.
+    fn run_panicking(cx: &Context<'_>) -> String {
+        let configured = unreachable_tenant();
+        let (tenant, http) = opentide_connectors::connect(
+            "elastic",
+            "soc",
+            &configured.setup,
+            &Environment::default(),
+            Resolve::Counting,
+            &http_settings("elastic", Duration::from_secs(5)),
+            None,
+        )
+        .unwrap();
+        let request = QueryRequest::new("FROM x".to_owned(), "esql", window());
+        run_runner(
+            &Panicking,
+            &tenant,
+            &http,
+            &request,
+            "elastic",
+            &configured,
+            cx,
+        )
+        .unwrap_err()
+        .to_string()
+    }
+
+    /// A runner that panics, or that cannot run at all, is the tenant's
+    /// failure, not the end of the process.
+    #[test]
+    fn a_query_that_cannot_finish_is_the_tenants_failure() {
+        with_context(&|| false, |cx| {
+            assert_eq!(
+                run_panicking(cx),
+                "elastic tenant 'soc': the connector stopped unexpectedly: the query stopped \
+                 unexpectedly"
+            );
+        });
+        // Called from a thread that drives the network runtime, which cannot
+        // block on it again.
+        let nested = opentide_connectors::runtime::block_on(async {
+            with_context(&|| false, run_panicking)
+        })
+        .unwrap();
+        assert_eq!(
+            nested,
+            format!(
+                "elastic tenant 'soc': the connector stopped unexpectedly: {}",
+                opentide_connectors::runtime::INSIDE_THE_RUNTIME
+            )
+        );
+    }
+
+    /// A search that timed out, or that the tenant could not judge, keeps its
+    /// message and what to do about it apart.
+    #[test]
+    fn a_timed_out_or_inconclusive_query_keeps_its_detail() {
+        let request = QueryRequest::new("q".to_owned(), "esql", window());
+        let errors = [
+            ConnectorError::QueryTimedOut {
+                platform: "elastic".into(),
+                tenant: "soc".into(),
+                message: "the search was stopped".into(),
+                detail: Some("narrow the window".into()),
+                timeout: Duration::from_secs(5),
+            },
+            ConnectorError::Inconclusive {
+                platform: "elastic".into(),
+                tenant: "soc".into(),
+                message: "Elastic answered HTTP 503".into(),
+                status: 503,
+                detail: Some("shard failure".into()),
+            },
+        ];
+        let told: Vec<(Option<String>, Option<String>)> = errors
+            .into_iter()
+            .map(|error| {
+                let mut outcome = failed("soc", "", None);
+                outcome.error = None;
+                record_result(
+                    &mut outcome,
+                    Err(error),
+                    "elastic",
+                    &unreachable_tenant(),
+                    &request,
+                );
+                (outcome.error, outcome.detail)
+            })
+            .collect();
+        let pair = |a: &str, b: &str| (Some(a.to_owned()), Some(b.to_owned()));
+        assert_eq!(
+            told,
+            [
+                pair("the search was stopped", "narrow the window"),
+                pair("Elastic answered HTTP 503", "shard failure"),
+            ]
+        );
+    }
+
+    /// A plugin reads its own setup: no key of it is checked here.
+    #[test]
+    fn a_plugins_credentials_are_its_plugins_to_check() {
+        let mut setup = opentide_compile::json::Object::new();
+        setup.insert("api_key".into(), opentide_compile::Json::str("$KEY"));
+        let tenant = Configured {
+            name: "lab".into(),
+            setup,
+        };
+        let env = Env::from_pairs::<&str, &str>([]);
+        assert_eq!(unset_credentials("acme", &tenant, &env), None);
+    }
+
+    /// `--language` and `--index` win over what the rule says, and an index
+    /// given replaces the rule's data view too.
+    #[test]
+    fn a_language_or_index_given_wins_over_the_rules_own() {
+        let scratch = tempfile::tempdir().unwrap();
+        let env = Env::from_pairs::<&str, &str>([]);
+        // What the queries of an elastic rule with `target` in its block are
+        // sent as, under `--language` and `--index`.
+        let taken = |target: &str, language: Option<&str>, index: &[&str]| {
+            std::fs::write(
+                scratch.path().join("rule.yaml"),
+                format!(
+                    "name: R\nmetadata:\n  uuid: 00000000-0000-4000-8000-0000000000ac\n  \
+                     schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: \
+                     2026-01-02\n  tlp: clear\ndescription: d\nconfigurations:\n  elastic:\n    \
+                     schema: platform::elastic::1.0\n    status: STAGING\n    type: query\n    \
+                     query: 'host.name: pc'\n    language: kuery\n    {target}\n"
+                ),
+            )
+            .unwrap();
+            let rule =
+                super::super::query_rule::load(None, Some("rule.yaml"), None, &env, scratch.path())
+                    .unwrap();
+            let args = Args {
+                language: language.map(str::to_owned),
+                index: index.iter().map(|i| (*i).to_owned()).collect(),
+                ..Args::default()
+            };
+            let queries = rule_queries(&rule, "elastic", &args).unwrap();
+            assert_eq!(queries.len(), 1);
+            let query = queries.into_iter().next().unwrap();
+            assert_eq!(query.text, "host.name: pc");
+            (query.language.unwrap(), query.index, query.data_view)
+        };
+        let sent = |language: &str, index: &[&str], view: Option<&str>| {
+            (
+                language.to_owned(),
+                index.iter().map(|i| (*i).to_owned()).collect::<Vec<_>>(),
+                view.map(str::to_owned),
+            )
+        };
+        let view = "data_view_id: view-1";
+        let index = "index: [logs-a]";
+        assert_eq!(taken(view, None, &[]), sent("kuery", &[], Some("view-1")));
+        assert_eq!(
+            taken(view, Some("lucene"), &[]),
+            sent("lucene", &[], Some("view-1"))
+        );
+        assert_eq!(
+            taken(view, None, &["logs-b"]),
+            sent("kuery", &["logs-b"], None)
+        );
+        assert_eq!(
+            taken(index, Some("lucene"), &[]),
+            sent("lucene", &["logs-a"], None)
+        );
+        assert_eq!(
+            taken(index, None, &["logs-b"]),
+            sent("kuery", &["logs-b"], None)
+        );
+    }
+
+    /// A list or an object is one CSV field of its JSON, and a title names
+    /// which of a rule's queries the rows are.
+    #[test]
+    fn nested_values_and_sub_query_labels_are_written_out() {
+        let value = Json::parse(r#"{"a": [1, "é"], "b": {"c": null}}"#).unwrap();
+        assert_eq!(csv_value(value.get("a")), r#"[1,"é"]"#);
+        assert_eq!(csv_value(value.get("b")), r#"{"c":null}"#);
+
+        let mut outcome = ok("lab", answered(&["n"], Vec::new()));
+        outcome.label = Some("sub-query 2".into());
+        let args = Args {
+            platform: "sentinel_one".into(),
+            ..Args::default()
+        };
+        let terminal = Terminal::plain(crate::mode::Mode::Plain);
+        let (out, _) = text_of(&tables(&args, &[outcome], &terminal));
+        assert_eq!(out, "lab · sub-query 2  0 rows\n\n");
+    }
+
+    /// A query that cannot be read refuses the command before anything else.
+    #[test]
+    fn a_query_file_that_cannot_be_read_is_the_commands_refusal() {
+        let args = Args {
+            query_file: Some("nope.kql".into()),
+            platform: "elastic".into(),
+            ..Args::default()
+        };
+        let report = with_context(&|| false, |cx| run(&args, cx));
+        let failure = report.outcome.failure.unwrap();
+        assert_eq!(failure.argument.as_deref(), Some("--query-file"));
+        assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    }
 }

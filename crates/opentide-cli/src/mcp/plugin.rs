@@ -245,4 +245,24 @@ mod tests {
         assert!(!is_agent_plugin_root(&OsFs, &plain));
         assert_eq!(apply(Env::default(), None).1, None);
     }
+
+    #[test]
+    fn a_relative_workspace_variable_is_read_from_the_servers_folder() {
+        let scratch = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(scratch.path().join("ws/.opentide")).unwrap();
+        let missing = |value: &str| {
+            let env = Env::from_pairs([("OPENTIDE_REPO_ROOT", value)]);
+            missing_workspace(&OsFs, &env, scratch.path(), None)
+        };
+        assert_eq!(missing("ws"), None);
+        assert_eq!(
+            missing("nowhere"),
+            Some(
+                "workspace_not_found: OPENTIDE_REPO_ROOT names nowhere, which is not a folder. \
+                 Set OPENTIDE_REPO_ROOT to your detection repository in the host's MCP server \
+                 settings."
+                    .to_owned()
+            )
+        );
+    }
 }

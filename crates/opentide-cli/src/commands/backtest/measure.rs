@@ -1217,6 +1217,68 @@ mod tests {
         assert_eq!(cause(Some("something else")), "credentials");
     }
 
+    /// The variable to set is the one the backtest signs in with: the
+    /// `[tenants.backtest]` table's in place of the deploy's.
+    #[test]
+    fn a_credential_that_is_unset_is_named_from_the_tenants_backtest_table() {
+        let object = |key: &str, value: &str| {
+            let mut object = opentide_core::json::Object::new();
+            object.insert(key.to_owned(), Json::str(value));
+            object
+        };
+        let setup = object("token", "$DEPLOY_TOKEN");
+        let table = object("token", "$HUNT_TOKEN");
+        let refused = ExecError::Connector(opentide_connectors::ConnectorError::Authentication {
+            status: None,
+            platform: "splunk".into(),
+            tenant: "soc".into(),
+            message: "vendor words".into(),
+            detail: None,
+        });
+        let environment = Environment::from_pairs([("X", "1")]);
+        let cause = |table: Option<&opentide_core::json::Object>| {
+            unreachable_cause(
+                &refused,
+                PlatformId::Splunk,
+                "soc",
+                &setup,
+                table,
+                &environment,
+            )
+        };
+        assert_eq!(cause(Some(&table)), "credentials: set HUNT_TOKEN");
+        assert_eq!(cause(None), "credentials: set DEPLOY_TOKEN");
+    }
+
+    #[test]
+    fn a_connection_refused_for_another_reason_is_that_reason_alone() {
+        let refused = ExecError::Rejected(opentide_connectors::ConnectorError::Refused {
+            status: None,
+            platform: "splunk".into(),
+            tenant: "soc".into(),
+            message: "vendor words".into(),
+            detail: None,
+        });
+        let setup = opentide_core::json::Object::new();
+        let environment = Environment::from_pairs([("X", "1")]);
+        assert_eq!(
+            unreachable_cause(
+                &refused,
+                PlatformId::Splunk,
+                "soc",
+                &setup,
+                None,
+                &environment
+            ),
+            "query_rejected"
+        );
+    }
+
+    #[test]
+    fn a_measurement_stopped_by_ctrl_c_says_interrupted() {
+        assert_eq!(Failed::Interrupted.text(), "interrupted");
+    }
+
     #[test]
     fn an_execution_error_is_a_class_never_the_vendors_words() {
         assert_eq!(Failed::from(ExecError::Cancelled), Failed::Interrupted);
