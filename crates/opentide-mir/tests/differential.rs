@@ -224,6 +224,13 @@ const KNOWN: &[Known] = &[
         },
     },
     Known {
+        name: "format-number-of-negative-zero",
+        issue: "#4516",
+        why: "the reference writes a sign before a zero in `format_number`, where \"a zero of \
+              either sign\" is `0` as text",
+        holds: |case, _| calls(&case["module"], "format_number") && says(&case["outcomes"], "\"-0"),
+    },
+    Known {
         name: "split-by-nothing",
         issue: "#4516",
         why: "the reference splits by an empty text with Python's `split`, which stops on it; \
@@ -264,7 +271,14 @@ const KNOWN: &[Known] = &[
             any_object(&case["module"], &|o| {
                 o.get("list_key")
                     .is_some_and(|how| how.to_string().contains("missing"))
-                    && LISTS_MADE.iter().any(|of| o.values().any(|v| calls(v, of)))
+                    && (LISTS_MADE.iter().any(|of| o.values().any(|v| calls(v, of)))
+                        || o.values().any(|v| {
+                            any_object(v, &|c| {
+                                c.get("const")
+                                    .and_then(Json::as_array)
+                                    .is_some_and(|all| all.len() == 1)
+                            })
+                        }))
             })
         },
     },
