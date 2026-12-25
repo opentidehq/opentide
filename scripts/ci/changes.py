@@ -53,7 +53,8 @@ AREAS = (
     "python",  # the wheel and the Python job: the Python surface or a crate the wheel ships changed
     "docs",  # docs validation
     "node",  # the Node package
-    "wasm",  # the WebAssembly modules (browser, WASI server and command line)
+    "wasm",  # clippy on the wasm32 targets: the code compiles there
+    "wasm_modules",  # the modules (browser, WASI server and command line), built and run
     "ts_packages",  # the TypeScript client's tests against the native servers
     "textmate",  # TextMate grammars
     "gitlab",  # GitLab CI lint
@@ -77,6 +78,19 @@ EVERYTHING = (
     ".github/actionlint.yaml",
     "scripts/ci/*",
     "scripts/ci-local.sh",
+)
+
+#: The areas that build a package around the whole engine, seven to ten minutes each. A path of
+#: EVERYTHING marks them only when it is one of these, or a Cargo.lock that changes a crate from a
+#: registry (`locks_new_crates`). Of 1,000 failed pull request runs, these rules run them in every
+#: one where they alone showed the cause (#5272).
+PACKAGES = ("node", "wasm_modules", "ts_packages")
+PACKAGE_INPUTS = (
+    "Cargo.toml",
+    "rust-toolchain.toml",
+    ".cargo/*",
+    ".github/workflows/ci.yml",
+    ".github/actions/*",
 )
 
 #: Files inside one crate that another crate's tests read: a change to one marks that crate too
@@ -130,11 +144,11 @@ RULES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("scripts/validate-docs.sh", ("docs",), ()),
     # The engine's scripts (the invariants, the WASI build, the release).
     # Its own tests (tests/test_scripts/test_build_wasm.py) run in `python`.
-    ("scripts/engine/build-wasm.sh", ("wasm", "python"), ()),
+    ("scripts/engine/build-wasm.sh", ("wasm", "wasm_modules", "python"), ()),
     # What the `wasm` job runs besides the build: its smoke tests and packs.
-    ("scripts/engine/wasm-smoke.mjs", ("wasm",), ()),
-    ("scripts/engine/wasi-run.mjs", ("wasm",), ()),
-    ("scripts/engine/check-npm-packs.mjs", ("wasm",), ()),
+    ("scripts/engine/wasm-smoke.mjs", ("wasm_modules",), ()),
+    ("scripts/engine/wasi-run.mjs", ("wasm_modules",), ()),
+    ("scripts/engine/check-npm-packs.mjs", ("wasm_modules",), ()),
     # The locks outside the workspace that `cargo deny` also reads (ci.yml, `deny`).
     ("scripts/engine/oracles/datadog/Cargo.*", ("deny",), ALL),
     ("scripts/engine/*.py", ("pylint",), ALL),
@@ -149,10 +163,10 @@ RULES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     # (the highlights and the catalogs are compiled into the command line)
     ("highlights/*", ("textmate", "wasm", "python"), ALL),
     ("editors/*", ("textmate",), ()),
-    ("packages/*", ("wasm", "ts_packages"), ()),
+    ("packages/*", ("wasm_modules", "ts_packages"), ()),
     ("data/*", ("python",), ALL),
     # The WASI shims of memmap2 and filetime (vendor/README.md).
-    ("vendor/*", ("deny", "wasm"), ALL),
+    ("vendor/*", ("deny", "wasm", "wasm_modules"), ALL),
     ("crates/testdata/*", (), ALL),
     ("crates/*.md", ("docs",), ()),
     ("deny.toml", ("deny",), ()),
@@ -171,13 +185,11 @@ RULES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     (".github/*", ("ci",), ()),
 )
 
-#: The parser layer and the query-language crates. A change to one runs the
-#: WASI build and the browser WebAssembly build (CRATE_PATHS), where a C
-#: dependency gained or lost and the stack a deep parse needs show: the native
-#: build sees neither. Not the reverse
-#: closure of opentide-wasm: the facade it depends on lists every crate, so
-#: that would run it on every pull request. opentide-parse is ADR 0012's
-#: toolkit of the pure-Rust parsers.
+#: The parser layer and the query-language crates. A change to one runs clippy on the wasm32 targets
+#: (CRATE_PATHS), where a C dependency gained fails: the native build does not see it. Not the
+#: reverse closure of opentide-wasm: the facade it depends on lists every crate, so that would run
+#: it on every pull request. opentide-parse, ADR 0012's toolkit of the pure-Rust parsers, holds
+#: their depth limits: a change to it builds and runs the modules too, whose stack is smaller.
 PARSER_CRATES = (
     "opentide-parse",
     "opentide-cql",
@@ -252,14 +264,15 @@ CRATE_PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # of the crates that have one.
     # The browser module's exports are what lsp-worker and lsp-client load:
     # its change runs their tests too.
-    ("crates/opentide-wasm/*", ("wasm", "ts_packages")),
-    ("crates/*wasi*", ("wasm",)),
+    ("crates/opentide-wasm/*", ("wasm", "wasm_modules", "ts_packages")),
+    ("crates/*wasi*", ("wasm", "wasm_modules")),
     # The browser has no filesystem: only the clients' tests run the server and
     # the workspace it loads there (#4768).
     ("crates/opentide-lsp/src/*", ("ts_packages",)),
     ("crates/opentide-workspace/src/*", ("ts_packages",)),
-    # The parser layer and the query languages: their C (or its absence) and
-    # their stack depth show only in the WebAssembly builds (ADR 0012).
+    # The parser layer and the query languages: C they gain shows only on the WebAssembly targets
+    # (ADR 0012), and the stack a deep parse needs only in the modules.
+    ("crates/opentide-parse/*", ("wasm_modules",)),
     *((f"crates/{crate}/*", ("wasm",)) for crate in PARSER_CRATES),
     ("crates/opentide-cli/src/render/ci.rs", ("gitlab",)),
     ("crates/opentide-cli/src/commands/setup/*", ("gitlab",)),
@@ -725,9 +738,9 @@ def owning_crate(path: str, dirs: Mapping[str, str]) -> str | None:
     return best[1] if best else None
 
 
-def everything(plan: Plan, members: Iterable[str], reason: str) -> Plan:
-    """Mark every area and every crate, and every proof."""
-    plan.areas.update(AREAS)
+def everything(plan: Plan, members: Iterable[str], reason: str, *, packages: bool = True) -> Plan:
+    """Mark every area and every crate, and every proof. Without *packages*, not PACKAGES' areas."""
+    plan.areas.update(area for area in AREAS if packages or area not in PACKAGES)
     plan.crates.update(members)
     plan.checks.update(CHECKS)
     plan.proofs = None
@@ -737,18 +750,30 @@ def everything(plan: Plan, members: Iterable[str], reason: str) -> Plan:
 
 
 def plan_for_paths(
-    paths: Iterable[str], dirs: Mapping[str, str], rdeps: Mapping[str, set[str]]
+    paths: Iterable[str],
+    dirs: Mapping[str, str],
+    rdeps: Mapping[str, set[str]],
+    *,
+    new_crates: bool = True,
 ) -> Plan:
-    """What a pull request that changes *paths* must check."""
+    """What a pull request that changes *paths* must check. *new_crates*: whether a changed
+    Cargo.lock changes a crate from a registry."""
     plan = Plan(mode="pr")
     members = list(dirs)
     changed: set[str] = set()
     # The crates a changed file belongs to (not those a rule marks).
     owned: set[str] = set()
     shipped = shipped_crates(rdeps)
+    # The paths of EVERYTHING. The others are still read: they say which packages run.
+    shared: list[str] = []
     for path in paths:
         if any(_matches(path, pattern) for pattern in EVERYTHING):
-            return everything(plan, members, f"{path}: shared configuration, everything runs")
+            if any(_matches(path, pattern) for pattern in PACKAGE_INPUTS) or (
+                path == "Cargo.lock" and new_crates
+            ):
+                return everything(plan, members, f"{path}: shared configuration, everything runs")
+            shared.append(path)
+            continue
         for check, patterns in CHECKS.items():
             if any(_matches(path, pattern) for pattern in patterns):
                 plan.checks.add(check)
@@ -780,6 +805,9 @@ def plan_for_paths(
                 break
         else:
             return everything(plan, members, f"{path}: no rule, everything runs")
+    if shared:
+        reason = f"{shared[0]}: shared configuration, everything but the packages' builds runs"
+        return everything(plan, members, reason, packages=False)
     plan.crates = reverse_closure(changed, rdeps)
     affected = reverse_closure(owned, rdeps) & set(VERIFIED)
     if affected and "verify" not in plan.checks:
@@ -831,6 +859,36 @@ def changed_paths(base: str, head: str) -> list[str] | None:
     return [line for line in result.stdout.splitlines() if line]
 
 
+def registry_crates(lock: str) -> set[tuple[str, str, str]]:
+    """The crates of a Cargo.lock that are not the workspace's: name, version and checksum (or the
+    commit, for one from git)."""
+    return {
+        (package["name"], package["version"], package.get("checksum", package["source"]))
+        for package in tomllib.loads(lock).get("package", [])
+        if "source" in package
+    }
+
+
+def locks_new_crates(base: str, head: str) -> bool:
+    """Whether base...head changes a crate from a registry in Cargo.lock: added, removed or at
+    another version. A crate of the workspace that depends on one more crate the lock already has
+    changes none. True when git cannot tell."""
+    locks = []
+    try:
+        fork = _git("merge-base", base, head).strip()
+        for commit in (fork, head):
+            locks.append(registry_crates(_git("show", f"{commit}:Cargo.lock")))
+    except (subprocess.CalledProcessError, tomllib.TOMLDecodeError):
+        return True
+    return locks[0] != locks[1]
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout
+
+
 def plan_run(env: Mapping[str, str], metadata: Mapping[str, Any]) -> Plan:
     """The plan for this run, from its environment."""
     dirs, rdeps = workspace_graph(metadata)
@@ -843,13 +901,15 @@ def plan_run(env: Mapping[str, str], metadata: Mapping[str, Any]) -> Plan:
         labels = json.loads(env.get("LABELS", "[]") or "[]") or []
         base_ref = env.get("BASE_REF", "").removeprefix("refs/heads/")
         release = is_release_pr(base_ref, env.get("HEAD_REF", ""), labels)
-        paths = changed_paths(env.get("BASE_SHA", ""), env.get("HEAD_SHA", ""))
+        base, head = env.get("BASE_SHA", ""), env.get("HEAD_SHA", "")
+        paths = changed_paths(base, head)
         if paths is None:
             plan = everything(
                 Plan(mode="pr"), members, "git cannot read the change: everything runs"
             )
         else:
-            plan = plan_for_paths(paths, dirs, rdeps)
+            new_crates = "Cargo.lock" in paths and locks_new_crates(base, head)
+            plan = plan_for_paths(paths, dirs, rdeps, new_crates=new_crates)
         if release:
             # A release pull request checks everything here; release-check.yml
             # builds and smoke-tests its packages on every OS.
