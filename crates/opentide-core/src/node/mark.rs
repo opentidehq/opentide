@@ -97,6 +97,14 @@ impl<'s> Marks<'s> {
         }
     }
 
+    /// Whether char `index` is before the last mark, so that the text has to be read from its
+    /// start again. Never for the last mark itself: a node often starts where the one before it
+    /// ends, and a document would be read once for each.
+    #[verus_spec(r => ensures r == (index < self.at()))]
+    fn is_past(&self, index: usize) -> bool {
+        index < self.index
+    }
+
     /// The mark of char `index`: of the text's end past it. Total.
     #[verus_spec(r =>
         requires
@@ -114,7 +122,7 @@ impl<'s> Marks<'s> {
             ),
     )]
     pub(crate) fn mark(&mut self, index: usize) -> Mark {
-        if index < self.index {
+        if self.is_past(index) {
             *self = Marks::new(self.source);
         }
         proof_decl! { let ghost t = self.text@; }
