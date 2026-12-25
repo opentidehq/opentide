@@ -55,7 +55,13 @@ def sandbox(tmp_path: Path) -> dict[str, Path]:
         ),
         encoding="utf-8",
     )
-    (plan / "mutants.diff").write_text("", encoding="utf-8")
+    # Of the file `prove_one_function` writes: a shard asks for the proofs of the night's files.
+    (plan / "mutants.diff").write_text(
+        "diff --git a/crates/opentide-core/src/lib.rs b/crates/opentide-core/src/lib.rs\n"
+        "--- a/crates/opentide-core/src/lib.rs\n+++ b/crates/opentide-core/src/lib.rs\n"
+        "@@ -1 +1 @@\n-pub fn one() -> u8 { 0 }\n+pub fn one() -> u8 { 1 }\n",
+        encoding="utf-8",
+    )
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     cargo = bin_dir / "cargo"

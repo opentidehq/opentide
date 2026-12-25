@@ -1459,11 +1459,51 @@ def test_the_workspaces_proved_functions_are_read_and_none_of_them_trusted() -> 
     assert nm.exclusion_args(ROOT)[::2] == ["--exclude-re"] * len(patterns)
 
 
+def test_the_patterns_stay_small_enough_for_cargo_mutants_to_compile(tmp_path: Path) -> None:
+    """Run 51852509813 (#5448): cargo-mutants compiles all the patterns into one set of 10 MiB
+    at most, and 370 files' passed it. A type's name costs most, so it stands once for all its
+    methods (twice in a pattern: what replaces a function, what is mutated inside it), and a
+    digit is not `\\d`, which is every script's."""
+    source = "#[verus_verify]\nimpl S {\n" + "".join(f"fn f{i}() {{}}\n" for i in range(9)) + "}\n"
+    (pattern,) = exclusions_of(tmp_path, source)
+    assert pattern.count("bS") == 2 and "\\d" not in pattern
+    for i in range(9):
+        assert re.search(pattern, f"crates/c/src/lib.rs:1:5: replace S::f{i} with ()")
+    assert not re.search(pattern, "crates/c/src/lib.rs:1:5: replace S::f with ()")
+
+
+def test_the_patterns_are_those_of_the_diffs_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exclusions_of(tmp_path, "#[verus_verify]\nfn f() {}\n")
+    (tmp_path / "crates" / "c" / "src" / "b.rs").write_text(
+        "#[verus_verify]\nfn g() {}\n", encoding="utf-8"
+    )
+    diff = tmp_path / "mutants.diff"
+    header = "diff --git a/{0} b/{0}\n--- a/{0}\n+++ b/{0}\n@@ -1 +1 @@\n-x\n+y\n"
+    diff.write_text(header.format("crates/c/src/b.rs"), encoding="utf-8")
+    for select, flag in (([], "--exclude-re"), (["--select"], "--re")):
+        argv = ["exclude-args", "--root", str(tmp_path), *select]
+        assert nm.main([*argv, "--diff", str(diff)]) == 0
+        lines = capsys.readouterr().out.splitlines()
+        assert lines[::2] == [flag] and lines[1].startswith("^crates/c/src/b\\.rs:")
+        assert nm.main(argv) == 0
+        assert capsys.readouterr().out.splitlines()[::2] == [flag] * 2
+
+
+def test_a_command_that_fails_says_why_in_the_log(capsys: pytest.CaptureFixture[str]) -> None:
+    script = "import sys; sys.exit('the pattern is too large')"
+    with pytest.raises(subprocess.CalledProcessError):
+        nm.run(sys.executable, "-c", script)
+    assert "the pattern is too large" in capsys.readouterr().err
+
+
 def test_the_plan_lists_the_mutants_without_the_proved_ones(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    commit(repo, {"src/a.rs": "fn a() {}\n"}, "base", 1_790_000_000)
-    commit(repo, {"src/a.rs": "fn a() -> u8 { 1 }\n"}, "head", 1_790_000_000 + DAY + 1)
+    here = "crates/c/src/lib.rs"
+    commit(repo, {here: "fn a() {}\n"}, "base", 1_790_000_000)
+    commit(repo, {here: "fn a() -> u8 { 1 }\n"}, "head", 1_790_000_000 + DAY + 1)
     workspace = tmp_path / "workspace"
     (workspace / "xtask").mkdir(parents=True)
     (workspace / "xtask" / "verus.toml").write_text(
@@ -1630,7 +1670,7 @@ def test_the_report_counts_only_the_nights_own_mutants(
     """`a` is proved: its survivor is the spec-gap night's, and `b`'s the tests' night's."""
     pattern = r"^src/lib\.rs:\d+:\d+: (?:replace (?:a) -> |.* in (?:a)$)"
     args = night["args"]
-    monkeypatch.setattr(nm, "proved_exclusions", lambda _root: [pattern])
+    monkeypatch.setattr(nm, "proved_exclusions", lambda _root, _files: [pattern])
     gh = FakeGh()
     find(night, gh, kind)
     nm.file_report(args, run_gh=gh)
