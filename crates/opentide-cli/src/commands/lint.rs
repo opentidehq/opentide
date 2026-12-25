@@ -425,6 +425,7 @@ mod tests {
             files: Vec::new(),
             format: ReportFormat::Text,
             output: None,
+            plan: None,
         }
     }
 
