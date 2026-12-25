@@ -1401,6 +1401,11 @@ impl Term {
     #[verus_spec(r =>
         ensures
             r matches Some((v, _)) ==> get(self.formal(), "const"@) == Some(json(*v)),
+            r is None ==> get(self.formal(), "const"@) is None,
+            r matches Some((_, kind)) ==> match get(self.formal(), "type"@) {
+                Some(formal::Json::Str(name)) => kind matches Some(k) && k@ == name,
+                _ => kind is None,
+            },
     )]
     pub fn as_constant(&self) -> Option<(&Json, Option<&str>)> {
         let kind = match under(&self.0, "type") {

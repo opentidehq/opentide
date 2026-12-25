@@ -28,11 +28,6 @@ use crate::made::{call_json, lemma_json, listed, members_of};
 #[verus_verify]
 const MOST_PARTS: usize = 50_000;
 
-/// The largest argument that a row may write several times. A larger one is
-/// written once, with a name.
-#[verus_verify]
-const MOST_COPIED: usize = 24;
-
 /// The name of an argument that is written once.
 #[verus_verify]
 const ELEMENT: &str = "it";
@@ -122,12 +117,158 @@ pub enum Hole {
 
 verus! {
 
+/// The most parts an argument has that a row may write several times. A larger
+/// one is written once, with a name.
+pub const MOST_COPIED: usize = 24;
+
+/// How many values stand directly in one.
+pub open spec fn breadth(t: formal::Json) -> nat {
+    match t {
+        formal::Json::List(of) => of.len(),
+        formal::Json::Object(of) => of.len(),
+        _ => 0,
+    }
+}
+
+/// One of them.
+pub open spec fn part(t: formal::Json, i: int) -> formal::Json {
+    match t {
+        formal::Json::List(of) => of[i],
+        formal::Json::Object(of) => of[i].1,
+        _ => t,
+    }
+}
+
+/// How many values a value is made of, with itself.
+pub open spec fn parts(t: formal::Json) -> nat
+    decreases t, breadth(t) + 1,
+{
+    1 + parts_to(t, breadth(t))
+}
+
+/// How many the first of those in it are made of.
+pub open spec fn parts_to(t: formal::Json, n: nat) -> nat
+    decreases t, n,
+    when n <= breadth(t)
+{
+    if n == 0 {
+        0
+    } else {
+        parts_to(t, (n - 1) as nat) + parts(part(t, n - 1))
+    }
+}
+
+/// More of them are made of no fewer.
+proof fn lemma_more(t: formal::Json, m: nat, n: nat)
+    requires
+        m <= n <= breadth(t),
+    ensures
+        parts_to(t, m) <= parts_to(t, n),
+    decreases n,
+{
+    if m < n {
+        lemma_more(t, m, (n - 1) as nat);
+    }
+}
+
+/// How many holes an expression has.
+pub open spec fn count(t: formal::Json) -> nat
+    decreases t, breadth(t) + 1,
+{
+    if hole_of(t) is Some {
+        1
+    } else {
+        count_to(t, breadth(t))
+    }
+}
+
+/// How many the first of the values in it have.
+pub open spec fn count_to(t: formal::Json, n: nat) -> nat
+    decreases t, n,
+    when n <= breadth(t)
+{
+    if n == 0 {
+        0
+    } else {
+        count_to(t, (n - 1) as nat) + count(part(t, n - 1))
+    }
+}
+
+/// Whether an expression has this hole.
+pub open spec fn has(t: formal::Json, hole: Hole) -> bool
+    decreases t, breadth(t) + 1,
+{
+    match hole_of(t) {
+        Some(own) => own == hole,
+        None => has_to(t, breadth(t), hole),
+    }
+}
+
+/// Whether one of the first values in it has.
+pub open spec fn has_to(t: formal::Json, n: nat, hole: Hole) -> bool
+    decreases t, n,
+    when n <= breadth(t)
+{
+    n > 0 && (has_to(t, (n - 1) as nat, hole) || has(part(t, n - 1), hole))
+}
+
+/// One more value has the holes that it has.
+proof fn lemma_has_one_more(t: formal::Json, n: nat)
+    requires
+        n < breadth(t),
+    ensures
+        forall|hole: Hole|
+            #![trigger has_to(t, n + 1, hole)]
+            #![trigger has_to(t, n, hole)]
+            #![trigger has(part(t, n as int), hole)]
+            has_to(t, n + 1, hole) == (has_to(t, n, hole) || has(part(t, n as int), hole)),
+{
+}
+
+/// An expression has the holes of the values in it, or is one itself.
+proof fn lemma_has(t: formal::Json)
+    ensures
+        hole_of(t) is None ==> forall|hole: Hole|
+            #![trigger has(t, hole)]
+            #![trigger has_to(t, breadth(t), hole)]
+            has(t, hole) == has_to(t, breadth(t), hole),
+        hole_of(t) matches Some(own) ==> forall|hole: Hole| #[trigger]
+            has(t, hole) == (own == hole),
+{
+}
+
+/// How many arguments there must be for a hole that names one.
+pub open spec fn number(hole: Hole) -> nat {
+    match hole {
+        Hole::Term(n) | Hole::Test(n) | Hole::Bare(n) => (n + 1) as nat,
+        Hole::Rest(_) => 0,
+    }
+}
+
+/// Whether there is something for a hole.
+pub open spec fn is_there(hole: Hole, given: Seq<Given>) -> bool {
+    match hole {
+        Hole::Term(n) => n < given.len(),
+        Hole::Test(n) => n < given.len() && given[n as int].test is Some,
+        Hole::Bare(n) => n < given.len() && get(given[n as int].term.formal(), "const"@) is Some,
+        Hole::Rest(_) => true,
+    }
+}
+
+/// Whether there is something for every hole, and a hole that reads as far as
+/// the last argument.
+pub open spec fn suits(t: formal::Json, given: Seq<Given>) -> bool {
+    &&& forall|hole: Hole| #[trigger] has(t, hole) ==> is_there(hole, given)
+    &&& given.len() == 0 || exists|hole: Hole| #[trigger]
+        has(t, hole) && (hole is Rest || number(hole) >= given.len())
+}
+
 /// The hole a value is, if it is one.
 pub open spec fn hole_of(j: formal::Json) -> Option<Hole> {
     match j {
         formal::Json::Object(of) => if of.len() == 1 {
             match of[0].1 {
-                formal::Json::Int(n) => if 0 <= n <= i64::MAX && n <= usize::MAX {
+                formal::Json::Int(n) => if 0 <= n <= i64::MAX && n < usize::MAX {
                     if of[0].0 == "arg"@ {
                         Some(Hole::Term(n as usize))
                     } else if of[0].0 == "test"@ {
@@ -151,8 +292,8 @@ pub open spec fn hole_of(j: formal::Json) -> Option<Hole> {
     }
 }
 
-/// What a hole for one argument is filled with. An argument that is not there is
-/// `null`, which nothing is read from.
+/// What a hole for one argument is filled with, where there is something for it
+/// (`is_there`).
 pub open spec fn put_there(hole: Hole, given: Seq<Given>) -> formal::Json {
     match hole {
         Hole::Term(n) if n < given.len() => given[n as int].term.formal(),
@@ -268,18 +409,28 @@ pub open spec fn once(
     }
 }
 
-/// Whether a value is what a row gives for its arguments.
+/// Whether a value is what a row gives for its arguments: its expression filled,
+/// or with a large argument written once that would else be written several times.
 pub open spec fn row_gives(
     t: Template,
     absent: Option<Absent>,
     given: Seq<Given>,
     j: formal::Json,
 ) -> bool {
-    j == filling(t.formal(), given) || (absent matches Some(absent) && given.len() == 1 && exists|
-        element: Given,
-    |
-        #![trigger once(t.formal(), element, given[0].term.formal(), absent)]
-        is_element(element) && j == once(t.formal(), element, given[0].term.formal(), absent))
+    if absent is Some && given.len() == 1 && parts(given[0].term.formal()) > MOST_COPIED && count(
+        t.formal(),
+    ) >= 2 {
+        exists|element: Given|
+            #![trigger is_element(element)]
+            is_element(element) && suits(t.formal(), seq![element]) && j == once(
+                t.formal(),
+                element,
+                given[0].term.formal(),
+                absent->0,
+            )
+    } else {
+        suits(t.formal(), given) && j == filling(t.formal(), given)
+    }
 }
 
 } // verus!
@@ -310,6 +461,9 @@ fn hole(of: &Json) -> Option<Hole> {
     let Ok(n) = usize::try_from(n) else {
         return None;
     };
+    if n == usize::MAX {
+        return None;
+    }
     let name = members[0].0.as_str();
     if name == "arg" {
         Some(Hole::Term(n))
@@ -324,58 +478,83 @@ fn hole(of: &Json) -> Option<Hole> {
     }
 }
 
+/// How many values stand directly in one.
+#[verus_spec(r =>
+    ensures
+        r == breadth(json(*of)),
+)]
+const fn width(of: &Json) -> usize {
+    proof! { lemma_json(*of); }
+    match &of.kind {
+        Is::List(items) => items.len(),
+        Is::Object(members) => members.len(),
+        _ => 0,
+    }
+}
+
+/// One of them.
+#[verus_spec(r =>
+    requires
+        i < breadth(json(*of)),
+    ensures
+        json(*r) == part(json(*of), i as int),
+        sized(*of) ==> sized(*r),
+)]
+fn child(of: &Json, i: usize) -> &Json {
+    proof! { lemma_json(*of); }
+    match &of.kind {
+        Is::List(items) => {
+            proof! { assert(json(*of)->List_0[i as int] == json(items@[i as int])); }
+            &items[i]
+        }
+        Is::Object(members) => {
+            proof! { assert(json(*of)->Object_0[i as int].1 == json(members@[i as int].1)); }
+            &members[i].1
+        }
+        _ => of,
+    }
+}
+
 /// Takes a value's parts, with itself, off what there is room for. `false` when
 /// there is not enough.
-#[verus_spec(
+#[verus_spec(r =>
+    ensures
+        r == (parts(json(*of)) <= *old(room)),
+        r ==> *final(room) == *old(room) - parts(json(*of)),
     decreases json(*of),
 )]
 fn fits(of: &Json, room: &mut usize) -> bool {
-    proof! { lemma_json(*of); }
+    proof_decl! { let ghost t = json(*of); }
     if *room == 0 {
         return false;
     }
     *room -= 1;
-    match &of.kind {
-        Is::List(items) => {
-            let mut i = 0;
-            #[cfg_attr(verus_keep_ghost, verus_spec(
-                invariant
-                    json(*of) == listed(items@),
-                    i <= items@.len(),
-                decreases items@.len() - i,
-            ))]
-            while i < items.len() {
-                proof! { assert(json(*of)->List_0[i as int] == json(items@[i as int])); }
-                if !fits(&items[i], room) {
-                    return false;
-                }
-                i += 1;
-            }
+    let mut i = 0;
+    let n = width(of);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            t == json(*of),
+            n == breadth(t),
+            i <= n,
+            *room == *old(room) - 1 - parts_to(t, i as nat),
+        decreases n - i,
+    ))]
+    while i < n {
+        proof! { lemma_more(t, (i + 1) as nat, n as nat); }
+        if !fits(child(of, i), room) {
+            return false;
         }
-        Is::Object(members) => {
-            let mut i = 0;
-            #[cfg_attr(verus_keep_ghost, verus_spec(
-                invariant
-                    json(*of) == formal::Json::Object(members_of(members@)),
-                    i <= members@.len(),
-                decreases members@.len() - i,
-            ))]
-            while i < members.len() {
-                proof! { assert(json(*of)->Object_0[i as int].1 == json(members@[i as int].1)); }
-                if !fits(&members[i].1, room) {
-                    return false;
-                }
-                i += 1;
-            }
-        }
-        _ => {}
+        i += 1;
     }
     true
 }
 
 /// Whether a value has no more parts than so many, with itself.
-#[verus_spec]
-pub(crate) fn is_small(of: &Json, most: usize) -> bool {
+#[verus_spec(r =>
+    ensures
+        r == (parts(json(*of)) <= most),
+)]
+fn is_small(of: &Json, most: usize) -> bool {
     let mut room = most;
     fits(of, &mut room)
 }
@@ -392,7 +571,7 @@ fn taken(of: &Json, room: &mut usize) -> Option<Json> {
 /// What one hole is filled with.
 #[verus_spec(r =>
     ensures
-        r matches Some(j) ==> json(j) == put_there(hole, given@),
+        r matches Some(j) ==> is_there(hole, given@) && json(j) == put_there(hole, given@),
 )]
 fn one(hole: Hole, given: &[Given], room: &mut usize) -> Option<Json> {
     match hole {
@@ -442,16 +621,20 @@ fn splice(from: usize, given: &[Given], room: &mut usize, all: &mut Vec<Json>) -
     Some(())
 }
 
+/// An expression with its holes filled, where there is something for each and
+/// room for it all.
 #[verus_spec(r =>
     requires
         sized(*template),
     ensures
         r matches Some(j) ==> json(j) == filling(json(*template), given@),
+        r is Some ==> forall|hole: Hole| #[trigger] has(json(*template), hole) ==> is_there(hole, given@),
     decreases json(*template),
 )]
 fn filled(template: &Json, given: &[Given], room: &mut usize) -> Option<Json> {
     proof! { lemma_json(*template); }
     proof_decl! { let ghost t = json(*template); }
+    proof! { lemma_has(t); }
     match hole(template) {
         Some(Hole::Rest(_)) | None => {}
         Some(hole) => return one(hole, given, room),
@@ -472,6 +655,7 @@ fn filled(template: &Json, given: &[Given], room: &mut usize) -> Option<Json> {
                     template.kind == Is::List(*items),
                     i <= items@.len(),
                     listed(all@)->List_0 =~= filling_items(t, i as nat, given@),
+                    forall|hole: Hole| #[trigger] has_to(t, i as nat, hole) ==> is_there(hole, given@),
                 decreases items@.len() - i,
             ))]
             while i < items.len() {
@@ -479,9 +663,21 @@ fn filled(template: &Json, given: &[Given], room: &mut usize) -> Option<Json> {
                 proof! {
                     assert(t->List_0[i as int] == json(items@[i as int]));
                     assert(sized(items@[i as int]));
+                    lemma_has_one_more(t, i as nat);
+                    assert(part(t, i as int) == json(items@[i as int]));
+                    lemma_has(part(t, i as int));
                 }
                 if let Some(Hole::Rest(from)) = hole(&items[i]) {
                     splice(from, given, room, &mut all)?;
+                    proof! {
+                        assert forall|hole: Hole| #[trigger] has_to(t, (i + 1) as nat, hole)
+                            implies is_there(hole, given@) by {
+                            if !has_to(t, i as nat, hole) {
+                                assert(has(part(t, i as int), hole));
+                                assert(hole == Hole::Rest(from));
+                            }
+                        }
+                    }
                 } else {
                     let next = filled(&items[i], given, room)?;
                     proof_decl! { let ghost value = json(next); }
@@ -505,12 +701,14 @@ fn filled(template: &Json, given: &[Given], room: &mut usize) -> Option<Json> {
                     all@.len() == i,
                     forall|k: int| 0 <= k < i ==> (#[trigger] all@[k]).0@ == members@[k].0@
                         && json(all@[k].1) == filling(t->Object_0[k].1, given@),
+                    forall|hole: Hole| #[trigger] has_to(t, i as nat, hole) ==> is_there(hole, given@),
                 decreases members@.len() - i,
             ))]
             while i < members.len() {
                 proof! {
                     assert(t->Object_0[i as int].1 == json(members@[i as int].1));
                     assert(sized(members@[i as int].1));
+                    lemma_has_one_more(t, i as nat);
                 }
                 let next = filled(&members[i].1, given, room)?;
                 all.push((members[i].0.clone(), next));
@@ -529,8 +727,7 @@ fn filled(template: &Json, given: &[Given], room: &mut usize) -> Option<Json> {
     Some(r)
 }
 
-/// The largest argument a row reads as a predicate or as a value, and whether it
-/// reads all: what a caller must give.
+/// What a row's expression asks for: what a caller must give.
 #[verus_verify]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Asks {
@@ -544,43 +741,129 @@ pub struct Asks {
 
 /// What a row's expression asks for.
 #[must_use]
-// unproved(no-promise): what it finds only decides whether a row is filled
-#[verus_verify(external_body)]
-#[verus_spec]
+#[verus_spec(r =>
+    ensures
+        forall|n: usize| #[trigger] r.tests@.contains(n) <==> has(template.formal(), Hole::Test(n)),
+        forall|hole: Hole| #[trigger] has(template.formal(), hole) ==> number(hole) <= r.least,
+        r.least == 0 || exists|hole: Hole| #[trigger] has(template.formal(), hole) && number(hole) == r.least,
+        r.rest == exists|hole: Hole| #[trigger] has(template.formal(), hole) && hole is Rest,
+)]
 pub fn asks(template: &Template) -> Asks {
-    let mut of = Asks::default();
+    proof! { use_type_invariant(template); }
+    let mut of = Asks {
+        tests: Vec::new(),
+        least: 0,
+        rest: false,
+    };
     ask(&template.0, &mut of);
     of
 }
 
-// unproved(no-promise): as `asks`
+/// Adds what an expression asks for to what others do.
+#[verus_spec(
+    requires
+        sized(*template),
+    ensures
+        forall|n: usize| #[trigger] final(of).tests@.contains(n)
+            <==> old(of).tests@.contains(n) || has(json(*template), Hole::Test(n)),
+        old(of).least <= final(of).least,
+        forall|hole: Hole| #[trigger] has(json(*template), hole) ==> number(hole) <= final(of).least,
+        final(of).least == old(of).least
+            || exists|hole: Hole| #[trigger] has(json(*template), hole) && number(hole) == final(of).least,
+        final(of).rest == (old(of).rest || exists|hole: Hole| #[trigger] has(json(*template), hole) && hole is Rest),
+    decreases json(*template),
+)]
 fn ask(template: &Json, of: &mut Asks) {
-    match hole(template) {
-        Some(Hole::Term(n) | Hole::Bare(n)) => of.least = of.least.max(n + 1),
-        Some(Hole::Test(n)) => {
-            of.least = of.least.max(n + 1);
-            of.tests.push(n);
+    proof_decl! { let ghost t = json(*template); }
+    proof! { lemma_has(t); }
+    if let Some(hole) = hole(template) {
+        proof! { assert(has(t, hole)); }
+        let n = match hole {
+            Hole::Rest(_) => {
+                of.rest = true;
+                return;
+            }
+            Hole::Test(n) => {
+                proof_decl! { let ghost before = of.tests@; }
+                of.tests.push(n);
+                proof! {
+                    assert(of.tests@ =~= before.push(n));
+                    assert forall|m: usize| #[trigger] of.tests@.contains(m)
+                        <==> before.contains(m) || m == n by {
+                        if before.contains(m) {
+                            let k = choose|k: int| 0 <= k < before.len() && before[k] == m;
+                            assert(before.push(n)[k] == m);
+                        }
+                        assert(before.push(n)[before.len() as int] == n);
+                    }
+                }
+                n
+            }
+            Hole::Term(n) => n,
+            Hole::Bare(n) => n,
+        };
+        if of.least <= n {
+            of.least = n + 1;
         }
-        Some(Hole::Rest(_)) => of.rest = true,
-        None => match &template.kind {
-            Is::List(items) => items.iter().for_each(|item| ask(item, of)),
-            Is::Object(members) => members.iter().for_each(|(_, item)| ask(item, of)),
-            _ => {}
-        },
+        return;
     }
+    let mut i = 0;
+    let n = width(template);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            t == json(*template),
+            hole_of(t) is None,
+            sized(*template),
+            n == breadth(t),
+            i <= n,
+            forall|m: usize| #[trigger] of.tests@.contains(m)
+                <==> old(of).tests@.contains(m) || has_to(t, i as nat, Hole::Test(m)),
+            old(of).least <= of.least,
+            forall|hole: Hole| #[trigger] has_to(t, i as nat, hole) ==> number(hole) <= of.least,
+            of.least == old(of).least
+                || exists|hole: Hole| #[trigger] has_to(t, i as nat, hole) && number(hole) == of.least,
+            of.rest == (old(of).rest || exists|hole: Hole| #[trigger] has_to(t, i as nat, hole) && hole is Rest),
+        decreases n - i,
+    ))]
+    while i < n {
+        proof! { lemma_has_one_more(t, i as nat); }
+        ask(child(template, i), of);
+        i += 1;
+    }
+    proof! { assert(i == breadth(t)); }
 }
 
 /// How many holes a row's expression has.
-// unproved(no-promise): it only decides whether an argument is written once
-#[verus_verify(external_body)]
-#[verus_spec]
-pub(crate) fn holes(template: &Json) -> usize {
-    match (hole(template), &template.kind) {
-        (Some(_), _) => 1,
-        (None, Is::List(items)) => items.iter().map(holes).sum(),
-        (None, Is::Object(members)) => members.iter().map(|(_, item)| holes(item)).sum(),
-        _ => 0,
+#[verus_spec(r =>
+    requires
+        sized(*template),
+    ensures
+        r == (if count(json(*template)) < usize::MAX { count(json(*template)) } else { usize::MAX as nat }),
+    decreases json(*template),
+)]
+fn holes(template: &Json) -> usize {
+    proof_decl! { let ghost t = json(*template); }
+    if hole(template).is_some() {
+        return 1;
     }
+    let mut all: usize = 0;
+    let mut i = 0;
+    let n = width(template);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            t == json(*template),
+            hole_of(t) is None,
+            sized(*template),
+            n == breadth(t),
+            i <= n,
+            all == (if count_to(t, i as nat) < usize::MAX { count_to(t, i as nat) } else { usize::MAX as nat }),
+        decreases n - i,
+    ))]
+    while i < n {
+        all = all.saturating_add(holes(child(template, i)));
+        i += 1;
+    }
+    all
 }
 
 /// A row's expression with its holes filled. `None` where an argument it needs
@@ -589,7 +872,7 @@ pub(crate) fn holes(template: &Json) -> usize {
 #[must_use]
 #[verus_spec(r =>
     ensures
-        r matches Some(j) ==> json(j) == filling(template.formal(), given@),
+        r matches Some(j) ==> suits(template.formal(), given@) && json(j) == filling(template.formal(), given@),
 )]
 pub fn fill(template: &Template, given: &[Given]) -> Option<Json> {
     proof! { use_type_invariant(template); }
@@ -616,6 +899,7 @@ pub(crate) fn fill_row(
     let Some(absent) = absent else {
         return fill(template, given);
     };
+    proof! { use_type_invariant(template); }
     if given.len() != 1 || is_small(given[0].term.draft(), MOST_COPIED) || holes(&template.0) < 2 {
         return fill(template, given);
     }
@@ -629,7 +913,10 @@ pub(crate) fn fill_row(
         let ghost term = given@[0].term.formal();
         let ghost body_is = json(body);
     }
-    proof! { assert(inner@ =~= seq![element]); }
+    proof! {
+        assert(inner@ =~= seq![element]);
+        assert(is_element(element));
+    }
     let again = given[0].term.again();
     let each = object(vec![
         ("call", text("list")),

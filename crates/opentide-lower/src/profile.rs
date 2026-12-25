@@ -24,8 +24,10 @@
 //!
 //! What is proved: a row's expression comes out with each argument where the row
 //! asks for it ([`Row::fill`], in [`crate::fill`]). What the rows say of vendors
-//! is data: a test holds each to the specification's checker, and a language's
-//! proof reads the rows it uses.
+//! is data: a test holds each to the specification's checker. That the row a
+//! lowering looks up is the one its text writes is not proved yet
+//! ([#5358](https://github.com/opentidehq/opentide/issues/5358)), and the proofs
+//! of the languages that use rows (#5237) need it.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -195,6 +197,7 @@ struct WrittenRow {
 }
 
 impl WrittenRow {
+    // unproved(pending #5358): a profile's text and the look-up of its rows
     fn lowers(&self) -> Result<Lowers, Wrong> {
         let template = |of: &String| {
             Template::read(of).map_err(|at| {
@@ -209,6 +212,12 @@ impl WrittenRow {
             all.push(Lowers::Term(template(of)?));
         }
         if let Some(of) = &self.test {
+            if self.absent.is_some() {
+                return Err(Wrong(format!(
+                    "{:?}: `absent` is what a term gives, and this is a test",
+                    self.names
+                )));
+            }
             all.push(Lowers::Test(template(of)?));
         }
         all.extend(self.code.clone().map(Lowers::Code));
@@ -382,21 +391,21 @@ impl Signature {
 #[verus_verify]
 impl Row {
     /// Its expression with its holes filled; `None` where it has none, or where
-    /// [`fill`] gives none. A large argument that it reads several times may be
-    /// written once.
+    /// [`fill`] gives none. Where the row says what it gives without its one
+    /// argument, and that is large and read several times, it is written once.
     #[must_use]
     #[verus_spec(r =>
         ensures
             r matches Some(j) ==> match self.lowers {
                 Lowers::Term(t) => row_gives(t, self.absent, given@, json(j)),
-                Lowers::Test(t) => row_gives(t, self.absent, given@, json(j)),
+                Lowers::Test(t) => row_gives(t, None, given@, json(j)),
                 _ => false,
             },
     )]
     pub fn fill(&self, given: &[Given]) -> Option<Json> {
         match &self.lowers {
             Lowers::Term(template) => fill_row(template, self.absent, given),
-            Lowers::Test(template) => fill_row(template, self.absent, given),
+            Lowers::Test(template) => fill(template, given),
             _ => None,
         }
     }

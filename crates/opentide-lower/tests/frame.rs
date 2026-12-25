@@ -735,6 +735,42 @@ fn every_kind_of_hole_is_filled() {
 }
 
 #[test]
+fn what_a_row_asks_for() {
+    let of =
+        asks(&Template::read(r#"[{"arg":1},{"x":{"test":3}},{"test":0},{"bare":2}]"#).unwrap());
+    assert_eq!((of.tests, of.least, of.rest), (vec![3, 0], 4, false));
+    let of = asks(&Template::read(r#"{"args":[{"arg":0},{"args":1}]}"#).unwrap());
+    assert_eq!((of.tests, of.least, of.rest), (vec![], 1, true));
+}
+
+#[test]
+fn an_argument_is_written_once_from_25_parts_and_two_holes_on() {
+    let read = |term: &str| {
+        let row = format!(
+            "profile = \"toy/1\"\nlanguage = \"toy\"\n[[row]]\nof = \"function\"\n\
+             names = [\"f\"]\nabsent = \"empty\"\nstatus = \"open\"\nsource = \"\"\n{term}\n"
+        );
+        Profile::read(&[&row])
+    };
+    let once = |profile: &Profile, items: i64| {
+        // An object, its member and the list in it, and the items.
+        let list = (0..items).map(opentide_lower::form::int).collect();
+        let term = Term::from_json(object(vec![("const", opentide_lower::form::list(list))]));
+        let row = profile.row("function", "f").unwrap();
+        let of = row.fill(&[Given { term, test: None }]).unwrap();
+        shown(&of).contains("list_map")
+    };
+    let twice = read(r#"term = '{"call":"concat","args":[{"arg":0},{"arg":0}]}'"#).unwrap();
+    assert!(!once(&twice, 22));
+    assert!(once(&twice, 23));
+    let single = read(r#"term = '{"call":"concat","args":[{"arg":0}]}'"#).unwrap();
+    assert!(!once(&single, 23));
+    // A list's element is no predicate.
+    let test = read(r#"test = '{"any":[{"test":0},{"test":0}]}'"#).err();
+    assert!(test.unwrap().0.contains("`absent`"));
+}
+
+#[test]
 fn a_large_argument_is_written_once() {
     let row = PROFILE.row("conversion", "text").unwrap();
     let mut term = f("a");
