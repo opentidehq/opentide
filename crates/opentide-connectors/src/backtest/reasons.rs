@@ -465,23 +465,35 @@ proof fn lemma_listed(
     let b = a + one(aborted, LowerBound::Aborted);
     let c = b + one(partial, LowerBound::Partial);
     let d = c + one(timed_out, LowerBound::TimedOut);
-    assert forall|reason: LowerBound|
-        flag(
-            truncated,
-            aborted,
-            partial,
-            timed_out,
-            quota,
-            reason,
-        ) implies #[trigger] list.contains(reason) by {
-        let at: int = match reason {
-            LowerBound::Truncated => 0,
-            LowerBound::Aborted => a.len() as int,
-            LowerBound::Partial => b.len() as int,
-            LowerBound::TimedOut => c.len() as int,
-            LowerBound::QuotaExhausted => d.len() as int,
-        };
-        assert(list[at] == reason);
+    lemma_one_more(Seq::empty(), truncated, LowerBound::Truncated);
+    assert(Seq::empty() + a =~= a);
+    lemma_one_more(a, aborted, LowerBound::Aborted);
+    lemma_one_more(b, partial, LowerBound::Partial);
+    lemma_one_more(c, timed_out, LowerBound::TimedOut);
+    lemma_one_more(d, quota, LowerBound::QuotaExhausted);
+}
+
+/// A reason joined to a list that lacks it.
+proof fn lemma_one_more(list: Seq<LowerBound>, set: bool, reason: LowerBound)
+    requires
+        list.no_duplicates(),
+        !list.contains(reason),
+    ensures
+        (list + one(set, reason)).no_duplicates(),
+        forall|other: LowerBound| #[trigger]
+            (list + one(set, reason)).contains(other) == (list.contains(other) || (set && other
+                == reason)),
+{
+    let more = list + one(set, reason);
+    if set {
+        assert(more[list.len() as int] == reason);
+    }
+    assert forall|other: LowerBound| #[trigger]
+        more.contains(other) == (list.contains(other) || (set && other == reason)) by {
+        if list.contains(other) {
+            let i = choose|i: int| 0 <= i < list.len() && list[i] == other;
+            assert(more[i] == other);
+        }
     }
 }
 
