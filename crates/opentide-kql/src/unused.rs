@@ -12,29 +12,34 @@
 use foldhash::HashMap;
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
 use opentide_parse::ast::AstNode;
+use rowan::NodeOrToken;
 use vstd::prelude::*;
 
 use crate::ast;
 use crate::shape::defines;
-use crate::syntax::{SyntaxKind as K, SyntaxNode, name_text};
-use crate::syntax_util::{span, token_span, tokens};
+use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken, name_of, name_text};
+use crate::syntax_util::{span, token_span};
 
 /// Adds a note for each `let` of a clean tree whose name no later statement
 /// of its scope reads; `nodes` are the tree's, in order.
 // unproved(pending #5382)
 pub(crate) fn check(nodes: &[SyntaxNode], lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
-    let lets: Vec<ast::LetStatement> = nodes
+    let lets: Vec<(ast::LetStatement, SyntaxToken)> = nodes
         .iter()
         .filter(|node| node.kind() == K::LET_STATEMENT)
-        .filter_map(|node| ast::LetStatement::cast(node.clone()))
+        .filter_map(|node| {
+            let statement = ast::LetStatement::cast(node.clone())?;
+            let name = statement.name()?;
+            Some((statement, name))
+        })
         .collect();
     if lets.is_empty() {
         return;
     }
-    let reads = Reads::of(nodes);
-    for statement in &lets {
+    let reads = Reads::of(nodes, &lets);
+    for (statement, name) in &lets {
         let node = statement.syntax();
-        let (Some(name), Some(scope)) = (statement.name(), node.parent()) else {
+        let Some(scope) = node.parent() else {
             continue;
         };
         let after = ByteSpan::new(span(node).end, span(&scope).end);
@@ -47,7 +52,7 @@ pub(crate) fn check(nodes: &[SyntaxNode], lines: &LineIndex<'_>, out: &mut Vec<D
         if is_view(statement) && within(&reads.patterns, after) {
             continue;
         }
-        let shown = name_text(&name);
+        let shown = name_text(name);
         if reads
             .names
             .get(shown)
@@ -55,7 +60,7 @@ pub(crate) fn check(nodes: &[SyntaxNode], lines: &LineIndex<'_>, out: &mut Vec<D
         {
             continue;
         }
-        let at = token_span(&name);
+        let at = token_span(name);
         out.push(Diagnostic::information(
             codes::NAME_UNUSED,
             format!("`{shown}` is defined, and nothing reads it: is a line missing that used it?"),
@@ -67,7 +72,7 @@ pub(crate) fn check(nodes: &[SyntaxNode], lines: &LineIndex<'_>, out: &mut Vec<D
 /// Where a query names things: byte offsets, in order.
 #[derive(Default)]
 struct Reads {
-    /// Each name that is read.
+    /// Each name a `let` defines, and where it is read.
     names: HashMap<String, Vec<usize>>,
     /// Each source that may read a view without naming it.
     patterns: Vec<usize>,
@@ -77,8 +82,11 @@ struct Reads {
 
 impl Reads {
     // unproved(pending #5382)
-    fn of(nodes: &[SyntaxNode]) -> Self {
+    fn of(nodes: &[SyntaxNode], lets: &[(ast::LetStatement, SyntaxToken)]) -> Self {
         let mut reads = Self::default();
+        for (_, name) in lets {
+            reads.names.insert(name_text(name).to_owned(), Vec::new());
+        }
         for node in nodes {
             match node.kind() {
                 // Their own names define; what they hold is in nodes of its own.
@@ -90,16 +98,19 @@ impl Reads {
                 }
                 _ => {}
             }
-            for token in tokens(node) {
-                let names = matches!(token.kind(), K::IDENT | K::QUOTED_IDENT)
-                    || token.kind() == K::STRING && node.kind() == K::TABLE_REF;
-                if names {
-                    reads
-                        .names
-                        .entry(name_text(&token).to_owned())
-                        .or_default()
-                        .push(token_span(&token).start);
+            // The green tree's children, with no cursor for each (ADR 0014).
+            let mut at = usize::from(node.text_range().start());
+            for child in node.green().children() {
+                if let NodeOrToken::Token(token) = child {
+                    let kind = <Lang as rowan::Language>::kind_from_raw(token.kind());
+                    let names = matches!(kind, K::IDENT | K::QUOTED_IDENT)
+                        || kind == K::STRING && node.kind() == K::TABLE_REF;
+                    if names && let Some(places) = reads.names.get_mut(name_of(kind, token.text()))
+                    {
+                        places.push(at);
+                    }
                 }
+                at += usize::from(child.text_len());
             }
         }
         // A node's own tokens come before its children's here, and after some

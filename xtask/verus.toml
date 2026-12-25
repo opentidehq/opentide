@@ -291,12 +291,12 @@ enforce = false
 opentide-analysis = 4
 opentide-cli = 9
 opentide-compile = 3
-opentide-core = 5
+opentide-core = 3
 opentide-esql = 3
 opentide-kql = 5
 opentide-lsp = 7
-opentide-schema = 25
-opentide-workspace = 23
+opentide-schema = 23
+opentide-workspace = 25
 
 # Source files of the verified crates that hold no proof and carry no
 # `//! Verus:` line, as of the day `cargo xtask verify-scope` landed (#4115):
