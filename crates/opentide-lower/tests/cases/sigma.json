@@ -4282,7 +4282,7 @@
   ]
  },
  {
-  "name": "a filter is above its rule",
+  "name": "a filter and its rule are one filter",
   "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules:\n    - r\n  s:\n    u: admin\n  condition: not s\n",
   "covers": [
    "filter::filter",
