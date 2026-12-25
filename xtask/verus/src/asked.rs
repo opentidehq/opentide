@@ -47,6 +47,9 @@ pub const QUESTIONS: &str = "answer two questions for each:
      xtask/verus.toml's [functions.no].
   .agents/skills/verus/SKILL.md section 1 has examples.";
 
+/// Source files, each with its crate's name.
+pub type Named = Vec<(String, Source)>;
+
 /// A function that decides something, and where it is.
 #[derive(Debug, Clone)]
 pub struct Asked {
@@ -128,7 +131,7 @@ pub struct Read {
 
 /// The crate of each file that is asked: every `.rs` file under the `src/` of a workspace package
 /// but those `xtask/verus.toml` says are not shipped, tests and generated files left out.
-pub fn sources(root: &Path, packages: &[Package], pin: &Pin) -> Result<Vec<(String, Source)>> {
+pub fn sources(root: &Path, packages: &[Package], pin: &Pin) -> Result<Named> {
     let shipped = packages.iter().filter(|package| {
         pin.crates
             .unverified
@@ -401,11 +404,7 @@ pub fn changed(now: Vec<Asked>, before: &[Asked]) -> Changed {
 
 /// The `.rs` files of `sources` that differ from the revision `base`, and those files as they were
 /// there.
-fn since(
-    root: &Path,
-    base: &str,
-    sources: Vec<(String, Source)>,
-) -> Result<(Vec<(String, Source)>, Vec<(String, Source)>)> {
+fn since(root: &Path, base: &str, sources: Named) -> Result<(Named, Named)> {
     // Where the branch left the base, when the clone is deep enough to know: what others merged
     // since is not this change's.
     let from = git(root, &["merge-base", base, "HEAD"])
@@ -565,12 +564,7 @@ pub fn run(root: &Path, packages: &[Package], pin: &Pin, options: Options<'_>) -
 }
 
 /// The functions new or changed since `base`.
-fn of_change(
-    root: &Path,
-    base: &str,
-    sources: Vec<(String, Source)>,
-    issues: bool,
-) -> Result<Outcome> {
+fn of_change(root: &Path, base: &str, sources: Named, issues: bool) -> Result<Outcome> {
     let (now, before) = since(root, base, sources)?;
     let files = now.len();
     let now = read(&now, true)?;

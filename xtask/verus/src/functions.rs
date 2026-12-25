@@ -151,6 +151,17 @@ fn unreadable(error: verus_syn::Error) -> anyhow::Error {
     )
 }
 
+/// What the items around a function say of it.
+#[derive(Debug, Clone, Copy, Default)]
+struct Around {
+    /// Inside a `verus!` block or a `#[verus_verify] impl`, whose functions Verus reads by default.
+    verus: bool,
+    /// Inside the `impl` of a trait.
+    of_trait: bool,
+    /// Inside an `impl` or a trait that Verus takes on trust or does not read.
+    external: bool,
+}
+
 /// The walk over a file's items.
 #[derive(Default)]
 struct Walk {
@@ -158,12 +169,7 @@ struct Walk {
     with_code: bool,
     /// The modules, types and functions around.
     path: Vec<String>,
-    /// Inside a `verus!` block or a `#[verus_verify] impl`, whose functions Verus reads by default.
-    verus: bool,
-    /// Inside the `impl` of a trait.
-    of_trait: bool,
-    /// Inside an `impl` or a trait that Verus takes on trust or does not read.
-    external: bool,
+    around: Around,
     /// Each function with the first line of its docs and attributes.
     found: Vec<(usize, Function)>,
     test_modules: Vec<String>,
@@ -180,11 +186,11 @@ impl Walk {
     /// Walks an `impl` or a trait, whose attributes are its functions' too.
     fn marked(&mut self, attrs: &[Attribute], name: String, walk: impl FnOnce(&mut Self)) {
         let marks = Marks::of(attrs);
-        let around = (self.verus, self.external);
-        self.verus |= marks.reads;
-        self.external = marks.external || marks.external_body;
+        let around = self.around;
+        self.around.verus |= marks.reads;
+        self.around.external = marks.unread.is_some();
         self.inside(name, walk);
-        (self.verus, self.external) = around;
+        self.around = around;
     }
 
     fn function(&mut self, attrs: &[Attribute], first: usize, sig: &Signature, block: &Block) {
@@ -213,27 +219,27 @@ impl Walk {
                 name: full,
                 line: sig.fn_token.span.start().line,
                 state: self.state(attrs, sig),
-                of_trait: self.of_trait,
+                of_trait: self.around.of_trait,
                 decides: Decisions::of(block),
                 code,
                 reason: None,
             },
         ));
         // The functions written inside its body.
-        let of_trait = std::mem::replace(&mut self.of_trait, false);
+        let of_trait = std::mem::replace(&mut self.around.of_trait, false);
         self.inside(name, |walk| visit::visit_block(walk, block));
-        self.of_trait = of_trait;
+        self.around.of_trait = of_trait;
     }
 
     fn state(&self, attrs: &[Attribute], sig: &Signature) -> State {
         let marks = Marks::of(attrs);
-        if marks.external {
+        if marks.unread == Some(Unread::All) {
             State::Unproved
-        } else if marks.external_body {
+        } else if marks.unread == Some(Unread::Body) {
             State::Trusted
-        } else if self.external && !marks.reads {
+        } else if self.around.external && !marks.reads {
             State::Unproved
-        } else if self.verus || marks.reads {
+        } else if self.around.verus || marks.reads {
             let promises = sig.spec.ensures.is_some() || sig.spec.returns.is_some();
             if promises || marks.promises {
                 State::Proved
@@ -271,9 +277,9 @@ impl<'ast> Visit<'ast> for Walk {
             Some(of) => format!("<{} as {}>", type_name(&item.self_ty), of.to_token_stream()),
             None => type_name(&item.self_ty),
         };
-        let trait_around = std::mem::replace(&mut self.of_trait, of.is_some());
+        let trait_around = std::mem::replace(&mut self.around.of_trait, of.is_some());
         self.marked(&item.attrs, name, |walk| visit::visit_item_impl(walk, item));
-        self.of_trait = trait_around;
+        self.around.of_trait = trait_around;
     }
 
     fn visit_item_trait(&mut self, item: &'ast ItemTrait) {
@@ -305,9 +311,9 @@ impl<'ast> Visit<'ast> for Walk {
         }
         match verus_syn::parse2::<verus_syn::File>(mac.tokens.clone()) {
             Ok(block) => {
-                let around = std::mem::replace(&mut self.verus, true);
+                let around = std::mem::replace(&mut self.around.verus, true);
                 self.visit_file(&block);
-                self.verus = around;
+                self.around.verus = around;
             }
             Err(error) => self.error = Some(error),
         }
@@ -340,8 +346,17 @@ struct Marks {
     reads: bool,
     /// A `#[verus_spec(..)]` with an `ensures` or a `returns`.
     promises: bool,
-    external_body: bool,
-    external: bool,
+    /// What Verus is told to leave unread.
+    unread: Option<Unread>,
+}
+
+/// What `external` and `external_body` leave unread; the wider one wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Unread {
+    /// The body, whose contract is taken on trust.
+    Body,
+    /// The item.
+    All,
 }
 
 impl Marks {
@@ -351,6 +366,10 @@ impl Marks {
             marks.read(&attr.meta);
         }
         marks
+    }
+
+    fn leave(&mut self, unread: Option<Unread>) {
+        self.unread = self.unread.max(unread);
     }
 
     fn read(&mut self, meta: &Meta) {
@@ -376,15 +395,15 @@ impl Marks {
             }
             Some("verus_verify") => {
                 self.reads = true;
-                self.external_body |= holds("external_body");
-                self.external |= holds("external");
+                self.leave(holds("external_body").then_some(Unread::Body));
+                self.leave(holds("external").then_some(Unread::All));
             }
-            Some("external_body") => self.external_body = true,
-            Some("external") => self.external = true,
+            Some("external_body") => self.leave(Some(Unread::Body)),
+            Some("external") => self.leave(Some(Unread::All)),
             // `#[verifier(external_body)]`, the older form.
             Some("verifier") => {
-                self.external_body |= holds("external_body");
-                self.external |= holds("external");
+                self.leave(holds("external_body").then_some(Unread::Body));
+                self.leave(holds("external").then_some(Unread::All));
             }
             _ => {}
         }
