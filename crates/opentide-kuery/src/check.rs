@@ -1373,3 +1373,15 @@ fn walk(root: &SyntaxNode, chains: bool) -> Walked {
     });
     walked
 }
+
+#[cfg(test)]
+mod tests {
+    /// Only Elasticsearch's reading checks mixed operators, so Kibana's gathers
+    /// no runs of `and`.
+    #[test]
+    fn the_walk_gathers_and_chains_when_asked() {
+        let root = crate::parser::parse_memo("a:1 and b:2").0.clone();
+        assert_eq!(super::walk(&root, true).chains.len(), 1);
+        assert_eq!(super::walk(&root, false).chains.len(), 0);
+    }
+}

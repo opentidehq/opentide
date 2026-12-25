@@ -774,6 +774,19 @@ mod tests {
     use crate::tide::index_object;
     use crate::tide::yaml_path::yaml_cursor;
 
+    #[test]
+    fn a_scope_is_empty_only_without_an_object_folder() {
+        assert!(SignalScope::default().is_empty());
+        assert!(!SignalScope::new([("rules".to_owned(), PathBuf::from("r"))]).is_empty());
+    }
+
+    #[test]
+    fn a_code_span_is_padded_at_a_backtick_at_either_end() {
+        assert_eq!(code("a"), "`a`");
+        assert_eq!(code("`a"), "`` `a ``");
+        assert_eq!(code("a`"), "`` a` ``");
+    }
+
     fn signal_library(workspace: &[IndexedObject]) -> Vec<SignalDef<'_>> {
         SignalLibrary::new(workspace).signals().to_vec()
     }

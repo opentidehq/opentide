@@ -424,8 +424,6 @@ impl Sender<'_, '_> {
                 // did (#1662, OT-3).
                 match applied {
                     Applied::Unchanged => result.action = Some(UNCHANGED.to_owned()),
-                    // Skipped below ([`skip_unwritten`]).
-                    Applied::Gone => {}
                     // Only where the deploy said which (its events): a plain
                     // `upsert` stays one (Splunk's).
                     _ if log.planned_action(platform, Some(at.tenant), &at.rule.uuid)

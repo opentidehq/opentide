@@ -39,10 +39,10 @@ pub fn enabled_name(rule: Node<'_>) -> Option<EnabledName> {
         Some(Value::Str(name)) => Some(name).filter(|name| !name.is_empty()),
         Some(_) => return None,
     };
+    // Without a title or a name of its own the name is empty: no name.
     let title = match rule.get("name").map(Node::value) {
         Some(Value::Str(title)) => title,
-        _ if own.is_some() => "",
-        _ => return None,
+        _ => "",
     };
     let name = gravityzone_name(title, own);
     (!name.is_empty()).then_some(EnabledName {

@@ -145,7 +145,8 @@ impl Model {
             return;
         }
         self.too_deep += 1;
-        while self.nth(0) != EOF {
+        // The end is found by counting: it takes no look-up.
+        while !self.stalled && self.consumed.len() < self.kinds.len() {
             self.bump();
         }
         self.silent = true;
