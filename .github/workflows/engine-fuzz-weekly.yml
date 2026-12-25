@@ -10,8 +10,8 @@ name: Engine fuzz weekly
 #    each one by the replay alone, `cargo nextest run -p opentide-fuzz --test replay`
 #    over the saved inputs and the corpus (`OPENTIDE_FUZZ_CORPUS`). The sample is packed
 #    into shards as the nightly's mutants are (scripts/ci/nightly_mutants.py), each
-#    time-boxed. The summary lists the survivors; one issue per crate with survivors
-#    no issue holds yet is filed in the nightly's format, labelled `fuzz-mutants`
+#    time-boxed. The summary lists the survivors; those no issue holds yet
+#    are filed as one report in the nightly's format, labelled `fuzz-mutants`
 #    (its keys are the replay's gaps, not the nightly's `mutants`, the unit tests').
 # 2. Differentials. The week's new corpus entries (those the corpus of a week ago does
 #    not hold), read as the targets read them (`fuzz-render`), go through
@@ -225,7 +225,7 @@ jobs:
           retention-days: 14
 
   # The shards' outcomes merged: the score, the survivors in the summary and, on
-  # development, one issue per crate with survivors that no issue labelled
+  # development, one issue with the survivors that no issue labelled
   # `fuzz-mutants` holds (open or closed: closing one as equivalent keeps it closed).
   replay-report:
     name: Replay mutation score
@@ -240,7 +240,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
-      issues: write # an issue per crate with new survivors
+      issues: write # one report of the new survivors
     env:
       GH_TOKEN: ${{ github.token }}
       SHARDS: ${{ needs.plan.outputs.shard-count }}

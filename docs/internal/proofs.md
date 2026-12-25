@@ -42,7 +42,7 @@ Proved functions (`#[verus_spec]` in a listed crate) are left out of
 the nightly's mutation testing of the unit tests, read from the source
 (`scripts/ci/nightly_mutants.py exclude-args`): the proof is their check. A second nightly run
 mutates exactly those, with `cargo xtask verify -p <crate>` ahead of the tests, and a mutant that
-still verifies and passes the tests is a **spec gap**, filed as an issue labelled `mutants`
+still verifies and passes the tests is a **spec gap**, listed in the night's mutation report, an issue labelled `mutants`
 ([#4122](https://github.com/opentidehq/opentide/issues/4122),
 [`test-strength.md`](test-strength.md), "The proved code: spec gaps").
 
