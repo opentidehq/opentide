@@ -161,7 +161,7 @@ pub(crate) fn capture(element: &SyntaxElement) -> Option<&'static str> {
     let capture = match kind {
         "command_name" if parent == Some("unknown_command") => "error",
         "identifier" | "parameter" if parent == Some("function_call") && first() => "function",
-        "identifier" if parent == Some("type_name") => "type",
+        "identifier" | "quoted_identifier" if parent == Some("type_name") => "type",
         "time_unit" if parent == Some("qualified_interval") => "constant",
         "index_name" | "cluster" => "type",
         "selector" | "metadata_field" => "constant",

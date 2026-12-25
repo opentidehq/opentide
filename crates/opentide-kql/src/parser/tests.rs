@@ -47,7 +47,7 @@ snapshots! {
     member_and_index: "T | where a.b[0].c == d[\"k\"] and e.[\"x.y\"] == f['q']['r']";
     calls: "T | where f(a, b = 1, *) and g() and count() > 0 and not(a == b)";
     sets_and_ranges: "T | where a in (1, 2) and b !in~ (\"x\") and c between (1 .. 3) and d matches regex \"x\" and e in (T2 | project x)";
-    dynamic_and_toscalar: "T | where a == dynamic([1, -2, \"x\", {\"k\": [true, null],}]) and b == toscalar(U | count) and c == dynamic(null)";
+    dynamic_and_toscalar: "T | where a == dynamic([1, -2, \"x\", {\"k\": [true, null]}]) and b == toscalar(U | count) and c == dynamic(null)";
     keywords_are_names: "T | where on == step and from != count and kind has_any (1)";
     unknown_operator: "T | frobnicate a";
     quoted_names: "let n = 1;\nT | where ['a b'] == n";
@@ -72,7 +72,7 @@ snapshots! {
     op_project_family: "T | project a, b = 1, (c, d) = f() | project-away Foo*, *Bar, ['x y'], * | project-keep a* | project-reorder a desc, *, b granny-asc | project-rename n = o | extend e = 1, f(x)";
     op_summarize: "T | summarize hint.strategy = shuffle count(), c = dcount(a) by bin(t, 1h), k = b | summarize by x | summarize count()";
     op_join_lookup: "T | join kind = inner (U | project a) on $left.a == $right.a, b | join U on a | lookup kind=leftouter V on k";
-    op_union_parse: "T | union withsource = S A, (B | take 1), f(\"a\") | parse Msg with \"id=\" id:long * \"x\" rest | parse-where Msg with * \"a\" b | parse-kv Msg";
+    op_union_parse: "T | union withsource = S A, (B | take 1), f(\"a\") | parse Msg with \"id=\" id:long * \"x\" rest | parse-where Msg with * \"a\" b | parse-kv Msg as (k: string)";
     op_take_top_sort: "T | take 5 | limit 3 | top 5 by a desc nulls last | count | sort by a asc nulls first, b | order a";
     op_mv: "T | mv-expand kind = array a, b = c to typeof(int) limit 10 | mvexpand x | mv-apply e = a on (where e > 1 | take 2)";
     op_make_series: "T | make-series c = count() default = 0 on t from ago(1d) to now() step 1h by k | make-series s = sum(v) on t in range(a, b, 1h)";
@@ -417,7 +417,7 @@ fn parse_kv_takes_its_keys_and_options() {
         "Syslog | parse-kv SyslogMessage as (Level: string, Host: string) with (pair_delimiter = \" \", kv_delimiter = \"=\")",
         "T | parse-kv Text as (a: long) with (quote = '\"', greedy = true)",
         "T | parse-kv Text as (a: long, b: string,)",
-        "T | parse-kv Text",
+        "T | parse-kv Text as (a: long) with ()",
     ] {
         assert!(errors(source).is_empty(), "{source}: {:?}", errors(source));
         let tree = SyntaxNode::new_root(parse(source).green);
@@ -434,7 +434,15 @@ fn parse_kv_takes_its_keys_and_options() {
         );
     }
     assert!(!errors("T | parse-kv Text as (a long)").is_empty());
-    assert!(!errors("T | parse-kv Text with (pair_delimiter)").is_empty());
+    for source in [
+        "T | parse-kv Text",
+        "T | parse-kv as (a: long)",
+        "T | parse-kv Text as (a: long) with (pair_delimiter)",
+        "T | parse-kv Text as (a: long) with (quotes = 'x')",
+        "T | parse-kv Text as (a: long) with (Regex = 'x')",
+    ] {
+        assert!(!errors(source).is_empty(), "{source} parses");
+    }
 }
 
 // The operator forms Kusto's parser (12.4.1) accepts that were syntax errors.
@@ -1279,5 +1287,402 @@ fn an_operators_own_words_are_names_where_kusto_reads_them() {
     ] {
         let found = errors(source);
         assert_eq!(found.is_empty(), valid, "{source}: {found:?}");
+    }
+}
+
+/// #5222: the operators, each compared with Kusto on every short query. The
+/// verdicts are Kusto 12.4.1's, but where a note says otherwise.
+fn verdicts(accepted: &[&str], refused: &[&str]) {
+    for source in accepted {
+        assert_eq!(errors(source), Vec::<String>::new(), "{source}");
+    }
+    for source in refused {
+        assert!(!errors(source).is_empty(), "{source} parses");
+    }
+}
+
+#[test]
+fn a_name_in_parentheses_starts_a_value() {
+    verdicts(
+        &[
+            "let x = (a) / 2;",
+            "let x = (f(1)) * 3 | take 1",
+            "let x = ((a)) + 1;",
+            "let x = (a) and (b);",
+            "let x = (a) in (1);",
+            "let x = (a) between (1 .. 2);",
+            "let x = (a).b;",
+            "let x = (a)[0];",
+            "let x = (a) : 'x';",
+            "let f = () { (a) / 2 };\nf()",
+            "(a) + 1",
+            "(a) matches regex 'x' | take 1",
+            "a : 'x'",
+            "f(1) : 'x' | take 1",
+            "print toscalar((T) + 1)",
+            "let x = materialize((a) / 2 | take 1);",
+            "T | join (T) == 1 on a",
+        ],
+        // A union's leg is a table, and `in` needs its list.
+        &["union (T) + 1", "(a) in", "(a) (b)", "let x = (a) (b);"],
+    );
+    // Alone it is still a table.
+    for source in [
+        "let x = (a);",
+        "(a)",
+        "(f(1)) | take 1",
+        "T | join (U) on a",
+    ] {
+        let tree = SyntaxNode::new_root(parse(source).green);
+        assert!(
+            tree.descendants().any(|n| n.kind() == K::PAREN_TABULAR),
+            "{source}"
+        );
+    }
+}
+
+/// `null`, a name and `['a']` as a default are Kusto's semantic errors
+/// ("The expression must be a literal scalar value").
+#[test]
+fn a_datatable_value_and_a_default_are_literals() {
+    for value in [
+        "1",
+        "-1",
+        "+1.5",
+        "-5m",
+        "0x1f",
+        "'a'",
+        "'a' \"b\"",
+        "h'x'",
+        "true",
+        "int(-1)",
+        "datetime(2024-01-01)",
+        "datetime(null)",
+        "dynamic([1])",
+        "dynamic(null)",
+        "typeof(long)",
+    ] {
+        verdicts(
+            &[
+                &format!("datatable(a: string)[{value}]"),
+                &format!("datatable(a: string)[{value}, 1,]"),
+                &format!("let f = (a: string = {value}) {{ 1 }};"),
+                &format!("declare query_parameters(a: string = {value}); T"),
+                &format!("T | scan declare (a: string = {value}) with (step s: a == 1;)"),
+            ],
+            &[],
+        );
+    }
+    for value in [
+        "null",
+        "a",
+        "['a']",
+        "- 1",
+        "-long(1)",
+        "-dynamic(1)",
+        "(1)",
+        "f(1)",
+        "now()",
+        "ago(1d)",
+        "1 + 1",
+        "'a' + 'b'",
+        "1 == 1",
+        "true and false",
+        "1 in (1)",
+        "a.b",
+        "dynamic(1)[0]",
+        "dynamic(1).a",
+        "toscalar(T)",
+    ] {
+        verdicts(
+            &[
+                &format!("externaldata(a: string)[{value}]"),
+                &format!("T | make-series count() default = {value} on a step 1"),
+            ],
+            &[
+                &format!("datatable(a: string)[{value}]"),
+                &format!("let f = (a: string = {value}) {{ 1 }};"),
+                &format!("declare query_parameters(a: string = {value}); T"),
+                &format!("T | scan declare (a: string = {value}) with (step s: a == 1;)"),
+            ],
+        );
+    }
+    // One error, which says what stands there and what may.
+    let found = errors("datatable(t: datetime)[now() + 1d]");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].starts_with("a value of `datatable` is a literal"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn no_comma_ends_a_json_list() {
+    verdicts(
+        &[
+            "print dynamic([])",
+            "print dynamic({})",
+            "print dynamic([1, 2])",
+            "print dynamic({'a': 1, 'b': [2]})",
+        ],
+        &[
+            "print dynamic([1,])",
+            "print dynamic([,])",
+            "print dynamic({'a': 1,})",
+            "print dynamic([[1,]])",
+        ],
+    );
+}
+
+#[test]
+fn an_operator_needs_what_it_works_on() {
+    verdicts(
+        &[
+            "T | distinct *",
+            "T | distinct a, *",
+            "T | distinct *, *, b = 1",
+            "T | distinct hint.strategy=shuffle *, a",
+            "T | count as Total | where Total > 1",
+            "T | getschema",
+            "T | getschema kind=csl",
+            "T | sample 1 + 1",
+            "T | sample hint.strategy=shuffle 1",
+            "T | take hint.strategy=shuffle 1",
+            "T | limit hint.remote=x 1",
+            "T | consume",
+            "T | consume decodeblocks=true hint.remote=x",
+            "T | print 1",
+            "T | invoke f()",
+            "T | invoke ['f'](1).g()",
+            "T | invoke cluster('c').database('d').f()",
+            "T | invoke database('d').['f']()",
+            "T | make-series count() on t in range(1, 2, 3) by b",
+            "T | graph-to-table nodes as N kind=weak with_node_id=x, edges kind=weak",
+            "T | parse kind=regex flags='x' 'y' a with 'x'",
+        ],
+        &[
+            "T | distinct",
+            "T | distinct hint.strategy=shuffle",
+            "T | distinct * a",
+            "T | distinct (*)",
+            "T | count as",
+            "T | count as long",
+            "T | count as kind",
+            "T | count as take",
+            "T | count as ['x']",
+            "T | count as x y",
+            "T | getschema a",
+            "T | getschema kind=csl kind=csl",
+            "T | sample",
+            "T | limit hint.x=1 1",
+            "T | consume a",
+            "T | consume foo=1",
+            "T | print",
+            "T | externaldata",
+            "T | externaldata (a: int) ['x']",
+            "T | invoke",
+            "T | invoke f",
+            "T | invoke a.f()",
+            "T | invoke f().g",
+            "T | invoke f()[0]",
+            "T | invoke f() + 1",
+            "T | invoke (f())",
+            "T | invoke long(1)",
+            "T | invoke toscalar(T)",
+            "T | make-series count() on t in f(1, 2, 3)",
+            "T | make-series count() on t in Range(1, 2, 3)",
+            "T | make-series count() on t in ['range'](1, 2, 3)",
+            "T | graph-to-table nodes with_source_id=x",
+            "T | join hint.x=1 U on a",
+            "T | union hint.x=1 U",
+        ],
+    );
+}
+
+#[test]
+fn a_graph_takes_its_nodes_from_tables() {
+    verdicts(
+        &[
+            "T | make-graph a --> b with ['N'] on id",
+            "T | make-graph a --> b with (N | take 1) on id, database('d').M on id",
+            "T | make-graph a --> b with f(1) on id",
+            "T | make-graph a --> b with N.b on id",
+            "T | make-graph a --> b with range on id",
+        ],
+        &[
+            "T | make-graph a --> b with N + 1 on id",
+            "T | make-graph a --> b with (N) + 1 on id",
+            "T | make-graph a --> b with print 1 on id",
+            "T | make-graph a --> b with union N on id",
+            "T | make-graph a --> b with materialize(N) on id",
+            "T | make-graph a --> b with range x from 1 to 2 step 1 on id",
+        ],
+    );
+}
+
+#[test]
+fn a_star_stands_before_a_searchs_test() {
+    verdicts(
+        &[
+            "search *",
+            "search * and 'x'",
+            "search kind=default in (T) * and a == 1 or b == 2",
+            "T | search * and * has 'x'",
+            "search * == 1 and 'x'",
+        ],
+        &[
+            "search * and",
+            "search * or 'x'",
+            "search * and *",
+            "search 'x' and *",
+            "search (* and 'x')",
+            "find where * and 'x'",
+            "T | where * and 'x'",
+        ],
+    );
+}
+
+#[test]
+fn a_render_property_is_no_computation() {
+    verdicts(
+        &[
+            "T | render barchart with (ycolumns=a, ['b'], c, title='x' 'y')",
+            "T | render barchart with (ycolumns=title, ['title'])",
+            "T | render barchart with (xcolumn=['a'], ymin=-1, ymax=datetime(2024-01-01))",
+            "T | render barchart with (title=strcat('a', 'b'))",
+        ],
+        &[
+            "T | render barchart with (ycolumns=1)",
+            "T | render barchart with (series='a')",
+            "T | render barchart with (anomalycolumns=f(a))",
+            "T | render barchart with (ycolumns=a + 1)",
+            "T | render barchart with (ycolumns=kind)",
+            "T | render barchart with (ycolumns=a, long)",
+            "T | render barchart with (ycolumns=a, title)",
+            "T | render barchart with (ycolumns=a, series, b)",
+            "T | render barchart with (title=a + 1)",
+            "T | render barchart with (ymin=1 + 1)",
+        ],
+    );
+}
+
+// #5222: the trees of the forms that were errors.
+snapshots! {
+    paren_value: "let x = (a) / 2;\n(f(1)) : 'x'";
+    count_as: "T | count as Total";
+    distinct_star_and_columns: "T | distinct *, a, b = 1";
+    search_star_and: "search * and a == 1 or b == 2";
+    options_of_sample_and_consume: "T | sample hint.strategy=shuffle 5 | consume decodeblocks=true";
+}
+
+/// `view()` starts a function, and `view(T)` calls one.
+#[test]
+fn view_without_a_body_is_an_error() {
+    verdicts(
+        &[
+            "let f = view() { T };\nf",
+            "let f = view(T);\nf",
+            "view() | take 1",
+            "let f = view;\nf",
+        ],
+        &[
+            "let f = view();\nf",
+            "let f = view() | take 1;\nf",
+            "let f = view() + 1;\nf",
+        ],
+    );
+}
+
+/// `arg("")` and `adx("…")` name another service's tables (#5288).
+#[test]
+fn a_table_of_another_service_is_a_table() {
+    verdicts(
+        &[
+            "arg(\"\").Resources | where type == \"x\" | project id",
+            "arg(\"\").['Resources'] | take 1",
+            "adx(\"https://a.b/c\").T | count",
+            "union arg(\"\").R, T",
+            "T | join (arg(\"\").R | take 1) on a",
+            "search in (arg(\"\").R) \"x\"",
+            "let x = arg(\"\").R; x",
+            "let x = cluster(\"c\").database(\"d\").f(1) | take 1; x",
+            "let x = database(\"d\").T + 1; x",
+            "let x = database(\"d\").T.a; x",
+            "let x = cluster(\"c\").T; x",
+            "arg | take 1",
+        ],
+        &["arg(\"\"). | take 1", "let x = arg(\"\").; x"],
+    );
+    for query in ["let x = arg(\"\").R; x", "arg(\"\").R | take 1"] {
+        let tree = SyntaxNode::new_root(parse(query).green);
+        assert!(
+            tree.descendants().any(|n| n.kind() == K::QUALIFIED_TABLE),
+            "{query}"
+        );
+    }
+}
+
+/// A `dynamic(...)` holds typed literals and other `dynamic`s, but no `int`
+/// (#5288).
+#[test]
+fn a_dynamic_holds_typed_values() {
+    verdicts(
+        &[
+            "print dynamic({\"a\": datetime(2024-01-01)})",
+            "print dynamic([1d, long(1), -long(1), -real(1.5), - double(1)])",
+            "print dynamic([bool(true), date(null), decimal(1), int64(1), -int64(1)])",
+            "print dynamic([time(1d), timespan(1d), real(nan)])",
+            "print dynamic(guid(00000000-0000-0000-0000-000000000000))",
+            "print dynamic([dynamic({\"a\": 1}), dynamic(null)])",
+        ],
+        &[
+            "print dynamic(int(1))",
+            "print dynamic(int32(1))",
+            "print dynamic(-int(1))",
+            "print dynamic(-decimal(1))",
+            "print dynamic(-datetime(2024-01-01))",
+            "print dynamic(-1d)",
+            "print dynamic(-dynamic(1))",
+            "print dynamic(dynamic())",
+            "print dynamic('a' long(1))",
+        ],
+    );
+}
+
+/// `f((T | take 1))`: a table in parentheses of its own is an argument, and
+/// one without them is not (#5288).
+#[test]
+fn a_function_takes_a_piped_table_in_parentheses() {
+    verdicts(
+        &[
+            "f((T | where a == 1))",
+            "f((T | take 1), (U | take 1), 1)",
+            "f(a = (T | take 1), b = 1)",
+            "f((f(1) | take 1))",
+            "f((database(\"d\").T | take 1))",
+            "f(((T | take 1)))",
+            "f((print 1))",
+            "f((datatable(a: int)[1]))",
+        ],
+        &[
+            "f(T | take 1)",
+            "f((T | take 1)",
+            "f((T | take 1) | take 1)",
+            "f((a, 1))",
+        ],
+    );
+    for (query, table) in [
+        ("f((T | take 1))", true),
+        ("f((print 1))", true),
+        ("f((a))", false),
+        ("f((g(1)))", false),
+        ("f((a + 1))", false),
+    ] {
+        let tree = SyntaxNode::new_root(parse(query).green);
+        assert_eq!(
+            tree.descendants().any(|n| n.kind() == K::PAREN_TABULAR),
+            table,
+            "{query}"
+        );
     }
 }

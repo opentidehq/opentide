@@ -110,9 +110,9 @@ Measured from the tables in this directory (aliases and dual-kind rows included;
 | Surface | Documented here | In `data/catalogs/spl/commands.toml` |
 | --- | --- | --- |
 | Commands | **~115** unique primary table names (+ aliases / adjacent) | **118** `[[commands]]` |
-| Eval functions | **107** (93 table rows + 14 trig) | **109** `kind = "eval"` (includes trig + dual-use math) |
+| Eval functions | **107** (93 table rows + 14 trig) | **126** `kind = "eval"` (includes trig + dual-use math) |
 | Stats aggregations | **35** primary table names (+ aliases) | **39** `kind = "aggregate"` (includes `sum` / `avg` / `min` / `max` plus `c` / `distinct_count` / `p` / `percentile`) |
-| Functions total | — | **148** (`eval` + `aggregate`) |
+| Functions total | — | **165** (`eval` + `aggregate`) |
 
 Remaining gaps (including ~32 rare Search Reference commands still absent): [coverage-gap.md](coverage-gap.md), [IMPLEMENTATION-GAPS.md](IMPLEMENTATION-GAPS.md).
 

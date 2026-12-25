@@ -459,10 +459,11 @@ impl SetupSection {
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
                 SyntaxKind::CROSS_JOIN as u16,
+                SyntaxKind::OUTER_JOIN as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -531,10 +532,11 @@ impl EventsSection {
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
                 SyntaxKind::CROSS_JOIN as u16,
+                SyntaxKind::OUTER_JOIN as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -642,10 +644,11 @@ impl OutcomeSection {
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
                 SyntaxKind::CROSS_JOIN as u16,
+                SyntaxKind::OUTER_JOIN as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -714,10 +717,11 @@ impl ConditionSection {
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
                 SyntaxKind::CROSS_JOIN as u16,
+                SyntaxKind::OUTER_JOIN as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -825,10 +829,11 @@ impl ExportSection {
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
                 SyntaxKind::CROSS_JOIN as u16,
+                SyntaxKind::OUTER_JOIN as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -892,10 +897,10 @@ impl DedupSection {
                 SyntaxKind::VARIABLE as u16,
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -1051,10 +1056,10 @@ impl SelectSection {
                 SyntaxKind::VARIABLE as u16,
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -1127,10 +1132,10 @@ impl UnselectSection {
                 SyntaxKind::VARIABLE as u16,
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -1503,23 +1508,26 @@ impl From<GraphAppend> for GraphOperation {
     }
 }
 
-/// `Statement = Expr | CrossJoin`
+/// `Statement = Expr | CrossJoin | OuterJoin`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Statement {
     /// A `Expr`.
     Expr(Expr),
     /// A `CrossJoin`.
     CrossJoin(CrossJoin),
+    /// A `OuterJoin`.
+    OuterJoin(OuterJoin),
 }
 
 impl AstNode for Statement {
     type Language = Lang;
     fn can_cast(kind: SyntaxKind) -> bool {
-        Expr::can_cast(kind) || CrossJoin::can_cast(kind)
+        Expr::can_cast(kind) || CrossJoin::can_cast(kind) || OuterJoin::can_cast(kind)
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         let node = match syntax.kind() {
             SyntaxKind::CROSS_JOIN => Self::CrossJoin(CrossJoin { syntax }),
+            SyntaxKind::OUTER_JOIN => Self::OuterJoin(OuterJoin { syntax }),
             _ => return Expr::cast(syntax.clone()).map(Self::Expr),
         };
         Some(node)
@@ -1528,6 +1536,7 @@ impl AstNode for Statement {
         match self {
             Self::Expr(it) => it.syntax(),
             Self::CrossJoin(it) => it.syntax(),
+            Self::OuterJoin(it) => it.syntax(),
         }
     }
 }
@@ -1541,6 +1550,12 @@ impl From<Expr> for Statement {
 impl From<CrossJoin> for Statement {
     fn from(node: CrossJoin) -> Self {
         Self::CrossJoin(node)
+    }
+}
+
+impl From<OuterJoin> for Statement {
+    fn from(node: OuterJoin) -> Self {
+        Self::OuterJoin(node)
     }
 }
 
@@ -1581,10 +1596,10 @@ impl GraphJoin {
                 SyntaxKind::VARIABLE as u16,
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -1964,10 +1979,10 @@ impl ArrayExpr {
                 SyntaxKind::VARIABLE as u16,
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -2352,10 +2367,10 @@ impl OrderItem {
                 SyntaxKind::VARIABLE as u16,
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -2499,10 +2514,11 @@ impl SearchEvents {
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
                 SyntaxKind::CROSS_JOIN as u16,
+                SyntaxKind::OUTER_JOIN as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -2602,6 +2618,156 @@ impl CrossJoin {
     }
 }
 
+/// `OuterJoin = side:('left' | 'right') 'join' on:Comparison`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct OuterJoin {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for OuterJoin {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::OUTER_JOIN
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl OuterJoin {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("side", self.side(), &[T![left] as u16, T![right] as u16]);
+        probe.token("join_token", self.join_token(), &[T![join] as u16]);
+        probe.node("on", self.on(), &[SyntaxKind::COMPARISON as u16]);
+    }
+    /// The token child.
+    pub fn side(&self) -> Option<SyntaxToken> {
+        support::token_in(&self.syntax, &[T![left], T![right]])
+    }
+    /// The token child.
+    pub fn join_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![join])
+    }
+    /// The `Comparison` child.
+    pub fn on(&self) -> Option<Comparison> {
+        support::child(&self.syntax)
+    }
+}
+
+/// `Comparison = left:Expr op:('=' | '!=' | '<' | '<=' | '>' | '>=') right:Expr 'nocase'?`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Comparison {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for Comparison {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::COMPARISON
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl Comparison {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "left",
+            self.left(),
+            &[
+                SyntaxKind::LITERAL as u16,
+                SyntaxKind::NAME_REF as u16,
+                SyntaxKind::ARRAY_EXPR as u16,
+                SyntaxKind::VARIABLE as u16,
+                SyntaxKind::UDM_FIELD as u16,
+                SyntaxKind::BARE_FIELD as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::OR_EXPR as u16,
+                SyntaxKind::AND_EXPR as u16,
+                SyntaxKind::NOT_EXPR as u16,
+                SyntaxKind::IN_EXPR as u16,
+                SyntaxKind::BINARY_EXPR as u16,
+                SyntaxKind::UNARY_EXPR as u16,
+                SyntaxKind::OF_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+                SyntaxKind::QUANTIFIED_FIELD as u16,
+                SyntaxKind::COUNT_REF as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::IF_EXPR as u16,
+                SyntaxKind::TABLE_CALL as u16,
+                SyntaxKind::REFERENCE_LIST as u16,
+                SyntaxKind::DATA_TABLE_COLUMN as u16,
+                SyntaxKind::WINDOW_BOUND as u16,
+            ],
+        );
+        probe.token(
+            "op",
+            self.op(),
+            &[
+                T![=] as u16,
+                T![!=] as u16,
+                T![<] as u16,
+                T![<=] as u16,
+                T![>] as u16,
+                T![>=] as u16,
+            ],
+        );
+        probe.node(
+            "right",
+            self.right(),
+            &[
+                SyntaxKind::LITERAL as u16,
+                SyntaxKind::NAME_REF as u16,
+                SyntaxKind::ARRAY_EXPR as u16,
+                SyntaxKind::VARIABLE as u16,
+                SyntaxKind::UDM_FIELD as u16,
+                SyntaxKind::BARE_FIELD as u16,
+                SyntaxKind::COMPARISON as u16,
+                SyntaxKind::OR_EXPR as u16,
+                SyntaxKind::AND_EXPR as u16,
+                SyntaxKind::NOT_EXPR as u16,
+                SyntaxKind::IN_EXPR as u16,
+                SyntaxKind::BINARY_EXPR as u16,
+                SyntaxKind::UNARY_EXPR as u16,
+                SyntaxKind::OF_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+                SyntaxKind::QUANTIFIED_FIELD as u16,
+                SyntaxKind::COUNT_REF as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::IF_EXPR as u16,
+                SyntaxKind::TABLE_CALL as u16,
+                SyntaxKind::REFERENCE_LIST as u16,
+                SyntaxKind::DATA_TABLE_COLUMN as u16,
+                SyntaxKind::WINDOW_BOUND as u16,
+            ],
+        );
+        probe.token("nocase_token", self.nocase_token(), &[T![nocase] as u16]);
+    }
+    /// The `Expr` child.
+    pub fn left(&self) -> Option<Expr> {
+        support::child(&self.syntax)
+    }
+    /// The token child.
+    pub fn op(&self) -> Option<SyntaxToken> {
+        support::token_in(&self.syntax, &[T![=], T![!=], T![<], T![<=], T![>], T![>=]])
+    }
+    /// The `Expr` child, number 1 from 0 among the `Expr` children.
+    pub fn right(&self) -> Option<Expr> {
+        support::nth_child(&self.syntax, 1)
+    }
+    /// The token child.
+    pub fn nocase_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![nocase])
+    }
+}
+
 /// `OrExpr = Expr ('or' Expr)*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OrExpr {
@@ -2633,10 +2799,10 @@ impl OrExpr {
                 SyntaxKind::VARIABLE as u16,
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -2695,10 +2861,10 @@ impl AndExpr {
                 SyntaxKind::VARIABLE as u16,
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -2758,10 +2924,10 @@ impl NotExpr {
                 SyntaxKind::VARIABLE as u16,
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -2785,117 +2951,6 @@ impl NotExpr {
     /// The `Expr` child.
     pub fn operand(&self) -> Option<Expr> {
         support::child(&self.syntax)
-    }
-}
-
-/// `Comparison = left:Expr op:('=' | '!=' | '<' | '<=' | '>' | '>=') right:Expr 'nocase'?`
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Comparison {
-    syntax: SyntaxNode,
-}
-
-impl AstNode for Comparison {
-    type Language = Lang;
-    fn can_cast(kind: SyntaxKind) -> bool {
-        kind == SyntaxKind::COMPARISON
-    }
-    fn cast(syntax: SyntaxNode) -> Option<Self> {
-        Self::can_cast(syntax.kind()).then_some(Self { syntax })
-    }
-    fn syntax(&self) -> &SyntaxNode {
-        &self.syntax
-    }
-}
-
-impl Comparison {
-    fn probe(&self, probe: &mut Probe<Lang>) {
-        probe.node(
-            "left",
-            self.left(),
-            &[
-                SyntaxKind::LITERAL as u16,
-                SyntaxKind::NAME_REF as u16,
-                SyntaxKind::ARRAY_EXPR as u16,
-                SyntaxKind::VARIABLE as u16,
-                SyntaxKind::UDM_FIELD as u16,
-                SyntaxKind::BARE_FIELD as u16,
-                SyntaxKind::OR_EXPR as u16,
-                SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
-                SyntaxKind::IN_EXPR as u16,
-                SyntaxKind::BINARY_EXPR as u16,
-                SyntaxKind::UNARY_EXPR as u16,
-                SyntaxKind::OF_EXPR as u16,
-                SyntaxKind::PAREN_EXPR as u16,
-                SyntaxKind::QUANTIFIED_FIELD as u16,
-                SyntaxKind::COUNT_REF as u16,
-                SyntaxKind::FUNCTION_CALL as u16,
-                SyntaxKind::IF_EXPR as u16,
-                SyntaxKind::TABLE_CALL as u16,
-                SyntaxKind::REFERENCE_LIST as u16,
-                SyntaxKind::DATA_TABLE_COLUMN as u16,
-                SyntaxKind::WINDOW_BOUND as u16,
-            ],
-        );
-        probe.token(
-            "op",
-            self.op(),
-            &[
-                T![=] as u16,
-                T![!=] as u16,
-                T![<] as u16,
-                T![<=] as u16,
-                T![>] as u16,
-                T![>=] as u16,
-            ],
-        );
-        probe.node(
-            "right",
-            self.right(),
-            &[
-                SyntaxKind::LITERAL as u16,
-                SyntaxKind::NAME_REF as u16,
-                SyntaxKind::ARRAY_EXPR as u16,
-                SyntaxKind::VARIABLE as u16,
-                SyntaxKind::UDM_FIELD as u16,
-                SyntaxKind::BARE_FIELD as u16,
-                SyntaxKind::OR_EXPR as u16,
-                SyntaxKind::AND_EXPR as u16,
-                SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
-                SyntaxKind::IN_EXPR as u16,
-                SyntaxKind::BINARY_EXPR as u16,
-                SyntaxKind::UNARY_EXPR as u16,
-                SyntaxKind::OF_EXPR as u16,
-                SyntaxKind::PAREN_EXPR as u16,
-                SyntaxKind::QUANTIFIED_FIELD as u16,
-                SyntaxKind::COUNT_REF as u16,
-                SyntaxKind::FUNCTION_CALL as u16,
-                SyntaxKind::IF_EXPR as u16,
-                SyntaxKind::TABLE_CALL as u16,
-                SyntaxKind::REFERENCE_LIST as u16,
-                SyntaxKind::DATA_TABLE_COLUMN as u16,
-                SyntaxKind::WINDOW_BOUND as u16,
-            ],
-        );
-        probe.token("nocase_token", self.nocase_token(), &[T![nocase] as u16]);
-    }
-    /// The `Expr` child.
-    pub fn left(&self) -> Option<Expr> {
-        support::child(&self.syntax)
-    }
-    /// The token child.
-    pub fn op(&self) -> Option<SyntaxToken> {
-        support::token_in(&self.syntax, &[T![=], T![!=], T![<], T![<=], T![>], T![>=]])
-    }
-    /// The `Expr` child, number 1 from 0 among the `Expr` children.
-    pub fn right(&self) -> Option<Expr> {
-        support::nth_child(&self.syntax, 1)
-    }
-    /// The token child.
-    pub fn nocase_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![nocase])
     }
 }
 
@@ -2930,10 +2985,10 @@ impl InExpr {
                 SyntaxKind::VARIABLE as u16,
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -2961,10 +3016,10 @@ impl InExpr {
                 SyntaxKind::VARIABLE as u16,
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -3035,10 +3090,10 @@ impl BinaryExpr {
                 SyntaxKind::VARIABLE as u16,
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -3108,10 +3163,10 @@ impl UnaryExpr {
                 SyntaxKind::VARIABLE as u16,
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -3213,10 +3268,10 @@ impl ParenExpr {
                 SyntaxKind::VARIABLE as u16,
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -3417,10 +3472,10 @@ impl IfExpr {
                 SyntaxKind::VARIABLE as u16,
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -3842,10 +3897,10 @@ impl Arguments {
                 SyntaxKind::VARIABLE as u16,
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -3948,10 +4003,10 @@ impl NamedArgument {
                 SyntaxKind::VARIABLE as u16,
                 SyntaxKind::UDM_FIELD as u16,
                 SyntaxKind::BARE_FIELD as u16,
+                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::OR_EXPR as u16,
                 SyntaxKind::AND_EXPR as u16,
                 SyntaxKind::NOT_EXPR as u16,
-                SyntaxKind::COMPARISON as u16,
                 SyntaxKind::IN_EXPR as u16,
                 SyntaxKind::BINARY_EXPR as u16,
                 SyntaxKind::UNARY_EXPR as u16,
@@ -4395,6 +4450,26 @@ impl CrossJoin {
     }
 }
 
+impl OuterJoin {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "OuterJoin", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl Comparison {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "Comparison", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
 impl OrExpr {
     fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
         if let Some(it) = Self::cast(node.clone()) {
@@ -4419,16 +4494,6 @@ impl NotExpr {
     fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
         if let Some(it) = Self::cast(node.clone()) {
             let mut probe = Probe::new(node, "NotExpr", grammar);
-            it.probe(&mut probe);
-            probe.finish(visits);
-        }
-    }
-}
-
-impl Comparison {
-    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
-        if let Some(it) = Self::cast(node.clone()) {
-            let mut probe = Probe::new(node, "Comparison", grammar);
             it.probe(&mut probe);
             probe.finish(visits);
         }
@@ -4664,10 +4729,11 @@ static EXERCISE: &[fn(&SyntaxNode, Grammar, &mut Visits)] = &[
     SearchEvents::exercise_node,
     StageName::exercise_node,
     CrossJoin::exercise_node,
+    OuterJoin::exercise_node,
+    Comparison::exercise_node,
     OrExpr::exercise_node,
     AndExpr::exercise_node,
     NotExpr::exercise_node,
-    Comparison::exercise_node,
     InExpr::exercise_node,
     BinaryExpr::exercise_node,
     UnaryExpr::exercise_node,
@@ -4819,6 +4885,7 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Kind(SyntaxKind::NAME_REF as u16),
                     ]),
                     Rule::Kind(SyntaxKind::CROSS_JOIN as u16),
+                    Rule::Kind(SyntaxKind::OUTER_JOIN as u16),
                 ]),
             ])),
         ]),
@@ -4857,6 +4924,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::NAME_REF as u16),
                 ]),
                 Rule::Kind(SyntaxKind::CROSS_JOIN as u16),
+                Rule::Kind(SyntaxKind::OUTER_JOIN as u16),
             ])),
         ]),
     },
@@ -4904,6 +4972,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::NAME_REF as u16),
                 ]),
                 Rule::Kind(SyntaxKind::CROSS_JOIN as u16),
+                Rule::Kind(SyntaxKind::OUTER_JOIN as u16),
             ])),
         ]),
     },
@@ -4941,6 +5010,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::NAME_REF as u16),
                 ]),
                 Rule::Kind(SyntaxKind::CROSS_JOIN as u16),
+                Rule::Kind(SyntaxKind::OUTER_JOIN as u16),
             ])),
         ]),
     },
@@ -4988,6 +5058,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::NAME_REF as u16),
                 ]),
                 Rule::Kind(SyntaxKind::CROSS_JOIN as u16),
+                Rule::Kind(SyntaxKind::OUTER_JOIN as u16),
             ])),
         ]),
     },
@@ -5552,6 +5623,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::NAME_REF as u16),
             ]),
             Rule::Kind(SyntaxKind::CROSS_JOIN as u16),
+            Rule::Kind(SyntaxKind::OUTER_JOIN as u16),
         ])),
     },
     NodeRule {
@@ -5572,6 +5644,82 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(T![,] as u16),
                 Rule::Kind(SyntaxKind::VARIABLE as u16),
             ])),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::OUTER_JOIN as u16,
+        name: "OuterJoin",
+        text: "side:('left' | 'right') 'join' on:Comparison",
+        rule: Rule::Seq(&[
+            Rule::Alt(&[Rule::Kind(T![left] as u16), Rule::Kind(T![right] as u16)]),
+            Rule::Kind(T![join] as u16),
+            Rule::Kind(SyntaxKind::COMPARISON as u16),
+        ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::COMPARISON as u16,
+        name: "Comparison",
+        text: "left:Expr op:('=' | '!=' | '<' | '<=' | '>' | '>=') right:Expr 'nocase'?",
+        rule: Rule::Seq(&[
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
+                Rule::Kind(SyntaxKind::COMPARISON as u16),
+                Rule::Kind(SyntaxKind::IN_EXPR as u16),
+                Rule::Kind(SyntaxKind::BINARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::OF_EXPR as u16),
+                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                Rule::Kind(SyntaxKind::QUANTIFIED_FIELD as u16),
+                Rule::Kind(SyntaxKind::UDM_FIELD as u16),
+                Rule::Kind(SyntaxKind::BARE_FIELD as u16),
+                Rule::Kind(SyntaxKind::VARIABLE as u16),
+                Rule::Kind(SyntaxKind::COUNT_REF as u16),
+                Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+                Rule::Kind(SyntaxKind::IF_EXPR as u16),
+                Rule::Kind(SyntaxKind::TABLE_CALL as u16),
+                Rule::Kind(SyntaxKind::REFERENCE_LIST as u16),
+                Rule::Kind(SyntaxKind::DATA_TABLE_COLUMN as u16),
+                Rule::Kind(SyntaxKind::ARRAY_EXPR as u16),
+                Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::WINDOW_BOUND as u16),
+                Rule::Kind(SyntaxKind::NAME_REF as u16),
+            ]),
+            Rule::Alt(&[
+                Rule::Kind(T![=] as u16),
+                Rule::Kind(T![!=] as u16),
+                Rule::Kind(T![<] as u16),
+                Rule::Kind(T![<=] as u16),
+                Rule::Kind(T![>] as u16),
+                Rule::Kind(T![>=] as u16),
+            ]),
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
+                Rule::Kind(SyntaxKind::COMPARISON as u16),
+                Rule::Kind(SyntaxKind::IN_EXPR as u16),
+                Rule::Kind(SyntaxKind::BINARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::OF_EXPR as u16),
+                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                Rule::Kind(SyntaxKind::QUANTIFIED_FIELD as u16),
+                Rule::Kind(SyntaxKind::UDM_FIELD as u16),
+                Rule::Kind(SyntaxKind::BARE_FIELD as u16),
+                Rule::Kind(SyntaxKind::VARIABLE as u16),
+                Rule::Kind(SyntaxKind::COUNT_REF as u16),
+                Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+                Rule::Kind(SyntaxKind::IF_EXPR as u16),
+                Rule::Kind(SyntaxKind::TABLE_CALL as u16),
+                Rule::Kind(SyntaxKind::REFERENCE_LIST as u16),
+                Rule::Kind(SyntaxKind::DATA_TABLE_COLUMN as u16),
+                Rule::Kind(SyntaxKind::ARRAY_EXPR as u16),
+                Rule::Kind(SyntaxKind::LITERAL as u16),
+                Rule::Kind(SyntaxKind::WINDOW_BOUND as u16),
+                Rule::Kind(SyntaxKind::NAME_REF as u16),
+            ]),
+            Rule::Opt(&Rule::Kind(T![nocase] as u16)),
         ]),
     },
     NodeRule {
@@ -5725,72 +5873,6 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::WINDOW_BOUND as u16),
                 Rule::Kind(SyntaxKind::NAME_REF as u16),
             ]),
-        ]),
-    },
-    NodeRule {
-        kind: SyntaxKind::COMPARISON as u16,
-        name: "Comparison",
-        text: "left:Expr op:('=' | '!=' | '<' | '<=' | '>' | '>=') right:Expr 'nocase'?",
-        rule: Rule::Seq(&[
-            Rule::Alt(&[
-                Rule::Kind(SyntaxKind::OR_EXPR as u16),
-                Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
-                Rule::Kind(SyntaxKind::COMPARISON as u16),
-                Rule::Kind(SyntaxKind::IN_EXPR as u16),
-                Rule::Kind(SyntaxKind::BINARY_EXPR as u16),
-                Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
-                Rule::Kind(SyntaxKind::OF_EXPR as u16),
-                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
-                Rule::Kind(SyntaxKind::QUANTIFIED_FIELD as u16),
-                Rule::Kind(SyntaxKind::UDM_FIELD as u16),
-                Rule::Kind(SyntaxKind::BARE_FIELD as u16),
-                Rule::Kind(SyntaxKind::VARIABLE as u16),
-                Rule::Kind(SyntaxKind::COUNT_REF as u16),
-                Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
-                Rule::Kind(SyntaxKind::IF_EXPR as u16),
-                Rule::Kind(SyntaxKind::TABLE_CALL as u16),
-                Rule::Kind(SyntaxKind::REFERENCE_LIST as u16),
-                Rule::Kind(SyntaxKind::DATA_TABLE_COLUMN as u16),
-                Rule::Kind(SyntaxKind::ARRAY_EXPR as u16),
-                Rule::Kind(SyntaxKind::LITERAL as u16),
-                Rule::Kind(SyntaxKind::WINDOW_BOUND as u16),
-                Rule::Kind(SyntaxKind::NAME_REF as u16),
-            ]),
-            Rule::Alt(&[
-                Rule::Kind(T![=] as u16),
-                Rule::Kind(T![!=] as u16),
-                Rule::Kind(T![<] as u16),
-                Rule::Kind(T![<=] as u16),
-                Rule::Kind(T![>] as u16),
-                Rule::Kind(T![>=] as u16),
-            ]),
-            Rule::Alt(&[
-                Rule::Kind(SyntaxKind::OR_EXPR as u16),
-                Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::NOT_EXPR as u16),
-                Rule::Kind(SyntaxKind::COMPARISON as u16),
-                Rule::Kind(SyntaxKind::IN_EXPR as u16),
-                Rule::Kind(SyntaxKind::BINARY_EXPR as u16),
-                Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
-                Rule::Kind(SyntaxKind::OF_EXPR as u16),
-                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
-                Rule::Kind(SyntaxKind::QUANTIFIED_FIELD as u16),
-                Rule::Kind(SyntaxKind::UDM_FIELD as u16),
-                Rule::Kind(SyntaxKind::BARE_FIELD as u16),
-                Rule::Kind(SyntaxKind::VARIABLE as u16),
-                Rule::Kind(SyntaxKind::COUNT_REF as u16),
-                Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
-                Rule::Kind(SyntaxKind::IF_EXPR as u16),
-                Rule::Kind(SyntaxKind::TABLE_CALL as u16),
-                Rule::Kind(SyntaxKind::REFERENCE_LIST as u16),
-                Rule::Kind(SyntaxKind::DATA_TABLE_COLUMN as u16),
-                Rule::Kind(SyntaxKind::ARRAY_EXPR as u16),
-                Rule::Kind(SyntaxKind::LITERAL as u16),
-                Rule::Kind(SyntaxKind::WINDOW_BOUND as u16),
-                Rule::Kind(SyntaxKind::NAME_REF as u16),
-            ]),
-            Rule::Opt(&Rule::Kind(T![nocase] as u16)),
         ]),
     },
     NodeRule {

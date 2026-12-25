@@ -144,6 +144,8 @@ verified = [
   "opentide-lower",
   # What those proofs take as given of doubles: its functions are trusted.
   "opentide-real",
+  # What they take as given of characters: Unicode's tables, which are data.
+  "opentide-unicode",
   # `yara`, `text`: the escapers and templates that write what goes to
   # tenants (#2606); `node`, `node::locate`: YAML lines, spans and marks as
   # byte offsets (#2612); the crate root: byte offsets to LSP positions and
@@ -913,9 +915,7 @@ baseline = [
   "crates/opentide-spl/src/index.rs",
   "crates/opentide-spl/src/lib.rs",
   "crates/opentide-spl/src/parens.rs",
-  "crates/opentide-spl/src/parser/expr.rs",
   "crates/opentide-spl/src/parser/rest.rs",
-  "crates/opentide-spl/src/parser/search.rs",
   "crates/opentide-spl/src/parser/stats.rs",
   "crates/opentide-spl/src/parser/table.rs",
   "crates/opentide-spl/src/perf.rs",
@@ -979,6 +979,4 @@ baseline = [
   "crates/opentide-yaral/src/highlight.rs",
   "crates/opentide-yaral/src/inspect.rs",
   "crates/opentide-yaral/src/lib.rs",
-  "crates/opentide-yaral/src/parser/expr.rs",
-  "crates/opentide-yaral/src/parser/section.rs",
 ]

@@ -2091,7 +2091,7 @@ impl DatatableExpression {
     }
 }
 
-/// `ExternaldataExpression = name:('externaldata' | 'external_data') OperatorOption* '(' (DatatableColumn (',' DatatableColumn)* ','?)? ')' '[' Expr (',' Expr)* ','? ']' ('with' '(' OperatorOption (',' OperatorOption)* ')')?`
+/// `ExternaldataExpression = name:('externaldata' | 'external_data') OperatorOption* '(' (DatatableColumn (',' DatatableColumn)* ','?)? ')' '[' Expr (',' Expr)* ','? ']' ('with' '(' (OperatorOption (',' OperatorOption)*)? ')')?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ExternaldataExpression {
     syntax: SyntaxNode,
@@ -2369,6 +2369,7 @@ impl FunctionCall {
             self.arguments(),
             &[
                 SyntaxKind::TABLE_COLUMN as u16,
+                SyntaxKind::PAREN_TABULAR as u16,
                 SyntaxKind::DATATABLE_EXPRESSION as u16,
                 SyntaxKind::EXTERNALDATA_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
@@ -2470,7 +2471,7 @@ impl MaterializeExpression {
     }
 }
 
-/// `SearchSource = name:('search' | 'find') OperatorOption* ('in' '(' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable) (',' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable))* ')')? 'where'? predicate:Expr FindProject?`
+/// `SearchSource = name:('search' | 'find') OperatorOption* ('in' '(' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable) (',' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable))* ')')? ('*' 'and')? 'where'? predicate:Expr FindProject?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SearchSource {
     syntax: SyntaxNode,
@@ -2516,6 +2517,8 @@ impl SearchSource {
         );
         probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
         probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
+        probe.token("star_token", self.star_token(), &[T![*] as u16]);
+        probe.token("and_token", self.and_token(), &[T![and] as u16]);
         probe.token("where_token", self.where_token(), &[T![where] as u16]);
         probe.node(
             "predicate",
@@ -2582,6 +2585,14 @@ impl SearchSource {
     /// The token child.
     pub fn r_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![')'])
+    }
+    /// The token child.
+    pub fn star_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![*])
+    }
+    /// The token child.
+    pub fn and_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![and])
     }
     /// The token child.
     pub fn where_token(&self) -> Option<SyntaxToken> {
@@ -2869,7 +2880,7 @@ impl DatatableColumn {
     }
 }
 
-/// `OptionValue = sign:('-' | '+')? value:('ident' | 'quoted_ident' | 'boolean' | 'number' | 'timespan' | 'string')`
+/// `OptionValue = sign:('-' | '+')? value:('ident' | 'quoted_ident' | 'boolean' | 'number' | 'timespan' | 'string') 'string'*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OptionValue {
     syntax: SyntaxNode,
@@ -2903,6 +2914,7 @@ impl OptionValue {
                 T![string] as u16,
             ],
         );
+        probe.token("string_token", self.string_token(), &[T![string] as u16]);
     }
     /// The token child.
     pub fn sign(&self) -> Option<SyntaxToken> {
@@ -2920,6 +2932,14 @@ impl OptionValue {
                 T![timespan],
                 T![string],
             ],
+        )
+    }
+    /// The token child, after `value`.
+    pub fn string_token(&self) -> Option<SyntaxToken> {
+        support::token_between(
+            &self.syntax,
+            support::after(self.value())..support::END,
+            &[T![string]],
         )
     }
 }
@@ -3777,7 +3797,7 @@ impl ParseWhereOperator {
     }
 }
 
-/// `ParseKvOperator = keyword:'parse-kv' args:Expr? ('as' '(' DatatableColumn (',' DatatableColumn)* ','? ')')? ('with' '(' OperatorOption (',' OperatorOption)* ')')?`
+/// `ParseKvOperator = keyword:'parse-kv' args:Expr 'as' '(' DatatableColumn (',' DatatableColumn)* ','? ')' ('with' '(' (OperatorOption (',' OperatorOption)*)? ')')?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ParseKvOperator {
     syntax: SyntaxNode,
@@ -3962,7 +3982,7 @@ impl LookupOperator {
     }
 }
 
-/// `TakeOperator = 'take' count:Expr`
+/// `TakeOperator = 'take' HintOption* count:Expr`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TakeOperator {
     syntax: SyntaxNode,
@@ -3984,6 +4004,11 @@ impl AstNode for TakeOperator {
 impl TakeOperator {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("take_token", self.take_token(), &[T![take] as u16]);
+        probe.nodes(
+            "hint_options",
+            self.hint_options(),
+            &[SyntaxKind::HINT_OPTION as u16],
+        );
         probe.node(
             "count",
             self.count(),
@@ -4013,13 +4038,17 @@ impl TakeOperator {
     pub fn take_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![take])
     }
+    /// The `HintOption` children.
+    pub fn hint_options(&self) -> AstChildren<HintOption> {
+        support::children(&self.syntax)
+    }
     /// The `Expr` child.
     pub fn count(&self) -> Option<Expr> {
         support::child(&self.syntax)
     }
 }
 
-/// `LimitOperator = 'limit' count:Expr`
+/// `LimitOperator = 'limit' HintOption* count:Expr`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LimitOperator {
     syntax: SyntaxNode,
@@ -4041,6 +4070,11 @@ impl AstNode for LimitOperator {
 impl LimitOperator {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("limit_token", self.limit_token(), &[T![limit] as u16]);
+        probe.nodes(
+            "hint_options",
+            self.hint_options(),
+            &[SyntaxKind::HINT_OPTION as u16],
+        );
         probe.node(
             "count",
             self.count(),
@@ -4069,6 +4103,10 @@ impl LimitOperator {
     /// The token child.
     pub fn limit_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![limit])
+    }
+    /// The `HintOption` children.
+    pub fn hint_options(&self) -> AstChildren<HintOption> {
+        support::children(&self.syntax)
     }
     /// The `Expr` child.
     pub fn count(&self) -> Option<Expr> {
@@ -4156,7 +4194,7 @@ impl TopOperator {
     }
 }
 
-/// `CountOperator = 'count'`
+/// `CountOperator = 'count' ('as' name:'ident')?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CountOperator {
     syntax: SyntaxNode,
@@ -4178,10 +4216,20 @@ impl AstNode for CountOperator {
 impl CountOperator {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("count_token", self.count_token(), &[T![count] as u16]);
+        probe.token("as_token", self.as_token(), &[T![as] as u16]);
+        probe.token("name", self.name(), &[T![ident] as u16]);
     }
     /// The token child.
     pub fn count_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![count])
+    }
+    /// The token child.
+    pub fn as_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![as])
+    }
+    /// The token child.
+    pub fn name(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![ident])
     }
 }
 
@@ -4609,7 +4657,7 @@ impl SortOperator {
     }
 }
 
-/// `DistinctOperator = 'distinct' HintOption* (StarArg | (ColumnItem (',' ColumnItem)*))?`
+/// `DistinctOperator = 'distinct' HintOption* (StarArg | ColumnItem) (',' (StarArg | ColumnItem))*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DistinctOperator {
     syntax: SyntaxNode,
@@ -4640,7 +4688,11 @@ impl DistinctOperator {
             self.hint_options(),
             &[SyntaxKind::HINT_OPTION as u16],
         );
-        probe.node("star_arg", self.star_arg(), &[SyntaxKind::STAR_ARG as u16]);
+        probe.nodes(
+            "star_args",
+            self.star_args(),
+            &[SyntaxKind::STAR_ARG as u16],
+        );
         probe.nodes(
             "column_items",
             self.column_items(),
@@ -4677,9 +4729,9 @@ impl DistinctOperator {
     pub fn hint_options(&self) -> AstChildren<HintOption> {
         support::children(&self.syntax)
     }
-    /// The `StarArg` child.
-    pub fn star_arg(&self) -> Option<StarArg> {
-        support::child(&self.syntax)
+    /// The `StarArg` children.
+    pub fn star_args(&self) -> AstChildren<StarArg> {
+        support::children(&self.syntax)
     }
     /// The `ColumnItem` children.
     pub fn column_items(&self) -> AstChildren<ColumnItem> {
@@ -5615,7 +5667,7 @@ impl ReduceOperator {
     }
 }
 
-/// `SearchOperator = 'search' OperatorOption* ('in' '(' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable) (',' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable))* ')')? predicate:Expr`
+/// `SearchOperator = 'search' OperatorOption* ('in' '(' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable) (',' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable))* ')')? ('*' 'and')? predicate:Expr`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SearchOperator {
     syntax: SyntaxNode,
@@ -5661,6 +5713,8 @@ impl SearchOperator {
         );
         probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
         probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
+        probe.token("star_token", self.star_token(), &[T![*] as u16]);
+        probe.token("and_token", self.and_token(), &[T![and] as u16]);
         probe.node(
             "predicate",
             self.predicate(),
@@ -5721,6 +5775,14 @@ impl SearchOperator {
     /// The token child.
     pub fn r_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![')'])
+    }
+    /// The token child.
+    pub fn star_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![*])
+    }
+    /// The token child.
+    pub fn and_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![and])
     }
     /// The `Expr` child.
     pub fn predicate(&self) -> Option<Expr> {
@@ -6197,7 +6259,7 @@ impl GraphMarkComponentsOperator {
     }
 }
 
-/// `KeywordOperator = name:('invoke' | 'getschema' | 'sample' | 'externaldata' | 'consume') OperatorOption? args:Expr?`
+/// `KeywordOperator = name:('invoke' | 'getschema' | 'sample' | 'externaldata' | 'consume') (OperatorOption | HintOption)* args:Expr?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeywordOperator {
     syntax: SyntaxNode,
@@ -6229,10 +6291,15 @@ impl KeywordOperator {
                 T![consume] as u16,
             ],
         );
-        probe.node(
-            "operator_option",
-            self.operator_option(),
+        probe.nodes(
+            "operator_options",
+            self.operator_options(),
             &[SyntaxKind::OPERATOR_OPTION as u16],
+        );
+        probe.nodes(
+            "hint_options",
+            self.hint_options(),
+            &[SyntaxKind::HINT_OPTION as u16],
         );
         probe.node(
             "args",
@@ -6272,9 +6339,13 @@ impl KeywordOperator {
             ],
         )
     }
-    /// The `OperatorOption` child.
-    pub fn operator_option(&self) -> Option<OperatorOption> {
-        support::child(&self.syntax)
+    /// The `OperatorOption` children.
+    pub fn operator_options(&self) -> AstChildren<OperatorOption> {
+        support::children(&self.syntax)
+    }
+    /// The `HintOption` children.
+    pub fn hint_options(&self) -> AstChildren<HintOption> {
+        support::children(&self.syntax)
     }
     /// The `Expr` child.
     pub fn args(&self) -> Option<Expr> {
@@ -7413,7 +7484,7 @@ impl StarArg {
     }
 }
 
-/// `NamedArgument = name:('ident' | 'quoted_ident') '=' value:Expr`
+/// `NamedArgument = name:('ident' | 'quoted_ident') '=' (ParenTabular | value:Expr)`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct NamedArgument {
     syntax: SyntaxNode,
@@ -7440,6 +7511,11 @@ impl NamedArgument {
             &[T![ident] as u16, T![quoted_ident] as u16],
         );
         probe.token("eq_token", self.eq_token(), &[T![=] as u16]);
+        probe.node(
+            "paren_tabular",
+            self.paren_tabular(),
+            &[SyntaxKind::PAREN_TABULAR as u16],
+        );
         probe.node(
             "value",
             self.value(),
@@ -7472,6 +7548,10 @@ impl NamedArgument {
     /// The token child.
     pub fn eq_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![=])
+    }
+    /// The `ParenTabular` child.
+    pub fn paren_tabular(&self) -> Option<ParenTabular> {
+        support::child(&self.syntax)
     }
     /// The `Expr` child.
     pub fn value(&self) -> Option<Expr> {
@@ -9629,6 +9709,7 @@ impl DynamicLiteral {
             "json_value",
             self.json_value(),
             &[
+                SyntaxKind::DYNAMIC_LITERAL as u16,
                 SyntaxKind::JSON_ARRAY as u16,
                 SyntaxKind::JSON_OBJECT as u16,
                 SyntaxKind::JSON_SCALAR as u16,
@@ -9881,6 +9962,7 @@ impl ArgumentList {
             self.arguments(),
             &[
                 SyntaxKind::TABLE_COLUMN as u16,
+                SyntaxKind::PAREN_TABULAR as u16,
                 SyntaxKind::DATATABLE_EXPRESSION as u16,
                 SyntaxKind::EXTERNALDATA_EXPRESSION as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
@@ -9926,7 +10008,7 @@ impl ArgumentList {
     }
 }
 
-/// `Argument = NamedArgument | StarArg | TableColumn | DatatableExpression | ExternaldataExpression | Expr`
+/// `Argument = NamedArgument | StarArg | TableColumn | DatatableExpression | ExternaldataExpression | ParenTabular | Expr`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Argument {
     /// A `NamedArgument`.
@@ -9939,6 +10021,8 @@ pub enum Argument {
     DatatableExpression(DatatableExpression),
     /// A `ExternaldataExpression`.
     ExternaldataExpression(ExternaldataExpression),
+    /// A `ParenTabular`.
+    ParenTabular(ParenTabular),
     /// A `Expr`.
     Expr(Expr),
 }
@@ -9951,6 +10035,7 @@ impl AstNode for Argument {
             || TableColumn::can_cast(kind)
             || DatatableExpression::can_cast(kind)
             || ExternaldataExpression::can_cast(kind)
+            || ParenTabular::can_cast(kind)
             || Expr::can_cast(kind)
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
@@ -9964,6 +10049,7 @@ impl AstNode for Argument {
             SyntaxKind::EXTERNALDATA_EXPRESSION => {
                 Self::ExternaldataExpression(ExternaldataExpression { syntax })
             }
+            SyntaxKind::PAREN_TABULAR => Self::ParenTabular(ParenTabular { syntax }),
             _ => return Expr::cast(syntax.clone()).map(Self::Expr),
         };
         Some(node)
@@ -9975,6 +10061,7 @@ impl AstNode for Argument {
             Self::TableColumn(it) => it.syntax(),
             Self::DatatableExpression(it) => it.syntax(),
             Self::ExternaldataExpression(it) => it.syntax(),
+            Self::ParenTabular(it) => it.syntax(),
             Self::Expr(it) => it.syntax(),
         }
     }
@@ -10010,13 +10097,19 @@ impl From<ExternaldataExpression> for Argument {
     }
 }
 
+impl From<ParenTabular> for Argument {
+    fn from(node: ParenTabular) -> Self {
+        Self::ParenTabular(node)
+    }
+}
+
 impl From<Expr> for Argument {
     fn from(node: Expr) -> Self {
         Self::Expr(node)
     }
 }
 
-/// `JsonValue = JsonArray | JsonObject | JsonScalar`
+/// `JsonValue = JsonArray | JsonObject | JsonScalar | DynamicLiteral`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum JsonValue {
     /// A `JsonArray`.
@@ -10025,18 +10118,24 @@ pub enum JsonValue {
     JsonObject(JsonObject),
     /// A `JsonScalar`.
     JsonScalar(JsonScalar),
+    /// A `DynamicLiteral`.
+    DynamicLiteral(DynamicLiteral),
 }
 
 impl AstNode for JsonValue {
     type Language = Lang;
     fn can_cast(kind: SyntaxKind) -> bool {
-        JsonArray::can_cast(kind) || JsonObject::can_cast(kind) || JsonScalar::can_cast(kind)
+        JsonArray::can_cast(kind)
+            || JsonObject::can_cast(kind)
+            || JsonScalar::can_cast(kind)
+            || DynamicLiteral::can_cast(kind)
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         let node = match syntax.kind() {
             SyntaxKind::JSON_ARRAY => Self::JsonArray(JsonArray { syntax }),
             SyntaxKind::JSON_OBJECT => Self::JsonObject(JsonObject { syntax }),
             SyntaxKind::JSON_SCALAR => Self::JsonScalar(JsonScalar { syntax }),
+            SyntaxKind::DYNAMIC_LITERAL => Self::DynamicLiteral(DynamicLiteral { syntax }),
             _ => return None,
         };
         Some(node)
@@ -10046,6 +10145,7 @@ impl AstNode for JsonValue {
             Self::JsonArray(it) => it.syntax(),
             Self::JsonObject(it) => it.syntax(),
             Self::JsonScalar(it) => it.syntax(),
+            Self::DynamicLiteral(it) => it.syntax(),
         }
     }
 }
@@ -10068,7 +10168,13 @@ impl From<JsonScalar> for JsonValue {
     }
 }
 
-/// `JsonArray = '[' (JsonValue (',' JsonValue)* ','?)? ']'`
+impl From<DynamicLiteral> for JsonValue {
+    fn from(node: DynamicLiteral) -> Self {
+        Self::DynamicLiteral(node)
+    }
+}
+
+/// `JsonArray = '[' (JsonValue (',' JsonValue)*)? ']'`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct JsonArray {
     syntax: SyntaxNode,
@@ -10094,6 +10200,7 @@ impl JsonArray {
             "json_values",
             self.json_values(),
             &[
+                SyntaxKind::DYNAMIC_LITERAL as u16,
                 SyntaxKind::JSON_ARRAY as u16,
                 SyntaxKind::JSON_OBJECT as u16,
                 SyntaxKind::JSON_SCALAR as u16,
@@ -10120,7 +10227,7 @@ impl JsonArray {
     }
 }
 
-/// `JsonObject = '{' (JsonProperty (',' JsonProperty)* ','?)? '}'`
+/// `JsonObject = '{' (JsonProperty (',' JsonProperty)*)? '}'`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct JsonObject {
     syntax: SyntaxNode,
@@ -10168,7 +10275,7 @@ impl JsonObject {
     }
 }
 
-/// `JsonScalar = '-'? value:('string' | 'number' | 'boolean' | 'null') more:'string'*`
+/// `JsonScalar = '-'? value:('string' | 'number' | 'timespan' | 'typed_literal' | 'boolean' | 'null') more:'string'*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct JsonScalar {
     syntax: SyntaxNode,
@@ -10196,6 +10303,8 @@ impl JsonScalar {
             &[
                 T![string] as u16,
                 T![number] as u16,
+                T![timespan] as u16,
+                T![typed_literal] as u16,
                 T![boolean] as u16,
                 T![null] as u16,
             ],
@@ -10210,7 +10319,14 @@ impl JsonScalar {
     pub fn value(&self) -> Option<SyntaxToken> {
         support::token_in(
             &self.syntax,
-            &[T![string], T![number], T![boolean], T![null]],
+            &[
+                T![string],
+                T![number],
+                T![timespan],
+                T![typed_literal],
+                T![boolean],
+                T![null],
+            ],
         )
     }
     /// The token child, after `value`.
@@ -10250,6 +10366,7 @@ impl JsonProperty {
             "value",
             self.value(),
             &[
+                SyntaxKind::DYNAMIC_LITERAL as u16,
                 SyntaxKind::JSON_ARRAY as u16,
                 SyntaxKind::JSON_OBJECT as u16,
                 SyntaxKind::JSON_SCALAR as u16,
@@ -12259,7 +12376,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::EXTERNALDATA_EXPRESSION as u16,
         name: "ExternaldataExpression",
-        text: "name:('externaldata' | 'external_data') OperatorOption* '(' (DatatableColumn (',' DatatableColumn)* ','?)? ')' '[' Expr (',' Expr)* ','? ']' ('with' '(' OperatorOption (',' OperatorOption)* ')')?",
+        text: "name:('externaldata' | 'external_data') OperatorOption* '(' (DatatableColumn (',' DatatableColumn)* ','?)? ')' '[' Expr (',' Expr)* ','? ']' ('with' '(' (OperatorOption (',' OperatorOption)*)? ')')?",
         rule: Rule::Seq(&[
             Rule::Alt(&[
                 Rule::Kind(T![externaldata] as u16),
@@ -12325,10 +12442,12 @@ pub static RULES: &[NodeRule] = &[
             Rule::Opt(&Rule::Seq(&[
                 Rule::Kind(T![with] as u16),
                 Rule::Kind(T!['('] as u16),
-                Rule::Kind(SyntaxKind::OPERATOR_OPTION as u16),
-                Rule::Rep(&Rule::Seq(&[
-                    Rule::Kind(T![,] as u16),
+                Rule::Opt(&Rule::Seq(&[
                     Rule::Kind(SyntaxKind::OPERATOR_OPTION as u16),
+                    Rule::Rep(&Rule::Seq(&[
+                        Rule::Kind(T![,] as u16),
+                        Rule::Kind(SyntaxKind::OPERATOR_OPTION as u16),
+                    ])),
                 ])),
                 Rule::Kind(T![')'] as u16),
             ])),
@@ -12426,6 +12545,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::TABLE_COLUMN as u16),
                     Rule::Kind(SyntaxKind::DATATABLE_EXPRESSION as u16),
                     Rule::Kind(SyntaxKind::EXTERNALDATA_EXPRESSION as u16),
+                    Rule::Kind(SyntaxKind::PAREN_TABULAR as u16),
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::OR_EXPR as u16),
                         Rule::Kind(SyntaxKind::AND_EXPR as u16),
@@ -12455,6 +12575,7 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Kind(SyntaxKind::TABLE_COLUMN as u16),
                         Rule::Kind(SyntaxKind::DATATABLE_EXPRESSION as u16),
                         Rule::Kind(SyntaxKind::EXTERNALDATA_EXPRESSION as u16),
+                        Rule::Kind(SyntaxKind::PAREN_TABULAR as u16),
                         Rule::Alt(&[
                             Rule::Kind(SyntaxKind::OR_EXPR as u16),
                             Rule::Kind(SyntaxKind::AND_EXPR as u16),
@@ -12495,7 +12616,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::SEARCH_SOURCE as u16,
         name: "SearchSource",
-        text: "name:('search' | 'find') OperatorOption* ('in' '(' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable) (',' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable))* ')')? 'where'? predicate:Expr FindProject?",
+        text: "name:('search' | 'find') OperatorOption* ('in' '(' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable) (',' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable))* ')')? ('*' 'and')? 'where'? predicate:Expr FindProject?",
         rule: Rule::Seq(&[
             Rule::Alt(&[Rule::Kind(T![search] as u16), Rule::Kind(T![find] as u16)]),
             Rule::Rep(&Rule::Kind(SyntaxKind::OPERATOR_OPTION as u16)),
@@ -12522,6 +12643,10 @@ pub static RULES: &[NodeRule] = &[
                     ]),
                 ])),
                 Rule::Kind(T![')'] as u16),
+            ])),
+            Rule::Opt(&Rule::Seq(&[
+                Rule::Kind(T![*] as u16),
+                Rule::Kind(T![and] as u16),
             ])),
             Rule::Opt(&Rule::Kind(T![where] as u16)),
             Rule::Alt(&[
@@ -12645,7 +12770,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::OPTION_VALUE as u16,
         name: "OptionValue",
-        text: "sign:('-' | '+')? value:('ident' | 'quoted_ident' | 'boolean' | 'number' | 'timespan' | 'string')",
+        text: "sign:('-' | '+')? value:('ident' | 'quoted_ident' | 'boolean' | 'number' | 'timespan' | 'string') 'string'*",
         rule: Rule::Seq(&[
             Rule::Opt(&Rule::Alt(&[
                 Rule::Kind(T![-] as u16),
@@ -12659,6 +12784,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(T![timespan] as u16),
                 Rule::Kind(T![string] as u16),
             ]),
+            Rule::Rep(&Rule::Kind(T![string] as u16)),
         ]),
     },
     NodeRule {
@@ -13200,10 +13326,10 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::PARSE_KV_OPERATOR as u16,
         name: "ParseKvOperator",
-        text: "keyword:'parse-kv' args:Expr? ('as' '(' DatatableColumn (',' DatatableColumn)* ','? ')')? ('with' '(' OperatorOption (',' OperatorOption)* ')')?",
+        text: "keyword:'parse-kv' args:Expr 'as' '(' DatatableColumn (',' DatatableColumn)* ','? ')' ('with' '(' (OperatorOption (',' OperatorOption)*)? ')')?",
         rule: Rule::Seq(&[
             Rule::Kind(T![parse - kv] as u16),
-            Rule::Opt(&Rule::Alt(&[
+            Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
                 Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
@@ -13222,25 +13348,25 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::LITERAL as u16),
                 Rule::Kind(SyntaxKind::DYNAMIC_LITERAL as u16),
                 Rule::Kind(SyntaxKind::STAR_EXPR as u16),
-            ])),
-            Rule::Opt(&Rule::Seq(&[
-                Rule::Kind(T![as] as u16),
-                Rule::Kind(T!['('] as u16),
+            ]),
+            Rule::Kind(T![as] as u16),
+            Rule::Kind(T!['('] as u16),
+            Rule::Kind(SyntaxKind::DATATABLE_COLUMN as u16),
+            Rule::Rep(&Rule::Seq(&[
+                Rule::Kind(T![,] as u16),
                 Rule::Kind(SyntaxKind::DATATABLE_COLUMN as u16),
-                Rule::Rep(&Rule::Seq(&[
-                    Rule::Kind(T![,] as u16),
-                    Rule::Kind(SyntaxKind::DATATABLE_COLUMN as u16),
-                ])),
-                Rule::Opt(&Rule::Kind(T![,] as u16)),
-                Rule::Kind(T![')'] as u16),
             ])),
+            Rule::Opt(&Rule::Kind(T![,] as u16)),
+            Rule::Kind(T![')'] as u16),
             Rule::Opt(&Rule::Seq(&[
                 Rule::Kind(T![with] as u16),
                 Rule::Kind(T!['('] as u16),
-                Rule::Kind(SyntaxKind::OPERATOR_OPTION as u16),
-                Rule::Rep(&Rule::Seq(&[
-                    Rule::Kind(T![,] as u16),
+                Rule::Opt(&Rule::Seq(&[
                     Rule::Kind(SyntaxKind::OPERATOR_OPTION as u16),
+                    Rule::Rep(&Rule::Seq(&[
+                        Rule::Kind(T![,] as u16),
+                        Rule::Kind(SyntaxKind::OPERATOR_OPTION as u16),
+                    ])),
                 ])),
                 Rule::Kind(T![')'] as u16),
             ])),
@@ -13303,9 +13429,10 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::TAKE_OPERATOR as u16,
         name: "TakeOperator",
-        text: "'take' count:Expr",
+        text: "'take' HintOption* count:Expr",
         rule: Rule::Seq(&[
             Rule::Kind(T![take] as u16),
+            Rule::Rep(&Rule::Kind(SyntaxKind::HINT_OPTION as u16)),
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
@@ -13331,9 +13458,10 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::LIMIT_OPERATOR as u16,
         name: "LimitOperator",
-        text: "'limit' count:Expr",
+        text: "'limit' HintOption* count:Expr",
         rule: Rule::Seq(&[
             Rule::Kind(T![limit] as u16),
+            Rule::Rep(&Rule::Kind(SyntaxKind::HINT_OPTION as u16)),
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
@@ -13390,8 +13518,14 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::COUNT_OPERATOR as u16,
         name: "CountOperator",
-        text: "'count'",
-        rule: Rule::Kind(T![count] as u16),
+        text: "'count' ('as' name:'ident')?",
+        rule: Rule::Seq(&[
+            Rule::Kind(T![count] as u16),
+            Rule::Opt(&Rule::Seq(&[
+                Rule::Kind(T![as] as u16),
+                Rule::Kind(T![ident] as u16),
+            ])),
+        ]),
     },
     NodeRule {
         kind: SyntaxKind::MV_EXPAND_OPERATOR as u16,
@@ -13709,13 +13843,41 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::DISTINCT_OPERATOR as u16,
         name: "DistinctOperator",
-        text: "'distinct' HintOption* (StarArg | (ColumnItem (',' ColumnItem)*))?",
+        text: "'distinct' HintOption* (StarArg | ColumnItem) (',' (StarArg | ColumnItem))*",
         rule: Rule::Seq(&[
             Rule::Kind(T![distinct] as u16),
             Rule::Rep(&Rule::Kind(SyntaxKind::HINT_OPTION as u16)),
-            Rule::Opt(&Rule::Alt(&[
+            Rule::Alt(&[
                 Rule::Kind(SyntaxKind::STAR_ARG as u16),
-                Rule::Seq(&[
+                Rule::Alt(&[
+                    Rule::Kind(SyntaxKind::ASSIGNMENT as u16),
+                    Rule::Kind(SyntaxKind::TUPLE_ASSIGNMENT as u16),
+                    Rule::Alt(&[
+                        Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                        Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                        Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
+                        Rule::Kind(SyntaxKind::IN_EXPR as u16),
+                        Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
+                        Rule::Kind(SyntaxKind::ADDITIVE_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
+                        Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                        Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
+                        Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
+                        Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+                        Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
+                        Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                        Rule::Kind(SyntaxKind::NAME_REF as u16),
+                        Rule::Kind(SyntaxKind::LITERAL as u16),
+                        Rule::Kind(SyntaxKind::DYNAMIC_LITERAL as u16),
+                        Rule::Kind(SyntaxKind::STAR_EXPR as u16),
+                    ]),
+                ]),
+            ]),
+            Rule::Rep(&Rule::Seq(&[
+                Rule::Kind(T![,] as u16),
+                Rule::Alt(&[
+                    Rule::Kind(SyntaxKind::STAR_ARG as u16),
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::ASSIGNMENT as u16),
                         Rule::Kind(SyntaxKind::TUPLE_ASSIGNMENT as u16),
@@ -13740,33 +13902,6 @@ pub static RULES: &[NodeRule] = &[
                             Rule::Kind(SyntaxKind::STAR_EXPR as u16),
                         ]),
                     ]),
-                    Rule::Rep(&Rule::Seq(&[
-                        Rule::Kind(T![,] as u16),
-                        Rule::Alt(&[
-                            Rule::Kind(SyntaxKind::ASSIGNMENT as u16),
-                            Rule::Kind(SyntaxKind::TUPLE_ASSIGNMENT as u16),
-                            Rule::Alt(&[
-                                Rule::Kind(SyntaxKind::OR_EXPR as u16),
-                                Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                                Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
-                                Rule::Kind(SyntaxKind::IN_EXPR as u16),
-                                Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
-                                Rule::Kind(SyntaxKind::ADDITIVE_EXPR as u16),
-                                Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
-                                Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
-                                Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
-                                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
-                                Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
-                                Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
-                                Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
-                                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
-                                Rule::Kind(SyntaxKind::NAME_REF as u16),
-                                Rule::Kind(SyntaxKind::LITERAL as u16),
-                                Rule::Kind(SyntaxKind::DYNAMIC_LITERAL as u16),
-                                Rule::Kind(SyntaxKind::STAR_EXPR as u16),
-                            ]),
-                        ]),
-                    ])),
                 ]),
             ])),
         ]),
@@ -14234,7 +14369,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::SEARCH_OPERATOR as u16,
         name: "SearchOperator",
-        text: "'search' OperatorOption* ('in' '(' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable) (',' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable))* ')')? predicate:Expr",
+        text: "'search' OperatorOption* ('in' '(' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable) (',' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable))* ')')? ('*' 'and')? predicate:Expr",
         rule: Rule::Seq(&[
             Rule::Kind(T![search] as u16),
             Rule::Rep(&Rule::Kind(SyntaxKind::OPERATOR_OPTION as u16)),
@@ -14261,6 +14396,10 @@ pub static RULES: &[NodeRule] = &[
                     ]),
                 ])),
                 Rule::Kind(T![')'] as u16),
+            ])),
+            Rule::Opt(&Rule::Seq(&[
+                Rule::Kind(T![*] as u16),
+                Rule::Kind(T![and] as u16),
             ])),
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
@@ -14448,7 +14587,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::KEYWORD_OPERATOR as u16,
         name: "KeywordOperator",
-        text: "name:('invoke' | 'getschema' | 'sample' | 'externaldata' | 'consume') OperatorOption? args:Expr?",
+        text: "name:('invoke' | 'getschema' | 'sample' | 'externaldata' | 'consume') (OperatorOption | HintOption)* args:Expr?",
         rule: Rule::Seq(&[
             Rule::Alt(&[
                 Rule::Kind(T![invoke] as u16),
@@ -14457,7 +14596,10 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(T![externaldata] as u16),
                 Rule::Kind(T![consume] as u16),
             ]),
-            Rule::Opt(&Rule::Kind(SyntaxKind::OPERATOR_OPTION as u16)),
+            Rule::Rep(&Rule::Alt(&[
+                Rule::Kind(SyntaxKind::OPERATOR_OPTION as u16),
+                Rule::Kind(SyntaxKind::HINT_OPTION as u16),
+            ])),
             Rule::Opt(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::OR_EXPR as u16),
                 Rule::Kind(SyntaxKind::AND_EXPR as u16),
@@ -14922,7 +15064,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::NAMED_ARGUMENT as u16,
         name: "NamedArgument",
-        text: "name:('ident' | 'quoted_ident') '=' value:Expr",
+        text: "name:('ident' | 'quoted_ident') '=' (ParenTabular | value:Expr)",
         rule: Rule::Seq(&[
             Rule::Alt(&[
                 Rule::Kind(T![ident] as u16),
@@ -14930,24 +15072,27 @@ pub static RULES: &[NodeRule] = &[
             ]),
             Rule::Kind(T![=] as u16),
             Rule::Alt(&[
-                Rule::Kind(SyntaxKind::OR_EXPR as u16),
-                Rule::Kind(SyntaxKind::AND_EXPR as u16),
-                Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
-                Rule::Kind(SyntaxKind::IN_EXPR as u16),
-                Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
-                Rule::Kind(SyntaxKind::ADDITIVE_EXPR as u16),
-                Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
-                Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
-                Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
-                Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
-                Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
-                Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
-                Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
-                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
-                Rule::Kind(SyntaxKind::NAME_REF as u16),
-                Rule::Kind(SyntaxKind::LITERAL as u16),
-                Rule::Kind(SyntaxKind::DYNAMIC_LITERAL as u16),
-                Rule::Kind(SyntaxKind::STAR_EXPR as u16),
+                Rule::Kind(SyntaxKind::PAREN_TABULAR as u16),
+                Rule::Alt(&[
+                    Rule::Kind(SyntaxKind::OR_EXPR as u16),
+                    Rule::Kind(SyntaxKind::AND_EXPR as u16),
+                    Rule::Kind(SyntaxKind::COMPARISON_EXPR as u16),
+                    Rule::Kind(SyntaxKind::IN_EXPR as u16),
+                    Rule::Kind(SyntaxKind::BETWEEN_EXPR as u16),
+                    Rule::Kind(SyntaxKind::ADDITIVE_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MULTIPLICATIVE_EXPR as u16),
+                    Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_EXPR as u16),
+                    Rule::Kind(SyntaxKind::MEMBER_CALL_EXPR as u16),
+                    Rule::Kind(SyntaxKind::INDEX_EXPR as u16),
+                    Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+                    Rule::Kind(SyntaxKind::TOSCALAR_EXPR as u16),
+                    Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                    Rule::Kind(SyntaxKind::NAME_REF as u16),
+                    Rule::Kind(SyntaxKind::LITERAL as u16),
+                    Rule::Kind(SyntaxKind::DYNAMIC_LITERAL as u16),
+                    Rule::Kind(SyntaxKind::STAR_EXPR as u16),
+                ]),
             ]),
         ]),
     },
@@ -15947,6 +16092,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::JSON_ARRAY as u16),
                 Rule::Kind(SyntaxKind::JSON_OBJECT as u16),
                 Rule::Kind(SyntaxKind::JSON_SCALAR as u16),
+                Rule::Kind(SyntaxKind::DYNAMIC_LITERAL as u16),
             ])),
             Rule::Kind(T![')'] as u16),
         ]),
@@ -16077,6 +16223,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::TABLE_COLUMN as u16),
                     Rule::Kind(SyntaxKind::DATATABLE_EXPRESSION as u16),
                     Rule::Kind(SyntaxKind::EXTERNALDATA_EXPRESSION as u16),
+                    Rule::Kind(SyntaxKind::PAREN_TABULAR as u16),
                     Rule::Alt(&[
                         Rule::Kind(SyntaxKind::OR_EXPR as u16),
                         Rule::Kind(SyntaxKind::AND_EXPR as u16),
@@ -16106,6 +16253,7 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Kind(SyntaxKind::TABLE_COLUMN as u16),
                         Rule::Kind(SyntaxKind::DATATABLE_EXPRESSION as u16),
                         Rule::Kind(SyntaxKind::EXTERNALDATA_EXPRESSION as u16),
+                        Rule::Kind(SyntaxKind::PAREN_TABULAR as u16),
                         Rule::Alt(&[
                             Rule::Kind(SyntaxKind::OR_EXPR as u16),
                             Rule::Kind(SyntaxKind::AND_EXPR as u16),
@@ -16135,7 +16283,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::JSON_ARRAY as u16,
         name: "JsonArray",
-        text: "'[' (JsonValue (',' JsonValue)* ','?)? ']'",
+        text: "'[' (JsonValue (',' JsonValue)*)? ']'",
         rule: Rule::Seq(&[
             Rule::Kind(T!['['] as u16),
             Rule::Opt(&Rule::Seq(&[
@@ -16143,6 +16291,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::JSON_ARRAY as u16),
                     Rule::Kind(SyntaxKind::JSON_OBJECT as u16),
                     Rule::Kind(SyntaxKind::JSON_SCALAR as u16),
+                    Rule::Kind(SyntaxKind::DYNAMIC_LITERAL as u16),
                 ]),
                 Rule::Rep(&Rule::Seq(&[
                     Rule::Kind(T![,] as u16),
@@ -16150,9 +16299,9 @@ pub static RULES: &[NodeRule] = &[
                         Rule::Kind(SyntaxKind::JSON_ARRAY as u16),
                         Rule::Kind(SyntaxKind::JSON_OBJECT as u16),
                         Rule::Kind(SyntaxKind::JSON_SCALAR as u16),
+                        Rule::Kind(SyntaxKind::DYNAMIC_LITERAL as u16),
                     ]),
                 ])),
-                Rule::Opt(&Rule::Kind(T![,] as u16)),
             ])),
             Rule::Kind(T![']'] as u16),
         ]),
@@ -16160,7 +16309,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::JSON_OBJECT as u16,
         name: "JsonObject",
-        text: "'{' (JsonProperty (',' JsonProperty)* ','?)? '}'",
+        text: "'{' (JsonProperty (',' JsonProperty)*)? '}'",
         rule: Rule::Seq(&[
             Rule::Kind(T!['{'] as u16),
             Rule::Opt(&Rule::Seq(&[
@@ -16169,7 +16318,6 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(T![,] as u16),
                     Rule::Kind(SyntaxKind::JSON_PROPERTY as u16),
                 ])),
-                Rule::Opt(&Rule::Kind(T![,] as u16)),
             ])),
             Rule::Kind(T!['}'] as u16),
         ]),
@@ -16177,12 +16325,14 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::JSON_SCALAR as u16,
         name: "JsonScalar",
-        text: "'-'? value:('string' | 'number' | 'boolean' | 'null') more:'string'*",
+        text: "'-'? value:('string' | 'number' | 'timespan' | 'typed_literal' | 'boolean' | 'null') more:'string'*",
         rule: Rule::Seq(&[
             Rule::Opt(&Rule::Kind(T![-] as u16)),
             Rule::Alt(&[
                 Rule::Kind(T![string] as u16),
                 Rule::Kind(T![number] as u16),
+                Rule::Kind(T![timespan] as u16),
+                Rule::Kind(T![typed_literal] as u16),
                 Rule::Kind(T![boolean] as u16),
                 Rule::Kind(T![null] as u16),
             ]),
@@ -16200,6 +16350,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::JSON_ARRAY as u16),
                 Rule::Kind(SyntaxKind::JSON_OBJECT as u16),
                 Rule::Kind(SyntaxKind::JSON_SCALAR as u16),
+                Rule::Kind(SyntaxKind::DYNAMIC_LITERAL as u16),
             ]),
         ]),
     },

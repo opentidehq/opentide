@@ -15,6 +15,7 @@ schemas and definitions are given to it, never fetched.
 | Module | Holds |
 | --- | --- |
 | `form` | a builder for every node, term, test and aggregate; a constructor asks for each key the specification requires |
+| `made` | ghost only: what the JSON that `form` writes is read as, in the words a language's proof uses |
 | `words` | the text of every option's word; the words are `opentide-semantics`'s own types |
 | `profile` | a language's profile, read from TOML: the ten answers, the open values, and a row for each operator and function, whose expression is JSON with holes |
 | `session` | one lowering at work: named plans, places, expansions, and what the query's tree says must be kept |
@@ -67,5 +68,11 @@ read the modules in them.
 ## Rules
 
 - Total: no query makes a lowering panic, and every query that parses has a module.
-- `seal` is proved with no `assume` and no `external_body`. It claims nothing of how a draft was made.
+- `seal` is proved with no `assume`; its index, `Guide::of`, is trusted for nothing. It claims nothing
+  of how a draft was made: that is for the contracts of `form` and each language's proof (#5237).
+- A constructor's contract reads one way: *if* the definition reads its JSON as `p`, then `p` is what
+  its name says of its parts (`made::says`). That it is read at all is `seal`'s. A change to a
+  constructor changes its contract, and a new one has one, but for the plan nodes #5238 still lists.
+- What cannot be proved is `#[verus_verify(external_body)]` with no claim beyond its signature, and is
+  listed in [`docs/internal/proofs.md`](../../docs/internal/proofs.md).
 - An option the vendor sets is written with who set it (`From::Default`, `From::Engine`).

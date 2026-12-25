@@ -1,12 +1,16 @@
 //! Texts: letter case, patterns of a glob, words, digits and calendar dates.
 //!
-//! What this file names and does not define (`simple_fold`,
-//! `regex_matches` and so on) is Unicode's, a vendor's or a zone table's.
+//! What this file names and does not define (`regex_matches` and so on) is a
+//! vendor's or a zone table's.
 //! `evaluate` refuses a query that needs one until its kernel is proved
 //! (specs/mir.md, "In full", rule 5).
 
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::breaks::uax29;
+#[cfg(verus_keep_ghost)]
+use crate::unicode::{full_fold, simple_fold, unicode_digit, unicode_letter, unicode_space};
 use crate::value::{Text, Value};
 use crate::words::{Case, Dialect, Wildcards, WordPart};
 
@@ -29,19 +33,6 @@ pub open spec fn ascii_upper(c: char) -> char {
         c
     }
 }
-
-/// Unicode's simple case folding of a character.
-pub uninterp spec fn simple_fold(c: char) -> char;
-
-/// Unicode's full case folding of a character.
-pub uninterp spec fn full_fold(c: char) -> Text;
-
-/// Unicode's lower case of a text; `full` when one character may become
-/// several.
-pub uninterp spec fn unicode_lower(s: Text, full: bool) -> Text;
-
-/// Unicode's upper case of a text.
-pub uninterp spec fn unicode_upper(s: Text, full: bool) -> Text;
 
 /// "Letter case: as written; A–Z only; Unicode simple or full case folding."
 pub open spec fn fold(case: Case, s: Text) -> Text {
@@ -202,18 +193,6 @@ pub uninterp spec fn regex_matches(
     whole: bool,
     s: Text,
 ) -> Option<Seq<Match>>;
-
-/// Whether Unicode calls a character a letter.
-pub uninterp spec fn unicode_letter(c: char) -> bool;
-
-/// Or a digit.
-pub uninterp spec fn unicode_digit(c: char) -> bool;
-
-/// Or white space.
-pub uninterp spec fn unicode_space(c: char) -> bool;
-
-/// The words between "Unicode's word boundaries" that hold a letter or digit.
-pub uninterp spec fn uax29(s: Text) -> Seq<(nat, nat)>;
 
 /// Whether a character is one of `A-Z a-z 0-9`.
 pub open spec fn ascii_word(c: char) -> bool {

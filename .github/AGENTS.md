@@ -48,11 +48,13 @@ skipped.
 The rules of the gate, which `tests/test_ci/` holds:
 
 1. **A pull request runs what it changed; a push runs everything.** What a filter leaves out is checked
-   by the push.
+   by the push. A red push to `development` opens the issue "CI failure on development" (`push-report`),
+   and a green one closes it.
 2. **The filter fails open.** A file marks its crate and every crate that depends on it. A path no rule
-   knows marks everything, and so do the lock file, the toolchain, a workflow and `scripts/ci/`.
+   knows marks everything, and so do the lock file, the toolchain, a workflow and `scripts/ci/`. The
+   jobs of [the packages](#the-packages) alone ask more of a shared file.
 3. **One place decides.** Every path filter is in `changes.py` (`CHECKS`); no job diffs the tree.
-4. **`PR gate` needs every job but `throughput`.**
+4. **`PR gate` needs every job but `throughput`** and `push-report`, which follows it.
 5. **No mutation testing and no fuzzing on a pull request.**
 6. **A job is named for its group** (`Lint / …`, `Tests / …`, `API / …`, `Packages / …`) and stands in
    it in the file. A small check joins the job whose set-up it shares, as a step with its own filter
@@ -86,13 +88,14 @@ filter, or move it to the nightly.
 | `stubs` | API / Python stubs | The committed `.pyi` files against the extension, on Python 3.11 |
 | `native` | Packages / Python wheel | The wheel, built as a release builds it |
 | `node` | Packages / Node | The npm addon for Linux, its generated files, `npm test` |
-| `wasm` | Packages / WebAssembly | The browser module, the WASI language server, the npm packs |
+| `wasm` | Packages / WebAssembly | The browser module, the WASI language server, the npm packs. [When](#the-packages) |
 | `wasm-cli` | Packages / WebAssembly command line | The module the VS Code extension runs |
 | `ts-packages` | Packages / TypeScript clients | The clients against the native, worker and WASI servers. It also runs when the language server or the workspace changes: only here do they run without a disk |
 | `docs` | Docs | The docs' structure, their tests, [the website's check](#the-website-sync-guard) |
 | `deny` | Supply chain | `cargo deny` ([`supply-chain.md`](../docs/internal/supply-chain.md)) |
 | `throughput` | Throughput (not required) | Instruction and allocation counts against their budgets ([`THROUGHPUT.md`](../docs/engine/THROUGHPUT.md)): over fails, under is a notice to record the gain. Outside the gate because it is slow; it still fails visibly |
 | `gate` | **PR gate** | Every job above but `throughput` succeeded or was not needed |
+| `push-report` | Report | On a push to `development` alone: opens or closes the issue "CI failure on development" |
 
 ### The Python job
 
@@ -108,8 +111,9 @@ network, `.cache/gitlab-ci-linters` or `OPENTIDE_GITLAB_CI_LINTERS_MIRROR` suppl
 ### The Rust shards
 
 `changes.py` packs the affected crates into shards by the minutes their tests take
-([`shard-weights.json`](../scripts/ci/shard-weights.json)). opentide-cli and xtask stay together: xtask
-writes the workspaces the CLI's snapshots read.
+([`shard-weights.json`](../scripts/ci/shard-weights.json)), up to eight. opentide-cli is too big for
+one: its test binaries run in three shards of their own, each of which builds only the binaries it runs.
+A new `tests/*.rs` joins one by itself.
 
 - Each shard also builds [`opentide-ci-anchor`](../crates/opentide-ci-anchor/AGENTS.md), which turns on
   the features the whole workspace resolves with. Without it a shard's libraries would miss the cache.
@@ -122,6 +126,19 @@ writes the workspaces the CLI's snapshots read.
 - To refresh the weights: `python scripts/ci/shard_weights.py <junit.xml>... <cargo-timing.html>` on a
   push's artifacts.
 - No test archives and no nextest partitions: measured, both cost more than they saved.
+
+### The packages
+
+`node`, `wasm`, `wasm-cli` and `ts-packages` each build most of the engine once more, for seven to ten
+minutes. A pull request runs one when its own files change, or what every build reads: `Cargo.toml`,
+the toolchain, `ci.yml`, an action, or a crate of `Cargo.lock` that is not ours (`PACKAGES` in
+`changes.py`). A push runs all four.
+
+- A change to a query language runs clippy on the wasm32 targets (`engine-lint-wasm`), which compiles
+  the same code. Only opentide-parse, with the parsers' depth limits, also builds the modules.
+- Measured on 1,000 failed pull request runs (#5272): one of these jobs failed in 48, and these rules
+  still run it in each where no other job showed the cause. Of 188 successful runs with Rust tests,
+  they build the Node package in 21, not 61, and the WebAssembly modules in 34, not 109.
 
 ### The slow tests
 
@@ -260,7 +277,7 @@ pull request runs its release check before it is queued.
 | Workflow | When (UTC) | What it does | What it files |
 |---|---|---|---|
 | [`nightly.yml`](workflows/nightly.yml) | 01:11 every night | What is too slow or too wide for a push: [its jobs](#the-nightlys-jobs) | "Nightly CI failure" |
-| [`mutants.yml`](workflows/mutants.yml) | 21:41 every night | Mutates the Rust code that changed since it was last tested | "Mutants CI failure"; survivors, and one issue on the files that wait over a week, label `mutants` |
+| [`mutants.yml`](workflows/mutants.yml) | 21:41 every night | Mutates the Rust code that changed since it was last tested | "Mutants CI failure"; one report a run with every new survivor, label `mutants` |
 | [`engine-fuzz.yml`](workflows/engine-fuzz.yml) | 23:11 every night; Sundays 06:23, `weekly` mode | Fuzzes every target; on Sundays longer, with the bug history | "Fuzzing CI failure", on Sundays "Weekly fuzzing CI failure"; crashes, label `area:fuzzing` |
 | [`engine-fuzz-weekly.yml`](workflows/engine-fuzz-weekly.yml) | 04:23 on Sundays | Scores the fuzz replay by mutation; compares the week's corpus with the last release and the vendors' parsers | Labels `fuzz-mutants`, `fuzz-differential` |
 | [`rust-audit.yml`](workflows/rust-audit.yml) | 04:17 every day | `cargo audit` on every Rust lock file | One issue |
@@ -275,10 +292,12 @@ pull request runs its release check before it is queued.
 - **One issue each for a red run**, from the last job, **Report**
   ([`run_report.py`](../scripts/ci/run_report.py)). It is found by its exact title: retitle one to keep
   it for something else. A green run on `development` closes it; the fuzzing's, on its schedule only.
-  engine-fuzz-weekly.yml has no such job. It also books the issues that jobs filed without a milestone
+  engine-fuzz-weekly.yml has no such job. **Whoever handles the failures closes the issue** when their
+  fixes are merged, without waiting for a green night: the next red run opens a new one, for the same
+  reason or another. It never reopens a closed one. The job also books the issues that jobs filed without a milestone
   on the next release's.
-- **A finding is an issue, not a failure.** A surviving mutant, a crash or a disagreement with another
-  parser is filed once, found again by a hidden key. A red run means the machinery broke, a floor
+- **A finding is an issue, not a failure.** A crash or a disagreement with another parser is filed
+  once, and a run's surviving mutants as one report; hidden keys keep any from being filed twice. A red run means the machinery broke, a floor
   fell, or a check compared too little.
 - **A check says how much it compared** (#4762). [`compared.py`](../scripts/ci/compared.py) fails it below
   its minimum in [`minimums.toml`](../scripts/ci/minimums.toml); a new oracle needs an entry. A fuzz

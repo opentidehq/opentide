@@ -207,6 +207,12 @@ pub assume_specification[ f64::is_finite ](x: f64) -> (r: bool)
         r == x.is_finite_spec(),
 ;
 
+/// `f64::to_bits` is `to_bits_spec`, by which `vstd` tells doubles apart.
+pub assume_specification[ f64::to_bits ](x: f64) -> (r: u64)
+    ensures
+        r == x.to_bits_spec(),
+;
+
 /// `mem::replace` gives back what was there and leaves `src`.
 pub assume_specification<T>[ core::mem::replace::<T> ](dest: &mut T, src: T) -> (r: T)
     ensures
