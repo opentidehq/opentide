@@ -396,8 +396,8 @@ opt-level = "s"
 # speed, except the crates named here, which hold much code and little of what a check of a query runs. A
 # crate added to the workspace is built for speed until it is named. Under Node 22, per keystroke in a query,
 # against opt-level 3: these four at `s` cost nothing in any of the 14 query languages, and `s` for the whole
-# module cost 44%. The module is 7.1 MB deflated so, 7.4 MB at 3 and 6.3 MB at `s`; an edit of a rule file
-# takes 8% longer than at 3 (#5328). The size budget is in tests/bench/sizes.toml. No job measures the speed.
+# module cost 42%. The module is 7.1 MB deflated so, 7.4 MB at 3 and 6.3 MB at `s`; an edit of a rule file
+# takes 15% (0.14 ms) longer than at 3 (#5328). The size budget is in tests/bench/sizes.toml. No job measures the speed.
 [profile.wasm-web]
 inherits = "release"
 
