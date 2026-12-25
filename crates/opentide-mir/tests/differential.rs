@@ -17,7 +17,7 @@
 //! OPENTIDE_MIR_SEED=20261225 OPENTIDE_MIR_CASES=20000 \
 //!   cargo test -p opentide-mir --test differential generated -- --ignored --nocapture
 //! # Write the fixed set again, from those cases, when the generator changes.
-//! OPENTIDE_MIR_BLESS=360 OPENTIDE_MIR_SEED=1 OPENTIDE_MIR_CASES=20000 \
+//! OPENTIDE_MIR_BLESS=380 OPENTIDE_MIR_SEED=1 OPENTIDE_MIR_CASES=8000 \
 //!   cargo test -p opentide-mir --test differential generated -- --ignored --nocapture
 //! ```
 //!
@@ -99,7 +99,11 @@ const KNOWN: &[Known] = &[
               keeps `missing` out, and so does `list_concat`\"; and `join`s them, maps and lists \
               as texts, which the text does not say",
         holds: |case, _| {
-            (calls(&case["module"], "list_concat") || calls(&case["module"], "join"))
+            (calls(&case["module"], "list_concat")
+                || calls(&case["module"], "join")
+                || any_object(&case["module"], &|o| {
+                    o.get("lists").is_some_and(|l| says(l, "each"))
+                }))
                 && (no_text_in_a_list(&case["module"]) || no_text_in_a_list(&case["trace"]))
         },
     },
@@ -125,6 +129,7 @@ const KNOWN: &[Known] = &[
                 && (empty_list(&case["module"])
                     || empty_list(&case["trace"])
                     || calls(&case["module"], "slice")
+                    || calls(&case["module"], "capture")
                     || LISTS_MADE.iter().any(|f| calls(&case["module"], f)))
         },
     },
@@ -206,6 +211,19 @@ const KNOWN: &[Known] = &[
         },
     },
     Known {
+        name: "time-past-64-bits",
+        issue: "#4516",
+        why: "the reference reads a time whose nanoseconds do not fit 64 bits, which is \
+              `missing`",
+        holds: |case, _| {
+            (says(&case["module"], "2262-05") || says(&case["trace"], "2262-05"))
+                && any_object(&case["module"], &|o| {
+                    o.get("as").is_some_and(|to| says(to, "time"))
+                        || o.get("to").is_some_and(|to| says(to, "time"))
+                })
+        },
+    },
+    Known {
         name: "split-by-nothing",
         issue: "#4516",
         why: "the reference splits by an empty text with Python's `split`, which stops on it; \
@@ -263,6 +281,9 @@ const KNOWN: &[Known] = &[
                         || o.get("of").is_some_and(|of| {
                             of["const"].as_array().is_some_and(|all| all.len() == 1)
                                 || LISTS_MADE.iter().any(|f| calls(of, f))
+                                || any_object(of, &|cast| {
+                                    cast.get("to").is_some_and(|to| says(to, "list"))
+                                })
                         }))
             })
         },

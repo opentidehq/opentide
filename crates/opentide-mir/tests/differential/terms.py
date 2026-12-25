@@ -248,7 +248,15 @@ def pattern(g: Gen, dialect: str, groups: bool = False) -> str:
     # Oniguruma has no `s` among its flags: the reference refuses the pattern when it gets to it,
     # and the engine before, which makes a difference where nothing does.
     every = PATTERNS + NAMED * 3 if groups else PATTERNS + NAMED
-    return g.pick([p for p in every if dialect != "oniguruma" or "(?s)" not in p])
+    # `[:alpha:]` is read in `re2`, `pcre` and `rust` alone, and the reference reads it in all.
+    return g.pick(
+        [
+            p
+            for p in every
+            if (dialect != "oniguruma" or "(?s)" not in p)
+            and (dialect in ("re2", "pcre", "rust") or "[:" not in p)
+        ]
+    )
 
 
 def regex_options(g: Gen, dialect: str) -> dict:
@@ -627,7 +635,8 @@ def _get(g: Gen, scope: Scope, a: Callable, depth: int) -> tuple[list, dict]:
     at = (
         {"const": g.pick(["a", "b", "k", "v", "z", "a.b", 0, 1, -1, -3, 9])}
         if g.chance(0.85)
-        else a("key")
+        # A `bool` is no list's index, and the reference takes it for one.
+        else made(a("key"), g.pick(["string", "int"]))
     )
     return [of, at], {}
 
