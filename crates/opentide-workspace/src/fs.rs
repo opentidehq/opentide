@@ -128,14 +128,15 @@ pub trait FileSystem: Send + Sync {
             if part.as_os_str().is_empty() {
                 break;
             }
+            // A link that leads somewhere is no fault: only what is missing in it is.
+            if self.kind(part).is_ok() {
+                break;
+            }
             if self.is_link(part) {
                 return Err(io::Error::other(format!(
                     "{} is a symbolic link to a file or folder that is not there",
                     part.display()
                 )));
-            }
-            if self.kind(part).is_ok() {
-                break;
             }
         }
         Ok(None)
