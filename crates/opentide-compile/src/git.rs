@@ -2439,8 +2439,8 @@ fn files_at(
         .map_err(|_| {
             format!(
                 "the workspace {} is not inside its repository {}",
-                root.display(),
-                top.display()
+                dunce::simplified(&root).display(),
+                dunce::simplified(&top).display()
             )
         })?
         .to_string_lossy()

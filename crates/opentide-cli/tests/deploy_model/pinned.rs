@@ -83,7 +83,7 @@ pub struct Fixed {
 /// - take no tuning's copy (`copied_tunings`, `deploy_send/tenant.rs`);
 /// - join a tuning to the policies like a rule (`finish`, `sysdig.rs`);
 /// - list no unfinished rename (`list_unfinished`, `state/fold.rs`).
-pub const FIXED: [Fixed; 68] = [
+pub const FIXED: [Fixed; 70] = [
     Fixed {
         bug: "The daily cleanup deleted a merged rule whose production job had failed (#4643).",
         platforms: &[&ELASTIC, &SPLUNK],
@@ -877,5 +877,29 @@ pub const FIXED: [Fixed; 68] = [
                   merge 1
                   next job: request 0 gateway
                   run again",
+    },
+    Fixed {
+        bug: "Not a bug of a deploy: Splunk refused the cleanup of a closed rename, the record \
+              keeps naming the copy, and the daily cleanup deletes it. The law on copies did not \
+              wait for that cleanup (#5402).",
+        platforms: &[&SPLUNK],
+        layout: Layout::Shared,
+        history: "push 1: new a
+                  merge 1
+                  push 1: rename 3 a
+                  next job: request 0 refused
+                  close 1
+                  push 1: edit live a",
+    },
+    Fixed {
+        bug: "The same, when the next job is another rule's (#5402).",
+        platforms: &[&SPLUNK],
+        layout: Layout::Shared,
+        history: "push 1: new a
+                  merge 1
+                  push 1: rename 3 a
+                  next job: request 0 refused
+                  close 1
+                  push 2: new b",
     },
 ];
