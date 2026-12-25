@@ -336,6 +336,8 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "modifier"
 names = ["week"]
+# The box has the field, each value, and each modifier of the entry by name: `f|week: 5` and
+# `f|week|neq: 5` are two questions. An entry with an error has a box that may answer anew.
 box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "open"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#time-modifiers"
@@ -364,6 +366,8 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "modifier"
 names = ["version"]
+# The box has the field, each value, and each modifier of the entry by name: `f|version: 5` and
+# `f|version|neq: 5` are two questions. An entry with an error has a box that may answer anew.
 box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "open"
 source = "https://github.com/opentidehq/specifications/blob/main/specs/platforms/harfanglab-1.0.md#modifiers"
@@ -504,7 +508,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "condition"
 names = ["| count()", "| near"]
-code = "A box around the events that the expression finds: Sigma 2 removed the aggregations of Sigma 1 and defines them no more."
+code = "A box `aggregation` around the events that the condition and every filter for the rule find, so it counts none that a filter leaves out: Sigma 2 removed the aggregations of Sigma 1 and defines them no more. In a condition of a filter it is a box `aggregation` that is asked of each event."
 status = "open"
 source = "https://github.com/opentidehq/specifications/blob/main/specs/languages/sigma-1.0.md#condition-grammar"
 
@@ -532,7 +536,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "detection"
 names = ["logsource", "logsource.category", "logsource.product", "logsource.service"]
-code = "The `source` node: `product::category::service`, with `*` for a part the rule leaves out. The category `registry_event` of Windows is also the four that the taxonomy cuts it into. One that names none of the three is a box over every event, and the condition is above it."
+code = "The `source` node: `product::category::service`, with `*` for a part the rule leaves out. The category `registry_event` of Windows is also the four that the taxonomy cuts it into. One that names none of the three reads every event, and a box `logsource`, in one `all` with the condition, asks of each whether it is one of the rule's."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-taxonomy.md"
 
@@ -553,7 +557,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "detection"
 names = ["detection.condition"]
-code = "A `filter` over the source."
+code = "One `filter` over the source, of the condition and, in one `all` with it, every filter for the rule."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#condition"
 
@@ -763,7 +767,7 @@ source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/filters.py"
 [[row]]
 of = "filter"
 names = ["filter", "filter.selection", "filter.condition"]
-code = "A `filter` above that of the rule: both conditions hold."
+code = "In the one `filter` of the rule's source, one `all` with the condition of the rule: all of them have to hold."
 status = "documented"
 source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/filters.py"
 
