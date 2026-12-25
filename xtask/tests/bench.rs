@@ -346,14 +346,13 @@ while :; do
 done
 "#;
 
-// The floor and its guard read /proc (VmHWM, clear_refs): Linux only.
+// Reads /proc (VmHWM): Linux only.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_language_server_whose_peak_rss_cannot_be_told_from_xtasks_is_refused() {
-    // The stub completes the session (first diagnostics, shutdown, exit 0)
-    // and peaks below xtask's 64 MiB of test ballast, so the only thing that
-    // can stop the run is the RSS guard.
-    let dir = scratch("floor-lsp");
+fn a_language_server_that_peaks_below_xtask_is_measured() {
+    // #5081: the stub completes the session and peaks below xtask's 64 MiB of
+    // test ballast, which a child's `ru_maxrss` would report in its place.
+    let dir = scratch("small-lsp");
     let server = dir.join("server");
     xtask::script::write_executable(&server, STUB_SERVER).unwrap();
     let workspace = dir.join("workspace");
@@ -373,10 +372,15 @@ fn a_language_server_whose_peak_rss_cannot_be_told_from_xtasks_is_refused() {
         "1",
         "--warmup",
         "0",
+        "--json",
     ]);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(2), "{stderr}");
-    assert!(stderr.contains("does not exceed xtask's own"), "{stderr}");
+    assert!(output.status.success(), "{stderr}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let peak = report["results"][0]["peak_rss_bytes"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("no peak RSS: {report}"));
+    assert!((1..32 << 20).contains(&peak), "{peak} bytes: {report}");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
