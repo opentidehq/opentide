@@ -486,4 +486,18 @@ mod tests {
             "{listed}"
         );
     }
+
+    #[test]
+    fn a_platform_entry_that_is_not_a_block_is_not_counted() {
+        let rule = "name: R\nmetadata: {uuid: cccccccc-cccc-4ccc-8ccc-cccccccccccc, schema: rule::1.0}\nconfigurations:\n  sentinel: soon\n  splunk: {status: DEVELOPMENT}\n";
+        let graph = summarise(&workspace_of(&[("objects/rules/r.yaml", rule.to_owned())])).unwrap();
+        assert_eq!(
+            graph.get("rule_blocks_by_platform"),
+            Some(&Json::parse(r#"{"splunk": {"DEVELOPMENT": 1}}"#).unwrap())
+        );
+        assert_eq!(
+            graph.get("rule_blocks_by_status"),
+            Some(&Json::parse(r#"{"DEVELOPMENT": 1}"#).unwrap())
+        );
+    }
 }

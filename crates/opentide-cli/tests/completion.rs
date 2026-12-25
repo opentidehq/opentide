@@ -231,3 +231,34 @@ fn completion_in_an_empty_folder_completes_no_workspace_value() {
     assert!(platforms.iter().all(|(_, help)| help.is_empty()));
     assert!(values(&platforms).contains(&"sentinel"));
 }
+
+#[test]
+fn completion_offers_techniques_strategies_and_tenants_for_their_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = corpus(dir.path());
+    let techniques = fish(
+        &ws,
+        &["opentide", "info", "coverage", "--technique", "T1059.001"],
+    );
+    assert_eq!(
+        techniques,
+        [(
+            "T1059.001".to_owned(),
+            "Command and Scripting Interpreter: PowerShell".to_owned()
+        )]
+    );
+    let strategies = fish(&ws, &["opentide", "deploy", "--strategy", "PREV"]);
+    assert_eq!(values(&strategies), ["PREVIEW"]);
+    let tenants = fish(
+        &ws,
+        &[
+            "opentide",
+            "query",
+            "--platform",
+            "elastic",
+            "--tenant",
+            "stag",
+        ],
+    );
+    assert_eq!(values(&tenants), ["staging"]);
+}

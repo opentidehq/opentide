@@ -588,4 +588,93 @@ mod tests {
         let asked = runtime.block_on(server.received_requests()).unwrap().len();
         assert_eq!(asked, 2);
     }
+
+    /// `count` rules as Kibana lists them, without a saved-object id.
+    fn rules_without_ids(count: usize) -> Vec<serde_json::Value> {
+        (0..count)
+            .map(|number| {
+                serde_json::json!({
+                    "rule_id": format!("00000000-0000-4000-8000-{number:012}"),
+                    "name": format!("Rule {number}"),
+                    "description": "d", "severity": "low", "type": "query",
+                    "language": "kuery", "query": "x", "risk_score": 21,
+                })
+            })
+            .collect()
+    }
+
+    /// Imports space `soc` of a Kibana that answers `pages` in order, into the
+    /// workspace itself (`--repo .`): the report, the files written and the
+    /// pages asked.
+    fn imported(pages: &[serde_json::Value]) -> (Report, usize, usize) {
+        use wiremock::matchers::{path_regex, query_param};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let server = runtime.block_on(MockServer::start());
+        runtime.block_on(async {
+            for (index, page) in pages.iter().enumerate() {
+                Mock::given(path_regex("/rules/_find$"))
+                    .and(query_param("page", (index + 1).to_string()))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(page))
+                    .mount(&server)
+                    .await;
+            }
+        });
+        let scratch = tempfile::tempdir().unwrap();
+        let ws = std::fs::canonicalize(scratch.path()).unwrap().join("ws");
+        let platforms = ws.join(".opentide/configurations/platforms");
+        std::fs::create_dir_all(&platforms).unwrap();
+        std::fs::write(
+            platforms.join("elastic.toml"),
+            format!(
+                "[platform]\nenabled = true\nname = \"Elastic Security\"\n\n[[tenants]]\n\
+                 name = \"soc\"\nstrategies = [\"PREVIEW\"]\n[tenants.setup]\nssl = false\n\
+                 url = \"{0}\"\nelasticsearch_url = \"{0}\"\napi_key = \"$ELASTIC_API_KEY\"\n\
+                 space = \"soc\"\n",
+                server.uri()
+            ),
+        )
+        .unwrap();
+        let home = scratch.path().join("home");
+        let env = Env::from_pairs([
+            ("ELASTIC_API_KEY", "stand-in-key"),
+            ("NO_PROXY", "*"),
+            ("HOME", home.to_str().unwrap()),
+        ]);
+        let report = elastic(
+            &Context {
+                repo: Some("."),
+                env: &env,
+                cwd: &ws,
+                proxy: None,
+            },
+            "soc",
+            false,
+        );
+        let files = std::fs::read_dir(ws.join("Imported")).unwrap().count();
+        let asked = runtime.block_on(server.received_requests()).unwrap().len();
+        (report, files, asked)
+    }
+
+    /// A full page is followed by the next one; an empty page, or an answer
+    /// with no list of rules, ends the import. A rule without an id cannot be
+    /// told from another, so each is imported.
+    #[test]
+    fn an_elastic_import_reads_pages_until_one_holds_no_rule() {
+        let full = serde_json::json!({ "data": rules_without_ids(100) });
+        for (pages, rules, asked) in [
+            (vec![full, serde_json::json!({ "data": [] })], 100, 2),
+            (vec![serde_json::json!({ "total": 0 })], 0, 1),
+        ] {
+            let (report, files, requests) = imported(&pages);
+            assert!(report.outcome.ok(), "{}", report.outcome.message);
+            assert_eq!((files, requests), (rules, asked));
+            assert_eq!(report.steps[0].count, Some(rules));
+            assert_eq!(
+                report.outcome.message,
+                format!("Imported {rules} rules from elastic")
+            );
+        }
+    }
 }

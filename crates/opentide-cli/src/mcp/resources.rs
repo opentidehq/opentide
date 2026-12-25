@@ -1331,4 +1331,51 @@ seen = 2023-01-02T03:04:05Z
             )
         );
     }
+
+    #[test]
+    fn a_family_alias_takes_a_worded_version_after_every_number() {
+        let keys = ["rule::1.10", "rule::1.beta", "rule::1.rc", "rule::1.9"];
+        assert_eq!(
+            resolve_family_key(keys, "rule").as_deref(),
+            Some("rule::1.rc")
+        );
+        assert_eq!(
+            resolve_family_key(["rule::1.10", "rule::1.9"], "rule").as_deref(),
+            Some("rule::1.10")
+        );
+    }
+
+    #[test]
+    fn a_missing_artifacts_table_names_no_file() {
+        let document = opentide_schema::node::load("paths:\n  artifacts: none\n").unwrap();
+        assert!(artifacts(document.root_node().unwrap(), "schemas").is_empty());
+    }
+
+    /// The typed form takes what a vocabulary's document holds, whatever its
+    /// shape: a stage may be its name alone, a value that is no text is
+    /// written as JSON, and what is no table is empty.
+    #[test]
+    fn a_vocabulary_of_loose_shapes_is_dumped_as_the_typed_form() {
+        let vocabulary = Json::parse(
+            r#"{"metadata": {"name": 7, "model": true,
+                             "stages": ["build", {"id": "s"}, 4]},
+                "entries": {"a": {"name": [1], "tide.vocab.stages": "build"}, "b": "bare"}}"#,
+        )
+        .unwrap();
+        let dumped = definition(&vocabulary);
+        assert_eq!(
+            dumped.get("metadata").unwrap().to_compact(),
+            r#"{"name":"7","field":"","description":"","icon":"","key":"id","model":true,"stages":[{"name":"build"},{"id":"s"}],"extra":{}}"#
+        );
+        assert_eq!(
+            dumped.get("entries").unwrap().to_compact(),
+            r#"{"a":{"name":"[1]","version":"1.0","removed":null,"description":"","icon":"","link":"","tide.vocab.stages":["build"],"extra":{}},"b":null}"#
+        );
+        let empty = definition(&Json::str("none"));
+        assert_eq!(empty.get("entries"), Some(&Json::object::<&str>([])));
+        assert_eq!(
+            empty.get("metadata").and_then(|m| m.get("key")),
+            Some(&Json::str("name"))
+        );
+    }
 }

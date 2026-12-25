@@ -52,6 +52,29 @@ impl Platform for Failing {
     }
 }
 
+/// A Sysdig whose read of an object other than a rule panics.
+struct Panicking;
+
+impl KindAuditor for Panicking {
+    fn audit_kind<'a>(
+        &'a self,
+        _cx: TenantContext<'a>,
+        _request: &'a KindRequest,
+    ) -> BoxFuture<'a, Result<Vec<KindFinding>, AuditError>> {
+        Box::pin(async { panic!("a read that panics") })
+    }
+}
+
+impl Platform for Panicking {
+    fn id(&self) -> &'static str {
+        "sysdig"
+    }
+
+    fn kind_auditor(&self) -> Option<&dyn KindAuditor> {
+        Some(self)
+    }
+}
+
 /// A Sysdig that holds every policy under the name the repository gives it.
 struct InSync;
 
@@ -338,4 +361,116 @@ fn a_run_of_a_sysdig_rule_and_its_kinds_begins_the_sysdig_run_once() {
     assert_eq!(count(&report, "not_deployed"), Json::from(1usize));
     assert_eq!(count(&report, "in_sync"), Json::from(2usize));
     assert_eq!(begun.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_read_of_a_policy_name_that_panics_leaves_it_unreadable() {
+    let ws = workspace();
+    let mut registry = Registry::new();
+    registry.register(Box::new(Panicking)).unwrap();
+    let report = run(ws.path(), &names(), &registry);
+    let reasons: Vec<(String, String)> = report.outcome.data["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            let text = |key: &str| {
+                row.get(key)
+                    .and_then(Json::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            (text("state"), text("reason"))
+        })
+        .collect();
+    // Each of the two policies the setup names.
+    let stopped = (
+        "unreadable".to_owned(),
+        "read stopped unexpectedly".to_owned(),
+    );
+    assert_eq!(reasons, [stopped.clone(), stopped]);
+}
+
+/// A Sysdig with no read-back of anything.
+struct NoReadBack;
+
+impl Platform for NoReadBack {
+    fn id(&self) -> &'static str {
+        "sysdig"
+    }
+}
+
+/// The (state, reason) of each finding.
+fn outcomes(report: &opentide_cli::commands::Report) -> Vec<(String, String)> {
+    report.outcome.data["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            let text = |key: &str| {
+                row.get(key)
+                    .and_then(Json::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            (text("state"), text("reason"))
+        })
+        .collect()
+}
+
+#[test]
+fn objects_a_platform_cannot_read_back_are_unsupported() {
+    let ws = workspace();
+    let mut registry = Registry::new();
+    registry.register(Box::new(NoReadBack)).unwrap();
+    let report = run(ws.path(), &names(), &registry);
+    let unsupported = ("unsupported".to_owned(), String::new());
+    assert_eq!(outcomes(&report), [unsupported.clone(), unsupported]);
+}
+
+#[test]
+fn ctrl_c_leaves_the_objects_of_a_tenant_not_reached() {
+    let ws = workspace();
+    let env = Env::from_pairs([("SYSDIG_SECURE_API_TOKEN", "sysdig-stand-in-token-0123")]);
+    let pressed = || true;
+    let repo = ws.path().to_string_lossy().into_owned();
+    let (registry, asked) = failing(AuditError::answered(500));
+    let report = run_with(
+        &names(),
+        &Context {
+            repo: Some(&repo),
+            env: &env,
+            cwd: ws.path(),
+            proxy: None,
+            version: "9.9.9",
+            interrupted: &pressed,
+            now: jiff::Timestamp::now(),
+        },
+        &registry,
+    );
+    let stopped = ("not_reached".to_owned(), "interrupted".to_owned());
+    assert_eq!(outcomes(&report), [stopped.clone(), stopped]);
+    assert!(asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_policy_without_a_name_label_has_nothing_to_compare() {
+    let ws = workspace();
+    let path = ws
+        .path()
+        .join(".opentide/configurations/platforms/sysdig.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let first = "[[tenants.setup.policies]]\nid = 7\n";
+    std::fs::write(
+        &path,
+        text.replace(
+            first,
+            &format!("[[tenants.setup.policies]]\nid = 9\n\n{first}"),
+        ),
+    )
+    .unwrap();
+    let (registry, asked) = failing(AuditError::answered(404));
+    let report = run(ws.path(), &names(), &registry);
+    assert_eq!(outcomes(&report).len(), 2, "{report:?}");
+    assert_eq!(*asked.lock().unwrap(), [7, 8]);
 }

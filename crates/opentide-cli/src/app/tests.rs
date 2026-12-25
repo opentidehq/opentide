@@ -2468,3 +2468,230 @@ fn the_lines_of_a_send_follow_the_mode_the_terminal_and_quiet() {
     });
     assert_eq!(seen.get(), Some(true));
 }
+
+/// A workspace with `files` (path, text) and an empty rules folder.
+fn scratch(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("objects/rules")).unwrap();
+    for (name, text) in files {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    dir
+}
+
+fn at_workspace(dir: &tempfile::TempDir) -> String {
+    dir.path().to_string_lossy().into_owned()
+}
+
+#[test]
+fn ctrl_c_before_a_deploy_command_starts_ends_it_with_130_and_no_output() {
+    let ws = scratch(&[]);
+    let repo = at_workspace(&ws);
+    for command in [
+        "deploy replay-state abc123",
+        "deploy retire-staging --closed-unmerged 1",
+        "deploy --dry-run --all",
+    ] {
+        // The command answers 130 itself, not only the run around it.
+        let answered = std::cell::Cell::new(None);
+        let stopped = ran(
+            &format!("--json --repo {repo} {command}"),
+            &[],
+            false,
+            |run, out, err| {
+                run.host.interrupt.request();
+                let code = run.dispatch(out, err)?;
+                answered.set(Some(code));
+                Ok(code)
+            },
+        );
+        assert_eq!(
+            (answered.get(), stopped.code, stopped.stdout.as_str()),
+            (Some(INTERRUPTED_EXIT_CODE), INTERRUPTED_EXIT_CODE, ""),
+            "{command}: {}",
+            stopped.stderr
+        );
+    }
+}
+
+#[test]
+fn a_deploy_that_both_reads_all_files_and_selects_some_is_refused() {
+    let refused = dispatched("--json deploy --all --uuid u", &[], false);
+    assert_eq!(refused.code, USAGE_EXIT_CODE, "{}", refused.stdout);
+    assert!(
+        refused.stdout.contains("\"argument\":\"--uuid\""),
+        "{}",
+        refused.stdout
+    );
+}
+
+#[test]
+fn a_share_option_typed_where_it_would_be_lost_is_refused_by_name() {
+    for (line, said) in [
+        (
+            "share --publish --workers 2 targets",
+            "--publish, --workers configure `opentide share` itself and would be ignored by \
+             `opentide share targets`.",
+        ),
+        (
+            "share --dry-run preview",
+            "--dry-run configures `opentide share` itself and would be ignored by `opentide \
+             share preview`.",
+        ),
+        (
+            "share --changed retract",
+            "--changed configures `opentide share` itself and would be ignored by `opentide \
+             share retract`.",
+        ),
+        (
+            "share --target a --workers 2 preview --target b",
+            "Pass --target once, before or after `preview`, not both: `opentide share preview` \
+             would use only the second.",
+        ),
+        (
+            "share --target a --uuid u push --target b --uuid v",
+            "Pass --target, --uuid once, before or after `push`, not both: `opentide share \
+             push` would use only the second.",
+        ),
+    ] {
+        let refused = dispatched(&format!("--json {line}"), &[], false);
+        assert_eq!(refused.code, USAGE_EXIT_CODE, "{line}: {}", refused.stdout);
+        assert!(
+            refused.stdout.contains(&format!("\"message\":\"{said}\"")),
+            "{line}: {}",
+            refused.stdout
+        );
+    }
+}
+
+#[test]
+fn migrate_carbon_black_report_is_the_report_command() {
+    let ws = scratch(&[]);
+    let report = dispatched(
+        &format!(
+            "--json --repo {} migrate carbon-black-report",
+            at_workspace(&ws)
+        ),
+        &[],
+        false,
+    );
+    assert_eq!(report.code, 0, "{}{}", report.stdout, report.stderr);
+    assert!(
+        report
+            .stdout
+            .contains("\"command\":\"migrate carbon-black-report\""),
+        "{}{}",
+        report.stdout,
+        report.stderr
+    );
+}
+
+/// A rule file below the rules folder is not read; `generate` says so in a
+/// log line after its steps, in every mode that runs them.
+#[test]
+fn generate_logs_the_nested_object_files_after_its_steps() {
+    let ws = scratch(&[("objects/rules/old/nested.yaml", "name: n\n")]);
+    let repo = at_workspace(&ws);
+    for (flags, tty) in [("--json", false), ("", true)] {
+        let done = dispatched(&format!("{flags} --repo {repo} generate"), &[], tty);
+        let seen = format!("{}{}", done.stderr, done.stdout);
+        assert_eq!(done.code, 0, "{seen}");
+        let logged = done
+            .stderr
+            .lines()
+            .filter(|line| line.contains("objects/rules/old/nested.yaml"))
+            .count();
+        assert_eq!(logged, 1, "{flags}: {seen}");
+    }
+}
+
+#[test]
+fn a_job_summary_on_azure_is_announced_on_stdout() {
+    let temp = tempfile::tempdir().unwrap();
+    let agent = temp.path().to_string_lossy().into_owned();
+    let ws = scratch(&[]);
+    let done = dispatched(
+        &format!(
+            "--repo {} validate query --live --platform crowdstrike",
+            at_workspace(&ws)
+        ),
+        &[
+            ("TF_BUILD", "True"),
+            ("AGENT_TEMPDIRECTORY", agent.as_str()),
+            ("OPENTIDE_OUTPUT", "plain"),
+        ],
+        false,
+    );
+    let announced: Vec<&str> = done
+        .stdout
+        .lines()
+        .filter(|line| line.starts_with("##vso[task.uploadsummary]"))
+        .collect();
+    assert_eq!(announced.len(), 1, "{}{}", done.stdout, done.stderr);
+    let path = announced[0].trim_start_matches("##vso[task.uploadsummary]");
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "### ✗ opentide validate query --platform crowdstrike\n\nquery validation not supported \
+         for crowdstrike\n\n"
+    );
+}
+
+/// A command that reads the configuration for itself refuses one that does
+/// not parse with its message alone: it has no diagnostic to frame.
+#[test]
+fn a_configuration_refusal_without_diagnostics_prints_its_message_alone() {
+    let ws = scratch(&[(".opentide/configurations/paths.toml", "[paths\n")]);
+    let refused = dispatched(
+        &format!(
+            "--repo {} deploy retire-staging --closed-unmerged 1 --forge github",
+            at_workspace(&ws)
+        ),
+        &[("OPENTIDE_OUTPUT", "plain")],
+        false,
+    );
+    assert_ne!(refused.code, 0);
+    let seen = format!("{}{}", refused.stdout, refused.stderr);
+    assert!(seen.contains("paths.toml"), "{seen}");
+    assert!(!seen.contains("-->"), "no source frame: {seen}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_host_call_is_not_taken_for_the_whole_process() {
+    assert_eq!(super::main(&["--version".to_owned()], "9.9.9"), 0);
+    assert!(!super::process_ends());
+}
+
+/// With `--debug`, a migration logs how many files it changed.
+#[test]
+fn a_migration_logs_the_files_it_changed() {
+    for (command, file, text, event) in [
+        (
+            "migrate carbon-black-report",
+            "objects/rules/r.yaml",
+            "name: r\nconfigurations:\n  carbon_black_cloud:\n    report: x\n    query: q\n",
+            "Carbon black report migration",
+        ),
+        (
+            "migrate vocab-scope",
+            "objects/objectives/o.yaml",
+            "name: o\nobjective:\n  signals:\n    - entities:\n        - Process  # implied: Host\n",
+            "Vocab scope migration",
+        ),
+    ] {
+        let ws = scratch(&[(file, text)]);
+        let done = dispatched(
+            &format!("--debug --repo {} {command}", at_workspace(&ws)),
+            &[("OPENTIDE_OUTPUT", "plain")],
+            false,
+        );
+        let line = done
+            .stderr
+            .lines()
+            .find(|line| line.contains(event))
+            .unwrap_or_else(|| panic!("{command}: {}{}", done.stdout, done.stderr));
+        assert!(line.contains("files: 1"), "{line}");
+    }
+}

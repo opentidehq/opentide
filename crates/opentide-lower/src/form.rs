@@ -8,7 +8,7 @@
 //! What is proved: if the definition reads the JSON of a constructor at all, it
 //! reads what the constructor's name says, in the words of [`crate::made`]: a test
 //! compares what it was given, a filter keeps what its predicate says. Not proved:
-//! `Choice`'s `From`, and `Term::as_constant`, which reads one back.
+//! `Choice`'s `From`.
 //! `opentide_mir::check`, which is proved, refuses what is not well formed.
 
 use std::marker::PhantomData;
@@ -1286,6 +1286,7 @@ impl Term {
     #[must_use]
     #[verus_spec(r =>
         ensures
+            r.formal() == formal::Json::Object(seq![("element"@, formal::Json::Str(name@))]),
             plainly(r.formal()),
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> x == means::Term::Element(name@),
     )]
@@ -1393,15 +1394,31 @@ impl Term {
     }
 }
 
+#[verus_verify]
 impl Term {
     /// The constant it is, where it is one.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r matches Some((v, _)) ==> get(self.formal(), "const"@) == Some(json(*v)),
+            r is None ==> get(self.formal(), "const"@) is None,
+            r matches Some((_, kind)) ==> match get(self.formal(), "type"@) {
+                Some(formal::Json::Str(name)) => kind matches Some(k) && k@ == name,
+                _ => kind is None,
+            },
+    )]
     pub fn as_constant(&self) -> Option<(&Json, Option<&str>)> {
-        let kind = match under(&self.0, "type").map(|t| &t.kind) {
-            Some(Is::Str(kind)) => Some(kind.as_str()),
+        let kind = match under(&self.0, "type") {
+            Some(Json {
+                kind: Is::Str(kind),
+                ..
+            }) => Some(kind.as_str()),
             _ => None,
         };
-        under(&self.0, "const").map(|value| (value, kind))
+        match under(&self.0, "const") {
+            Some(value) => Some((value, kind)),
+            None => None,
+        }
     }
 }
 
@@ -3017,6 +3034,7 @@ impl Plan {
         let mut members = of.members();
         // `explain` prints them in this order: the box, and then what is in it.
         members.insert(0, ("node", text("box")));
+        proof! { assert(written(members@).len() == says.len() + 1 && says.len() >= 1); }
         members.insert(2, ("inputs", plans(inputs)));
         proof_decl! { let ghost inner = says.insert(1, ("inputs"@, each(inputs@))); }
         proof! {
