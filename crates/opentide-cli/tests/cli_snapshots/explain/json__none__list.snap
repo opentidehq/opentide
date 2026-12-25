@@ -10,15 +10,15 @@ exit: 0
   "codes": [
     {
       "code": "allow_code_unknown",
-      "meaning": "A `# opentide:allow` comment names something that is no code of a lint."
+      "meaning": "An allow comment names a code that does not exist."
     },
     {
       "code": "allow_reason_missing",
-      "meaning": "A `# opentide:allow` comment names no code or gives no reason, so it allows nothing."
+      "meaning": "An allow comment gives no reason."
     },
     {
       "code": "allow_unused",
-      "meaning": "A `# opentide:allow` comment covers no finding of a code it names."
+      "meaning": "An allow comment matches no finding."
     },
     {
       "code": "analysis_engine",
@@ -102,7 +102,7 @@ exit: 0
     },
     {
       "code": "bitdefender_contains_no_wildcard",
-      "meaning": "A `contains` criterion has neither `*` nor `?`, so GravityZone matches the value as written."
+      "meaning": "A `contains` value has neither `*` nor `?`, so GravityZone matches it as written; the author most likely meant `*value*`."
     },
     {
       "code": "bitdefender_create_no_id",
@@ -118,7 +118,7 @@ exit: 0
     },
     {
       "code": "bitdefender_criterion_field",
-      "meaning": "A criterion's `field` does not belong to the block's `target`."
+      "meaning": "The criterion's field is not a field of the rule's target in the GravityZone criteria catalogue (a warning for a target bitdefender-1.0 does not list)."
     },
     {
       "code": "bitdefender_criterion_relation",
@@ -150,7 +150,7 @@ exit: 0
     },
     {
       "code": "bitdefender_registry_full_hive",
-      "meaning": "A `Registry.Key` criterion starts with a full hive name, which GravityZone accepts and never matches."
+      "meaning": "A `Registry.Key` value starts with a full hive name: GravityZone accepts it, and the rule never triggers. Write `HKLM`, `HKCU`, `HKU`, `HKCR`, `HKCC`, or `HKLU`."
     },
     {
       "code": "bitdefender_request_failed",
@@ -186,7 +186,7 @@ exit: 0
     },
     {
       "code": "bitdefender_severity_collapsed",
-      "meaning": "`response.alert_severity` is `Critical` or `Informational`, which GravityZone sends as `High` or `Low`."
+      "meaning": "`response.alert_severity` is `Critical` or `Informational` and the block sets no `severity`: GravityZone has three levels, so it is sent as `High` or `Low`."
     },
     {
       "code": "bitdefender_target",
@@ -230,7 +230,7 @@ exit: 0
     },
     {
       "code": "cbc_unknown_field",
-      "meaning": "A field in a Carbon Black Cloud query is one or two letters away from a Carbon Black process search field, and is not that field."
+      "meaning": "A field in a Carbon Black Cloud query is a near miss of a process search field."
     },
     {
       "code": "chaining_relation_deprecated",
@@ -442,7 +442,7 @@ exit: 0
     },
     {
       "code": "datadog_condition_mixed",
-      "meaning": "A condition mixes `&&` and `||` without parentheses, and Datadog does not document their precedence in a condition."
+      "meaning": "A Datadog case condition mixes && and || in one group without parentheses, whose precedence Datadog does not document."
     },
     {
       "code": "datadog_create_confirmed",
@@ -486,7 +486,7 @@ exit: 0
     },
     {
       "code": "datadog_message_template",
-      "meaning": "A Datadog signal `message` holds a tag that is a conditional or a helper by its form, which Datadog's notification pages do not list."
+      "meaning": "A Datadog signal message holds a tag that is a conditional or a helper by its form (`{{#is_mtach ...}}`, `{{evl \"...\"}}`) which Datadog's notification pages do not list."
     },
     {
       "code": "datadog_method_unsupported",
@@ -702,7 +702,7 @@ exit: 0
     },
     {
       "code": "elastic_dataset_not_declared",
-      "meaning": "The index pattern is not one the workspace declares in visibility.toml."
+      "meaning": "A known Elastic dataset is not declared in visibility.toml."
     },
     {
       "code": "engine_unavailable",
@@ -714,7 +714,7 @@ exit: 0
     },
     {
       "code": "eql_case_sensitive",
-      "meaning": "The comparison is case-sensitive; the case-insensitive form may be meant."
+      "meaning": "EQL: the comparison heeds letter case, and the form that ignores it may be meant."
     },
     {
       "code": "eql_expression_depth",
@@ -734,7 +734,7 @@ exit: 0
     },
     {
       "code": "eql_maxspan_lookback",
-      "meaning": "A sequence maxspan is longer than the rule's lookback."
+      "meaning": "Elastic: a sequence is longer than the look-back."
     },
     {
       "code": "eql_maxspan_missing",
@@ -746,7 +746,7 @@ exit: 0
     },
     {
       "code": "eql_maxspan_window",
-      "meaning": "A sequence maxspan is longer than the rule's interval plus lookback, so the rule cannot see whole sequences."
+      "meaning": "Elastic: a sequence is longer than the interval plus the look-back."
     },
     {
       "code": "eql_nested_comment",
@@ -846,7 +846,7 @@ exit: 0
     },
     {
       "code": "exabeam_correlation_window",
-      "meaning": "`correlation.within` is not more than the time the ordered sequences need."
+      "meaning": "An Exabeam correlation window is shorter than the longest sequence threshold window."
     },
     {
       "code": "exabeam_create_no_id",
@@ -950,7 +950,7 @@ exit: 0
     },
     {
       "code": "exabeam_outcome_silent",
-      "meaning": "An Exabeam block has `outcome: none` and no `email`, so nobody is told when it triggers."
+      "meaning": "An Exabeam rule's outcome is none and it sends no email, so it only writes a rule-trigger event."
     },
     {
       "code": "exabeam_parse_error",
@@ -1070,7 +1070,7 @@ exit: 0
     },
     {
       "code": "exabeam_unknown_value",
-      "meaning": "An Exabeam `activity_type`, `subject` or `outcome` value is not one the Common Information Model lists."
+      "meaning": "An Exabeam activity_type, subject or outcome value is not one the Common Information Model lists; a tenant's parsers may still emit it."
     },
     {
       "code": "exabeam_unquoted_value",
@@ -1278,11 +1278,11 @@ exit: 0
     },
     {
       "code": "filename_mismatch",
-      "meaning": "An object file's name is not the stem `lint.toml` `[filenames].style` (or its kind's `[filenames.<kind>].style`) asks for: `slugify(name)` by default."
+      "meaning": "The file name does not follow the convention."
     },
     {
       "code": "filename_pattern",
-      "meaning": "An object file's name does not match the regular expression `lint.toml` sets for it."
+      "meaning": "The file name does not match the configured pattern."
     },
     {
       "code": "filename_slug",
@@ -1326,7 +1326,7 @@ exit: 0
     },
     {
       "code": "google_secops_live_frequency_unavailable",
-      "meaning": "A Google SecOps rule with two or more event variables asks for `run_frequency: LIVE`."
+      "meaning": "`run_frequency` is `LIVE` on a multi-event rule: Google stores `LIVE_CUSTOMIZABLE`, so the block differs from the tenant on every deploy."
     },
     {
       "code": "google_secops_meta_key",
@@ -1342,7 +1342,7 @@ exit: 0
     },
     {
       "code": "google_secops_risk_score_missing",
-      "meaning": "A Google SecOps rule's `outcome` assigns no `$risk_score`."
+      "meaning": "Google SecOps: the outcome assigns no risk score."
     },
     {
       "code": "google_secops_rule_adopted",
@@ -1366,7 +1366,7 @@ exit: 0
     },
     {
       "code": "google_secops_rule_id_literal",
-      "meaning": "A Google SecOps rule matches a producer rule by a literal `ru_…` id."
+      "meaning": "The rule compares `detection.detection.rule_id` with a literal `ru_` id, which differs per tenant: match `detection.detection.rule_name` instead."
     },
     {
       "code": "google_secops_rule_lookup_failed",
@@ -1422,11 +1422,11 @@ exit: 0
     },
     {
       "code": "graylog_all_streams",
-      "meaning": "A Graylog definition names no stream, so it searches every stream."
+      "meaning": "Graylog: no stream narrows the rule."
     },
     {
       "code": "graylog_analyzed_field",
-      "meaning": "A regex, wildcard or range applies to Graylog's analysed message field."
+      "meaning": "A regex, wildcard, or range applies to an analysed Graylog field (`message`, `full_message`, or a Graylog Schema `text/standard` field), so it matches single lower-cased tokens, never the whole value."
     },
     {
       "code": "graylog_create_unconfirmed",
@@ -1454,7 +1454,7 @@ exit: 0
     },
     {
       "code": "graylog_double_backslash",
-      "meaning": "A Graylog query holds four backslashes in a row."
+      "meaning": "A Graylog query holds four backslashes in a row: `\\\\` is already one literal backslash, so `\\\\\\\\` matches two."
     },
     {
       "code": "graylog_event_field",
@@ -1498,7 +1498,7 @@ exit: 0
     },
     {
       "code": "graylog_overlapping_window",
-      "meaning": "A Graylog filter searches a window longer than its interval."
+      "meaning": "Graylog: overlapping windows alert once per run."
     },
     {
       "code": "graylog_priority",
@@ -1522,11 +1522,11 @@ exit: 0
     },
     {
       "code": "graylog_regex_operator",
-      "meaning": "A Graylog regex holds a character Lucene reads as a regex operator."
+      "meaning": "A Graylog regex holds an unescaped `#`, `&`, `@`, `~`, `<`, or `>`, which Lucene reads as a regex operator, not the character."
     },
     {
       "code": "graylog_regex_quote",
-      "meaning": "A Graylog regex holds an unescaped double quote."
+      "meaning": "A Graylog regex holds an unescaped `\"`, which Lucene reads as a quoted literal, not the character: escape it as `\\\"`."
     },
     {
       "code": "graylog_regex_unsupported",
@@ -1554,7 +1554,7 @@ exit: 0
     },
     {
       "code": "graylog_schema_field",
-      "meaning": "A field in a Graylog query is one letter away from a field of the Graylog Schema, or the field in another case, and is not that field."
+      "meaning": "A field in a Graylog query is a near miss of a Graylog Schema field (the model Graylog Illuminate normalises to), so it likely misspells it and matches nothing; a field the schema lacks is custom and passes."
     },
     {
       "code": "graylog_tenant_unauthorized",
@@ -1586,7 +1586,7 @@ exit: 0
     },
     {
       "code": "harfanglab_block_not_stable",
-      "meaning": "A HarfangLab block blocks or quarantines, but its maturity is not `Stable`, so the agent only alerts."
+      "meaning": "A HarfangLab rule blocks or quarantines but its maturity is not Stable, so the agent only alerts."
     },
     {
       "code": "harfanglab_rule_adopted",
@@ -1638,7 +1638,7 @@ exit: 0
     },
     {
       "code": "harfanglab_unknown_setting",
-      "meaning": "A HarfangLab `action`, `maturity` or `confidence` is not a word opentide knows, so the rule deploys with another one."
+      "meaning": "A HarfangLab action, maturity or confidence is none of the words opentide knows, so the rule deploys as Alert, Experimental or Moderate instead."
     },
     {
       "code": "harfanglab_write_unconfirmed",
@@ -1646,7 +1646,7 @@ exit: 0
     },
     {
       "code": "harfanglab_yara_context",
-      "meaning": "A HarfangLab YARA rule's meta `context` is not a comma-joined list of the scan contexts HarfangLab uses."
+      "meaning": "A HarfangLab YARA rule's meta context is not a comma-joined list, without blanks, of file, memory, file.pe, file.elf, file.macho, file.pdf, process and thread."
     },
     {
       "code": "harfanglab_yara_form",
@@ -1714,19 +1714,19 @@ exit: 0
     },
     {
       "code": "kql_deprecated_function",
-      "meaning": "The KQL function is a deprecated alias; Microsoft Learn names its replacement."
+      "meaning": "KQL: a function has a newer name."
     },
     {
       "code": "kql_deprecated_operator",
-      "meaning": "The KQL scalar operator is a legacy spelling (containscs); use the current name (contains_cs)."
+      "meaning": "KQL: an operator has a newer spelling."
     },
     {
       "code": "kql_function_unavailable",
-      "meaning": "A KQL query calls a function that exists in another product's dialect, not in this one: a Microsoft Defender advanced hunting function in a Microsoft Sentinel query."
+      "meaning": "The KQL function is another dialect's: a Microsoft Defender advanced hunting function in a Microsoft Sentinel query."
     },
     {
       "code": "kql_join_summarize_before_project",
-      "meaning": "A `join` runs while the pipeline it sits in still carries every column, and a later `project` would have narrowed it."
+      "meaning": "KQL: a join carries every column."
     },
     {
       "code": "kql_parse_error",
@@ -1754,7 +1754,7 @@ exit: 0
     },
     {
       "code": "kql_table_not_declared",
-      "meaning": "The table is one the engine knows for the platform, but no log source of the workspace declares it in visibility.toml."
+      "meaning": "A known table is not declared in visibility.toml."
     },
     {
       "code": "kql_type_mismatch",
@@ -1774,7 +1774,7 @@ exit: 0
     },
     {
       "code": "kql_unknown_table",
-      "meaning": "The table is neither one the engine knows for the platform nor one the workspace declares in visibility.toml: under Sentinel, whose workspaces hold tables no catalog lists, a note until the workspace has a visibility.toml and then a warning; an error under Defender's advanced hunting schema. Declaring it in visibility.toml makes it known."
+      "meaning": "A table is neither known to the engine nor declared in visibility.toml."
     },
     {
       "code": "kql_unknown_value",
@@ -1782,11 +1782,11 @@ exit: 0
     },
     {
       "code": "kql_unscoped_search",
-      "meaning": "search without a table scans every table in the workspace."
+      "meaning": "KQL: search without a table scans the workspace."
     },
     {
       "code": "kql_unscoped_union",
-      "meaning": "union * or an unscoped union reads every table."
+      "meaning": "KQL: an unscoped union reads every table."
     },
     {
       "code": "kql_where_not_first",
@@ -1794,7 +1794,7 @@ exit: 0
     },
     {
       "code": "kql_wildcard_table",
-      "meaning": "A wildcard table name reads every matching table."
+      "meaning": "KQL: a wildcard table name reads every matching table."
     },
     {
       "code": "kuery_escape",
@@ -1814,7 +1814,7 @@ exit: 0
     },
     {
       "code": "kuery_mixed_operators",
-      "meaning": "`and` and `or` are mixed without parentheses in the string of `KQL()`, and Elasticsearch groups them otherwise than Kibana."
+      "meaning": "and and or mixed without parentheses in an ES|QL KQL() string, where Elasticsearch gives them the same precedence."
     },
     {
       "code": "kuery_parse_error",
@@ -1870,11 +1870,11 @@ exit: 0
     },
     {
       "code": "lookback_long",
-      "meaning": "The Elastic rule's lookback exceeds an hour; it is added to the interval, not the whole window."
+      "meaning": "Elastic: the overlap added to the interval is longer than an hour, so alerts repeat."
     },
     {
       "code": "lookback_zero",
-      "meaning": "The Elastic rule's lookback is zero, so events that arrive late are missed."
+      "meaning": "Elastic: the look-back is zero."
     },
     {
       "code": "lsp_catalog",
@@ -1938,7 +1938,7 @@ exit: 0
     },
     {
       "code": "metadata_recommended",
-      "meaning": "An object has no `metadata.author` or `metadata.organisation`."
+      "meaning": "A recommended metadata key is empty."
     },
     {
       "code": "microsoft_defender_action_kind",
@@ -1954,11 +1954,11 @@ exit: 0
     },
     {
       "code": "microsoft_defender_column_not_in_output",
-      "meaning": "A column a Microsoft Defender block names is not a column of its query's output."
+      "meaning": "Microsoft Defender: a mapped column is not in the query's output."
     },
     {
       "code": "microsoft_defender_column_type",
-      "meaning": "A Microsoft Defender entity or action is mapped from a column that holds no identifier, name or address."
+      "meaning": "An entity field or action column is mapped from an output column whose type is `dynamic`, `datetime`, `bool` or `timespan`."
     },
     {
       "code": "microsoft_defender_custom_details",
@@ -1990,7 +1990,7 @@ exit: 0
     },
     {
       "code": "microsoft_defender_impacted_asset_identifier",
-      "meaning": "A Microsoft Defender device or user mapping sets no strong identifier of its impacted asset."
+      "meaning": "A device or user mapping sets no strong identifier of its impacted asset."
     },
     {
       "code": "microsoft_defender_incident",
@@ -2006,11 +2006,11 @@ exit: 0
     },
     {
       "code": "microsoft_defender_no_entities",
-      "meaning": "A Microsoft Defender block maps no entity."
+      "meaning": "Microsoft Defender: the block maps no entity."
     },
     {
       "code": "microsoft_defender_nrt_query",
-      "meaning": "A Microsoft Defender rule runs continuously (`frequency: NRT`), and its query is one Microsoft documents NRT cannot run."
+      "meaning": "A `frequency: NRT` rule's query is one Defender documents it cannot run continuously: it reads more than one table or a table outside the NRT list, joins, unions, uses externaldata, has a comment, or reads `EmailEvents`' `LatestDeliveryLocation` or `LatestDeliveryAction`."
     },
     {
       "code": "microsoft_defender_placeholder_limit",
@@ -2046,7 +2046,7 @@ exit: 0
     },
     {
       "code": "microsoft_defender_unprojected_output",
-      "meaning": "A Microsoft Defender query returns columns nothing in its block uses."
+      "meaning": "The query returns columns no entity, action, custom detail or alert placeholder uses, from which Defender derives entity mappings of its own."
     },
     {
       "code": "microsoft_defender_xdr_schedule",
@@ -2086,11 +2086,11 @@ exit: 0
     },
     {
       "code": "name_missing",
-      "meaning": "An object has no `name`, so lint cannot derive its file name."
+      "meaning": "The object has no name."
     },
     {
       "code": "name_unused",
-      "meaning": "A query names a value with `let`, and nothing after it reads the name. Often the line that used it was commented out or deleted: a threshold, or a filter that was meant to be there."
+      "meaning": "The query defines a name that nothing reads."
     },
     {
       "code": "needs_human_decision",
@@ -2098,7 +2098,7 @@ exit: 0
     },
     {
       "code": "nested_object_file",
-      "meaning": "A YAML file sits in a subfolder of an object folder, so it is not an object and no command reads it."
+      "meaning": "An object file is in a subfolder."
     },
     {
       "code": "no_tenant_reached",
@@ -2146,7 +2146,7 @@ exit: 0
     },
     {
       "code": "placeholder",
-      "meaning": "A value still holds the stand-in `opentide new` wrote for a required field nobody chose yet."
+      "meaning": "A value opentide new filled in is still there."
     },
     {
       "code": "platform_not_enabled",
@@ -2178,7 +2178,7 @@ exit: 0
     },
     {
       "code": "query_copied",
-      "meaning": "Two or more enabled blocks on one platform, with a tenant in common, run the same query. Either every alert comes twice, or a rule was copied and its query was never changed: then what the copy is named after is not detected."
+      "meaning": "Two rules on one platform run the same query."
     },
     {
       "code": "query_folded_comment",
@@ -2193,12 +2193,16 @@ exit: 0
       "meaning": "`validate query --live` failed because a tenant refused a rule's query as invalid."
     },
     {
+      "code": "query_slow_measured",
+      "meaning": "The platform measured a run longer than the budget."
+    },
+    {
       "code": "query_unverified",
       "meaning": "`validate query --live` could not verify a query, because the tenant answered its check with a server error or a rate limit."
     },
     {
       "code": "recommended_field_missing",
-      "meaning": "A field the templates ask for is missing; `opentide validate` accepts the object without it."
+      "meaning": "A field the templates ask for is missing."
     },
     {
       "code": "reference_not_found",
@@ -2214,11 +2218,11 @@ exit: 0
     },
     {
       "code": "reviewed_before_modified",
-      "meaning": "A rule's `metadata.reviewed` date is earlier than its `metadata.modified` date: the rule changed after its last review."
+      "meaning": "The review is older than the last change."
     },
     {
       "code": "risk_band",
-      "meaning": "The risk score is outside the band of the rule's severity."
+      "meaning": "Elastic: the risk score is outside its severity's band."
     },
     {
       "code": "rule_status_unknown",
@@ -2318,11 +2322,11 @@ exit: 0
     },
     {
       "code": "s1ql_ocsf_field",
-      "meaning": "A field path in an S1QL query is not an OCSF attribute path but is one edit from one: OCSF fixes its attribute names, so a misspelling never matches an OCSF-normalised event."
+      "meaning": "A field path in an S1QL query that is not an OCSF attribute path but is one edit (two for names of 16 characters or more) from one, in the one segment that fails to resolve (`src_endpiont.ip` for `src_endpoint.ip`): a hint. SentinelOne AI SIEM stores OCSF-normalised events with the OCSF attributes at the event root, and OCSF fixes its names, so a misspelling never matches such an event."
     },
     {
       "code": "s1ql_ocsf_value",
-      "meaning": "A literal compared with an OCSF enum attribute in an S1QL query (`severity_id`, `class_uid`, any `*_id`) is not one of the numbers OCSF defines for it, so no OCSF-normalised event carries it."
+      "meaning": "A literal compared with an OCSF enum attribute in an S1QL query (`severity_id = 7`, `class_uid in (3002, 9999)`) is not a number OCSF gives that attribute, so no OCSF-normalised event carries it: a hint, since other sources may have a field of that name. A caption written where its number goes (`severity_id = 'High'`) has the number as its suggestion."
     },
     {
       "code": "s1ql_parse_error",
@@ -2546,7 +2550,7 @@ exit: 0
     },
     {
       "code": "spl_dataset_not_declared",
-      "meaning": "The sourcetype is not one the workspace declares in visibility.toml."
+      "meaning": "A known Splunk dataset is not declared in visibility.toml."
     },
     {
       "code": "spl_empty_command",
@@ -2562,7 +2566,7 @@ exit: 0
     },
     {
       "code": "spl_leading_not",
-      "meaning": "A base search that starts with NOT scans every event before excluding any."
+      "meaning": "SPL: a base search starts with NOT."
     },
     {
       "code": "spl_parse_error",
@@ -2574,7 +2578,7 @@ exit: 0
     },
     {
       "code": "spl_subsearch_truncation",
-      "meaning": "A subsearch is silently truncated at its result or time limit."
+      "meaning": "SPL: a subsearch is cut at its result or time limit without a word."
     },
     {
       "code": "spl_type_mismatch",
@@ -2598,7 +2602,7 @@ exit: 0
     },
     {
       "code": "spl_wildcard",
-      "meaning": "A leading or mid-token wildcard in a base search that nothing else narrows (no index, sourcetype, source, host, TERM() or macro) cannot use the index and scans every event."
+      "meaning": "SPL: a wildcard in a base search that nothing else narrows."
     },
     {
       "code": "splunk_frequency",
@@ -2606,7 +2610,7 @@ exit: 0
     },
     {
       "code": "splunk_frequency_uneven",
-      "meaning": "A Splunk block's `scheduling.schedule.frequency` does not divide its hour or day, or is more than one day, so the rule's runs are not that far apart."
+      "meaning": "Splunk: the runs are not the frequency apart."
     },
     {
       "code": "splunk_macro_adopted",
@@ -2718,7 +2722,7 @@ exit: 0
     },
     {
       "code": "splunk_real_time_bounds",
-      "meaning": "A Splunk `Real Time` rule writes an `earliest` or `latest` time that is not a real-time one, so it never runs."
+      "meaning": "Splunk: a real-time rule with an ordinary time never runs."
     },
     {
       "code": "splunk_snapshot_drift",
@@ -2834,7 +2838,7 @@ exit: 0
     },
     {
       "code": "sysdig_list_self_reference",
-      "meaning": "A block list names itself as one of its items, so its own name stays in the expanded condition."
+      "meaning": "A block list names itself: Falco keeps the name as a literal item, which on Sysdig resolves against a tenant list of that name, not this one."
     },
     {
       "code": "sysdig_policy_disabled",
@@ -2954,11 +2958,11 @@ exit: 0
     },
     {
       "code": "technique_not_enterprise",
-      "meaning": "The ATT&CK technique is not in the Enterprise matrix that Elastic maps."
+      "meaning": "Elastic: the technique is not in the Enterprise matrix, so deploy skips it."
     },
     {
       "code": "technique_removed",
-      "meaning": "A rule, a threat or an objective names an ATT&CK technique that ATT&CK has removed. It drops off a coverage map drawn for the current version."
+      "meaning": "The rule names an ATT&CK technique that has been removed."
     },
     {
       "code": "template_missing",
@@ -2982,7 +2986,7 @@ exit: 0
     },
     {
       "code": "threshold_lookback",
-      "meaning": "A threshold rule's lookback exceeds its interval, so windows overlap and alerts repeat."
+      "meaning": "Elastic: a threshold rule's windows overlap, so alerts repeat."
     },
     {
       "code": "unknown_connector",
@@ -3054,7 +3058,7 @@ exit: 0
     },
     {
       "code": "yaml_parse",
-      "meaning": "An object file is not valid YAML, or not one mapping, so it could not be loaded."
+      "meaning": "The file does not parse."
     },
     {
       "code": "yara_duplicate_rule",
@@ -3090,7 +3094,7 @@ exit: 0
     },
     {
       "code": "yara_meta_missing",
-      "meaning": "A HarfangLab YARA rule has no meta `context`, which the HarfangLab profile recommends on every rule that is not private."
+      "meaning": "A non-private YARA rule lacks a meta key the platform profile recommends."
     },
     {
       "code": "yara_module_not_imported",
@@ -3301,13 +3305,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "822 diagnostic codes",
+  "message": "823 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 822
+    "codes": 823
   }
 }
 

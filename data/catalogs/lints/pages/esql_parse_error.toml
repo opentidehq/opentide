@@ -1,0 +1,29 @@
+code = "esql_parse_error"
+title = "ES|QL does not parse"
+why = "Elasticsearch rejects the query, so the rule never runs."
+how = "Reported when the text is not valid ES|QL, for example a missing bracket or an unknown command. It is an error, and `opentide validate` reports it too. Text inside `KQL()` or `QSTR()` is checked with its own lints."
+fix = "Correct the query at the marked place."
+ignore = "Never. Elasticsearch refuses the query."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/esql"]
+
+[[finds]]
+language = "esql"
+note = 'A no-break space, pasted from a web page, is read as part of the index name.'
+text = "FROM logs-*\u00A0METADATA _id\n| WHERE process.name == \"cmd.exe\"\n"
+
+[[finds]]
+language = "esql"
+note = "The bracket is not closed."
+text = '''
+FROM logs-* METADATA _id
+| WHERE (process.name == "cmd.exe"
+'''
+
+[[accepts]]
+language = "esql"
+note = "The brackets match."
+text = '''
+FROM logs-* METADATA _id
+| WHERE (process.name == "cmd.exe")
+'''

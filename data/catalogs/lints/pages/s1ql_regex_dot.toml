@@ -1,0 +1,21 @@
+code = "s1ql_regex_dot"
+title = "A dot matches any character"
+why = "In a regular expression `.` matches any character. `evil.com` also matches `evilxcom`, which can raise false alerts."
+how = "Reported when a pattern has a `.` without escape between two letters, digits or underscores. Not reported: a dot inside `[...]`, a dot next to `*` or `+`, an escaped dot, and a pattern that already has a dropped backslash."
+fix = "Escape the dot as `\\\\.` in a normal string, or `\\.` in a raw string. For plain text, use `contains`."
+ignore = "When any character is meant at that place."
+platforms = ["sentinel_one"]
+
+[[finds]]
+language = "s1ql"
+note = "The dot also matches other characters."
+text = '''
+url.address matches 'evil.com'
+'''
+
+[[accepts]]
+language = "s1ql"
+note = "The dot is escaped."
+text = '''
+url.address matches 'evil\\.com'
+'''

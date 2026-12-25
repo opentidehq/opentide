@@ -1,0 +1,38 @@
+code = "eql_maxspan_missing"
+title = "Sequence has no time limit"
+why = "The events can be hours apart, so unrelated events are joined. Elasticsearch also keeps more half-finished sequences in memory."
+how = "Reported for a `sequence` without `with maxspan=`. A sequence with a missing event (`![`) needs `maxspan`, and that is reported as a parse error instead."
+fix = "Add `with maxspan=` with the longest time the attack can take."
+ignore = "The events really can be any time apart within the search window."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/eql"]
+
+[[finds]]
+language = "yaml"
+note = "No `maxspan`."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  index:
+    - logs-endpoint.events.*
+  query: |
+    sequence by host.id
+      [process where process.name == "cmd.exe"]
+      [network where destination.port == 445]
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The two events must be close."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  index:
+    - logs-endpoint.events.*
+  query: |
+    sequence by host.id with maxspan=1m
+      [process where process.name == "cmd.exe"]
+      [network where destination.port == 445]
+'''

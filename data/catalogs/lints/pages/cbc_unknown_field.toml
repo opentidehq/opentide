@@ -1,0 +1,22 @@
+code = "cbc_unknown_field"
+title = 'The field name looks misspelt'
+why = 'A field that Carbon Black does not have matches nothing, so the rule misses what it should find.'
+how = 'A field name of four characters or more is one or two edits from a Carbon Black Cloud process search field, and is not a field itself. Not reported: names far from every known field, names with `*`.'
+fix = 'Use the suggested field name.'
+ignore = 'Carbon Black accepts the field. Check it with `opentide validate query --live`.'
+platforms = ["carbon_black_cloud"]
+sources = ["https://developer.carbonblack.com/reference/carbon-black-cloud/platform/latest/platform-search-fields/"]
+
+[[finds]]
+language = "lucene"
+note = '`process_nmae` swaps two letters of `process_name`.'
+text = '''
+process_nmae:cmd.exe
+'''
+
+[[accepts]]
+language = "lucene"
+note = 'The field name is a known one.'
+text = '''
+process_name:cmd.exe
+'''

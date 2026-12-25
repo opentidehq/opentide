@@ -229,7 +229,8 @@ fn an_unknown_table_is_one_finding_and_a_warning_once_the_workspace_declares_its
         assert_eq!(found[0]["path"], COPY);
         assert_eq!(
             found[0]["help"],
-            "declare it once: a [[logsources]] entry with name = \"Mystery_CL\" and system = \"sentinel\" in visibility.toml"
+            "declare it once: a [[logsources]] entry with name = \"Mystery_CL\" and system = \"sentinel\" in visibility.toml \
+             (https://opentide.org/docs/cli/lint-rules/kql_unknown_table/)"
         );
         let plan = Cli::at(ws).run(&["lint", "--plan", RULE]).stdout;
         let rows: Vec<&str> = plan.lines().filter(|row| row.contains(UNKNOWN)).collect();
@@ -612,6 +613,51 @@ fn an_override_on_what_a_query_does_is_said_to_be_skipped() {
     assert!(!Cli::at(ws).run(&["lint"]).stdout.contains(line));
 }
 
+/// `lint` asks no tenant, so it says of `query_slow_measured` what it could
+/// not judge: once without a `max_runtime`, else once a platform.
+#[test]
+fn a_lint_that_needs_a_tenant_is_said_to_be_skipped() {
+    let slow = |ws: &Path| -> Vec<Value> {
+        let (code, report) = lint(ws, &[]);
+        assert_eq!(code, 0, "{report}");
+        let skipped = report["skipped"].as_array().unwrap().clone();
+        let of = |entry: &Value| entry["codes"] == json!(["query_slow_measured"]);
+        skipped.into_iter().filter(of).collect()
+    };
+    let scratch = workspace("");
+    assert_eq!(
+        slow(scratch.path()),
+        [json!({
+            "codes": ["query_slow_measured"],
+            "needs": "max_runtime",
+            "reason": "`[queries] max_runtime` is not set in lint.toml, so no run is too long",
+        })]
+    );
+    let scratch = workspace("[queries]\nmax_runtime = \"30s\"\n");
+    let ws = scratch.path();
+    let reason = "`opentide validate query --live` and `opentide backtest` compare each run they \
+                  measure with `max_runtime`";
+    assert_eq!(
+        slow(ws),
+        [json!({
+            "codes": ["query_slow_measured"],
+            "platform": "sentinel",
+            "needs": "tenant",
+            "reason": reason,
+            "blocks": 1,
+        })]
+    );
+    let line = format!("skipped: query_slow_measured on sentinel: {reason}\n");
+    let said = Cli::at(ws).run(&["--verbose", "lint"]).stdout;
+    assert!(said.contains(&line), "{said}");
+    for off in [
+        "[codes]\nquery_slow_measured = \"off\"\n",
+        "[queries]\nenabled = false\n",
+    ] {
+        assert!(slow(workspace(off).path()).is_empty(), "{off}");
+    }
+}
+
 #[test]
 fn the_plan_says_the_level_of_each_lint_and_why() {
     let scratch = workspace(&format!(
@@ -641,6 +687,11 @@ fn the_plan_says_the_level_of_each_lint_and_why() {
         "advisory [codes] performance"
     );
     assert_eq!(row("filename_mismatch").unwrap(), "warning default");
+    // One that a tenant's answer is judged by.
+    assert_eq!(
+        row("query_slow_measured").unwrap(),
+        "advisory [codes] performance"
+    );
     assert_eq!(
         row("metadata_recommended").unwrap(),
         "off [metadata] enabled"
@@ -777,7 +828,10 @@ fn two_rules_with_one_query_are_a_copy_on_a_tenant_they_share() {
         finding["message"],
         "another rule runs the same query on Microsoft Sentinel: the alerts come twice, or a copy was not changed"
     );
-    assert_eq!(finding["help"], "fix the copy, or keep one of the rules");
+    assert_eq!(
+        finding["help"],
+        "fix the copy, or keep one of the rules (https://opentide.org/docs/cli/lint-rules/query_copied/)"
+    );
     let mut both = vec![COPY, RULE];
     both.sort_unstable();
     assert_eq!(paths(finding), both);

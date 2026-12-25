@@ -21,6 +21,7 @@
 //! - [`level`]: the level of a lint's finding, from the catalogue and the file;
 //! - [`resolver`]: the level of a finding, for every host;
 //! - [`lints`]: the catalogue of lints;
+//! - [`pages`]: the documentation page of each lint;
 //! - [`allow`]: the comment that accepts one finding of a lint;
 //! - [`lint`]: `lint.toml`, its `[lint]` tables checked in a fixed order.
 //!
@@ -43,6 +44,7 @@ pub mod lints;
 pub mod merge;
 pub mod models;
 pub mod modifiers;
+pub mod pages;
 pub mod repr;
 pub mod resolve;
 pub mod resolver;

@@ -1,0 +1,22 @@
+code = "lucene_unescaped_slash"
+title = 'A slash starts a regular expression'
+why = 'A `/` in a path is read as the start or end of a pattern. The value splits into separate parts and matches other events than you meant.'
+how = 'A `/.../` pattern touches other text, as in `path:/var/log`. Not reported: a slash written as `\/`, a value in quotes, and a pattern that stands alone. An unclosed pattern is a syntax error.'
+fix = 'Write each slash as `\/`, or put the value in quotes.'
+ignore = 'Never. Escape the slash or quote the value.'
+platforms = ["elastic", "graylog", "carbon_black_cloud"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query"]
+
+[[finds]]
+language = "lucene"
+note = '`/var/` is read as a pattern.'
+text = '''
+file.path:/var/log
+'''
+
+[[accepts]]
+language = "lucene"
+note = 'The slashes are escaped.'
+text = '''
+file.path:\/var\/log
+'''

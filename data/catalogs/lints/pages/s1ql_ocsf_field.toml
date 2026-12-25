@@ -1,0 +1,21 @@
+code = "s1ql_ocsf_field"
+title = "An OCSF field looks misspelled"
+why = "OCSF fixes its attribute names. A misspelled path never matches a normalised event."
+how = "Reported as a hint when a dotted path is one small edit from an OCSF attribute path. Not reported: paths far from every attribute, names without a dot, and paths under SentinelOne's own fields such as `src` or `event`."
+fix = "Write the attribute that the message suggests."
+ignore = "When the field comes from the producer's own data and has this name."
+platforms = ["sentinel_one"]
+
+[[finds]]
+language = "s1ql"
+note = "`usr` should be `user`."
+text = '''
+actor.usr.name = 'alice'
+'''
+
+[[accepts]]
+language = "s1ql"
+note = "The path is an OCSF attribute."
+text = '''
+actor.user.name = 'alice'
+'''

@@ -1,0 +1,22 @@
+code = "spl_unknown_function"
+title = 'The function is not a known one'
+why = 'Splunk refuses a search with a function it does not have, so the rule does not run.'
+how = 'An `eval` or `where` calls a function that is not known. This is a warning, because a newer Splunk may have it. It is an error that `opentide validate` reports for a near miss of a known name, for a `stats` aggregate used in `eval` or `where`, and for `not(` written without a space.'
+fix = 'Correct the name. Compute an aggregate with `stats` or `eventstats` first.'
+ignore = 'Your Splunk version has the function and you have run the search there.'
+platforms = ["splunk"]
+sources = ["https://docs.splunk.com/Documentation/Splunk/latest/SearchReference"]
+
+[[finds]]
+language = "spl"
+note = '`eval` has no function of this name.'
+text = '''
+index=main | eval name=basename(process) | table name
+'''
+
+[[accepts]]
+language = "spl"
+note = '`replace` is a function of `eval`.'
+text = '''
+index=main | eval name=replace(process, "^.*/", "") | table name
+'''

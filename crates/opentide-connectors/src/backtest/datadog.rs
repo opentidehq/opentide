@@ -134,6 +134,7 @@ use crate::datadog::{DEFAULT_RATE_LIMIT_WAIT, MAX_RATE_LIMITED, PLATFORM, base_u
 use crate::error::ConnectorError;
 use crate::pace::{Clock as WaitClock, Pacer};
 use crate::retry::{Attempt, RetryPolicy};
+use crate::run_time::{self, Total};
 use crate::transport::{Method, Request};
 
 /// What this file's code must not contain: the names of the platform's write
@@ -765,10 +766,13 @@ struct Reply {
     partial: bool,
     /// `meta.page.after`: the cursor of the next page.
     after: Option<String>,
+    /// `meta.elapsed`.
+    run_time: Option<Duration>,
 }
 
 /// The reply in `answer`'s `200`, by the fields the API documents; `None`
 /// when it is not an object with `data`, or its cursor can't be read.
+// unproved(pending #5281)
 fn reply_of(answer: &Answer) -> Option<Reply> {
     let value: Value = answer.read()?;
     let data = value.get("data")?.as_object()?;
@@ -783,6 +787,7 @@ fn reply_of(answer: &Answer) -> Option<Reply> {
         timed_out: status == Some("timeout"),
         partial,
         after: crate::completeness::datadog_cursor(&value)?,
+        run_time: run_time::datadog(&value),
     })
 }
 
@@ -837,6 +842,8 @@ struct ChunkRead {
     extent: Extent,
     /// More points than the room left were there: no chunk after it is read.
     capped: bool,
+    /// How long its pages ran, together.
+    run_time: Total,
 }
 
 /// What reading one chunk came to.
@@ -907,6 +914,7 @@ fn pointer_escape(name: &str) -> String {
 
 impl DatadogBacktest {
     /// One chunk of a timeseries query: its pages, the cursor followed.
+    // unproved(pending #5281)
     #[expect(clippy::too_many_arguments, reason = "one request's parts, each named")]
     async fn series_chunk(
         &self,
@@ -923,6 +931,7 @@ impl DatadogBacktest {
             points: Vec::new(),
             extent: Extent::whole(),
             capped: false,
+            run_time: Total::new(),
         };
         // One part, read to its end by the page that names no next: a stop
         // before it (a cut page, the cap, the last page allowed) is a cut.
@@ -960,6 +969,7 @@ impl DatadogBacktest {
             }
             let reply = reply_of(&answer).ok_or_else(|| unreadable(&tenant, "count query"))?;
             let (mut points, before) = points_of(&reply, facets, window, &tenant, &mut seen)?;
+            read.run_time.add(reply.run_time);
             read.points.append(&mut points);
             read.capped = read.points.len() > room;
             read.points.truncate(room);
@@ -982,6 +992,7 @@ impl DatadogBacktest {
     }
 
     /// The points of `query` over `span`, chunk by chunk, in time order.
+    // unproved(pending #5281)
     async fn series(
         &self,
         cx: TenantContext<'_>,
@@ -990,12 +1001,12 @@ impl DatadogBacktest {
         chunk: Duration,
         interval: &str,
         facets: &[String],
-    ) -> Result<(Vec<Point>, Extent), ConnectorError> {
+    ) -> Result<(Vec<Point>, Extent, Total), ConnectorError> {
         let keys = Keys::of(cx)?;
         // A span with no width holds no event: nothing to ask, and Datadog
         // would answer a window of `from == to` with a refusal.
         if span.end <= span.start {
-            return Ok((Vec::new(), Extent::whole()));
+            return Ok((Vec::new(), Extent::whole(), Total::of(None)));
         }
         let tenant = cx.tenant.label.tenant.clone();
         let mut points = Vec::<Point>::new();
@@ -1003,6 +1014,7 @@ impl DatadogBacktest {
         let cap = self.cap;
         let parts = chunks(span, chunk);
         let mut held = Parts::new(parts.len());
+        let mut run_time = Total::new();
         for part in parts {
             let room = cap.saturating_sub(points.len());
             match self
@@ -1011,11 +1023,13 @@ impl DatadogBacktest {
             {
                 Chunk::Cut(status) => {
                     held.add(Extent::cut());
+                    run_time.add(None);
                     cut = status;
                 }
                 Chunk::Read(mut read) => {
                     answered = true;
                     held.add(read.extent);
+                    run_time.add(read.run_time.get());
                     points.append(&mut read.points);
                     if read.capped {
                         break;
@@ -1027,9 +1041,10 @@ impl DatadogBacktest {
             return Err(no_counts(&tenant, cut, "count query"));
         }
         points.sort_by_key(|point| point.at);
-        Ok((points, held.extent()))
+        Ok((points, held.extent(), run_time))
     }
 
+    // unproved(pending #5281)
     async fn bins_of(
         &self,
         cx: TenantContext<'_>,
@@ -1044,7 +1059,7 @@ impl DatadogBacktest {
             )
         })?;
         let chunk = chunk_length(request.chunk_hint, request.bin);
-        let (points, extent) = self
+        let (points, extent, run_time) = self
             .series(
                 cx,
                 &request.text,
@@ -1065,9 +1080,11 @@ impl DatadogBacktest {
                 .collect(),
             truncated: extent.truncated(),
             partial: extent.partial(),
+            run_time: run_time.get(),
         })
     }
 
+    // unproved(pending #5281)
     async fn rows_of(
         &self,
         cx: TenantContext<'_>,
@@ -1077,7 +1094,7 @@ impl DatadogBacktest {
         refuse_ingest(&tenant, request.clock)?;
         let interval = interval_text(ROW_INTERVAL).unwrap_or_default();
         let chunk = chunk_length(request.chunk_hint, ROW_INTERVAL);
-        let (points, extent) = self
+        let (points, extent, run_time) = self
             .series(
                 cx,
                 &request.text,
@@ -1094,6 +1111,7 @@ impl DatadogBacktest {
                 .collect(),
             truncated: extent.truncated(),
             partial: extent.partial(),
+            run_time: run_time.get(),
         })
     }
 

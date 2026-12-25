@@ -4709,3 +4709,151 @@ fn a_403_on_the_retention_request_is_no_reason_to_replay() {
     let (rows, _, _, native) = fake.calls();
     assert_eq!((rows, native), (0, 1), "no replay was tried");
 }
+
+// ---- the run time -------------------------------------------------------
+
+/// The rows of `fake`, each query having run for as many seconds as `seconds`
+/// says for its number; none past its end.
+fn timed(mut fake: Fake, seconds: &'static [u64]) -> Fake {
+    let answer = fake.rows;
+    fake.rows = Box::new(move |n, request| {
+        Ok(Rows {
+            run_time: seconds.get(n).copied().map(Duration::from_secs),
+            ..answer(n, request)?
+        })
+    });
+    fake
+}
+
+const fn seconds(count: u64) -> Option<Duration> {
+    Some(Duration::from_secs(count))
+}
+
+/// One query over many runs of the rule is not a run of it: its time says
+/// nothing of how long the rule takes on the tenant.
+#[test]
+fn a_folded_replay_has_no_run_time() {
+    let fake = timed(fake_of(THREE_DAYS), &[90]);
+    let rig = Rig::new("run-time-folded");
+    let measured = run_all(&fake, &rig, &folded_one(14), None, &NoCache).unwrap();
+    assert_eq!(measured.alerts, 3);
+    assert_eq!(measured.slowest_run, None);
+}
+
+#[test]
+fn the_slowest_of_the_runs_replayed_one_by_one_is_the_run_time() {
+    let rig = Rig::new("run-time-runs");
+    let fake = timed(sampled_fake(), &[3, 9, 4]);
+    let measured = run_with(
+        &fake,
+        &rig,
+        &two_run_fallback(),
+        None,
+        &NoCache,
+        &at_run_time,
+    )
+    .unwrap();
+    assert_eq!(measured.slowest_run, seconds(9));
+}
+
+#[test]
+fn a_run_replayed_as_a_count_has_its_run_time_too() {
+    for (run, expected) in [(Some((0, 0)), seconds(7)), (None, None)] {
+        let mut fake = Fake::new(limits(5, None, 500_000));
+        fake.bins = Box::new(|_, _| {
+            Ok(Bins {
+                run_time: seconds(7),
+                ..Bins::default()
+            })
+        });
+        let rig = Rig::new("run-time-bins");
+        let rows = rows_request("2026-11-20T00:00:00Z", "2026-11-21T00:00:00Z");
+        let mut counted = plan(
+            PlanKind::RunByRun,
+            Fidelity::Replayed,
+            vec![PlannedQuery {
+                request: PlannedRequest::Bins(BinsRequest {
+                    scope: rows.scope,
+                    text: rows.text,
+                    language: rows.language,
+                    span: rows.span,
+                    columns: rows.columns,
+                    chunk_hint: None,
+                    bin: Duration::from_mins(5),
+                    clock: Clock::Event,
+                }),
+                label: None,
+                run,
+            }],
+        );
+        counted.phases[0].runs = daily_runs(1);
+        let measured = run_all(&fake, &rig, &counted, None, &NoCache).unwrap();
+        assert_eq!(measured.slowest_run, expected, "{run:?}");
+    }
+}
+
+#[test]
+fn the_slowest_run_of_a_native_plan_is_the_longest_of_its_chunks() {
+    let fake = native_fake(|n| NativeAlerts {
+        slowest_run: [seconds(5), seconds(8), None][n],
+        ..NativeAlerts::default()
+    });
+    let rig = Rig::new("run-time-native");
+    let measured = run_all(&fake, &rig, &native_plan(3), None, &NoCache).unwrap();
+    assert_eq!(measured.slowest_run, seconds(8));
+}
+
+/// A kept measurement ran nothing now, so a slow query is not reported from it.
+#[test]
+fn a_cached_measurement_has_no_run_time() {
+    let rig = Rig::new("run-time-cached");
+    let cache = MemoryCache::new();
+    let fake = timed(sampled_fake(), &[3, 9]);
+    let measure =
+        || run_with(&fake, &rig, &two_run_fallback(), None, &cache, &at_run_time).unwrap();
+    assert_eq!(measure().slowest_run, seconds(9));
+    let kept = measure();
+    assert_eq!(kept.queries_sent, 0);
+    assert_eq!(kept.slowest_run, None);
+}
+
+/// The self-check's runs and the fallback's are all runs of the rule: the
+/// slowest of either counts, the folded replay's (the first query) never.
+#[test]
+fn a_fallback_and_the_self_check_before_it_both_time_the_rule() {
+    for (times, expected) in [(&[90, 1, 6, 2, 3, 4][..], 6), (&[90, 1, 2, 2, 3, 8][..], 8)] {
+        let rig = Rig::new("run-time-fallback");
+        let fake = timed(disagreeing_fake(), times);
+        let measured = run_with(
+            &fake,
+            &rig,
+            &with_fallback(two_run_fallback()),
+            None,
+            &NoCache,
+            &at_run_time,
+        )
+        .unwrap();
+        assert_eq!(measured.plan, Some(PlanKind::RunByRun));
+        assert_eq!(measured.slowest_run, seconds(expected));
+    }
+}
+
+#[test]
+fn a_fallback_cut_short_still_times_the_run_it_finished() {
+    let rig = Rig::new("run-time-cut");
+    let mut fake = timed(disagreeing_fake(), &[90, 1, 1, 1, 6, 7]);
+    fake.delay = Duration::from_secs(10);
+    // The folded query and its three checks take 40 s; one run of the fallback
+    // ends in the 15 left.
+    let measured = run_with(
+        &fake,
+        &rig,
+        &with_fallback(two_run_fallback()),
+        Some(Duration::from_secs(55)),
+        &NoCache,
+        &at_run_time,
+    )
+    .unwrap();
+    assert_eq!(measured.plan, Some(PlanKind::Folded));
+    assert_eq!(measured.slowest_run, seconds(6));
+}

@@ -1,0 +1,23 @@
+code = 'cql_regex_group_under_or'
+title = 'A named group under or extracts nothing'
+why = 'The field you expect from the named group is never made. Later steps that read it get nothing.'
+how = 'A regular expression with a named group stands on its own, with no field before it, as one side of `or`. Not reported: a regular expression compared to a field, one with no named group, and one that is a step of its own.'
+fix = 'Run the regular expression as its own step, or remove the named group if you do not need the field.'
+ignore = 'You only filter with it and no step reads the group.'
+platforms = ["crowdstrike"]
+sources = ["https://library.humio.com/crowdstrike-query-language/"]
+
+[[finds]]
+language = 'cql'
+note = 'The group `space` is under `or`.'
+text = '''
+type=FOO or /disk_free=(?<space>[0-9]+)/
+'''
+
+[[accepts]]
+language = 'cql'
+note = 'The expression is a step of its own.'
+text = '''
+type=FOO
+| /disk_free=(?<space>[0-9]+)/
+'''

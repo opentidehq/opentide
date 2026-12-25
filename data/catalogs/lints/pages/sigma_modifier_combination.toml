@@ -1,0 +1,38 @@
+code = 'sigma_modifier_combination'
+title = 'Modifiers that do not work together'
+why = 'The rule is refused or matches something else than you meant. Some combinations can never match.'
+how = "The modifiers of one field conflict with each other or with its values, in a `.sigma` file or HarfangLab's block. `opentide lint` warns about milder cases, such as `all` with one value or `wide` with no `base64` after it. Cases such as `re` not written first, two comparisons or a value of the wrong type are errors that `opentide validate` reports."
+fix = 'Follow the message: change the order of the modifiers, remove one, or correct the value.'
+ignore = 'A warning such as `all` with one value changes nothing in what matches. Errors must be fixed.'
+platforms = ["harfanglab"]
+sources = ["https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html"]
+
+[[finds]]
+language = 'sigma'
+note = '`all` needs two or more values.'
+text = '''
+title: Encoded PowerShell
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLine|contains|all: -enc
+  condition: selection
+'''
+
+[[accepts]]
+language = 'sigma'
+note = 'Two values are joined by `all`.'
+text = '''
+title: Encoded PowerShell
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLine|contains|all:
+      - -enc
+      - -nop
+  condition: selection
+'''

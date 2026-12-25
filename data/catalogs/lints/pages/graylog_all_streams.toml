@@ -1,0 +1,26 @@
+code = "graylog_all_streams"
+title = 'No stream narrows the rule'
+why = """The rule searches every stream the token's user can read. It is slower, and it can alert on messages from sources you did not mean."""
+how = 'A `graylog` block sets no `streams` and no `stream_categories`, and a tenant it deploys to sets no default `streams`. Not reported: a block or tenant that names streams.'
+fix = 'Set `streams` or `stream_categories` on the block, or default `streams` on the tenant.'
+ignore = 'The rule has to search every stream, such as a search for one indicator in all logs.'
+platforms = ["graylog"]
+
+[[finds]]
+language = "yaml"
+note = 'The block names no stream, and no tenant sets one.'
+text = '''
+# tenant: live
+graylog:
+  query: event_code:4625
+'''
+
+[[accepts]]
+language = "yaml"
+note = 'The rule searches one stream.'
+text = '''
+# tenant: live
+graylog:
+  query: event_code:4625
+  streams: [Windows]
+'''

@@ -1,0 +1,34 @@
+code = "technique_removed"
+title = "The technique no longer exists"
+why = "ATT&CK removes and replaces techniques. An object that names an old one drops off a coverage map of the current version."
+how = "Reads the object's own techniques: `techniques` of a rule, `threat.mitre_attack` and `objective.mitre_attack`. Not reported: a platform's own field, such as `configurations.sentinel.alert.techniques`, which follows the version that platform is on. `opentide validate` accepts the id, because an object may name a technique of an older version."
+fix = "Name the replacement, which the message gives. `opentide lint --fix` writes it when ATT&CK gives exactly one, and the editor has a quick fix. If the object already names the replacement, delete the old technique. `T0807` and `T0853` have no replacement: name the technique that describes the behaviour now, or delete them."
+ignore = "Your coverage map is pinned to an older ATT&CK version."
+
+[[finds]]
+language = "yaml"
+note = "ATT&CK replaced it with T1685."
+text = '''
+techniques:
+  - T1562.001
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The current technique."
+text = '''
+techniques:
+  - T1685
+'''
+
+[[evidence]]
+corpus = "Azure/Azure-Sentinel"
+rules = 2214
+hits = 134
+note = "A lookup, on the rules that name a technique."
+
+[[evidence]]
+corpus = "splunk/security_content"
+rules = 2238
+hits = 157
+note = "A lookup. 75 of them name T1562.001."

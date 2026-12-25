@@ -1,0 +1,22 @@
+code = "datadog_unknown_attribute"
+title = "An attribute may be missing its @"
+why = "A field without `@` is searched as a tag or a reserved attribute. If you meant a log attribute, the query does not find it."
+how = "Reported as a hint for a field name that has a dot and no `@`, such as `evt.name:`. Not reported: names without a dot, such as `service` or `env`, names with an escaped dot, and plain search words."
+fix = "Add `@` before the name."
+ignore = "When you really search a tag whose name has a dot. Escape the dot (`evt\\.name`) to say so."
+platforms = ["datadog"]
+sources = ["https://docs.datadoghq.com/logs/explorer/search_syntax/"]
+
+[[finds]]
+language = "datadog"
+note = "This searches a tag called `evt.name`."
+text = '''
+source:cloudtrail evt.name:ConsoleLogin
+'''
+
+[[accepts]]
+language = "datadog"
+note = "The `@` searches the attribute."
+text = '''
+source:cloudtrail @evt.name:ConsoleLogin
+'''

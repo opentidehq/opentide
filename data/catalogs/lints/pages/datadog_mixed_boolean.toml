@@ -1,0 +1,22 @@
+code = "datadog_mixed_boolean"
+title = "OR and AND are mixed without parentheses"
+why = "The query can match far more events than you expect. `AND`, also when written as a space, binds tighter than `OR`."
+how = "Reported when an `OR` has an `AND`, written or implied, on one of its sides without parentheses, between clauses or inside a value group. Not reported: a query with only `AND` or only `OR`, or one where parentheses group the parts."
+fix = "Add parentheses that say which parts belong together."
+ignore = "When you really mean that the `AND` part is one side of the `OR`. Parentheses say the same and remove the finding, so add them."
+platforms = ["datadog"]
+sources = ["https://docs.datadoghq.com/logs/explorer/search_syntax/"]
+
+[[finds]]
+language = "datadog"
+note = "Any log with the word `warning` matches, from every service."
+text = '''
+service:azure-service-bus status:error OR warning
+'''
+
+[[accepts]]
+language = "datadog"
+note = "The parentheses keep both statuses inside the service."
+text = '''
+service:azure-service-bus status:(error OR warning)
+'''

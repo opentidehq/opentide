@@ -1,0 +1,21 @@
+code = "s1ql_event_type_case"
+title = "An event type has the wrong case"
+why = "`event.type` and `event.category` are compared exactly. A value in the wrong case matches no event."
+how = "Reported when `=`, `==`, `!=` or `in` compares one of these fields with a documented value written in another case. Not reported: `in:anycase`, `contains`, and values that are not in the documented list."
+fix = "Copy the value with its exact case, or use `in:anycase`."
+ignore = "Only when your own data source writes the value in this case."
+platforms = ["sentinel_one"]
+
+[[finds]]
+language = "s1ql"
+note = "The documented value is `Process Creation`."
+text = '''
+event.type = 'process creation'
+'''
+
+[[accepts]]
+language = "s1ql"
+note = "The case matches."
+text = '''
+event.type = 'Process Creation'
+'''

@@ -1,0 +1,22 @@
+code = "kuery_free_text"
+title = "Value without a field"
+why = "The value is searched in every field. That is slow, and it can match text that you did not mean."
+how = "Reported for a value in KQL that names no field. In `a: x or y`, `y` has no field either. Not reported for `*`, inside a nested query, or in a `KQL()` call that sets a default field."
+fix = "Name the field, or list the values after it: `field: (x or y)`."
+ignore = "A hunt where you do not know the field."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/kql"]
+
+[[finds]]
+language = "kuery"
+note = "`powershell.exe` is not limited to `process.name`."
+text = '''
+process.name: cmd.exe or powershell.exe
+'''
+
+[[accepts]]
+language = "kuery"
+note = "Both values belong to the field."
+text = '''
+process.name: (cmd.exe or powershell.exe)
+'''

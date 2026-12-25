@@ -1,0 +1,24 @@
+code = "kql_wildcard_table"
+title = 'Every table is read'
+why = 'A `*` in place of a table name reads all tables. The query is slow and can match data you did not mean.'
+how = 'A bare `*` stands where a table name belongs, at the start of a query or in the list of `search in (...)`. Not reported: a pattern that names part of a name, such as `Sec*`, and `union *`, which is `kql_unscoped_union`.'
+fix = 'Name the tables the detection needs.'
+ignore = 'A one-time search by hand where you do not know which table holds the data.'
+platforms = ["sentinel", "microsoft_defender"]
+sources = ["https://learn.microsoft.com/en-us/kusto/query/best-practices"]
+
+[[finds]]
+language = "kql"
+note = 'The star reads every table.'
+text = '''
+*
+| where Timestamp > ago(1h)
+'''
+
+[[accepts]]
+language = "kql"
+note = 'The table is named.'
+text = '''
+DeviceProcessEvents
+| where Timestamp > ago(1h)
+'''

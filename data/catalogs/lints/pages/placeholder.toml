@@ -1,0 +1,20 @@
+code = "placeholder"
+title = 'A placeholder is still there'
+why = 'A stand-in value looks like a real choice. It is exported and shown as if you had picked it.'
+how = 'A line of the object file holds the `# opentide:placeholder` comment that `opentide new` writes.'
+fix = 'Replace the value with the real one, then delete the comment on that line.'
+ignore = 'The object is still a draft and you are not ready to choose the value.'
+
+[[finds]]
+language = "yaml"
+note = 'The description is still the stand-in.'
+text = '''
+description: Describe the detection.  # opentide:placeholder
+'''
+
+[[accepts]]
+language = "yaml"
+note = 'A real description and no comment.'
+text = '''
+description: PowerShell runs an encoded command.
+'''

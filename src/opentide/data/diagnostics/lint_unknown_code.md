@@ -13,4 +13,4 @@ kql_unknown_tabel = "error"
 
 ## How to fix
 
-Correct the name. `opentide explain` lists every code, and [the lint page](lint.md#groups) every group. `[codes]` takes the codes of every check.
+Correct the name. `opentide explain` lists every code, and [the lint page](lint-toml.md#groups) every group. `[codes]` takes the codes of every check.

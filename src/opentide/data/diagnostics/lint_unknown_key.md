@@ -13,4 +13,4 @@ level = "warning"
 
 ## How to fix
 
-Write one of the keys the message lists. [The configuration](lint.md#configuration) says what each one does.
+Write one of the keys the message lists. [The configuration](lint-toml.md) says what each one does.

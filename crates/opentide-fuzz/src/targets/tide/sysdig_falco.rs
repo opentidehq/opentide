@@ -866,7 +866,7 @@ fn rule_hovers(text: &str, files: &[(String, String)], snapshots: Option<&Tenant
             .as_str()
             .map(str::to_owned);
         let expected = expected_hover(question, what);
-        if hover.as_deref() != Some(expected.as_str()) {
+        if !documents(hover.as_deref().unwrap_or_default(), &expected) {
             known::fail(
                 "sysdig_falco_workspace_hover",
                 &format!(
@@ -911,6 +911,25 @@ fn rule_of(question: &Question<'_>) -> (&'static str, String, String) {
         format!("{RULE_HEAD}    tenants: [{tenants}]\n    condition: {used}\n")
     };
     (what, used, rule)
+}
+
+/// Whether `hover` is the documentation `expected`, alone or with the pages of
+/// the lints reported at that place below it, and nothing else.
+fn documents(hover: &str, expected: &str) -> bool {
+    if hover == expected {
+        return true;
+    }
+    hover
+        .strip_prefix(expected.trim_end())
+        .and_then(|rest| rest.strip_prefix("\n\n---\n\n"))
+        .is_some_and(|pages| {
+            pages.split("\n---\n\n").all(|page| {
+                page.strip_prefix("# ")
+                    .and_then(|page| page.lines().next())
+                    .and_then(opentide_schema::configuration::pages::markdown)
+                    .is_some_and(|text| text == page)
+            })
+        })
 }
 
 /// What the hover over `question`'s name, a `what` (macro or list), says: its
@@ -1081,6 +1100,27 @@ fn position(text: &str, offset: usize) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hover_is_the_documentation_with_nothing_but_pages_below() {
+        let page = |code: &str| opentide_schema::configuration::pages::markdown(code).unwrap();
+        let (one, two) = (page("falco_value_type"), page("falco_no_evttype"));
+        assert!(documents("the list", "the list"));
+        assert!(documents(&format!("the list\n\n---\n\n{one}"), "the list"));
+        assert!(documents(
+            &format!("the list\n\n---\n\n{one}\n---\n\n{two}"),
+            "the list"
+        ));
+        for wrong in [
+            "another list".to_owned(),
+            "the list and more".to_owned(),
+            "the list\n\n---\n\n# falco_value_type\n\nother text\n".to_owned(),
+            format!("the list\n\n---\n\n{one}\n---\n\nnot a page"),
+            one.clone(),
+        ] {
+            assert!(!documents(&wrong, "the list"), "{wrong}");
+        }
+    }
 
     #[test]
     fn a_position_counts_utf16_units_on_its_line() {

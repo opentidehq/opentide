@@ -1,0 +1,35 @@
+code = "google_secops_rule_id_literal"
+title = "A rule matched by its id"
+why = "A rule id is different on every instance and changes when the rule is created again, so the rule stops matching."
+how = "A line of `events` or `condition` compares `detection.detection.rule_id` with a literal `ru_` id."
+fix = "Compare `detection.detection.rule_name` with the producing rule's name."
+ignore = "Never. The id is not stable."
+platforms = ["google_secops"]
+
+[[finds]]
+language = "yaml"
+note = "The producing rule is named by its id."
+text = '''
+google_secops:
+  status: PRODUCTION
+  events: |
+    $d.detection.detection.rule_id = "ru_cfc80c6b-f918-42ed-8d5c-9518c13586c1"
+  outcome: |
+    $risk_score = 50
+  condition: |
+    $d
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The producing rule is named by its name."
+text = '''
+google_secops:
+  status: PRODUCTION
+  events: |
+    $d.detection.detection.rule_name = "password_spray"
+  outcome: |
+    $risk_score = 50
+  condition: |
+    $d
+'''

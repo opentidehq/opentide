@@ -42,7 +42,7 @@ exit: 1
       ],
       "fix": null,
       "group": "hygiene",
-      "help": "add the missing keys under metadata",
+      "help": "add the missing keys under metadata (https://opentide.org/docs/cli/lint-rules/metadata_recommended/)",
       "level_from": "default",
       "line": 2,
       "message": "Recommended metadata missing: author, organisation",
@@ -64,7 +64,7 @@ exit: 1
       ],
       "fix": null,
       "group": "hygiene",
-      "help": "add the missing keys under metadata",
+      "help": "add the missing keys under metadata (https://opentide.org/docs/cli/lint-rules/metadata_recommended/)",
       "level_from": "default",
       "line": 2,
       "message": "Recommended metadata missing: author, organisation",
@@ -86,7 +86,7 @@ exit: 1
       ],
       "fix": null,
       "group": "hygiene",
-      "help": "add the missing keys under metadata",
+      "help": "add the missing keys under metadata (https://opentide.org/docs/cli/lint-rules/metadata_recommended/)",
       "level_from": "default",
       "line": 2,
       "message": "Recommended metadata missing: author, organisation",
@@ -108,7 +108,7 @@ exit: 1
       ],
       "fix": null,
       "group": "hygiene",
-      "help": null,
+      "help": "https://opentide.org/docs/cli/lint-rules/recommended_field_missing/",
       "level_from": "default",
       "line": 1,
       "message": "Recommended field missing: response",
@@ -130,7 +130,7 @@ exit: 1
       ],
       "fix": null,
       "group": "hygiene",
-      "help": null,
+      "help": "https://opentide.org/docs/cli/lint-rules/recommended_field_missing/",
       "level_from": "default",
       "line": 1,
       "message": "Recommended field missing: response",
@@ -151,7 +151,7 @@ exit: 1
       "field_path": [],
       "fix": null,
       "group": "hygiene",
-      "help": "rename it to detections/rules/suspicious-lsass-access.yaml",
+      "help": "rename it to detections/rules/suspicious-lsass-access.yaml (https://opentide.org/docs/cli/lint-rules/filename_mismatch/)",
       "level_from": "default",
       "line": 1,
       "message": "Filename \"custom-folder-rule.yaml\" does not match slugify(name)=\"suspicious-lsass-access\"",
@@ -172,7 +172,15 @@ exit: 1
   "ok": false,
   "path": "<WS>",
   "schema_version": 1,
-  "skipped": [],
+  "skipped": [
+    {
+      "codes": [
+        "query_slow_measured"
+      ],
+      "needs": "max_runtime",
+      "reason": "`[queries] max_runtime` is not set in lint.toml, so no run is too long"
+    }
+  ],
   "status": "failed",
   "summary": {
     "advisories": 0,

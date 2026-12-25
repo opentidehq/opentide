@@ -1,0 +1,22 @@
+code = "lucene_escape"
+title = 'A backslash is dropped'
+why = 'Lucene removes a single backslash, so a Windows path is searched without it and matches nothing.'
+how = 'A quoted value has a single backslash before a letter or digit. `\u` without four hex digits, and a value that ends in a lone backslash, are errors: the platform refuses the query and `opentide validate` reports them.'
+fix = 'Write `\\` for one literal backslash.'
+ignore = 'Never. The backslash does nothing, so remove it or double it.'
+platforms = ["elastic", "graylog", "carbon_black_cloud"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query"]
+
+[[finds]]
+language = "lucene"
+note = 'The search is for `C:WindowsSystem32`.'
+text = '''
+process.executable:"C:\Windows\System32"
+'''
+
+[[accepts]]
+language = "lucene"
+note = 'Each backslash is doubled.'
+text = '''
+process.executable:"C:\\Windows\\System32"
+'''

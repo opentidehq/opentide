@@ -1,0 +1,34 @@
+code = "eql_expression_depth"
+title = "EQL condition nested too deeply"
+why = "Recent Elasticsearch versions reject the query, so the rule stops working when you upgrade."
+how = "Reported when brackets plus chains of `not`, `-` or `+` nest more than 250 levels. Elasticsearch 8.19.17 and later, 9.3.5 and later, 9.4.3 and later, and 9.5 reject it. Older versions accept it."
+fix = "Remove the extra brackets, or use `in` or a list after `:` instead of a long condition."
+ignore = "All your clusters are on a version that accepts it, and you do not plan to upgrade."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/eql"]
+
+[[finds]]
+language = "yaml"
+note = "251 brackets around one condition."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  index:
+    - logs-endpoint.events.*
+  query: |
+    process where (((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((process.name == "a")))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+'''
+
+[[accepts]]
+language = "yaml"
+note = "A list keeps the condition flat."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  index:
+    - logs-endpoint.events.*
+  query: |
+    process where process.name in ("cmd.exe", "powershell.exe")
+'''

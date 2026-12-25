@@ -1,0 +1,33 @@
+code = "yara_meta_missing"
+title = "No scan context"
+why = "The agent receives the rule without being told where to scan, so it may not scan where you expect."
+how = "A rule that is not `private` has no `context` in its `meta` section. In the decomposed form, an empty `meta.context` list is the same case."
+fix = "Add `context` to the `meta` section, such as `file`, `memory` or `file,memory`."
+ignore = "You have checked that the agent's default is what you want."
+platforms = ["harfanglab"]
+
+[[finds]]
+language = "yara"
+note = "The rule has no meta section."
+text = '''
+rule Cmd_String {
+  strings:
+    $a = "cmd.exe /c whoami" ascii
+  condition:
+    $a
+}
+'''
+
+[[accepts]]
+language = "yara"
+note = "The rule says to scan files."
+text = '''
+rule Cmd_String {
+  meta:
+    context = "file"
+  strings:
+    $a = "cmd.exe /c whoami" ascii
+  condition:
+    $a
+}
+'''

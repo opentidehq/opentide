@@ -1,0 +1,22 @@
+code = "datadog_calculated_field_in_rule"
+title = "A rule uses a calculated field"
+why = "Calculated fields (`#name`) exist only in the Log Explorer. In a real-time detection rule the clause never matches."
+how = "Reported for a `#name` field in the query of a detection rule. Not reported: `.datadog` files and hunts, where Log Explorer syntax is allowed."
+fix = "Search the attribute that the calculated field is made from. For a tag, write it without `#`, such as `env:prod`."
+ignore = "Never for a real-time detection rule, because the clause cannot match there."
+platforms = ["datadog"]
+sources = ["https://docs.datadoghq.com/logs/explorer/calculated_fields/"]
+
+[[finds]]
+language = "datadog"
+note = "The rule has no `duration_ms` calculated field."
+text = '''
+service:api #duration_ms:>500
+'''
+
+[[accepts]]
+language = "datadog"
+note = "The query reads the log's own attribute."
+text = '''
+service:api @duration:>500000000
+'''

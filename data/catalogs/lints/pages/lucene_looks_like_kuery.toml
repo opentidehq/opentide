@@ -1,0 +1,22 @@
+code = "lucene_looks_like_kuery"
+title = 'The query reads like Kibana KQL'
+why = 'Lucene reads KQL syntax differently, so the rule searches for something else than you wrote.'
+how = 'The query shows two or more signs of KQL: lower-case `and`, `or` or `not`; comparisons such as `bytes >= 10`; a leading `not`; or text that only KQL can read. One sign alone is not reported under this code.'
+fix = 'Set `language: kuery` on the rule, or rewrite the query in Lucene.'
+ignore = 'You mean the query as Lucene and have checked the matches. Fix the other findings on the query first.'
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query"]
+
+[[finds]]
+language = "lucene"
+note = 'Lower-case operators and a spaced comparison are KQL.'
+text = '''
+process.name:cmd.exe and network.bytes >= 1000
+'''
+
+[[accepts]]
+language = "lucene"
+note = 'The query is written in Lucene.'
+text = '''
+process.name:cmd.exe AND network.bytes:>=1000
+'''

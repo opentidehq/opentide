@@ -1,0 +1,42 @@
+code = "microsoft_defender_impacted_asset_identifier"
+title = 'The device or user is not identified'
+why = 'Defender may not know which device or user the alert is about.'
+how = 'A `hosts` or `accounts` mapping has no strong identifier. `device_id`, `name`, `upn`, `sid` or `aad_user_id` can be one, and so can some pairs, such as an account `name` with `nt_domain`. An account `name` alone is reported. The rule still deploys, and `opentide validate` reports it too, as a warning.'
+fix = 'Add a strong identifier and return its column from the query, such as `upn: AccountUpn`.'
+ignore = 'No strong identifier exists in the data, and a plain name is enough for your analysts.'
+platforms = ["microsoft_defender"]
+sources = ["https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules"]
+
+[[finds]]
+language = "yaml"
+note = 'An account name alone can belong to many users.'
+text = '''
+microsoft_defender:
+  status: PRODUCTION
+  schedule:
+    frequency: 1H
+  query: |
+    DeviceProcessEvents
+    | where FileName =~ "powershell.exe"
+    | project Timestamp, ReportId, DeviceId, AccountName
+  entities:
+    accounts:
+      - name: AccountName
+'''
+
+[[accepts]]
+language = "yaml"
+note = 'The user principal name identifies the account.'
+text = '''
+microsoft_defender:
+  status: PRODUCTION
+  schedule:
+    frequency: 1H
+  query: |
+    DeviceProcessEvents
+    | where FileName =~ "powershell.exe"
+    | project Timestamp, ReportId, DeviceId, AccountUpn
+  entities:
+    accounts:
+      - upn: AccountUpn
+'''

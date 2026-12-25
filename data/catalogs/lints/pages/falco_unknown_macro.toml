@@ -1,0 +1,22 @@
+code = "falco_unknown_macro"
+title = "A macro that may not exist"
+why = "If your tenant does not define the macro, Sysdig refuses the rule. A misspelled macro name looks the same."
+how = "The condition names a macro that is not in the block's `macros`, not in the workspace's shared macros, and not in the Falco default rules. With a tenant snapshot, a macro the tenant lacks is an error that `opentide validate` reports."
+fix = "Correct the name, or define the macro in the block's `macros` or in the workspace configuration."
+ignore = "The tenant defines the macro itself, outside this repository."
+platforms = ["sysdig"]
+sources = ["https://falco.org/docs/concepts/rules/conditions/"]
+
+[[finds]]
+language = "falco"
+note = "No default rule or block defines `spawned_proces`."
+text = '''
+spawned_proces and proc.name = nc
+'''
+
+[[accepts]]
+language = "falco"
+note = "`spawned_process` is a macro of the Falco default rules."
+text = '''
+spawned_process and proc.name = nc
+'''

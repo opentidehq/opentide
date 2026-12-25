@@ -1,0 +1,22 @@
+code = "datadog_slash_regex"
+title = "A regular expression is written"
+why = "Datadog log search has no regular expressions. The value is searched as literal text, slashes included, so the rule does not match what the pattern describes."
+how = "Reported for a field value that starts and ends with `/` and has a pattern part such as `+`, `|`, `$`, `.*` or `\\d`. Not reported: paths such as `/var/log/`, and values inside quotes."
+fix = "Use the wildcards `*` and `?`, or list the values in a group."
+ignore = "When the log really holds this text with its slashes, such as a logged pattern. Quote the value to say so."
+platforms = ["datadog"]
+sources = ["https://docs.datadoghq.com/logs/explorer/search_syntax/"]
+
+[[finds]]
+language = "datadog"
+note = "Datadog looks for the slashes and dots themselves."
+text = '''
+@http.url_details.path:/admin.*/
+'''
+
+[[accepts]]
+language = "datadog"
+note = "A wildcard matches the start of the path."
+text = '''
+@http.url_details.path:\/admin*
+'''

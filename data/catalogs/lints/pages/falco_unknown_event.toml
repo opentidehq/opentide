@@ -1,0 +1,22 @@
+code = "falco_unknown_event"
+title = "An event type that does not exist"
+why = "A comparison with an event type that does not exist never matches. A misspelling silently removes events from the rule."
+how = "A value compared with `evt.type` in a `syscall` rule is not an event or system call that opentide knows. On Sysdig it is a warning, because a Sysdig agent may have event types of its own."
+fix = "Write the event type correctly. The message often suggests the closest one."
+ignore = "A Sysdig agent reports this event type, and you have checked it on a live agent."
+platforms = ["sysdig"]
+sources = ["https://falco.org/docs/concepts/rules/conditions/"]
+
+[[finds]]
+language = "falco"
+note = "`execvee` is a misspelling of `execve`."
+text = '''
+evt.type = execvee and proc.name = nc
+'''
+
+[[accepts]]
+language = "falco"
+note = "The event type exists."
+text = '''
+evt.type = execve and proc.name = nc
+'''

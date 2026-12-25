@@ -1,0 +1,27 @@
+code = "graylog_overlapping_window"
+title = 'One message alerts several times'
+why = 'Each matching message raises an event in every run that sees it. Analysts get the same alert again and again.'
+how = 'A filter has a `window` longer than `every` (5 minutes if unset), so runs search overlapping time. Not reported: a block with an `aggregation` or a `cron` schedule.'
+fix = 'Make `window` equal to `every`, or turn the filter into an aggregation.'
+ignore = 'You want the overlap to catch late messages and you accept, or suppress, the repeated events.'
+platforms = ["graylog"]
+
+[[finds]]
+language = "yaml"
+note = 'Each run of 5 minutes searches the last 15 minutes.'
+text = '''
+graylog:
+  query: event_code:4625
+  streams: [Windows]
+  schedule: {every: 5m, window: 15m}
+'''
+
+[[accepts]]
+language = "yaml"
+note = 'The window equals the interval.'
+text = '''
+graylog:
+  query: event_code:4625
+  streams: [Windows]
+  schedule: {every: 5m, window: 5m}
+'''

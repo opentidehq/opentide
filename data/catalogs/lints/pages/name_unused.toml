@@ -1,0 +1,37 @@
+code = "name_unused"
+title = "A name nothing uses"
+why = "A threshold or an exclusion list is defined, and no line reads it. The rule looks tuned and is not."
+how = "A `let` names a value and no later statement reads it. A name is read when another statement writes it, also in another `let`, in a function's body or as a table's name in a string. A comment does not read it. A column of the same name counts as a read, because the two cannot always be told apart. A `view` is also read by a pattern such as `union Up*`, by `search` and by `find`. Not reported: a query that does not parse, and one that holds definitions only."
+fix = "Put back the line that used the name, or delete the name."
+ignore = "The name is a note to the reader, or a switch for a hunt that shares the text."
+platforms = ["sentinel", "microsoft_defender"]
+
+[[finds]]
+language = "kql"
+note = "The line that used the threshold is commented out."
+text = '''
+// declared: Uploads
+let threshold = 2;
+Uploads
+| summarize Seen = count() by File
+// | where Seen > threshold
+'''
+
+[[accepts]]
+language = "kql"
+note = "The threshold is read."
+text = '''
+// declared: Uploads
+let threshold = 2;
+Uploads
+| summarize Seen = count() by File
+| where Seen > threshold
+'''
+
+[[evidence]]
+corpus = "Azure/Azure-Sentinel"
+rules = 2567
+hits = 32
+read = 20
+real = 20
+note = "All unused. In many, the line that used the name is commented out."

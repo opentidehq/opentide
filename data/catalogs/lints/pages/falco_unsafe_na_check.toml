@@ -1,0 +1,28 @@
+code = "falco_unsafe_na_check"
+title = "A missing value check that fails"
+why = "The rule cannot tell a missing value from the text `<NA>`, so it can miss events or raise false alerts."
+how = "An equality or list comparison of a `ka.` or `jevt.` field with `<NA>`. Other fields are not reported."
+fix = "Test that the field is there with `exists`, or compare with the values you expect."
+ignore = "You want to match events whose field really holds the text `<NA>`."
+platforms = ["sysdig"]
+sources = ["https://falco.org/docs/concepts/rules/conditions/"]
+
+[[finds]]
+language = "yaml"
+note = "A Kubernetes audit field is compared with `<NA>`."
+text = '''
+sysdig:
+  status: PRODUCTION
+  source: k8s_audit
+  condition: ka.user.name != <NA>
+'''
+
+[[accepts]]
+language = "yaml"
+note = "`exists` tests whether the field has a value."
+text = '''
+sysdig:
+  status: PRODUCTION
+  source: k8s_audit
+  condition: ka.user.name exists
+'''

@@ -247,8 +247,13 @@ mod lint {
         assert_eq!(
             json(&report.findings[0]),
             format!(
-                r#"{{"check":"filenames","severity":"warning","path":"objects/rules/rule-0001.yaml","yaml_line":0,"uuid":"{U1}","expected":"objects/rules/sentinel-kql-rule.yaml","message":"Filename \"rule-0001.yaml\" does not match slugify(name)=\"sentinel-kql-rule\"","code":"filename_mismatch","field_path":[],"line":1,"column":null,"end_line":1,"end_column":null,"help":"rename it to objects/rules/sentinel-kql-rule.yaml","fix":null,"explain":"opentide explain filename_mismatch","group":"hygiene","level_from":"default","assumes":[]}}"#
+                r#"{{"check":"filenames","severity":"warning","path":"objects/rules/rule-0001.yaml","yaml_line":0,"uuid":"{U1}","expected":"objects/rules/sentinel-kql-rule.yaml","message":"Filename \"rule-0001.yaml\" does not match slugify(name)=\"sentinel-kql-rule\"","code":"filename_mismatch","field_path":[],"line":1,"column":null,"end_line":1,"end_column":null,"help":"rename it to objects/rules/sentinel-kql-rule.yaml (https://opentide.org/docs/cli/lint-rules/filename_mismatch/)","fix":null,"explain":"opentide explain filename_mismatch","group":"hygiene","level_from":"default","assumes":[]}}"#
             )
+        );
+        // The text for a person shows the step alone.
+        assert_eq!(
+            report.findings[0].diagnostic.help.as_deref(),
+            Some("rename it to objects/rules/sentinel-kql-rule.yaml")
         );
         assert_eq!(report.status, LintStatus::Issues);
         let next: Vec<(&str, &str)> = report
@@ -441,7 +446,7 @@ mod lint {
         assert_eq!(
             json(&before.findings[0]),
             format!(
-                r#"{{"check":"rules","severity":"advisory","path":"objects/threats/a.yaml","yaml_line":7,"uuid":"{U1}","message":"ATT&CK removed T1562.001 (Impair Defenses: Disable or Modify Tools): use T1685 (Disable or Modify Tools)","code":"technique_removed","field_path":["threat","mitre_attack","0"],"line":8,"column":18,"end_line":8,"end_column":27,"help":"replace it with T1685","fix":{{"safe":true,"edits":[{{"line":8,"column":18,"end_line":8,"end_column":27,"replacement":"T1685"}}]}},"explain":"opentide explain technique_removed","group":"hygiene","level_from":"default","assumes":[]}}"#
+                r#"{{"check":"rules","severity":"advisory","path":"objects/threats/a.yaml","yaml_line":7,"uuid":"{U1}","message":"ATT&CK removed T1562.001 (Impair Defenses: Disable or Modify Tools): use T1685 (Disable or Modify Tools)","code":"technique_removed","field_path":["threat","mitre_attack","0"],"line":8,"column":18,"end_line":8,"end_column":27,"help":"replace it with T1685 (https://opentide.org/docs/cli/lint-rules/technique_removed/)","fix":{{"safe":true,"edits":[{{"line":8,"column":18,"end_line":8,"end_column":27,"replacement":"T1685"}}]}},"explain":"opentide explain technique_removed","group":"hygiene","level_from":"default","assumes":[]}}"#
             )
         );
         // The one with no replacement is not counted as fixable.
@@ -578,7 +583,10 @@ mod lint {
         let left = entry(&report.findings[0]);
         assert_eq!(left["fixed"], false);
         assert!(left["fix"].is_object());
-        assert_eq!(left["help"], "replace it with T1685");
+        assert_eq!(
+            left["help"],
+            "replace it with T1685 (https://opentide.org/docs/cli/lint-rules/technique_removed/)"
+        );
         // It says why, and `--fix` is not offered again.
         let why = |report: &LintReport| report.findings[0].diagnostic.notes[0].1.clone();
         assert_eq!(
@@ -834,7 +842,7 @@ mod lint {
         assert_eq!(entry(finding)["end_column"], 5);
         assert_eq!(
             entry(finding)["help"],
-            "add a name: the file name is derived from it"
+            "add a name: the file name is derived from it (https://opentide.org/docs/cli/lint-rules/name_missing/)"
         );
     }
 
@@ -861,7 +869,7 @@ mod lint {
         assert_eq!(
             json(finding),
             format!(
-                r#"{{"check":"metadata","severity":"info","path":"objects/rules/a.yaml","yaml_line":1,"uuid":"{U1}","message":"Recommended metadata missing: author, reviewed","code":"metadata_recommended","field_path":["metadata"],"line":2,"column":1,"end_line":2,"end_column":9,"help":"add the missing keys under metadata","fix":null,"explain":"opentide explain metadata_recommended","group":"hygiene","level_from":"default","assumes":[]}}"#
+                r#"{{"check":"metadata","severity":"info","path":"objects/rules/a.yaml","yaml_line":1,"uuid":"{U1}","message":"Recommended metadata missing: author, reviewed","code":"metadata_recommended","field_path":["metadata"],"line":2,"column":1,"end_line":2,"end_column":9,"help":"add the missing keys under metadata (https://opentide.org/docs/cli/lint-rules/metadata_recommended/)","fix":null,"explain":"opentide explain metadata_recommended","group":"hygiene","level_from":"default","assumes":[]}}"#
             )
         );
         // Lint's info is a note: its frame says so, its run is not a warning.
@@ -899,8 +907,12 @@ mod lint {
         assert_eq!(
             json(finding),
             format!(
-                r#"{{"check":"recommended","severity":"info","path":"objects/rules/a.yaml","yaml_line":0,"uuid":"{U1}","message":"Recommended field missing: configurations","code":"recommended_field_missing","field_path":["configurations"],"line":1,"column":1,"end_line":1,"end_column":2,"help":null,"fix":null,"explain":"opentide explain recommended_field_missing","group":"hygiene","level_from":"default","assumes":[]}}"#
+                r#"{{"check":"recommended","severity":"info","path":"objects/rules/a.yaml","yaml_line":0,"uuid":"{U1}","message":"Recommended field missing: configurations","code":"recommended_field_missing","field_path":["configurations"],"line":1,"column":1,"end_line":1,"end_column":2,"help":"https://opentide.org/docs/cli/lint-rules/recommended_field_missing/","fix":null,"explain":"opentide explain recommended_field_missing","group":"hygiene","level_from":"default","assumes":[]}}"#
             )
+        );
+        assert_eq!(
+            finding.diagnostic.help.as_deref(),
+            Some("https://opentide.org/docs/cli/lint-rules/recommended_field_missing/")
         );
         assert_eq!(finding.diagnostic.severity, Severity::Info);
         assert_eq!(report.status, LintStatus::Issues);
@@ -2306,7 +2318,7 @@ mod lint {
         );
         assert_eq!(
             entry(&report.findings[1])["help"],
-            "rename the file so its name matches the pattern R-.*"
+            "rename the file so its name matches the pattern R-.* (https://opentide.org/docs/cli/lint-rules/filename_pattern/)"
         );
         assert_eq!(report.findings[1].diagnostic.severity, Severity::Error);
         assert!(!report.checks.contains(&LintCheck::Metadata));

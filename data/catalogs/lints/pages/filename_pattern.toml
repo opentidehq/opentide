@@ -1,0 +1,24 @@
+code = "filename_pattern"
+title = 'The file name breaks your pattern'
+why = 'Your team set a form for file names, and this file does not have it.'
+how = 'Only when `lint.toml` sets `[filenames] pattern`, for all kinds or one. The whole file name without its extension must match the regular expression. Not reported without a pattern.'
+fix = 'Rename the file so it matches, or change the pattern. `--fix` cannot do this for you.'
+ignore = 'The file is a deliberate exception to your naming rule.'
+
+[[finds]]
+language = "yaml"
+note = 'The name `example` does not start with `SEN-`.'
+text = '''
+# file: objects/rules/example.yaml
+# lint.toml: filenames = { style = "none", pattern = "^SEN-.+" }
+name: Example
+'''
+
+[[accepts]]
+language = "yaml"
+note = 'The name starts as the pattern asks.'
+text = '''
+# file: objects/rules/SEN-example.yaml
+# lint.toml: filenames = { style = "none", pattern = "^SEN-.+" }
+name: Example
+'''

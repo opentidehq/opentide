@@ -1,0 +1,22 @@
+code = "falco_regex_simple"
+title = "A regex that is not needed"
+why = "A regular expression costs more than a plain comparison on every event."
+how = "A `regex` value uses no special character other than a leading `^`, a trailing `$`, or `.*` and similar at either end. A plain operator can do the same. Other expressions are not reported."
+fix = "Use `=`, `contains`, `startswith` or `endswith`."
+ignore = "The cost does not matter to you and the expression reads better."
+platforms = ["sysdig"]
+sources = ["https://falco.org/docs/concepts/rules/conditions/"]
+
+[[finds]]
+language = "falco"
+note = "The expression only tests for a substring."
+text = '''
+spawned_process and proc.cmdline regex '.*base64.*'
+'''
+
+[[accepts]]
+language = "falco"
+note = "`contains` does the same test."
+text = '''
+spawned_process and proc.cmdline contains base64
+'''

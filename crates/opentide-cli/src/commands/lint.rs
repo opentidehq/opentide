@@ -262,12 +262,13 @@ fn plan(file: &str, cx: &Context<'_>, ws: &opentide_workspace::Workspace) -> Rep
 fn skipped_text(skipped: &[Skipped]) -> String {
     let mut text = String::new();
     for entry in skipped {
-        text.push_str(&format!(
-            "skipped: override {} ({}): {}\n",
-            entry.name,
-            entry.codes.join(", "),
-            entry.reason
-        ));
+        let codes = entry.codes.join(", ");
+        let what = match entry.platform {
+            Some(platform) => format!("{codes} on {platform}"),
+            None if entry.name.is_empty() => codes,
+            None => format!("override {} ({codes})", entry.name),
+        };
+        text.push_str(&format!("skipped: {what}: {}\n", entry.reason));
     }
     text
 }

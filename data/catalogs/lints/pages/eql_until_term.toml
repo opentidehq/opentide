@@ -1,0 +1,40 @@
+code = "eql_until_term"
+title = "`until` does not work as written"
+why = "The sequence does not end where you think, so the rule gives wrong results."
+how = "Reported when `until` has `with runs` above 1, which adds copies of it as normal steps. Also reported when `until` is a missing event (`![`), for which Elasticsearch documents no behaviour."
+fix = "Remove `with runs` from the `until` step, and write it with `[`, not `![`."
+ignore = "Never. Neither form does what it says."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/eql"]
+
+[[finds]]
+language = "yaml"
+note = "`runs` on `until` adds an extra step."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  index:
+    - logs-endpoint.events.*
+  query: |
+    sequence by process.entity_id with maxspan=5m
+      [process where event.type == "start"]
+      [network where destination.port == 445]
+      until [process where event.type == "end"] with runs=2
+'''
+
+[[accepts]]
+language = "yaml"
+note = "A plain `until` step ends the sequence."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  index:
+    - logs-endpoint.events.*
+  query: |
+    sequence by process.entity_id with maxspan=5m
+      [process where event.type == "start"]
+      [network where destination.port == 445]
+      until [process where event.type == "end"]
+'''

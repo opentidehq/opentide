@@ -1,0 +1,22 @@
+code = "datadog_ocsf_value"
+title = "An OCSF value does not exist"
+why = "An OCSF `*_id` attribute holds a number from a fixed list. Any other value matches no event."
+how = "Reported for a literal that an OCSF `*_id` attribute, `class_uid`, `type_uid`, `class_name` or `category_name` cannot have. Not reported: wildcards, comparisons, ranges, the uids of a vendor's own extension, and free labels such as `@ocsf.severity`."
+fix = "Use a number that OCSF lists. Write a label such as High as its number, `4`."
+ignore = "When your pipeline writes its own values into this attribute."
+platforms = ["datadog"]
+sources = ["https://docs.datadoghq.com/security/cloud_siem/ingest_and_enrich/open_cybersecurity_schema_framework/"]
+
+[[finds]]
+language = "datadog"
+note = "OCSF has no severity 7."
+text = '''
+@ocsf.severity_id:7
+'''
+
+[[accepts]]
+language = "datadog"
+note = "4 and 5 are High and Critical."
+text = '''
+@ocsf.severity_id:(4 OR 5)
+'''

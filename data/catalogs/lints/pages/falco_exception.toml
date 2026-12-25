@@ -1,0 +1,40 @@
+code = "falco_exception"
+title = "A faulty exception"
+why = "Falco refuses a rule whose exception it cannot turn into a condition. A repeated exception name makes it unclear which one applies."
+how = "An item of `exceptions` has lists of different lengths, an unsupported comparison operator, values of the wrong shape, or a name used twice. `opentide lint` reports a repeated name. The other cases are errors that `opentide validate` reports."
+fix = "Give `fields`, `comps` and each row of `values` the same number of items, and give each exception its own name."
+ignore = "Never. Two exceptions with one name can be merged into one."
+platforms = ["sysdig"]
+sources = ["https://falco.org/docs/concepts/rules/conditions/"]
+
+[[finds]]
+language = "yaml"
+note = "Two exceptions have the same name."
+text = '''
+sysdig:
+  status: PRODUCTION
+  condition: spawned_process and proc.name = nc
+  exceptions:
+    - name: known_tools
+      fields: [proc.pname]
+      values: [[ansible]]
+    - name: known_tools
+      fields: [user.name]
+      values: [[backup]]
+'''
+
+[[accepts]]
+language = "yaml"
+note = "Each exception has its own name."
+text = '''
+sysdig:
+  status: PRODUCTION
+  condition: spawned_process and proc.name = nc
+  exceptions:
+    - name: known_parents
+      fields: [proc.pname]
+      values: [[ansible]]
+    - name: known_users
+      fields: [user.name]
+      values: [[backup]]
+'''

@@ -1,0 +1,31 @@
+code = "sysdig_list_self_reference"
+title = "A list that names itself"
+why = "The list's own name stays in the condition as a plain value. On Sysdig it can match a tenant list of the same name, or just that word."
+how = "An item of a block list is the name of that same list. Falco does not expand it. A list that names another list of the block is not reported."
+fix = "Remove the item, or name the list you meant."
+ignore = "You want Sysdig to add the tenant's list of the same name, and that list exists."
+platforms = ["sysdig"]
+
+[[finds]]
+language = "yaml"
+note = "`shells` lists itself."
+text = '''
+sysdig:
+  status: PRODUCTION
+  condition: spawned_process and proc.name in (shells)
+  lists:
+    - name: shells
+      items: [bash, zsh, shells]
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The list holds only values."
+text = '''
+sysdig:
+  status: PRODUCTION
+  condition: spawned_process and proc.name in (shells)
+  lists:
+    - name: shells
+      items: [bash, zsh]
+'''

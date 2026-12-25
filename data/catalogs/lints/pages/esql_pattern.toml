@@ -1,0 +1,32 @@
+code = "esql_pattern"
+title = "Pattern that Elasticsearch cannot read"
+why = "Elasticsearch fails the query, so the rule does not run."
+how = "Reported for a `LIKE` pattern with a backslash before anything other than `*`, `?` or a backslash, and for an `RLIKE` regular expression that Elasticsearch rejects or finds too complex. Most are errors that `opentide validate` reports too."
+fix = "For a literal backslash in `LIKE`, write it escaped in the pattern as well. A raw string in triple quotes is easiest. Correct the regular expression for `RLIKE`."
+ignore = "Never for errors: the query fails."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/esql"]
+
+[[finds]]
+language = "esql"
+note = 'Elasticsearch 9 needs too much work to compile the `&` with the long repeat.'
+text = '''
+FROM logs-* METADATA _id
+| WHERE process.command_line RLIKE "(.*-enc.*)&(.*[A-Za-z0-9+/=]{200,}.*)"
+'''
+
+[[finds]]
+language = "esql"
+note = "The escape before the dot is not allowed in `LIKE`."
+text = '''
+FROM logs-* METADATA _id
+| WHERE process.command_line LIKE "*evil\\.com*"
+'''
+
+[[accepts]]
+language = "esql"
+note = "A dot needs no escape in `LIKE`."
+text = '''
+FROM logs-* METADATA _id
+| WHERE process.command_line LIKE "*evil.com*"
+'''

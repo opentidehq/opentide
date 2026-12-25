@@ -1,0 +1,37 @@
+code = "technique_not_enterprise"
+title = "Technique is not sent to Elastic"
+why = "The deployed rule does not show this technique, so your ATT&CK coverage in Kibana is incomplete."
+how = "Reported when a technique of the rule, or one it gets through `detection_model`, belongs to the Mobile or Industrial (ICS) matrix. Elastic deploy sends only Enterprise techniques."
+fix = "Use the matching Enterprise technique, if there is one."
+ignore = "The rule is really about a mobile or industrial system. The technique stays correct in your repository."
+platforms = ["elastic"]
+
+[[finds]]
+language = "yaml"
+note = "T1398 is a Mobile technique."
+text = '''
+techniques:
+  - T1398
+configurations:
+  elastic:
+    status: PRODUCTION
+    type: query
+    language: kuery
+    query: |
+      process.name: "mimikatz.exe"
+'''
+
+[[accepts]]
+language = "yaml"
+note = "T1003 is an Enterprise technique."
+text = '''
+techniques:
+  - T1003
+configurations:
+  elastic:
+    status: PRODUCTION
+    type: query
+    language: kuery
+    query: |
+      process.name: "mimikatz.exe"
+'''

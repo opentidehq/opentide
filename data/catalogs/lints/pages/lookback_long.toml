@@ -1,0 +1,37 @@
+code = "lookback_long"
+title = "Look-back longer than an hour"
+why = "In Elastic the look-back is added to the interval. Each run searches the same hours again, which costs time and can repeat alerts."
+how = "Reported when `scheduling.lookback` of an Elastic rule is longer than one hour. It is not the whole time window as in Sentinel: the rule already searches the interval."
+fix = "Set `lookback` to the delay you expect for late data, for example `5m`. To search a long time, raise `interval`."
+ignore = "Your data really arrives hours late."
+platforms = ["elastic"]
+
+[[finds]]
+language = "yaml"
+note = "Each run searches the last two hours again."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: query
+  language: kuery
+  scheduling:
+    interval: 5m
+    lookback: 2h
+  query: |
+    process.name: "mimikatz.exe"
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The overlap covers a short delay."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: query
+  language: kuery
+  scheduling:
+    interval: 5m
+    lookback: 10m
+  query: |
+    process.name: "mimikatz.exe"
+'''

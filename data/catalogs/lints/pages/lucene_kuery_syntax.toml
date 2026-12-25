@@ -1,0 +1,22 @@
+code = "lucene_kuery_syntax"
+title = 'A comparison is written like KQL'
+why = 'Lucene searches for the `>=` sign as text, so the rule does not compare any number and does not do what you meant.'
+how = 'A word is followed by `<`, `<=`, `>` or `>=` with spaces, as in `bytes >= 100`. Not reported: the Lucene form `bytes:>=100` and ranges in brackets.'
+fix = 'Write `field:>=100`. Carbon Black Cloud does not read that form, so write `field:[100 TO *]` there.'
+ignore = 'Never. The query does not do a comparison as written.'
+platforms = ["elastic", "graylog", "carbon_black_cloud"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query"]
+
+[[finds]]
+language = "lucene"
+note = 'The `>=` is a search term here.'
+text = '''
+event.code:4625 AND winlog.logon.failure_count >= 10
+'''
+
+[[accepts]]
+language = "lucene"
+note = 'A range in brackets compares the number.'
+text = '''
+event.code:4625 AND winlog.logon.failure_count:[10 TO 1000]
+'''

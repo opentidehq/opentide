@@ -1,0 +1,25 @@
+code = "esql_unavailable"
+title = "Not available on every Elasticsearch version"
+why = "A cluster that lacks this command or function rejects the query or reads it differently."
+how = "Reported for a command, function or form that your tenants' version does not have. Without a known version, forms that 8.19 lacks are reported, and forms in technical preview get a softer note. A function that exists only in snapshot builds is an error that `opentide validate` reports too."
+fix = "Use a form that your version supports, upgrade, or set the version on the tenant."
+ignore = "All your clusters support it. It is better to set that version on the tenant, which removes the finding."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/esql"]
+
+[[finds]]
+language = "esql"
+note = "`CHANGE_POINT` is not in 8.19."
+text = '''
+FROM logs-*
+| STATS events = COUNT(*) BY bucket = BUCKET(@timestamp, 1 hour)
+| CHANGE_POINT events ON bucket
+'''
+
+[[accepts]]
+language = "esql"
+note = "`STATS` works on every release."
+text = '''
+FROM logs-*
+| STATS events = COUNT(*) BY bucket = BUCKET(@timestamp, 1 hour)
+'''

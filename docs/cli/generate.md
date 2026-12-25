@@ -208,7 +208,7 @@ CVE, GHSA and GCVE identifiers are accepted. `GCVE-0-2024-3094` is looked up as 
 
 `generate templates` writes a YAML template per object kind and per enabled platform. Required keys are live. Optional keys are commented, and ready to uncomment.
 
-The keys that [`lint`](./lint.md#templates-follow-required) requires are live too.
+The keys that [`lint`](./lint-toml.md#templates-follow-required) requires are live too.
 
 `generate schemas` writes one JSON Schema per revision (`rule.1.1.schema.json`) and a router, `opentide.schema.json`. Point your editor at the router, which picks the revision from `metadata.schema`. See [Schema revision](../usage/concepts/schema-revision.md).
 

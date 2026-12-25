@@ -5185,7 +5185,7 @@ pub mod codes {
         DATADOG_MIXED_BOOLEAN = "datadog_mixed_boolean"
             => "A Datadog search puts OR beside an AND, written or implied, without parentheses: AND binds tighter, so the AND group is one operand of the OR.";
         DATADOG_LOWERCASE_OPERATOR = "datadog_lowercase_operator"
-            => "A lower-case `and`, `or` or `not` stands between field clauses or in a value group, where Datadog reads it as a search term, not an operator.";
+            => "A lower-case `and`, `or` or `not` stands between field clauses or in a value group, or a `not` before the first of them, where Datadog reads it as a search term, not an operator.";
         DATADOG_CURLY_QUOTE = "datadog_curly_quote"
             => "A Datadog search holds a curly quote, which is not a quote: the words around it are searched as separate terms.";
         DATADOG_WILDCARD_IN_PHRASE = "datadog_wildcard_in_phrase"

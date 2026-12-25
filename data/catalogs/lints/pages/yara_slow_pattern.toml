@@ -1,0 +1,36 @@
+code = "yara_slow_pattern"
+title = "A string that scans slowly"
+why = "The scan of every file or process takes longer, which costs CPU on each endpoint."
+how = "A string has no distinctive run of 2 to 4 bytes that the engine can search for first, or a regular expression contains an unlimited `.*`, `.+` or `.{x,}`."
+fix = "Make the string longer or more specific, and give a regex repeat an upper bound, such as `.{0,100}`."
+ignore = "The rule runs rarely or on few files, and no better string exists."
+platforms = ["harfanglab", "bitdefender"]
+sources = ["https://virustotal.github.io/yara-x/"]
+
+[[finds]]
+language = "yara"
+note = "The regex has an unlimited repeat."
+text = '''
+rule Download_Cradle {
+  meta:
+    context = "file"
+  strings:
+    $a = /powershell.*DownloadString/ ascii
+  condition:
+    $a
+}
+'''
+
+[[accepts]]
+language = "yara"
+note = "The repeat has an upper bound."
+text = '''
+rule Download_Cradle {
+  meta:
+    context = "file"
+  strings:
+    $a = /powershell.{0,100}DownloadString/ ascii
+  condition:
+    $a
+}
+'''

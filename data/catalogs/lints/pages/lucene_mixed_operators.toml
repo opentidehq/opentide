@@ -1,0 +1,22 @@
+code = "lucene_mixed_operators"
+title = 'AND and OR are mixed without parentheses'
+why = 'Lucene does not group `AND` before `OR`. The query matches a different set of events than it reads like, so the rule can miss attacks or fire on normal events.'
+how = '`AND` and `OR` stand at the same level of the query. Not reported: each level that uses only one of them, such as when parentheses group the other.'
+fix = 'Add parentheses around each group.'
+ignore = 'Never. Write the parentheses, because the meaning without them is rarely the intended one.'
+platforms = ["elastic", "graylog", "carbon_black_cloud"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query"]
+
+[[finds]]
+language = "lucene"
+note = '`a OR b AND c` requires both `b` and `c`.'
+text = '''
+process.name:cmd.exe OR process.name:powershell.exe AND user.name:admin
+'''
+
+[[accepts]]
+language = "lucene"
+note = 'The parentheses say what belongs together.'
+text = '''
+(process.name:cmd.exe OR process.name:powershell.exe) AND user.name:admin
+'''

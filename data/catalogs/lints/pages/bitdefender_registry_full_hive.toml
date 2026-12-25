@@ -1,0 +1,34 @@
+code = "bitdefender_registry_full_hive"
+title = "A long registry hive name"
+why = "GravityZone accepts the rule but it never matches, because registry keys are stored with short hive names."
+how = "A `Registry.Key` criterion has a value that starts with a long name such as `HKEY_LOCAL_MACHINE`. Case does not matter."
+fix = "Write the short name: `HKLM`, `HKCU`, `HKCR`, `HKCC`, `HKU` for a user's hive, or `HKLU` for other keys under `HKEY_USERS`."
+ignore = "Never. The criterion cannot match."
+platforms = ["bitdefender"]
+sources = ["https://www.bitdefender.com/business/support/en/77209-1486297-detection-and-exclusion-criteria.html"]
+
+[[finds]]
+language = "yaml"
+note = "The long hive name never matches."
+text = '''
+bitdefender:
+  status: PRODUCTION
+  detection:
+    target: registry
+    criteria:
+      - field: Registry.Key
+        contains: 'HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run*'
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The short hive name matches."
+text = '''
+bitdefender:
+  status: PRODUCTION
+  detection:
+    target: registry
+    criteria:
+      - field: Registry.Key
+        contains: 'HKLM\Software\Microsoft\Windows\CurrentVersion\Run*'
+'''

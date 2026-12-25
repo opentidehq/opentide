@@ -1,0 +1,36 @@
+code = "datadog_range"
+title = "A range is written wrongly"
+why = "Datadog refuses a range it cannot read, so the rule or search does not run. A range with two kinds of bracket is not documented, so you cannot be sure which ends it includes."
+how = "Reported for a range with a missing bound or closing bracket, a `to` that is not upper case, or one `[ ]` bracket with one `{ }` bracket. In a `.datadog` file or a hunt, an open bound (`*`) is also reported, because Logs Search refuses it; a detection rule accepts it, so it is not reported there. Only the mixed brackets are a warning. The other cases are errors, which `opentide validate` reports too."
+fix = "Write `[low TO high]` to include both ends, or `{low TO high}` to exclude them. For an open end, write a comparison such as `@network.destination.port:>=443`."
+ignore = "Never for an error, because Datadog refuses the query. For mixed brackets, only when you have checked in your tenant which ends are matched."
+platforms = ["datadog"]
+sources = ["https://docs.datadoghq.com/logs/explorer/search_syntax/"]
+
+[[finds]]
+language = "datadog"
+note = 'The range opens with one kind of bracket and closes with the other.'
+text = '''
+@http.status_code:[400 TO 499}
+'''
+
+[[finds]]
+language = "datadog"
+note = "The brackets do not match."
+text = '''
+@http.status_code:[400 TO 499}
+'''
+
+[[finds]]
+language = "datadog"
+note = "`TO` is in lower case."
+text = '''
+@http.status_code:[400 to 499]
+'''
+
+[[accepts]]
+language = "datadog"
+note = "Both ends use the same bracket."
+text = '''
+@http.status_code:[400 TO 499]
+'''

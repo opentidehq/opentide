@@ -1,0 +1,22 @@
+code = "nested_object_file"
+title = 'An object file in a subfolder'
+why = 'opentide does not read this file. The object is not indexed, checked, documented or deployed.'
+how = 'A YAML file sits in a subfolder of an object folder such as `objects/rules/`. `opentide validate` reports it too, as a warning.'
+fix = 'Move the file directly into the object folder, or delete it if it is an old copy.'
+ignore = 'The file is not meant to be an object. It is better kept outside the object folders.'
+
+[[finds]]
+language = "yaml"
+note = 'The rule is one folder too deep.'
+text = '''
+# file: objects/rules/team-a/example.yaml
+name: Example
+'''
+
+[[accepts]]
+language = "yaml"
+note = 'The file is directly in the object folder.'
+text = '''
+# file: objects/rules/example.yaml
+name: Example
+'''

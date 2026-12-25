@@ -1,0 +1,22 @@
+code = "falco_deprecated_field"
+title = "A deprecated Falco field"
+why = "A deprecated field can stop giving a value in a newer agent, and the rule then matches the wrong events. `evt.dir` already does."
+how = "The condition or the output reads a field that Falco marks as deprecated, or the output uses `%container.info`."
+fix = "Remove the test on `evt.dir`, or use the replacement field. Remove `%container.info`, because the container fields are added for you."
+ignore = "Your agents are old and pinned, and you plan the change with the next upgrade."
+platforms = ["sysdig"]
+sources = ["https://falco.org/docs/concepts/rules/conditions/"]
+
+[[finds]]
+language = "falco"
+note = "`evt.dir` no longer tells anything."
+text = '''
+evt.type = execve and evt.dir = < and proc.name = nc
+'''
+
+[[accepts]]
+language = "falco"
+note = "The test on `evt.dir` is gone."
+text = '''
+evt.type = execve and proc.name = nc
+'''

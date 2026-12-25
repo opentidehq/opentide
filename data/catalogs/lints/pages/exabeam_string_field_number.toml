@@ -1,0 +1,22 @@
+code = 'exabeam_string_field_number'
+title = 'A number without quotes on a text field'
+why = 'Exabeam requires quotes for the value of a text field. Without them the filter may match nothing.'
+how = 'A field that the Common Information Model types as text is compared with `:` or `=` to a number without quotes. Not reported: numeric fields, comparisons such as `>`, and fields that opentide does not know.'
+fix = 'Put the number in double quotes.'
+ignore = 'Never: the quoted form is the one Exabeam requires.'
+platforms = ["exabeam"]
+sources = ["https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html"]
+
+[[finds]]
+language = 'exabeam'
+note = '`event_code` is a text field.'
+text = '''
+event_code:4625
+'''
+
+[[accepts]]
+language = 'exabeam'
+note = 'The number is quoted.'
+text = '''
+event_code:"4625"
+'''

@@ -1,0 +1,22 @@
+code = "kql_unscoped_search"
+title = 'Search without a table'
+why = '`search` without a table looks through every table of the workspace. The query is slow, and a slow rule can time out.'
+how = 'A `search` with a search term starts a statement and has no `in (...)` list. Not reported: `search in (Table)`, and `search` after a table and a `|`. In a Sentinel rule, `search *` is instead the error `kql_rule_search_star`.'
+fix = 'List the tables with `search in (Table)`, or better, start from the table and filter with `where`.'
+ignore = 'A one-time search by hand where you do not know which table holds the data.'
+platforms = ["sentinel", "microsoft_defender"]
+sources = ["https://learn.microsoft.com/en-us/kusto/query/best-practices", "https://learn.microsoft.com/kusto/query/search-operator"]
+
+[[finds]]
+language = "kql"
+note = 'Every table is searched.'
+text = '''
+search "mimikatz"
+'''
+
+[[accepts]]
+language = "kql"
+note = 'The search is limited to one table.'
+text = '''
+search in (SecurityEvent) "mimikatz"
+'''

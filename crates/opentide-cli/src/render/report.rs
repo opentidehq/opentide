@@ -101,7 +101,7 @@ pub struct RuleCatalogue {
 
 static PAGE_SEVERITY: LazyLock<Regex> = LazyLock::new(|| {
     #[expect(clippy::expect_used, reason = "a literal pattern")]
-    Regex::new(r"(?m)^Severity: (error|warning|note)\b").expect("valid regex")
+    Regex::new(r"(?m)^Severity: (error|warning|advisory|info|note)\b").expect("valid regex")
 });
 /// An explain page as the plain text SARIF wants in `help.text`
 /// (`opentide_core::markdown`): its lines kept, a link as `text (url)`.
@@ -129,6 +129,7 @@ fn rule_name(code: &str) -> String {
 }
 
 /// A SARIF `reportingDescriptor` from a code's page.
+// unproved(pending #5285)
 pub fn sarif_rule(page: &RulePage) -> Json {
     let mut rule = vec![
         ("id", Json::str(&page.code)),
@@ -166,7 +167,14 @@ pub fn sarif_rule(page: &RulePage) -> Json {
         {
             rule.push((
                 "defaultConfiguration",
-                Json::object([("level", Json::str(&found[1]))]),
+                Json::object([(
+                    "level",
+                    // SARIF has no `advisory` and no `info`.
+                    Json::str(match &found[1] {
+                        "advisory" | "info" => "note",
+                        level => level,
+                    }),
+                )]),
             ));
         }
     }
@@ -576,6 +584,31 @@ mod tests {
             ("> cité 😀", "cité 😀"),
         ] {
             assert_eq!(plain_text(markdown), text, "{markdown:?}");
+        }
+    }
+
+    /// SARIF has no `advisory` and no `info`: a lint of either is a `note`.
+    #[test]
+    fn a_rules_level_is_one_of_sarifs() {
+        for (severity, level) in [
+            ("error", "error"),
+            ("warning, or info when it is new", "warning"),
+            ("advisory", "note"),
+            ("info", "note"),
+            ("note", "note"),
+        ] {
+            let rule = sarif_rule(&RulePage {
+                code: "a_code".to_owned(),
+                retired: false,
+                summary: Some("A summary.".to_owned()),
+                markdown: Some(format!("# a_code\n\nSeverity: {severity}.\n")),
+            });
+            let text = crate::json::document_text(&rule, false);
+            assert!(
+                text.replace(' ', "")
+                    .contains(&format!("\"level\":\"{level}\"")),
+                "{severity}: {text}"
+            );
         }
     }
 

@@ -384,6 +384,18 @@ impl Sentinel {
         cx: TenantContext<'_>,
         request: &QueryRequest,
     ) -> Result<QueryOutcome, ConnectorError> {
+        Ok(self.timed(cx, request, false).await?.0)
+    }
+
+    /// [`run`](Self::run), and how long Log Analytics says the query ran when
+    /// `statistics` asks it to.
+    // unproved(pending #5282)
+    async fn timed(
+        &self,
+        cx: TenantContext<'_>,
+        request: &QueryRequest,
+        statistics: bool,
+    ) -> Result<(QueryOutcome, Option<Duration>), ConnectorError> {
         let tenant = cx.tenant.label.tenant.clone();
         for key in [CREDENTIALS.tenant_id, CREDENTIALS.client_id] {
             cx.tenant.secret(key)?;
@@ -409,6 +421,10 @@ impl Sentinel {
                 message: format!("the request body cannot be written: {error}"),
             })?;
         let wait = request.timeout.min(MAX_SERVER_TIMEOUT).as_secs();
+        let mut prefer = format!("wait={wait}");
+        if statistics {
+            prefer.push_str(", include-statistics=true");
+        }
         let url = format!(
             "{LOGS_ENDPOINT}/workspaces/{}/query",
             seg(&cx.tenant.label, &workspace)?
@@ -420,7 +436,7 @@ impl Sentinel {
                     .header("Accept", "application/json")
                     .secret_header("Authorization", format!("Bearer {}", token.expose()))
                     .header("Content-Type", "application/json")
-                    .header("Prefer", format!("wait={wait}"))
+                    .header("Prefer", prefer.as_str())
                     .body(bytes.clone())
                     // A query only reads: a 408, a 429 or a gateway's 502,
                     // 503 or 504 is sent again, `Retry-After` honoured
@@ -447,17 +463,15 @@ impl Sentinel {
                 .is_some_and(|rows| rows.iter().all(serde_json::Value::is_array))
         })
         .ok_or_else(|| crate::completeness::unanswered(PLATFORM, &tenant, "Log Analytics"))?;
-        let mut completeness = crate::completeness::error_beside_rows(
-            serde_json::from_slice::<Json>(&answer.body)
-                .ok()
-                .as_ref()
-                .and_then(|body| body.get("error")),
-        );
+        let body = serde_json::from_slice::<Json>(&answer.body).ok();
+        let member = |name: &str| body.as_ref().and_then(|body| body.get(name));
+        let mut completeness = crate::completeness::error_beside_rows(member("error"));
+        let run_time = crate::run_time::sentinel(member("statistics"));
         if partial && let Some(said) = warnings.first() {
             completeness = Completeness::Partial(said.clone());
         }
         let truncated = rows.len() > request.limit;
-        Ok(QueryOutcome {
+        let outcome = QueryOutcome {
             columns,
             rows: rows.into_iter().take(request.limit).collect(),
             truncated,
@@ -466,7 +480,8 @@ impl Sentinel {
             vendor_query_id: None,
             sent: (sent != request.text.trim()).then_some(sent),
             language: Some("kql".into()),
-        })
+        };
+        Ok((outcome, run_time))
     }
 
     /// `validate query --live`'s check: a search for one row over the
@@ -476,12 +491,23 @@ impl Sentinel {
         cx: TenantContext<'_>,
         request: &QueryRequest,
     ) -> Result<LiveCheck, ConnectorError> {
-        let result = self.run(cx, &request.for_check()).await?;
-        Ok(LiveCheck {
+        Ok(self.timed_check(cx, request).await?.0)
+    }
+
+    /// [`check`](Self::check), and how long Log Analytics says the query ran.
+    // unproved(pending #5282)
+    async fn timed_check(
+        &self,
+        cx: TenantContext<'_>,
+        request: &QueryRequest,
+    ) -> Result<(LiveCheck, Option<Duration>), ConnectorError> {
+        let (result, run_time) = self.timed(cx, &request.for_check(), true).await?;
+        let check = LiveCheck {
             result: Some(result),
             errors: Vec::new(),
             warnings: Vec::new(),
-        })
+        };
+        Ok((check, run_time))
     }
 }
 
@@ -1320,6 +1346,14 @@ impl LiveValidator for Sentinel {
         request: &'a QueryRequest,
     ) -> BoxFuture<'a, Result<LiveCheck, ConnectorError>> {
         Box::pin(self.check(cx, request))
+    }
+
+    fn validate_timed<'a>(
+        &'a self,
+        cx: TenantContext<'a>,
+        request: &'a QueryRequest,
+    ) -> BoxFuture<'a, Result<(LiveCheck, Option<Duration>), ConnectorError>> {
+        Box::pin(self.timed_check(cx, request))
     }
 }
 

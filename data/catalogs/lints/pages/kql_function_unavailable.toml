@@ -1,0 +1,25 @@
+code = "kql_function_unavailable"
+title = 'A Defender function in Sentinel'
+why = 'A Sentinel workspace does not have this function, so the rule fails to run.'
+how = 'A Sentinel query calls `FileProfile`, `DeviceFromIP`, `SeenBy` or `AssignedIPAddresses`, which belong to Defender advanced hunting. Not reported: a function that the query defines with `let`, or one declared under exactly that name in `visibility.toml`.'
+fix = 'Move the rule to a `microsoft_defender` block, or read the same data from tables of the workspace.'
+ignore = 'Your workspace has a saved function of that name. Declare it in `visibility.toml` instead.'
+platforms = ["sentinel"]
+sources = ["https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-fileprofile-function"]
+
+[[finds]]
+language = "kql"
+note = '`FileProfile` is a Defender function.'
+text = '''
+DeviceFileEvents
+| project SHA1
+| invoke FileProfile()
+'''
+
+[[accepts]]
+language = "kql"
+note = 'The query reads the table only.'
+text = '''
+DeviceFileEvents
+| project SHA1
+'''

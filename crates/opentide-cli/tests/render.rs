@@ -134,7 +134,8 @@ fn held_sarif(text: &str) -> String {
         assert_eq!(at("/id"), Some(page.code.as_str()));
         assert!(at("/name").is_some_and(|name| !name.is_empty()), "{page:?}");
         assert!(
-            at("/helpUri").is_some_and(|uri| uri.ends_with(&format!("#{}", page.code))),
+            at("/helpUri").is_some_and(|uri| uri.ends_with(&format!("#{}", page.code))
+                || uri.ends_with(&format!("/lint-rules/{}/", page.code))),
             "{}",
             page.code
         );

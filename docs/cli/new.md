@@ -97,7 +97,7 @@ A rule block for a platform you have not enabled is written with a warning. [`va
 
 ### File names
 
-The name follows your [`lint` filename convention](./lint.md#filename-convention), `slugify(name)` by default. If that name is taken, `-{uuid[:8]}` is added. A file that misses your `pattern` is still written, with a warning.
+The name follows your [`lint` filename convention](./lint-toml.md#filename-convention), `slugify(name)` by default. If that name is taken, `-{uuid[:8]}` is added. A file that misses your `pattern` is still written, with a warning.
 
 A Windows device name such as `CON` gets a `_` in front (`_con.yaml`).
 

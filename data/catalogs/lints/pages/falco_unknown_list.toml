@@ -1,0 +1,27 @@
+code = "falco_unknown_list"
+title = "A list that may not exist"
+why = "An unknown list name is compared as one plain word. The condition then matches far fewer events than you expect, or none."
+how = "A name used as a list is not in the block's `lists`, not in the workspace's shared lists, and not in the Falco default rules. It is reported after `in` without parentheses. Inside parentheses it is reported when the field cannot hold the word, such as a port number. With a tenant snapshot, a list the tenant lacks is an error that `opentide validate` reports."
+fix = "Correct the name, define the list in the block, or write the values themselves."
+ignore = "The tenant defines the list itself, or the word really is the value you want to match."
+platforms = ["sysdig"]
+sources = ["https://falco.org/docs/concepts/rules/conditions/"]
+
+[[finds]]
+language = "falco"
+note = "No list `remote_ports` is defined, and a port cannot be a word."
+text = '''
+evt.type = connect and fd.sport in (remote_ports)
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The block defines the list it uses."
+text = '''
+sysdig:
+  status: PRODUCTION
+  condition: evt.type = connect and fd.sport in (remote_ports)
+  lists:
+    - name: remote_ports
+      items: [4444, 1337]
+'''

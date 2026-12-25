@@ -1,0 +1,24 @@
+code = "ecs_unexpected_event_type"
+title = "Event type does not fit the category"
+why = "Data that follows ECS does not use this pair, so the rule may find nothing."
+how = "Reported for a query on `logs-*` indices that asks for an `event.category` and also for an `event.type` that ECS does not expect with it. Not reported for custom categories or types, or when `visibility.toml` declares these fields."
+fix = "Use one of the event types that the finding lists."
+ignore = "Your data source uses this pair. Check a sample of events first."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/ecs/ecs-field-reference"]
+
+[[finds]]
+language = "esql"
+note = "`process` events are not `connection` events."
+text = '''
+FROM logs-* METADATA _id
+| WHERE event.category == "process" AND event.type == "connection"
+'''
+
+[[accepts]]
+language = "esql"
+note = "`start` is expected for `process`."
+text = '''
+FROM logs-* METADATA _id
+| WHERE event.category == "process" AND event.type == "start"
+'''

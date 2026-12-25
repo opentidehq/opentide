@@ -1,0 +1,42 @@
+code = "microsoft_defender_column_type"
+title = 'The mapped column has the wrong type'
+why = 'Defender reads an entity as text. A list, an object, a date or a true/false value names no device, user or address.'
+how = 'An `entities` field or an action column is mapped from a result column of type `dynamic`, `datetime`, `bool` or `timespan`. Numbers are not reported. Custom details and alert text take any type. Not reported when the type is unknown.'
+fix = 'Map a column that holds the identifier, or take the text out in the query, for example with `tostring()`.'
+ignore = 'Never. Such a column cannot identify anything.'
+platforms = ["microsoft_defender"]
+sources = ["https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules"]
+
+[[finds]]
+language = "yaml"
+note = 'The device is mapped from a date.'
+text = '''
+microsoft_defender:
+  status: PRODUCTION
+  schedule:
+    frequency: 1H
+  query: |
+    DeviceProcessEvents
+    | where FileName =~ "powershell.exe"
+    | project Timestamp, ReportId, DeviceId
+  entities:
+    hosts:
+      - device_id: Timestamp
+'''
+
+[[accepts]]
+language = "yaml"
+note = 'The device is mapped from its identifier.'
+text = '''
+microsoft_defender:
+  status: PRODUCTION
+  schedule:
+    frequency: 1H
+  query: |
+    DeviceProcessEvents
+    | where FileName =~ "powershell.exe"
+    | project Timestamp, ReportId, DeviceId
+  entities:
+    hosts:
+      - device_id: DeviceId
+'''

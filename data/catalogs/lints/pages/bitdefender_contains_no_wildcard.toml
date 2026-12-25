@@ -1,0 +1,34 @@
+code = "bitdefender_contains_no_wildcard"
+title = "Contains without a wildcard"
+why = "GravityZone compares the whole value, so the rule matches only an exact value and misses the longer ones."
+how = "The first value of a `contains` criterion has no `*` and no `?`."
+fix = "Add the wildcards you mean, such as `*-enc*`, or use `is` for an exact match."
+ignore = "You want an exact match. Writing it as `is` is clearer."
+platforms = ["bitdefender"]
+sources = ["https://www.bitdefender.com/business/support/en/77209-1486297-detection-and-exclusion-criteria.html"]
+
+[[finds]]
+language = "yaml"
+note = "Only a command line that is exactly `-enc` matches."
+text = '''
+bitdefender:
+  status: PRODUCTION
+  detection:
+    target: process
+    criteria:
+      - field: Process.CommandLine
+        contains: -enc
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The wildcards make it a substring search."
+text = '''
+bitdefender:
+  status: PRODUCTION
+  detection:
+    target: process
+    criteria:
+      - field: Process.CommandLine
+        contains: '*-enc*'
+'''

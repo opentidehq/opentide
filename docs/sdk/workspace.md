@@ -88,7 +88,7 @@ print(report.status, report.exit_code)
 | `files` | Lint only these object files |
 | `strict` | Fail on a warning too |
 
-The report has `findings`, `allowed` (the findings that [a comment](../cli/lint.md#allow-one-finding) allows, each with its `reason`) and `summary` as `lint --json` writes them, plus `status` (`completed`, `issues` or `failed`), `message` and `exit_code`.
+The report has `findings`, `allowed` (the findings that [a comment](../cli/lint-toml.md#allow-one-finding) allows, each with its `reason`) and `summary` as `lint --json` writes them, plus `status` (`completed`, `issues` or `failed`), `message` and `exit_code`.
 
 ## List the objects
 

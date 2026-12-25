@@ -1,0 +1,22 @@
+code = "spl_wildcard"
+title = 'A wildcard makes Splunk read everything'
+why = 'Splunk cannot use its index for a term with `*` at the start or in the middle. The search reads far more events than it needs and can time out.'
+how = 'A base search has a bare `*`, or a term with `*` at the start or in the middle. Not reported: `*` only at the end (`fail*`), `field=*`, and a search that also names `index`, `sourcetype`, `source`, `host`, `TERM()`, `PREFIX()` or a macro (`index=*` does not count). Later stages such as `| search` are not checked.'
+fix = 'Name the `index` and `sourcetype` in the base search, or use a wildcard only at the end of a term.'
+ignore = 'The events the search reads are few, so a full read is cheap.'
+platforms = ["splunk"]
+sources = ["https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Search"]
+
+[[finds]]
+language = "spl"
+note = 'Nothing narrows the read, and the wildcard is at the start.'
+text = '''
+CommandLine="*mimikatz*"
+'''
+
+[[accepts]]
+language = "spl"
+note = 'The index and sourcetype narrow the read.'
+text = '''
+index=sysmon sourcetype=XmlWinEventLog CommandLine="*mimikatz*"
+'''

@@ -1,0 +1,28 @@
+code = "falco_unknown_field"
+title = "A field Falco does not have"
+why = "A rule that reads a field its event source does not have cannot match on it, and Falco or Sysdig often refuses the rule. A typing error in a field name is the usual cause."
+how = "A field in the condition, the output or an exception is not in the field list of the rule's `source`. `opentide lint` reports the cases the platform still accepts, where Sysdig does not check the fields of the source, such as `azure_platformlogs`. In all other cases the same code is an error that `opentide validate` reports."
+fix = "Write the field name the source has. The message often suggests the closest one."
+ignore = "For a warning, only if you know the field exists for that source and is missing from opentide's list. An error means the platform refuses the rule."
+platforms = ["sysdig"]
+sources = ["https://falco.org/docs/concepts/rules/conditions/"]
+
+[[finds]]
+language = "yaml"
+note = "`jevt.valu` is a misspelling of `jevt.value`."
+text = '''
+sysdig:
+  status: PRODUCTION
+  source: azure_platformlogs
+  condition: jevt.valu[/operationName] = delete
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The field name is right."
+text = '''
+sysdig:
+  status: PRODUCTION
+  source: azure_platformlogs
+  condition: jevt.value[/operationName] = delete
+'''

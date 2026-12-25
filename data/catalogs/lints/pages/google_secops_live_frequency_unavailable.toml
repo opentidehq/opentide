@@ -1,0 +1,45 @@
+code = "google_secops_live_frequency_unavailable"
+title = "LIVE on a multi-event rule"
+why = "Deploy refuses the rule, because Google allows `LIVE` for single-event rules only."
+how = "`run_frequency` is `LIVE` and `events` uses two or more event variables. A single variable with `match` also counts as multi-event for Google. It is not reported here, but deploy refuses it too."
+fix = "Write `run_frequency: LIVE_CUSTOMIZABLE`, or remove the key to get Google's default."
+ignore = "Never. The deploy fails."
+platforms = ["google_secops"]
+
+[[finds]]
+language = "yaml"
+note = "The rule joins two events and asks for `LIVE`."
+text = '''
+google_secops:
+  status: PRODUCTION
+  run_frequency: LIVE
+  events: |
+    $a.metadata.event_type = "USER_LOGIN"
+    $b.metadata.event_type = "USER_LOGIN"
+    $a.principal.user.userid = $u
+    $b.principal.user.userid = $u
+  outcome: |
+    $risk_score = 50
+  condition: |
+    $a and $b
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The customizable frequency fits a multi-event rule."
+text = '''
+google_secops:
+  status: PRODUCTION
+  run_frequency: LIVE_CUSTOMIZABLE
+  events: |
+    $a.metadata.event_type = "USER_LOGIN"
+    $b.metadata.event_type = "USER_LOGIN"
+    $a.principal.user.userid = $u
+    $b.principal.user.userid = $u
+  match: |
+    $u over 10m
+  outcome: |
+    $risk_score = max(50)
+  condition: |
+    $a and $b
+'''

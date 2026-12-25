@@ -233,7 +233,8 @@ allowed[]: 0 items
 checks[]: 5 items
 findings[]: 209 items
 next_actions[]: 1 items
-skipped[]: 0 items
+skipped[]: 1 items
+skipped[].codes[]: 1 items
 ok: true x1
 status: issues x1
 

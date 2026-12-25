@@ -1,0 +1,24 @@
+code = 'cql_unknown_field'
+title = 'A field name close to an ECS field'
+why = 'A misspelled field is empty on every event, so the filter matches nothing and the rule never fires.'
+how = 'The query reads data parsed to the CrowdStrike Parsing Standard, which it says with `#Vendor`, `#event.module` or a third-party `#repo`, and a field name is close to an ECS field but is not one. Not reported: queries on Falcon events, names under `Vendor.`, names with a capital letter after a dot, names the query makes itself, names read after a step that brings in fields such as `parseJson()`, and names that are close to no ECS field.'
+fix = 'Use the ECS field that the message suggests. Put a field of the vendor under `Vendor.`.'
+ignore = 'Your parser really does make a field with this name.'
+platforms = ["crowdstrike"]
+sources = ["https://library.humio.com/crowdstrike-query-language/"]
+
+[[finds]]
+language = 'cql'
+note = '`process.nmae` is a typing error.'
+text = '''
+#Vendor=okta
+| process.nmae="cmd.exe"
+'''
+
+[[accepts]]
+language = 'cql'
+note = 'The field name is the ECS one.'
+text = '''
+#Vendor=okta
+| process.name="cmd.exe"
+'''

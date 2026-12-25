@@ -1276,8 +1276,10 @@ fn span_end(
 /// The help line of an engine finding: `did you mean …?` when its code
 /// declares its suggestion a replacement name
 /// ([`suggestion_kind`](opentide_core::codes::suggestion_kind)), `try: …`
-/// otherwise; without a suggestion, the language reference, or the code's
+/// otherwise; without a suggestion, the address of the lint's page, the
+/// language reference for a code that is no lint, or the code's
 /// `opentide explain`. The message's words never decide it (#1950).
+// unproved(no-promise): the wording of a help line
 pub fn engine_help(code: &str, suggestion: Option<&str>) -> String {
     if let Some(suggestion) = suggestion.filter(|text| !text.is_empty()) {
         if opentide_core::codes::suggestion_kind(code)
@@ -1290,10 +1292,12 @@ pub fn engine_help(code: &str, suggestion: Option<&str>) -> String {
         }
         return format!("try: {suggestion}");
     }
-    if !DECLARED_DATASET_CODES.contains(&code)
-        && let Some((_, language, url)) = ENGINE_REFERENCES
-            .iter()
-            .find(|(prefix, _, _)| code.starts_with(prefix))
+    if let Some(address) = opentide_schema::configuration::pages::address(code) {
+        return address;
+    }
+    if let Some((_, language, url)) = ENGINE_REFERENCES
+        .iter()
+        .find(|(prefix, _, _)| code.starts_with(prefix))
     {
         return format!("the {language} reference: {url}");
     }
@@ -2238,17 +2242,26 @@ mod tests {
             engine_help("esql_x", Some("FROM logs-*")),
             "try: FROM logs-*"
         );
+        // A lint without a suggestion gives its page, and not the reference.
         assert_eq!(
             engine_help("falco_value_type", None),
+            "https://opentide.org/docs/cli/lint-rules/falco_value_type/"
+        );
+        assert_eq!(
+            engine_help("falco_x", None),
             "the Falco condition reference: https://falco.org/docs/concepts/rules/conditions/"
         );
         assert_eq!(
             engine_help("kql_table_not_declared", None),
-            "opentide explain kql_table_not_declared describes it"
+            "https://opentide.org/docs/cli/lint-rules/kql_table_not_declared/"
         );
         assert_eq!(
             engine_help("sysdig_list_self_reference", None),
-            "opentide explain sysdig_list_self_reference describes it"
+            "https://opentide.org/docs/cli/lint-rules/sysdig_list_self_reference/"
+        );
+        assert_eq!(
+            engine_help("sysdig_x", None),
+            "opentide explain sysdig_x describes it"
         );
         assert_eq!(
             engine_help("kql_x", Some("")),
@@ -2349,16 +2362,17 @@ mod tests {
                 found.entry.help.unwrap(),
             )
         };
-        let declare = |name: &str, system: &str| {
+        let declare = |code: &str, name: &str, system: &str| {
             format!(
-                "declare it once: a [[logsources]] entry with name = {name} and system = \"{system}\" in visibility.toml"
+                "declare it once: a [[logsources]] entry with name = {name} and system = \"{system}\" in visibility.toml \
+                 (https://opentide.org/docs/cli/lint-rules/{code}/)"
             )
         };
         assert_eq!(
             found("kql_unknown_table", PlatformId::Sentinel, "Mine_CL", None),
             (
                 Some(("sentinel::Mine_CL".to_owned(), 1)),
-                declare("\"Mine_CL\"", "sentinel")
+                declare("kql_unknown_table", "\"Mine_CL\"", "sentinel")
             )
         );
         assert_eq!(
@@ -2370,7 +2384,7 @@ mod tests {
             ),
             (
                 Some(("splunk::winevt".to_owned(), 1)),
-                declare("\"WinEvt\"", "splunk")
+                declare("spl_dataset_not_declared", "\"WinEvt\"", "splunk")
             )
         );
         let (subject, help) = found(

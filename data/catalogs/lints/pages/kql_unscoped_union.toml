@@ -1,0 +1,24 @@
+code = "kql_unscoped_union"
+title = 'A union of every table'
+why = '`union *` reads every table of the workspace. The query is slow and can match rows you did not mean.'
+how = 'A `union` has a bare `*` among its tables. Not reported: a pattern that names part of a name, such as `Sec*`. In a Sentinel rule the same text is the error `kql_rule_union_star`, which `opentide validate` reports.'
+fix = 'Name the tables in the `union`.'
+ignore = 'A one-time search by hand across all data.'
+platforms = ["microsoft_defender"]
+sources = ["https://learn.microsoft.com/en-us/kusto/query/best-practices", "https://learn.microsoft.com/kusto/query/union-operator"]
+
+[[finds]]
+language = "kql"
+note = 'All tables are combined.'
+text = '''
+union *
+| where TimeGenerated > ago(1h)
+'''
+
+[[accepts]]
+language = "kql"
+note = 'The tables are named.'
+text = '''
+union DeviceProcessEvents, DeviceNetworkEvents
+| where Timestamp > ago(1h)
+'''

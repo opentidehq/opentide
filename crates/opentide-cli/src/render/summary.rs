@@ -26,9 +26,12 @@ pub const MAX_ERROR_LINES: usize = 2;
 /// Characters of a deploy error shown after `would fail:`.
 pub const MAX_ERROR_CHARS: usize = 300;
 
-/// Where the published `opentide explain <code>` page lives.
+/// Where the published `opentide explain <code>` page lives: a lint has one of
+/// its own.
+// unproved(pending #5285)
 pub fn explain_url(code: &str) -> String {
-    format!("{DIAGNOSTICS_DOCS_URL}#{code}")
+    opentide_schema::configuration::pages::address(code)
+        .unwrap_or_else(|| format!("{DIAGNOSTICS_DOCS_URL}#{code}"))
 }
 
 /// `&`, `<` and `>` as entities (and the quotes, when `quote`).
@@ -516,6 +519,7 @@ fn failure_lines(failures: &[Json], lines: &mut Vec<String>) {
 }
 
 /// Live query validation: queries sent per tenant, and the verdict.
+// unproved(pending #5285)
 pub fn query_summary(result: &Json, message: Option<&str>) -> String {
     let platform = text(result, "platform");
     let title = format!("opentide validate query --platform {platform}")
@@ -543,7 +547,43 @@ pub fn query_summary(result: &Json, message: Option<&str>) -> String {
         lines.extend(table(&["Tenant", "Queries"], &shown, rows.len()));
     }
     rejected_table(result, &mut lines);
+    slow_table(result, &mut lines);
     lines.join("\n") + "\n"
+}
+
+/// The queries that ran longer than the team's `max_runtime`: the query's file
+/// and line, the tenant and how long it ran.
+// unproved(pending #5285)
+fn slow_table(result: &Json, lines: &mut Vec<String>) {
+    let Some(Json::Array(items)) = result.get("lints") else {
+        return;
+    };
+    let rows: Vec<Vec<String>> = items
+        .iter()
+        .map(|item| {
+            let field = |key: &str| item.get(key).and_then(Json::as_str).unwrap_or_default();
+            // `yaml_line` counts from 0, a reader from 1.
+            let place = match item.get("yaml_line").and_then(Json::as_u64) {
+                Some(line) => format!("{}:{}", field("path"), line + 1),
+                None => field("path").to_owned(),
+            };
+            vec![
+                cell(&place),
+                cell(field("tenant")),
+                cell(field("severity")),
+                cell(field("message")),
+            ]
+        })
+        .collect();
+    lines.push(String::new());
+    lines.push("**Slow queries**".to_owned());
+    lines.push(String::new());
+    let shown: Vec<Vec<String>> = rows.iter().take(MAX_ROWS).cloned().collect();
+    lines.extend(table(
+        &["Query", "Tenant", "Level", "Run time"],
+        &shown,
+        rows.len(),
+    ));
 }
 
 /// The queries a tenant rejected: the rule's file and line, the tenant and
@@ -581,6 +621,18 @@ fn rejected_table(result: &Json, lines: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lint_and_a_code_link_their_own_page() {
+        assert_eq!(
+            explain_url("kql_where_not_first"),
+            "https://opentide.org/docs/cli/lint-rules/kql_where_not_first/"
+        );
+        assert_eq!(
+            explain_url("vocab_unknown"),
+            format!("{DIAGNOSTICS_DOCS_URL}#vocab_unknown")
+        );
+    }
 
     #[test]
     fn escapes() {
@@ -833,6 +885,29 @@ mod tests {
         );
         let clean = Json::parse(r#"{"platform": "splunk", "status": "passed"}"#).unwrap();
         assert!(!query_summary(&clean, None).contains("Rejected"));
+        assert!(!query_summary(&clean, None).contains("Slow"));
+    }
+
+    #[test]
+    fn a_query_summary_lists_the_slow_queries_with_their_place() {
+        let result = Json::parse(
+            r#"{"platform": "sentinel", "status": "passed", "lints": [
+                {"path": "rules/a.yaml", "yaml_line": 8, "tenant": "lab",
+                 "severity": "advisory", "message": "The query ran for 2m"},
+                {"path": "b.kql", "yaml_line": null, "tenant": "<x>",
+                 "severity": "error", "message": "slow"}]}"#,
+        )
+        .unwrap();
+        let markdown = query_summary(&result, None);
+        assert!(
+            markdown.ends_with(
+                "\n**Slow queries**\n\n| Query | Tenant | Level | Run time |\n\
+                 |---|---|---|---|\n\
+                 | rules/a.yaml:9 | lab | advisory | The query ran for 2m |\n\
+                 | b.kql | &lt;x&gt; | error | slow |\n"
+            ),
+            "{markdown}"
+        );
     }
 
     #[test]

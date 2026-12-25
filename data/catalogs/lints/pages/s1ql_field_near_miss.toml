@@ -1,0 +1,21 @@
+code = "s1ql_field_near_miss"
+title = "A field name looks misspelled"
+why = "A misspelled field is empty, so the comparison never matches and the rule stays silent."
+how = "Reported as a hint when a name is not in SentinelOne's documented fields but is very close to one. Not reported: names far from every field, OCSF attribute paths, names with an index or an escape, and a lone word used as a text search."
+fix = "Write the field that the message suggests."
+ignore = "When a third-party source really has a field with this name."
+platforms = ["sentinel_one"]
+
+[[finds]]
+language = "s1ql"
+note = "`cmdlin` is one letter short of `cmdline`."
+text = '''
+src.process.cmdlin contains 'mimikatz'
+'''
+
+[[accepts]]
+language = "s1ql"
+note = "The field is spelled as documented."
+text = '''
+src.process.cmdline contains 'mimikatz'
+'''

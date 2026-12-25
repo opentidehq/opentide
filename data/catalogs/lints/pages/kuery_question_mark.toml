@@ -1,0 +1,22 @@
+code = "kuery_question_mark"
+title = "Question mark is not a wildcard"
+why = "KQL searches for the `?` character itself, so the value you meant is missed."
+how = "Reported for a `?` in an unquoted value. Not reported when it looks like the query part of a URL. In `KQL()` in ES|QL, a value that also has `*` is not reported, because there `?` works."
+fix = "Use `*`, or set `language: lucene`, where `?` stands for one character."
+ignore = "You search for a real question mark."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/kql"]
+
+[[finds]]
+language = "kuery"
+note = "This does not match `john` or `joan`."
+text = '''
+user.name: jo?n
+'''
+
+[[accepts]]
+language = "kuery"
+note = "`*` matches any characters."
+text = '''
+user.name: jo*n
+'''

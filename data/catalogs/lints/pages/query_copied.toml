@@ -1,0 +1,42 @@
+code = "query_copied"
+title = "Two rules run the same query"
+why = "Either every alert comes twice, or someone copied a rule and forgot to change the query. Then what the copy is named after is not detected."
+how = "Two or more enabled blocks on one platform, with a tenant in common, run the same query. Comments and spacing do not count. Every setting of the block that decides what is found or whether it alerts does, such as a threshold, an index or an exclusion. The schedule, suppression, severity, title and response actions do not. A HarfangLab YARA rule written as `strings` and `condition` is compared with its comments. A rule whose status disables or removes it is not compared. The group is reported once, at the query of the first rule, with the others named beside it. The editor does not show it, because it needs the other files."
+fix = "Give the copy its own query, or keep one of the rules."
+ignore = "The rules differ in schedule on purpose, such as a scheduled rule kept beside a near-real-time one. Say so at the query of one of them: `# opentide:allow query_copied -- the scheduled rule covers late events`."
+
+[[finds]]
+language = "kql"
+note = "The second rule was copied to make the first, and GenericAll is never detected."
+text = '''
+// declared: Paths
+// rule: Large groups with GenericAll
+Paths
+| where Finding == "LargeGroupsPSRemote"
+
+// rule: Large groups with PS Remote
+Paths
+| where Finding == "LargeGroupsPSRemote"
+'''
+
+[[accepts]]
+language = "kql"
+note = "Each rule has its own query."
+text = '''
+// declared: Paths
+// rule: Large groups with GenericAll
+Paths
+| where Finding == "LargeGroupsGenericAll"
+
+// rule: Large groups with PS Remote
+Paths
+| where Finding == "LargeGroupsPSRemote"
+'''
+
+[[evidence]]
+corpus = "Azure/Azure-Sentinel and splunk/security_content"
+rules = 4977
+hits = 32
+read = 32
+real = 32
+note = "Groups of rules, 76 in all. 30 are renamed products, new versions or near-real-time twins. Two are copy mistakes."

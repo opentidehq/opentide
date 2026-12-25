@@ -8,6 +8,6 @@
       {"@timestamp": "1796119230500", "user": "Zoë—müller"},
       {"@timestamp": 1796119500000, "user": "bob", "aid": null}
     ],
-    "metaData": {"eventCount": 3}
+    "metaData": {"eventCount": 3, "timeMillis": 340}
   }
 }

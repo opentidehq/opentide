@@ -1,0 +1,22 @@
+code = "falco_no_evttype"
+title = "No event type filter"
+why = "The agent checks the rule against nearly every system event, which costs much CPU on a busy host."
+how = "A `syscall` rule, including a tuning's combined condition, can match more than 100 event types. Falco and Sysdig warn about this too. Not reported: other event sources, and a condition that already has an error."
+fix = "Add an `evt.type` test, or a macro that has one, such as `spawned_process` or `open_write`."
+ignore = "The rule must really look at every kind of event, and you accept the cost."
+platforms = ["sysdig"]
+sources = ["https://falco.org/docs/concepts/rules/conditions/"]
+
+[[finds]]
+language = "falco"
+note = "Nothing limits the event types."
+text = '''
+proc.name = nc
+'''
+
+[[accepts]]
+language = "falco"
+note = "The macro limits the rule to process starts."
+text = '''
+spawned_process and proc.name = nc
+'''

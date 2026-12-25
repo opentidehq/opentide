@@ -1,0 +1,22 @@
+code = "graylog_schema_field"
+title = 'The field name looks misspelt'
+why = 'A misspelt field matches nothing, so the rule never fires.'
+how = 'A field name is one edit from a Graylog Schema field, or is that field in another case. Not reported: names far from the schema, built-in message fields, plurals, names with or without underscores, short-word changes, wildcards, and columns declared in `visibility.toml`.'
+fix = 'Use the suggested field name.'
+ignore = 'Your messages hold this field. Declare it in the `columns` of a `graylog` log source.'
+platforms = ["graylog"]
+sources = ["https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html"]
+
+[[finds]]
+language = "lucene"
+note = '`soruce_ip` swaps two letters of `source_ip`.'
+text = '''
+soruce_ip:10.0.0.1
+'''
+
+[[accepts]]
+language = "lucene"
+note = 'The field name is the schema name.'
+text = '''
+source_ip:10.0.0.1
+'''

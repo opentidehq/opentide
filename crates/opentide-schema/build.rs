@@ -8,6 +8,9 @@
 //!   names, so it decodes the first, a fifth of the text, and the descriptions only when one is
 //!   asked for (`src/vocab/split.rs`).
 //!
+//! - The lints' pages (`data/catalogs/lints/pages/*.toml`) are one blob, `lint-pages`, read once here
+//!   and stored as their model (`src/configuration/pages/model.rs`).
+//!
 //! The files are read from the workspace root in a checkout, or else from the `assets/` copy that
 //! `scripts/engine/release.py vendor` puts inside a published crate; the checkout wins, so a copy
 //! left behind never shadows the real files. `OPENTIDE_ASSETS` names that root for the tests.
@@ -35,6 +38,9 @@ mod error;
     reason = "the build script reads only the Markdown clean-up"
 )]
 mod json;
+#[path = "src/configuration/pages/model.rs"]
+#[expect(dead_code, reason = "the build script reads a page to store it")]
+mod lint_page;
 #[path = "src/vocab/offer.rs"]
 mod offer;
 #[path = "src/vocab/version.rs"]
@@ -51,6 +57,8 @@ const OBJECT_TYPES: [&str; 3] = ["threat", "objective", "rule"];
 
 const VOCABULARIES: &str = "src/opentide/data/vocabulary";
 const SUFFIX: &str = ".vocab.toml";
+
+const LINT_PAGES: &str = "data/catalogs/lints/pages";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let datasets = opentide_dataset::build::Datasets::for_crate(VOCABULARIES)?;
@@ -81,7 +89,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?;
         offers.push((field.to_owned(), source, text));
     }
-    write_offers(&datasets, &offers)
+    write_offers(&datasets, &offers)?;
+    write_lint_pages(&datasets)
+}
+
+/// The page of each lint, sorted by code, as the blob `lint-pages`.
+fn write_lint_pages(
+    datasets: &opentide_dataset::build::Datasets,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let folder = datasets.root().join(LINT_PAGES);
+    println!("cargo:rerun-if-changed={}", folder.display());
+    let mut pages: Vec<lint_page::LintPage> = Vec::new();
+    let mut sources: Vec<String> = Vec::new();
+    for entry in std::fs::read_dir(&folder).map_err(|e| format!("{}: {e}", folder.display()))? {
+        let path = entry?.path();
+        let Some(code) = path
+            .file_name()
+            .and_then(|name| name.to_str()?.strip_suffix(".toml"))
+        else {
+            continue;
+        };
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let page: lint_page::LintPage =
+            toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        if page.code != code {
+            return Err(format!("{}: its code is {:?}", path.display(), page.code).into());
+        }
+        sources.push(format!("{LINT_PAGES}/{code}.toml"));
+        pages.push(page);
+    }
+    pages.sort_by(|a, b| a.code.cmp(&b.code));
+    let sources: Vec<&str> = sources.iter().map(String::as_str).collect();
+    datasets.value("lint-pages", &sources, &pages)?;
+    Ok(())
 }
 
 /// The offers of the bundled vocabularies that the schemas and the field catalog ask for, as the

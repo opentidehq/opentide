@@ -44,7 +44,7 @@ The page says what the code means, shows an example, and how to fix it. In a ter
 }
 ```
 
-The same pages are in [Diagnostic codes](./diagnostics.md), in the MCP [`explain`](../mcp/tools.md#explain) tool and behind the links of findings in your editor or a SARIF report. [Shell completion](./global-options.md#shell-completion) completes codes.
+A lint's page also says why it matters, when to ignore it, and gives a query it reports beside one it does not. The same pages are in [Lint rules](./lint-rules.md) and [Diagnostic codes](./diagnostics.md), in the MCP [`explain`](../mcp/tools.md#explain) tool and behind the links of findings in your editor or a SARIF report. [Shell completion](./global-options.md#shell-completion) completes codes.
 
 ## List every code
 
@@ -193,6 +193,7 @@ What it does
 
 ## Related
 
+- [Lint rules](./lint-rules.md)
 - [Diagnostic codes](./diagnostics.md)
 - [`opentide validate`](./validate.md)
 - [JSON output](./json-output.md)

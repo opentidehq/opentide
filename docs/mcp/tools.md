@@ -372,6 +372,8 @@ Explains a diagnostic code, as [`opentide explain`](../cli/explain.md) does.
 { "found": true, "code": "vocab_unknown", "meaning": "A value is not in the vocabulary its field uses.", "markdown": "# vocab_unknown\n\n…" }
 ```
 
+For a lint, `markdown` is its page of [Lint rules](../cli/lint-rules.md), with an example it reports and one it does not.
+
 An unknown code gives `found: false` with the closest code in `suggestion`. An empty `code` gives `{"found": true, "codes": [{"code", "meaning"}, …]}`.
 
 ## validate_query

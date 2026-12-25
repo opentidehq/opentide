@@ -1,0 +1,22 @@
+code = "lucene_fuzzy"
+title = 'The fuzzy marker does not work'
+why = 'The `~` is ignored or changed, so the rule does not match the near spellings you expect.'
+how = 'A `~` follows a regular expression or a wildcard term, where Lucene ignores it. In Carbon Black Cloud, a distance over 2, a fraction or a negative number is reported. In Elastic and Graylog, a bad distance is an error that `opentide validate` reports. Not reported: a phrase with `~`, which means words near each other.'
+fix = 'Use `~1` or `~2` on a plain word, or remove the `~`.'
+ignore = 'Never. An ignored or changed marker only misleads the next reader.'
+platforms = ["elastic", "graylog", "carbon_black_cloud"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query"]
+
+[[finds]]
+language = "lucene"
+note = 'The `~` after a wildcard term is ignored.'
+text = '''
+process.name:powersh*~1
+'''
+
+[[accepts]]
+language = "lucene"
+note = 'A plain word allows one edit.'
+text = '''
+process.name:powershell~1
+'''

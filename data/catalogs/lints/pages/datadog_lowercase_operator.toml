@@ -1,0 +1,36 @@
+code = "datadog_lowercase_operator"
+title = "An operator is in lower case"
+why = "Datadog searches for the word `and`, `or` or `not` instead of using it as an operator. The query then matches the wrong events, or none."
+how = "Reported for `and`, `or` or `not`, not in all capitals, between two clauses that are not free text, or anywhere in a value group, and for a `not` that starts the query before such a clause. Not reported: the same word between plain search words."
+fix = "Write `AND`, `OR` or `NOT` in capitals."
+ignore = "When a value group really searches for the word `and`, `or` or `not`. Quote the word to say so."
+platforms = ["datadog"]
+sources = ["https://docs.datadoghq.com/logs/explorer/search_syntax/"]
+
+[[finds]]
+language = "datadog"
+note = "`or` is read as one more value."
+text = '''
+@evt.name:(ConsoleLogin or AssumeRole)
+'''
+
+[[finds]]
+language = "datadog"
+note = "`or` is searched as text."
+text = '''
+source:okta or source:auth0
+'''
+
+[[finds]]
+language = "datadog"
+note = "`not` is searched as text, so errors are not left out."
+text = '''
+not status:error
+'''
+
+[[accepts]]
+language = "datadog"
+note = "The operator is in capitals."
+text = '''
+@evt.name:(ConsoleLogin OR AssumeRole)
+'''

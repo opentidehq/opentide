@@ -1,0 +1,22 @@
+code = "datadog_duration_in_rule"
+title = "A rule compares with a time unit"
+why = "A detection rule never matches a comparison or range that has a time unit such as `1s`. The same query works in the Log Explorer, so the test there misleads you."
+how = "Reported for a comparison or a range with a duration unit in the query of a detection rule. Not reported: plain numbers, and `.datadog` files and hunts, where the unit is converted."
+fix = "Write the number in the unit of the attribute. The standard `@duration` is in nanoseconds, so one second is `1000000000`."
+ignore = "Never for a detection rule, because the clause cannot match."
+platforms = ["datadog"]
+sources = ["https://docs.datadoghq.com/logs/explorer/search_syntax/"]
+
+[[finds]]
+language = "datadog"
+note = "The rule never finds a slow request."
+text = '''
+service:api @duration:>1s
+'''
+
+[[accepts]]
+language = "datadog"
+note = "One second is written in nanoseconds."
+text = '''
+service:api @duration:>1000000000
+'''

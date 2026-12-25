@@ -361,6 +361,8 @@ If every query is rejected with `403`, the identity lacks access:
 
 ### Slow queries and timeouts
 
+Set `max_runtime` under `[queries]` in [`lint.toml`](./lint-toml.md) to find the queries that cost too much. When Sentinel, Elastic or Datadog's Logs Search says a query ran longer, the run reports [`query_slow_measured`](./lint-rules.md#query_slow_measured). It is in the log, the job summary and the CI annotations, and never changes the exit code. In `--json` each one is an entry of `lints`, with the keys of a [`lint` finding](./lint.md#json-findings) and `tenant`, `run_time_ms` and `max_runtime_ms`.
+
 Each query has `--check-timeout` seconds on the tenant. The default is `OPENTIDE_QUERY_CHECK_TIMEOUT`, else `120`.
 
 A value that is not a positive number exits `2` (`usage_invalid_value`). Sentinel searches stop at 600 seconds at most.
@@ -388,7 +390,7 @@ Read-only checks are retried up to three times on `408`, `429`, `502`, `503` and
 
 Up to four tenants of a platform are checked at once (one at a time for Elastic and Google SecOps), each one query at a time. Results and log lines follow the configuration's order, so a slow tenant delays those after it.
 
-Log events are `validating_query`, `valid_query`, `query_validation_warning`, `query_rejected`, `query_check_timed_out` and `tenant_check_refused`.
+Log events are `validating_query`, `valid_query`, `query_validation_warning`, `query_rejected`, `query_check_timed_out`, `query_slow_measured` and `tenant_check_refused`.
 
 </details>
 

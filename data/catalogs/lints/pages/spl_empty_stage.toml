@@ -1,0 +1,22 @@
+code = "spl_empty_stage"
+title = 'The query ends with a pipe'
+why = 'Splunk ignores the last `|`, but a command may be missing, such as a threshold.'
+how = 'The last thing in the query is a `|` with no command after it. Not reported: a query with a syntax error.'
+fix = 'Remove the `|`, or add the missing command.'
+ignore = 'Never. Remove the `|`, which changes nothing.'
+platforms = ["splunk"]
+sources = ["https://docs.splunk.com/Documentation/Splunk/latest/SearchReference"]
+
+[[finds]]
+language = "spl"
+note = 'Nothing follows the last pipe.'
+text = '''
+index=main action=failure | stats count by user |
+'''
+
+[[accepts]]
+language = "spl"
+note = 'The query ends with its last command.'
+text = '''
+index=main action=failure | stats count by user | where count > 5
+'''

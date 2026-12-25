@@ -1,0 +1,23 @@
+code = "kql_unknown_value"
+title = 'The column never holds this value'
+why = 'The comparison can never be true, or an exclusion removes nothing. The rule then misses events or keeps noise.'
+how = 'A column that comes unchanged from an ASIM parser is compared with a text that is not one of its allowed values. `==` and `in` also check the case. Not reported: an empty text, columns that the query made or renamed, and columns without a fixed list of values.'
+fix = 'Use one of the values that the message lists, with the same case.'
+ignore = 'Your own parser fills the column with values outside the ASIM schema.'
+platforms = ["sentinel"]
+
+[[finds]]
+language = "kql"
+note = 'ASIM writes `Failure`, not `Failed`.'
+text = '''
+_Im_Authentication
+| where EventResult == "Failed"
+'''
+
+[[accepts]]
+language = "kql"
+note = 'The value is in the list.'
+text = '''
+_Im_Authentication
+| where EventResult == "Failure"
+'''

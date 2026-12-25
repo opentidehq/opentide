@@ -1,0 +1,38 @@
+code = "eql_runs_ignored"
+title = "`runs` with a decimal is ignored"
+why = "The step must happen only once, not the number of times you meant. The rule alerts far more often."
+how = "Reported when `with runs=` has a value that is not a whole number, such as `5.0`. Elasticsearch ignores it. A value of 0 or above 100 is a parse error instead."
+fix = "Write a whole number from 1 to 100."
+ignore = "Never. The value has no effect."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/eql"]
+
+[[finds]]
+language = "yaml"
+note = "The five failures become one."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  index:
+    - logs-endpoint.events.*
+  query: |
+    sequence by user.name with maxspan=5m
+      [authentication where event.outcome == "failure"] with runs=5.0
+      [authentication where event.outcome == "success"]
+'''
+
+[[accepts]]
+language = "yaml"
+note = "A whole number repeats the step."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  index:
+    - logs-endpoint.events.*
+  query: |
+    sequence by user.name with maxspan=5m
+      [authentication where event.outcome == "failure"] with runs=5
+      [authentication where event.outcome == "success"]
+'''

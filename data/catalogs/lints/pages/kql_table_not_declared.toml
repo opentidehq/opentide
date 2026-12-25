@@ -1,0 +1,25 @@
+code = "kql_table_not_declared"
+title = 'The table is not declared'
+why = 'Your workspace lists the data it has, and this table is not on the list. If the data does not arrive, the rule never fires.'
+how = '`visibility.toml` declares at least one log source for the platform, and a query reads a table that opentide knows but no log source names. A `*` in a declared name matches any characters. Not reported: `let` names, known functions, ASIM parsers, and legs of `union isfuzzy=true`. `opentide lint` reports a table once, with every rule that reads it; the editor shows it in each rule.'
+fix = 'If the data is collected, add a log source with the table name to `visibility.toml`. If it is not, connect the data source or change the query.'
+ignore = 'The table is present and you choose not to keep it in `visibility.toml`.'
+platforms = ["sentinel", "microsoft_defender"]
+
+[[finds]]
+language = "kql"
+note = 'The workspace declares another table only.'
+text = '''
+// declared: SigninLogs
+DeviceProcessEvents
+| where FileName =~ "powershell.exe"
+'''
+
+[[accepts]]
+language = "kql"
+note = 'The table is declared.'
+text = '''
+// declared: DeviceProcessEvents
+DeviceProcessEvents
+| where FileName =~ "powershell.exe"
+'''

@@ -217,6 +217,7 @@ pub struct ExecInput<'a> {
 /// when it was taken for fewer keys than that and held as many as it was
 /// taken for (it would answer with a list that reads as "no values", or a cut
 /// one); else with at most `asked` of them, and none when none were asked.
+// unproved(pending #5281)
 fn fit(mut kept: Measurement, asked: u32) -> Option<Measurement> {
     // A list shorter than what was asked for is complete: it answers any
     // number. One as long as that may have been cut, and answers no more.
@@ -227,6 +228,8 @@ fn fit(mut kept: Measurement, asked: u32) -> Option<Measurement> {
     kept.samples
         .truncate(usize::try_from(asked).unwrap_or(usize::MAX));
     kept.samples_asked = asked;
+    // Nothing ran for it now, so it has no run time.
+    kept.slowest_run = None;
     Some(kept)
 }
 
@@ -498,6 +501,7 @@ fn with_leftovers(
 /// (`input.now` less the tenant's retention). `scope` is the sources
 /// the platform already resolved for this execution (the self-check's fallback
 /// reuses its parent's), so that the read is made once.
+// unproved(pending #5281)
 #[expect(
     clippy::too_many_lines,
     reason = "one execution, in the order the spec's sections give"
@@ -659,6 +663,9 @@ pub(crate) async fn run(
     let mut room = MAX_EXPANDED_ROWS;
     let (mut sets, mut natives, mut source) = (Vec::new(), Vec::new(), None::<u64>);
     let mut source_unknown = false;
+    // The longest a query that stands for one run of the rule took. A query
+    // over many runs at once is not one of these.
+    let mut slowest_run = None::<Duration>;
     for (query, answer) in plan.queries.iter().zip(answers) {
         let answer = match answer {
             Ok(answer) => answer,
@@ -689,6 +696,7 @@ pub(crate) async fn run(
             (Answer::Rows(rows), PlannedRequest::Rows(request)) => {
                 let held = rows.observations.len() as u64 >= limits.max_rows;
                 tally.cut(held || rows.truncated, rows.partial);
+                slowest_run = slowest_run.max(rows.run_time.filter(|_| query.run.is_some()));
                 sets.push(RowSet {
                     run: query.run,
                     span: request.span,
@@ -698,6 +706,7 @@ pub(crate) async fn run(
             (Answer::Bins(bins), PlannedRequest::Bins(request)) => {
                 let held = bins.bins.len() as u64 >= limits.max_rows;
                 tally.cut(held || bins.truncated, bins.partial);
+                slowest_run = slowest_run.max(bins.run_time.filter(|_| query.run.is_some()));
                 let (rows, over) = expand(&bins, &mut room);
                 tally.cut(over, false);
                 sets.push(RowSet {
@@ -716,6 +725,7 @@ pub(crate) async fn run(
                 }
             }
             (Answer::Native(alerts), PlannedRequest::Native(request)) => {
+                slowest_run = slowest_run.max(alerts.slowest_run);
                 natives.push((request.window, alerts));
             }
             _ => {}
@@ -795,6 +805,7 @@ pub(crate) async fn run(
                 again.notes = notes.into_iter().collect();
                 again.queries_sent = sent.load(Ordering::SeqCst);
                 again.source_events = source.or(again.source_events);
+                again.slowest_run = again.slowest_run.max(slowest_run);
                 if settled(&again) {
                     input.cache.put(key, &again);
                 }
@@ -803,6 +814,7 @@ pub(crate) async fn run(
             // The fallback ran out of time or quota: the folded count stands,
             // as a lower bound, with what the fallback found.
             Ok(again) => {
+                slowest_run = slowest_run.max(again.slowest_run);
                 tally.lower.extend(again.lower_bound.iter().copied());
             }
             Err(ExecError::Cancelled) => return Err(ExecError::Cancelled),
@@ -824,6 +836,7 @@ pub(crate) async fn run(
     // a deduplication's columns decide which alerts are raised, and name none.
     measured.grouped = !input.extracted.model.group_by.is_empty();
     measured.source_events = source;
+    measured.slowest_run = slowest_run;
     measured.lower_bound = tally.lower.iter().copied().collect();
     measured.non_monotone = !input.extracted.model.cut_is_a_bound();
     measured.notes = tally.notes.iter().copied().collect();

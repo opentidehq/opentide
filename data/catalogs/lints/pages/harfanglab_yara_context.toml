@@ -1,0 +1,35 @@
+code = "harfanglab_yara_context"
+title = "An unknown scan context"
+why = "HarfangLab may accept the rule and then never scan with it."
+how = "The `context` of a rule that is not `private` is not a comma list, without spaces, of `file`, `memory`, `file.pe`, `file.elf`, `file.macho`, `file.pdf`, `process` and `thread`. A value that is not text is reported too."
+fix = "Write one or more of these words, joined with commas and no spaces."
+ignore = "Your HarfangLab version documents another value and you have seen it work."
+platforms = ["harfanglab"]
+
+[[finds]]
+language = "yara"
+note = "`disk` is not a scan context."
+text = '''
+rule Cmd_String {
+  meta:
+    context = "disk"
+  strings:
+    $a = "cmd.exe /c whoami" ascii
+  condition:
+    $a
+}
+'''
+
+[[accepts]]
+language = "yara"
+note = "Two known contexts are joined with a comma."
+text = '''
+rule Cmd_String {
+  meta:
+    context = "file,memory"
+  strings:
+    $a = "cmd.exe /c whoami" ascii
+  condition:
+    $a
+}
+'''

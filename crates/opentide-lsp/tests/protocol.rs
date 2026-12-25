@@ -705,6 +705,11 @@ fn diagnostics_carry_what_the_client_reads() {
         .find(|d| d["code"] == "kql_deprecated_function")
         .unwrap_or_else(|| panic!("{diagnostics:#?}"));
     assert_eq!(deprecated["tags"], json!([2]));
+    // A lint has a page of its own.
+    assert_eq!(
+        deprecated["codeDescription"]["href"],
+        "https://opentide.org/docs/cli/lint-rules/kql_deprecated_function/"
+    );
 
     // A client that says nothing gets none of them.
     let (mut lsp, _) = start(json!({ "capabilities": {}, "rootUri": file_uri(root) }));
@@ -1062,6 +1067,42 @@ fn a_broken_visibility_file_is_logged_and_shown_once() {
             .any(|m| m["method"] == "window/logMessage" && m["params"]["type"] == 2),
         "{seen:#?}"
     );
+}
+
+/// A hover on a finding adds the page of its lint, the text `opentide explain`
+/// prints, below what the editor knows of the word.
+#[test]
+fn a_hover_on_a_lint_shows_its_page() {
+    let (mut lsp, _) = start(json!({ "capabilities": {} }));
+    let uri = "file:///tmp/lint-page.kql";
+    let text = "SecurityEvent | summarize argmax(TimeGenerated, Account)\n";
+    open(&mut lsp, uri, "kql", text);
+    let diagnostics = published_for(&mut lsp, uri);
+    let found = diagnostics
+        .iter()
+        .find(|d| d["code"] == "kql_deprecated_function")
+        .unwrap_or_else(|| panic!("{diagnostics:#?}"));
+    let mut hover = |position: Value| {
+        lsp.request(
+            "textDocument/hover",
+            json!({ "textDocument": { "uri": uri }, "position": position }),
+        )["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let page = opentide_schema::configuration::pages::markdown("kql_deprecated_function").unwrap();
+    for end in ["start", "end"] {
+        let value = hover(found["range"][end].clone());
+        assert_eq!(value.matches(page.trim_end()).count(), 1, "{end}: {value}");
+    }
+    let start = found["range"]["start"]["character"].as_u64().unwrap();
+    for elsewhere in [start - 1, 3] {
+        let value = hover(json!({ "line": 0, "character": elsewhere }));
+        assert!(!value.contains("# kql_deprecated_function"), "{value}");
+    }
+    // The table keeps its documentation.
+    assert!(!hover(json!({ "line": 0, "character": 3 })).is_empty());
 }
 
 /// P2.6: plain text for a client without Markdown, no list on a space in

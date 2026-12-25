@@ -1,0 +1,41 @@
+code = "microsoft_defender_unprojected_output"
+title = 'The query returns unused columns'
+why = 'Defender makes entity mappings of its own from result columns. Graph can later refuse them, and a disabled rule may then not be enabled again.'
+how = 'The query result has columns that no entity, action, custom detail or alert text uses, and that the rule does not require. Not reported when the result columns cannot be worked out. It is a note and fails no run.'
+fix = 'End the query with a `project` of the columns that the rule uses and requires. The finding suggests one.'
+ignore = 'You want the extra columns in the alert results and accept what Defender maps from them.'
+platforms = ["microsoft_defender"]
+sources = ["https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules"]
+
+[[finds]]
+language = "yaml"
+note = 'Without a `project`, every column of the table is returned.'
+text = '''
+microsoft_defender:
+  status: PRODUCTION
+  schedule:
+    frequency: 1H
+  query: |
+    DeviceProcessEvents
+    | where FileName =~ "powershell.exe"
+  entities:
+    hosts:
+      - device_id: DeviceId
+'''
+
+[[accepts]]
+language = "yaml"
+note = 'Only the used and required columns are returned.'
+text = '''
+microsoft_defender:
+  status: PRODUCTION
+  schedule:
+    frequency: 1H
+  query: |
+    DeviceProcessEvents
+    | where FileName =~ "powershell.exe"
+    | project Timestamp, ReportId, DeviceId
+  entities:
+    hosts:
+      - device_id: DeviceId
+'''

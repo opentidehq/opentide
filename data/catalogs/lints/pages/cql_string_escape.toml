@@ -1,0 +1,24 @@
+code = 'cql_string_escape'
+title = 'A backslash that is not an escape'
+why = 'The string may not hold the text you meant, so the rule can miss events. A Windows path with single backslashes is the usual case.'
+how = 'A quoted string holds a `\` before a character other than `"`, `\`, `n`, `t`, `u` or `x`. Not reported: a `/regex/`, and a string given to a function that reads it as a regular expression, such as `regex` or `replace`. A string given to a function that opentide does not know is not reported either.'
+fix = 'Write `\\` for each literal backslash.'
+ignore = 'You tested the query in your tenant and the string matches what you expect.'
+platforms = ["crowdstrike"]
+sources = ["https://library.humio.com/crowdstrike-query-language/"]
+
+[[finds]]
+language = 'cql'
+note = 'The backslashes of the path are not escaped.'
+text = '''
+#event_simpleName=ProcessRollup2
+| ImageFileName="\Windows\System32\cmd.exe"
+'''
+
+[[accepts]]
+language = 'cql'
+note = 'Each literal backslash is doubled.'
+text = '''
+#event_simpleName=ProcessRollup2
+| ImageFileName="\\Windows\\System32\\cmd.exe"
+'''

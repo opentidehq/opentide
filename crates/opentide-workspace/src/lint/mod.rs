@@ -36,6 +36,7 @@ pub mod levels;
 pub mod places;
 pub mod plan;
 pub(crate) mod rules;
+pub mod slow_query;
 pub mod stems;
 
 use std::path::{Path, PathBuf};
@@ -46,6 +47,7 @@ use opentide_schema::configuration::conditions::Object;
 use opentide_schema::configuration::level::{Level, fails};
 use opentide_schema::configuration::lint::{FilenameConfig, LintConfig};
 use opentide_schema::configuration::lints::CATALOGUE;
+use opentide_schema::configuration::pages;
 use opentide_schema::configuration::resolver::Resolver;
 use opentide_schema::node;
 use opentide_schema::objects::checks;
@@ -477,6 +479,22 @@ impl std::fmt::Debug for LintOptions<'_> {
     }
 }
 
+/// What to do about a finding of `code`, and the address of the lint's page,
+/// which the `help` of the JSON finding holds (`specs/linting.md`, "Pages").
+/// The text for a person shows what to do alone: `opentide explain` is a
+/// command away, and an address under each finding is noise.
+// unproved(no-promise): the wording of a line for a person
+fn with_address(code: &str, help: Option<String>) -> Option<String> {
+    let Some(address) = pages::address(code) else {
+        return help;
+    };
+    Some(match help {
+        Some(help) if help.contains(&address) => help,
+        Some(help) if !help.is_empty() => format!("{help} ({address})"),
+        _ => address,
+    })
+}
+
 /// One finding: its JSON entry and its diagnostic.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -581,6 +599,10 @@ impl LintFinding {
         {
             uuid.clone_into(&mut diagnostic.object_uuid);
         }
+        diagnostic.help = diagnostic
+            .help
+            .take()
+            .or_else(|| pages::address(&diagnostic.code));
         let entry = LintEntry {
             check: LintCheck::Queries,
             severity: diagnostic.severity.as_str().to_owned(),
@@ -601,7 +623,7 @@ impl LintFinding {
             column: diagnostic.column,
             end_line: diagnostic.end_line,
             end_column: diagnostic.end_column,
-            help: diagnostic.help.clone(),
+            help: with_address(&diagnostic.code, diagnostic.help.clone()),
             fix: diagnostic.fix.clone(),
             explain: diagnostic.explain(),
         };
@@ -734,11 +756,18 @@ pub struct Skipped {
     /// sets.
     pub codes: Vec<String>,
     /// The `[[overrides]]` entry whose `uses` could not be judged.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub name: String,
+    /// The platform whose blocks were not judged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<&'static str>,
     /// What was missing.
     pub needs: &'static str,
     /// Why, as a sentence without its full stop.
     pub reason: String,
+    /// How many blocks of `platform` that is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocks: Option<usize>,
 }
 
 /// What `lint` reports.
@@ -877,6 +906,8 @@ struct Record {
     /// What the conditions of `lint.toml` read of it, for a file the run
     /// reports on.
     facts: Object,
+    /// The platforms of its blocks that `query_slow_measured` is on for.
+    timed: Vec<&'static str>,
 }
 
 impl Record {
@@ -1149,7 +1180,7 @@ fn lint_with(
     };
     let files = shown.len() + queried;
     let mut result = report(fs, &target, selected, all, scope, files, options);
-    result.skipped = unjudged(config);
+    result.skipped = unjudged(config, &records, &shown);
     warn_first(&mut result, config);
     result
 }
@@ -1459,6 +1490,12 @@ impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
                     record.kind = folder_of(self.folders, path).map(|folder| folder.kind);
                     if in_scope(path) {
                         record.facts = self.judge.facts(&record);
+                        record.timed = match &record.root {
+                            Some(root) if self.query_check.is_some() => {
+                                slow_query::blocks(root.node(), &self.judge.resolver, &record.facts)
+                            }
+                            _ => Vec::new(),
+                        };
                     }
                     record
                 })
@@ -1746,20 +1783,30 @@ impl<'a> Judge<'a> {
     }
 }
 
-/// The `[[overrides]]` entries whose `uses` this version cannot judge: they
-/// apply to nothing, and the report says so.
+/// What the run could not judge of the records at `shown`. The `[[overrides]]`
+/// entries whose `uses` this version cannot read apply to nothing, and a lint
+/// that needs a tenant has none here.
 // unproved(pending #5360)
-fn unjudged(config: &LintConfig) -> Vec<Skipped> {
-    config
+fn unjudged(config: &LintConfig, records: &[Record], shown: &[usize]) -> Vec<Skipped> {
+    let timed: Vec<&str> = shown
+        .iter()
+        .flat_map(|&at| &records[at].timed)
+        .copied()
+        .collect();
+    let overrides = config
         .overrides
         .iter()
         .filter(|entry| entry.conditions.uses.is_some())
         .map(|entry| Skipped {
             codes: entry.codes.iter().map(|(name, _)| name.clone()).collect(),
             name: entry.name.clone(),
+            platform: None,
             needs: "mir",
             reason: "what a query does is not read yet, so its `uses` matches nothing".to_owned(),
-        })
+            blocks: None,
+        });
+    overrides
+        .chain(slow_query::skipped(config, &timed))
         .collect()
 }
 
@@ -2422,6 +2469,12 @@ impl Draft {
     fn finish(self, root: &Path, sources: &mut Sources<'_>) -> LintFinding {
         let diagnostic = self.diagnostic(root, sources);
         let check = check_of(self.code);
+        // A renamed file asks for nothing more.
+        let help = if self.fixed() {
+            None
+        } else {
+            with_address(self.code, diagnostic.help.clone())
+        };
         let entry = LintEntry {
             check,
             severity: diagnostic.severity.as_str().to_owned(),
@@ -2438,7 +2491,7 @@ impl Draft {
             column: self.column.or(diagnostic.column),
             end_line: diagnostic.end_line,
             end_column: diagnostic.end_column,
-            help: diagnostic.help.clone(),
+            help,
             fix: diagnostic.fix.clone(),
             explain: diagnostic.explain(),
         };
@@ -2520,7 +2573,11 @@ impl Draft {
         diagnostic.column = column;
         diagnostic.end_line = end_line.filter(|end| Some(*end) != line).or(line);
         diagnostic.end_column = end_column;
-        diagnostic.help = help;
+        diagnostic.help = if self.fixed() {
+            help
+        } else {
+            help.or_else(|| pages::address(self.code))
+        };
         diagnostic.notes = notes;
         diagnostic.fix.clone_from(&self.fix);
         diagnostic
@@ -3472,6 +3529,30 @@ mod multi_byte_tests {
                 (8, "value".to_owned(), 3, 12),
                 (9, "value".to_owned(), 1, 2),
             ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::*;
+
+    #[test]
+    fn help_holds_the_address_of_the_lints_page_once() {
+        let address = "https://opentide.org/docs/cli/lint-rules/filename_mismatch/";
+        let of = |help: Option<&str>| with_address("filename_mismatch", help.map(str::to_owned));
+        assert_eq!(of(None).as_deref(), Some(address));
+        assert_eq!(of(Some("")).as_deref(), Some(address));
+        assert_eq!(of(Some(address)).as_deref(), Some(address));
+        assert_eq!(
+            of(Some("rename it")),
+            Some(format!("rename it ({address})"))
+        );
+        // A code without a page of its own keeps the help it had.
+        assert_eq!(with_address("vocab_unknown", None), None);
+        assert_eq!(
+            with_address("vocab_unknown", Some("fix it".to_owned())).as_deref(),
+            Some("fix it")
         );
     }
 }

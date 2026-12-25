@@ -1,0 +1,48 @@
+code = "harfanglab_block_not_stable"
+title = "Blocking without a stable rule"
+why = "You expect the agent to block or quarantine, but it only alerts."
+how = "`action` is `Alert & Block` or `Alert, Block & Quarantine` and `maturity` is not `Stable`. A missing `maturity` counts as `Experimental`. A rule with `action: Alert` is not reported."
+fix = "Set `maturity: Stable` if the rule must block, or `action: Alert` if it must only alert."
+ignore = "You set the blocking action early and will make the rule stable later, after testing."
+platforms = ["harfanglab"]
+
+[[finds]]
+language = "yaml"
+note = "The maturity is left out, so it is `Experimental`."
+text = '''
+harfanglab:
+  status: PRODUCTION
+  action: Alert & Block
+
+  yara:
+    signature: |
+      rule Cmd_String {
+        meta:
+          context = "file"
+        strings:
+          $a = "cmd.exe /c whoami" ascii
+        condition:
+          $a
+      }
+'''
+
+[[accepts]]
+language = "yaml"
+note = "A stable rule can block."
+text = '''
+harfanglab:
+  status: PRODUCTION
+  action: Alert & Block
+  maturity: Stable
+
+  yara:
+    signature: |
+      rule Cmd_String {
+        meta:
+          context = "file"
+        strings:
+          $a = "cmd.exe /c whoami" ascii
+        condition:
+          $a
+      }
+'''

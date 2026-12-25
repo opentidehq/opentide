@@ -606,8 +606,10 @@ mod tests {
         let page = text_of(&result);
         assert_eq!(page["found"], true);
         let markdown = page["markdown"].as_str().unwrap();
-        assert!(markdown.contains("always as a warning"), "{markdown}");
-        assert!(!markdown.contains("as an error"), "{markdown}");
+        assert_eq!(
+            Some(markdown),
+            opentide_schema::configuration::pages::markdown("yara_slow_pattern").as_deref()
+        );
         let error = text_of(&ok_result(&explain("yara_unknown_module")));
         assert!(
             error["markdown"]

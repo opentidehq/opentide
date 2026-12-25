@@ -1,0 +1,37 @@
+code = "yaral_unfiltered_event"
+title = "An event without a type filter"
+why = "The rule reads every event of the tenant for that variable, which is slow and uses quota."
+how = "An event variable has no `=` or `in` test on `metadata.event_type`, `metadata.log_type`, `metadata.product_name` or, for entities, `metadata.entity_type`. Variables that read detections are not reported."
+fix = "Add an equality on the event type or log type of the events you want."
+ignore = "The rule must look at every kind of event."
+platforms = ["google_secops"]
+sources = ["https://cloud.google.com/chronicle/docs/detection/yara-l-2-0-syntax"]
+
+[[finds]]
+language = "yaral"
+note = "Only the command line is tested."
+text = '''
+rule example {
+  meta:
+    author = "soc"
+  events:
+    $e.principal.process.command_line = /mimikatz/ nocase
+  condition:
+    $e
+}
+'''
+
+[[accepts]]
+language = "yaral"
+note = "The event type limits the search."
+text = '''
+rule example {
+  meta:
+    author = "soc"
+  events:
+    $e.metadata.event_type = "PROCESS_LAUNCH"
+    $e.principal.process.command_line = /mimikatz/ nocase
+  condition:
+    $e
+}
+'''

@@ -1,0 +1,21 @@
+code = "s1ql_all_field_search"
+title = "A search reads every field"
+why = "Searching every field is slow in a rule. It also does not work in PowerQuery Alerts."
+how = "Reported for `* contains` and `* matches` in a rule query or `.s1ql` file. Not reported: the same search in a hunt."
+fix = "Name the field that should hold the value."
+ignore = "When the value really can be in any field and the rule is not a PowerQuery Alert."
+platforms = ["sentinel_one"]
+
+[[finds]]
+language = "s1ql"
+note = "Every indexed field is searched."
+text = '''
+* contains 'evil.example'
+'''
+
+[[accepts]]
+language = "s1ql"
+note = "Only the field that matters is searched."
+text = '''
+url.address contains 'evil.example'
+'''

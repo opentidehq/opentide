@@ -1,0 +1,41 @@
+code = "metadata_recommended"
+title = 'Author or organisation is missing'
+why = 'Nobody can tell whom to ask about this object.'
+how = 'A key that `[metadata] required` lists in `lint.toml` is missing or empty. By default these are `author` and `organisation`. Not reported: keys that the schema of the object does not accept. It is a note: it fails no run, and prints only with `--verbose`.'
+fix = 'Add the missing keys under `metadata`.'
+ignore = 'Your catalogue does not track these keys. Then set `required = []` in `lint.toml`.'
+
+[[finds]]
+language = "yaml"
+note = 'The author is missing.'
+text = '''
+name: Example
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000001
+  schema: rule::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+  organisation:
+    uuid: 00000000-0000-4000-8009-000000000001
+    name: Example
+'''
+
+[[accepts]]
+language = "yaml"
+note = 'Both keys are filled.'
+text = '''
+name: Example
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000001
+  schema: rule::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+  author: analyst@example.com
+  organisation:
+    uuid: 00000000-0000-4000-8009-000000000001
+    name: Example
+'''

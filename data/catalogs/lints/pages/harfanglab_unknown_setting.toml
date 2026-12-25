@@ -1,0 +1,48 @@
+code = "harfanglab_unknown_setting"
+title = "A setting HarfangLab does not know"
+why = "The rule deploys with another setting than you wrote, for example it only alerts where you wrote a block."
+how = "`action`, `maturity` or `confidence` is not one of the known words. The words must match exactly, including capitals. An unknown `action` deploys as `Alert`, `maturity` as `Experimental` and `confidence` as `Moderate`."
+fix = "Write `Alert`, `Alert & Block` or `Alert, Block & Quarantine` for `action`, `Stable`, `Testing` or `Experimental` for `maturity`, and `Weak`, `Moderate` or `Strong` for `confidence`."
+ignore = "Never. Write the word that names what is deployed."
+platforms = ["harfanglab"]
+
+[[finds]]
+language = "yaml"
+note = "`Block` is not an action, so the rule only alerts."
+text = '''
+harfanglab:
+  status: PRODUCTION
+  action: Block
+
+  yara:
+    signature: |
+      rule Cmd_String {
+        meta:
+          context = "file"
+        strings:
+          $a = "cmd.exe /c whoami" ascii
+        condition:
+          $a
+      }
+'''
+
+[[accepts]]
+language = "yaml"
+note = "Both words are known."
+text = '''
+harfanglab:
+  status: PRODUCTION
+  action: Alert & Block
+  maturity: Stable
+
+  yara:
+    signature: |
+      rule Cmd_String {
+        meta:
+          context = "file"
+        strings:
+          $a = "cmd.exe /c whoami" ascii
+        condition:
+          $a
+      }
+'''

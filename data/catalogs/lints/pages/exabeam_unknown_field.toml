@@ -1,0 +1,22 @@
+code = 'exabeam_unknown_field'
+title = 'A field that Exabeam does not list'
+why = 'A misspelled field is empty on every event, so the filter matches nothing and the rule never fires.'
+how = "The query names a field that is not in Exabeam's Common Information Model. Not reported: custom fields that start with `c_` or `m_`, and names made with `AS` earlier in the query."
+fix = 'Correct the name. The message suggests one when a known field is close.'
+ignore = 'A parser of your tenant makes this field.'
+platforms = ["exabeam"]
+sources = ["https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html"]
+
+[[finds]]
+language = 'exabeam'
+note = '`proces_name` misses a letter.'
+text = '''
+proces_name:"powershell.exe"
+'''
+
+[[accepts]]
+language = 'exabeam'
+note = 'The field name is correct.'
+text = '''
+process_name:"powershell.exe"
+'''

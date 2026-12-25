@@ -1,0 +1,28 @@
+code = "falco_unknown_rule"
+title = "A tuning of an unknown rule"
+why = "A tuning changes nothing if the rule it names does not exist, and the platform can refuse it."
+how = "`append_to_rule` names a rule that is not in the Falco default rules. With a tenant snapshot, a rule the tenant lacks is an error that `opentide validate` reports."
+fix = "Write the exact name of the rule you tune. The message often suggests the closest one."
+ignore = "The rule is one that Sysdig manages or that your tenant defines."
+platforms = ["sysdig"]
+sources = ["https://falco.org/docs/concepts/rules/conditions/"]
+
+[[finds]]
+language = "yaml"
+note = "The rule name is misspelled."
+text = '''
+sysdig:
+  status: PRODUCTION
+  append_to_rule: Terminal shell in containr
+  condition: and proc.name != bash
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The rule is one of the Falco default rules."
+text = '''
+sysdig:
+  status: PRODUCTION
+  append_to_rule: Terminal shell in container
+  condition: and proc.name != bash
+'''

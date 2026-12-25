@@ -156,11 +156,15 @@ impl Entry {
     }
 
     /// Whether this version reports it: the catalogue also holds the lints
-    /// that the specification defines and that are still to be built.
+    /// that the specification defines and that are still to be built. One that
+    /// needs a tenant is no code of the engine: the commands that ask a tenant
+    /// report it.
     #[must_use]
     // unproved(pending #5360)
     pub fn is_reported(&self) -> bool {
-        self.rfc == "shipped" || opentide_core::codes::ALL.contains(&self.code.as_str())
+        self.rfc == "shipped"
+            || self.needs.iter().any(|need| need == "tenant")
+            || opentide_core::codes::ALL.contains(&self.code.as_str())
     }
 
     /// The case of the findings the engine reports as a note.

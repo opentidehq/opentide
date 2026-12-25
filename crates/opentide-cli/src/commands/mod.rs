@@ -58,6 +58,7 @@ pub(crate) mod rules;
 pub mod setup;
 pub mod share;
 pub mod skills;
+mod slow_query;
 pub(crate) mod sync;
 pub(crate) mod sync_splunk;
 pub(crate) mod tui;

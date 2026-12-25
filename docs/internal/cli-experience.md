@@ -129,7 +129,7 @@ error[vocab_unknown]: "clearr" is not a TLP value
 
 One finding per cause: an `invalid_ref` and a `vocab_unknown` on the same field and value merge into the `invalid_ref`. YAML parse errors name the file and position, never `<unicode string>`.
 
-`opentide explain <code>` prints what the code means, an example and how to fix it. Pages live in `src/opentide/data/diagnostics/<code>.md` and are rendered into `docs/cli/diagnostics.md`.
+`opentide explain <code>` prints what the code means, an example and how to fix it. Pages live in `src/opentide/data/diagnostics/<code>.md` and are rendered into `docs/cli/diagnostics.md`. A lint has a page of its own kind instead, `data/catalogs/lints/pages/<code>.toml`, rendered into `docs/cli/lint-rules.md`; its examples run as tests.
 
 ## JSON output
 

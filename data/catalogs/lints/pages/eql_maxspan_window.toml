@@ -1,0 +1,40 @@
+code = "eql_maxspan_window"
+title = "Sequence longer than the time searched"
+why = "A run searches only the interval plus the look-back. A sequence that may take longer does not fit in one run, so the slower attacks are missed."
+how = "Reported for an EQL `sequence` whose `maxspan` is longer than `scheduling.interval` plus `scheduling.lookback`. The defaults are `5m` and `1m`. A `maxspan` that fits in that time but is longer than the look-back is reported as `eql_maxspan_lookback` instead."
+fix = "Make `maxspan` shorter, or raise the look-back until it is at least as long as `maxspan`."
+ignore = "Never. The rule says it looks for something that a run cannot see."
+platforms = ["elastic"]
+sources = ["https://www.elastic.co/docs/reference/query-languages/eql"]
+
+[[finds]]
+language = "yaml"
+note = "A 30 minute sequence in a run that searches 10 minutes."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  scheduling:
+    interval: 5m
+    lookback: 5m
+  query: |
+    sequence by host.id with maxspan=30m
+      [process where process.name == "cmd.exe"]
+      [network where destination.port == 445]
+'''
+
+[[accepts]]
+language = "yaml"
+note = "The look-back is as long as the sequence."
+text = '''
+elastic:
+  status: PRODUCTION
+  type: eql
+  scheduling:
+    interval: 5m
+    lookback: 10m
+  query: |
+    sequence by host.id with maxspan=10m
+      [process where process.name == "cmd.exe"]
+      [network where destination.port == 445]
+'''
