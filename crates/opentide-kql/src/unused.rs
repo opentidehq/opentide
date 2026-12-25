@@ -112,7 +112,6 @@ impl Reads {
 }
 
 /// Whether one of `places`, in order, is in `range`.
-// unproved(no-decision): the search is `any_between`'s
 fn within(places: &[usize], range: ByteSpan) -> bool {
     any_between(places, range.start, range.end)
 }

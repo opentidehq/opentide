@@ -3,8 +3,10 @@
 //! `false_positives_empty`. What each reports, and its examples, are its page
 //! in specifications, `lints/pages/`.
 //!
-//! Verus: pending #5382. The offsets come from `Document::span` and the edits go
-//! in through [`crate::fix`], both proved.
+//! The offsets come from `Document::span` and the edits go in through
+//! [`crate::fix`], both proved.
+//!
+//! Verus: pending #5382
 
 use std::collections::BTreeSet;
 

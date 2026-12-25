@@ -41,7 +41,7 @@ const SHARED: [&str; 8] = [
 /// The fields of a block of `platform` that do not change what it finds, the
 /// items of a list as the list: its schedule, its suppression, and how the
 /// alert looks, is grouped into incidents and is answered.
-// unproved(no-promise): a table
+// unproved(no-promise): a table of the vendors' field names, one row for each platform
 #[expect(clippy::too_many_lines, reason = "a table, one row for each platform")]
 const fn silent(platform: PlatformId) -> &'static [&'static str] {
     match platform {
@@ -330,7 +330,7 @@ fn units(language: LanguageId, query: &str) -> Vec<String> {
 
 /// Adds the words of `text`, which the highlighter says nothing about. One with
 /// a quote may be a part of a string, whose spacing counts: it is one unit.
-// unproved(library): `str::split_whitespace`
+// unproved(library): the words are those `str::split_whitespace` finds
 fn between(text: &str, out: &mut Vec<String>) {
     if text.contains(['"', '\'', '`', '/']) {
         out.push(text.to_owned());
@@ -341,7 +341,7 @@ fn between(text: &str, out: &mut Vec<String>) {
 
 /// The log source and the detection of the Sigma rule `query`; `None` for one
 /// that does not load, or has no detection.
-// unproved(library): reads YAML
+// unproved(library): the rule is read by `opentide_core::node::load`
 fn sigma(query: &str) -> Option<Vec<String>> {
     let document = opentide_core::node::load(query).ok()?;
     let root = document.root_node()?;

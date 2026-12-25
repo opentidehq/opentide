@@ -41,7 +41,6 @@ pub(super) struct Candidate {
 
 impl Candidate {
     /// The block, in a file the run does not report on.
-    // unproved(no-decision): a constant
     pub(super) const fn elsewhere(mut self) -> Self {
         self.selected = false;
         self

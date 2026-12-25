@@ -84,6 +84,14 @@ exit: 0
         },
         {
           "allow": true,
+          "check": "queries",
+          "code": "query_copied",
+          "from": "default",
+          "group": "hygiene",
+          "level": "warning"
+        },
+        {
+          "allow": true,
           "check": "filenames",
           "code": "yaml_parse",
           "from": "default",

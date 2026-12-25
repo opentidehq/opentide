@@ -2181,6 +2181,10 @@ exit: 0
       "meaning": "`validate query --live` failed because a tenant did not answer a query's check within the check timeout."
     },
     {
+      "code": "query_copied",
+      "meaning": "Two or more enabled blocks on one platform, with a tenant in common, run the same query. Either every alert comes twice, or a rule was copied and its query was never changed: then what the copy is named after is not detected."
+    },
+    {
       "code": "query_folded_comment",
       "meaning": "A `//` comment in a query that YAML folds into one line comments out the lines after it."
     },
@@ -3301,13 +3305,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "819 diagnostic codes",
+  "message": "823 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 819
+    "codes": 823
   }
 }
 
