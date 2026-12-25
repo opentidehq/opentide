@@ -92,8 +92,9 @@ read the modules in them.
   are the names of keys, so the proof that calls it takes them letter by letter (`letters!`).
 - A lowering writes a query's regular expression as it is and ends with `Session::finish_boxing`, which
   makes a box of the part where the pattern is not read (`specs/mir.md`, "Regular expressions") and
-  names the pattern in `Lowered::unread`. A theorem about the whole module holds as it stands where
-  that is empty, and else of the plans with those parts as boxes (`unread::boxed_all`).
+  names the pattern in `Lowered::unread`. A theorem about the whole module holds where the module is
+  as drafted (`Lowered::as_drafted`), and as it stands where `unread` is empty; else it is of the
+  plans with those parts as boxes (`unread::boxed_all`).
 - A row's lowering has the contract of `Row::fill`: its expression with the arguments in its holes, or
   one large argument written once, as the element of a list of one (`fill::once`). A language's proof
   that uses a row states what the row means of any argument, and so covers both.
