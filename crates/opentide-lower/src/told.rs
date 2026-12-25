@@ -58,6 +58,9 @@ use crate::made::{
     says_function, says_term,
 };
 
+#[cfg(verus_keep_ghost)]
+pub mod exact;
+
 /// The names of functions, letter by letter.
 #[cfg(verus_keep_ghost)]
 macro_rules! letters {
