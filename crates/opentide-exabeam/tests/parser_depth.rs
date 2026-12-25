@@ -73,6 +73,10 @@ fn constructs(d: usize) -> Vec<(&'static str, String)> {
             format!("{} | SELECT a LIMIT 1", rep("(", "a:b", ")", n)),
         ),
         (
+            "nots in a statement",
+            format!("SELECT a WHERE {}", rep("NOT ", "a:b", "", n)),
+        ),
+        (
             "groups in a foreach",
             format!("a:b | FOREACH c [{}]", rep("(", "d:e", ")", n)),
         ),

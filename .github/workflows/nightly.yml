@@ -164,6 +164,15 @@ jobs:
         run: |
           read -ra feature_args <<< "${FEATURES}"
           cargo nextest run --locked --profile ci --workspace "${feature_args[@]}"
+      # The Python package and the Node addon build in a profile of their own and use none of
+      # it. With it, their tests filled the disk and the machine stopped.
+      - name: Free the Rust tests' disk space
+        if: ${{ !cancelled() }}
+        run: |
+          df -h /
+          du -xsh target/debug /tmp || true
+          rm -rf target/debug
+          df -h /
       # The wheel tests install from PyPI, whose certificate has expired by then.
       - name: Python
         if: ${{ !cancelled() }}

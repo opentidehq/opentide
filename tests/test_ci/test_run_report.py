@@ -30,6 +30,10 @@ def job(name: str, conclusion: str | None = "success") -> dict[str, Any]:
     return {"name": name, "conclusion": conclusion, "html_url": f"https://x/{name[:3]}"}
 
 
+def filed(number: int, title: str, *labels: str) -> dict[str, Any]:
+    return {"number": number, "title": title, "labels": [{"name": label} for label in labels]}
+
+
 class FakeGh:
     """The runs' jobs, the workflow's scheduled runs and the open issues; writes are recorded."""
 
@@ -40,9 +44,19 @@ class FakeGh:
         issues: tuple[tuple[int, str], ...] = (),
         refuses: str = "",
         milestones: tuple[str, ...] = (),
+        locked: tuple[str, ...] = (),
     ) -> None:
         self.runs, self.scheduled, self.issues, self.refuses = runs, scheduled, issues, refuses
-        self.milestones = [{"number": n, "title": t} for n, t in enumerate(milestones, 1)]
+        self.milestones = [
+            {
+                "number": n,
+                "title": t,
+                "description": "Exclusions.\n\nScope: locked (25 December)."
+                if t in locked
+                else None,
+            }
+            for n, t in enumerate(milestones, 1)
+        ]
         self.writes: list[tuple[str, ...]] = []
 
     def __call__(self, *args: str) -> str:
@@ -54,7 +68,14 @@ class FakeGh:
                 return json.dumps(self.milestones)
             if "milestone=none" in line:
                 assert "state=open" in line and "creator=github-actions%5Bbot%5D" in line
-                return json.dumps([{"number": 7}, {"number": 8, "pull_request": {}}, {"number": 9}])
+                return json.dumps(
+                    [
+                        filed(7, "Mutation testing: 3 survivors in #1's code", "mutants"),
+                        filed(8, "A pull request") | {"pull_request": {}},
+                        filed(9, "Spec gap: 1 mutant of proved code in #1's code", "mutants"),
+                        filed(10, "Nightly CI failure", "nightly-failure"),
+                    ]
+                )
             if "/jobs" in line:
                 run = int(line.split("/runs/")[1].split("/")[0])
                 return "\n".join(json.dumps(j) for j in self.runs[run])
@@ -244,7 +265,7 @@ def test_the_jobs_issues_are_booked_on_the_next_release(
     assert report(fake) == 0
     assert fake.writes == [
         ("api", "-X", "PATCH", f"repos/o/r/issues/{n}", "-F", f"milestone={booked_on}", "--silent")
-        for n in (7, 9)
+        for n in (7, 9, 10)
         if booked_on is not None
     ]
     elsewhere = FakeGh({9: [job("Oracle")]}, milestones=titles)
@@ -252,12 +273,30 @@ def test_the_jobs_issues_are_booked_on_the_next_release(
     assert elsewhere.writes == []
 
 
+@pytest.mark.parametrize(
+    ("locked", "survivors_on"),
+    [((), 1), (("1.6.0",), 2), (("1.6.0", "1.7.0"), 3), (("1.6.0", "1.7.0", "2.0.0"), 3)],
+)
+def test_a_release_whose_scope_is_locked_takes_only_what_holds_it_up(
+    report: Any, locked: tuple[str, ...], survivors_on: int
+) -> None:
+    """A failed run and a gap in a proof go on the next release, a survivor on one still open."""
+    fake = FakeGh({9: [job("Oracle")]}, milestones=("1.6.0", "1.7.0", "2.0.0"), locked=locked)
+    assert report(fake) == 0
+    assert [(write[3][-2:], write[5]) for write in fake.writes] == [
+        ("/7", f"milestone={survivors_on}"),
+        ("/9", "milestone=1"),
+        ("10", "milestone=1"),
+    ]
+
+
 def test_issues_are_booked_when_the_report_fails_and_a_refused_booking_is_an_error(
     report: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:
     unread = FakeGh({9: [job("Oracle")]}, milestones=("1.5.0",), refuses="/jobs")
     assert report(unread) == 2
-    assert [write[3] for write in unread.writes] == ["repos/o/r/issues/7", "repos/o/r/issues/9"]
+    booked = [write[3].removeprefix("repos/o/r/issues/") for write in unread.writes]
+    assert booked == ["7", "9", "10"]
     refused = FakeGh({9: [job("Oracle")]}, milestones=("1.5.0",), refuses="milestone=none")
     assert report(refused) == 2
     assert "::error::the jobs' issues were not booked on a milestone" in capsys.readouterr().out
