@@ -166,8 +166,7 @@ pub(super) type Each = spec_fn(Asked, int) -> May;
 
 /// Whether each comes to what it is said to.
 pub(super) open spec fn each_comes(parts: Seq<Predicate>, dialect: Dialect, each: Each) -> bool {
-    forall|i: int|
-        0 <= i < parts.len() ==> comes(#[trigger] parts[i], dialect, nth_say(each, i))
+    forall|i: int| 0 <= i < parts.len() ==> comes(#[trigger] parts[i], dialect, nth_say(each, i))
 }
 
 /// The outcomes of each, for one event.

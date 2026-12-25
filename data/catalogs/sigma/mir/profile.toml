@@ -213,7 +213,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "modifier"
 names = ["windash"]
-code = "Open between what the specification says, any of `-`, `/`, `–`, `—` and `―` for any other, and the values pySigma makes. One test where the two are the same."
+code = "Open between what the specification says, any of `-`, `/`, `–`, `—` and `―` for any other, and the values pySigma makes. One test where the two are the same. Twice in one entry it is a box: pySigma refuses that."
 status = "open"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#string-modifiers"
 
@@ -248,7 +248,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "modifier"
 names = ["base64offset"]
-code = "Three values, one for each place the text may start at in a group of three bytes, without the characters that also depend on what stands next to it."
+code = "Three values, one for each place the text may start at in a group of three bytes, without the characters that also depend on what stands next to it. Twice in one entry it is a box: pySigma refuses that."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#encoding"
 
@@ -420,7 +420,7 @@ source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/types.py"
 [[row]]
 of = "value"
 names = ["null"]
-code = "That the field is not there, or also that it is an empty text: open."
+code = "That the field is not there, or also that it is an empty text: open. A list without a value is the same, whatever its modifiers, and `neq` turns it."
 status = "open"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#special-field-values"
 
@@ -770,13 +770,13 @@ source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/filters.py"
 [[row]]
 of = "filter"
 names = ["filter", "filter.selection", "filter.condition"]
-code = "In the one `filter` of the rule's source, one `all` with the condition of the rule: all of them have to hold."
+code = "In the one `filter` of the rule's source, one `all` with the condition of the rule: all of them have to hold. A filter without a condition, or with several, is a box."
 status = "documented"
 source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/filters.py"
 
 [[row]]
 of = "filter"
 names = ["filter.rules"]
-code = "The rules it is for, by id or name, or `any`. A correlation is never one; the rules it names are."
+code = "The rules it is for, by id or name, or `any`. Two ids are one where they are one UUID, in any letter case, with or without hyphens. A correlation is never one; the rules it names are."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-filters-specification.md#relative-rules"

@@ -97,7 +97,8 @@ pub(super) open spec fn asks_so(
     &&& op_says(op, t.op)
     &&& case_says(op, t.case)
     &&& t.values.len() == values.len()
-    &&& forall|i: int| 0 <= i < values.len() ==> says_term((#[trigger] values[i]).formal(), t.values[i])
+    &&& forall|i: int|
+        0 <= i < values.len() ==> says_term((#[trigger] values[i]).formal(), t.values[i])
     &&& put_so(t, to, both)
 }
 
@@ -126,19 +127,32 @@ proof fn lemma_asks(
         parts.len() == 4,
         whys.0.name() == "sigma:"@ + "missing"@,
         whys.1.name() == "sigma:"@ + "lists"@,
-        missing.formal() == crate::made::open_json(whys.0, each_json(seq![Truth::False, Truth::Unknown])),
+        missing.formal() == crate::made::open_json(
+            whys.0,
+            each_json(seq![Truth::False, Truth::Unknown]),
+        ),
         lists.formal() == crate::made::open_json(whys.1, each_json(ways())),
         compares(parts[0], of.formal(), op, each_json(values), missing.formal()),
         put_in(parts[0], "elements"@, lists.formal(), parts[1]),
-        adds(parts[1], "as"@, match to {
-            Some(to) => Some(to.formal()),
-            None => None,
-        }, parts[2]),
-        adds(parts[2], "both_missing"@, if both {
-            Some(Truth::True.formal())
-        } else {
-            None
-        }, parts[3]),
+        adds(
+            parts[1],
+            "as"@,
+            match to {
+                Some(to) => Some(to.formal()),
+                None => None,
+            },
+            parts[2],
+        ),
+        adds(
+            parts[2],
+            "both_missing"@,
+            if both {
+                Some(Truth::True.formal())
+            } else {
+                None
+            },
+            parts[3],
+        ),
         says(parts[3], p),
     ensures
         asks_so(p, of, op, values, to, both),
@@ -156,7 +170,10 @@ proof fn lemma_asks(
         to.lemma_reads();
     }
     let all = each_json(values)->List_0;
-    assert forall|i: int| 0 <= i < values.len() implies says_term((#[trigger] values[i]).formal(), t.values[i]) by {
+    assert forall|i: int| 0 <= i < values.len() implies says_term(
+        (#[trigger] values[i]).formal(),
+        t.values[i],
+    ) by {
         assert(all[i] == values[i].formal());
     }
 }
@@ -210,7 +227,12 @@ pub(super) open spec fn against(q: Asked, values: Seq<Value>) -> Seq<Value> {
 }
 
 /// What one value of a field says beside the values of a test.
-pub(super) open spec fn beside_each(q: Asked, own: Map<Text, Text>, t: means::Test, values: Seq<Value>) -> spec_fn(Value) -> Truth {
+pub(super) open spec fn beside_each(
+    q: Asked,
+    own: Map<Text, Text>,
+    t: means::Test,
+    values: Seq<Value>,
+) -> spec_fn(Value) -> Truth {
     |a: Value| any(against(q, values).map_values(|b: Value| compare(q.env, own, t, a, b)))
 }
 
@@ -250,12 +272,21 @@ proof fn lemma_taken(q: Asked, t: means::Test, to: Option<As>, both: bool)
 }
 
 /// What a test says, by what its operator says of one value beside another.
-pub(super) proof fn lemma_says(q: Asked, own: Map<Text, Text>, t: means::Test, to: Option<As>, both: bool, v: Value, values: Seq<Value>)
+pub(super) proof fn lemma_says(
+    q: Asked,
+    own: Map<Text, Text>,
+    t: means::Test,
+    to: Option<As>,
+    both: bool,
+    v: Value,
+    values: Seq<Value>,
+)
     requires
         put_so(t, to, both),
         against(q, values).len() > 0,
     ensures
-        test(q.env, own, t, v, values) == if both && one(v) is Missing && exists|i: int| 0 <= i < against(q, values).len() && (#[trigger] against(q, values)[i]) is Missing {
+        test(q.env, own, t, v, values) == if both && one(v) is Missing && exists|i: int|
+            0 <= i < against(q, values).len() && (#[trigger] against(q, values)[i]) is Missing {
             Truth::True
         } else {
             undecided(q, over_values(q, v, beside_each(q, own, t, values)))
@@ -316,14 +347,21 @@ pub(super) proof fn lemma_plain_against(q: Asked, values: Seq<Value>)
 }
 
 /// One of some truth values, by what each is of.
-pub(super) proof fn lemma_some<A>(all: Seq<Truth>, of: spec_fn(A) -> bool, each: spec_fn(A) -> Truth)
+pub(super) proof fn lemma_some<A>(
+    all: Seq<Truth>,
+    of: spec_fn(A) -> bool,
+    each: spec_fn(A) -> Truth,
+)
     requires
-        forall|i: int| 0 <= i < all.len() ==> exists|a: A| #[trigger] of(a) && each(a) == #[trigger] all[i],
-        forall|a: A| #[trigger] of(a) ==> exists|i: int| 0 <= i < all.len() && each(a) == #[trigger] all[i],
+        forall|i: int|
+            0 <= i < all.len() ==> exists|a: A| #[trigger] of(a) && each(a) == #[trigger] all[i],
+        forall|a: A| #[trigger]
+            of(a) ==> exists|i: int| 0 <= i < all.len() && each(a) == #[trigger] all[i],
     ensures
         any(all) == some(of, each),
 {
-    assert forall|t: Truth| #[trigger] all.contains(t) == exists|a: A| #[trigger] of(a) && each(a) == t by {
+    assert forall|t: Truth| #[trigger]
+        all.contains(t) == exists|a: A| #[trigger] of(a) && each(a) == t by {
         if all.contains(t) {
             let i = choose|i: int| 0 <= i < all.len() && all[i] == t;
             assert(all[i] == t);
@@ -339,7 +377,12 @@ pub(super) proof fn lemma_some<A>(all: Seq<Truth>, of: spec_fn(A) -> bool, each:
 }
 
 /// What is said of each value alike is said of the field alike.
-pub(super) proof fn lemma_over(q: Asked, v: Value, a: spec_fn(Value) -> Truth, b: spec_fn(Value) -> Truth)
+pub(super) proof fn lemma_over(
+    q: Asked,
+    v: Value,
+    a: spec_fn(Value) -> Truth,
+    b: spec_fn(Value) -> Truth,
+)
     requires
         forall|x: Value| #[trigger] a(x) == b(x),
     ensures
@@ -357,7 +400,8 @@ pub(super) open spec fn constant_is(of: Term, v: Value) -> bool {
 
 /// Whether some things are these, and no other.
 pub(super) open spec fn listed_as(of: Seq<What>, set: Several) -> bool {
-    &&& forall|w: What| #[trigger] set(w) ==> exists|i: int| 0 <= i < of.len() && w == #[trigger] of[i]
+    &&& forall|w: What| #[trigger]
+        set(w) ==> exists|i: int| 0 <= i < of.len() && w == #[trigger] of[i]
     &&& forall|i: int| 0 <= i < of.len() ==> set(#[trigger] of[i])
 }
 
@@ -371,23 +415,53 @@ pub(super) open spec fn converts(t: means::Test, to: Option<As>) -> bool {
 
 /// Whether an operator with these options says of one value beside a constant what the meaning
 /// does of it beside the thing that the constant stands for.
-pub(super) open spec fn stands(q: Asked, own: Map<Text, Text>, op: Op, to: Option<As>, v: Value, of: What, holds: Says) -> bool {
+pub(super) open spec fn stands(
+    q: Asked,
+    own: Map<Text, Text>,
+    op: Op,
+    to: Option<As>,
+    v: Value,
+    of: What,
+    holds: Says,
+) -> bool {
     forall|t: means::Test, a: Value|
-        converts(t, to) && op_says(op, t.op) && case_says(op, t.case) ==> #[trigger] compare(q.env, own, t, a, v) == holds(a, of)
+        converts(t, to) && op_says(op, t.op) && case_says(op, t.case) ==> #[trigger] compare(
+            q.env,
+            own,
+            t,
+            a,
+            v,
+        ) == holds(a, of)
 }
 
 /// What a test says of each value beside its constants is what the meaning says of it.
-pub(super) proof fn lemma_beside(q: Asked, own: Map<Text, Text>, t: means::Test, op: Op, to: Option<As>, v: Value, values: Seq<Value>, of: Seq<What>, set: Several, holds: Says)
+pub(super) proof fn lemma_beside(
+    q: Asked,
+    own: Map<Text, Text>,
+    t: means::Test,
+    op: Op,
+    to: Option<As>,
+    v: Value,
+    values: Seq<Value>,
+    of: Seq<What>,
+    set: Several,
+    holds: Says,
+)
     requires
         converts(t, to),
         op_says(op, t.op),
         case_says(op, t.case),
         values.len() == of.len(),
         forall|i: int| 0 <= i < values.len() ==> !((#[trigger] values[i]) is List),
-        forall|i: int| 0 <= i < values.len() ==> stands(q, own, op, to, #[trigger] values[i], of[i], holds),
+        forall|i: int|
+            0 <= i < values.len() ==> stands(q, own, op, to, #[trigger] values[i], of[i], holds),
         listed_as(of, set),
     ensures
-        over_values(q, v, beside_each(q, own, t, values)) == over_values(q, v, one_says(set, holds)),
+        over_values(q, v, beside_each(q, own, t, values)) == over_values(
+            q,
+            v,
+            one_says(set, holds),
+        ),
 {
     hide(compare);
     lemma_plain_against(q, values);
@@ -398,10 +472,12 @@ pub(super) proof fn lemma_beside(q: Asked, own: Map<Text, Text>, t: means::Test,
             assert(stands(q, own, op, to, values[i], of[i], holds));
         }
         let each = |x: What| holds(a, x);
-        assert forall|i: int| 0 <= i < all.len() implies exists|x: What| #[trigger] set(x) && each(x) == #[trigger] all[i] by {
+        assert forall|i: int| 0 <= i < all.len() implies exists|x: What| #[trigger]
+            set(x) && each(x) == #[trigger] all[i] by {
             assert(set(of[i]) && each(of[i]) == all[i]);
         }
-        assert forall|x: What| #[trigger] set(x) implies exists|i: int| 0 <= i < all.len() && each(x) == #[trigger] all[i] by {
+        assert forall|x: What| #[trigger] set(x) implies exists|i: int|
+            0 <= i < all.len() && each(x) == #[trigger] all[i] by {
             let i = choose|i: int| 0 <= i < of.len() && x == #[trigger] of[i];
             assert(each(x) == all[i]);
         }
@@ -429,13 +505,23 @@ pub(super) proof fn lemma_tested(
     requires
         w.env == q.env,
         as_one(w, subject, at, v),
-        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> asks_so(p, subject, op, terms, to, false),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> asks_so(p, subject, op, terms, to, false),
         terms.len() == values.len(),
         terms.len() == of.len(),
         terms.len() > 0,
         forall|i: int| 0 <= i < terms.len() ==> constant_is(#[trigger] terms[i], values[i]),
         forall|i: int| 0 <= i < values.len() ==> !((#[trigger] values[i]) is List),
-        forall|i: int| 0 <= i < values.len() ==> stands(q, w.module.tokenizers, op, to, #[trigger] values[i], of[i], holds),
+        forall|i: int|
+            0 <= i < values.len() ==> stands(
+                q,
+                w.module.tokenizers,
+                op,
+                to,
+                #[trigger] values[i],
+                of[i],
+                holds,
+            ),
         listed_as(of, set),
     ensures
         may_be(w, r, at, only(tested(q, v, set, holds))),
@@ -443,9 +529,19 @@ pub(super) proof fn lemma_tested(
     hide(compare);
     let own = w.module.tokenizers;
     let u = choose|u: Value| #[trigger] worth(w, subject, at, u) && one(u) == one(v);
-    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(w, p, at, only(tested(q, v, set, holds))) by {
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(
+        w,
+        p,
+        at,
+        only(tested(q, v, set, holds)),
+    ) by {
         let t = p->Test_0;
-        assert forall|i: int| 0 <= i < values.len() implies gives(w, #[trigger] t.values[i], at, values[i]) by {
+        assert forall|i: int| 0 <= i < values.len() implies gives(
+            w,
+            #[trigger] t.values[i],
+            at,
+            values[i],
+        ) by {
             assert(says_term(terms[i].formal(), t.values[i]));
             lemma_plain_gives(w, t.values[i], at, values[i]);
         }

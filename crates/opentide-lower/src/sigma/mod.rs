@@ -98,6 +98,7 @@ pub struct Context<'c> {
 /// # Errors
 ///
 /// When it does not parse, or has no rule to run.
+// unproved(pending #5248): correlations, whose plans have no contract yet
 pub fn lower(source: &str, context: &Context<'_>) -> Result<Lowered, Refused> {
     let own = rule::read(source, context.dialect)
         .map_err(|(at, says)| Refused::Syntax(Some(at), says))?;
@@ -142,6 +143,7 @@ pub fn lower(source: &str, context: &Context<'_>) -> Result<Lowered, Refused> {
 }
 
 /// The filters of the file and of its context, in their order.
+// unproved(pending #5248): correlations, whose plans have no contract yet
 fn filters<'r>(own: &'r File, others: &'r [(&'r str, File)]) -> Vec<Added<'r>> {
     let own = own.documents.iter().map(|d| (d, None));
     let others = others
@@ -162,13 +164,15 @@ fn filters<'r>(own: &'r File, others: &'r [(&'r str, File)]) -> Vec<Added<'r>> {
 }
 
 /// What a person calls a document.
+// unproved(no-promise): what a person calls a document
 fn titled(document: &Document) -> &str {
     let title = document.title.as_ref().or(document.id.as_ref());
     title.map_or("", |t| t.text.as_str())
 }
 
-/// Whose regular expressions a dialect has: "the regular expressions are PCRE", and HarfangLab's
+/// Whose regular expressions a dialect has: "The supported flavor is PCRE", and HarfangLab's
 /// engine is written in Rust.
+// unproved(vendor): which engine reads a product's patterns
 fn regexes(of: Dialect) -> Regex {
     match of {
         Dialect::Standard => Regex::Pcre,
@@ -212,6 +216,7 @@ struct Rules<'r> {
 }
 
 impl<'r> Rules<'r> {
+    // unproved(pending #5248): correlations, whose plans have no contract yet
     fn new(
         own: &'r File,
         others: &'r [(&'r str, File)],
@@ -278,6 +283,7 @@ impl<'r> Rules<'r> {
     }
 
     /// The rules that one names, where it is a correlation.
+    // unproved(pending #5248): correlations, whose plans have no contract yet
     fn names(&self, n: Id) -> impl Iterator<Item = Id> + '_ {
         let of = self
             .document(n)
@@ -319,6 +325,7 @@ impl<'r> Rules<'r> {
     }
 
     /// The rows of a rule.
+    // unproved(pending #5248): correlations, whose plans have no contract yet
     fn rows(&mut self, session: &mut Session<'_>, n: Id) -> Plan {
         let Some((document, _)) = self.document(n) else {
             return everything();
@@ -344,6 +351,7 @@ impl<'r> Rules<'r> {
     }
 
     /// The rows of a rule that another one names.
+    // unproved(pending #5248): correlations, whose plans have no contract yet
     fn reference(&mut self, session: &mut Session<'_>, word: &Word) -> Plan {
         let name = format!("rule::{}", word.text);
         let found = self.find(&word.text);
@@ -376,6 +384,7 @@ impl<'r> Rules<'r> {
     }
 
     /// Whether what a correlation names is a rule that has rows of single events.
+    // unproved(pending #5248): correlations, whose plans have no contract yet
     fn is_correlation(&self, word: &Word) -> bool {
         self.find(&word.text)
             .and_then(|n| self.document(n))
@@ -383,6 +392,7 @@ impl<'r> Rules<'r> {
     }
 
     /// The correlation that a name is of.
+    // unproved(pending #5248): correlations, whose plans have no contract yet
     fn correlation(&self, word: &Word) -> Option<&'r rule::Correlation> {
         let (document, _) = self.document(self.find(&word.text)?)?;
         match &document.what {
@@ -392,11 +402,13 @@ impl<'r> Rules<'r> {
     }
 
     /// Whether two names are of one rule.
+    // unproved(pending #5248): correlations, whose plans have no contract yet
     fn same(&self, one: &str, other: &str) -> bool {
         one == other || self.find(one).is_some_and(|n| Some(n) == self.find(other))
     }
 
     /// Says of each rule of the file that is not in the module why.
+    // unproved(pending #5454)
     fn leave_out_unused(&self, session: &mut Session<'_>, own: &[Document]) {
         let used: Vec<&Document> = (self.all.iter().enumerate())
             .filter(|(n, _)| self.used.contains(n))
@@ -449,7 +461,7 @@ fn unknown(name: &str) -> Unknown {
 }
 
 /// What the profile says of it.
-// unproved(no-promise): a sentence of the profile, for a person
+// Trusted, with no claim: a sentence of the profile, for a person.
 #[verus_verify(external_body)]
 fn because(name: &str) -> String {
     profile().unknown(name).reason

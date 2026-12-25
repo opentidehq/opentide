@@ -217,6 +217,29 @@ fn a_deep_rule_keeps_its_parts() {
     }
 }
 
+/// The filters for a rule are written once for each of its conditions, so many of both would make a
+/// module that is their product: past a limit each condition is one question, and says so.
+#[test]
+fn a_rule_too_large_with_its_filters_is_a_question() {
+    let rule = |conditions: usize| {
+        let of = "    - s\n".repeat(conditions);
+        let searches: String = (0..40).map(|n| format!("  s{n}:\n    u: x{n}\n")).collect();
+        format!(
+            "title: r\nlogsource:\n  product: t\ndetection:\n  s:\n    f: a\n  condition:\n{of}---\ntitle: f\nlogsource:\n  product: t\nfilter:\n  rules: any\n{searches}  condition: not 1 of s*\n"
+        )
+    };
+    let whole = alone(&rule(40)).unwrap();
+    assert_eq!(whole.gave_up, None);
+    let whole = whole.module.write();
+    assert!(whole.contains("x39"));
+    let large = alone(&rule(400)).unwrap();
+    assert_eq!(large.gave_up, None);
+    let large = large.module.write();
+    assert!(!large.contains("x39"));
+    assert_eq!(large.matches("\"condition\"").count(), 400);
+    assert!(large.len() < whole.len(), "{} bytes", large.len());
+}
+
 #[test]
 fn a_filter_alone_is_no_query() {
     for (name, rule) in rules("crates/testdata/conformance/sigma/valid") {

@@ -59,7 +59,8 @@ verus! {
 
 /// Whether a term is read as a field of the event.
 spec fn is_field(of: Term, name: Text) -> bool {
-    forall|x: means::Term| #[trigger] says_term(of.formal(), x) ==> x == means::Term::Field(name, None)
+    forall|x: means::Term| #[trigger]
+        says_term(of.formal(), x) ==> x == means::Term::Field(name, None)
 }
 
 /// The name of another field.
@@ -86,7 +87,9 @@ spec fn is_place(op: Op, before: bool, after: bool) -> bool {
 proof fn lemma_columns(q: Asked, of: Seq<What>)
     ensures
         against(q, columns(q, of)).len() >= of.len(),
-        forall|b: Value| #[trigger] against(q, columns(q, of)).contains(b) <==> exists|i: int| 0 <= i < of.len() && values_of(q, name_of(#[trigger] of[i])).contains(b),
+        forall|b: Value| #[trigger]
+            against(q, columns(q, of)).contains(b) <==> exists|i: int|
+                0 <= i < of.len() && values_of(q, name_of(#[trigger] of[i])).contains(b),
     decreases of.len(),
 {
     let how = ways()[answer(q, "lists"@, 4)];
@@ -102,13 +105,18 @@ proof fn lemma_columns(q: Asked, of: Seq<What>)
         lemma_against_push(q, before, last);
         let (a, b) = (against(q, before), values_of(q, name_of(last)));
         assert(against(q, all) == a + b);
-        assert forall|x: Value| #[trigger] against(q, all).contains(x) <==> exists|i: int| 0 <= i < of.len() && values_of(q, name_of(#[trigger] of[i])).contains(x) by {
+        assert forall|x: Value| #[trigger]
+            against(q, all).contains(x) <==> exists|i: int|
+                0 <= i < of.len() && values_of(q, name_of(#[trigger] of[i])).contains(x) by {
             if (a + b).contains(x) {
                 let k = choose|k: int| 0 <= k < (a + b).len() && (a + b)[k] == x;
                 if k < a.len() {
                     assert(a[k] == x);
                     assert(a.contains(x));
-                    let i = choose|i: int| 0 <= i < less.len() && values_of(q, name_of(#[trigger] less[i])).contains(x);
+                    let i = choose|i: int|
+                        0 <= i < less.len() && values_of(q, name_of(#[trigger] less[i])).contains(
+                            x,
+                        );
                     assert(of[i] == less[i]);
                 } else {
                     assert(b[k - a.len()] == x);
@@ -116,8 +124,10 @@ proof fn lemma_columns(q: Asked, of: Seq<What>)
                     assert(of[of.len() - 1] == last);
                 }
             }
-            if exists|i: int| 0 <= i < of.len() && values_of(q, name_of(#[trigger] of[i])).contains(x) {
-                let i = choose|i: int| 0 <= i < of.len() && values_of(q, name_of(#[trigger] of[i])).contains(x);
+            if exists|i: int|
+                0 <= i < of.len() && values_of(q, name_of(#[trigger] of[i])).contains(x) {
+                let i = choose|i: int|
+                    0 <= i < of.len() && values_of(q, name_of(#[trigger] of[i])).contains(x);
                 if i < less.len() {
                     assert(less[i] == of[i]);
                     assert(a.contains(x));
@@ -157,7 +167,10 @@ proof fn lemma_against_none(q: Asked)
 /// One more field is what it has, after the others.
 proof fn lemma_against_push(q: Asked, before: Seq<Value>, last: What)
     ensures
-        against(q, before.push(field_of(q, name_of(last)))) == against(q, before) + values_of(q, name_of(last)),
+        against(q, before.push(field_of(q, name_of(last)))) == against(q, before) + values_of(
+            q,
+            name_of(last),
+        ),
         values_of(q, name_of(last)).len() > 0,
 {
     let how = ways()[answer(q, "lists"@, 4)];
@@ -179,7 +192,17 @@ proof fn lemma_against_push(q: Asked, before: Seq<Value>, last: What)
 }
 
 /// Two values compared as texts say what the meaning does.
-proof fn lemma_beside_one(q: Asked, own: Map<Text, Text>, t: means::Test, op: Op, case: Case, before: bool, after: bool, a: Value, b: Value)
+proof fn lemma_beside_one(
+    q: Asked,
+    own: Map<Text, Text>,
+    t: means::Test,
+    op: Op,
+    case: Case,
+    before: bool,
+    after: bool,
+    a: Value,
+    b: Value,
+)
     requires
         converts(t, Some(As::Str)),
         op_says(op, t.op),
@@ -204,7 +227,13 @@ proof fn lemma_beside_one(q: Asked, own: Map<Text, Text>, t: means::Test, op: Op
 }
 
 /// The same of one truth value.
-proof fn lemma_has(with: Seq<Value>, all: Seq<Truth>, have: spec_fn(Value) -> bool, each: spec_fn(Value) -> Truth, t: Truth)
+proof fn lemma_has(
+    with: Seq<Value>,
+    all: Seq<Truth>,
+    have: spec_fn(Value) -> bool,
+    each: spec_fn(Value) -> Truth,
+    t: Truth,
+)
     requires
         all.len() == with.len(),
         forall|i: int| 0 <= i < all.len() ==> #[trigger] all[i] == each(with[i]),
@@ -227,7 +256,12 @@ proof fn lemma_has(with: Seq<Value>, all: Seq<Truth>, have: spec_fn(Value) -> bo
 }
 
 /// What is said of some values, one of which is enough, is said of what they are.
-proof fn lemma_one_of(with: Seq<Value>, all: Seq<Truth>, have: spec_fn(Value) -> bool, each: spec_fn(Value) -> Truth)
+proof fn lemma_one_of(
+    with: Seq<Value>,
+    all: Seq<Truth>,
+    have: spec_fn(Value) -> bool,
+    each: spec_fn(Value) -> Truth,
+)
     requires
         all.len() == with.len(),
         forall|i: int| 0 <= i < all.len() ==> #[trigger] all[i] == each(with[i]),
@@ -238,11 +272,23 @@ proof fn lemma_one_of(with: Seq<Value>, all: Seq<Truth>, have: spec_fn(Value) ->
     lemma_has(with, all, have, each, Truth::True);
     lemma_has(with, all, have, each, Truth::Unknown);
     assert(all.contains(Truth::True) == exists|b: Value| #[trigger] have(b) && each(b) is True);
-    assert(all.contains(Truth::Unknown) == exists|b: Value| #[trigger] have(b) && each(b) is Unknown);
+    assert(all.contains(Truth::Unknown) == exists|b: Value| #[trigger]
+        have(b) && each(b) is Unknown);
 }
 
 /// And so a test says of each value.
-proof fn lemma_each_beside(q: Asked, own: Map<Text, Text>, t: means::Test, op: Op, case: Case, before: bool, after: bool, of: Seq<What>, set: Several, a: Value)
+proof fn lemma_each_beside(
+    q: Asked,
+    own: Map<Text, Text>,
+    t: means::Test,
+    op: Op,
+    case: Case,
+    before: bool,
+    after: bool,
+    of: Seq<What>,
+    set: Several,
+    a: Value,
+)
     requires
         converts(t, Some(As::Str)),
         op_says(op, t.op),
@@ -280,11 +326,13 @@ proof fn lemma_have(q: Asked, of: Seq<What>, set: Several)
     let with = against(q, columns(q, of));
     assert forall|b: Value| #[trigger] theirs(q, set)(b) <==> with.contains(b) by {
         if with.contains(b) {
-            let i = choose|i: int| 0 <= i < of.len() && values_of(q, name_of(#[trigger] of[i])).contains(b);
+            let i = choose|i: int|
+                0 <= i < of.len() && values_of(q, name_of(#[trigger] of[i])).contains(b);
             assert(set(of[i]));
         }
         if theirs(q, set)(b) {
-            let w = choose|w: What| #[trigger] set(w) && (w matches What::Other(name, ..) && values_of(q, name).contains(b));
+            let w = choose|w: What| #[trigger]
+                set(w) && (w matches What::Other(name, ..) && values_of(q, name).contains(b));
             let i = choose|i: int| 0 <= i < of.len() && w == #[trigger] of[i];
             assert(values_of(q, name_of(of[i])).contains(b));
         }
@@ -292,7 +340,15 @@ proof fn lemma_have(q: Asked, of: Seq<What>, set: Several)
 }
 
 /// What a test with other fields says; with `both`, two that are both absent are equal.
-spec fn says_other(q: Asked, v: Value, set: Several, case: Case, before: bool, after: bool, both: bool) -> Truth {
+spec fn says_other(
+    q: Asked,
+    v: Value,
+    set: Several,
+    case: Case,
+    before: bool,
+    after: bool,
+    both: bool,
+) -> Truth {
     if both && one(v) is Missing && theirs(q, set)(Value::Missing) {
         Truth::True
     } else {
@@ -301,12 +357,28 @@ spec fn says_other(q: Asked, v: Value, set: Several, case: Case, before: bool, a
 }
 
 /// A test against fields comes to that.
-proof fn lemma_fields(q: Asked, w: World, r: Predicate, subject: Term, op: Op, terms: Seq<Term>, both: bool, at: Scope, v: Value, case: Case, before: bool, after: bool, of: Seq<What>, set: Several)
+proof fn lemma_fields(
+    q: Asked,
+    w: World,
+    r: Predicate,
+    subject: Term,
+    op: Op,
+    terms: Seq<Term>,
+    both: bool,
+    at: Scope,
+    v: Value,
+    case: Case,
+    before: bool,
+    after: bool,
+    of: Seq<What>,
+    set: Several,
+)
     requires
         w.env == q.env,
         at.row == q.row,
         as_one(w, subject, at, v),
-        forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> asks_so(p, subject, op, terms, Some(As::Str), both),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> asks_so(p, subject, op, terms, Some(As::Str), both),
         terms.len() == of.len(),
         terms.len() > 0,
         forall|i: int| 0 <= i < terms.len() ==> is_field(#[trigger] terms[i], name_of(of[i])),
@@ -324,21 +396,37 @@ proof fn lemma_fields(q: Asked, w: World, r: Predicate, subject: Term, op: Op, t
     let u = choose|u: Value| #[trigger] worth(w, subject, at, u) && one(u) == one(v);
     lemma_columns(q, of);
     lemma_have(q, of, set);
-    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(w, p, at, only(says_other(q, v, set, case, before, after, both))) by {
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(
+        w,
+        p,
+        at,
+        only(says_other(q, v, set, case, before, after, both)),
+    ) by {
         let t = p->Test_0;
-        assert forall|i: int| 0 <= i < values.len() implies gives(w, #[trigger] t.values[i], at, values[i]) by {
+        assert forall|i: int| 0 <= i < values.len() implies gives(
+            w,
+            #[trigger] t.values[i],
+            at,
+            values[i],
+        ) by {
             assert(says_term(terms[i].formal(), t.values[i]));
             lemma_plain_gives(w, t.values[i], at, values[i]);
         }
         lemma_test_comes(w, t, at, u, values);
         lemma_says(q, own, t, Some(As::Str), both, u, values);
-        let (mine, theirs_say) = (beside_each(q, own, t, values), one_of_theirs(q, set, case, before, after));
+        let (mine, theirs_say) = (
+            beside_each(q, own, t, values),
+            one_of_theirs(q, set, case, before, after),
+        );
         assert forall|a: Value| #[trigger] mine(a) == theirs_say(a) by {
             lemma_each_beside(q, own, t, op, case, before, after, of, set, a);
         }
         lemma_over(q, v, mine, theirs_say);
         let with = against(q, values);
-        assert((exists|i: int| 0 <= i < with.len() && (#[trigger] with[i]) is Missing) == theirs(q, set)(Value::Missing)) by {
+        assert((exists|i: int| 0 <= i < with.len() && (#[trigger] with[i]) is Missing) == theirs(
+            q,
+            set,
+        )(Value::Missing)) by {
             if exists|i: int| 0 <= i < with.len() && (#[trigger] with[i]) is Missing {
                 let i = choose|i: int| 0 <= i < with.len() && (#[trigger] with[i]) is Missing;
                 assert(with.contains(with[i]));
@@ -420,7 +508,15 @@ proof fn lemma_as_other(q: Asked, v: Value, all: Several, before: bool, after: b
     ensures
         ({
             let set = of_sort(all, Sort::Others(before, after));
-            compared(q, v, all, Sort::Others(before, after), exact) == says_other(q, v, set, case_so(q, exact), before, after, answer(q, "fieldref"@, 2) == 1)
+            compared(q, v, all, Sort::Others(before, after), exact) == says_other(
+                q,
+                v,
+                set,
+                case_so(q, exact),
+                before,
+                after,
+                answer(q, "fieldref"@, 2) == 1,
+            )
         }),
 {
     hide(over_values);

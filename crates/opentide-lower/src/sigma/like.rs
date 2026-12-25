@@ -70,7 +70,8 @@ pub(super) proof fn lemma_plain_first(s: Text, t: Text, case: Case, rest: Seq<Pi
     if t.len() == 0 {
         assert(all =~= rest);
         assert(fold(case, t) =~= Seq::empty()) by {
-            assert(t.map_values(|c: char| opentide_semantics::unicode::full_fold(c)) =~= Seq::empty());
+            assert(t.map_values(|c: char| opentide_semantics::unicode::full_fold(c))
+                =~= Seq::empty());
             reveal_with_fuel(Seq::flatten, 1);
         }
         assert(s.skip(0) =~= s);
@@ -159,8 +160,10 @@ pub(super) proof fn lemma_shape(shape: Shape, text: Text, v: Text, case: Case)
         Shape::Suffix => {
             assert(asks(shaped(shape, v), case) =~= run + (one + none));
             lemma_run_first(s, one + none);
-            assert forall|at: int| 0 <= at <= s.len() implies glob(#[trigger] s.skip(at), one + none)
-                == (s.skip(at) == w) by {
+            assert forall|at: int| 0 <= at <= s.len() implies glob(
+                #[trigger] s.skip(at),
+                one + none,
+            ) == (s.skip(at) == w) by {
                 lemma_whole(s.skip(at), v, case);
             }
             if ends(s, w) {

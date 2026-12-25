@@ -679,10 +679,8 @@ proof fn lemma_listless(
         }
     }
     let (a, b) = (null_say(name), entry_says(name, f));
-    assert forall|q: Asked| #[trigger] b(q) == turned_if(
-        has(modifiers(f.modifiers@), Modifier::Neq),
-        a(q),
-    ) by {}
+    assert forall|q: Asked| #[trigger]
+        b(q) == turned_if(has(modifiers(f.modifiers@), Modifier::Neq), a(q)) by {}
     if has(modifiers(f.modifiers@), Modifier::Neq) {
         lemma_known_not(r, there, dialect, a, b);
     } else {

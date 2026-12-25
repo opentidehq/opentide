@@ -13,6 +13,7 @@ use crate::session::Session;
 
 /// Tells the session what the file's text has: each condition and correlation is a stage, and each
 /// operator a connective.
+// unproved(pending #5454)
 pub(super) fn tell_document(session: &mut Session<'_>, document: &Document) {
     if document.action.is_some() {
         if matches!(document.what, What::Filter(_)) {
@@ -107,6 +108,7 @@ fn place(of: &Of) -> ByteSpan {
 
 /// Says what the module of some rules leaves out and why, and which filters of the context it
 /// reads. `own` is the file's documents; a rule of another file is told in its own.
+// unproved(pending #5454)
 pub(super) fn tell_left_out(
     session: &mut Session<'_>,
     own: &[Document],
@@ -184,6 +186,7 @@ enum Has {
 /// Says of each search that is not in the module why. `all_boxed` says that no condition is
 /// lowered. An aggregation in a filter is a box in place of its condition; `filter` says whose
 /// they are.
+// unproved(pending #5454)
 fn unused_searches(
     session: &mut Session<'_>,
     searches: &[Search],
@@ -208,6 +211,7 @@ fn unused_searches(
 }
 
 /// Notes the searches that an expression names.
+// unproved(pending #5454)
 fn note(searches: &[Search], expr: &Expr, deep: usize, boxed: bool, has: &mut [Has]) {
     let mut found = |all: Vec<usize>| {
         let now = if boxed { Has::Boxed } else { Has::Yes };

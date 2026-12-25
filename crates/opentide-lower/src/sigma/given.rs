@@ -123,7 +123,9 @@ proof fn lemma_more(before: Said, after: Said, ms: Seq<Modifier>, m: Modifier)
     assert(more.drop_last() =~= ms);
     assert(more.last() == m);
     if after.dashes {
-        assert forall|i: int| 0 <= i < more.len() implies meaning::leaves_dashes(#[trigger] more[i]) by {
+        assert forall|i: int| 0 <= i < more.len() implies meaning::leaves_dashes(
+            #[trigger] more[i],
+        ) by {
             if i < ms.len() {
                 assert(more[i] == ms[i]);
             }
@@ -207,44 +209,116 @@ proof fn lemma_makes(m: Modifier, how: Reading, of: Scalar, from: What)
     match m {
         Modifier::Windash => {
             let p = from->Text_0;
-            let to = What::Text(if how is Alike {
-                meaning::dashed(p)
-            } else {
-                p
-            });
+            let to = What::Text(
+                if how is Alike {
+                    meaning::dashed(p)
+                } else {
+                    p
+                },
+            );
             assert(p.len() == p.len());
-            assert forall|i: int, every: bool| 0 <= i < p.len() && #[trigger] replaces(p, every, i) implies (p[i] matches meaning::Sym::Is(c) && meaning::is_dash(c)) by {}
+            assert forall|i: int, every: bool|
+                0 <= i < p.len() && #[trigger] replaces(p, every, i) implies (
+            p[i] matches meaning::Sym::Is(c) && meaning::is_dash(c)) by {}
             assert(permuted(p, false, p) && permuted(p, true, p));
             assert(becomes(m, how, of, from, to));
         },
         Modifier::Contains | Modifier::StartsWith | Modifier::EndsWith => {
             let to = match from {
                 What::Text(p) => What::Text(meaning::opened(p, m)),
-                What::Encoded(p, meaning::Bytes::Wide(high_first)) => What::Text(meaning::opened(meaning::wide(p, high_first), m)),
-                What::Other(name, before, after) => What::Other(name, before || !(m is StartsWith), after || !(m is EndsWith)),
-                What::Pattern(r) => What::Pattern(match m {
-                    Modifier::StartsWith => meaning::anchored(r, true),
-                    Modifier::EndsWith => meaning::anchored(r, false),
-                    _ => meaning::Regex { anchored: true, ..r },
-                }),
+                What::Encoded(p, meaning::Bytes::Wide(high_first)) => What::Text(
+                    meaning::opened(meaning::wide(p, high_first), m),
+                ),
+                What::Other(name, before, after) => What::Other(
+                    name,
+                    before || !(m is StartsWith),
+                    after || !(m is EndsWith),
+                ),
+                What::Pattern(r) => What::Pattern(
+                    match m {
+                        Modifier::StartsWith => meaning::anchored(r, true),
+                        Modifier::EndsWith => meaning::anchored(r, false),
+                        _ => meaning::Regex { anchored: true, ..r },
+                    },
+                ),
                 _ => from,
             };
             assert(becomes(m, how, of, from, to));
         },
-        Modifier::AnyCase => assert(becomes(m, how, of, from, What::Pattern(meaning::Regex { any_case: true, ..from->Pattern_0 }))),
-        Modifier::Lines => assert(becomes(m, how, of, from, What::Pattern(meaning::Regex { lines: true, ..from->Pattern_0 }))),
-        Modifier::Dots => assert(becomes(m, how, of, from, What::Pattern(meaning::Regex { dots: true, ..from->Pattern_0 }))),
+        Modifier::AnyCase => assert(becomes(
+            m,
+            how,
+            of,
+            from,
+            What::Pattern(meaning::Regex { any_case: true, ..from->Pattern_0 }),
+        )),
+        Modifier::Lines => assert(becomes(
+            m,
+            how,
+            of,
+            from,
+            What::Pattern(meaning::Regex { lines: true, ..from->Pattern_0 }),
+        )),
+        Modifier::Dots => assert(becomes(
+            m,
+            how,
+            of,
+            from,
+            What::Pattern(meaning::Regex { dots: true, ..from->Pattern_0 }),
+        )),
         Modifier::Re => {
             if let Scalar::Text(pattern) = of {
-                assert(becomes(m, how, of, from, What::Pattern(meaning::flagged(meaning::bare(pattern@)))));
+                assert(becomes(
+                    m,
+                    how,
+                    of,
+                    from,
+                    What::Pattern(meaning::flagged(meaning::bare(pattern@))),
+                ));
             }
         },
-        Modifier::Wide(high_first) => assert(becomes(m, how, of, from, What::Encoded(from->Text_0, meaning::Bytes::Wide(high_first)))),
-        Modifier::Marked => assert(becomes(m, how, of, from, What::Encoded(from->Text_0, meaning::Bytes::Marked))),
-        Modifier::Base64 => assert(becomes(m, how, of, from, What::Text(meaning::itself(meaning::base64(meaning::encoded(from)))))),
-        Modifier::Base64Offset => assert(becomes(m, how, of, from, What::Text(meaning::itself(meaning::base64_offset(meaning::encoded(from), 0))))),
-        Modifier::Cidr => assert(becomes(m, how, of, from, What::Network(meaning::text_in(from->Text_0)))),
-        Modifier::FieldRef => assert(becomes(m, how, of, from, What::Other(meaning::text_in(from->Text_0), false, false))),
+        Modifier::Wide(high_first) => assert(becomes(
+            m,
+            how,
+            of,
+            from,
+            What::Encoded(from->Text_0, meaning::Bytes::Wide(high_first)),
+        )),
+        Modifier::Marked => assert(becomes(
+            m,
+            how,
+            of,
+            from,
+            What::Encoded(from->Text_0, meaning::Bytes::Marked),
+        )),
+        Modifier::Base64 => assert(becomes(
+            m,
+            how,
+            of,
+            from,
+            What::Text(meaning::itself(meaning::base64(meaning::encoded(from)))),
+        )),
+        Modifier::Base64Offset => assert(becomes(
+            m,
+            how,
+            of,
+            from,
+            What::Text(meaning::itself(meaning::base64_offset(meaning::encoded(from), 0))),
+        )),
+        Modifier::Cidr => assert(becomes(
+            m,
+            how,
+            of,
+            from,
+            What::Network(meaning::text_in(from->Text_0)),
+        )),
+        Modifier::FieldRef => assert(becomes(
+            m,
+            how,
+            of,
+            from,
+            What::Other(meaning::text_in(from->Text_0), false, false),
+        )),
         _ => assert(becomes(m, how, of, from, from)),
     }
 }
@@ -341,13 +415,21 @@ proof fn lemma_no_number(f: Field, how: Reading, i: int, group: Seq<Made>)
 proof fn lemma_all_readable(f: Field, how: Reading, groups: Seq<Vec<Made>>)
     requires
         read_as(groups, f, how),
-        forall|i: int| 0 <= i < f.values@.len() ==> readable((#[trigger] f.values@[i]).of, modifiers(f.modifiers@), how),
+        forall|i: int|
+            0 <= i < f.values@.len() ==> readable(
+                (#[trigger] f.values@[i]).of,
+                modifiers(f.modifiers@),
+                how,
+            ),
     ensures
         all_readable(f, how),
 {
     let ms = modifiers(f.modifiers@);
     if asks_size(ms) {
-        assert forall|i: int, w: What| 0 <= i < f.values@.len() && #[trigger] stands_for(f.values@[i].of, ms, how)(w) implies w is Number by {
+        assert forall|i: int, w: What|
+            0 <= i < f.values@.len() && #[trigger] stands_for(f.values@[i].of, ms, how)(
+                w,
+            ) implies w is Number by {
             assert(is_group(groups[i], f, how, i));
             let group = groups[i]@;
             assert(among(group, w));
@@ -551,7 +633,8 @@ proof fn lemma_joined(f: Field, how: Reading, n: int, before: Seq<Made>, more: S
     }
     assert forall|w: What| #[trigger] new(w) <==> among(all, w) by {
         if new(w) {
-            let i = choose|i: int| 0 <= i < n + 1 && #[trigger] stands_for(f.values@[i].of, ms, how)(w);
+            let i = choose|i: int|
+                0 <= i < n + 1 && #[trigger] stands_for(f.values@[i].of, ms, how)(w);
             if i < n {
                 assert(old(w));
                 assert(among(before, w));
@@ -569,7 +652,8 @@ proof fn lemma_joined(f: Field, how: Reading, n: int, before: Seq<Made>, more: S
                 assert(all[k] == before[k]);
                 assert(among(before, w));
                 assert(old(w));
-                let i = choose|i: int| 0 <= i < n && #[trigger] stands_for(f.values@[i].of, ms, how)(w);
+                let i = choose|i: int|
+                    0 <= i < n && #[trigger] stands_for(f.values@[i].of, ms, how)(w);
                 assert(stands_for(f.values@[i].of, ms, how)(w));
             } else {
                 assert(all[k] == more[k - before.len()]);

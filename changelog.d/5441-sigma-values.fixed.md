@@ -3,3 +3,5 @@
   - a regular expression or a keyword against a number
   - `windash` before `wide`, `utf16`, `cidr` or `fieldref`
   - `windash` for a dash after a vowel sign, such as the one in `की-x`
+  - an empty list, which stands for `null`
+  - `windash` or `base64offset` written twice, which Sigma does not define

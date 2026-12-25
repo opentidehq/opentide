@@ -73,7 +73,15 @@ spec fn nothing() -> Seq<What> {
 /// `""` stands for the empty text.
 proof fn lemma_blank(q: Asked, own: Map<Text, Text>)
     ensures
-        super::test::stands(q, own, Op::Eq(None), Some(As::Str), Value::Str(""@), What::Text(Seq::empty()), like(Case::Exact)),
+        super::test::stands(
+            q,
+            own,
+            Op::Eq(None),
+            Some(As::Str),
+            Value::Str(""@),
+            What::Text(Seq::empty()),
+            like(Case::Exact),
+        ),
         listed_as(nothing(), empty_text()),
 {
     reveal_strlit("");
@@ -101,7 +109,15 @@ spec fn asks_empty(p: means::Predicate, of: Term) -> bool {
 }
 
 /// A test that is made so is one.
-proof fn lemma_asks_empty(parts: Seq<formal::Json>, of: Term, value: Term, missing: formal::Json, lists: Choice<Elements>, why: crate::form::Unknown, p: means::Predicate)
+proof fn lemma_asks_empty(
+    parts: Seq<formal::Json>,
+    of: Term,
+    value: Term,
+    missing: formal::Json,
+    lists: Choice<Elements>,
+    why: crate::form::Unknown,
+    p: means::Predicate,
+)
     requires
         parts.len() == 3,
         constant_is(value, Value::Str(""@)),
@@ -136,9 +152,12 @@ proof fn lemma_sure(q: Asked, own: Map<Text, Text>, t: means::Test, v: Value, va
         t.negated == means::Choice::Set(false),
         t.missing == means::Choice::Set(Truth::False),
         against(q, values).len() > 0,
-        forall|i: int| 0 <= i < against(q, values).len() ==> !((#[trigger] against(q, values)[i]) is Missing),
+        forall|i: int|
+            0 <= i < against(q, values).len() ==> !((#[trigger] against(q, values)[i]) is Missing),
     ensures
-        test(q.env, own, t, v, values) == as_known(over_values(q, v, beside_each(q, own, t, values)) is True),
+        test(q.env, own, t, v, values) == as_known(
+            over_values(q, v, beside_each(q, own, t, values)) is True,
+        ),
 {
     hide(compare);
     hide(compared_with);
@@ -166,7 +185,15 @@ proof fn lemma_sure(q: Asked, own: Map<Text, Text>, t: means::Test, v: Value, va
 }
 
 /// So it comes to whether the field is an empty text.
-proof fn lemma_empty_comes(q: Asked, w: World, p: means::Predicate, of: Term, at: Scope, u: Value, v: Value)
+proof fn lemma_empty_comes(
+    q: Asked,
+    w: World,
+    p: means::Predicate,
+    of: Term,
+    at: Scope,
+    u: Value,
+    v: Value,
+)
     requires
         w.env == q.env,
         asks_empty(p, of),
@@ -181,7 +208,18 @@ proof fn lemma_empty_comes(q: Asked, w: World, p: means::Predicate, of: Term, at
     lemma_plain_against(q, values);
     lemma_sure(q, own, t, u, values);
     lemma_blank(q, own);
-    lemma_beside(q, own, t, Op::Eq(None), Some(As::Str), u, values, nothing(), empty_text(), like(Case::Exact));
+    lemma_beside(
+        q,
+        own,
+        t,
+        Op::Eq(None),
+        Some(As::Str),
+        u,
+        values,
+        nothing(),
+        empty_text(),
+        like(Case::Exact),
+    );
 }
 
 } // verus!

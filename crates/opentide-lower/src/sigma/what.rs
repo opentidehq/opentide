@@ -787,8 +787,8 @@ proof fn lemma_once_more(ms: Seq<Modifier>, n: int)
 {
     let (less, more) = (ms.take(n), ms.take(n + 1));
     assert forall|i: int, j: int|
-        0 <= i < j < more.len() && several(#[trigger] more[i]) implies #[trigger] more[j] != more[i]
-    by {
+        0 <= i < j < more.len() && several(#[trigger] more[i]) implies #[trigger] more[j]
+        != more[i] by {
         if j < n {
             assert(less[i] == more[i] && less[j] == more[j]);
         } else {
@@ -932,7 +932,8 @@ proof fn lemma_step(
             assert(among(from, u));
         }
         if comes_of(m, how, of, from, w) {
-            let i = choose|i: int| 0 <= i < from.len() && becomes(m, how, of, what(#[trigger] from[i]), w);
+            let i = choose|i: int|
+                0 <= i < from.len() && becomes(m, how, of, what(#[trigger] from[i]), w);
             assert(among(from, what(from[i])));
             assert(before(what(from[i])));
         }
@@ -956,7 +957,8 @@ proof fn lemma_refused(of: Scalar, done: Seq<Modifier>, m: Modifier, how: Readin
 
 /// Whether some value has a dash that pySigma leaves alone.
 spec fn parting(of: Seq<Made>) -> bool {
-    exists|i: int| 0 <= i < of.len() && ((#[trigger] of[i]) matches Made::Text(p) && !same_dashes(p.syms()))
+    exists|i: int|
+        0 <= i < of.len() && ((#[trigger] of[i]) matches Made::Text(p) && !same_dashes(p.syms()))
 }
 
 /// Whether the readings of `windash` part, one modifier on.
@@ -964,18 +966,24 @@ proof fn lemma_parts(of: Scalar, done: Seq<Modifier>, m: Modifier, how: Reading,
     requires
         are(from, meaning::made(of, done, how)),
     ensures
-        how is Flags ==> parts(of, done.push(m)) == (parts(of, done) || m is Windash && parting(from)),
+        how is Flags ==> parts(of, done.push(m)) == (parts(of, done) || m is Windash && parting(
+            from,
+        )),
 {
     let before = meaning::made(of, done, how);
     assert(done.push(m).drop_last() =~= done);
     if how is Flags && m is Windash {
         if parting(from) {
-            let i = choose|i: int| 0 <= i < from.len() && ((#[trigger] from[i]) matches Made::Text(p) && !same_dashes(p.syms()));
+            let i = choose|i: int|
+                0 <= i < from.len() && ((#[trigger] from[i]) matches Made::Text(p) && !same_dashes(
+                    p.syms(),
+                ));
             assert(among(from, what(from[i])));
             assert(before(what(from[i])));
         }
         if exists|u: What| #[trigger] before(u) && (u matches What::Text(p) && !same_dashes(p)) {
-            let u = choose|u: What| #[trigger] before(u) && (u matches What::Text(p) && !same_dashes(p));
+            let u = choose|u: What| #[trigger]
+                before(u) && (u matches What::Text(p) && !same_dashes(p));
             assert(among(from, u));
         }
     }
@@ -989,7 +997,8 @@ proof fn lemma_ended(of: Scalar, ms: Seq<Modifier>, how: Reading, from: Seq<Made
         are(from, meaning::made(of, ms, how)),
         from.len() == to.len(),
         forall|i: int| 0 <= i < from.len() ==> can_be_read(what(#[trigger] from[i])),
-        forall|i: int| 0 <= i < to.len() ==> sound(#[trigger] to[i]) && what(to[i]) == as_read(what(from[i])),
+        forall|i: int|
+            0 <= i < to.len() ==> sound(#[trigger] to[i]) && what(to[i]) == as_read(what(from[i])),
     ensures
         readable(of, ms, how),
         are(to, stands_for(of, ms, how)),

@@ -122,7 +122,8 @@ pub(super) open spec fn syms(of: Seq<Part>) -> Seq<Sym>
 /// Whether no text among them is empty, and no two are next to each other: so
 /// one value has one list of parts.
 pub(super) open spec fn tidy(of: Seq<Part>) -> bool {
-    &&& forall|i: int| 0 <= i < of.len() ==> ((#[trigger] of[i]) matches Part::Text(t) ==> t@.len() > 0)
+    &&& forall|i: int|
+        0 <= i < of.len() ==> ((#[trigger] of[i]) matches Part::Text(t) ==> t@.len() > 0)
     &&& forall|i: int| 0 < i < of.len() ==> !((#[trigger] of[i]) is Text && of[i - 1] is Text)
 }
 
@@ -199,8 +200,8 @@ proof fn lemma_ends(of: Seq<Part>)
     if of.len() > 0 {
         let less = of.drop_last();
         assert(tidy(less)) by {
-            assert forall|i: int| 0 <= i < less.len() implies ((#[trigger] less[i]) matches Part::Text(t)
-                ==> t@.len() > 0) by {
+            assert forall|i: int| 0 <= i < less.len() implies ((
+            #[trigger] less[i]) matches Part::Text(t) ==> t@.len() > 0) by {
                 assert(less[i] == of[i]);
             }
             assert forall|i: int| 0 < i < less.len() implies !((#[trigger] less[i]) is Text
@@ -876,7 +877,8 @@ proof fn lemma_within(of: Seq<Part>, n: int)
     ensures
         syms(of.take(n)).len() <= syms(of).len(),
         syms(of).take(syms(of.take(n)).len() as int) == syms(of.take(n)),
-        forall|i: int| 0 <= i < syms(of.take(n)).len() ==> #[trigger] syms(of)[i] == syms(of.take(n))[i],
+        forall|i: int|
+            0 <= i < syms(of.take(n)).len() ==> #[trigger] syms(of)[i] == syms(of.take(n))[i],
     decreases of.len() - n,
 {
     if n == of.len() {
@@ -921,11 +923,14 @@ proof fn lemma_dashed(of: Seq<Part>, made: Seq<Part>)
         assert(syms(made) =~= dashed(syms(of)));
     }
     assert(tidy(made)) by {
-        assert forall|i: int| 0 <= i < made.len() implies ((#[trigger] made[i]) matches Part::Text(t) ==> t@.len() > 0) by {
+        assert forall|i: int| 0 <= i < made.len() implies ((#[trigger] made[i]) matches Part::Text(
+            t,
+        ) ==> t@.len() > 0) by {
             assert(of[i] matches Part::Text(t) ==> t@.len() > 0);
             assert(text_of(made[i]).len() > 0 || !(made[i] is Text));
         }
-        assert forall|i: int| 0 < i < made.len() implies !((#[trigger] made[i]) is Text && made[i - 1] is Text) by {
+        assert forall|i: int| 0 < i < made.len() implies !((#[trigger] made[i]) is Text && made[i
+            - 1] is Text) by {
             assert(is_dashed(of[i], made[i]) && is_dashed(of[i - 1], made[i - 1]));
         }
     }
@@ -944,8 +949,8 @@ proof fn lemma_tidy(of: Seq<Part>)
         ==> t@.len() > 0) by {
         assert(less[i] == of[i]);
     }
-    assert forall|i: int| 0 < i < less.len() implies !((#[trigger] less[i]) is Text
-        && less[i - 1] is Text) by {
+    assert forall|i: int| 0 < i < less.len() implies !((#[trigger] less[i]) is Text && less[i
+        - 1] is Text) by {
         assert(less[i] == of[i] && less[i - 1] == of[i - 1]);
     }
 }
@@ -986,8 +991,9 @@ proof fn lemma_wide(of: Seq<Part>, made: Seq<Part>, high_first: bool)
         let (less, part) = (syms(of.drop_last()), part_syms(of.last()));
         assert(is_wide(of.last(), made[made.len() - 1], high_first));
         lemma_wide_joined(less, part, high_first);
-        assert forall|i: int| 0 <= i < syms(of).len() implies ((#[trigger] syms(of)[i]) matches Sym::Is(c)
-            ==> (c as u32) < 128) by {
+        assert forall|i: int| 0 <= i < syms(of).len() implies ((#[trigger] syms(
+            of,
+        )[i]) matches Sym::Is(c) ==> (c as u32) < 128) by {
             if i < less.len() {
                 assert(syms(of)[i] == less[i]);
             } else {
@@ -996,12 +1002,19 @@ proof fn lemma_wide(of: Seq<Part>, made: Seq<Part>, high_first: bool)
         }
     }
     assert(tidy(made)) by {
-        assert forall|i: int| 0 <= i < made.len() implies ((#[trigger] made[i]) matches Part::Text(t) ==> t@.len() > 0) by {
+        assert forall|i: int| 0 <= i < made.len() implies ((#[trigger] made[i]) matches Part::Text(
+            t,
+        ) ==> t@.len() > 0) by {
             assert(of[i] matches Part::Text(t) ==> t@.len() > 0);
             assert(text_of(made[i]).len() > 0 || !(made[i] is Text));
         }
-        assert forall|i: int| 0 < i < made.len() implies !((#[trigger] made[i]) is Text && made[i - 1] is Text) by {
-            assert(is_wide(of[i], made[i], high_first) && is_wide(of[i - 1], made[i - 1], high_first));
+        assert forall|i: int| 0 < i < made.len() implies !((#[trigger] made[i]) is Text && made[i
+            - 1] is Text) by {
+            assert(is_wide(of[i], made[i], high_first) && is_wide(
+                of[i - 1],
+                made[i - 1],
+                high_first,
+            ));
         }
     }
 }
@@ -1015,7 +1028,8 @@ proof fn lemma_not_ascii(of: Seq<Part>, n: int)
         !of_ascii(syms(of)),
 {
     let part = part_syms(of[n]);
-    let i = choose|i: int| 0 <= i < part.len() && !((#[trigger] part[i]) matches Sym::Is(c) ==> (c as u32) < 128);
+    let i = choose|i: int|
+        0 <= i < part.len() && !((#[trigger] part[i]) matches Sym::Is(c) ==> (c as u32) < 128);
     assert(of.take(n + 1).drop_last() =~= of.take(n));
     lemma_within(of, n + 1);
     let at = syms(of.take(n)).len() + i;
@@ -1261,14 +1275,25 @@ proof fn lemma_followed(
     ensures
         begun(of, every, n + 1, made),
 {
-    assert forall|m: Seq<Sym>| #[trigger] held(made, m) <==> m.len() == n + 1 && so_far(of, every, m, n + 1) by {
+    assert forall|m: Seq<Sym>| #[trigger]
+        held(made, m) <==> m.len() == n + 1 && so_far(of, every, m, n + 1) by {
         if m.len() == n + 1 {
             let less = m.drop_last();
             assert(m[n] == m.last());
-            assert(so_far(of, every, m, n + 1) == (so_far(of, every, less, n) && allowed(of, every, n, m[n]))) by {
+            assert(so_far(of, every, m, n + 1) == (so_far(of, every, less, n) && allowed(
+                of,
+                every,
+                n,
+                m[n],
+            ))) by {
                 assert forall|i: int| 0 <= i < n implies #[trigger] less[i] == m[i] by {}
                 if so_far(of, every, less, n) && allowed(of, every, n, m[n]) {
-                    assert forall|i: int| 0 <= i < n + 1 implies allowed(of, every, i, #[trigger] m[i]) by {
+                    assert forall|i: int| 0 <= i < n + 1 implies allowed(
+                        of,
+                        every,
+                        i,
+                        #[trigger] m[i],
+                    ) by {
                         if i < n {
                             assert(less[i] == m[i]);
                         }
@@ -1289,7 +1314,8 @@ proof fn lemma_begun(of: Seq<Sym>, every: bool, made: Seq<Pattern>)
     ensures
         forall|m: Seq<Sym>| #[trigger] all_syms(made).contains(m) <==> permuted(of, every, m),
 {
-    assert forall|m: Seq<Sym>| #[trigger] all_syms(made).contains(m) <==> permuted(of, every, m) by {
+    assert forall|m: Seq<Sym>| #[trigger]
+        all_syms(made).contains(m) <==> permuted(of, every, m) by {
         if all_syms(made).contains(m) {
             let k = choose|k: int| 0 <= k < all_syms(made).len() && all_syms(made)[k] == m;
             assert(made[k].syms() == m);
@@ -1304,7 +1330,12 @@ proof fn lemma_begun(of: Seq<Sym>, every: bool, made: Seq<Pattern>)
         }
         if permuted(of, every, m) {
             assert(so_far(of, every, m, of.len() as int)) by {
-                assert forall|i: int| 0 <= i < of.len() implies allowed(of, every, i, #[trigger] m[i]) by {}
+                assert forall|i: int| 0 <= i < of.len() implies allowed(
+                    of,
+                    every,
+                    i,
+                    #[trigger] m[i],
+                ) by {}
             }
             assert(held(made, m));
             let k = choose|k: int| 0 <= k < made.len() && (#[trigger] made[k]).syms() == m;
@@ -1634,15 +1665,21 @@ fn times(before: &[Pattern], ones: &[Step]) -> Vec<Pattern> {
 verus! {
 
 /// One value more, with each of some steps behind it.
-proof fn lemma_times(before: Seq<Pattern>, a: int, ones: Seq<Sym>, was: Seq<Pattern>, made: Seq<Pattern>)
+proof fn lemma_times(
+    before: Seq<Pattern>,
+    a: int,
+    ones: Seq<Sym>,
+    was: Seq<Pattern>,
+    made: Seq<Pattern>,
+)
     requires
         0 <= a < before.len(),
         followed(before.take(a), ones, was),
         made.len() == was.len() + ones.len(),
         forall|k: int| 0 <= k < was.len() ==> #[trigger] made[k] == was[k],
         forall|j: int|
-            0 <= j < ones.len() ==> (#[trigger] made[was.len() + j]).wf() && made[was.len() + j].syms()
-                == before[a].syms().push(ones[j]),
+            0 <= j < ones.len() ==> (#[trigger] made[was.len() + j]).wf() && made[was.len()
+                + j].syms() == before[a].syms().push(ones[j]),
     ensures
         followed(before.take(a + 1), ones, made),
 {

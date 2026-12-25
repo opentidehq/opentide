@@ -159,8 +159,8 @@ pub(super) open spec fn asks_many(of: Detection) -> nat {
     }
 }
 
-/// Whether a plan is what a rule finds, with the filters for it: "a list of conditions is an OR",
-/// each an alert of its own.
+/// Whether a plan is what a rule finds, with the filters for it: of a list of conditions, "each is
+/// a query; the queries are an OR" (opentide's specification, `sigma-1.0`).
 pub(super) open spec fn is_rule(
     p: means::Plan,
     dialect: Dialect,
