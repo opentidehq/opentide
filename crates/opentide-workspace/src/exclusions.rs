@@ -35,6 +35,7 @@ mod exabeam;
 mod falco;
 mod kql;
 mod lucene;
+mod s1ql;
 mod spl;
 mod yaral;
 
@@ -126,6 +127,9 @@ pub struct Target {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Part {
     Query,
+    /// The query of each sub-query of a SentinelOne correlation, which has a
+    /// length limit of its own.
+    SubQueries,
     Filters,
     /// The exceptions of a Falco rule.
     Exceptions,
@@ -138,8 +142,15 @@ impl Target {
     /// takes its entries in. A block that cannot be read takes none, where
     /// the platform's rules differ by their form.
     pub fn of(platform: PlatformId, block: Option<&Json>, rule: impl Into<String>) -> Self {
-        let kind = block.and_then(|block| block.get("type")?.as_str());
+        let kind = block.and_then(|block| {
+            let holder = match platform {
+                PlatformId::SentinelOne => block.get("condition")?,
+                _ => block,
+            };
+            holder.get("type")?.as_str()
+        });
         let part = match (platform, kind) {
+            (PlatformId::SentinelOne, Some("Correlation")) => Part::SubQueries,
             (PlatformId::Elastic, Some("esql")) => Part::Query,
             (PlatformId::Elastic, Some("machine_learning")) => Part::Nothing,
             (PlatformId::Elastic, _) => Part::Filters,
@@ -674,6 +685,7 @@ enum Language<'t> {
     Yaral,
     Exabeam,
     Cql,
+    S1ql(opentide_s1ql::Context),
     Falco(&'t falco::Rule),
 }
 
@@ -692,6 +704,10 @@ impl<'t> Language<'t> {
             PlatformId::GoogleSecops => Some(Self::Yaral),
             PlatformId::Exabeam => Some(Self::Exabeam),
             PlatformId::Crowdstrike => Some(Self::Cql),
+            PlatformId::SentinelOne if target.part == Part::SubQueries => {
+                Some(Self::S1ql(opentide_s1ql::Context::SUB_QUERY))
+            }
+            PlatformId::SentinelOne => Some(Self::S1ql(opentide_s1ql::Context::RULE)),
             PlatformId::Sysdig => Some(Self::Falco(&target.falco)),
             _ => None,
         }
@@ -708,6 +724,7 @@ impl<'t> Language<'t> {
             Self::Yaral => "YARA-L",
             Self::Exabeam => "Exabeam Query Language",
             Self::Cql => "CQL",
+            Self::S1ql(_) => "S1QL",
             Self::Falco(_) => "Falco",
         }
     }
@@ -745,6 +762,7 @@ impl<'t> Language<'t> {
                 | Self::Esql
                 | Self::ElasticFilters
                 | Self::Exabeam
+                | Self::S1ql(_)
                 | Self::Falco(_) => " AND ",
             };
             return Ok(Some(Term::Matched(format!("({})", written.join(and)))));
@@ -761,6 +779,7 @@ impl<'t> Language<'t> {
             Self::Yaral => yaral::predicate(condition),
             Self::Exabeam => exabeam::predicate(condition),
             Self::Cql => cql::predicate(condition),
+            Self::S1ql(_) => s1ql::predicate(condition),
             Self::Esql => esql::predicate(condition),
             // `term` builds theirs itself.
             Self::ElasticFilters | Self::Falco(_) => Ok(String::new()),
@@ -801,6 +820,7 @@ impl<'t> Language<'t> {
             Self::Yaral => yaral::assemble(base, terms),
             Self::Exabeam => exabeam::assemble(base, terms),
             Self::Cql => cql::assemble(base, terms),
+            Self::S1ql(_) => s1ql::assemble(base, terms),
             Self::Esql => esql::assemble(base, terms),
             Self::ElasticFilters => elastic::assemble(base, terms),
             Self::Falco(_) => falco::assemble(base, terms),
@@ -819,6 +839,7 @@ impl<'t> Language<'t> {
             Self::Yaral => yaral::raw_fault(raw),
             Self::Exabeam => exabeam::raw_fault(raw),
             Self::Cql => cql::raw_fault(raw),
+            Self::S1ql(_) => s1ql::raw_fault(raw),
             Self::Esql => esql::raw_fault(raw),
             Self::ElasticFilters => Some((
                 codes::EXCLUSION_OPERATOR_UNSUPPORTED,
@@ -843,6 +864,7 @@ impl<'t> Language<'t> {
             Self::Yaral => yaral::errors(query),
             Self::Exabeam => exabeam::errors(query),
             Self::Cql => cql::errors(query),
+            Self::S1ql(context) => s1ql::errors(query, context),
             Self::Esql => esql::errors(query),
             // Built as a structure, which has no query text to check; Falco's
             // reading of an exception is `term`'s.

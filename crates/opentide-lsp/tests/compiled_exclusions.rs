@@ -448,6 +448,80 @@ fn datadog_shows_every_query_with_its_entries() {
     );
 }
 
+/// A SentinelOne block writes its queries under `condition`: a fault of
+/// `exclusions.toml` is on them, linked to its entry, for a single event and a
+/// correlation.
+#[test]
+fn a_sentinel_one_fault_is_on_the_query_under_its_condition() {
+    let long = "x".repeat(8150);
+    for (name, condition, line, broken, compiled) in [
+        (
+            "s1-single",
+            "type: Single Event\n      single_event:\n        query: a = 1\n".to_owned(),
+            "query: a = 1",
+            "field = \"dst.port.number\"\nis = \"443\"",
+            "",
+        ),
+        (
+            "s1-correlation",
+            format!(
+                "type: Correlation\n      correlation:\n        entity: Endpoint\n        \
+                 match_in_order: false\n        time_window: 1h\n        sub_queries:\n          \
+                 - query: a = 1\n            matches_required: 1\n          \
+                 - query: b contains '{long}'\n            matches_required: 1\n"
+            ),
+            "sub_queries:",
+            "field = \"endpoint.name\"\nis = \"lab\"",
+            "(a = 1\n) AND !((endpoint.name = * AND endpoint.name in:anycase ('lab')))\n(b contains",
+        ),
+    ] {
+        let text = format!(
+            "name: A\nmetadata:\n  uuid: {UUID}\n  schema: rule::1.0\nconfigurations:\n  \
+             sentinel_one:\n    status: PRODUCTION\n    condition:\n      {condition}"
+        );
+        let fixture = Fixture::new(name, &text);
+        std::fs::write(
+            fixture
+                .root
+                .join(".opentide/configurations/platforms/sentinel_one.toml"),
+            TENANTS,
+        )
+        .unwrap();
+        let toml = format!(
+            "[[exclusions]]\nname = \"scanner\"\nreason = \"r\"\nowner = \"o\"\n\
+             expires = 2999-01-01\n[exclusions.conditions]\nrules = [\"{UUID}\"]\n\
+             [[exclusions.match.sentinel_one]]\n{broken}\n"
+        );
+        std::fs::write(fixture.exclusions(), &toml).unwrap();
+        let mut lsp = fixture.start();
+        let published = open(&mut lsp, &fixture.rule(), "opentide-yaml", &text);
+        let found = exclusion(&published);
+        let fault: Vec<_> = found
+            .iter()
+            .filter(|found| found["code"] != "exclusion_lifetime")
+            .collect();
+        assert_eq!(fault.len(), 1, "{name}: {published:?}");
+        assert_eq!(
+            fault[0]["range"]["start"]["line"],
+            line_of(&text, line),
+            "{name}: {published:?}"
+        );
+        assert_eq!(
+            fault[0]["relatedInformation"][0]["location"]["range"]["start"]["line"],
+            line_of(&toml, "match.sentinel_one"),
+            "{name}: {published:?}"
+        );
+        let answer = lsp.request(
+            "opentide/compiledExclusions",
+            json!({ "uri": file_uri(&fixture.rule()), "platform": "sentinel_one" }),
+        );
+        let shown = answer["result"]["variants"][0]["compiled"]
+            .as_str()
+            .unwrap();
+        assert!(shown.starts_with(compiled), "{name}: {shown}");
+    }
+}
+
 /// An Elastic rule's variants show the filter its entries add; an `esql`
 /// rule's show the query with them.
 #[test]

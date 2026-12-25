@@ -360,7 +360,7 @@ fn every_exclusion_is_named() {
             }
             if members.get("node") == Some(&json!("filter")) {
                 // The engine's own: a context table without rows gives no alert at all.
-                let engine = case.name == LOOKUP && members["from"] == "engine";
+                let engine = LOOKUPS.contains(&case.name.as_str()) && members["from"] == "engine";
                 assert!(engine || members["from"] == "rule", "{}", case.name);
                 on_filters.extend(of);
                 objects(&members["where"], &mut |inner| {
@@ -370,7 +370,15 @@ fn every_exclusion_is_named() {
                 on_tests.extend(of);
             }
         });
-        for found in [&mut on_filters, &mut on_tests] {
+        // The lookup, the last entry, keeps every entry's test in the query's filter: only
+        // the engine's filter on its table is one of an exclusion.
+        let looks_up = LOOKUPS.contains(&case.name.as_str());
+        let expected_there = if looks_up {
+            expected.last().cloned().into_iter().collect()
+        } else {
+            expected.clone()
+        };
+        for (found, expected) in [(&mut on_filters, expected_there), (&mut on_tests, expected)] {
             found.sort();
             found.dedup();
             assert_eq!(*found, expected, "{}\n{module}", case.name);
@@ -379,9 +387,13 @@ fn every_exclusion_is_named() {
     }
 }
 
-/// An entry that looks a value up in a context table. Nobody gave the table's key
-/// column, a box that may fail the run, so its test stays in the query's filter.
-const LOOKUP: &str = "exabeam/\"raw\"";
+/// The cases with an entry that looks a value up in a context table. Nobody gave the
+/// table's key column, a box that may fail the run, so its test stays in the query's
+/// filter.
+const LOOKUPS: [&str; 2] = [
+    "exabeam/\"raw\"",
+    "exabeam/\"raw-context-table-beside-another\"",
+];
 
 /// The module without the filters that name an exclusion.
 fn without_exclusions(part: &Value) -> Value {
@@ -428,7 +440,10 @@ fn without_defaults(part: &Value) -> Value {
 /// same places.
 #[test]
 fn the_rest_is_the_author_s_query() {
-    for case in cases().into_iter().filter(|case| case.name != LOOKUP) {
+    for case in cases()
+        .into_iter()
+        .filter(|case| !LOOKUPS.contains(&case.name.as_str()))
+    {
         let own = lower(case.platform, &case.base);
         let expected: Vec<_> = own.left_out.iter().map(|one| one.at).collect();
         let found: Vec<_> = case
