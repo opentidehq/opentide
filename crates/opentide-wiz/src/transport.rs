@@ -7,10 +7,16 @@ use opentide_core::suggest::closest;
 use crate::catalog::{self, Loaded};
 use crate::exclusion::Out;
 use crate::filter::{self, Code, Item, Shape, Value};
+use crate::path::read_path;
+use crate::regex::read_regex;
+use crate::token::{Class, char_offset};
 
 /// The depth a filter is read to. A deeper value is read as `null`, which no shape takes,
 /// so it is refused and the check's recursion is bounded.
 const MAX_DEPTH: usize = 128;
+
+/// The filter kind whose `path` is a raw record path.
+const JSON_PATH: &str = "CloudEventJSONPathFilter";
 
 /// A finding with its place in the filter.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +27,8 @@ pub struct Problem {
     pub path: String,
     /// For an unknown key or operator, the nearest name known at that place.
     pub nearest: Option<String>,
+    /// For a path or pattern, the character offset of its first broken or unusual place.
+    pub at: Option<usize>,
 }
 
 /// Where a node is: its parent and its name there, and the group a member is looked up in.
@@ -121,12 +129,51 @@ impl Reader<'_> {
             code,
             path,
             nearest,
+            at: None,
         }
+    }
+
+    /// The finding of the string at `node`, when it is a JSON-path leaf's `path` (V7) or a
+    /// `matchesRegex` value (V8).
+    fn text_problem(&self, node: usize) -> Option<(Code, usize)> {
+        let Value::String(text) = self.tree.get(node)? else {
+            return None;
+        };
+        let place = &self.places[node];
+        let parent = &self.places[place.parent];
+        let (class, broken, unusual) =
+            if place.name == "path" && self.group_name(parent.group) == Some(JSON_PATH) {
+                (read_path(text).class, Code::Path, Code::PathUnusual)
+            } else if parent.name == "matchesRegex"
+                && matches!(self.tree.get(place.parent), Some(Value::List(_)))
+                && self.is_kind(self.places[parent.parent].group)
+            {
+                (read_regex(text).class, Code::Regex, Code::RegexUnusual)
+            } else {
+                return None;
+            };
+        match class {
+            Class::Plain => None,
+            Class::Broken { at } => Some((broken, char_offset(text, at))),
+            Class::Unusual { at } => Some((unusual, char_offset(text, at))),
+        }
+    }
+
+    fn group_name(&self, group: Option<usize>) -> Option<&str> {
+        Some(self.loaded.group_names.get(group?)?)
+    }
+
+    /// Whether the group is a filter kind, whose fields are operators.
+    fn is_kind(&self, group: Option<usize>) -> bool {
+        group
+            .and_then(|g| self.loaded.catalogue.groups.get(g))
+            .is_some_and(|g| g.operators)
     }
 }
 
-/// Every finding of a block's `filters`, in the order of the text (V4). The filter is
-/// valid exactly when every finding is a warning.
+/// Every finding of a block's `filters`, in the order of the text: the typed check (V4),
+/// then each raw record path (V7) and regular expression (V8). The filter is valid exactly
+/// when every finding is a warning.
 #[must_use]
 pub fn check_filters(filters: &Json) -> Vec<Problem> {
     let loaded = catalog::cached();
@@ -141,9 +188,22 @@ pub fn check_filters(filters: &Json) -> Vec<Problem> {
         group: Some(0),
     };
     reader.read(filters, top, 0);
-    filter::check(&reader.tree, &loaded.catalogue)
+    let typed = filter::check(&reader.tree, &loaded.catalogue)
         .into_iter()
-        .map(|finding| reader.problem(finding.code, finding.node))
+        .map(|finding| (finding.node, finding.code, None));
+    let texts = (0..reader.tree.len()).filter_map(|node| {
+        let (code, at) = reader.text_problem(node)?;
+        Some((node, code, Some(at)))
+    });
+    let mut found: Vec<_> = typed.chain(texts).collect();
+    // A node's index is its place in the text.
+    found.sort_by_key(|&(node, ..)| node);
+    found
+        .into_iter()
+        .map(|(node, code, at)| Problem {
+            at,
+            ..reader.problem(code, node)
+        })
         .collect()
 }
 

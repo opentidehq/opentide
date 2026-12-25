@@ -202,6 +202,7 @@ fn an_unknown_key_names_the_nearest() {
             code: Code::FilterKey,
             path: ".actor.mfa".to_owned(),
             nearest: Some("MFA".to_owned()),
+            at: None,
         }]
     );
 }
