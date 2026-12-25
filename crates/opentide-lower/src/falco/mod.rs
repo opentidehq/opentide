@@ -176,10 +176,11 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
         return Err(Refused::Empty);
     }
     let lists = listed(definitions);
-    let (ast, shift, read) = opentide_falco::condition_and_lists(query, &lists.lists).map_err(|error| {
-        let at = query.floor_char_boundary(error.offset);
-        Refused::Syntax(Some(ByteSpan::new(at, at)), error.message)
-    })?;
+    let (ast, shift, read) =
+        opentide_falco::condition_and_lists(query, &lists.lists).map_err(|error| {
+            let at = query.floor_char_boundary(error.offset);
+            Refused::Syntax(Some(ByteSpan::new(at, at)), error.message)
+        })?;
     let session = Session::new(profile, query);
     alerting(session, definitions, lists, query, (&ast, shift, read)).map(|(made, _)| made)
 }
@@ -1038,12 +1039,14 @@ proof fn lemma_heard(w: World, of: Predicate, p: means::Predicate, d: Definition
     }
 }
 
-impl Work<'_> {
+impl<'q> Work<'q> {
     #[verifier::type_invariant]
     spec fn loaded(self) -> bool {
         lists_of(self.lists) == *self.definitions
     }
+}
 
+impl Work<'_> {
     /// Whether it is where another was, with more made.
     spec fn follows(self, before: Self) -> bool {
         &&& self.session.keeps(before.session)
@@ -1188,6 +1191,7 @@ impl<'q> Work<'q> {
             final(self).cut,
     )]
     fn too_deep(&mut self, at: ByteSpan, text: Text<'_>) -> Predicate {
+        proof! { use_type_invariant(&*self); }
         self.cut = true;
         let args = vec![Argument::Of(Term::text(text.at(at)))];
         let of = Cannot::new("condition", Why::Unsupported, Kind::TooDeep);
@@ -1287,6 +1291,7 @@ impl<'q> Work<'q> {
             }
             Expr::Unary { left, span, .. } => {
                 let made = compare::unary(self.definitions, left, text, *span, self.here(at));
+                proof! { use_type_invariant(&*self); }
                 self.cut = self.cut || made.cut;
                 proof! {
                     if !self.cut {
@@ -1312,6 +1317,7 @@ impl<'q> Work<'q> {
                 let sides = (&**left, op.as_str(), &**right);
                 let place = self.here(at);
                 let made = compare::binary(self.definitions, sides, text, *span, place);
+                proof! { use_type_invariant(&*self); }
                 self.cut = self.cut || made.cut;
                 proof! {
                     if !self.cut {
@@ -1396,6 +1402,7 @@ impl<'q> Work<'q> {
             return r;
         }
         if self.expansions >= MAX_EXPANSIONS {
+            proof! { use_type_invariant(&*self); }
             self.cut = true;
             return self.of_row(name, Why::Unsupported, at);
         }
@@ -1408,6 +1415,7 @@ impl<'q> Work<'q> {
             }
             return r;
         };
+        proof! { use_type_invariant(&*self); }
         self.expansions += 1;
         self.session.used(as_used("macro", name));
         self.session.enter(name, at, from);

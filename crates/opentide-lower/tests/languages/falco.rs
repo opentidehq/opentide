@@ -462,7 +462,10 @@ fn a_condition_that_its_lists_break_is_refused() {
             json!([format!("l{n}"), [next.clone(), next]])
         })
         .collect();
-    let refused = lower("proc.name in (l0)", &definitions(&json!({"lists": doubling})));
+    let refused = lower(
+        "proc.name in (l0)",
+        &definitions(&json!({"lists": doubling})),
+    );
     assert!(matches!(refused, Err(Refused::Syntax(..))));
 }
 

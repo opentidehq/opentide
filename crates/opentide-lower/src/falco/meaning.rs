@@ -824,6 +824,11 @@ pub ghost enum Right {
     Of(Expr),
 }
 
+/// The texts of the values of a list.
+pub open spec fn texts_in(of: Seq<(String, Span)>) -> Seq<Text> {
+    of.map_values(|one: (String, Span)| one.0@)
+}
+
 /// The right side of a comparison, in the condition that the lists' items
 /// already stand in. `listed` says whether the operator takes a list there: a
 /// bare word there may be a list that nobody gave.
@@ -834,7 +839,7 @@ pub open spec fn right_of(d: Definitions, page: Page, e: Expr, listed: bool) -> 
         } else {
             Right::Texts(seq![text@])
         },
-        Expr::List(items, _) => Right::Texts(items@.map_values(|of: (String, Span)| of.0@)),
+        Expr::List(items, _) => Right::Texts(texts_in(items@)),
         _ => Right::Of(e),
     }
 }
