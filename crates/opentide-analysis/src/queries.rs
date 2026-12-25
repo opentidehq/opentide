@@ -1959,7 +1959,7 @@ mod tests {
     /// Tide objects, the configuration files and the platform blocks, errors and warnings, which
     /// other checks report. A prefix a query language's findings use is never here: it goes in
     /// [`ENGINE_REFERENCES`].
-    const NOT_LINTS: [&str; 28] = [
+    const NOT_LINTS: [&str; 29] = [
         // Tide objects.
         "schema_validation",
         "vocab_unknown",
@@ -1981,6 +1981,8 @@ mod tests {
         "tenant_",
         "backtest_",
         "lint_",
+        // The allow comments, which lint's rules check reads.
+        "allow_",
         // Where a query sits.
         "query_",
         // Platform blocks.

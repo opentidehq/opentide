@@ -415,7 +415,7 @@ Checks a query offline. With `live: true` it checks your **catalogue's rules** o
 }
 ```
 
-- `diagnostics` lists every finding. Warnings, such as slow query shapes, leave `valid` true.
+- `diagnostics` lists every finding, each at the level [`lint.toml`](../cli/lint.md) gives it: `error`, `warning`, `advisory` or `note`. One that is `off` is left out. Lints, such as slow query shapes, leave `valid` true at any level.
 - Tables declared in [`visibility.toml`](../usage/configuration.md#the-datasets-a-log-source-fills) are known. Once a platform declares one, an undeclared table warns (`kql_table_not_declared`).
 - An empty `query`, an unknown `language` or a bad `stack` gives `status: "failed"` and `valid: null`.
 

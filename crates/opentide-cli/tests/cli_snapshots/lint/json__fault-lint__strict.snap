@@ -209,25 +209,27 @@ findings: 208
   microsoft_defender_unprojected_output | info | objects/rules/staged-relay-rule-0132.yaml | 67 | 9
   microsoft_defender_unprojected_output | info | objects/rules/staged-tunnel-rule-0221.yaml | 67 | 9
   yaml_parse | error | objects/threats/encoded-exfiltration-threat-0030.yaml | - | -
-  filename_mismatch | warning | objects/threats/hidden-downgrade-threat-0005-v2.yaml | - | -
+  filename_mismatch | warning | objects/threats/hidden-downgrade-threat-0005-v2.yaml | 1 | -
   yaml_parse | error | objects/rules/covert-implant-rule-0021.yaml | 58 | 1
   yaml_parse | error | objects/rules/covert-tunnel-rule-0022.yaml | 73 | 1
   yaml_parse | error | objects/rules/encoded-tunnel-rule-0030.yaml | 70 | 1
-  filename_mismatch | warning | objects/rules/renamed-1.yaml | - | -
-  name_missing | error | objects/rules/scheduled-exfiltration-rule-0027.yaml | - | -
+  filename_mismatch | warning | objects/rules/renamed-1.yaml | 1 | -
+  name_missing | error | objects/rules/scheduled-exfiltration-rule-0027.yaml | 1 | -
   nested_object_file | warning | objects/rules/nested/rapid-tunnel-rule-0018.yaml | - | -
 count: 207
 exit_code: 1
 fixed: 0
 schema_version: 1
 summary.advisories: 0
+summary.allowed: 0
 summary.errors: 5
 summary.files: 879
 summary.findings: 207
 summary.fixed: 0
 summary.notes: 133
 summary.warnings: 69
-checks[]: 4 items
+allowed[]: 0 items
+checks[]: 5 items
 findings[]: 207 items
 next_actions[]: 1 items
 skipped[]: 0 items
