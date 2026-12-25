@@ -1,0 +1,1 @@
+- **A Sentinel table that looks misspelt is a warning until you declare your tables** ([#5200](https://github.com/opentidehq/opentide/issues/5200)). `kql_table_misspelt` failed `validate` for queries that read a function saved in the workspace, such as `ADOAuditLogs`. It is an error once `visibility.toml` declares a `sentinel` log source, or if only the case of the name is wrong.

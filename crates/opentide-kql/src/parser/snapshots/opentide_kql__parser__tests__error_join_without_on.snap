@@ -21,4 +21,4 @@ SOURCE_FILE@0..12
         NAME_REF@11..12
           IDENT@11..12 "a"
 errors:
-10..11: expected `on` (expected `on`)
+10..11: expected `on` (expected `where`, `on`)

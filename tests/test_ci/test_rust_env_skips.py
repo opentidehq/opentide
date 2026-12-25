@@ -27,6 +27,7 @@ CI sets `OPENTIDE_SNAPSHOT_REQUIRE_GENERATED`, which fails them without it.
 from __future__ import annotations
 
 import re
+from functools import cache
 from itertools import pairwise
 from pathlib import Path
 
@@ -127,6 +128,7 @@ SETTLED = re.compile(r"\.(?:unwrap|expect)\w*\s*\(")
 UNSET = re.compile(r"\.is_err\(\)|\.is_none\(\)|\.is_empty\(\)|!=|==\s*(?:None|Err)\b")
 
 
+@cache
 def code_of(source: str) -> str:
     """*source* with comments and the insides of literals blanked, offsets kept."""
 

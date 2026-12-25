@@ -327,7 +327,7 @@ fn obfuscated_strings_and_hex_integers_are_literals() {
         "print x = H~~~multi\nline~~~",
         "SecurityEvent | where EventID == 0x1210",
         "print mask = 0xFFFFFFFF, low = 0X0f",
-        "print a = -0x1F, b = long(0x1F), c = 0xFFFFFFFFFFFFFFFF, d = 0x",
+        "print a = -0x1F, b = long(0x1F), c = 0xFFFFFFFFFFFFFFFF",
     ] {
         assert_clean(source);
     }

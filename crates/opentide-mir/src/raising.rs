@@ -63,6 +63,7 @@ use crate::value::Value;
 use crate::value::values_of;
 #[cfg(verus_keep_ghost)]
 use crate::view::{alert_of, cap_of, dedup_of, keyed_of, module_of, span_of, terms_of};
+use crate::work::compare_alerts;
 
 /// Some rows again.
 #[verus_spec(r =>
@@ -620,6 +621,7 @@ pub(crate) fn sort_out(
             && waiting(h) + tables_of(now@) == all_now by {}
     }
     let all = known?;
+    compare_alerts(w.budget, rule, &all, past)?;
     proof_decl! {
         let ghost tables = all_rows_in(all@);
         let ghost waited = past.waiting@.len();
