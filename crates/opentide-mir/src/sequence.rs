@@ -279,7 +279,11 @@ spec fn until_entered(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
-        p matches Plan::Sequence { order, .. } && all_run(*w, ordering_of(*order), ways@),
+        p matches Plan::Sequence { steps, order, .. } && lines@.len() == steps@.len() && all_run(
+            *w,
+            ordering_of(*order),
+            ways@,
+        ),
     ensures
         all_give(*w, at, of_all_entered(*p, how, lines@), lines@.len(), to_all(r)),
         r matches Ok(r) ==> r@.len() == lines@.len() && tables_placed(r@, ways@.len()),
@@ -307,7 +311,11 @@ fn all_entered(
         invariant
             i <= lines@.len(),
             out@.len() == i,
-            p matches Plan::Sequence { order, .. } && all_run(*w, ordering_of(*order), ways@),
+            p matches Plan::Sequence { steps, order, .. } && lines@.len() == steps@.len() && all_run(
+                *w,
+                ordering_of(*order),
+                ways@,
+            ),
             each_one == of_all_entered(*p, how, lines@),
             all_give(*w, at, each_one, i as nat, Ok(all_entries(out@))),
             tables_placed(out@, ways@.len()),
@@ -351,6 +359,7 @@ fn all_entered(
         Ghost(many): Ghost<nat>,
     requires
         tables_placed(tables@, many),
+        forall|i: int| 0 <= i < tables@.len() ==> turns::rows_among(one@, (#[trigger] tables@[i])@),
     ensures
         match r {
             Ok(r) => met_steps(r@) == all_entries(tables@) && r@.len() == tables@.len() && forall|
@@ -358,7 +367,7 @@ fn all_entered(
                 k: int,
             | #![trigger r@[i]@[k]]
                 0 <= i < r@.len() && 0 <= k < r@[i]@.len() ==> has_turn(one@, many, r@[i]@[k]),
-            Err(why) => why == Ended::Lacks(Lacks::Module),
+            Err(_) => false,
         },
 )]
 fn all_with_turns<'a>(
@@ -372,6 +381,7 @@ fn all_with_turns<'a>(
             i <= tables@.len(),
             out@.len() == i,
             tables_placed(tables@, many),
+            forall|i: int| 0 <= i < tables@.len() ==> turns::rows_among(one@, (#[trigger] tables@[i])@),
             forall|j: int| 0 <= j < i ==> found_of((#[trigger] out@[j])@) == entries_of(tables@[j]@),
             forall|j: int, k: int| #![trigger out@[j]@[k]]
                 0 <= j < i && 0 <= k < out@[j]@.len() ==> has_turn(one@, many, out@[j]@[k]),
@@ -1401,6 +1411,7 @@ pub(crate) fn sequence(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line
                     let f = lemma_some_world(*w);
                     assert(suits(*w, f));
                     let q = sequence_over(lines@, last@, *p, f);
+                    reveal(is_told);
                     assert(has_told(q, *p, options));
                     assert(q.steps.len() == steps@.len());
                 }

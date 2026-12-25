@@ -69,6 +69,8 @@ mod aggregates;
 mod alert;
 mod alike;
 mod apart;
+#[cfg(verus_keep_ghost)]
+mod among;
 mod apply;
 mod arithmetic;
 mod as_text;

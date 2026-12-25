@@ -18,12 +18,14 @@ use opentide_semantics::value::{Key, Order, Value as Means, key, keys, numbers};
 use opentide_semantics::words::{Dir, Place};
 
 use crate::aggregated::how_many;
+#[cfg(verus_keep_ghost)]
+use crate::among::{is_among, lemma_all_among};
 use crate::entered::{Entered, same_who};
 #[cfg(verus_keep_ghost)]
 use crate::entered::{all_placed, entries_of, entry_of};
 use crate::given::{Ended, Environment, Lacks};
 #[cfg(verus_keep_ghost)]
-use crate::given::{given_of, lacking};
+use crate::given::{given_of, lacking, lemma_some_env};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::ints_of;
 use crate::hunt::{Hunt, Met, one_key};
@@ -246,6 +248,7 @@ fn in_one_order<'a>(
             Err(Ended::Lacks(what)) => lacking(*g, what),
             Err(_) => false,
         },
+        r matches Ok(r) ==> all_among(r@, tables@, until@),
 )]
 pub(crate) fn broken<'a>(
     g: &Environment,
@@ -278,10 +281,100 @@ pub(crate) fn broken<'a>(
     proof! { assert(all.take(i as int) =~= all); }
     proof_with! { Ghost(all.flatten()), Ghost(ways@.len()) }
     add_different(&mut out, until);
-    in_one_order(g, ways, &out)
+    let r = in_one_order(g, ways, &out);
+    proof! {
+        if let Ok(ref r) = r {
+            lemma_among(*g, ways@, tables@, until@, r@);
+        }
+    }
+    r
 }
 
 verus! {
+
+/// Whether every row of the steps and of `until` has its turn.
+pub open(crate) spec fn all_among(
+    broken: Seq<&Entered>,
+    tables: Seq<Vec<Entered>>,
+    until: Seq<Entered>,
+) -> bool {
+    &&& forall|i: int| 0 <= i < tables.len() ==> rows_among(broken, (#[trigger] tables[i])@)
+    &&& rows_among(broken, until)
+}
+
+/// Whether each of these rows has its turn.
+pub open(crate) spec fn rows_among(broken: Seq<&Entered>, rows: Seq<Entered>) -> bool {
+    forall|k: int| 0 <= k < rows.len() ==> is_among(turns_of(broken), entry_of(#[trigger] rows[k]))
+}
+
+/// The one order of all rows has each of them.
+#[verifier::spinoff_prover]
+proof fn lemma_among(
+    g: Environment,
+    ways: Seq<Way>,
+    tables: Seq<Vec<Entered>>,
+    until: Seq<Entered>,
+    r: Seq<&Entered>,
+)
+    requires
+        forall|e: Env, site: Site, order: Seq<By>|
+            extends(e, given_of(g)) && runs(order, ways) ==> #[trigger] sorted(
+                shuffled(
+                    e,
+                    site,
+                    formal::once_each(all_entries(tables).flatten() + entries_of(until)),
+                ),
+                entry_order(order),
+            ) == turns_of(r),
+    ensures
+        all_among(r, tables, until),
+{
+    let steps = all_entries(tables);
+    let all = steps.flatten() + entries_of(until);
+    let e = lemma_some_env(g);
+    let site: Site = arbitrary();
+    let order = Seq::new(
+        ways.len(),
+        |i: int| By { term: arbitrary(), dir: ways[i].0, missing: ways[i].1 },
+    );
+    assert(runs(order, ways));
+    lemma_all_among(e, site, all, entry_order(order));
+    assert forall|i: int| 0 <= i < tables.len() implies rows_among(r, (#[trigger] tables[i])@) by {
+        assert forall|k: int| 0 <= k < tables[i]@.len() implies is_among(
+            turns_of(r),
+            entry_of(#[trigger] tables[i]@[k]),
+        ) by {
+            assert(steps[i] == entries_of(tables[i]@));
+            assert(steps[i][k] == entry_of(tables[i]@[k]));
+            let n = lemma_in_flat(steps, i, k);
+            assert(all[n] == steps[i][k]);
+        }
+    }
+    assert forall|k: int| 0 <= k < until.len() implies is_among(turns_of(r), entry_of(#[trigger] until[k])) by {
+        assert(all[steps.flatten().len() + k] == entries_of(until)[k]);
+    }
+}
+
+/// Where an item of one of some lists stands in all of them.
+proof fn lemma_in_flat<T>(of: Seq<Seq<T>>, i: int, k: int) -> (n: int)
+    requires
+        0 <= i < of.len(),
+        0 <= k < of[i].len(),
+    ensures
+        0 <= n < of.flatten().len(),
+        of.flatten()[n] == of[i][k],
+    decreases of.len(),
+{
+    let last = of.len() - 1;
+    lemma_flat_more(of, last);
+    assert(of.take(last + 1) =~= of);
+    if i == last {
+        of.take(last).flatten().len() + k
+    } else {
+        assert(of.take(last)[i] == of[i]);
+        lemma_in_flat(of.take(last), i, k)
+    }
+}
 
 /// The rows of each step.
 pub open(crate) spec fn all_entries(of: Seq<Vec<Entered>>) -> Seq<Seq<Entry>> {
@@ -306,6 +399,7 @@ proof fn lemma_flat_more<T>(of: Seq<Seq<T>>, i: int)
     ensures
         r matches Some(r) ==> r < broken@.len() && turns_of(broken@)[r as int].who == entry_of(*one).who
             && formal::turn(turns_of(broken@), entry_of(*one).who) == r,
+        r is None ==> !is_among(turns_of(broken@), entry_of(*one)),
 )]
 fn turn(broken: &Vec<&Entered>, one: &Entered) -> Option<usize> {
     let mut n = broken.len();
@@ -316,6 +410,7 @@ fn turn(broken: &Vec<&Entered>, one: &Entered) -> Option<usize> {
             n <= broken@.len(),
             all == turns_of(broken@),
             formal::turn(all.take(n as int), entry_of(*one).who) == formal::turn(all, entry_of(*one).who),
+            forall|k: int| n <= k < all.len() ==> (#[trigger] all[k]).who != entry_of(*one).who,
         decreases n,
     ))]
     while n > 0 {
@@ -338,11 +433,12 @@ fn turn(broken: &Vec<&Entered>, one: &Entered) -> Option<usize> {
         Ghost(many): Ghost<nat>,
     requires
         all_placed(rows@, many),
+        rows_among(broken@, rows@),
     ensures
         match r {
             Ok(r) => found_of(r@) == entries_of(rows@) && forall|i: int|
                 0 <= i < r@.len() ==> has_turn(broken@, many, #[trigger] r@[i]),
-            Err(why) => why == Ended::Lacks(Lacks::Module),
+            Err(_) => false,
         },
 )]
 pub(crate) fn with_turns<'a>(
@@ -356,6 +452,7 @@ pub(crate) fn with_turns<'a>(
             i <= rows@.len(),
             out@.len() == i,
             all_placed(rows@, many),
+            rows_among(broken@, rows@),
             forall|k: int| 0 <= k < i ==> has_turn(broken@, many, #[trigger] out@[k])
                 && *out@[k].of == rows@[k],
         decreases rows@.len() - i,

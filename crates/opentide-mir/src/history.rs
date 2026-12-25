@@ -15,7 +15,7 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 
 #[cfg(verus_keep_ghost)]
-use crate::alike::lacks_here;
+use crate::alike::{alike_by, lacks_here};
 use crate::budget;
 use crate::cap::Capped;
 #[cfg(verus_keep_ghost)]
@@ -468,6 +468,10 @@ fn with_opened(
                 f, formal_rule, was, now.take(i + 1)) by {
                 assert(is_known(all@[of@[i as int] as int], f, formal_rule));
                 assert(now[i as int] == rows_in(*one));
+                assert(opened_of(new).key =~= match formal::alert_key(f, alike_by(formal_rule)->0, rows_in(*one)) {
+                    Ok(key) => key,
+                    Err(_) => Seq::empty(),
+                });
                 assert(now.take(i + 1) =~= now.take(i as int).push(now[i as int]));
                 assert(formal::opened_by(f, formal_rule, was, now.take(i + 1)) =~= formal::opened_by(
                     f, formal_rule, was, now.take(i as int)).push(opened_of(new)));
