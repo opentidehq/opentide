@@ -62,7 +62,8 @@ Each tenant runs on its own: if one fails, the others still return rows. A rule'
 
 `--language` and `--index` override the rule's own.
 
-<details><summary>What is left out of a rule's query</summary>
+<details>
+<summary>What is left out of a rule's query</summary>
 
 - Elastic `threshold`, `new_terms` and `threat_match` rules run the event query only. `filters` and their exclusions are not applied, and the result says so. `machine_learning` rules have no query.
 - Graylog's `aggregation` and `stream_categories` are not applied.
@@ -88,7 +89,8 @@ One row more than `--limit` is requested, so a full result says `more matched; r
 
 `--format jsonl` and `csv` write only rows to stdout, with a `_tenant` column, and `_label` for rules with several queries.
 
-<details><summary>The JSON result</summary>
+<details>
+<summary>The JSON result</summary>
 
 Illustrative, for a Splunk tenant:
 
@@ -176,7 +178,8 @@ A misspelt filter returns unfiltered rows. Read the warnings, and check that the
 - `__icontains`, `__contains`, `__startswith`, `__in` and `__regex` are refused. Use an exact value, `__exact`, or a range such as `pid__gte`.
 - Give each field once. Set the window with `--since` or `--from`, not with `ordering`, `limit` or `offset`.
 
-<details><summary>How filters are checked, and the time window</summary>
+<details>
+<summary>How filters are checked, and the time window</summary>
 
 A filter is checked against the tenant's list of filters (`filters.wildcard`), including `__exact`, `__gte`, `__lte`, `__gt` and `__lt` on a listed field. The list is not complete, so an unlisted filter keeps the rows with a warning. A `*` that finds nothing warns too.
 

@@ -106,7 +106,8 @@ Without `--json`, a table of these appears under the rules. In JSON, `rule_cover
 }
 ```
 
-<details><summary>What each key means</summary>
+<details>
+<summary>What each key means</summary>
 
 | Key | Meaning |
 |-----|---------|
@@ -209,7 +210,8 @@ opentide --json info catalog
 
 A file that did not load still has a row, with `load_error`. Key such rows by `path`. A duplicate UUID row has `uuid: null`.
 
-<details><summary>Fields of objects, edges, signals and attack</summary>
+<details>
+<summary>Fields of objects, edges, signals and attack</summary>
 
 **`objects`**, threats first, then by path:
 

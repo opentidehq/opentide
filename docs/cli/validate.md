@@ -153,7 +153,8 @@ The `configuration` check reads `paths.toml`, `deployment.toml`, `visibility.tom
 
 A run narrowed with `--file`, `--uuid` or `--type` skips it, unless you pass `--check configuration`.
 
-<details><summary>Modifier, responder and visibility findings</summary>
+<details>
+<summary>Modifier, responder and visibility findings</summary>
 
 - Platform `[[modifiers]]` are read as a deploy reads them. An old `modifications` table is [`modifier_legacy_syntax`](./diagnostics.md#modifier_legacy_syntax).
 - Any other modifier fault is [`modifier_invalid`](./diagnostics.md#modifier_invalid).
@@ -191,7 +192,8 @@ If the service is unreachable, you get one `cve_lookup_unavailable` warning per 
 
 The `schema` check verifies each rule's [exclusions](../usage/concepts/exclusions.md) and the entries of [`exclusions.toml`](../usage/configuration.md#exclusions). The `configuration` check covers faults in the file itself. Expiry dates only warn, even under `--strict`.
 
-<details><summary>Exclusion codes</summary>
+<details>
+<summary>Exclusion codes</summary>
 
 | Code | What is wrong |
 |------|---------------|
@@ -296,7 +298,8 @@ fixed: objects/rules/ci-key-used-outside-ci.yaml:8:8 "Clear" → "clear"
 
 Only the value changes: comments, quoting, key order, indentation and line endings stay. `--fix` honours `--file`, `--uuid`, `--type` and `--check`.
 
-<details><summary>What --fix does when a file is busy or cannot be written</summary>
+<details>
+<summary>What --fix does when a file is busy or cannot be written</summary>
 
 - If you saved over the value while it ran, your value is kept.
 - A file that no longer parses, or would change in any other way, is left alone.
@@ -341,7 +344,8 @@ The command checks again each time you save an object file. Stop it with Ctrl-C 
 - It cannot be combined with `--fix` or `--format` (`usage_error`, exit `2`).
 - It is refused with `--json`, under a coding agent or with `OPENTIDE_OUTPUT=agent` (`usage_watch_needs_tty`, exit `2`).
 
-<details><summary>What gets re-checked</summary>
+<details>
+<summary>What gets re-checked</summary>
 
 A save that keeps the file's UUIDs re-checks that file only. Everything is re-checked when a file is added or removed, a UUID or reference changes, or a file stops or starts parsing.
 
@@ -414,7 +418,8 @@ In GitHub Actions and Azure Pipelines, each finding is also an annotation, and a
 
 GitLab gets `opentide-reports/summary.md`. `--json` turns both off. See [Annotations, summaries and reports](../usage/workflows/ci-cd-options.md#annotations-summaries-and-reports).
 
-<details><summary>What a SARIF report holds</summary>
+<details>
+<summary>What a SARIF report holds</summary>
 
 One run, with a rule per [diagnostic code](./diagnostics.md) and a result per finding. Each result has its region (columns count Unicode code points), the object's UUID and, for a typo, its fix.
 

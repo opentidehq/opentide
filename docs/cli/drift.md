@@ -45,7 +45,8 @@ These differences are not listed:
 
 If the next deploy would still write the rule, it stays `drifted`, with the note `no_field_identified`.
 
-<details><summary>How field paths are written</summary>
+<details>
+<summary>How field paths are written</summary>
 
 Keys are joined by `.` and list positions are `[n]`. A `.`, `[`, `]`, `*` or `\` inside a key is preceded by `\`, so each path reads back one way.
 
@@ -113,7 +114,8 @@ Exit `1` always means a finished comparison with a report. Anything else that br
 
 With `--allow-drift`, `drift_found` exits `0` with `status: issues`. A tenant that could not be read still exits `1` with `drift_incomplete`.
 
-<details><summary>A rule that does not compile</summary>
+<details>
+<summary>A rule that does not compile</summary>
 
 The rule is `unreadable` on each of its tenants, with `reason` `rule not compiled (<code>)`. Other rules are still compared, and the run exits `1`.
 
@@ -143,7 +145,8 @@ A tenant that accepts only `PREVIEW` holds the pull request's version. Drift com
 
 Tenants that accept `RELEASE` never read shards, and nor do rules with a `UNIVERSAL` status. Drift only reads shards.
 
-<details><summary>Stale shards, new rules and inflight records</summary>
+<details>
+<summary>Stale shards, new rules and inflight records</summary>
 
 - A shard older than `inflight_max_age` days (default 14), or with an unreadable `written_at`, is ignored. The finding has the note `stale_inflight`.
 - A pull request closed without merging leaves its shard until `opentide generate inflight prune` removes it.
@@ -212,7 +215,8 @@ Before writing, `fix` applies the changes to a copy of your workspace and runs `
 
 A value your files cannot hold is `not_expressible`, with a [reason code](#reason-codes). `--delete` removes the block of a `missing` rule only if deployment state shows opentide deployed it.
 
-<details><summary>Fields that can be written back</summary>
+<details>
+<summary>Fields that can be written back</summary>
 
 | Platform or kind | Fields |
 |------------------|--------|
@@ -229,7 +233,8 @@ A value your files cannot hold is `not_expressible`, with a [reason code](#reaso
 
 </details>
 
-<details><summary>How fixes affect each other</summary>
+<details>
+<summary>How fixes affect each other</summary>
 
 - Write-back runs first. If it fails, no deploy starts (`write_back_invalid` or `write_back_failed`).
 - A deploy also waits when it would send another object that the run does not settle (`definition_unresolved` or `not_compared`).
@@ -260,7 +265,8 @@ When several apply, the first of `drift_fix_failed`, `drift_fix_invalid`, `drift
 
 A fix that is `not_expressible`, `reported`, `failed` or `not_attempted` has a stable `reason_code`.
 
-<details><summary>All reason codes</summary>
+<details>
+<summary>All reason codes</summary>
 
 | Code | Why |
 |------|-----|
@@ -331,7 +337,8 @@ The Markdown report starts with `<!-- opentide-drift -->`, so a job can find its
 
 The `--json` document has `summary` (counts per state), `platforms` and `findings` (everything not in sync). `drift fix` adds `fixes`.
 
-<details><summary>A finding in JSON</summary>
+<details>
+<summary>A finding in JSON</summary>
 
 Illustrative, because a real run needs a live tenant:
 
@@ -362,7 +369,8 @@ Illustrative, because a real run needs a live tenant:
 
 </details>
 
-<details><summary>A fix in JSON</summary>
+<details>
+<summary>A fix in JSON</summary>
 
 Illustrative:
 

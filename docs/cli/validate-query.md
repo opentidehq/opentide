@@ -121,7 +121,8 @@ It checks each rule's queries and hunts (`response.procedure.searches[]`), whate
 | `google_secops` | YARA-L 2.0 |
 | `datadog` | Datadog search syntax |
 
-<details><summary>Microsoft, Splunk and Elastic details</summary>
+<details>
+<summary>Microsoft, Splunk and Elastic details</summary>
 
 - Defender: entities, actions, custom details and `{{Column}}` placeholders are checked against the query's columns, when they can be worked out. Codes: `microsoft_defender_column_not_in_output` and `microsoft_defender_required_columns`.
 - `microsoft_defender_column_type` is a lint warning, and `microsoft_defender_unprojected_output` a lint note.
@@ -132,7 +133,8 @@ It checks each rule's queries and hunts (`response.procedure.searches[]`), whate
 
 </details>
 
-<details><summary>Sysdig, CrowdStrike, SentinelOne and other details</summary>
+<details>
+<summary>Sysdig, CrowdStrike, SentinelOne and other details</summary>
 
 - Sysdig: Falco default macros and lists are known. With a snapshot from [`opentide sync sysdig`](./sync.md), names are checked against the tenants instead.
 - CrowdStrike: rule queries also get the correlation-rule checks (`cql_correlate_aggregate`). Hunts and `.cql` files are plain LogScale.
@@ -159,7 +161,8 @@ opentide validate query --platform sentinel --file hunting/lsass.kql --position 
 - A missing file, or a language the platform does not use, exits `2`.
 - A file that is empty or not UTF-8 fails with exit `1`.
 
-<details><summary>What --position rule changes</summary>
+<details>
+<summary>What --position rule changes</summary>
 
 | File | Checked as |
 |------|------------|
@@ -173,7 +176,8 @@ Other languages are checked as a search. An `.s1ql` file is always a rule body. 
 
 </details>
 
-<details><summary>Offline results and JSON</summary>
+<details>
+<summary>Offline results and JSON</summary>
 
 - A passing run ends `✓ 3 queries valid`. With nothing to check, the result is `skipped` (exit `0`).
 - An unknown Splunk macro that your tenant may hold is a warning (`splunk_macro_unknown`, `splunk_macro_arity`). It fails only under `--strict`.
@@ -251,7 +255,8 @@ A `manual` tenant checks only rules that list it under `tenants`. A rule's `tena
 | Your `--strategy` leaves no rule with a tenant | `skipped`, exit `0` |
 | Rules exist but reach no configured tenant | `skipped`, exit `2` (`no_tenant_reached`) |
 
-<details><summary>Rules that a push is about to promote</summary>
+<details>
+<summary>Rules that a push is about to promote</summary>
 
 On a CI push that the production deploy will promote, changed rules are checked with their promoted status. That needs `--changed`, a `RELEASE` run and promotion enabled in `deployment.toml`.
 
@@ -300,7 +305,8 @@ The other rules are still checked. Each rejection is logged as `query_rejected`,
 
 In CI, each one is also an annotation on the rule file and a row of the job summary. See [`opentide explain query_rejected`](./diagnostics.md#query_rejected).
 
-<details><summary>Sample of a rejected query in JSON</summary>
+<details>
+<summary>Sample of a rejected query in JSON</summary>
 
 Illustrative:
 
@@ -375,7 +381,8 @@ A `5xx`, a `408` or `429` that lasts, or an answer that is not the platform's sa
 
 A run whose only failures are unverified exits `2`. A rejected query or timeout wins, and exits `1`. See [`opentide explain query_unverified`](./diagnostics.md#query_unverified).
 
-<details><summary>Retries and concurrency</summary>
+<details>
+<summary>Retries and concurrency</summary>
 
 Read-only checks are retried up to three times on `408`, `429`, `502`, `503` and `504`, honouring `Retry-After`. A `500` and a timeout are not retried. This covers Log Analytics, Defender hunting, the Splunk parser, Carbon Black, Graylog and Elasticsearch searches.
 

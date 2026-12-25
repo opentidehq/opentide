@@ -145,7 +145,8 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
 
 A filename mismatch adds `expected`, the path the file should have. Under `--fix` it adds `fixed`, and `from` when renamed. `fixed` is `false` if a file already exists at `expected`.
 
-<details><summary>Default severity of each finding</summary>
+<details>
+<summary>Default severity of each finding</summary>
 
 | Finding | `severity` |
 |---------|------------|
@@ -268,7 +269,8 @@ A name that misses the pattern is `filename_pattern`, which `--fix` cannot repai
 
 `--fix` appends `-{uuid[:8]}` when another object already has the expected name, ignoring case.
 
-<details><summary>Characters, reserved names and debug files</summary>
+<details>
+<summary>Characters, reserved names and debug files</summary>
 
 - `slug` keeps letters and digits in lower case and turns other runs into `-`.
 - `name` removes `< > : " / \ | ? *`, control characters, and leading or trailing spaces and dots. Case counts.

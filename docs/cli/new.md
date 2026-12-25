@@ -79,7 +79,8 @@ The template keeps comments that list every optional key. A rule keeps the comme
 
 Set the organisation once with `opentide setup --org "<name>"` ([setup](./setup.md#default-callback-flags)).
 
-<details><summary>Defaults and placeholders per platform</summary>
+<details>
+<summary>Defaults and placeholders per platform</summary>
 
 - `author` is read from git's configuration files. Conditional includes are not followed.
 - With no status that deploys nothing, the block is `enabled: false` with a placeholder status, and a warning.

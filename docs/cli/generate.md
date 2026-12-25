@@ -65,7 +65,8 @@ opentide --json generate docs
 
 A failed phase writes nothing, so the previous run's files stay. Run [`opentide validate`](./validate.md) to see every broken object at once.
 
-<details><summary>More about failures</summary>
+<details>
+<summary>More about failures</summary>
 
 - The message can report logged errors, such as `docs: logged an error: malformed_object_yaml (…)` or `logged 3 errors, first: …`. Every error is on stderr.
 - Each phase moves its files into place only on success. A run cut off during that move can leave old and new files side by side, never a half-written one.
@@ -130,7 +131,8 @@ A warning marks a threat that no objective addresses, and a signal that no rule 
 
 A page is named after the slug of its object's name. Every run removes generated pages that no object writes any more. Hand-written pages and `README.md` are never touched.
 
-<details><summary>Deployment tables, platform settings and exclusions on rule pages</summary>
+<details>
+<summary>Deployment tables, platform settings and exclusions on rule pages</summary>
 
 **Deployment** shows each platform block's status, the runs that act on it (`PREVIEW`, `RELEASE`), the tenants they reach and why others are not reached. It lists recorded vendor ids, draws a deployment map and warns about unknown platforms, statuses or tenants. No `$VARIABLE` is resolved, and no credential is needed.
 
@@ -144,7 +146,8 @@ A page is named after the slug of its object's name. Every run removes generated
 
 </details>
 
-<details><summary>File names, links and flavors</summary>
+<details>
+<summary>File names, links and flavors</summary>
 
 - Names reserved by Windows get a `_` (`CON` is `_con.md`), and long names are cut.
 - An object named `README` gets `readme-<uuid[:8]>.md`. Two identical slugs: the lowest UUID keeps the plain name.
@@ -156,7 +159,8 @@ A page is named after the slug of its object's name. Every run removes generated
 
 </details>
 
-<details><summary>Diagrams</summary>
+<details>
+<summary>Diagrams</summary>
 
 Pages hold Mermaid diagrams: coverage, deployment, threat chaining, and on the root index a kill-chain map and threat landscape. A table of related objects sits under each, because GitHub ignores Mermaid clicks.
 
@@ -210,7 +214,8 @@ The keys that [`lint`](./lint.md#templates-follow-required) requires are live to
 
 `generate snippets` adds VS Code snippets with the prefixes `tide-threat`, `tide-objective`, `tide-rule` and `tide-<platform>`. It fails if a needed template is missing.
 
-<details><summary>The language server catalogs</summary>
+<details>
+<summary>The language server catalogs</summary>
 
 The `schemas` phase writes `.opentide/lsp/catalogs/generated/fields.json` and `deprecations.json`. The language server does not read them. Commit them only if another tool does.
 
@@ -273,7 +278,8 @@ opentide generate explorer --include-visibility --visibility-tlp red
 
 Running without `--include-visibility` removes an earlier file. A bad `--visibility-tlp`, or using it without the flag, exits `2`.
 
-<details><summary>What the visibility file holds</summary>
+<details>
+<summary>What the visibility file holds</summary>
 
 The log sources in `visibility.toml` and what uses them, as the TUI's [Visibility tab](./tui.md#visibility) shows them.
 
@@ -303,7 +309,8 @@ The CI pipelines run this on every pull request and commit only `.opentide/infli
 - With no git baseline, it writes nothing and logs `inflight_no_git_baseline`.
 - `generate docs` and `generate explorer` skip a broken preview with a warning, and show the committed object. A preview never fails them.
 
-<details><summary>When a preview is skipped</summary>
+<details>
+<summary>When a preview is skipped</summary>
 
 It is skipped when the object is invalid, a reference in it does not resolve, or it drops a signal that a committed rule uses. A preview that depended on a skipped one is skipped too. The warning names the file, object and pull request:
 
@@ -336,7 +343,8 @@ Read the warnings. A rule reported as `defender_import_new_uuid` is created agai
 
 Graph refuses a new rule while another holds either name, even if disabled (`microsoft_defender_rule_conflict`).
 
-<details><summary>How Defender ids are imported</summary>
+<details>
+<summary>How Defender ids are imported</summary>
 
 - A rule becomes a `microsoft_defender` block ([spec](/docs/specifications/specs/platforms/microsoft-defender-1.0/)).
 - An id `opentide-<uuid>` becomes `metadata.uuid`, so a deploy updates the same rule.
