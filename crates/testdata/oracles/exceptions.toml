@@ -73,8 +73,6 @@ reason = "Kept on purpose. Kusto.Language parses an index after a table that `jo
 ours = "rejects"
 short = [
   "^T \\| union ([^(|]|\\( \\))*(\\bf|\\btake|\\]|\\( \\)) \\['f'\\]",
-  "^T \\| join take \\['f'\\]",
-  "^T \\| (union|join) \\( take \\['f'\\] \\)",
   "database\\('d'\\)\\.(f|take|\\['f'\\])( \\( \\S* ?\\))? \\['f'\\]",
 ]
 

@@ -1847,4 +1847,19 @@ fn the_trusted_reads_of_a_text_are_as_stated() {
     }
     // `g::scalar_type`: no list holds the empty text.
     assert!(!reserved::is_type("", false) && !reserved::is_type("", true));
+    // `g::one_line`: only a `"` or `'` string closes at a line break.
+    for text in [
+        "",
+        "a\nb",
+        "'a b'",
+        "\"a\"",
+        "```a\nb```",
+        "@'ab'",
+        "h'a\nb'",
+    ] {
+        assert!(super::one_line(text), "{text:?}");
+    }
+    for text in ["'a\nb'", "'a\rb'", "\"a\nb\"", "\"\r"] {
+        assert!(!super::one_line(text), "{text:?}");
+    }
 }

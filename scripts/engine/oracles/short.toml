@@ -81,6 +81,18 @@ frames = ["print x = {}"]
 tokens = ["['f']", "f", "(", ")", "1", ".", "=", ",", "|", "take"]
 length = 5
 
+# A bracketed name after a keyword used as a column, and after an option's value, where
+# the lexer cuts it as `[`, a string and `]`: any number of them in a query (#5430).
+[[kql]]
+name = "bracketed places"
+frames = ["T | {}", "T | where step ['a'] == 1 | {}"]
+tokens = [
+  "where step ['a']", "== 1", "and on ['a']", "| mv-expand kind=array ['x']",
+  "| join kind=inner ['T'] on a", "| parse a with \"x\" ['b']", "\"y\" ['c']", "('p')",
+  ".['d']", "['e']", "| project ['a'], b", "| lookup ['T'] on a",
+]
+length = 4
+
 # A path on a table (`T.a`, `f().a`) is left out: Kusto parses it and then finds no table.
 [[kql]]
 name = "table functions"
