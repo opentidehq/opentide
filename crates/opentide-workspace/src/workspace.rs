@@ -1387,20 +1387,33 @@ impl Workspace {
     }
 
     /// Those of `files` the workspace holds, as it names them: the ones that
-    /// loaded and the ones that did not. A few files are compared with each
-    /// held one; no path the workspace holds is hashed for them.
+    /// loaded and the ones that did not.
     pub fn held(&self, files: &HashSet<PathBuf>) -> Vec<PathBuf> {
-        let wanted = Reread::of(files);
-        let sources = self.index.sources.iter().map(|source| &source.path);
-        let errors = self.index.load_errors.iter().map(|error| &error.path);
-        let mut held: Vec<PathBuf> = sources
-            .chain(errors)
-            .filter(|path| wanted.contains(path))
-            .cloned()
-            .collect();
+        let named = files.iter().filter_map(|file| {
+            let (name, _) = self.parsed.get_key_value(file)?;
+            Some(name.clone())
+        });
+        let mut held: Vec<PathBuf> = named.collect();
         held.sort();
-        held.dedup();
         held
+    }
+
+    /// `file` as the index names it, and its document. `None` for a file the
+    /// workspace does not hold, or that did not load.
+    pub(crate) fn parse_of(
+        &self,
+        file: &Path,
+    ) -> Option<(&PathBuf, &Arc<opentide_schema::node::Document>)> {
+        let (name, parsed) = self.parsed.get_key_value(file)?;
+        match parsed.as_ref() {
+            Parsed::Document(document) => Some((name, document)),
+            Parsed::Failed(_) => None,
+        }
+    }
+
+    /// The document of `file` ([`Self::parse_of`]).
+    pub(crate) fn document(&self, file: &Path) -> Option<&Arc<opentide_schema::node::Document>> {
+        self.parse_of(file).map(|(_, document)| document)
     }
 
     /// Each object file that is a symbolic link, and what it resolves to.
@@ -2917,7 +2930,9 @@ mod tests {
             },
         )
         .unwrap();
-        let file = PathBuf::from("/ws/objects/rules/rule-0007.yaml");
+        // In the middle: a walk from either end goes over half the files.
+        const EDITED: usize = RULES / 2;
+        let file = PathBuf::from(format!("/ws/objects/rules/rule-{EDITED:04}.yaml"));
         let selection = Selection {
             files: vec![file.to_string_lossy().into_owned()],
             ..Selection::default()
@@ -2928,6 +2943,21 @@ mod tests {
             ..ValidateOptions::default()
         });
         let findings = ws.editor_lint(Some(std::slice::from_ref(&file)));
+        assert!(!findings.is_empty(), "no finding to place");
+        // Each key after the first: lint goes over the files up to the edited
+        // one (is it one of them), then over all (which are reported on). Any
+        // other file is looked up, not looked for among them all, which was
+        // 1 ms of a key at 5,000 objects (#5197).
+        let first = CALLS.get();
+        let again = ws.editor_lint(Some(std::slice::from_ref(&file)));
+        assert_eq!(again.len(), findings.len());
+        let linted = CALLS.get() - first;
+        let walks = EDITED + 1 + RULES;
+        assert!(linted <= walks + 4, "{linted} comparisons by lint");
+        let first = CALLS.get();
+        let held = ws.held(&HashSet::from([file.clone()]));
+        assert_eq!(held, std::slice::from_ref(&file));
+        assert_eq!(CALLS.get(), first, "`held` looks its files up");
         assert_eq!(validation.report.stats.objects_checked, 1);
         assert!(
             findings.iter().all(|finding| finding
