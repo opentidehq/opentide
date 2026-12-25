@@ -11,6 +11,7 @@
 
 use opentide_core::Severity;
 use opentide_core::codes;
+use opentide_core::stitched::Stitched;
 use opentide_exabeam::catalog::{Catalog, FieldKind};
 use opentide_exabeam::{Context, SyntaxKind};
 use opentide_schema::objects::platform::exclusion::{Condition, Literal, Operator};
@@ -20,27 +21,42 @@ use super::{Refusal, Term};
 /// What a string of the query reads as an escape of its own, as RE2 writes it.
 const ESCAPED: &[(char, &str)] = &[('\\', "\\x5c"), ('"', "\\x22")];
 
-pub(super) fn assemble(base: &str, terms: &[Term<'_>]) -> String {
-    let (lookups, others): (Vec<Term<'_>>, Vec<Term<'_>>) =
-        terms.iter().cloned().partition(is_lookup);
-    let mut query = if others.is_empty() {
-        format!("({})", base.trim())
-    } else {
-        super::expression(base, "AND NOT (", &others)
-    };
-    for lookup in lookups {
-        if let Term::Raw(raw) = lookup {
-            query.push_str(&format!(" AND NOT (({}))", raw.trim()));
+pub(super) fn assemble<'q>(base: &'q str, terms: &[Term<'_>]) -> Stitched<'q> {
+    let from = base.len() - base.trim_start().len();
+    let mut query = Stitched::around(base)
+        .glue("(")
+        .query(from, from + base.trim().len())
+        .glue(")");
+    let mut joined = false;
+    for (at, term) in terms.iter().enumerate() {
+        let written = match term {
+            Term::Matched(text) => text.clone(),
+            Term::Raw(raw) if !is_lookup(raw) => format!("({})", raw.trim()),
+            Term::Raw(_) | Term::Clause(_) => continue,
+        };
+        query = query
+            .glue(if joined { " OR " } else { " AND NOT (" })
+            .entry(at, &written);
+        joined = true;
+    }
+    if joined {
+        query = query.glue(")");
+    }
+    for (at, term) in terms.iter().enumerate() {
+        if let Term::Raw(raw) = term
+            && is_lookup(raw)
+        {
+            query = query
+                .glue(" AND NOT (")
+                .entry(at, &format!("({})", raw.trim()))
+                .glue(")");
         }
     }
     query
 }
 
-/// Whether `term` looks a value up in a context table.
-fn is_lookup(term: &Term<'_>) -> bool {
-    let Term::Raw(raw) = term else {
-        return false;
-    };
+/// Whether `raw` looks a value up in a context table.
+fn is_lookup(raw: &str) -> bool {
     opentide_exabeam::syntax_tree(raw.trim()).is_some_and(|tree| {
         tree.descendants()
             .any(|node| node.kind() == SyntaxKind::CONTEXT_TERM)
