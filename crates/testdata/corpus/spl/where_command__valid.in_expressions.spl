@@ -1,0 +1,2 @@
+``` prod:where_command valid
+index=main | where user IN (lower(owner), "root", -2.5, a.b, c=1) or host IN ()

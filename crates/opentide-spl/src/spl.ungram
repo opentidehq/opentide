@@ -253,9 +253,12 @@ Comparison = field:NameOrString operator:('!=' | '<' | '>' | '<=' | '>=') value:
 
 Expr = BinExpr | UnaryExpr | ParenExpr | FunctionCall | MacroCall | Subsearch | Identifier | Str | Number | Boolean
 
+// The list of an expression's `IN`.
+ExprList = '(' (Expr | ',')* ')'
+
 // `or`, `and`, comparisons, `IN (...)`, `+ - .`, `* / %`, by precedence. A run
 // of one level is one node: `a or b or c` is three operands and two `or`s.
-BinExpr = (Expr | ValueList | 'or' | 'xor' | 'and' | '==' | '!=' | '<' | '>' | '<=' | '>=' | '=' | 'LIKE' | 'like' | 'IN' | '+' | '-' | '.' | '*' | '/' | '%')*
+BinExpr = (Expr | ExprList | 'or' | 'xor' | 'and' | '==' | '!=' | '<' | '>' | '<=' | '>=' | '=' | 'LIKE' | 'like' | 'IN' | '+' | '-' | '.' | '*' | '/' | '%')*
 
 UnaryExpr = operator:('NOT' | 'not' | '!' | '-' | '+') Expr
 

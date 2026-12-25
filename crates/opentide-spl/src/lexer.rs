@@ -925,8 +925,6 @@ enum Paren {
     Search,
     /// The arguments of a call: expressions.
     Expr,
-    /// The list after `IN` in an expression: search values.
-    List,
 }
 
 /// A pipeline (the query, or one `[ ... ]`).
@@ -989,8 +987,6 @@ impl Frame {
     /// How the next token is lexed.
     fn mode(&self) -> Paren {
         match (self.class, self.parens.last()) {
-            // `x IN (a-b, c*)` in an expression lists search values.
-            (_, Some(Paren::List)) => Paren::Search,
             (Class::Expr, _) => Paren::Expr,
             (_, top) => top.copied().unwrap_or(Paren::Search),
         }
@@ -1248,10 +1244,10 @@ impl Modes<'_> {
         f.name_after_operator = kind == K::IDENT
             && f.prev
                 .is_some_and(|(k, _)| matches!(k, K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE));
-        let word = if kind != K::IDENT || f.calls_in(text) {
-            ""
-        } else {
+        let word = if kind == K::IDENT {
             remembered(text)
+        } else {
+            ""
         };
         f.prev = Some((kind, end));
         f.prev_word = word;
@@ -1322,40 +1318,6 @@ fn search_lexed(token: Search, slice: &str, len: usize, ctx: TokenContext) -> (K
 }
 
 impl Frame {
-    /// Whether `text`, the token just counted, is the eval function
-    /// `in(field, values)`: an `in` that starts an operand of an expression.
-    /// After an operand it is the operator, whose parenthesis opens a list.
-    fn calls_in(&self, text: &str) -> bool {
-        text.len() == 2
-            && text.eq_ignore_ascii_case("in")
-            && self.mode() == Paren::Expr
-            && !self.after_operand()
-    }
-
-    /// Whether the token before the one just counted in `stage_tokens` ends an
-    /// operand, so that one can be an operator.
-    fn after_operand(&self) -> bool {
-        self.prev.is_some_and(|(kind, _)| match kind {
-            // The first word of a stage is its command's name.
-            K::IDENT => {
-                self.stage_tokens > 2
-                    && !matches!(
-                        self.prev_word,
-                        "AND" | "OR" | "NOT" | "and" | "or" | "not" | "xor" | "like"
-                    )
-            }
-            K::NUMBER_TOKEN
-            | K::STRING_TOKEN
-            | K::TOKEN_NAME
-            | K::TEMPLATE_NAME
-            | K::DYNAMIC_NAME
-            | K::MACRO_TOKEN
-            | K::R_PAREN
-            | K::R_BRACKET => true,
-            _ => false,
-        })
-    }
-
     /// Starts a stage at its first token, or turns `by` or `where` into a
     /// clause. Returns true after a tstats `where`, which is the whole token.
     fn begin_stage_or_clause(&mut self, kind: K, text: &str, rest: &str, end: usize) -> bool {
@@ -1442,9 +1404,7 @@ impl Frame {
             f.directive = true;
             return true;
         }
-        let paren = if matches!(f.prev_word, "IN" | "in") && f.mode() == Paren::Expr {
-            Paren::List
-        } else if f.mode() == Paren::Expr {
+        let paren = if f.mode() == Paren::Expr {
             Paren::Expr
         } else if adjacent_name
             && !(if f.class == Class::Generic {

@@ -435,20 +435,20 @@ pub(super) mod tests {
             let out = render(source);
             assert!(out.ends_with("--\n"), "{source}: {out}");
             assert!(out.contains("FUNCTION_CALL@"), "{source}: {out}");
-            assert!(!out.contains("VALUE_LIST@"), "{source}: {out}");
+            assert!(!out.contains("EXPR_LIST@"), "{source}: {out}");
         }
         for source in [
-            "| where a in (b-c, d*)",
-            "| where a IN (b-c, d*)",
-            "| where in in (b-c, d*)",
-            "| where lower(a) in (b-c, d*)",
-            "| where \"a\" in (b-c, d*)",
-            "| where `m` in (b-c, d*)",
-            "| eval x=if(a in (b-c, d*),1,2)",
+            "| where a in (b-c, d*2)",
+            "| where a IN (b-c, d*2)",
+            "| where in in (b-c, d*2)",
+            "| where lower(a) in (b-c, d*2)",
+            "| where \"a\" in (b-c, d*2)",
+            "| where `m` in (b-c, d*2)",
+            "| eval x=if(a in (b-c, d*2),1,2)",
         ] {
             let out = render(source);
             assert!(out.ends_with("--\n"), "{source}: {out}");
-            assert!(out.contains("VALUE_LIST@"), "{source}: {out}");
+            assert!(out.contains("EXPR_LIST@"), "{source}: {out}");
         }
     }
 
