@@ -607,7 +607,6 @@ baseline = [
   "crates/opentide-compile/src/preview.rs",
   "crates/opentide-compile/src/rule.rs",
   "crates/opentide-compile/src/rule_query.rs",
-  "crates/opentide-compile/src/sentinel_one.rs",
   "crates/opentide-compile/src/state_plan.rs",
   "crates/opentide-compile/src/sysdig.rs",
   "crates/opentide-compile/src/typed.rs",

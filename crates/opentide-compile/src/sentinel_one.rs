@@ -1,17 +1,28 @@
 //! SentinelOne: the STAR custom detection rule a deploy sends to one tenant
-//! to create, update or delete it: the body with its `null` values left out.
+//! to create, update or delete it.
+//!
+//! What the body carries of the block is proved with Verus (`requests`): each
+//! value the block sets is under the member the API reads, and no other member
+//! is sent. A normal build erases the specs and proofs.
 
 use opentide_schema::objects::platform::sentinel_one::{
-    ConditionType, SentinelOneCondition, SentinelOneConfig, SentinelOneDetails,
-    SentinelOneResponse, TreatAsThreat,
+    ConditionType, SentinelOneCondition, SentinelOneConfig, SentinelOneCorrelation,
+    SentinelOneDetails, SentinelOneResponse, SentinelOneSingleEvent, SentinelOneSubQuery,
+    TreatAsThreat,
 };
 use opentide_schema::platforms::PlatformId;
+use vstd::prelude::*;
 
 use crate::Context;
 use crate::config::Tenant;
 use crate::deploy::{self, Action, Write};
 use crate::json::{Json, Object};
-use crate::marker;
+#[cfg(verus_keep_ghost)]
+use crate::marker::marked;
+use crate::marker::marked_description;
+use crate::request::{filled, put, put_members, put_text, put_whole};
+#[cfg(verus_keep_ghost)]
+use crate::request::{filled_or, members_at, only, text_at, text_set, value_of, whole_at};
 use crate::rule::{CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
@@ -25,6 +36,7 @@ pub const DISPLAY: &str = "SentinelOne";
 /// A failure with no detail: an empty block, one without its condition, or a condition
 /// type other than `Single Event` and `Correlation`. The message says `no
 /// detail given`.
+#[verus_verify(external_body)]
 fn bare() -> CompileError {
     CompileError::failed(DISPLAY, "")
 }
@@ -36,6 +48,16 @@ fn bare() -> CompileError {
 /// and any other shape the schema leaves to deploy (`30s`). The count is
 /// read by `window_minutes`, whose kernel is proved never to give a window
 /// of zero or fewer minutes (#2649).
+// unproved(library): `window_minutes` cuts the text with `str::strip_suffix`
+// and `str::trim` in opentide-schema, and `format!` writes the message
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(minutes) => window_of(timespan@) == Some(minutes),
+            Err(_) => window_of(timespan@) is None,
+        },
+)]
 pub fn minutes(timespan: &str) -> Result<i64, CompileError> {
     opentide_schema::objects::platform::sentinel_one::window_minutes(timespan).ok_or_else(|| {
         CompileError::failed(
@@ -49,61 +71,64 @@ pub fn minutes(timespan: &str) -> Result<i64, CompileError> {
 
 /// SentinelOne's severity of an opentide severity:
 /// Informational is `Low`.
+#[verus_spec(r =>
+    ensures
+        match severity_of(name@) {
+            Some(severity) => r matches Ok(is) && is@ == severity,
+            None => r is Err,
+        },
+)]
 fn severity(name: &str) -> Result<&'static str, CompileError> {
-    Ok(match name {
-        "Informational" | "Low" => "Low",
-        "Medium" => "Medium",
-        "High" => "High",
-        "Critical" => "Critical",
-        other => return Err(CompileError::failed(DISPLAY, &format!("{other:?}"))),
-    })
-}
-
-/// `value` without its `null` members and items.
-pub fn without_nulls(value: Json) -> Json {
-    match value {
-        Json::Object(object) => Json::Object(
-            object
-                .into_iter()
-                .filter(|(_, value)| !value.is_null())
-                .map(|(key, value)| (key, without_nulls(value)))
-                .collect(),
-        ),
-        Json::Array(items) => Json::Array(
-            items
-                .into_iter()
-                .filter(|value| !value.is_null())
-                .map(without_nulls)
-                .collect(),
-        ),
-        other => other,
+    if name == "Informational" || name == "Low" {
+        Ok("Low")
+    } else if name == "Medium" {
+        Ok("Medium")
+    } else if name == "High" {
+        Ok("High")
+    } else if name == "Critical" {
+        Ok("Critical")
+    } else {
+        Err(unknown_severity(name))
     }
 }
 
+/// `compile_failed` for a severity SentinelOne has no name for: the name,
+/// quoted.
+#[verus_verify(external_body)]
+fn unknown_severity(name: &str) -> CompileError {
+    CompileError::failed(DISPLAY, &format!("{name:?}"))
+}
+
+/// `compile_failed` for this platform.
+#[verus_verify(external_body)]
+fn refused(reason: &str) -> CompileError {
+    CompileError::failed(DISPLAY, reason)
+}
+
+/// A second copy of `error`, to give it where the request needs what it
+/// refused.
+#[verus_verify(external_body)]
+fn again(error: &CompileError) -> CompileError {
+    error.clone()
+}
+
 /// The rule body `rule` deploys to `tenant` (`DetectionRule`: `data` and
-/// `filter`), `null` values left out.
+/// `filter`), what the block leaves out not sent.
 ///
 /// The block is read by `SentinelOneConfig`, the model `opentide validate`
 /// checks it with (#1951): a block the model refuses
 /// fails with `compile_failed` at the field it names.
+// unproved(library): the schema model (`FromNode` and serde) reads the block,
+// opentide-workspace compiles the exclusions and `Json::to_text` reads the
+// tenant's ids; the request is built by `detection_rule`
 pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Json, CompileError> {
     let Some(written) = rule.block(PLATFORM).filter(|block| block.is_filled()) else {
         return Err(bare());
     };
     let block: SentinelOneConfig = typed::read_block(written, PLATFORM, DISPLAY)?;
-    let mut basics = Basics {
-        name: Json::Str(rule.name.clone()),
-        description: rule.description().to_owned(),
-        expiration_mode: "Permanent",
-        severity: Json::Str(severity(rule.alert_severity())?.to_owned()),
-        expiration: Json::Null,
-    };
-    let strategy = deploy::strategy(cx, DISPLAY, &block.status)?;
-    let rule_status = if strategy == StatusStrategy::Disablement {
-        "Disabled"
-    } else {
-        "Active"
-    };
+    // An unknown severity is reported before an unknown status.
+    let strategy = severity(rule.alert_severity())
+        .and_then(|_| deploy::strategy(cx, DISPLAY, &block.status))?;
     // Each query with the exclusions that apply to the tenant. A rule to
     // delete is not sent, so no entry holds it back.
     let sent = |query: &str| {
@@ -114,32 +139,240 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Json, Comp
         crate::exclusions::compile_block(cx, rule, query, PlatformId::SentinelOne, tenant)
             .map_err(|findings| crate::exclusions::refused(DISPLAY, PLATFORM, &findings))
     };
-    if let Some(details) = &block.details {
-        basics.apply(details);
+    let scope = |key: &str| {
+        deploy::setup(tenant, key)
+            .filter(|id| id.is_filled())
+            .map(Json::to_text)
+    };
+    let facts = Facts {
+        name: &rule.name,
+        description: rule.description(),
+        uuid: &rule.uuid,
+        severity: rule.alert_severity(),
+        strategy,
+        queries: written_queries(&block.condition)
+            .into_iter()
+            .map(sent)
+            .collect(),
+        site: scope("site_id"),
+        account: scope("account_id"),
+    };
+    detection_rule(&block, &facts).map(Json::Object)
+}
+
+/// The queries of the condition `type` names, in order: the single event's,
+/// or each sub-query's. None when that object is missing.
+#[verus_spec(r =>
+    ensures
+        r@.map_values(|query: &str| query@) == queries_of(*condition),
+)]
+fn written_queries(condition: &SentinelOneCondition) -> Vec<&str> {
+    let mut queries = Vec::new();
+    proof! { assert(queries@.map_values(|query: &str| query@) =~= Seq::<Seq<char>>::empty()); }
+    match condition.r#type {
+        ConditionType::SingleEvent => {
+            if let Some(single) = &condition.single_event {
+                queries.push(single.query.as_str());
+                proof! {
+                    assert(queries@.map_values(|query: &str| query@) =~= queries_of(*condition));
+                }
+            }
+        }
+        ConditionType::Correlation => {
+            if let Some(correlation) = &condition.correlation {
+                let subs = &correlation.sub_queries;
+                let mut at = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        at <= subs@.len(),
+                        queries@.len() == at,
+                        forall|i: int| 0 <= i < at ==> (#[trigger] queries@[i])@ == subs@[i].query@,
+                    decreases subs@.len() - at,
+                ))]
+                while at < subs.len() {
+                    queries.push(subs[at].query.as_str());
+                    at += 1;
+                }
+                proof! {
+                    assert(queries@.map_values(|query: &str| query@) =~= queries_of(*condition));
+                }
+            }
+        }
     }
-    let (treat_as_threat, network_quarantine) = response_settings(block.response.as_ref());
-    let condition = &block.condition;
-    let mut cool_off = Json::Null;
-    if let Some(span) = set(condition.cool_off.as_ref()) {
-        let mut settings = Object::new();
-        settings.insert("renotifyMinutes".into(), Json::Int(minutes(span)?));
-        cool_off = Json::Object(settings);
+    queries
+}
+
+/// What the request says that the block does not: the rule's own values, which
+/// the block's `details` may replace, and the tenant's.
+#[verus_verify]
+struct Facts<'a> {
+    name: &'a str,
+    description: &'a str,
+    uuid: &'a str,
+    /// The rule's `response.alert_severity`.
+    severity: &'a str,
+    strategy: StatusStrategy,
+    /// [`written_queries`] with the exclusions that apply on the tenant, or
+    /// why one of them cannot be compiled.
+    queries: Result<Vec<String>, CompileError>,
+    /// The tenant's `site_id`, when filled.
+    site: Option<String>,
+    /// The tenant's `account_id`, when filled.
+    account: Option<String>,
+}
+
+/// The request of `block`: each field the block sets is under the member the
+/// API reads (`requests`), or the rule is refused.
+///
+/// The block is taken apart field by field, so a field the model gains does not
+/// compile until this says what becomes of it.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one line or so for each member, in the order it is sent"
+)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(body) => requests(body@, *block, *facts),
+            Err(_) => !takes(*block, *facts),
+        },
+)]
+fn detection_rule(block: &SentinelOneConfig, facts: &Facts<'_>) -> Result<Object, CompileError> {
+    let SentinelOneConfig {
+        // Which rules a run takes, and to which tenants.
+        enabled: _,
+        tenants: _,
+        flags: _,
+        platform_schema: _,
+        // Not sent: the name is `details.name`, else the rule's own.
+        name: _,
+        // Not sent: a STAR rule has no member for who wrote it.
+        contributors: _,
+        // In `facts`: the strategy, and the queries with their exclusions.
+        status: _,
+        exclusions: _,
+        condition,
+        response,
+        details,
+    } = block;
+    let SentinelOneCondition {
+        r#type: kind,
+        single_event,
+        correlation,
+        cool_off,
+    } = condition;
+    let mapped = severity(facts.severity)?;
+    let mut name = facts.name;
+    let mut description = facts.description;
+    let mut severity = mapped;
+    let mut expiration = None;
+    if let Some(details) = details {
+        let SentinelOneDetails {
+            name: own_name,
+            description: own_description,
+            severity: own_severity,
+            expiration: until,
+        } = details;
+        name = filled(own_name, name);
+        description = filled(own_description, description);
+        severity = filled(own_severity, severity);
+        expiration = set(until.as_ref());
     }
+    // Which keys differ.
+    proof! {
+        reveal_strlit("data");
+        reveal_strlit("filter");
+        reveal_strlit("expirationMode");
+        reveal_strlit("name");
+        reveal_strlit("description");
+        reveal_strlit("queryType");
+        reveal_strlit("severity");
+        reveal_strlit("status");
+        reveal_strlit("networkQuarantine");
+        reveal_strlit("treatAsThreat");
+        reveal_strlit("queryLang");
+        reveal_strlit("s1ql");
+        reveal_strlit("expiration");
+        reveal_strlit("coolOffSettings");
+        reveal_strlit("correlationParams");
+        reveal_strlit("renotifyMinutes");
+        reveal_strlit("siteIds");
+        reveal_strlit("accountIds");
+    }
+    let cool_off = match set(cool_off.as_ref()) {
+        Some(span) => {
+            let mut settings = Object::new();
+            put_whole(&mut settings, "renotifyMinutes", minutes(span)?);
+            Some(settings)
+        }
+        None => None,
+    };
+    // The single event's query, or the parameters of the correlation.
+    let (query_type, s1ql, params) = match kind {
+        ConditionType::SingleEvent => {
+            let Some(single) = single_event else {
+                return Err(bare());
+            };
+            // The query sent is the one in `facts`, with its exclusions.
+            let SentinelOneSingleEvent { query: _ } = single;
+            let queries = sent_queries(facts)?;
+            if queries.is_empty() {
+                return Err(bare());
+            }
+            ("events", Some(queries[0].as_str()), None)
+        }
+        ConditionType::Correlation => {
+            let Some(correlation) = correlation else {
+                return Err(bare());
+            };
+            let params = correlation_params(correlation, sent_queries(facts)?)?;
+            ("correlation", None, Some(params))
+        }
+    };
     let mut data = Object::new();
-    data.insert("expirationMode".into(), basics.expiration_mode.into());
-    data.insert("name".into(), basics.name);
-    data.insert(
-        "description".into(),
-        Json::Str(marker::marked_description(&basics.description, &rule.uuid)),
+    let mode = if expiration.is_some() {
+        "Temporary"
+    } else {
+        "Permanent"
+    };
+    put_text(&mut data, "expirationMode", mode);
+    put_text(&mut data, "name", name);
+    put_text(
+        &mut data,
+        "description",
+        &marked_description(description, facts.uuid),
     );
-    let (s1ql, correlation_params) = condition_fields(condition, &sent, &mut data)?;
-    data.insert("severity".into(), basics.severity);
-    data.insert("status".into(), rule_status.into());
-    data.insert("networkQuarantine".into(), network_quarantine);
-    data.insert("treatAsThreat".into(), treat_as_threat);
-    data.insert("queryLang".into(), "2.0".into());
-    data.insert("s1ql".into(), s1ql);
-    data.insert("expiration".into(), basics.expiration);
+    put_text(&mut data, "queryType", query_type);
+    put_text(&mut data, "severity", severity);
+    let status = match facts.strategy {
+        StatusStrategy::Disablement => "Disabled",
+        _ => "Active",
+    };
+    put_text(&mut data, "status", status);
+    if let Some(response) = response {
+        let SentinelOneResponse {
+            treat_as_threat,
+            network_quarantine,
+        } = response;
+        put(
+            &mut data,
+            "networkQuarantine",
+            Json::Bool(*network_quarantine),
+        );
+        let threat = match treat_as_threat {
+            TreatAsThreat::No => "UNDEFINED",
+            TreatAsThreat::Malicious => "Malicious",
+            TreatAsThreat::Suspicious => "Suspicious",
+        };
+        put_text(&mut data, "treatAsThreat", threat);
+    }
+    put_text(&mut data, "queryLang", "2.0");
+    if let Some(s1ql) = s1ql {
+        put_text(&mut data, "s1ql", s1ql);
+    }
+    if let Some(expiration) = expiration {
+        put_text(&mut data, "expiration", expiration);
+    }
     // The member is `coolOffSettings` (plural), settled in opentide#3599 from
     // SentinelOne's own material, not from memory:
     // - the Management Console API reference as SentinelOne publishes it in
@@ -156,131 +389,146 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Json, Comp
     // Elastic's SentinelOne connector spec and the `sva.sentinelone` Ansible
     // collection write the same name. The singular is no member: a console may
     // drop it, and the rule alerts with no cool-off.
-    data.insert("coolOffSettings".into(), cool_off);
-    data.insert("correlationParams".into(), correlation_params);
-    let filter = target_filter(tenant)?;
+    if let Some(cool_off) = cool_off {
+        put_members(&mut data, "coolOffSettings", cool_off);
+    }
+    if let Some(params) = params {
+        put_members(&mut data, "correlationParams", params);
+    }
+    let filter = target_filter(facts)?;
     let mut body = Object::new();
-    body.insert("data".into(), Json::Object(data));
-    body.insert("filter".into(), Json::Object(filter));
-    Ok(without_nulls(Json::Object(body)))
+    put_members(&mut body, "data", data);
+    put_members(&mut body, "filter", filter);
+    Ok(body)
 }
 
-/// What a rule's `details` may override of its own name, description and
-/// severity, and the expiration it sets.
-struct Basics {
-    name: Json,
-    description: String,
-    expiration_mode: &'static str,
-    severity: Json,
-    expiration: Json,
-}
-
-impl Basics {
-    /// The filled members of the block's `details`.
-    fn apply(&mut self, details: &SentinelOneDetails) {
-        if let Some(value) = set(details.name.as_ref()) {
-            self.name = value.into();
-        }
-        if let Some(value) = set(details.description.as_ref()) {
-            value.clone_into(&mut self.description);
-        }
-        if let Some(value) = set(details.severity.as_ref()) {
-            self.severity = value.into();
-        }
-        if let Some(value) = set(details.expiration.as_ref()) {
-            self.expiration_mode = "Temporary";
-            self.expiration = value.into();
-        }
+/// The queries as the tenant is sent them, or why one cannot be.
+#[verus_spec(r =>
+    ensures
+        match facts.queries {
+            Ok(queries) => r matches Ok(is) && is@ == queries@,
+            Err(_) => r is Err,
+        },
+)]
+fn sent_queries<'a>(facts: &'a Facts<'_>) -> Result<&'a [String], CompileError> {
+    match &facts.queries {
+        Ok(queries) => Ok(queries.as_slice()),
+        Err(error) => Err(again(error)),
     }
 }
 
-/// `treatAsThreat` and `networkQuarantine`, from the block's `response`.
-fn response_settings(response: Option<&SentinelOneResponse>) -> (Json, Json) {
-    match response {
-        Some(response) => (
-            match response.treat_as_threat {
-                TreatAsThreat::No => "UNDEFINED",
-                TreatAsThreat::Malicious => "Malicious",
-                TreatAsThreat::Suspicious => "Suspicious",
-            }
-            .into(),
-            Json::Bool(response.network_quarantine),
-        ),
-        None => (Json::Null, Json::Null),
+/// `correlationParams`: the block's correlation, over `queries`.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(params) => correlates(params@, *correlation, queries@),
+            Err(_) => !correlation_taken(*correlation, queries@),
+        },
+)]
+fn correlation_params(
+    correlation: &SentinelOneCorrelation,
+    queries: &[String],
+) -> Result<Object, CompileError> {
+    let SentinelOneCorrelation {
+        entity,
+        match_in_order,
+        time_window,
+        sub_queries,
+    } = correlation;
+    // Which keys differ.
+    proof! {
+        reveal_strlit("matchesRequired");
+        reveal_strlit("subQuery");
+        reveal_strlit("windowMinutes");
+        reveal_strlit("entity");
+        reveal_strlit("matchInOrder");
+        reveal_strlit("subQueries");
+        reveal_strlit("timeWindow");
     }
-}
-
-/// `queryType` (put in `data`) and the query of a single-event or a
-/// correlation condition: `s1ql` and `correlationParams`.
-fn condition_fields(
-    condition: &SentinelOneCondition,
-    sent: &dyn Fn(&str) -> Result<String, CompileError>,
-    data: &mut Object,
-) -> Result<(Json, Json), CompileError> {
-    match condition.r#type {
-        ConditionType::SingleEvent => {
-            let Some(single) = &condition.single_event else {
-                return Err(bare());
-            };
-            data.insert("queryType".into(), "events".into());
-            Ok((sent(&single.query)?.into(), Json::Null))
+    let mut items: Vec<Json> = Vec::new();
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            *sub_queries == correlation.sub_queries,
+            at <= sub_queries@.len(),
+            at <= queries@.len(),
+            items@.len() == at,
+            forall|i: int| 0 <= i < at ==> sub_sent(
+                #[trigger] items@[i],
+                sub_queries@[i],
+                queries@[i]@,
+            ),
+        decreases sub_queries@.len() - at,
+    ))]
+    while at < sub_queries.len() {
+        // The query sent is the one in `queries`, with its exclusions.
+        let SentinelOneSubQuery {
+            query: _,
+            matches_required,
+        } = &sub_queries[at];
+        if at >= queries.len() {
+            return Err(bare());
         }
-        ConditionType::Correlation => {
-            let Some(correlation) = &condition.correlation else {
-                return Err(bare());
-            };
-            let sub_queries = correlation
-                .sub_queries
-                .iter()
-                .map(|item| {
-                    let mut sub = Object::new();
-                    sub.insert("matchesRequired".into(), Json::Int(item.matches_required));
-                    sub.insert("subQuery".into(), sent(&item.query)?.into());
-                    Ok(Json::Object(sub))
-                })
-                .collect::<Result<Vec<_>, CompileError>>()?;
-            let mut window = Json::Null;
-            if let Some(span) = set(Some(&correlation.time_window)) {
-                let mut settings = Object::new();
-                settings.insert("windowMinutes".into(), Json::Int(minutes(span)?));
-                window = Json::Object(settings);
-            }
-            let mut params = Object::new();
-            params.insert("entity".into(), correlation.entity.as_str().into());
-            params.insert(
-                "matchInOrder".into(),
-                Json::Bool(correlation.match_in_order),
-            );
-            params.insert("subQueries".into(), Json::Array(sub_queries));
-            params.insert("timeWindow".into(), window);
-            data.insert("queryType".into(), "correlation".into());
-            Ok((Json::Null, Json::Object(params)))
+        // Which keys differ.
+        proof! {
+            reveal_strlit("matchesRequired");
+            reveal_strlit("subQuery");
         }
+        let mut sub = Object::new();
+        put_whole(&mut sub, "matchesRequired", *matches_required);
+        put_text(&mut sub, "subQuery", &queries[at]);
+        items.push(Json::Object(sub));
+        at += 1;
     }
+    let mut window = None;
+    if let Some(span) = set(Some(time_window)) {
+        let mut settings = Object::new();
+        put_whole(&mut settings, "windowMinutes", minutes(span)?);
+        window = Some(settings);
+    }
+    let mut params = Object::new();
+    put_text(&mut params, "entity", entity);
+    put(&mut params, "matchInOrder", Json::Bool(*match_in_order));
+    put(&mut params, "subQueries", Json::Array(items));
+    if let Some(window) = window {
+        put_members(&mut params, "timeWindow", window);
+    }
+    Ok(params)
 }
 
 /// The tenant's `filter`: its site, else its account.
-fn target_filter(tenant: &Tenant) -> Result<Object, CompileError> {
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(filter) => targets(filter@, *facts),
+            Err(_) => facts.site is None && facts.account is None,
+        },
+)]
+fn target_filter(facts: &Facts<'_>) -> Result<Object, CompileError> {
+    // Which keys differ.
+    proof! {
+        reveal_strlit("siteIds");
+        reveal_strlit("accountIds");
+    }
     let mut filter = Object::new();
-    if let Some(site) = deploy::setup(tenant, "site_id").filter(|site| site.is_filled()) {
-        filter.insert("accountIds".into(), Json::Null);
-        filter.insert(
-            "siteIds".into(),
-            Json::Array(vec![Json::Str(Json::to_text(site))]),
-        );
-    } else if let Some(account) = deploy::setup(tenant, "account_id").filter(|id| id.is_filled()) {
-        filter.insert(
-            "accountIds".into(),
-            Json::Array(vec![Json::Str(Json::to_text(account))]),
-        );
-        filter.insert("siteIds".into(), Json::Null);
+    if let Some(site) = &facts.site {
+        put_one(&mut filter, "siteIds", site);
+    } else if let Some(account) = &facts.account {
+        put_one(&mut filter, "accountIds", account);
     } else {
-        return Err(CompileError::failed(
-            DISPLAY,
-            "the tenant sets neither site_id nor account_id",
-        ));
+        return Err(refused("the tenant sets neither site_id nor account_id"));
     }
     Ok(filter)
+}
+
+/// [`put`] of a list of one text.
+#[verus_spec(
+    ensures
+        one_text_at(final(body)@, key@, text@),
+        crate::request::same_but(old(body)@, final(body)@, key@),
+)]
+fn put_one(body: &mut Object, key: &str, text: &str) {
+    put(body, key, Json::Array(vec![Json::Str(text.to_owned())]));
 }
 
 /// The id the deployment state records, which must be an integer.
@@ -298,6 +546,8 @@ fn numeric(id: &str) -> Result<i64, CompileError> {
 /// a filter on the id), or none for a rule to retire that the tenant never
 /// received. The body is the one the deploy sends
 /// ([`crate::compiler::SentinelOne`]).
+// unproved(library): `format!` writes the URL and `str::parse` reads the
+// recorded id; the body of a `DELETE` is `deletion`
 pub fn compile(
     cx: &Context<'_>,
     rule: &Rule,
@@ -320,15 +570,335 @@ pub fn compile(
     Ok(vec![match action {
         Action::Create => Write::new("POST", endpoint, body),
         Action::Update(id) => Write::new("PUT", format!("{endpoint}/{}", numeric(&id)?), body),
-        Action::Delete(id) => {
-            let mut ids = Object::new();
-            ids.insert("ids".into(), Json::Array(vec![Json::Int(numeric(&id)?)]));
-            let mut filter = Object::new();
-            filter.insert("filter".into(), Json::Object(ids));
-            Write::new("DELETE", endpoint, Json::Object(filter))
-        }
+        Action::Delete(id) => Write::new("DELETE", endpoint, Json::Object(deletion(numeric(&id)?))),
     }])
 }
+
+/// The body of a `DELETE`: a filter that names the one rule, by its id.
+#[verus_spec(r =>
+    ensures
+        deletes(r@, id),
+)]
+fn deletion(id: i64) -> Object {
+    // Which keys differ.
+    proof! {
+        reveal_strlit("ids");
+        reveal_strlit("filter");
+    }
+    let mut ids = Object::new();
+    put(&mut ids, "ids", Json::Array(vec![Json::Int(id)]));
+    let mut body = Object::new();
+    put_members(&mut body, "filter", ids);
+    body
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExSentinelOneConfig(SentinelOneConfig);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExSentinelOneDetails(SentinelOneDetails);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExSentinelOneCondition(SentinelOneCondition);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExConditionType(ConditionType);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExSentinelOneSingleEvent(SentinelOneSingleEvent);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExSentinelOneCorrelation(SentinelOneCorrelation);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExSentinelOneSubQuery(SentinelOneSubQuery);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExSentinelOneResponse(SentinelOneResponse);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExTreatAsThreat(TreatAsThreat);
+
+/// The minutes `timespan` writes (`window_minutes` of opentide-schema).
+pub uninterp spec fn window_of(timespan: Seq<char>) -> Option<i64>;
+
+/// SentinelOne's severity of an opentide severity.
+pub open spec fn severity_of(name: Seq<char>) -> Option<Seq<char>> {
+    if name == "Informational"@ || name == "Low"@ {
+        Some("Low"@)
+    } else if name == "Medium"@ {
+        Some("Medium"@)
+    } else if name == "High"@ {
+        Some("High"@)
+    } else if name == "Critical"@ {
+        Some("Critical"@)
+    } else {
+        None
+    }
+}
+
+/// What `treat_as_threat` is sent as.
+pub open spec fn threat_of(verdict: TreatAsThreat) -> Seq<char> {
+    match verdict {
+        TreatAsThreat::No => "UNDEFINED"@,
+        TreatAsThreat::Malicious => "Malicious"@,
+        TreatAsThreat::Suspicious => "Suspicious"@,
+    }
+}
+
+/// The queries of the condition `type` names.
+pub open spec fn queries_of(condition: SentinelOneCondition) -> Seq<Seq<char>> {
+    match condition.r#type {
+        ConditionType::SingleEvent => match condition.single_event {
+            Some(single) => seq![single.query@],
+            None => Seq::empty(),
+        },
+        ConditionType::Correlation => match condition.correlation {
+            Some(correlation) => correlation.sub_queries@.map_values(
+                |sub: SentinelOneSubQuery| sub.query@,
+            ),
+            None => Seq::empty(),
+        },
+    }
+}
+
+/// `details.name`.
+pub open spec fn own_name(details: Option<SentinelOneDetails>) -> Option<String> {
+    match details {
+        Some(details) => details.name,
+        None => None,
+    }
+}
+
+/// `details.description`.
+pub open spec fn own_description(details: Option<SentinelOneDetails>) -> Option<String> {
+    match details {
+        Some(details) => details.description,
+        None => None,
+    }
+}
+
+/// `details.severity`.
+pub open spec fn own_severity(details: Option<SentinelOneDetails>) -> Option<String> {
+    match details {
+        Some(details) => details.severity,
+        None => None,
+    }
+}
+
+/// `details.expiration`, when it sets one.
+pub open spec fn until(details: Option<SentinelOneDetails>) -> Option<Seq<char>> {
+    match details {
+        Some(details) => text_set(details.expiration),
+        None => None,
+    }
+}
+
+/// A span the block sets reads as minutes.
+pub open spec fn span_taken(span: Option<String>) -> bool {
+    text_set(span) matches Some(span) ==> window_of(span) is Some
+}
+
+/// SentinelOne takes the correlation: a query for each sub-query, and a window
+/// it can read.
+spec fn correlation_taken(correlation: SentinelOneCorrelation, queries: Seq<String>) -> bool {
+    &&& queries.len() >= correlation.sub_queries@.len()
+    &&& span_taken(Some(correlation.time_window))
+}
+
+/// SentinelOne takes the rule: a severity it has, the object its `type` names,
+/// queries whose exclusions compile, spans in minutes and a scope to target.
+spec fn takes(block: SentinelOneConfig, facts: Facts<'_>) -> bool {
+    &&& severity_of(facts.severity@) is Some
+    &&& span_taken(block.condition.cool_off)
+    &&& facts.queries matches Ok(queries) && match block.condition.r#type {
+        ConditionType::SingleEvent => block.condition.single_event is Some && queries@.len() > 0,
+        ConditionType::Correlation => block.condition.correlation matches Some(correlation)
+            && correlation_taken(correlation, queries@),
+    }
+    &&& facts.site is Some || facts.account is Some
+}
+
+/// `body` is the request of `block`: each value under its member, and nothing
+/// else.
+spec fn requests(body: Seq<(String, Json)>, block: SentinelOneConfig, facts: Facts<'_>) -> bool {
+    &&& takes(block, facts)
+    &&& members_at(body, "data"@) matches Some(data) && says(data, block, facts)
+    &&& members_at(body, "filter"@) matches Some(filter) && targets(filter, facts)
+    &&& only(body, set!["data"@, "filter"@])
+}
+
+/// `data` is the STAR rule of `block`.
+spec fn says(data: Seq<(String, Json)>, block: SentinelOneConfig, facts: Facts<'_>) -> bool {
+    let details = block.details;
+    let condition = block.condition;
+    let single = condition.r#type is SingleEvent;
+    &&& text_at(data, "expirationMode"@) == Some(
+        if until(details) is Some {
+            "Temporary"@
+        } else {
+            "Permanent"@
+        },
+    )
+    &&& text_at(data, "name"@) == Some(filled_or(own_name(details), facts.name@))
+    &&& text_at(data, "description"@) == Some(
+        marked(filled_or(own_description(details), facts.description@), facts.uuid@),
+    )
+    &&& text_at(data, "queryType"@) == Some(
+        if single {
+            "events"@
+        } else {
+            "correlation"@
+        },
+    )
+    &&& severity_of(facts.severity@) matches Some(mapped) && text_at(data, "severity"@) == Some(
+        filled_or(own_severity(details), mapped),
+    )
+    &&& text_at(data, "status"@) == Some(
+        if facts.strategy is Disablement {
+            "Disabled"@
+        } else {
+            "Active"@
+        },
+    )
+    &&& match block.response {
+        Some(response) => {
+            &&& value_of(data, "networkQuarantine"@) == Some(
+                Json::Bool(response.network_quarantine),
+            )
+            &&& text_at(data, "treatAsThreat"@) == Some(threat_of(response.treat_as_threat))
+        },
+        None => {
+            &&& value_of(data, "networkQuarantine"@) is None
+            &&& value_of(data, "treatAsThreat"@) is None
+        },
+    }
+    &&& text_at(data, "queryLang"@) == Some("2.0"@)
+    &&& text_at(data, "s1ql"@) == if single {
+        match facts.queries {
+            Ok(queries) => Some(queries@[0]@),
+            Err(_) => None,
+        }
+    } else {
+        None
+    }
+    &&& value_of(data, "s1ql"@) is Some == single
+    &&& text_at(data, "expiration"@) == until(details)
+    &&& value_of(data, "expiration"@) is Some == until(details) is Some
+    &&& match text_set(condition.cool_off) {
+        Some(span) => members_at(data, "coolOffSettings"@) matches Some(settings) && minutes_at(
+            settings,
+            "renotifyMinutes"@,
+            span,
+        ),
+        None => value_of(data, "coolOffSettings"@) is None,
+    }
+    &&& if single {
+        value_of(data, "correlationParams"@) is None
+    } else {
+        members_at(data, "correlationParams"@) matches Some(params)
+            && condition.correlation matches Some(correlation) && facts.queries matches Ok(queries)
+            && correlates(params, correlation, queries@)
+    }
+    &&& only(
+        data,
+        set![
+            "expirationMode"@,
+            "name"@,
+            "description"@,
+            "queryType"@,
+            "severity"@,
+            "status"@,
+            "networkQuarantine"@,
+            "treatAsThreat"@,
+            "queryLang"@,
+            "s1ql"@,
+            "expiration"@,
+            "coolOffSettings"@,
+            "correlationParams"@,
+        ],
+    )
+}
+
+/// `settings` holds the minutes of `span` under `key`, and nothing else.
+spec fn minutes_at(settings: Seq<(String, Json)>, key: Seq<char>, span: Seq<char>) -> bool {
+    &&& window_of(span) matches Some(minutes) && whole_at(settings, key) == Some(minutes as int)
+    &&& only(settings, set![key])
+}
+
+/// `params` is the correlation of the block, over `queries`.
+spec fn correlates(
+    params: Seq<(String, Json)>,
+    correlation: SentinelOneCorrelation,
+    queries: Seq<String>,
+) -> bool {
+    let subs = correlation.sub_queries@;
+    &&& correlation_taken(correlation, queries)
+    &&& text_at(params, "entity"@) == Some(correlation.entity@)
+    &&& value_of(params, "matchInOrder"@) == Some(Json::Bool(correlation.match_in_order))
+    &&& value_of(params, "subQueries"@) matches Some(Json::Array(items)) && items@.len()
+        == subs.len() && forall|i: int|
+        0 <= i < subs.len() ==> sub_sent(#[trigger] items@[i], subs[i], queries[i]@)
+    &&& match text_set(Some(correlation.time_window)) {
+        Some(span) => members_at(params, "timeWindow"@) matches Some(window) && minutes_at(
+            window,
+            "windowMinutes"@,
+            span,
+        ),
+        None => value_of(params, "timeWindow"@) is None,
+    }
+    &&& only(params, set!["entity"@, "matchInOrder"@, "subQueries"@, "timeWindow"@])
+}
+
+/// `item` is the sub-query `sub`, over `query`.
+spec fn sub_sent(item: Json, sub: SentinelOneSubQuery, query: Seq<char>) -> bool {
+    item matches Json::Object(members) && whole_at(members@, "matchesRequired"@) == Some(
+        sub.matches_required as int,
+    ) && text_at(members@, "subQuery"@) == Some(query) && only(
+        members@,
+        set!["matchesRequired"@, "subQuery"@],
+    )
+}
+
+/// The value of `key` is a list of the one text.
+spec fn one_text_at(members: Seq<(String, Json)>, key: Seq<char>, text: Seq<char>) -> bool {
+    value_of(members, key) matches Some(Json::Array(items)) && items@.len() == 1 && (
+    items@[0] matches Json::Str(held) && held@ == text)
+}
+
+/// `filter` names the tenant's site, else its account, and nothing else.
+spec fn targets(filter: Seq<(String, Json)>, facts: Facts<'_>) -> bool {
+    match (facts.site, facts.account) {
+        (Some(site), _) => one_text_at(filter, "siteIds"@, site@) && only(filter, set!["siteIds"@]),
+        (None, Some(account)) => one_text_at(filter, "accountIds"@, account@) && only(
+            filter,
+            set!["accountIds"@],
+        ),
+        (None, None) => false,
+    }
+}
+
+/// `body` asks to delete the rule `id`, and no other.
+spec fn deletes(body: Seq<(String, Json)>, id: i64) -> bool {
+    &&& members_at(body, "filter"@) matches Some(filter) && value_of(filter, "ids"@) matches Some(
+        Json::Array(ids),
+    ) && ids@.len() == 1 && ids@[0] == Json::Int(id) && only(filter, set!["ids"@])
+    &&& only(body, set!["filter"@])
+}
+
+} // verus!
 
 #[cfg(test)]
 mod tests {
@@ -360,16 +930,6 @@ mod tests {
             );
         }
         assert_eq!(minutes("1m").unwrap(), 1);
-    }
-
-    #[test]
-    fn nulls_are_left_out_at_every_depth() {
-        let value: Json =
-            serde_json::from_str(r#"{"a":null,"b":[null,{"c":null,"d":1}],"e":false}"#).unwrap();
-        assert_eq!(
-            without_nulls(value).to_compact(),
-            r#"{"b":[{"d":1}],"e":false}"#
-        );
     }
 
     #[test]
