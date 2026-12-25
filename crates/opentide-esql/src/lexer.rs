@@ -241,7 +241,7 @@ fn take(rest: &str, ok: impl Fn(char) -> bool) -> usize {
 }
 
 /// An index pattern: runs of characters other than ``:"=|,[]/()`` and
-/// Elasticsearch's white space, where a `/` joins the next character unless that is `*`. The
+/// Elasticsearch's white space, where a `/` joins the next character unless that is `*` or `/`. The
 /// scan as it was before it was proved (#2639), kept as the tests' reference
 /// for `source_text_at`.
 #[cfg(test)]
@@ -254,8 +254,7 @@ fn source_text(rest: &str) -> usize {
             end = i + c.len_utf8();
         } else if c == '/'
             && let Some(&(_, next)) = chars.peek()
-            && plain(next)
-            && next != '*'
+            && !matches!(next, '*' | '/')
         {
             chars.next();
             end = i + 1 + next.len_utf8();
@@ -725,14 +724,14 @@ fn plain_at(b: &[u8], i: usize) -> bool {
 }
 
 /// The lexemes of `source`: they tile it, trivia included. The bytes its
-/// scans read are counted in `reads`, at most 412 for each byte of the
+/// scans read are counted in `reads`, at most 413 for each byte of the
 /// source (`lemma_reads_total`).
 #[verus_spec(r =>
     with
         Tracked(reads): Tracked<&mut Ghost<int>>
     ensures
         tiled(r@, source.spec_bytes()),
-        final(reads)@ <= old(reads)@ + 412 * source.spec_bytes().len(),
+        final(reads)@ <= old(reads)@ + 413 * source.spec_bytes().len(),
 )]
 fn lex_reading(source: &str) -> Vec<Lexeme> {
     let n = text_len(source);
@@ -1452,7 +1451,7 @@ fn take_spaces(s: &str, pos: usize) -> usize {
 }
 
 /// Where the index pattern from `pos` ends (`source_text`): plain characters,
-/// and a `/` that joins the plain character after it unless that is `*`. It
+/// and a `/` that joins the character after it unless that is `*` or `/`. It
 /// reads at most twelve bytes per step it takes, and twelve more where it
 /// stops (`reads`).
 #[verus_spec(end =>
@@ -1498,7 +1497,7 @@ fn source_text_at(s: &str, pos: usize) -> usize {
                 lemma_step(s, i as int);
             }
             i += lead_width_of(b[i]);
-        } else if b[i] == b'/' && i + 1 < n && plain_at(b, i + 1) && b[i + 1] != b'*' {
+        } else if b[i] == b'/' && i + 1 < n && b[i + 1] != b'*' && b[i + 1] != b'/' {
             proof! {
                 encode_utf8_valid_utf8(s@);
                 lemma_ascii_char(s.spec_bytes(), i as int);
@@ -1678,6 +1677,11 @@ struct Scans {
     no_block_close: bool,
     budget: usize,
     last_tick: usize,
+    /// A `'…` of PromQL found no close: no later one closes either.
+    no_single_close: bool,
+    /// The bytes the scan that found none has read (a ghost).
+    #[cfg(verus_keep_ghost_body)]
+    single: Ghost<int>,
     #[cfg(verus_keep_ghost_body)]
     local: Ghost<Work>,
     #[cfg(verus_keep_ghost_body)]
@@ -1716,13 +1720,14 @@ impl Scans {
         } else {
             len * 16 + 200_000
         };
-        proof_with! { str_calls: Ghost(0), local: Ghost(Work { reads: len as int, front: len as int }), block: Ghost(0), calls: Ghost(0), budget0: Ghost(budget as int) }
+        proof_with! { str_calls: Ghost(0), single: Ghost(0), local: Ghost(Work { reads: len as int, front: len as int }), block: Ghost(0), calls: Ghost(0), budget0: Ghost(budget as int) }
         let r = Scans {
             string_miss: Skip::new(),
             triple_miss: Triple::new(),
             no_block_close: false,
             budget,
             last_tick: last,
+            no_single_close: false,
         };
         proof! {
             assert(r.string_miss.wf(b@, RULE));
@@ -1900,9 +1905,203 @@ fn token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (K, usize) {
     r
 }
 
+/// The end of the `'…'` at the quote at `pos`: past the first quote after it that no backslash
+/// takes. It reads each byte once, and the rest of the source when it never closes (`reads`).
+#[verus_spec(r =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        pos < s.spec_bytes().len(),
+        s.spec_bytes()[pos as int] == 0x27u8,
+    ensures
+        opt(r) == single_ref(s.spec_bytes(), pos + 1),
+        r matches Some(e) ==> pos + 2 <= e <= s.spec_bytes().len() && is_char_boundary(
+            s.spec_bytes(),
+            e as int,
+        ),
+        old(reads)@ <= final(reads)@ <= old(reads)@ + match r {
+            Some(e) => e - pos,
+            None => s.spec_bytes().len() - pos,
+        },
+)]
+fn single_quoted_at(s: &str, pos: usize) -> Option<usize> {
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut i = pos + 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n == b@.len(),
+            b@ == s.spec_bytes(),
+            pos < i <= n,
+            single_ref(b@, i as int) == single_ref(b@, pos + 1),
+            old(reads)@ <= reads@ <= old(reads)@ + (i - pos),
+        decreases n - i,
+    ))]
+    while i < n {
+        proof! { *reads = Ghost(reads@ + 1); }
+        if b[i] == b'\'' {
+            proof! {
+                encode_utf8_valid_utf8(s@);
+                lemma_ascii_char(b@, i as int);
+            }
+            return Some(i + 1);
+        }
+        if b[i] == b'\\' {
+            if n - i < 2 {
+                return None;
+            }
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// Past the `[`, `]`, `=`, `,` and `:` at `pos`. It reads each once, and the byte after them.
+#[verus_spec(end =>
+    requires
+        pos <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+    ensures
+        pos <= end <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), end as int),
+)]
+fn promql_marks_end(s: &str, pos: usize) -> usize {
+    let b = s.as_bytes();
+    proof! {
+        encode_utf8_valid_utf8(s@);
+    }
+    let mut end = pos;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            b@ == s.spec_bytes(),
+            valid_utf8(b@),
+            pos <= end <= b@.len(),
+            is_char_boundary(b@, end as int),
+        decreases b@.len() - end,
+    ))]
+    while end < b.len() && matches!(b[end], b'[' | b']' | b'=' | b',' | b':') {
+        proof! {
+            lemma_step(s, end as int);
+        }
+        end += 1;
+    }
+    end
+}
+
+/// Where the token of a PromQL query at `pos` ends, as Elasticsearch's lexer cuts it
+/// (`PROMQL_MODE`): a `#` comment to the end of its line, or the longest of a `'…'`, a quoted
+/// identifier and a source's text, or one character. The `[`, `]`, `=`, `,` and `:` after it, each
+/// a token of its own there, are taken with it, and a source's text after them: the grammar reads
+/// any run of them alike. A `|`, a `(`, a `)` and a `"` are none
+/// (`pos`): a quoted one is the string's, the name's or the comment's.
+#[verus_spec(end =>
+    with
+        Tracked(reads): Tracked<&mut Ghost<int>>
+    requires
+        pos < s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), pos as int),
+        scans_ok(*old(scans), s.spec_bytes(), pos as int + 1),
+    ensures
+        pos <= end <= s.spec_bytes().len(),
+        is_char_boundary(s.spec_bytes(), end as int),
+        scans_ok(*final(scans), s.spec_bytes(), pos as int + 1),
+        same_but_single(*final(scans), *old(scans)),
+        old(reads)@ <= final(reads)@,
+        end == pos ==> final(reads)@ == old(reads)@,
+        final(reads)@ <= old(reads)@ + 26 * (end - pos) + 15,
+)]
+fn promql_text_at(s: &str, pos: usize, scans: &mut Scans) -> usize {
+    let b = s.as_bytes();
+    let n = b.len();
+    proof! {
+        encode_utf8_valid_utf8(s@);
+    }
+    let first = b[pos];
+    if first == b'|' || first == b'(' || first == b')' || first == b'"' {
+        return pos;
+    }
+    if first == b'#' {
+        let mut i = pos + 1;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n == s.spec_bytes().len(),
+                b@ == s.spec_bytes(),
+                pos < i <= n,
+            decreases n - i,
+        ))]
+        while i < n && b[i] != b'\r' && b[i] != b'\n' {
+            i += 1;
+        }
+        proof! {
+            if i < n {
+                lemma_ascii_char(b@, i as int);
+            } else {
+                is_char_boundary_start_end_of_seq(b@);
+            }
+            *reads = Ghost(reads@ + (i - pos) + 1);
+        }
+        return i;
+    }
+    proof_with! { Tracked(reads) }
+    let mut end = source_text_at(s, pos);
+    if first == b'`' {
+        proof_with! { Tracked(reads) }
+        let name = quoted_identifier_at(s, pos, scans.last_tick);
+        match name {
+            Some(e) if e > end => end = e,
+            _ => {}
+        }
+    }
+    if first == b'\'' && !scans.no_single_close {
+        proof_decl! { let tracked mut read: Ghost<int> = Ghost(0); }
+        proof_with! { Tracked(&mut read) }
+        let quoted = single_quoted_at(s, pos);
+        match quoted {
+            Some(e) => {
+                proof! { *reads = Ghost(reads@ + read@); }
+                if e > end {
+                    end = e;
+                }
+            }
+            None => {
+                proof! {
+                    scans.single = Ghost(read@);
+                    assert forall|k: int|
+                        pos + 1 <= k < b@.len() && #[trigger] b@[k] == 0x27u8 implies single_ref(
+                        b@,
+                        k + 1,
+                    ) is None by {
+                        lemma_single_none(b@, pos + 1, k);
+                    }
+                }
+                scans.no_single_close = true;
+            }
+        }
+    }
+    if end == pos {
+        proof! {
+            lemma_step(s, pos as int);
+        }
+        end = pos + lead_width_of(first);
+    }
+    let start = end;
+    end = promql_marks_end(s, end);
+    proof! { *reads = Ghost(reads@ + (end - start) + 1); }
+    if end > start && end < n && !matches!(b[end], b'#' | b'\'' | b'`' | b'|' | b'(' | b')' | b'"')
+    {
+        proof_with! { Tracked(reads) }
+        let text = source_text_at(s, end);
+        end = promql_marks_end(s, text);
+        proof! { *reads = Ghost(reads@ + (end - text) + 1); }
+    }
+    end
+}
+
 /// The token at `pos` of `s` in `mode` that is no white space, comment or
 /// string: the mode's text, a quoted identifier or an expression token. It
-/// reads at most twelve bytes per byte of the token and 28 more.
+/// reads at most 26 bytes per byte of the token and 15 more.
 #[verus_spec(r =>
     requires
         pos < s.spec_bytes().len(),
@@ -1915,7 +2114,7 @@ fn token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (K, usize) {
         scans_ok(*final(scans), s.spec_bytes(), pos + r.1),
         block_ok(*final(scans), s.spec_bytes().len() as int, pos + r.1),
         old(scans).local@.reads <= final(scans).local@.reads,
-        final(scans).local@.reads <= old(scans).local@.reads + 12 * r.1 + 28,
+        final(scans).local@.reads <= old(scans).local@.reads + 26 * r.1 + 15,
         final(scans).local@.front == old(scans).local@.front,
 )]
 fn text_token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (K, usize) {
@@ -1950,7 +2149,7 @@ fn text_token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (K, usize) 
         }
         Mode::Promql => {
             proof_with! { Tracked(&mut taken) }
-            let end = take_text(s, pos, b"|()\"", true);
+            let end = promql_text_at(s, pos, scans);
             (K::PROMQL_WORD, end)
         }
         Mode::Expr | Mode::Names | Mode::JoinKw => (K::ERROR_TOKEN, pos),
@@ -2405,7 +2604,7 @@ pub open spec fn spaces_ref(b: Seq<u8>, i: int) -> int
 }
 
 /// Where the index pattern from `i` ends: plain characters, and a `/` with
-/// the plain character after it, unless that is `*`.
+/// the character after it, whatever it is but `*` and `/`, which start a comment.
 pub open spec fn source_ref(b: Seq<u8>, i: int) -> int
     decreases
             if i < b.len() {
@@ -2416,7 +2615,8 @@ pub open spec fn source_ref(b: Seq<u8>, i: int) -> int
 {
     if source_plain_at(b, i) {
         source_ref(b, i + lead_width(b[i]))
-    } else if 0 <= i < b.len() && b[i] == 0x2F && source_plain_at(b, i + 1) && b[i + 1] != 0x2A {
+    } else if 0 <= i < b.len() && b[i] == 0x2F && i + 1 < b.len() && b[i + 1] != 0x2A && b[i + 1]
+        != 0x2F {
         source_ref(b, i + 1 + lead_width(b[i + 1]))
     } else {
         i
@@ -2502,6 +2702,66 @@ spec fn scans_ok(m: Scans, b: Seq<u8>, pos: int) -> bool {
     &&& m.last_tick <= b.len()
     &&& forall|k: int| m.last_tick <= k < b.len() ==> #[trigger] b[k] != 0x60u8
     &&& m.last_tick > 0 ==> b[m.last_tick - 1] == 0x60u8
+    &&& m.no_single_close ==> forall|k: int|
+        pos <= k < b.len() && #[trigger] b[k] == 0x27u8 ==> single_ref(b, k + 1) is None
+    &&& 0 <= m.single@ <= if m.no_single_close {
+        b.len() as int
+    } else {
+        0
+    }
+}
+
+/// Whether nothing but the memo of PromQL's quotes changed.
+spec fn same_but_single(m: Scans, old: Scans) -> bool {
+    &&& m.string_miss == old.string_miss
+    &&& m.str_calls == old.str_calls
+    &&& m.triple_miss == old.triple_miss
+    &&& m.no_block_close == old.no_block_close
+    &&& m.budget == old.budget
+    &&& m.last_tick == old.last_tick
+    &&& m.local == old.local
+    &&& m.block == old.block
+    &&& m.calls == old.calls
+    &&& m.budget0 == old.budget0
+}
+
+/// Where a `'…'` of PromQL whose text goes on at `i` ends (`PROMQL_SINGLE_QUOTED_STRING` of
+/// Elasticsearch's lexer): past the first quote no backslash takes. `None` when it never closes.
+pub open spec fn single_ref(b: Seq<u8>, i: int) -> Option<int>
+    decreases b.len() - i,
+{
+    if i < 0 || i >= b.len() {
+        None
+    } else if b[i] == 0x27u8 {
+        Some(i + 1)
+    } else if b[i] == 0x5Cu8 {
+        if i + 1 < b.len() {
+            single_ref(b, i + 2)
+        } else {
+            None
+        }
+    } else {
+        single_ref(b, i + 1)
+    }
+}
+
+/// A quote after one that never closes is taken by a backslash, so it never closes either.
+proof fn lemma_single_none(b: Seq<u8>, i: int, k: int)
+    requires
+        0 <= i <= k < b.len(),
+        b[k] == 0x27u8,
+        single_ref(b, i) is None,
+    ensures
+        single_ref(b, k + 1) is None,
+    decreases b.len() - i,
+{
+    if b[i] == 0x5Cu8 {
+        if k >= i + 2 {
+            lemma_single_none(b, i + 2, k);
+        }
+    } else {
+        lemma_single_none(b, i + 1, k);
+    }
 }
 
 /// The scans but the strings' and the block comments' have read at most 48
@@ -2549,14 +2809,14 @@ spec fn work_ok(m: Scans, n: int, pos: int) -> bool {
     local_ok(m, n, pos) && block_ok(m, n, pos)
 }
 
-/// Every byte the scans read, at most `412` per byte of the source: the
+/// Every byte the scans read, at most `413` per byte of the source: the
 /// triple-quoted strings' at most `n` (their memo's `reads` is no more than its
 /// `front`, inside the source), the double-quoted readings' at most `3 n`
-/// (two a reading, one a byte at most, and their memo's front), the others' as `work_ok` says (48 per byte), and the block
+/// (two a reading, one a byte at most, and their memo's front), the others' as `work_ok` says (48 per byte), PromQL's quote that never closes at most `n`, and the block
 /// comments' at most `356 n` (`n (n + 12) / 2` up to 700 bytes, `18 n +
 /// 200000` after).
 spec fn total_reads(m: Scans) -> int {
-    m.local@.reads + m.block@ + m.string_miss.work().reads + m.triple_miss.reads@
+    m.local@.reads + m.block@ + m.string_miss.work().reads + m.triple_miss.reads@ + m.single@
 }
 
 proof fn lemma_reads_total(m: Scans, b: Seq<u8>, n: int)
@@ -2566,7 +2826,7 @@ proof fn lemma_reads_total(m: Scans, b: Seq<u8>, n: int)
         scans_ok(m, b, n),
         work_ok(m, n, n),
     ensures
-        total_reads(m) <= 412 * n,
+        total_reads(m) <= 413 * n,
 {
     m.string_miss.lemma_wf(b, RULE);
     lemma_owes_total(48, 1, m.local@, n);
@@ -2921,6 +3181,72 @@ mod tests {
             kinds("PROMQL rate(a[5m]) | LIMIT 1")[1],
             (K::PROMQL_WORD, "rate")
         );
+    }
+
+    /// #5359: PromQL's own strings and comments hold a `|` and a parenthesis, and the longest of
+    /// what may start at a character is read, as Elasticsearch's lexer does.
+    #[test]
+    fn a_quote_and_a_comment_of_promql_are_one_token() {
+        let words = |source: &str| -> Vec<String> {
+            kinds(source)
+                .into_iter()
+                .skip(1)
+                .map(|(k, text)| {
+                    assert_ne!(k, K::ERROR_TOKEN, "{source}");
+                    text.to_string()
+                })
+                .collect()
+        };
+        for (source, expected) in [
+            ("PROMQL a='(|'", &["a=", "'(|'"][..]),
+            (r"PROMQL a='it\'s)' b", &["a=", r"'it\'s)'", "b"]),
+            ("PROMQL 'é\\é'(", &["'é\\é'", "("]),
+            // The text of a source is longer than the quote.
+            ("PROMQL 'x''('", &["'x''", "(", "'"]),
+            ("PROMQL 'x' '('", &["'x'", "'('"]),
+            // No quote closes it.
+            ("PROMQL a='( b", &["a=", "'", "(", "b"]),
+            (r"PROMQL ='\' (", &["=", r"'\'", "("]),
+            ("PROMQL a # ( |\nb", &["a", "# ( |", "b"]),
+            ("PROMQL a#(", &["a#", "("]),
+            ("PROMQL `a(`", &["`a(`"]),
+            // The marks after a text, and one text after them, are taken with it.
+            ("PROMQL a[5m]", &["a[5m]"]),
+            ("PROMQL a=b=c d", &["a=b=", "c", "d"]),
+            ("PROMQL a=#(\nb", &["a=", "#(", "b"]),
+            ("PROMQL a=`(`", &["a=", "`(`"]),
+            ("PROMQL a=|", &["a=", "|"]),
+        ] {
+            assert_eq!(words(source), expected, "{source}");
+        }
+    }
+
+    /// `single_quoted_at` against the characters read one by one, from every quote of every text
+    /// of up to seven characters.
+    #[test]
+    fn a_single_quoted_text_ends_where_the_reference_does() {
+        let alphabet = ['\'', '\\', 'a', 'é', '\n'];
+        for len in 1..=7_u32 {
+            for n in 0..alphabet.len().pow(len) {
+                let source: String = (0..len)
+                    .map(|i| alphabet[n / alphabet.len().pow(i) % alphabet.len()])
+                    .collect();
+                for (at, _) in source.match_indices('\'') {
+                    let mut chars = source.char_indices().skip_while(|&(i, _)| i <= at);
+                    let mut end = None;
+                    while let Some((i, c)) = chars.next() {
+                        if c == '\'' {
+                            end = Some(i + 1);
+                            break;
+                        }
+                        if c == '\\' {
+                            chars.next();
+                        }
+                    }
+                    assert_eq!(single_quoted_at(&source, at), end, "{source:?} at {at}");
+                }
+            }
+        }
     }
 
     #[test]

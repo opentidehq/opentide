@@ -703,6 +703,14 @@ frames = ["promql {}"]
 tokens = ["a", "(", ")", "\"s\"", "=", "|", "| limit 1", "[5m]"]
 length = 4
 
+# Without spaces: a quote, a comment and a name touch what they are in.
+[[esql]]
+name = "promql in pieces"
+join = ""
+frames = ["promql {}"]
+tokens = ["a", "(", ")", "'", "`", "#", "\\", "=", " ", "| keep a", "/", ","]
+length = 5
+
 [[eql]]
 name = "operators"
 frames = ["any where {}"]

@@ -2952,6 +2952,10 @@ fn int(value: usize) -> Json {
     Json::Int(i64::try_from(value).unwrap_or(i64::MAX))
 }
 
+/// The largest number `LIMIT` takes: Elasticsearch reads it as a 32-bit integer and refuses a
+/// larger one.
+const LARGEST_ESQL_LIMIT: usize = i32::MAX as usize;
+
 /// `esql_with_limit`: `| LIMIT limit+1` appended unless the query's own
 /// pipeline has a `LIMIT` command, which the tree says: a string, a comment or
 /// a `FORK` branch that mentions one is not it (#2813).
@@ -2960,7 +2964,8 @@ pub fn esql_with_limit(query: &str, limit: usize) -> String {
     if opentide_esql::has_top_level_limit(text) {
         return text.to_owned();
     }
-    format!("{text}\n| LIMIT {}", limit.saturating_add(1))
+    let rows = limit.saturating_add(1).min(LARGEST_ESQL_LIMIT);
+    format!("{text}\n| LIMIT {rows}")
 }
 
 /// What an answer that refuses a query says: an `error` (an object that
@@ -5034,6 +5039,11 @@ mod tests {
             "FROM a // | LIMIT 3\n| LIMIT 2"
         );
         assert_eq!(esql_with_limit("FROM a | limit 3", 1), "FROM a | limit 3");
+        // Elasticsearch refuses a `LIMIT` past a 32-bit integer (#5359).
+        assert_eq!(
+            esql_with_limit("FROM a", usize::MAX),
+            "FROM a\n| LIMIT 2147483647"
+        );
         // A `LIMIT` in a `FORK` branch limits the branch, not the answer (#2813).
         assert_eq!(
             esql_with_limit("FROM a | FORK (WHERE x | LIMIT 3) (WHERE y)", 1),

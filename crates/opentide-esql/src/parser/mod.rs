@@ -714,6 +714,7 @@ mod tests {
             "FROM a | WHERE m : \"q\" AND f(x, {\"k\": [1, 2]}) > ?p AND 5 minutes > 1",
             "FROM a | WEHRE x == 1 | LIMIT 1",
             "PROMQL rate(a[5m]) | LIMIT 1",
+            "PROMQL sum(a{b='(|x'}) # ) |",
             "EXPLAIN (FROM a) | LIMIT 1",
         ] {
             clean(source);
