@@ -11,7 +11,7 @@ Machine-oriented punch list. Inventory prose lives in the other `docs/engine/spl
 
 Measured against:
 
-- `data/catalogs/spl/commands.toml` — **150** commands, **148** functions (**109** eval + **39** aggregate, including aggregate `sum` / `avg` / `min` / `max`)
+- `data/catalogs/spl/commands.toml` — **150** commands, **165** functions (**126** eval + **39** aggregate, including aggregate `sum` / `avg` / `min` / `max`)
 - `grammars/tree-sitter-opentide-spl/grammar.js` — 23 dedicated command rules + `catalog_command_name`
 - `highlights/queries/spl/highlights.scm`
 - `crates/opentide-spl/src/assist.rs`, `check.rs` and `highlight.rs` (then all in `lib.rs`) — completions / hover / analyze / highlight

@@ -196,7 +196,12 @@ echo "==> rustdoc (RUSTDOCFLAGS=-D warnings)"
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --locked --quiet
 cargo xtask check-layers
 cargo xtask check-toml-values
-cargo xtask verify-scope
+# The functions this branch adds or edits, or all of them without the base to compare with.
+if git rev-parse --verify --quiet origin/development >/dev/null; then
+  cargo xtask verify-scope --base origin/development
+else
+  cargo xtask verify-scope
+fi
 cargo xtask check-languages
 cargo xtask check-duties
 cargo xtask corpus coverage --check
