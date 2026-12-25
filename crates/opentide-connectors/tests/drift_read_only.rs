@@ -324,7 +324,7 @@ fn the_check_is_not_vacuous() {
     for (platform, write) in [
         ("sentinel", "create_or_update"),
         ("elastic", "update_rule"),
-        ("datadog", "update_rule"),
+        ("datadog", "deploy::deploy("),
         ("carbon_black", "Method::DELETE"),
         ("microsoft_defender", "Method::PATCH"),
         ("exabeam", "update_rule"),

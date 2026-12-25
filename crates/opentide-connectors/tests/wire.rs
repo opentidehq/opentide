@@ -14,24 +14,30 @@ struct Proved {
     files: &'static [&'static str],
     licences: &'static [(&'static str, &'static str)],
     beside: &'static [&'static str],
+    /// How a function sends beside a wire, and the functions that are the
+    /// connection itself: they send what they are given.
+    by: &'static [&'static str],
+    connection: &'static [&'static str],
     /// Those of them that post: a query, never a rule.
     posts: &'static [&'static str],
-    /// What makes evidence of an answer, and the function that may: a caller
-    /// the proof does not read could claim what never happened.
-    evidence: &'static [(&'static str, &'static str)],
+    /// What makes evidence of an answer, and the functions that may: a
+    /// caller the proof does not read could claim what never happened.
+    evidence: &'static [(&'static str, &'static [&'static str])],
 }
 
 /// The types that carry evidence, for every connector: nothing Verus does not
 /// read may stand in this file, since it could write their fields.
 const EVIDENCE: &str = "deploy/listed.rs";
 
-const PROVED: [Proved; 2] = [SHARED, SENTINEL_ONE];
+const PROVED: [Proved; 3] = [SHARED, SENTINEL_ONE, DATADOG];
 
 /// The listing of every connector: it reads.
 const SHARED: Proved = Proved {
     files: &[EVIDENCE],
     licences: &[("list", "reads_only()")],
     beside: &[],
+    by: &[],
+    connection: &[],
     posts: &[],
     evidence: &[],
 };
@@ -50,8 +56,37 @@ const SENTINEL_ONE: Proved = Proved {
         ("retire", "retires(*copy, at@)"),
     ],
     beside: &["probe", "validate_query", "run", "get_rule"],
+    by: &["Self::call(", "SentinelOne::call("],
+    connection: &["call"],
     posts: &["validate_query", "run"],
-    evidence: &[("Made::new(", "send_to"), ("Gone::new(", "remove")],
+    evidence: &[("Made::new(", &["send_to"]), ("Gone::new(", &["remove"])],
+};
+
+const DATADOG: Proved = Proved {
+    files: &[
+        "datadog.rs",
+        "datadog/body.rs",
+        "datadog/deploy.rs",
+        "datadog/listed.rs",
+        "datadog/read.rs",
+    ],
+    licences: &[
+        // The SDK's deploy of one rule.
+        ("alone", "one(order_of(*rule), org.at@)"),
+        ("deploy", "deploys(*rule.ask, org.at@)"),
+        ("retire", "retires(*copy, org.at@)"),
+    ],
+    beside: &["read_held", "validate_rule", "search", "probe"],
+    by: &[".request(", ".sent("],
+    connection: &["request", "sent", "builder", "fetch", "carry"],
+    posts: &["validate_rule", "search"],
+    evidence: &[
+        ("Made::new(", &["made"]),
+        (
+            "Gone::new(",
+            &["confirmed_gone", "gone", "remove", "retire", "retire"],
+        ),
+    ],
 };
 
 fn source() -> PathBuf {
@@ -110,32 +145,30 @@ fn a_proved_connector_sends_by_a_wire_alone() {
             })
             .collect();
         assert_eq!(opened, proved.licences);
-        // One function makes a request of its own, which these call.
-        let built: Vec<&str> = [".http", "answer::exchange(", "reqwest"]
-            .iter()
-            .flat_map(|what| who(&codes, what))
-            .map(|(name, _)| name)
-            .filter(|name| *name != "call")
-            .collect();
+        // The connection makes a request of its own, which these ask for one.
+        let others = |what: &[&str]| -> Vec<&str> {
+            let mut names: Vec<&str> = what
+                .iter()
+                .flat_map(|what| who(&codes, what))
+                .map(|(name, _)| name)
+                .filter(|name| !proved.connection.contains(name))
+                .collect();
+            names.dedup();
+            names
+        };
+        let built = others(&[".http\n", ".http.", "answer::exchange(", "reqwest"]);
         assert_eq!(built, [""; 0], "sends without a wire");
-        let mut beside: Vec<&str> = [codes.as_slice()]
-            .iter()
-            .flat_map(|codes| who(codes, "Self::call("))
-            .chain(who(&codes, "SentinelOne::call("))
-            .map(|(name, _)| name)
-            .collect();
-        beside.dedup();
-        assert_eq!(beside, proved.beside, "send beside a wire");
+        assert_eq!(others(proved.by), proved.beside, "send beside a wire");
         for (made, by) in proved.evidence {
             let makers: Vec<&str> = who(&codes, made)
                 .into_iter()
                 .map(|(name, _)| name)
                 .collect();
-            assert_eq!(makers, [*by], "{made}");
+            assert_eq!(makers, *by, "{made}");
         }
         // And never to write a rule: what is posted is a query, elsewhere.
         for write in ["Method::PUT", "Method::DELETE", "Method::PATCH"] {
-            assert!(who(&codes, write).is_empty(), "{write} beside a wire");
+            assert_eq!(others(&[write]), [""; 0], "{write} beside a wire");
         }
         let posts: Vec<&str> = who(&codes, "Method::POST")
             .into_iter()

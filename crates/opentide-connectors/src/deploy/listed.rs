@@ -476,8 +476,8 @@ impl<P: Place> Held<P> {
 
 #[verus_verify]
 impl<P: Place> Made<P> {
-    /// The rule *id* of the marker *uuid*, which the tenant at *at* answered
-    /// a create with.
+    /// The rule *id* with the markers *uuids*, which this run created on the
+    /// tenant at *at*.
     #[verus_spec(r =>
         with
             Ghost(by): Ghost<Seq<Exchange>>,
@@ -489,28 +489,15 @@ impl<P: Place> Made<P> {
                 by,
                 rule: Entry {
                     id: id@,
-                    uuids: match uuid {
-                        Some(uuid) => seq![uuid@],
-                        None => Seq::empty(),
-                    },
+                    uuids: names(uuids@),
                 },
             }),
     )]
-    pub(crate) fn new(at: &P, id: &str, uuid: Option<&str>) -> Self {
-        let mut uuids: Vec<String> = Vec::new();
-        if let Some(uuid) = uuid {
-            uuids.push(uuid.to_owned());
-        }
+    pub(crate) fn new(at: &P, id: &str, uuids: Vec<String>) -> Self {
         let rule = Marked {
             id: id.to_owned(),
             uuids,
         };
-        proof! {
-            assert(entry_of(rule).uuids =~= match uuid {
-                Some(uuid) => seq![uuid@],
-                None => Seq::empty(),
-            });
-        }
         proof_with! { by: Ghost(by) }
         Self {
             at: at.again(),
@@ -1216,10 +1203,9 @@ pub(crate) proof fn lemma_lacks(rules: Seq<Entry>, changes: Seq<Change>, id: Seq
             lemma_without(before, left, id);
             lemma_lacks(rules, changes.drop_last(), id);
             if exists|i: int|
-                0 <= i < changes.len() - 1 && (#[trigger] changes.drop_last()[i] matches Change::Gone {
-                    id: gone,
-                    ..
-                } && gone == id) {
+                0 <= i < changes.len() - 1 && (
+                #[trigger] changes.drop_last()[i] matches Change::Gone { id: gone, .. } && gone
+                    == id) {
                 let i = choose|i: int|
                     0 <= i < changes.len() - 1 && (
                     #[trigger] changes.drop_last()[i] matches Change::Gone { id: gone, .. } && gone

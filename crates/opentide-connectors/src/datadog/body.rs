@@ -296,11 +296,8 @@ pub open spec fn filled(compiled: Json, sent: Json, depth: nat) -> bool
                 None => value_of(after@, key) matches Some(value) ==> is_default(key, value),
             },
         (Json::Array(before), Json::Array(after)) => before@.len() == after@.len() && forall|i: int|
-            0 <= i < before@.len() ==> filled(
-                before@[i],
-                #[trigger] after@[i],
-                (depth - 1) as nat,
-            ),
+
+            0 <= i < before@.len() ==> filled(before@[i], #[trigger] after@[i], (depth - 1) as nat),
         _ => false,
     }
 }
@@ -362,11 +359,7 @@ proof fn lemma_fields_filled(before: Json, after: Json)
 }
 
 /// `body` is `all` without `type`, and at `version`.
-pub open spec fn sends(
-    all: Seq<(String, Json)>,
-    version: Json,
-    body: Seq<(String, Json)>,
-) -> bool {
+pub open spec fn sends(all: Seq<(String, Json)>, version: Json, body: Seq<(String, Json)>) -> bool {
     &&& value_of(body, "type"@) is None
     &&& value_of(body, "version"@) == Some(version)
     &&& forall|key: Seq<char>|

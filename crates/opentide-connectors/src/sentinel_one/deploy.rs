@@ -39,7 +39,7 @@ use opentide_core::json::Json;
 use opentide_spec::std_specs::trimmed;
 #[cfg(verus_keep_ghost)]
 use opentide_workspace::state::delete::may_delete;
-use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity, Refusal};
+use opentide_workspace::state::delete::{DeletePermit, Identity, Refusal};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::utf8::encode_utf8;
@@ -64,11 +64,11 @@ use crate::deploy::adopt::{self, Sent as Answered, Target};
 use crate::deploy::adopt::{id_of, left};
 #[cfg(verus_keep_ghost)]
 use crate::deploy::listed::Change;
+use crate::deploy::ours::{Staged, looked_for, ours};
 #[cfg(verus_keep_ghost)]
 use crate::deploy::ours::{
     lemma_right, none_ours, one_ours, recorded, rests, rightful, seen_of, theirs, uuid_of,
 };
-use crate::deploy::ours::{looked_for, ours};
 #[cfg(verus_keep_ghost)]
 use crate::deploy::steps::{Ask, Grounds, grounded, names};
 use crate::deploy::steps::{Rule, Step};
@@ -484,9 +484,19 @@ async fn send_to(
             };
             if let Some(uuid) = marker {
                 proof_decl! { let ghost by = seq![wire.log().last()]; }
-                let held = if is_uuid(uuid) { Some(uuid) } else { None };
+                let mut uuids: Vec<String> = Vec::new();
+                if is_uuid(uuid) {
+                    uuids.push(uuid.to_owned());
+                }
+                proof! {
+                    assert(crate::deploy::listed::names(uuids@) =~= if shaped(uuid@, false) {
+                        seq![uuid@]
+                    } else {
+                        Seq::empty()
+                    });
+                }
                 proof_with! { Ghost(by) }
-                let made = Made::new(at, id.as_str(), held);
+                let made = Made::new(at, id.as_str(), uuids);
                 created(platform, rule, made);
             }
             Ok(Answered::Done(done(ask.operation, Some(id.as_str()))))
@@ -561,21 +571,6 @@ fn done(operation: Operation, id: Option<&str>) -> DeployOutcome {
         warnings: Vec::new(),
         released: false,
     }
-}
-
-/// A staging copy to clean up: the fields of a
-/// [`StagedDelete`](crate::connector::StagedDelete), each as it is.
-#[verus_verify]
-#[derive(Debug)]
-pub(super) struct Staged<'r> {
-    /// Its id on the console.
-    pub(super) id: &'r str,
-    /// The rule it was deployed for.
-    pub(super) uuid: &'r str,
-    /// Whether it must carry the rule's marker.
-    pub(super) marked: bool,
-    /// What its delete is decided on.
-    pub(super) clearance: Clearance,
 }
 
 /// What came of a staging copy.
@@ -1210,7 +1205,12 @@ proof fn lemma_reported(
     if answer is Ok {
         if let Target::Delete(permit) = target {
             let i = choose|i: int| 0 <= i < log.len() && shows_gone(at, #[trigger] log[i], permit@);
-            assert(shows_gone(at, log[i], permit@) && theirs::<Place>(ask, uuid_of(ask), at, permit@));
+            assert(shows_gone(at, log[i], permit@) && theirs::<Place>(
+                ask,
+                uuid_of(ask),
+                at,
+                permit@,
+            ));
         }
     }
     if let Ok(Answered::Done(sent)) = answer {
