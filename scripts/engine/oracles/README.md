@@ -98,12 +98,17 @@ its grammar unevenly (`where not a` was refused through 1.4.1). `short.toml` hol
 alphabet per construct; the script writes out every sequence of up to `length` of its tokens, up to
 670,000 queries a language, and asks the vendor's parser and the engine about each. One process per
 side reads them line by line: `lines` for `kusto/`, `-` for the Elastic and Lucene runners, and
-`crates/opentide-analysis/examples/verdicts.rs` for ours. All five languages take about three
-minutes, on the nightly.
+`crates/opentide-analysis/examples/verdicts.rs` for ours. These five languages take about three
+minutes, on the nightly. A running Splunk answers about a hundred a second over its REST API, so
+SPL's alphabets are smaller and take about seven. Splunk also refuses what a command does not
+take and what has the wrong type (`eval x=a==b`), which ours does not check yet: a construct with
+`acceptances_only` compares only the queries that Splunk accepts.
 
 ```bash
 python3 scripts/engine/oracles/short.py kql                       # needs dotnet
 python3 scripts/engine/oracles/short.py kuery lucene esql eql     # needs node and java
+eval "$(bash scripts/engine/oracles/splunk/start.sh)"             # needs docker
+python3 scripts/engine/oracles/short.py spl
 ```
 
 A query fails when ours reports a syntax error and the vendor accepts it, or when the vendor refuses

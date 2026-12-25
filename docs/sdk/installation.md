@@ -11,14 +11,14 @@ The library and the command line are one package. Install it with pip:
 # the latest release
 pip install opentide
 # or pin it
-pip install 'opentide==1.5.1'
+pip install 'opentide==1.5.2'
 ```
 
 Pin the version in CI:
 
 ```python
 # pyproject.toml
-dependencies = ["opentide==1.5.1"]
+dependencies = ["opentide==1.5.2"]
 ```
 
 For uv, pipx, crates.io, npm and the binaries, see [Installation](../usage/installation.md).

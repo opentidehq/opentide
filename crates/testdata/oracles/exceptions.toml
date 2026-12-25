@@ -601,3 +601,54 @@ id = "sigma-harfanglab-upper-case-keywords"
 check = "pysigma_stricter"
 reason = "HarfangLab's tenant reads an upper-case `AND` or `OR` between two operands as a keyword (#4206), so the harfanglab dialect reports nothing; pySigma, whose keywords are lower case, refuses the condition (SigmaConditionError). Under the standard dialect both refuse it."
 paths = ["crates/testdata/conformance/sigma/valid/upper-case-keywords.harfanglab.sigma"]
+
+[[spl]]
+id = "spl-short-sort"
+reason = "Kept on purpose. Splunk reads a wildcard in `sort` as a field of that name, and a sign with no field after it as nothing. Neither sorts by what its author meant."
+ours = "rejects"
+short = ['\| sort (.* )?x\*', '\| sort (.* )?-( [,-]|$)']
+
+[[spl]]
+id = "spl-short-no-new-name"
+reason = "Kept on purpose. After `as`, Splunk takes a comma or a bracket for the new name (`rename a as , b`, `stats count as ( )`), and for a field after `by`."
+ours = "rejects"
+short = [
+  '\| rename (?!as ,)(.* )?(?<!(?<!rename )as )as ,',
+  '\b(as|by) \( ',
+]
+
+[[spl]]
+id = "spl-short-where-words"
+reason = "Kept on purpose. Splunk's `where` takes a dangling `NOT` or `AND` for a field (`a = NOT`), and an empty list, which no value is in."
+ours = "rejects"
+short = [
+  '\| where .*= (NOT|AND)\b',
+  '\| where ((NOT )?(NOT|AND) =|AND IN)',
+  '\| where .*IN \( (AND )?\)',
+]
+
+# The first part of a pattern steps over strings, comments and escaped characters.
+[[spl]]
+id = "spl-short-search-nothing"
+reason = "Kept on purpose. Splunk's search skips what asks nothing: empty brackets and lists, a `NOT` with no term, and a comma or an `=` where a term or a value should be."
+ours = "rejects"
+short = [
+  '^([^"\\`]|\\.|"[^"]*"|```[^`]*```)*(\( +\)|(?<!a)\((``````)?\))',
+  '\\a\(\)',
+  'NOT NOT( [,)]|$| OR)',
+  '^(.* )?(NOT|OR|=|\() ,',
+  '^,',
+  ', =(?!=)',
+  '^([^"\\`]|\\.|"[^"]*"|```[^`]*```)*\( *,',
+  '^([^"\\`]|\\.|"[^"]*"|```[^`]*```)*(?<!=)= *,',
+  '\\== *,',
+  '^([^"\\`]|\\.|"[^"]*"|```[^`]*```)*,=(?!=)',
+  '^([^"\\`]|\\.|"[^"]*"|```[^`]*```)*(?<!=)===(?!=)',
+  '^index=i *,,+(a|\\)',
+]
+
+[[spl]]
+id = "spl-short-last-backslash"
+reason = "Kept on purpose. A backslash before the blanks that end a query escapes the first of them. Deploy sends the query without those blanks, and Splunk then refuses it."
+ours = "rejects"
+short = ['(?<!\\)\\(\\\\)* +$']

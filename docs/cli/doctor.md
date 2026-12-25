@@ -14,7 +14,7 @@ opentide doctor
 It prints one line per check, and a fix under the line when something needs doing:
 
 ```text illustrative
-✓ opentide 1.5.1 · opentide_version
+✓ opentide 1.5.2 · opentide_version
 ○ Not checked: --offline · opentide_latest
 ✓ Workspace ./ has .opentide/ (found from the current directory) · workspace
 ✓ 1 configuration file loads · configuration

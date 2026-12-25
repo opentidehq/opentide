@@ -23,7 +23,7 @@ For a finding or failure code, `opentide explain <code>` prints its page.
 The `opentide` command is not on your `PATH`. Activate your virtual environment, or install the package:
 
 ```bash
-pip install 'opentide==1.5.1'
+pip install 'opentide==1.5.2'
 ```
 
 For an agent or editor, point the host at that environment's `opentide` binary ([MCP configuration](../mcp/configuration.md)).

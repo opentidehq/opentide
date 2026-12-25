@@ -60,10 +60,10 @@ Then go to the [quickstart](./quickstart.md), or run `opentide doctor` in a repo
 
 ## Pin a version
 
-In CI, install the version you tested. The latest release is **1.5.1** (24 December 2026); [Releases](./releases.md) lists them all.
+In CI, install the version you tested. The latest release is **1.5.2** (24 December 2026); [Releases](./releases.md) lists them all.
 
 ```bash
-pip install 'opentide==1.5.1'
+pip install 'opentide==1.5.2'
 ```
 
 Every release has the same version number on PyPI, npm and crates.io.
@@ -110,7 +110,7 @@ For macOS and for Linux with glibc. It installs `opentide` and `opentide-lsp` in
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSfLO \
-  https://github.com/opentidehq/opentide/releases/download/v1.5.1/opentide-installer.sh
+  https://github.com/opentidehq/opentide/releases/download/v1.5.2/opentide-installer.sh
 sh opentide-installer.sh
 ```
 
@@ -144,11 +144,11 @@ npx @opentide/opentide --version
 <summary>Verify a downloaded binary yourself</summary>
 
 ```bash
-BASE=https://github.com/opentidehq/opentide/releases/download/v1.5.1
+BASE=https://github.com/opentidehq/opentide/releases/download/v1.5.2
 curl -sSfLO "$BASE/SHA256SUMS"
-curl -sSfLO "$BASE/opentide-v1.5.1-x86_64-unknown-linux-gnu"
+curl -sSfLO "$BASE/opentide-v1.5.2-x86_64-unknown-linux-gnu"
 sha256sum --check --ignore-missing SHA256SUMS
-gh attestation verify opentide-v1.5.1-x86_64-unknown-linux-gnu -R opentidehq/opentide
+gh attestation verify opentide-v1.5.2-x86_64-unknown-linux-gnu -R opentidehq/opentide
 ```
 
 `sha256sum` names each file that matches. `gh attestation verify` checks that opentide's release workflow built the file. It exits `0` when that is true, and prints nothing outside a terminal.

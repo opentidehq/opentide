@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use opentide_compile::exclusions::{self as compiled, Status as Applies, hygiene};
+use opentide_compile::exclusions::{self as compiled, Status as Applies, Takes, hygiene};
 use opentide_compile::rule::Rule;
 use opentide_compile::rule_query::{RuleQuery, rule_queries};
 use opentide_compile::{Owned, plan};
@@ -537,6 +537,23 @@ fn beside_queries(
     Some((row, error))
 }
 
+/// `takes` of a row.
+fn takes_json(takes: &Takes) -> Json {
+    match takes {
+        Takes::Every => Json::object([("kind", Json::str("every"))]),
+        Takes::Keys(fields) => Json::object([
+            ("kind", Json::str("keys")),
+            (
+                "fields",
+                Json::Array(fields.iter().map(Json::str).collect()),
+            ),
+        ]),
+        Takes::None(reason) => {
+            Json::object([("kind", Json::str("none")), ("reason", Json::str(reason))])
+        }
+    }
+}
+
 /// The explanation of `rule` (as `tenant` is sent it) on `platform`, and what
 /// could not be compiled.
 fn explain_platform(
@@ -614,6 +631,15 @@ fn explain_platform(
             ),
         ),
         ("compiles", Json::Bool(refusal.is_none())),
+        (
+            "lands",
+            compiled::lands(platform, rule.block(name))
+                .map_or(Json::Null, |lands| Json::str(lands.as_str())),
+        ),
+        (
+            "takes",
+            takes_json(&compiled::takes(platform, rule.block(name))),
+        ),
         (
             "entries",
             Json::Array(entries.into_iter().map(|(entry, _)| entry).collect()),
@@ -839,6 +865,27 @@ fn platform_lines(platform: &Json) -> Vec<Text> {
         text(platform, "platform"),
         text(platform, "mode")
     ))];
+    match text(platform, "lands") {
+        "rows" => lines.push(Text::plain("  lands on: the rows the query returns")),
+        "events" => lines.push(Text::plain(
+            "  lands on: each event, before the rule groups them",
+        )),
+        _ => {}
+    }
+    if let Some(takes) = platform.get("takes") {
+        let takes = match text(takes, "kind") {
+            "every" => "any entry".to_owned(),
+            "keys" => {
+                let fields: Vec<&str> = items(takes, "fields")
+                    .iter()
+                    .filter_map(Json::as_str)
+                    .collect();
+                format!("only an entry on `{}`", fields.join("`, `"))
+            }
+            _ => format!("no entry: {}", text(takes, "reason")),
+        };
+        lines.push(Text::plain(&format!("  takes: {takes}")));
+    }
     for entry in items(platform, "entries") {
         lines.push(Text::plain(&format!(
             "  {}  {}, {}: {}",

@@ -16,7 +16,7 @@ opentide info
 You get the version, one line per platform, and a count of your objects. A trimmed, illustrative example:
 
 ```text illustrative
-  version  1.5.1
+  version  1.5.2
 platforms  Microsoft Sentinel          enabled · deploy, validate, query, exclusions
            Sysdig Secure               disabled · deploy, exclusions
 ✓ 1 rule · 1 threat · 1 objective · 0 load errors

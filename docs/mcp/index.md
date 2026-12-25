@@ -11,7 +11,7 @@ MCP (Model Context Protocol) is how AI agents and editors call outside tools. op
 ## Quick start
 
 ```bash
-pip install 'opentide==1.5.1'
+pip install 'opentide==1.5.2'
 export OPENTIDE_REPO_ROOT=/path/to/detection-repo
 opentide setup mcp --cursor --yes
 ```

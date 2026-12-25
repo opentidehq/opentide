@@ -644,7 +644,7 @@ Shows one rule's exclusions on one tenant and the query deploy would send, as [`
 | `tenant` | string | Required | The tenant |
 | `platform` | string | `""` | Only this platform |
 
-The answer is `{uuid, rule, tenant, platforms}`. A platform whose entries cannot be compiled has `error`. An unknown rule or tenant gives `{error, code}`.
+The answer is `{uuid, rule, tenant, platforms}`. Read each platform's `lands` and `takes` before you write an entry: they say [where the filter acts and which fields it may use](../cli/exclusions.md#explain). A platform whose entries cannot be compiled has `error`. An unknown rule or tenant gives `{error, code}`.
 
 ## Agent workflows
 

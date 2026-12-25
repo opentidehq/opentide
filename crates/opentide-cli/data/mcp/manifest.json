@@ -511,7 +511,7 @@
     {
       "name": "explain_exclusions",
       "title": "Explain exclusions",
-      "description": "One rule's exclusions on one tenant, and the query deploy would send.\n\nReturns {uuid, rule, tenant, platforms: [{platform, mode, compiles, entries:\n[{name, source, status, expires, reason, owner, filter}], queries: [{label,\nbase, compiled}], note, error}]}. error says why an entry that applies cannot\nbe compiled. To leave expected matches out of a rule, add an exclusion rather\nthan editing its query. Reads the repository only.\n",
+      "description": "One rule's exclusions on one tenant, and the query deploy would send.\n\nReturns {uuid, rule, tenant, platforms: [{platform, mode, compiles, lands,\ntakes, entries: [{name, source, status, expires, reason, owner, filter}],\nqueries: [{label, base, compiled}], note, error}]}. lands is rows or events:\nwhether the filter acts on the rows the query returns or on each event (null\nwhen the block takes no exclusion). takes is {kind: every}, {kind: keys,\nfields} or {kind: none, reason}: read it before writing an entry. error says why an entry that applies cannot\nbe compiled. To leave expected matches out of a rule, add an exclusion rather\nthan editing its query. Reads the repository only.\n",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,

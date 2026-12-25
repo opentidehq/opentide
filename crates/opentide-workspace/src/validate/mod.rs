@@ -23,6 +23,7 @@
 pub mod annotate;
 pub mod backtest;
 pub mod exclusions;
+pub mod lifetime;
 pub mod modified;
 pub(crate) mod names;
 pub mod objects;
@@ -49,6 +50,7 @@ use crate::diagnostic::{ContextValue, Diagnostic, Severity};
 use crate::fs::FileSystem;
 use crate::index::Index;
 use crate::workspace::Workspace;
+pub use lifetime::{BaseRevision, Committed, ReadBase};
 use names::NameGroups;
 use objects::{Graph, ObjectChecks, Subject};
 pub use scope::{Scope, Selection};
@@ -441,11 +443,6 @@ pub struct CompileFailure {
     pub field_path: Vec<String>,
 }
 
-/// The date of the HEAD commit of the checkout at a workspace's root (UTC),
-/// which the host reads (`opentide-compile`'s `git::head_date`): reading a
-/// repository is above this crate. `None` without a checkout or a commit.
-pub type HeadDate = fn(&Path) -> Option<jiff::civil::Date>;
-
 /// The compile check (#660), which the host supplies: the platform compilers
 /// sit above this crate (`opentide-compile`'s `validate::Compilers`, UC-2.2,
 /// #817). What a deploy would compile must compile.
@@ -460,11 +457,10 @@ pub trait CompileCheck: Sync {
         enabled: &BTreeSet<String>,
     ) -> Vec<Vec<CompileFailure>>;
 
-    /// The date of the workspace's HEAD commit (UTC), which an exclusion's
-    /// longest lifetime counts from; `None` (today is used) without a git
-    /// checkout, or for a host that reads none.
-    fn reference_date(&self, ws: &Workspace) -> Option<jiff::civil::Date> {
-        let _ = ws;
+    /// The host's reader of the merge base with the default branch, which
+    /// an exclusion's longest lifetime is judged against; `None` for a host
+    /// that reads no repository.
+    fn read_base(&self) -> Option<ReadBase> {
         None
     }
 
@@ -1917,10 +1913,9 @@ fn prepare(ws: &Workspace, options: &Options<'_>, release: bool) -> Option<Prepa
     }
     graph.exclusions.file = std::sync::Arc::clone(&resolved.exclusions);
     graph.exclusions.sysdig_rule_sources = std::sync::Arc::clone(&resolved.sysdig_rule_sources);
-    graph.exclusions.reference = options
-        .compile_check
-        .and_then(|compile| compile.reference_date(ws))
-        .unwrap_or_else(|| ws.reference_date(graph.exclusions.today));
+    graph.exclusions.base = std::sync::Arc::new(
+        ws.lifetime_base(options.compile_check.and_then(CompileCheck::read_base)),
+    );
     let work = run.work();
     let object_workers = workers(work.len());
     let id_workers = if run.has(Check::IdUniqueness) {
@@ -3456,7 +3451,7 @@ impl Workspace {
         let (enabled, _) = enabled_platforms(resolved.get("platforms"));
         exclusions::Context {
             today,
-            reference: self.reference_date(today),
+            base: std::sync::Arc::new(self.lifetime_base(None)),
             tenants: exclusions::configured_tenants(resolved.get("platforms"), &enabled),
             file: std::sync::Arc::clone(&resolved.exclusions),
             sysdig_rule_sources: std::sync::Arc::clone(&resolved.sysdig_rule_sources),

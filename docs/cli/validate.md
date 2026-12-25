@@ -203,7 +203,7 @@ The `schema` check verifies each rule's [exclusions](../usage/concepts/exclusion
 | `exclusion_targets` | An `exclusions.toml` entry names neither `rules` nor `flags` |
 | `exclusion_unknown_tenant` | `tenants` names a tenant the platform does not configure |
 | `exclusion_missing_expiry` | A tenant entry, or any `exclusions.toml` entry, has no `expires` |
-| `exclusion_lifetime` | `expires` is further away than `max_lifetime` (365 days by default) |
+| `exclusion_lifetime` | An `expires` you add or change is further away than `max_lifetime` (365 days by default) |
 | `exclusion_unsupported` | The platform cannot compile exclusions |
 | `exclusion_adds_alerts` | The rule's form cannot show that the entry only removes alerts |
 | `exclusion_operator_unsupported` | The platform cannot compile this operator or value without case |

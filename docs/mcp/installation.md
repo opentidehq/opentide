@@ -13,7 +13,7 @@ The MCP server is part of the `opentide` package. There is nothing else to insta
 # the latest release
 pip install opentide
 # or pin it
-pip install 'opentide==1.5.1'
+pip install 'opentide==1.5.2'
 ```
 
 ## Write your editor config

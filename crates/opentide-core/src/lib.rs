@@ -5045,7 +5045,7 @@ pub mod codes {
         EXCLUSION_MISSING_EXPIRY = "exclusion_missing_expiry"
             => "A tenant-scoped exclusion, or an entry of `exclusions.toml`, has no `expires`.";
         EXCLUSION_LIFETIME = "exclusion_lifetime"
-            => "An exclusion's `expires` is more than `max_lifetime` (365 days) after the reference date (the HEAD commit's, else today).";
+            => "An added or changed exclusion's `expires` is more than `max_lifetime` (365 days) after the head commit's date.";
         EXCLUSION_EXPIRING = "exclusion_expiring"
             => "An exclusion expires within `warn_before` (14 days).";
         EXCLUSION_EXPIRED = "exclusion_expired"

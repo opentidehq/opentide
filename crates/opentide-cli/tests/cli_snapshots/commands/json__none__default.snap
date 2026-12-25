@@ -5382,6 +5382,21 @@ exit: 0
           ],
           "description": "Why the exclusions that apply cannot be compiled"
         },
+        "lands": {
+          "anyOf": [
+            {
+              "enum": [
+                "rows",
+                "events"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the filter acts: on the rows the query returns, or on each event before the rule groups them; null for a block that takes no exclusion"
+        },
         "mode": {
           "enum": [
             "inline",
@@ -5409,12 +5424,17 @@ exit: 0
             "$ref": "#/$defs/ExclusionsQuery"
           },
           "type": "array"
+        },
+        "takes": {
+          "$ref": "#/$defs/ExclusionsTakes"
         }
       },
       "required": [
         "platform",
         "mode",
         "compiles",
+        "lands",
+        "takes",
         "entries",
         "queries",
         "note",
@@ -5539,6 +5559,64 @@ exit: 0
       ],
       "title": "ExclusionsRemoved",
       "type": "object"
+    },
+    "ExclusionsTakes": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "every",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fields": {
+              "description": "The fields an entry's conditions can be on (Google SecOps: the event variables)",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "keys",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "fields"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "none",
+              "type": "string"
+            },
+            "reason": {
+              "description": "Why the rule takes no entry",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "Which entries the rule takes: any, only one on its keys, or none.",
+      "title": "ExclusionsTakes"
     },
     "ExclusionsTarget": {
       "additionalProperties": false,

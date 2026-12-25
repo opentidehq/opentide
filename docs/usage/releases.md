@@ -7,6 +7,33 @@ description: Public package versions of opentide on PyPI.
 
 Every version of the [`opentide`](https://pypi.org/project/opentide/) package, newest first. Each opens with what it does for you, then the steps to take after upgrading, then what changed, under the same headings every time: Breaking, Added, Changed, Deprecated, Removed, Fixed and Security. Pin a version in CI. [`CHANGELOG.md`](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md) records every change in full; GitHub Releases are tagged `v*` and publish to PyPI.
 
+## 1.5.2 — 25 December 2026
+
+Two rare deploy fixes: a CrowdStrike pull request no longer deletes production's rule to make another, and a disabled Sysdig rule no longer keeps running after a pull request renames it.
+
+**Install**
+
+```bash
+pip install opentide==1.5.2
+export OPENTIDE_REPO_ROOT=/path/to/detection-repo
+opentide validate --strict
+```
+
+**Fixed**
+
+- **CrowdStrike: a pull request never deletes production's rule to make another** ([#4895](https://github.com/opentidehq/opentide/issues/4895)). On a Falcon tenant that `[[tenants]]` names twice, a pull request whose own copy was gone found production's rule by its marker. When the change removed the schedule's `end`, deploy deleted that rule and created it again. It now keeps the rule and its stop, sends the rest, and warns `deployment_state_shard_kept`. The production run creates the rule again after merge.
+- **Sysdig: a pull request that renames a rule again leaves production's rule in its own policies** ([#4941](https://github.com/opentidehq/opentide/issues/4941)). It could put production's rule in a policy that no deployment state recorded, and the rule then went on running after it was disabled.
+
+See the [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md#152--2026-12-25) for every change.
+
+**Links**
+
+- [PyPI](https://pypi.org/project/opentide/1.5.2/)
+- [crates.io](https://crates.io/crates/opentide/1.5.2)
+- [npm](https://www.npmjs.com/package/@opentide/opentide/v/1.5.2)
+- [GitHub Release](https://github.com/opentidehq/opentide/releases/tag/v1.5.2)
+- [CHANGELOG](https://github.com/opentidehq/opentide/blob/development/CHANGELOG.md)
+
 ## 1.5.1 — 24 December 2026
 
 Two fixes: a Sysdig pull request no longer deletes production's rule after repeated renames, and the language server keeps answering under VS Code's optional WASM WASI Core host.

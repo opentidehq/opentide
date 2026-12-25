@@ -314,3 +314,36 @@ fn explain_shows_the_events_of_a_google_secops_rule() {
         );
     }
 }
+
+/// `explain` says where each filter lands and what the rule takes (exclusions,
+/// "What the finding says"), in `--json` and in the text modes.
+#[test]
+fn explain_says_where_the_filter_lands_and_what_the_rule_takes() {
+    let dir = workspace();
+    let report = run(dir.path(), |cx| explain(SCAN, "prod", None, cx));
+    let platforms = items_of(report.outcome.data.get("platforms").unwrap());
+    assert_eq!(
+        platforms[0].get("lands").and_then(Json::as_str),
+        Some("rows")
+    );
+    let takes = |row: &Json| row.get("takes").unwrap().to_compact();
+    assert_eq!(takes(&platforms[0]), r#"{"kind":"every"}"#);
+    // CrowdStrike compiles none here.
+    assert_eq!(platforms[1].get("lands"), Some(&Json::Null));
+    assert!(
+        takes(&platforms[1]).starts_with(r#"{"kind":"none","reason":""#),
+        "{platforms:?}"
+    );
+    // The text modes' lines.
+    let lines = |row: &Json| {
+        super::platform_lines(row)
+            .iter()
+            .map(crate::render::text::Text::as_plain)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert!(lines(&platforms[0]).contains("lands on: the rows the query returns"));
+    assert!(lines(&platforms[0]).contains("takes: any entry"));
+    assert!(!lines(&platforms[1]).contains("lands on"));
+    assert!(lines(&platforms[1]).contains("takes: no entry: "));
+}

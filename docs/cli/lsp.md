@@ -259,8 +259,8 @@ Completion triggers are `|`, space, `:`, `.`, `(`, `,`, `` ` `` and `=`. Signatu
 
 ```json illustrative
 {
-  "host": { "name": "opentide", "version": "1.5.1" },
-  "engine": "1.5.1",
+  "host": { "name": "opentide", "version": "1.5.2" },
+  "engine": "1.5.2",
   "catalog": "models",
   "configurationChecks": true,
   "configurationSchemas": true,

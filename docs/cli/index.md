@@ -9,7 +9,7 @@ icon: Terminal
 `opentide` is the command line you run in your detection repository. Each command has its own page, and `opentide --help` lists them.
 
 ```bash
-pip install 'opentide==1.5.1'
+pip install 'opentide==1.5.2'
 opentide --help
 ```
 
