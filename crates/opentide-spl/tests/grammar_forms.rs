@@ -1099,6 +1099,8 @@ fn a_comma_in_the_where_of_a_command() {
         "index=i [| tstats count where a=\"1\",b=\"2\" by c]",
         "index=i [| tstats count where (a=1,b=2) by c]",
         "index=i [| tstats count where a=f(),b=2 by c]",
+        "index=i [| tstats count where a=1,\"b\"=2 by c]",
+        "index=i [| tstats count where a=1,,\"b\" IN (c) by d]",
     ] {
         assert_eq!(syntax_errors(query), [""; 0], "{query}");
     }
@@ -1107,6 +1109,7 @@ fn a_comma_in_the_where_of_a_command() {
         "index=i [| tstats count where a=1,x IN (b) by c]",
         "index=i [| tstats count where a=1,,b=2 by c]",
         "index=i [| tstats count where a='1',b=2 by c]",
+        "index=i [| tstats count where a=x\\),b=2 by c]",
         "index=i [| inputlookup x where a=1,b=2]",
         "index=i a='x',,b='y'",
     ] {
@@ -1168,6 +1171,9 @@ fn a_parenthesis_after_a_comma_is_told() {
     // A comment before the command's name, and a name no command starts with.
     assert_eq!(at("| ```c``` tstats count where a,TERM(b (c)) d"), Some(41));
     assert_eq!(at("tstats count where a,TERM(b"), Some(25));
+    // In a subsearch the `where` around it says nothing.
+    let nested = "| tstats count where [search a,TERM(b (c)) d) ] by e";
+    assert_eq!(at(nested), Some(44));
 }
 
 /// `transaction` takes a search in parentheses, with all a search has.
@@ -1181,6 +1187,8 @@ fn the_filter_of_a_transaction_is_a_search() {
         "index=i | transaction x STARTSWITH = (a OR TERM(=b))",
         "index=i | transaction x startswith=(x IN (a,b)) endswith=(\"c\")",
         "index=i | transaction x startswith=(a (b)) y | stats count by y",
+        // Its `)` ends the search: what comes after is lexed as an option again.
+        "index=i | transaction x startswith=(a) endswith=eval(b+c>1)",
     ] {
         assert_eq!(syntax_errors(query), [""; 0], "{query}");
     }

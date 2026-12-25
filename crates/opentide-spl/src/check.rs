@@ -832,7 +832,8 @@ fn is_compared(node: &SyntaxNode) -> bool {
     matches!(node.kind(), K::FIELD_VALUE | K::IN_CLAUSE)
 }
 
-/// The comma that glues another comparison to the value of `comparison`, `a=x,b=y`.
+/// The comma that glues another comparison to the value of `comparison`, `a=x,b=y`; none where a
+/// string is after it, which starts a term of its own (`a=x,"b"=y`).
 // unproved(pending #5394)
 fn glued_comparison(comparison: &SyntaxNode) -> Option<SyntaxToken> {
     let comma = comparison
@@ -843,7 +844,8 @@ fn glued_comparison(comparison: &SyntaxNode) -> Option<SyntaxToken> {
     while next.as_ref().is_some_and(|n| n.kind() == K::COMMA) {
         next = next?.next_sibling_or_token();
     }
-    is_compared(next?.as_node()?).then_some(comma)
+    let next = next?.into_node().filter(is_compared)?;
+    (next.first_token()?.kind() != K::STRING_TOKEN).then_some(comma)
 }
 
 /// Whether `expression` is the `where` of a command, which has a comma for a blank unless the command
@@ -913,7 +915,7 @@ fn nested_clause(command: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diag
             !matches!(
                 v.kind(),
                 K::STR | K::TERM_CLAUSE | K::CASE_CLAUSE | K::SUBSEARCH
-            ) && !v.text().to_string().ends_with(')')
+            ) && !v.text().to_string().ends_with("()")
         });
         if open && let Some(comma) = glued_comparison(&term) {
             out.push(Diagnostic::error(
