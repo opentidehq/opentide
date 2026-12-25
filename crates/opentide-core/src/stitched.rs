@@ -85,6 +85,12 @@ pub open spec fn holds(piece: Piece, start: usize, end: usize) -> bool {
     piece.start <= start && start <= end && end <= piece.end
 }
 
+/// The piece that `part`, written next, is.
+pub open spec fn next_piece(of_text: Stitched<'_>, part: Seq<char>, of: Whose) -> Piece {
+    let start = encode_utf8(of_text.text_view()).len();
+    Piece { start: start as usize, end: (start + encode_utf8(part).len()) as usize, of }
+}
+
 /// A text that grows keeps its pieces true.
 proof fn lemma_grown(pieces: Seq<Piece>, text: Seq<u8>, more: Seq<u8>, query: Seq<u8>)
     requires
@@ -241,11 +247,31 @@ impl<'q> Stitched<'q> {
             ).subrange(from as int, to as int),
             r.query_view() == self.query_view(),
             r.pieces_view().len() == self.pieces_view().len() + 1,
+            r.pieces_view().drop_last() == self.pieces_view(),
             r.pieces_view().last().of == Whose::Query(from),
     )]
     pub fn query(self, from: usize, to: usize) -> Self {
         let part = cut(self.query, from, to);
         self.piece(part, Whose::Query(from))
+    }
+
+    /// The query, all of it.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.text_view() == self.text_view() + self.query_view(),
+            r.query_view() == self.query_view(),
+            r.pieces_view() == self.pieces_view().push(
+                next_piece(self, self.query_view(), Whose::Query(0)),
+            ),
+    )]
+    pub fn whole(self) -> Self {
+        let query = self.query;
+        proof! {
+            let bytes = encode_utf8(query@);
+            assert(bytes.subrange(0, bytes.len() as int) =~= bytes);
+        }
+        self.piece(query, Whose::Query(0))
     }
 
     /// `text`, which the entry with this number adds.
@@ -254,8 +280,7 @@ impl<'q> Stitched<'q> {
         ensures
             r.text_view() == self.text_view() + text@,
             r.query_view() == self.query_view(),
-            r.pieces_view().len() == self.pieces_view().len() + 1,
-            r.pieces_view().last().of == Whose::Entry(entry),
+            r.pieces_view() == self.pieces_view().push(next_piece(self, text@, Whose::Entry(entry))),
     )]
     pub fn entry(self, entry: usize, text: &str) -> Self {
         self.piece(text, Whose::Entry(entry))
@@ -273,8 +298,7 @@ impl<'q> Stitched<'q> {
             r.text_view() == self.text_view() + part@,
             encode_utf8(r.text_view()) == encode_utf8(self.text_view()) + encode_utf8(part@),
             r.query_view() == self.query_view(),
-            r.pieces_view().len() == self.pieces_view().len() + 1,
-            r.pieces_view().last().of == of,
+            r.pieces_view() == self.pieces_view().push(next_piece(self, part@, of)),
     )]
     fn piece(self, part: &str, of: Whose) -> Self {
         proof! {
