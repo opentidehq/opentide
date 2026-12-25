@@ -5150,13 +5150,13 @@
   ]
  },
  {
-  "name": "a filter with two conditions has both",
+  "name": "a filter with two conditions is a question to the product",
   "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules: any\n  u:\n    u: admin\n  h:\n    h: cron\n  condition:\n    - not u\n    - not h\n",
   "covers": [
    "filter::filter.condition"
   ],
   "says": "hand",
-  "source": "The conditions of a filter are all added to that of the rule, each with AND.",
+  "source": "No source says how a list of conditions of a filter joins, and pySigma refuses one.",
   "events": [
    {
     "source": "t::c::s",
@@ -5183,8 +5183,27 @@
     }
    }
   ],
+  "environment": {
+   "boxes": {
+    "filter::f": {
+     "cases": [
+      {
+       "args": [
+        {
+         "f": "a",
+         "u": "admin",
+         "h": "x"
+        }
+       ],
+       "gives": true
+      }
+     ],
+     "else": false
+    }
+   }
+  },
   "ids": [
-   "a"
+   "b"
   ]
  },
  {

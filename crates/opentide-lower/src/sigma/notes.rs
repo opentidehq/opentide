@@ -30,9 +30,18 @@ pub(super) fn tell_document(session: &mut Session<'_>, document: &Document) {
     for search in searches {
         tell_search(session, &search.of);
     }
-    for condition in &conditions.of {
-        session.stage(condition.at);
-        tell(session, &condition.expr);
+    // A filter of several conditions is one question, about no one of them: `condition` as a
+    // whole is its stage.
+    match conditions.at {
+        Some(at) if conditions.of.len() > 1 && matches!(document.what, What::Filter(_)) => {
+            session.stage(at);
+        }
+        _ => {
+            for condition in &conditions.of {
+                session.stage(condition.at);
+                tell(session, &condition.expr);
+            }
+        }
     }
 }
 
@@ -141,7 +150,7 @@ enum Has {
 }
 
 /// Says of each search that is not in the module why. An aggregation in a filter is a box in place
-/// of its condition; `filter` says whose they are.
+/// of its condition, and so are several conditions of a filter; `filter` says whose they are.
 fn unused_searches(
     session: &mut Session<'_>,
     searches: &[Search],
@@ -149,7 +158,7 @@ fn unused_searches(
     filter: bool,
 ) {
     let mut has = vec![Has::No; searches.len()];
-    let many = too_many(searches, conditions);
+    let many = too_many(searches, conditions) || filter && conditions.len() != 1;
     for condition in conditions {
         let boxed = many || filter && condition.aggregation.is_some();
         note(searches, &condition.expr, 0, boxed, &mut has);

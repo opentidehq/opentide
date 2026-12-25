@@ -1897,12 +1897,13 @@ pub open spec fn filter_condition(q: Asked, f: Filter, i: int) -> May {
 }
 
 /// What a filter says of an event: its condition, "added with a logical AND" to that of the rule.
+/// No source says how a list of conditions of a filter joins, and pySigma refuses one: that, like
+/// none, is a question to the product.
 pub open spec fn filter_says(q: Asked, f: Filter) -> May {
-    let all = f.conditions.of@;
-    if all.len() == 0 {
-        somebody_says(q, seq![event(q)])
+    if f.conditions.of@.len() == 1 {
+        filter_condition(q, f, 0)
     } else {
-        all_of(Seq::new(all.len(), |i: int| filter_condition(q, f, i)))
+        somebody_says(q, seq![event(q)])
     }
 }
 

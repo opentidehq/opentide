@@ -668,13 +668,19 @@ fn enter(s: &mut Session<'_>, document: &Document, of: &Added<'_>) {
 fn filter(s: &mut Session<'_>, dialect: Dialect, added: &Added<'_>) -> Predicate {
     let of = added.of;
     let all = &of.conditions.of;
-    if all.is_empty() {
+    if all.len() != 1 {
         let at = match of.conditions.at {
             Some(at) => at,
             None => of.at,
         };
+        // None is nothing to go by, and how several join nobody says.
+        let why = if all.is_empty() {
+            Why::Unresolved
+        } else {
+            Why::Unsupported
+        };
         proof_with!(Ghost(dialect));
-        let asked = ask_event(s, &added.name, Why::Unresolved, at);
+        let asked = ask_event(s, &added.name, why, at);
         proof! {
             lemma_comes_wider(
                 asked,
@@ -685,74 +691,27 @@ fn filter(s: &mut Session<'_>, dialect: Dialect, added: &Added<'_>) -> Predicate
         }
         return asked;
     }
-    proof_decl! { let ghost named = s.named(); }
-    let made = conditions(s, dialect, &of.searches, all);
-    let mut out = Vec::with_capacity(made.len());
-    let mut n = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            n <= made.len(),
-            made@.len() == all@.len(),
-            all@ == of.conditions.of@,
-            s.named() == named,
-            forall|i: int|
-                0 <= i < made@.len() ==> comes(
-                    #[trigger] made@[i],
-                    dialect,
-                    condition_say(of.searches@, all@, i),
-                ),
-            out@.len() == n,
-            forall|i: int|
-                0 <= i < out@.len() ==> comes(
-                    #[trigger] out@[i],
-                    dialect,
-                    nth_say(filter_each(*of), i),
-                ),
-        decreases made.len() - n,
-    ))]
-    while n < made.len() {
-        let one = match all[n].aggregation {
-            Some(_) => {
-                proof_with!(Ghost(dialect));
-                let asked = ask_event(s, "aggregation", Why::Unsupported, all[n].at);
-                proof! {
-                    lemma_comes_wider(
-                        asked,
-                        dialect,
-                        product_say("aggregation"@, the_event()),
-                        nth_say(filter_each(*of), n as int),
-                    );
-                }
-                asked
-            }
-            None => {
-                proof_with!(Ghost(dialect), Ghost(condition_say(of.searches@, all@, n as int)));
-                let asked = staged(s, &made[n], &all[n]);
-                proof! {
-                    lemma_comes_wider(
-                        asked,
-                        dialect,
-                        condition_say(of.searches@, all@, n as int),
-                        nth_say(filter_each(*of), n as int),
-                    );
-                }
-                asked
-            }
-        };
-        out.push(one);
-        n += 1;
-    }
-    if out.len() == 1 {
-        proof_decl! { let ghost first = out@[0]; }
-        if let Some(one) = out.pop() {
-            proof! { lemma_filter_one(one, dialect, *of); }
-            return one;
+    let one = &all[0];
+    if one.aggregation.is_some() {
+        proof_with!(Ghost(dialect));
+        let asked = ask_event(s, "aggregation", Why::Unsupported, one.at);
+        proof! {
+            lemma_comes_wider(
+                asked,
+                dialect,
+                product_say("aggregation"@, the_event()),
+                filter_say(*of),
+            );
         }
+        return asked;
     }
-    proof_decl! { let ghost parts = out@; }
-    let r = Predicate::all(out);
-    proof! { lemma_filter_all(r, parts, dialect, *of); }
-    r
+    let made = conditions(s, dialect, &of.searches, all);
+    proof_with!(Ghost(dialect), Ghost(condition_say(of.searches@, all@, 0)));
+    let asked = staged(s, &made[0], one);
+    proof! {
+        lemma_comes_wider(asked, dialect, condition_say(of.searches@, all@, 0), filter_say(*of));
+    }
+    asked
 }
 
 /// A condition of a filter where it is a stage of the text: `seal` wants some node at its place.
@@ -1326,58 +1285,6 @@ proof fn lemma_wrapped(r: Predicate, parts: Seq<Predicate>, dialect: Dialect, sa
         lemma_only_one(outcomes(q, 1, each), f);
     }
     lemma_comes_wider(r, dialect, all_say(1, each), says);
-}
-
-/// What each condition of a filter says, by its place.
-spec fn filter_each(of: Filter) -> Each {
-    |q: Asked, i: int| filter_condition(q, of, i)
-}
-
-/// The one condition of a filter says what the filter says.
-proof fn lemma_filter_one(r: Predicate, dialect: Dialect, of: Filter)
-    requires
-        of.conditions.of@.len() == 1,
-        comes(r, dialect, nth_say(filter_each(of), 0)),
-    ensures
-        comes(r, dialect, filter_say(of)),
-{
-    assert forall|q: Asked, f: Fate<Truth>| #[trigger]
-        nth_say(filter_each(of), 0)(q)(f) implies filter_say(of)(q)(f) by {
-        let may = Seq::new(1, |i: int| filter_condition(q, of, i));
-        lemma_one_of(may, f);
-        assert(filter_says(q, of) == all_of(may));
-    }
-    lemma_comes_wider(r, dialect, nth_say(filter_each(of), 0), filter_say(of));
-}
-
-/// All the conditions of a filter say what the filter says.
-proof fn lemma_filter_all(r: Predicate, parts: Seq<Predicate>, dialect: Dialect, of: Filter)
-    requires
-        parts.len() == of.conditions.of@.len(),
-        parts.len() > 0,
-        forall|i: int|
-            0 <= i < parts.len() ==> comes(
-                #[trigger] parts[i],
-                dialect,
-                nth_say(filter_each(of), i),
-            ),
-        forall|p: means::Predicate| #[trigger]
-            says(r.formal(), p) ==> (p matches means::Predicate::All(ps) && crate::made::each_says(
-                parts,
-                ps,
-            )),
-    ensures
-        comes(r, dialect, filter_say(of)),
-{
-    let each = filter_each(of);
-    lemma_comes_all(r, parts, dialect, each);
-    assert forall|q: Asked, f: Fate<Truth>| #[trigger]
-        all_say(parts.len(), each)(q)(f) implies filter_say(of)(q)(f) by {
-        let may = Seq::new(of.conditions.of@.len(), |i: int| filter_condition(q, of, i));
-        assert(outcomes(q, parts.len(), each) =~= may);
-        assert(filter_says(q, of) == all_of(may));
-    }
-    lemma_comes_wider(r, dialect, all_say(parts.len(), each), filter_say(of));
 }
 
 /// A filter of a rule's source by a predicate of a condition sifts them by what that finds.
