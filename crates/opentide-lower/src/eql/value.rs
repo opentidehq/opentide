@@ -137,13 +137,15 @@ fn number(says: &str) -> Option<Reading> {
     let unsigned = |part: &'_ str| part.strip_prefix(['-', '+']).unwrap_or(part).to_owned();
     let (of, power) = says.split_once(['e', 'E']).unwrap_or((says, "0"));
     let of = unsigned(of);
-    let (whole, part) = of.split_once('.').unwrap_or((&of, "0"));
-    if !digits(whole) || !digits(part) || !digits(&unsigned(power)) {
+    // Java reads `7.` and `.5` too.
+    let (whole, part) = of.split_once('.').unwrap_or((&of, ""));
+    let mantissa = format!("{whole}{part}");
+    if !digits(&mantissa) || !digits(&unsigned(power)) {
         return None;
     }
     let of = match says.parse() {
         Ok(n) => Constant::Int(n),
-        Err(_) => Constant::Real(says.parse().ok()?),
+        Err(_) => Constant::Real(says.parse().ok().filter(|x: &f64| x.is_finite())?),
     };
     Some(Reading::Value(Term::constant(of)))
 }
@@ -394,10 +396,10 @@ mod tests {
 
     #[test]
     fn a_number_is_digits() {
-        for read in ["4624", "-1.5", "+7", "1e3", "2.5E-1"] {
+        for read in ["4624", "-1.5", "+7", "1e3", "2.5E-1", "1.", ".5"] {
             assert!(number(read).is_some(), "{read}");
         }
-        for not in ["", "nan", "0x1", "1.", ".5", "1e", "1.2.3", "--1", "inf"] {
+        for not in ["", ".", "nan", "0x1", "1e", "1.2.3", "--1", "inf", "1e400"] {
             assert!(number(not).is_none(), "{not}");
         }
     }

@@ -18,7 +18,7 @@ source = 'https://www.elastic.co/docs/reference/query-languages/kql and Elastics
 
 [[answer]]
 to = "missing"
-says = 'Every clause is true or false. One of a field without a value is false, and `not` turns that to true. `f:*` asks whether there is a value; `""` is one. The index finds the value of a `constant_keyword` field in every document, also in one that does not have it; a module reads what the document has.'
+says = 'Every clause is true or false. One of a field without a value is false, and `not` turns that to true. `f:*` asks whether there is a value; `""` is one. The index finds the value of a `constant_keyword` field in every document, also in one that does not have it; a module reads what the document has. One that ECS does not index (`event.original`) is taken to be indexed, as the templates of `logs-*` make it.'
 status = "measured"
 source = 'https://www.elastic.co/docs/reference/query-languages/kql#_filter_for_documents_where_a_field_exists and Elasticsearch 9.5.6: `not nope:x` finds every document'
 
@@ -30,7 +30,7 @@ source = 'https://www.elastic.co/docs/reference/query-languages/kql#_querying_ne
 
 [[answer]]
 to = "conversion"
-says = "The index reads a value as one of the field's type: a number, an address or a network of them, a date for all the time it names, a whole number beside a date as milliseconds. One it cannot read fails the search, which is a box here; from `KQL()` an unquoted one that is no number, address or boolean finds nothing. Where a field's type is not known a value is read as each type it is one of (as a time only where it has a month, or is a whole number of milliseconds later than 1973: a year alone is far more often a number), or, for a field cut into words, as words: which of the two is open."
+says = "The index reads a value as one of the field's type: a number, an address or a network of them, a date for all the time it names, an address as the same address however it is written (an event has one of IPv4 as such, and not as the IPv6 address it maps to), a whole number beside a date as milliseconds. One it cannot read fails the search, which is a box here; from `KQL()` an unquoted one that is no number, address or boolean finds nothing. Where a field's type is not known a value is read as each type it is one of (as a time only where it has a month, or is a whole number of milliseconds later than 1973: a year alone is far more often a number), or, for a field cut into words, as words: which of the two is open."
 status = "measured"
 source = 'Kibana 9.5.6 and Elasticsearch 9.5.6: `n:"7"` finds 7, `n:abc` fails with "failed to create query", `ts:"2024-03-06"` finds each time of that day'
 
@@ -60,15 +60,18 @@ source = "Kibana 9.5.6: an empty query is `match_all`"
 
 [[answer]]
 to = "fields"
-says = "`@timestamp` is $time. Where every index named holds ECS documents (`logs-*` and the like), a field of ECS has the type ECS gives it. `_index` and `_id` are of the index and not of the event, and are boxes, as are a field of ECS that holds others and a name with a wildcard. Any other name is taken to be of a field with values of its own, and not of an object or a `flattened` field. A multi-field (`name.keyword`) is a column of its own, which the log has to have."
+says = "`@timestamp` is $time. Where every index named holds ECS documents (`logs-*` and the like), a field of ECS has the type ECS gives it. `_index` and `_id` are of the index and not of the event, and are boxes, as are a field of ECS that holds others and a name with a wildcard. Any other name is taken to be of a field with values of its own, and not of an object, a nested field or a `flattened` one, and a path before `{ }` to be a nested field: Kibana refuses one that is not, and a nested one without `{ }`. A multi-field (`name.keyword`) is a column of its own, which the log has to have."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/ecs/ecs-field-reference and Elasticsearch 9.5.6"
 
 [[answer]]
 to = "words"
-says = "In a field that is cut into words, a word is what Unicode's word boundaries give: letters, digits and `_`, joined by `.`, `'` and `:` between letters and by `.`, `'`, `,` and `;` between digits; `_` alone is none. An unquoted value finds any of its words, a quoted one all of them in a row. A pattern is of one word, and finds none where it has a character that no word has."
+says = "In a field that is cut into words, a word is what Unicode's word boundaries give: letters, digits and `_`, joined by `.`, `'` and `:` between letters and by `.`, `'`, `,` and `;` between digits; `_` alone is none. An unquoted value finds any of its words, a quoted one all of them in a row. A pattern is of one word, and finds none where it has a character that no word has. Case is folded letter by letter, where Elasticsearch gives `İ` and `ſ` lower cases of their own, and three things of its analyzer are not followed: it cuts a word at 255 characters, makes a word of a symbol such as an emoji, and one of each character of a script without spaces."
 status = "measured"
 source = 'https://www.elastic.co/docs/reference/text-analysis/analysis-standard-analyzer and Elasticsearch 9.5.6: `t:foo.b*` finds "foo.bar" and `t:brown-f*` does not find "Brown-fox"; `_analyze` of 400 texts'
+
+# The grammar is that of Kibana 9.6, where `not` within an unquoted value is a
+# word of it; before, the query fails there.
 
 [[open]]
 name = "mapping"
@@ -92,14 +95,14 @@ source = "https://www.elastic.co/docs/reference/query-languages/kql#_combining_m
 [[row]]
 of = "operator"
 names = [":"]
-code = "`eq` with each value the text stands for, `cidr` for a network, all the time a date names, and `word` for a field cut into words. A box for `null`, for a value the type cannot have, for a field that holds others, and for a name with a wildcard, which goes by the fields of the data view."
+code = "`eq` with each value the text stands for, `cidr` for a network, all the time a date names, and `word` for a field cut into words. A box for `null`, for a value the type cannot have, for a `scaled_float`, which the index rounds, for a field that holds others, and for a name with a wildcard, which goes by the fields of the data view."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/kql#_filter_for_documents_that_match_a_value, Kibana 9.5.6 and Elasticsearch 9.5.6"
 
 [[row]]
 of = "operator"
 names = ["*"]
-code = "`present` for `*` alone and else `glob`, whose one wildcard is `*`. Of a `wildcard` field each part between spaces is a pattern of its own, for Kibana sends a `query_string`. In a field cut into words, `word` where the pattern begins or ends one or both, `false` where it has a character no word has, and else a box."
+code = "`present` for `*` alone and else `glob`, whose one wildcard is `*`. Of a `wildcard` field each part between spaces is a pattern of its own, for Kibana sends a `query_string`. In a field cut into words, `word` where the pattern begins or ends one or both, a `regex` of a word else, `false` where it has a character no word has. A box where an escape makes an operator of a word (`foo \\AND b*`)."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/kql#_filter_for_documents_using_wildcards, Kibana 9.5.6 and Elasticsearch 9.5.6: from `KQL()` a `?` in a pattern is a wildcard too and an escaped character is not looked for as itself, which are boxes"
 

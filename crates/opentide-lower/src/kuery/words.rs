@@ -5,32 +5,65 @@
 
 use crate::form::{Op, Predicate, Term};
 use crate::index::{pure, test};
-use crate::words::{Case, Truth, WordPart};
+use crate::words::{Case, Dialect, Span, Truth, WordPart};
 
-/// The words of a text. `None` where it has a character that is not ASCII: which
-/// of those are words of their own is not followed.
+/// What a character is to the analyzer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Is {
+    Letter,
+    Digit,
+    /// `_`, which joins and is no word alone.
+    Under,
+    /// Part of a word between two letters, or two digits: which of them.
+    Joins(bool, bool),
+    /// Never in a word.
+    Apart,
+}
+
+/// `None` for a character that is not followed: whether it is a word of its own,
+/// or how its case folds.
+fn is(c: char) -> Option<Is> {
+    Some(match c {
+        '_' => Is::Under,
+        '.' | '\'' => Is::Joins(true, true),
+        ':' => Is::Joins(true, false),
+        ',' | ';' => Is::Joins(false, true),
+        c if c.is_ascii_digit() => Is::Digit,
+        c if c.is_ascii_alphabetic() => Is::Letter,
+        c if c.is_ascii() => Is::Apart,
+        // Dashes, and the quotes that join nothing.
+        '\u{a0}' | '\u{2010}'..='\u{2015}' | '“' | '”' => Is::Apart,
+        'İ' | 'ı' | 'ſ' => return None,
+        // Latin, Greek and Cyrillic.
+        c if c < '\u{530}' && c.is_alphabetic() => Is::Letter,
+        _ => return None,
+    })
+}
+
+/// The words of a text. `None` where it has a character that is not followed.
 fn cut(text: &str) -> Option<Vec<&str>> {
-    if !text.is_ascii() {
-        return None;
-    }
-    let bytes = text.as_bytes();
-    let within = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    let joins = |at: usize| {
-        let before = at.checked_sub(1).and_then(|n| bytes.get(n));
-        let (Some(before), Some(by), Some(after)) = (before, bytes.get(at), bytes.get(at + 1))
-        else {
-            return false;
-        };
-        before.is_ascii_alphabetic() && after.is_ascii_alphabetic() && b".':".contains(by)
-            || before.is_ascii_digit() && after.is_ascii_digit() && b".',;".contains(by)
+    let of: Option<Vec<(usize, Is)>> = text
+        .char_indices()
+        .map(|(n, c)| Some((n, is(c)?)))
+        .collect();
+    let of = of?;
+    let within = |n: usize| match of.get(n).map(|(_, is)| *is) {
+        Some(Is::Letter | Is::Digit | Is::Under) => true,
+        Some(Is::Joins(letters, digits)) => {
+            let beside = |n: usize| of.get(n).map(|(_, is)| *is);
+            let around = (n.checked_sub(1).and_then(beside), beside(n + 1));
+            letters && around == (Some(Is::Letter), Some(Is::Letter))
+                || digits && around == (Some(Is::Digit), Some(Is::Digit))
+        }
+        _ => false,
     };
     let mut words = Vec::new();
     let mut from = None;
-    for (at, b) in bytes.iter().enumerate() {
-        if within(*b) || joins(at) {
-            from.get_or_insert(at);
+    for (n, (at, _)) in of.iter().enumerate() {
+        if within(n) {
+            from.get_or_insert(*at);
         } else if let Some(from) = from.take() {
-            words.extend(text.get(from..at));
+            words.extend(text.get(from..*at));
         }
     }
     words.extend(from.and_then(|from| text.get(from..)));
@@ -65,25 +98,23 @@ pub fn found(of: &Term, text: &str, row: bool) -> Predicate {
     test(of.again(), op(WordPart::Whole), words)
 }
 
-/// Whether a value has a word. A box: symbols that are words are not followed.
+/// Whether a value has a word.
 pub fn any(of: &Term) -> Predicate {
-    let of = pure(":", vec![of.again(), Term::text("**")]);
-    Predicate::settle(Predicate::truth(of))
+    matches(of, r"[^\W_]")
+}
+
+fn matches(of: &Term, pattern: &str) -> Predicate {
+    let op = Op::Regex(Case::Simple.into(), Dialect::Pcre, "", Span::Part);
+    test(of.again(), op, vec![Term::text(pattern)])
 }
 
 /// Whether a value has a word like a pattern, given as the texts between its
-/// wildcards. `None` where no test says it.
+/// wildcards. `None` where it has a character that is not followed.
 pub fn like(of: &Term, pieces: &[String]) -> Option<Predicate> {
-    let never = |b: u8| b.is_ascii() && !b.is_ascii_alphanumeric() && !b"_.':,;".contains(&b);
-    if pieces.iter().any(|p| p.bytes().any(never)) {
+    let kinds: Option<Vec<Is>> = pieces.iter().flat_map(|p| p.chars()).map(is).collect();
+    if kinds?.contains(&Is::Apart) {
         return Some(Predicate::literal(Truth::False));
     }
-    let one = |piece: &str| {
-        let plain = piece
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_');
-        plain && piece.bytes().any(|b| b != b'_') || cut(piece).is_some_and(|c| c == [piece])
-    };
     let mut parts = pieces.iter().map(String::as_str);
     let (first, last) = (parts.next()?, parts.next_back()?);
     let mut middle = parts.filter(|piece| !piece.is_empty());
@@ -94,9 +125,44 @@ pub fn like(of: &Term, pieces: &[String]) -> Option<Predicate> {
         ("", Some(piece), "") if middle.next().is_none() => {
             (piece, Op::Contains(Case::Simple.into()))
         }
-        _ => return None,
+        _ => return Some(matches(of, &word(pieces))),
     };
-    one(what).then(|| test(of.again(), op, vec![Term::text(what)]))
+    if cut(what).is_some_and(|words| words == [what]) {
+        return Some(test(of.again(), op, vec![Term::text(what)]));
+    }
+    Some(matches(of, &word(pieces)))
+}
+
+/// A regular expression of a word like a pattern, for where a part of the pattern
+/// is no word by itself: `.exe` is in the word `a.exe` and not in `1.exe`.
+fn word(pieces: &[String]) -> String {
+    const JOINT: &str = r"(?<=[^\W\d_])[.:'’·](?=[^\W\d_])|(?<=\d)[.,;'’](?=\d)";
+    // It begins where no word goes on, and has a letter or digit.
+    let mut out = format!(
+        r"(?<!\w)(?!(?<=[^\W\d_][.:'’·])(?=[^\W\d_])|(?<=\d[.,;'’])(?=\d))(?=(?:\w|{JOINT})*[^\W_])"
+    );
+    for (n, piece) in pieces.iter().enumerate() {
+        if n > 0 {
+            out.push_str(&format!(r"(?:\w|{JOINT})*"));
+        }
+        for c in piece.chars() {
+            match is(c) {
+                Some(Is::Joins(letters, digits)) => {
+                    let mut ways = Vec::new();
+                    if letters {
+                        ways.push(format!(r"(?<=[^\W\d_])\{c}(?=[^\W\d_])"));
+                    }
+                    if digits {
+                        ways.push(format!(r"(?<=\d)\{c}(?=\d)"));
+                    }
+                    out.push_str(&format!("(?:{})", ways.join("|")));
+                }
+                _ => out.push(c),
+            }
+        }
+    }
+    out.push_str(&format!(r"(?!\w|{JOINT})"));
+    out
 }
 
 #[cfg(test)]
@@ -119,6 +185,7 @@ mod tests {
         ] {
             assert_eq!(cut(text), Some(words), "{text}");
         }
-        assert_eq!(cut("é"), None);
+        assert_eq!(cut("été – x"), Some(vec!["été", "x"]));
+        assert_eq!(cut("日本"), None);
     }
 }

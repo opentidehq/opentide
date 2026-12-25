@@ -1,12 +1,10 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-851 queries: 414 with neither, 47 with a box, 436 with an open value
+851 queries: 414 with neither, 13 with a box, 436 with an open value
    436  open kuery:mapping
-    33  box : (unsupported)
      8  box fields (unsupported)
      3  box >= (unsupported)
      3  open kuery:version
      2  box > (unsupported)
      1  box <= (unsupported)
-     1  box match_phrase (unsupported)

@@ -132,6 +132,8 @@ enum Mapped {
     Value(Ty, bool),
     /// Cut into words.
     Words,
+    /// A number that the index rounds.
+    Rounded,
     /// Several fields, or one this lowering does not read.
     Other,
     /// Nobody says.
@@ -200,7 +202,7 @@ impl Lower<'_, '_> {
 
     /// `path:{ … }`: one element of the path meets all of it.
     fn nested(&self, path: &Written, of: &Part, within: Option<Within<'_>>) -> Predicate {
-        let Some(name) = path.text() else {
+        let Some(name) = self.named(path) else {
             // The connectives in it have to be kept.
             let of = Term::bool(self.clause(of, within));
             return boxed("nested", vec![Term::text(&path.pieces.join("*")), of]);
@@ -215,6 +217,13 @@ impl Lower<'_, '_> {
         };
         let meets = self.clause(of, Some(inner));
         Predicate::settle(Predicate::some(field.of, &element, meets))
+    }
+
+    /// The one field that a name is of. Elasticsearch reads a name with escapes in
+    /// ways of its own.
+    fn named<'n>(&self, name: &'n Written) -> Option<&'n str> {
+        let odd = self.reader == Reader::Elasticsearch && name.escaped;
+        name.text().filter(|text| !odd && !text.is_empty())
     }
 
     fn field(&self, name: &str, within: Option<Within<'_>>) -> Field {
@@ -259,6 +268,7 @@ impl Lower<'_, '_> {
         };
         match field.type_name.as_str() {
             "text" | "match_only_text" => Mapped::Words,
+            "scaled_float" => Mapped::Rounded,
             "wildcard" | "constant_keyword" => Mapped::Value(Ty::Text, true),
             other => match Ty::mapped(other) {
                 Ty::Other | Ty::Unknown => Mapped::Other,
@@ -276,20 +286,24 @@ impl Lower<'_, '_> {
     ) -> Predicate {
         let any = !value.quoted && value.is_any();
         let written = value.pieces.join("*");
+        let kibana = self.reader == Reader::Kibana;
+        let one = value.pieces.len() == 2 && (within.is_none() || !kibana);
         let Some(name) = name.filter(|name| !name.is_any()) else {
-            // Any field has it, whatever it is.
-            return if any {
+            // Any field has it, whatever it is. In a group Kibana asks for a field
+            // by the name of `null`.
+            return if any && one {
                 Predicate::literal(Truth::True)
             } else {
                 boxed("multi_match", vec![Term::row(), Term::text(&written)])
             };
         };
-        let Some(field) = name.text() else {
+        let Some(field) = self.named(name) else {
             let args = vec![Term::text(&name.pieces.join("*")), Term::text(&written)];
             return boxed("fields", args);
         };
         let field = self.field(field, within);
-        if let Mapped::Other = field.mapped {
+        if matches!(field.mapped, Mapped::Other) || matches!(field.mapped, Mapped::Rounded) && !any
+        {
             return boxed(":", vec![field.of, Term::text(&written)]);
         }
         if any {
@@ -309,7 +323,6 @@ impl Lower<'_, '_> {
         let Some(text) = value.text() else {
             return self.pattern(&field, value);
         };
-        let kibana = self.reader == Reader::Kibana;
         if text == "null" && !value.quoted && kibana {
             // Elasticsearch refuses what Kibana makes of it, for most types.
             return boxed(":", vec![field.of, Literal::Null.term()]);
@@ -319,6 +332,10 @@ impl Lower<'_, '_> {
             Mapped::Words => words(),
             Mapped::Value(ty, _) => {
                 let (literal, mut readings) = self.literal(text, value.quoted, ty);
+                if matches!(ty, Ty::Int | Ty::Long) && beyond(text) {
+                    // No whole number is.
+                    return Predicate::literal(Truth::False);
+                }
                 if !kibana && !value.quoted && never(text, ty) {
                     readings.retain(|r| !matches!(r, Reading::Unread));
                 }
@@ -335,7 +352,7 @@ impl Lower<'_, '_> {
     /// What a value stands for beside a field of a type.
     fn literal(&self, text: &str, quoted: bool, ty: Ty) -> (Literal, Vec<Reading>) {
         let millis = || {
-            let digits = text.len() > 4 && !text.starts_with(['0', '+']);
+            let digits = text.trim_start_matches('-').len() > 4 && !text.starts_with(['0', '+']);
             text.parse().ok().filter(|_| digits).map(Literal::Int)
         };
         let is = match text {
@@ -343,11 +360,21 @@ impl Lower<'_, '_> {
             _ if matches!(ty, Ty::Time | Ty::Unknown) => {
                 millis().unwrap_or_else(|| Literal::Text(text.to_owned()))
             }
+            _ if matches!(ty, Ty::Int | Ty::Long) => {
+                // A whole number with its fraction: as a real it may be another.
+                let whole = text
+                    .split_once('.')
+                    .filter(|(_, part)| !part.is_empty() && part.bytes().all(|b| b == b'0'));
+                let whole = whole.and_then(|(whole, _)| whole.parse().ok());
+                whole.map_or_else(|| Literal::Text(text.to_owned()), Literal::Int)
+            }
             _ => Literal::Text(text.to_owned()),
         };
         let readings = match (&is, ty) {
             // No number is `true`, and Elasticsearch refuses to look for one.
             (Literal::Bool(_), Ty::Int | Ty::Long | Ty::Double) => vec![Reading::Unread],
+            // Elasticsearch refuses some networks, and reads others in its own way.
+            (Literal::Text(text), Ty::Ip) if odd_network(text) => vec![Reading::Unread],
             _ => is.beside(ty),
         };
         (is, readings)
@@ -358,9 +385,8 @@ impl Lower<'_, '_> {
         let written = value.pieces.join("*");
         let asked = || boxed(":", vec![field.of.again(), Term::text(&written)]);
         let globs: Vec<String> = value.pieces.iter().map(|p| literally(p)).collect();
-        let strange = |c: char| "?*\\():<>\"{}".contains(c);
-        if self.reader == Reader::Elasticsearch && value.pieces.iter().any(|p| p.contains(strange))
-        {
+        let strange = value.escaped || value.pieces.iter().any(|p| p.contains('?'));
+        if self.reader == Reader::Elasticsearch && strange {
             // Its wildcards are `?` too, and it does not look for a character that
             // is escaped as itself.
             return asked();
@@ -376,7 +402,16 @@ impl Lower<'_, '_> {
             each.map_or_else(asked, any_of)
         };
         // Another field than a `keyword` one is asked for each word of the pattern.
-        let spaced = value.pieces.iter().any(|p| p.contains(char::is_whitespace));
+        let spaced = value.pieces.iter().any(|p| p.contains(blank));
+        // An operator there, which an escape lets through: `foo \AND b*`.
+        let operator = |chunk: &Vec<String>| {
+            let words = ["and", "or", "not"];
+            matches!(chunk.as_slice(), [only] if words.iter().any(|w| only.eq_ignore_ascii_case(w)))
+        };
+        let operators = chunks.len() > 1 && chunks.iter().any(operator);
+        let each = |of: &dyn Fn(&[String]) -> Option<Predicate>| {
+            if operators { asked() } else { each(of) }
+        };
         let apart = || {
             each(&|chunk| {
                 let glob: Vec<String> = chunk.iter().map(|p| literally(p)).collect();
@@ -417,7 +452,7 @@ impl Lower<'_, '_> {
         within: Option<Within<'_>>,
     ) -> Predicate {
         let written = value.pieces.join("*");
-        let (Some(name), Some(text)) = (name.text(), value.text()) else {
+        let (Some(name), Some(text)) = (self.named(name), value.text()) else {
             let name = Term::text(&name.pieces.join("*"));
             return boxed(order.sign(), vec![name, Term::text(&written)]);
         };
@@ -428,15 +463,21 @@ impl Lower<'_, '_> {
             let (literal, readings) = self.literal(text, value.quoted, ty);
             ordered(&field.val(ty), order, &literal, readings, &version)
         };
+        if text == "null" && !value.quoted && self.reader == Reader::Kibana {
+            // A range without an end, which every value is in.
+            return asked();
+        }
         match field.mapped {
             // A `wildcard` field leaves out the bound itself.
             Mapped::Value(Ty::Text, true) if !text.is_ascii() => asked(),
+            // One past the numbers of its type fails the search.
+            Mapped::Value(Ty::Int | Ty::Long, _) if beyond(text) => asked(),
             Mapped::Value(ty, _) => compared(ty),
             Mapped::Unknown => {
                 let why = self.unknown("mapping", &field.name);
                 Predicate::open(&why, compared(Ty::Unknown), asked())
             }
-            Mapped::Words | Mapped::Other => asked(),
+            Mapped::Words | Mapped::Rounded | Mapped::Other => asked(),
         }
     }
 }
@@ -449,9 +490,39 @@ fn never(text: &str, ty: Ty) -> bool {
         Ty::Int | Ty::Long | Ty::Double => {
             text.starts_with(char::is_alphabetic) && !matches!(text, "NaN" | "Infinity")
         }
-        Ty::Bool | Ty::Ip => true,
+        Ty::Bool => true,
+        Ty::Ip => !text.contains(['/', '%']),
         _ => false,
     }
+}
+
+/// Whether a number is past those of 64 bits.
+fn beyond(text: &str) -> bool {
+    const PAST: f64 = 9_223_372_036_854_775_808.0;
+    let digits = text.ends_with(|c: char| c.is_ascii_digit() || c == '.');
+    let of = text.parse::<f64>().ok().filter(|_| digits);
+    of.is_some_and(|of| !(-PAST..PAST).contains(&of))
+        || text.parse::<i64>().is_err() && of == Some(-PAST)
+}
+
+/// Whether a network is of IPv4 addresses as IPv6 ones, or has a length that is
+/// not written plainly or is too long.
+fn odd_network(text: &str) -> bool {
+    text.split_once('/').is_some_and(|(at, length)| {
+        let four = !at.contains(':');
+        let plain = length
+            .parse::<u8>()
+            .is_ok_and(|n| n.to_string() == length && n <= if four { 32 } else { 128 });
+        let mapped = at
+            .parse::<std::net::Ipv6Addr>()
+            .is_ok_and(|at| at.to_ipv4_mapped().is_some());
+        !plain || mapped
+    })
+}
+
+/// What parts the words of a pattern.
+const fn blank(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{3000}')
 }
 
 /// A text in a pattern whose only wildcard is `*`.
@@ -469,7 +540,7 @@ fn chunks(pieces: &[String]) -> Vec<Vec<String>> {
             chunk.push(String::new());
         }
         for c in piece.chars() {
-            if c.is_whitespace() {
+            if blank(c) {
                 all.push(vec![String::new()]);
             } else if let Some(part) = all.last_mut().and_then(|chunk| chunk.last_mut()) {
                 part.push(c);

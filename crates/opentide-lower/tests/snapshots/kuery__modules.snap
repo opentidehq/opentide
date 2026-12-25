@@ -31,7 +31,7 @@ s:foo*
 
 ## s:f*r
 s:f*r
-{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,5],"id":"kuery:mapping:s","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"s"},"values":[{"const":"f*r"}],"wildcards":"*"},{"settle":{"truth":{"args":[{"field":"s"},{"const":"f*r"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,5],"id":"kuery:mapping:s","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"s"},"values":[{"const":"f*r"}],"wildcards":"*"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"s"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])f(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*r(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
 ## s:"foo*"
 s:"foo*"
@@ -47,7 +47,7 @@ s:*
 
 ## s:**
 s:**
-{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"id":"kuery:mapping:s","open":[{"present":{"field":"s"}},{"settle":{"truth":{"args":[{"field":"s"},{"const":"**"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"id":"kuery:mapping:s","open":[{"present":{"field":"s"}},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"s"},"values":[{"const":"[^\\W_]"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
 ## s:""
 s:""
@@ -209,6 +209,10 @@ t:QU*
 t:*ck
 {"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,5],"id":"kuery:mapping:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"*ck"}],"wildcards":"*"},{"case":"simple","missing":false,"op":"word","part":"suffix","test":{"field":"t"},"tokenizer":"uax29","values":[{"const":"ck"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
+## t:qu*k
+t:qu*k
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,6],"id":"kuery:mapping:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"qu*k"}],"wildcards":"*"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"t"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])qu(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*k(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
 ## t:quick b*
 t:quick b*
 {"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"id":"kuery:mapping:t","open":[{"id":"kuery:patterns:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"quick b*"}],"wildcards":"*"},{"any":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"quick"}],"wildcards":"*"},{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"b*"}],"wildcards":"*"}]}],"reason":"The index says whether the field is a `keyword` one, whose value is asked for the whole pattern, or a `wildcard` one, whose value is asked for each part of it between spaces, and nobody gave its mapping."},{"any":[{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"t"},"tokenizer":"uax29","values":[{"const":"quick"}]},{"case":"simple","missing":false,"op":"word","part":"prefix","test":{"field":"t"},"tokenizer":"uax29","values":[{"const":"b"}]}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
@@ -248,6 +252,14 @@ t:10
 ## t:STRASSE
 t:STRASSE
 {"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,9],"id":"kuery:mapping:t","open":[{"missing":false,"op":"eq","test":{"field":"t"},"values":[{"const":"STRASSE"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"t"},"tokenizer":"uax29","values":[{"const":"STRASSE"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## t:straße
+t:straße
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,9],"id":"kuery:mapping:t","open":[{"missing":false,"op":"eq","test":{"field":"t"},"values":[{"const":"straße"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"t"},"tokenizer":"uax29","values":[{"const":"straße"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## t:é
+t:é
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"id":"kuery:mapping:t","open":[{"missing":false,"op":"eq","test":{"field":"t"},"values":[{"const":"é"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"t"},"tokenizer":"uax29","values":[{"const":"é"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
 ## mt:quick fox
 mt:quick fox
@@ -295,7 +307,7 @@ v:"1.10.0"
 
 ## v:1.*
 v:1.*
-{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,5],"id":"kuery:mapping:v","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"v"},"values":[{"const":"1.*"}],"wildcards":"*"},{"settle":{"truth":{"args":[{"field":"v"},{"const":"1.*"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,5],"id":"kuery:mapping:v","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"v"},"values":[{"const":"1.*"}],"wildcards":"*"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"v"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])1(?:(?<=[^\\W\\d_])\\.(?=[^\\W\\d_])|(?<=\\d)\\.(?=\\d))(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
 ## s > "foo"
 s > "foo"
@@ -491,7 +503,7 @@ s2:a\*b?c
 
 ## s2:a*c
 s2:a*c
-{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,6],"id":"kuery:mapping:s2","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"s2"},"values":[{"const":"a*c"}],"wildcards":"*"},{"settle":{"truth":{"args":[{"field":"s2"},{"const":"a*c"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,6],"id":"kuery:mapping:s2","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"s2"},"values":[{"const":"a*c"}],"wildcards":"*"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"s2"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])a(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*c(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
 ## s2:a\*b*
 s2:a\*b*
@@ -511,15 +523,15 @@ s2:a?b?c
 
 ## s:straße\nline
 s:straße\nline
-{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,15],"id":"kuery:mapping:s","open":[{"missing":false,"op":"eq","test":{"field":"s"},"values":[{"const":"straße\nline"}]},{"settle":{"truth":{"args":[{"field":"s"},{"const":"straße\nline"}],"box":"match","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,15],"id":"kuery:mapping:s","open":[{"missing":false,"op":"eq","test":{"field":"s"},"values":[{"const":"straße\nline"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"s"},"tokenizer":"uax29","values":[{"const":"straße"},{"const":"line"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
 ## s:"straße\nline"
 s:"straße\nline"
-{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,17],"id":"kuery:mapping:s","open":[{"missing":false,"op":"eq","test":{"field":"s"},"values":[{"const":"straße\nline"}]},{"settle":{"truth":{"args":[{"field":"s"},{"const":"straße\nline"}],"box":"match_phrase","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,17],"id":"kuery:mapping:s","open":[{"missing":false,"op":"eq","test":{"field":"s"},"values":[{"const":"straße\nline"}]},{"case":"simple","missing":false,"op":"word","part":"phrase","test":{"field":"s"},"tokenizer":"uax29","values":[{"const":"straße line"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
 ## s:st*ne
 s:st*ne
-{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"id":"kuery:mapping:s","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"s"},"values":[{"const":"st*ne"}],"wildcards":"*"},{"settle":{"truth":{"args":[{"field":"s"},{"const":"st*ne"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"id":"kuery:mapping:s","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"s"},"values":[{"const":"st*ne"}],"wildcards":"*"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"s"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])st(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*ne(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
 ## s:st*
 s:st*
@@ -609,6 +621,10 @@ t:qui* zebra
 t:"qui*"
 {"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,8],"id":"kuery:mapping:t","open":[{"missing":false,"op":"eq","test":{"field":"t"},"values":[{"const":"qui*"}]},{"case":"simple","missing":false,"op":"word","part":"phrase","test":{"field":"t"},"tokenizer":"uax29","values":[{"const":"qui"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
+## mt:qu*k b*n
+mt:qu*k b*n
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,11],"id":"kuery:mapping:mt","open":[{"id":"kuery:patterns:mt","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"mt"},"values":[{"const":"qu*k b*n"}],"wildcards":"*"},{"any":[{"case":"exact","missing":false,"op":"glob","test":{"field":"mt"},"values":[{"const":"qu*k"}],"wildcards":"*"},{"case":"exact","missing":false,"op":"glob","test":{"field":"mt"},"values":[{"const":"b*n"}],"wildcards":"*"}]}],"reason":"The index says whether the field is a `keyword` one, whose value is asked for the whole pattern, or a `wildcard` one, whose value is asked for each part of it between spaces, and nobody gave its mapping."},{"any":[{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"mt"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])qu(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*k(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"mt"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])b(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*n(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
 ## s:null*
 s:null*
 {"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"id":"kuery:mapping:s","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"s"},"values":[{"const":"null*"}],"wildcards":"*"},{"case":"simple","missing":false,"op":"word","part":"prefix","test":{"field":"s"},"tokenizer":"uax29","values":[{"const":"null"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
@@ -632,6 +648,14 @@ t:*-fox
 ## t:foo_*
 t:foo_*
 {"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"id":"kuery:mapping:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"foo_*"}],"wildcards":"*"},{"case":"simple","missing":false,"op":"word","part":"prefix","test":{"field":"t"},"tokenizer":"uax29","values":[{"const":"foo_"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## t:brown*fox
+t:brown*fox
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,11],"id":"kuery:mapping:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"brown*fox"}],"wildcards":"*"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"t"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])brown(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*fox(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## x:t*k
+x:t*k
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,5],"id":"kuery:mapping:x","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"x"},"values":[{"const":"t*k"}],"wildcards":"*"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"x"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])t(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*k(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
 ## nn:{ c:x }
 nn:{ c:x }
@@ -849,6 +873,14 @@ t:"foo_bar foo.bar"
 t:"bar foo"
 {"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,11],"id":"kuery:mapping:t","open":[{"missing":false,"op":"eq","test":{"field":"t"},"values":[{"const":"bar foo"}]},{"case":"simple","missing":false,"op":"word","part":"phrase","test":{"field":"t"},"tokenizer":"uax29","values":[{"const":"bar foo"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
+## t:STRAßE
+t:STRAßE
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,9],"id":"kuery:mapping:t","open":[{"missing":false,"op":"eq","test":{"field":"t"},"values":[{"const":"STRAßE"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"t"},"tokenizer":"uax29","values":[{"const":"STRAßE"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## t:É
+t:É
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"id":"kuery:mapping:t","open":[{"missing":false,"op":"eq","test":{"field":"t"},"values":[{"const":"É"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"t"},"tokenizer":"uax29","values":[{"const":"É"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
 ## t:!!!
 t:!!!
 {"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,5],"id":"kuery:mapping:t","open":[{"missing":false,"op":"eq","test":{"field":"t"},"values":[{"const":"!!!"}]},{"lit":false}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
@@ -888,6 +920,18 @@ t:quick.b*
 ## t:foo.b*
 t:foo.b*
 {"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,8],"id":"kuery:mapping:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"foo.b*"}],"wildcards":"*"},{"case":"simple","missing":false,"op":"word","part":"prefix","test":{"field":"t"},"tokenizer":"uax29","values":[{"const":"foo.b"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## t:foo.*
+t:foo.*
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"id":"kuery:mapping:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"foo.*"}],"wildcards":"*"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"t"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])foo(?:(?<=[^\\W\\d_])\\.(?=[^\\W\\d_])|(?<=\\d)\\.(?=\\d))(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## t:*.bar
+t:*.bar
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"id":"kuery:mapping:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"*.bar"}],"wildcards":"*"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"t"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*(?:(?<=[^\\W\\d_])\\.(?=[^\\W\\d_])|(?<=\\d)\\.(?=\\d))bar(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## t:f*r
+t:f*r
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,5],"id":"kuery:mapping:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"f*r"}],"wildcards":"*"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"t"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])f(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*r(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
 ## t:10.0*
 t:10.0*
@@ -940,6 +984,62 @@ s:f*\*o*
 ## ck:c*
 ck:c*
 {"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,5],"id":"kuery:mapping:ck","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"ck"},"values":[{"const":"c*"}],"wildcards":"*"},{"case":"simple","missing":false,"op":"word","part":"prefix","test":{"field":"ck"},"tokenizer":"uax29","values":[{"const":"c"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## t:*.b*
+t:*.b*
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,6],"id":"kuery:mapping:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"*.b*"}],"wildcards":"*"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"t"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*(?:(?<=[^\\W\\d_])\\.(?=[^\\W\\d_])|(?<=\\d)\\.(?=\\d))b(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## t:*.1
+t:*.1
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,5],"id":"kuery:mapping:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"*.1"}],"wildcards":"*"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"t"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*(?:(?<=[^\\W\\d_])\\.(?=[^\\W\\d_])|(?<=\\d)\\.(?=\\d))1(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## t:qu*k b*n
+t:qu*k b*n
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"id":"kuery:mapping:t","open":[{"id":"kuery:patterns:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"qu*k b*n"}],"wildcards":"*"},{"any":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"qu*k"}],"wildcards":"*"},{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"b*n"}],"wildcards":"*"}]}],"reason":"The index says whether the field is a `keyword` one, whose value is asked for the whole pattern, or a `wildcard` one, whose value is asked for each part of it between spaces, and nobody gave its mapping."},{"any":[{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"t"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])qu(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*k(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"t"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])b(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*n(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## t:*foo*bar*
+t:*foo*bar*
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,11],"id":"kuery:mapping:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"*foo*bar*"}],"wildcards":"*"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"t"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*foo(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*bar(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## s:foo \AND b*
+s:foo \AND b*
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,13],"id":"kuery:mapping:s","open":[{"id":"kuery:patterns:s","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"s"},"values":[{"const":"foo AND b*"}],"wildcards":"*"},{"settle":{"truth":{"args":[{"field":"s"},{"const":"foo AND b*"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field is a `keyword` one, whose value is asked for the whole pattern, or a `wildcard` one, whose value is asked for each part of it between spaces, and nobody gave its mapping."},{"settle":{"truth":{"args":[{"field":"s"},{"const":"foo AND b*"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## n:.5
+n:.5
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"id":"kuery:mapping:n","open":[{"missing":false,"op":"eq","test":{"field":"n"},"values":[{"const":".5"},{"const":0.5,"type":"real"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"n"},"tokenizer":"uax29","values":[{"const":"5"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## n > -.5
+n > -.5
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"id":"kuery:mapping:n","open":[{"any":[{"missing":false,"op":"gt","test":{"field":"n"},"values":[{"const":"-.5"}]},{"missing":false,"op":"gt","test":{"field":"n"},"values":[{"const":-0.5,"type":"real"}]}]},{"settle":{"truth":{"args":[{"field":"n"},{"const":"-.5"}],"box":">","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## n:7.
+n:7.
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"id":"kuery:mapping:n","open":[{"missing":false,"op":"eq","test":{"field":"n"},"values":[{"const":"7."},{"const":7.0,"type":"real"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"n"},"tokenizer":"uax29","values":[{"const":"7"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## d > 2.
+d > 2.
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,6],"id":"kuery:mapping:d","open":[{"any":[{"missing":false,"op":"gt","test":{"field":"d"},"values":[{"const":"2."}]},{"missing":false,"op":"gt","test":{"field":"d"},"values":[{"const":2.0,"type":"real"}]}]},{"settle":{"truth":{"args":[{"field":"d"},{"const":"2."}],"box":">","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## n:1e400
+n:1e400
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"id":"kuery:mapping:n","open":[{"missing":false,"op":"eq","test":{"field":"n"},"values":[{"const":"1e400"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"n"},"tokenizer":"uax29","values":[{"const":"1e400"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## ts:"-1000"
+ts:"-1000"
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"id":"kuery:mapping:ts","open":[{"missing":false,"op":"eq","test":{"field":"ts"},"values":[{"const":"-1000"},{"const":-1000}]},{"case":"simple","missing":false,"op":"word","part":"phrase","test":{"field":"ts"},"tokenizer":"uax29","values":[{"const":"1000"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## n:9007199254740993.0
+n:9007199254740993.0
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,20],"id":"kuery:mapping:n","open":[{"missing":false,"op":"eq","test":{"field":"n"},"values":[{"const":"9007199254740993.0"},{"const":9007199254740992.0,"type":"real"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"n"},"tokenizer":"uax29","values":[{"const":"9007199254740993.0"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## n:9223372036854775808
+n:9223372036854775808
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,21],"id":"kuery:mapping:n","open":[{"missing":false,"op":"eq","test":{"field":"n"},"values":[{"const":"9223372036854775808"},{"const":9.223372036854776e+18,"type":"real"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"n"},"tokenizer":"uax29","values":[{"const":"9223372036854775808"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## not:foo
+not:foo
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"id":"kuery:mapping:not","open":[{"missing":false,"op":"eq","test":{"field":"not"},"values":[{"const":"foo"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"not"},"tokenizer":"uax29","values":[{"const":"foo"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
 ## 
 
@@ -1005,6 +1105,10 @@ t:Quick
 t:qu*
 {"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,5],"id":"kuery:mapping:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"qu*"}],"wildcards":"*"},{"case":"simple","missing":false,"op":"word","part":"prefix","test":{"field":"t"},"tokenizer":"uax29","values":[{"const":"qu"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
+## t:qu*k by Elasticsearch
+t:qu*k
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,6],"id":"kuery:mapping:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"qu*k"}],"wildcards":"*"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"t"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])qu(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*k(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
 ## t:quick b* by Elasticsearch
 t:quick b*
 {"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"id":"kuery:mapping:t","open":[{"id":"kuery:patterns:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"quick b*"}],"wildcards":"*"},{"any":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"quick"}],"wildcards":"*"},{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"b*"}],"wildcards":"*"}]}],"reason":"The index says whether the field is a `keyword` one, whose value is asked for the whole pattern, or a `wildcard` one, whose value is asked for each part of it between spaces, and nobody gave its mapping."},{"any":[{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"t"},"tokenizer":"uax29","values":[{"const":"quick"}]},{"case":"simple","missing":false,"op":"word","part":"prefix","test":{"field":"t"},"tokenizer":"uax29","values":[{"const":"b"}]}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
@@ -1020,6 +1124,14 @@ t:10.0.0.1
 ## t:10 by Elasticsearch
 t:10
 {"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"id":"kuery:mapping:t","open":[{"missing":false,"op":"eq","test":{"field":"t"},"values":[{"const":"10"},{"const":10}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"t"},"tokenizer":"uax29","values":[{"const":"10"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## t:straße by Elasticsearch
+t:straße
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,9],"id":"kuery:mapping:t","open":[{"missing":false,"op":"eq","test":{"field":"t"},"values":[{"const":"straße"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"t"},"tokenizer":"uax29","values":[{"const":"straße"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## t:é by Elasticsearch
+t:é
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"id":"kuery:mapping:t","open":[{"missing":false,"op":"eq","test":{"field":"t"},"values":[{"const":"é"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"t"},"tokenizer":"uax29","values":[{"const":"é"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
 ## mt:"quick brown" by Elasticsearch
 mt:"quick brown"
@@ -1071,7 +1183,7 @@ s:one two
 
 ## s2:a*c by Elasticsearch
 s2:a*c
-{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,6],"id":"kuery:mapping:s2","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"s2"},"values":[{"const":"a*c"}],"wildcards":"*"},{"settle":{"truth":{"args":[{"field":"s2"},{"const":"a*c"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,6],"id":"kuery:mapping:s2","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"s2"},"values":[{"const":"a*c"}],"wildcards":"*"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"s2"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])a(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*c(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
 ## s2:"a\*b?c" by Elasticsearch
 s2:"a\*b?c"
@@ -1079,11 +1191,11 @@ s2:"a\*b?c"
 
 ## s:straße\nline by Elasticsearch
 s:straße\nline
-{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,15],"id":"kuery:mapping:s","open":[{"missing":false,"op":"eq","test":{"field":"s"},"values":[{"const":"straße\nline"}]},{"settle":{"truth":{"args":[{"field":"s"},{"const":"straße\nline"}],"box":"match","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,15],"id":"kuery:mapping:s","open":[{"missing":false,"op":"eq","test":{"field":"s"},"values":[{"const":"straße\nline"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"s"},"tokenizer":"uax29","values":[{"const":"straße"},{"const":"line"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
 ## s:st*ne by Elasticsearch
 s:st*ne
-{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"id":"kuery:mapping:s","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"s"},"values":[{"const":"st*ne"}],"wildcards":"*"},{"settle":{"truth":{"args":[{"field":"s"},{"const":"st*ne"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"id":"kuery:mapping:s","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"s"},"values":[{"const":"st*ne"}],"wildcards":"*"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"s"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])st(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*ne(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
 ## s:one OR n:7 by Elasticsearch
 s:one OR n:7
@@ -1116,6 +1228,10 @@ s:foo\ bar
 ## s2:* by Elasticsearch
 s2:*
 {"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"present":{"field":"s2"}}}},"profile":"kuery/1"}
+
+## t:brown*fox by Elasticsearch
+t:brown*fox
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,11],"id":"kuery:mapping:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"brown*fox"}],"wildcards":"*"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"t"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])brown(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*fox(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
 ## s:(foo* or one) by Elasticsearch
 s:(foo* or one)
@@ -1185,6 +1301,10 @@ x:"the brown"
 t:"foo_bar foo.bar"
 {"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,19],"id":"kuery:mapping:t","open":[{"missing":false,"op":"eq","test":{"field":"t"},"values":[{"const":"foo_bar foo.bar"}]},{"case":"simple","missing":false,"op":"word","part":"phrase","test":{"field":"t"},"tokenizer":"uax29","values":[{"const":"foo_bar foo.bar"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
+## t:STRAßE by Elasticsearch
+t:STRAßE
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,9],"id":"kuery:mapping:t","open":[{"missing":false,"op":"eq","test":{"field":"t"},"values":[{"const":"STRAßE"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"t"},"tokenizer":"uax29","values":[{"const":"STRAßE"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
 ## t:"!!!" by Elasticsearch
 t:"!!!"
 {"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"id":"kuery:mapping:t","open":[{"missing":false,"op":"eq","test":{"field":"t"},"values":[{"const":"!!!"}]},{"lit":false}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
@@ -1196,6 +1316,18 @@ t:quick-b*
 ## t:brown-f* by Elasticsearch
 t:brown-f*
 {"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"id":"kuery:mapping:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"brown-f*"}],"wildcards":"*"},{"lit":false}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## t:qu*k b*n by Elasticsearch
+t:qu*k b*n
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"id":"kuery:mapping:t","open":[{"id":"kuery:patterns:t","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"qu*k b*n"}],"wildcards":"*"},{"any":[{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"qu*k"}],"wildcards":"*"},{"case":"exact","missing":false,"op":"glob","test":{"field":"t"},"values":[{"const":"b*n"}],"wildcards":"*"}]}],"reason":"The index says whether the field is a `keyword` one, whose value is asked for the whole pattern, or a `wildcard` one, whose value is asked for each part of it between spaces, and nobody gave its mapping."},{"any":[{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"t"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])qu(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*k(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"t"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])b(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*n(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## n:1e400 by Elasticsearch
+n:1e400
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"id":"kuery:mapping:n","open":[{"missing":false,"op":"eq","test":{"field":"n"},"values":[{"const":"1e400"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"n"},"tokenizer":"uax29","values":[{"const":"1e400"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
+
+## a:10.0.0.0/33 by Elasticsearch
+a:10.0.0.0/33
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,13],"id":"kuery:mapping:a","open":[{"any":[{"missing":false,"op":"eq","test":{"field":"a"},"values":[{"const":"10.0.0.0/33"}]},{"settle":{"as":"t","some":{"field":"a"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"ip"}]},{"missing":false,"op":"cidr","test":{"element":"t"},"values":[{"const":"10.0.0.0/33"}]}]}}}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"a"},"tokenizer":"uax29","values":[{"const":"10.0.0.0"},{"const":"33"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
 
 ## (process.pid:-3) or event.start: 1709720256123 of ECS
 (process.pid:-3) or event.start: 1709720256123
@@ -1409,6 +1541,10 @@ not (process.pid:"-3" or (event.start < 2023-12-31T23\:59\:59.999Z) or process.n
 source.ip: "fe80::/10"
 {"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,22],"missing":false,"op":"cidr","test":{"field":"source.ip"},"values":[{"const":"fe80::/10"}]}}},"profile":"kuery/1"}
 
+## message:** of ECS
+message:**
+{"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,10],"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"message"},"values":[{"const":"[^\\W_]"}]}}},"profile":"kuery/1"}
+
 ## process.command_line:"it's" of ECS
 process.command_line:"it's"
 {"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,27],"missing":false,"op":"eq","test":{"field":"process.command_line"},"values":[{"const":"it's"}]}}},"profile":"kuery/1"}
@@ -1428,6 +1564,10 @@ event.start:*
 ## event.start <= "1709720256123" of ECS
 event.start <= "1709720256123"
 {"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,30],"missing":false,"op":"lt","test":{"field":"event.start"},"values":[{"const":"2024-03-06T10:17:36.124Z","type":"time"}]}}},"profile":"kuery/1"}
+
+## event.risk_score:7.0 or (event.start:"2024-03-06T10" and message:(** or it*'s)) of ECS
+event.risk_score:7.0 or (event.start:"2024-03-06T10" and message:(** or it*'s))
+{"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"any":[{"at":[0,20],"missing":false,"op":"eq","test":{"field":"event.risk_score"},"values":[{"const":7.0,"type":"real"}]},{"all":[{"at":[25,52],"settle":{"as":"t","some":{"field":"event.start"},"where":{"all":[{"missing":false,"op":"ge","test":{"element":"t"},"values":[{"const":"2024-03-06T10:00:00Z","type":"time"}]},{"missing":false,"op":"lt","test":{"element":"t"},"values":[{"const":"2024-03-06T11:00:00Z","type":"time"}]}]}}},{"any":[{"at":[66,68],"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"message"},"values":[{"const":"[^\\W_]"}]},{"at":[72,77],"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"message"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])it(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*(?:(?<=[^\\W\\d_])\\'(?=[^\\W\\d_])|(?<=\\d)\\'(?=\\d))s(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}],"at":[66,77]}],"at":[25,78]}],"at":[0,79]}}},"profile":"kuery/1"}
 
 ## event.start: "2024-03-06T10" of ECS
 event.start: "2024-03-06T10"
@@ -1611,7 +1751,7 @@ event.risk_score: 7.0
 
 ## process.command_line:* or message: "" or process.pid > "7.0" of ECS
 process.command_line:* or message: "" or process.pid > "7.0"
-{"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"any":[{"at":[0,22],"present":{"field":"process.command_line"}},{"at":[26,37],"lit":false},{"at":[41,60],"missing":false,"op":"gt","test":{"field":"process.pid"},"values":[{"const":7.0,"type":"real"}]}],"at":[0,60]}}},"profile":"kuery/1"}
+{"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"any":[{"at":[0,22],"present":{"field":"process.command_line"}},{"at":[26,37],"lit":false},{"at":[41,60],"missing":false,"op":"gt","test":{"field":"process.pid"},"values":[{"const":7}]}],"at":[0,60]}}},"profile":"kuery/1"}
 
 ## message:(one bar, two foo or "foo:bar") or message: *and of ECS
 message:(one bar, two foo or "foo:bar") or message: *and
@@ -1628,14 +1768,6 @@ not source.ip:\:\:/0
 ## source.ip: \:\:/0 of ECS
 source.ip: \:\:/0
 {"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,17],"missing":false,"op":"cidr","test":{"field":"source.ip"},"values":[{"const":"::/0"},{"const":"0.0.0.0/0"}]}}},"profile":"kuery/1"}
-
-## event.start:"2024-03-06T10:17:36Z" of ECS
-event.start:"2024-03-06T10:17:36Z"
-{"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,34],"settle":{"as":"t","some":{"field":"event.start"},"where":{"all":[{"missing":false,"op":"ge","test":{"element":"t"},"values":[{"const":"2024-03-06T10:17:36Z","type":"time"}]},{"missing":false,"op":"lt","test":{"element":"t"},"values":[{"const":"2024-03-06T10:17:37Z","type":"time"}]}]}}}}},"profile":"kuery/1"}
-
-## process.command_line > " lead" of ECS
-process.command_line > " lead"
-{"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,30],"missing":false,"op":"gt","test":{"field":"process.command_line"},"values":[{"const":" lead"}]}}},"profile":"kuery/1"}
 
 ## c.w:"x-y" or c.b:false
 c.w:"x-y" or c.b:false
@@ -1655,7 +1787,7 @@ c.a:10.0.0.1
 
 ## c.w: ** or c.w:( lead or a*nd)
 c.w: ** or c.w:( lead or a*nd)
-{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"at":[0,7],"id":"kuery:mapping:c.w","open":[{"present":{"field":"c.w"}},{"settle":{"truth":{"args":[{"field":"c.w"},{"const":"**"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."},{"at":[17,21],"id":"kuery:mapping:c.w","open":[{"missing":false,"op":"eq","test":{"field":"c.w"},"values":[{"const":"lead"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"c.w"},"tokenizer":"uax29","values":[{"const":"lead"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."},{"at":[25,29],"id":"kuery:mapping:c.w","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"c.w"},"values":[{"const":"a*nd"}],"wildcards":"*"},{"settle":{"truth":{"args":[{"field":"c.w"},{"const":"a*nd"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}],"at":[0,30]}}},"profile":"kuery/1"}
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"at":[0,7],"id":"kuery:mapping:c.w","open":[{"present":{"field":"c.w"}},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"c.w"},"values":[{"const":"[^\\W_]"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."},{"at":[17,21],"id":"kuery:mapping:c.w","open":[{"missing":false,"op":"eq","test":{"field":"c.w"},"values":[{"const":"lead"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"c.w"},"tokenizer":"uax29","values":[{"const":"lead"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."},{"at":[25,29],"id":"kuery:mapping:c.w","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"c.w"},"values":[{"const":"a*nd"}],"wildcards":"*"},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"c.w"},"values":[{"const":"(?<!\\w)(?!(?<=[^\\W\\d_][.:'’·])(?=[^\\W\\d_])|(?<=\\d[.,;'’])(?=\\d))(?=(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*[^\\W_])a(?:\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))*nd(?!\\w|(?<=[^\\W\\d_])[.:'’·](?=[^\\W\\d_])|(?<=\\d)[.,;'’](?=\\d))"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}],"at":[0,30]}}},"profile":"kuery/1"}
 
 ## ((c.w:a\*b) and c.s > true and (c.ts:2024-03-06)) or c.s:*
 ((c.w:a\*b) and c.s > true and (c.ts:2024-03-06)) or c.s:*
@@ -1755,7 +1887,7 @@ not (c.d:-0.25)
 
 ## (c.w: *) and c.w:(** and F*) and c.w: *
 (c.w: *) and c.w:(** and F*) and c.w: *
-{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[1,7],"present":{"field":"c.w"}},{"at":[18,20],"id":"kuery:mapping:c.w","open":[{"present":{"field":"c.w"}},{"settle":{"truth":{"args":[{"field":"c.w"},{"const":"**"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."},{"at":[25,27],"id":"kuery:mapping:c.w","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"c.w"},"values":[{"const":"F*"}],"wildcards":"*"},{"case":"simple","missing":false,"op":"word","part":"prefix","test":{"field":"c.w"},"tokenizer":"uax29","values":[{"const":"F"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."},{"at":[33,39],"present":{"field":"c.w"}}],"at":[0,39]}}},"profile":"kuery/1"}
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[1,7],"present":{"field":"c.w"}},{"at":[18,20],"id":"kuery:mapping:c.w","open":[{"present":{"field":"c.w"}},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"c.w"},"values":[{"const":"[^\\W_]"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."},{"at":[25,27],"id":"kuery:mapping:c.w","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"c.w"},"values":[{"const":"F*"}],"wildcards":"*"},{"case":"simple","missing":false,"op":"word","part":"prefix","test":{"field":"c.w"},"tokenizer":"uax29","values":[{"const":"F"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."},{"at":[33,39],"present":{"field":"c.w"}}],"at":[0,39]}}},"profile":"kuery/1"}
 
 ## c.v: 1.9
 c.v: 1.9
@@ -1771,7 +1903,7 @@ c.v:"2.0.0-rc1"
 
 ## (c.ts: 2024-03-06T10\:17\:36.123Z or (c.s: **)) and c.b:"false"
 (c.ts: 2024-03-06T10\:17\:36.123Z or (c.s: **)) and c.b:"false"
-{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"any":[{"at":[1,33],"id":"kuery:mapping:c.ts","open":[{"any":[{"missing":false,"op":"eq","test":{"field":"c.ts"},"values":[{"const":"2024-03-06T10:17:36.123Z"}]},{"settle":{"as":"t","some":{"field":"c.ts"},"where":{"all":[{"missing":false,"op":"ge","test":{"element":"t"},"values":[{"const":"2024-03-06T10:17:36.123Z","type":"time"}]},{"missing":false,"op":"lt","test":{"element":"t"},"values":[{"const":"2024-03-06T10:17:36.124Z","type":"time"}]}]}}}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"c.ts"},"tokenizer":"uax29","values":[{"const":"2024"},{"const":"03"},{"const":"06T10"},{"const":"17"},{"const":"36.123Z"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."},{"at":[38,45],"id":"kuery:mapping:c.s","open":[{"present":{"field":"c.s"}},{"settle":{"truth":{"args":[{"field":"c.s"},{"const":"**"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}],"at":[1,46]},{"at":[52,63],"id":"kuery:mapping:c.b","open":[{"missing":false,"op":"eq","test":{"field":"c.b"},"values":[{"const":"false"},{"const":false}]},{"case":"simple","missing":false,"op":"word","part":"phrase","test":{"field":"c.b"},"tokenizer":"uax29","values":[{"const":"false"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}],"at":[0,63]}}},"profile":"kuery/1"}
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"any":[{"at":[1,33],"id":"kuery:mapping:c.ts","open":[{"any":[{"missing":false,"op":"eq","test":{"field":"c.ts"},"values":[{"const":"2024-03-06T10:17:36.123Z"}]},{"settle":{"as":"t","some":{"field":"c.ts"},"where":{"all":[{"missing":false,"op":"ge","test":{"element":"t"},"values":[{"const":"2024-03-06T10:17:36.123Z","type":"time"}]},{"missing":false,"op":"lt","test":{"element":"t"},"values":[{"const":"2024-03-06T10:17:36.124Z","type":"time"}]}]}}}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"c.ts"},"tokenizer":"uax29","values":[{"const":"2024"},{"const":"03"},{"const":"06T10"},{"const":"17"},{"const":"36.123Z"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."},{"at":[38,45],"id":"kuery:mapping:c.s","open":[{"present":{"field":"c.s"}},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"c.s"},"values":[{"const":"[^\\W_]"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}],"at":[1,46]},{"at":[52,63],"id":"kuery:mapping:c.b","open":[{"missing":false,"op":"eq","test":{"field":"c.b"},"values":[{"const":"false"},{"const":false}]},{"case":"simple","missing":false,"op":"word","part":"phrase","test":{"field":"c.b"},"tokenizer":"uax29","values":[{"const":"false"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}],"at":[0,63]}}},"profile":"kuery/1"}
 
 ## c.a:\:\:1 or c.w:"*"
 c.a:\:\:1 or c.w:"*"
@@ -1825,6 +1957,10 @@ c.b < "true"
 c.a:(10.0.0.1 and "fe80::1") or (c.d: "7.0" and c.s <= "bar")
 {"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"all":[{"at":[5,13],"id":"kuery:mapping:c.a","open":[{"any":[{"missing":false,"op":"eq","test":{"field":"c.a"},"values":[{"const":"10.0.0.1"}]},{"settle":{"as":"t","some":{"field":"c.a"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"ip"}]},{"missing":false,"op":"cidr","test":{"element":"t"},"values":[{"const":"10.0.0.1"}]}]}}}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"c.a"},"tokenizer":"uax29","values":[{"const":"10.0.0.1"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."},{"at":[18,27],"id":"kuery:mapping:c.a","open":[{"any":[{"missing":false,"op":"eq","test":{"field":"c.a"},"values":[{"const":"fe80::1"}]},{"settle":{"as":"t","some":{"field":"c.a"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"ip"}]},{"missing":false,"op":"cidr","test":{"element":"t"},"values":[{"const":"fe80::1"}]}]}}}]},{"case":"simple","missing":false,"op":"word","part":"phrase","test":{"field":"c.a"},"tokenizer":"uax29","values":[{"const":"fe80 1"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}],"at":[5,27]},{"all":[{"at":[33,43],"id":"kuery:mapping:c.d","open":[{"missing":false,"op":"eq","test":{"field":"c.d"},"values":[{"const":"7.0"},{"const":7.0,"type":"real"}]},{"case":"simple","missing":false,"op":"word","part":"phrase","test":{"field":"c.d"},"tokenizer":"uax29","values":[{"const":"7.0"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."},{"at":[48,60],"id":"kuery:mapping:c.s","open":[{"missing":false,"op":"le","test":{"field":"c.s"},"values":[{"const":"bar"}]},{"settle":{"truth":{"args":[{"field":"c.s"},{"const":"bar"}],"box":"<=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}],"at":[33,60]}],"at":[0,61]}}},"profile":"kuery/1"}
 
+## (c.t:(** or **) or c.ts:*) and c.d:"1000.0"
+(c.t:(** or **) or c.ts:*) and c.d:"1000.0"
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"any":[{"at":[6,8],"id":"kuery:mapping:c.t","open":[{"present":{"field":"c.t"}},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"c.t"},"values":[{"const":"[^\\W_]"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."},{"at":[12,14],"id":"kuery:mapping:c.t","open":[{"present":{"field":"c.t"}},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"c.t"},"values":[{"const":"[^\\W_]"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."},{"at":[19,25],"present":{"field":"c.ts"}}],"at":[1,25]},{"at":[31,43],"id":"kuery:mapping:c.d","open":[{"missing":false,"op":"eq","test":{"field":"c.d"},"values":[{"const":"1000.0"},{"const":1000.0,"type":"real"}]},{"case":"simple","missing":false,"op":"word","part":"phrase","test":{"field":"c.d"},"tokenizer":"uax29","values":[{"const":"1000.0"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}],"at":[0,43]}}},"profile":"kuery/1"}
+
 ## c.a: "::1"
 c.a: "::1"
 {"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"id":"kuery:mapping:c.a","open":[{"any":[{"missing":false,"op":"eq","test":{"field":"c.a"},"values":[{"const":"::1"}]},{"settle":{"as":"t","some":{"field":"c.a"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"ip"}]},{"missing":false,"op":"cidr","test":{"element":"t"},"values":[{"const":"::1"}]}]}}}]},{"case":"simple","missing":false,"op":"word","part":"phrase","test":{"field":"c.a"},"tokenizer":"uax29","values":[{"const":"1"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
@@ -1832,10 +1968,6 @@ c.a: "::1"
 ## c.v: "1.9"
 c.v: "1.9"
 {"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"id":"kuery:mapping:c.v","open":[{"missing":false,"op":"eq","test":{"field":"c.v"},"values":[{"const":"1.9"},{"const":1.9,"type":"real"}]},{"case":"simple","missing":false,"op":"word","part":"phrase","test":{"field":"c.v"},"tokenizer":"uax29","values":[{"const":"1.9"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"kuery/1"}
-
-## c.w:(** or F*)
-c.w:(** or F*)
-{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"at":[5,7],"id":"kuery:mapping:c.w","open":[{"present":{"field":"c.w"}},{"settle":{"truth":{"args":[{"field":"c.w"},{"const":"**"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."},{"at":[11,13],"id":"kuery:mapping:c.w","open":[{"case":"exact","missing":false,"op":"glob","test":{"field":"c.w"},"values":[{"const":"F*"}],"wildcards":"*"},{"case":"simple","missing":false,"op":"word","part":"prefix","test":{"field":"c.w"},"tokenizer":"uax29","values":[{"const":"F"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}],"at":[5,13]}}},"profile":"kuery/1"}
 
 ## not message:("foo:bar" or FOO  bar) by Elasticsearch of ECS
 not message:("foo:bar" or FOO  bar)
@@ -1848,6 +1980,10 @@ not message:("foo:bar" or FOO  bar)
 ## not (event.start: "2024-03-07T00:00:00.000Z") by Elasticsearch of ECS
 not (event.start: "2024-03-07T00:00:00.000Z")
 {"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,45],"not":{"settle":{"at":[5,44],"settle":{"as":"t","some":{"field":"event.start"},"where":{"all":[{"missing":false,"op":"ge","test":{"element":"t"},"values":[{"const":"2024-03-07T00:00:00Z","type":"time"}]},{"missing":false,"op":"lt","test":{"element":"t"},"values":[{"const":"2024-03-07T00:00:00.001Z","type":"time"}]}]}}}}}}},"profile":"kuery/1"}
+
+## event.risk_score:"7.0" and (message: é or (data_stream.type:("foo" or "foo")) or process.interactive:Foo) by Elasticsearch of ECS
+event.risk_score:"7.0" and (message: é or (data_stream.type:("foo" or "foo")) or process.interactive:Foo)
+{"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"all":[{"at":[0,22],"missing":false,"op":"eq","test":{"field":"event.risk_score"},"values":[{"const":7.0,"type":"real"}]},{"any":[{"at":[28,39],"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"message"},"tokenizer":"uax29","values":[{"const":"é"}]},{"at":[62,67],"missing":false,"op":"eq","test":{"field":"data_stream.type"},"values":[{"const":"foo"}]},{"at":[71,76],"missing":false,"op":"eq","test":{"field":"data_stream.type"},"values":[{"const":"foo"}]},{"at":[82,105],"lit":false}],"at":[28,105]}],"at":[0,106]}}},"profile":"kuery/1"}
 
 ## process.interactive:("true" or "false") by Elasticsearch of ECS
 process.interactive:("true" or "false")
@@ -1912,6 +2048,10 @@ source.ip:fe80\:\:/10
 ## message:"7" or source.ip: "10.1.2.3" by Elasticsearch of ECS
 message:"7" or source.ip: "10.1.2.3"
 {"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"any":[{"at":[0,11],"case":"simple","missing":false,"op":"word","part":"phrase","test":{"field":"message"},"tokenizer":"uax29","values":[{"const":"7"}]},{"at":[15,36],"missing":false,"op":"cidr","test":{"field":"source.ip"},"values":[{"const":"10.1.2.3"}]}],"at":[0,36]}}},"profile":"kuery/1"}
+
+## event.start:2024-03 or (not message: é*) by Elasticsearch of ECS
+event.start:2024-03 or (not message: é*)
+{"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"any":[{"at":[0,19],"settle":{"as":"t","some":{"field":"event.start"},"where":{"all":[{"missing":false,"op":"ge","test":{"element":"t"},"values":[{"const":"2024-03-01T00:00:00Z","type":"time"}]},{"missing":false,"op":"lt","test":{"element":"t"},"values":[{"const":"2024-03-02T00:00:00Z","type":"time"}]}]}}},{"at":[24,40],"not":{"settle":{"at":[28,40],"case":"simple","missing":false,"op":"word","part":"prefix","test":{"field":"message"},"tokenizer":"uax29","values":[{"const":"é"}]}}}],"at":[0,41]}}},"profile":"kuery/1"}
 
 ## not (source.ip:10.1.2.3) by Elasticsearch of ECS
 not (source.ip:10.1.2.3)
@@ -1988,11 +2128,3 @@ process.pid < 1709720256123
 ## process.pid <= 1709720256123 by Elasticsearch of ECS
 process.pid <= 1709720256123
 {"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,28],"missing":false,"op":"le","test":{"field":"process.pid"},"values":[{"const":1709720256123}]}}},"profile":"kuery/1"}
-
-## not process.pid:* by Elasticsearch of ECS
-not process.pid:*
-{"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,17],"not":{"settle":{"at":[4,17],"present":{"field":"process.pid"}}}}}},"profile":"kuery/1"}
-
-## not (event.start:"2024-03-06T10:17") by Elasticsearch of ECS
-not (event.start:"2024-03-06T10:17")
-{"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,36],"not":{"settle":{"at":[5,35],"settle":{"as":"t","some":{"field":"event.start"},"where":{"all":[{"missing":false,"op":"ge","test":{"element":"t"},"values":[{"const":"2024-03-06T10:17:00Z","type":"time"}]},{"missing":false,"op":"lt","test":{"element":"t"},"values":[{"const":"2024-03-06T10:18:00Z","type":"time"}]}]}}}}}}},"profile":"kuery/1"}

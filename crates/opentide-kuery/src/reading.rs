@@ -68,6 +68,8 @@ pub struct Literal {
     pub at: ByteSpan,
     /// Whether it is between quotes.
     pub quoted: bool,
+    /// Whether it has a `\\`.
+    pub escaped: bool,
     /// The texts between its wildcards: one where it has none.
     pub pieces: Vec<String>,
 }
@@ -105,7 +107,7 @@ pub struct Unread {
 /// When the query does not parse.
 pub fn read(source: &str, by: Reader) -> Result<Option<Part>, Unread> {
     let (root, parse) = match by {
-        Reader::Kibana => parser::parse(source, false),
+        Reader::Kibana => parser::parse(source, true),
         Reader::Elasticsearch => elasticsearch::parse(source),
     };
     if let Some(error) = parse.errors.first() {
@@ -124,31 +126,52 @@ pub fn read(source: &str, by: Reader) -> Result<Option<Part>, Unread> {
     })
 }
 
-/// Reads the unquoted values again as Elasticsearch does: a run of space is one
-/// space, and a `\\` before one is kept.
+/// The white space of Elasticsearch's grammar.
+const fn space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{3000}')
+}
+
+/// Reads what is not between quotes again as Elasticsearch does: a run of space
+/// is one space, a `\\` before one is kept, and other blanks are characters.
 fn spaced(part: &mut Part, source: &str) {
     match &mut part.says {
         Says::Or(of) | Says::And(of) => of.iter_mut().for_each(|p| spaced(p, source)),
-        Says::Not(of) | Says::Nested(_, of) => spaced(of, source),
-        Says::Range(_, _, value) | Says::Value(_, value) => {
-            if value.quoted {
-                return;
+        Says::Not(of) => spaced(of, source),
+        Says::Nested(path, of) => {
+            again(path, source);
+            spaced(of, source);
+        }
+        Says::Range(field, _, value) => {
+            again(field, source);
+            again(value, source);
+        }
+        Says::Value(field, value) => {
+            if let Some(field) = field {
+                again(field, source);
             }
-            let raw = source.get(value.at.start..value.at.end).unwrap_or_default();
-            let (mut out, mut escaped, mut space) = (String::new(), false, false);
-            for c in raw.chars() {
-                if escaped && c.is_whitespace() {
-                    out.push('\\');
-                }
-                if !(c.is_whitespace() && space && !escaped) {
-                    out.push(if c.is_whitespace() { ' ' } else { c });
-                }
-                space = c.is_whitespace();
-                escaped = c == '\\' && !escaped;
-            }
-            value.pieces = pieces(&out);
+            again(value, source);
         }
     }
+}
+
+fn again(literal: &mut Literal, source: &str) {
+    if literal.quoted {
+        return;
+    }
+    let at = literal.at.start..literal.at.end;
+    let raw = source.get(at).unwrap_or_default().trim_matches(space);
+    let (mut out, mut escaped, mut spaced) = (String::new(), false, false);
+    for c in raw.chars() {
+        if escaped && space(c) {
+            out.push('\\');
+        }
+        if escaped || !(space(c) && spaced) {
+            out.push(if space(c) { ' ' } else { c });
+        }
+        spaced = space(c);
+        escaped = c == '\\' && !escaped;
+    }
+    literal.pieces = pieces(&out, false);
 }
 
 fn span(at: Range<usize>) -> ByteSpan {
@@ -250,18 +273,19 @@ fn literal(of: &SyntaxElement, source: &str) -> Option<Literal> {
     let pieces = if quoted {
         vec![unescape_quoted(quote_body(raw))]
     } else {
-        pieces(raw)
+        pieces(raw, true)
     };
     Some(Literal {
         at: span(of.text_range().into()),
         quoted,
+        escaped: raw.contains('\\'),
         pieces,
     })
 }
 
-/// The texts between the wildcards of an unquoted value. The spaces around it are cut after
-/// its escapes are read, as Kibana does (`chars.join('').trim()`).
-fn pieces(raw: &str) -> Vec<String> {
+/// The texts between the wildcards of an unquoted value. With `trim`, the spaces around it
+/// are cut after its escapes are read, as Kibana does (`chars.join('').trim()`).
+fn pieces(raw: &str, trim: bool) -> Vec<String> {
     let mut pieces = Vec::new();
     let (mut from, mut escaped) = (0, false);
     for (at, c) in raw.char_indices() {
@@ -272,6 +296,9 @@ fn pieces(raw: &str) -> Vec<String> {
         escaped = c == '\\' && !escaped;
     }
     pieces.push(unescape(raw.get(from..).unwrap_or_default()).0);
+    if !trim {
+        return pieces;
+    }
     let space = |c: char| c.is_whitespace() && c != '\u{85}' || c == '\u{feff}';
     if let Some(first) = pieces.first_mut() {
         *first = first.trim_start_matches(space).to_owned();
@@ -334,6 +361,7 @@ mod tests {
                 r#"["a"]{(["b"]:["1"] and ["c"] Lt ["2"])}"#,
             ),
             (r"a:\u0066oo\u0020", r#"["a"]:["foo"]"#),
+            ("not:foo", r#"["not"]:["foo"]"#),
         ] {
             assert_eq!(says(query), is, "{query}");
         }
@@ -345,6 +373,7 @@ mod tests {
             ("a:x   y", "x y"),
             (r"a:x\ y", r"x\ y"),
             ("a:\"x  y\"", "x  y"),
+            ("a:x\u{a0}\u{a0}y", "x\u{a0}\u{a0}y"),
         ] {
             let part = read(query, Reader::Elasticsearch).ok().flatten();
             let Some(Says::Value(_, value)) = part.map(|p| p.says) else {
