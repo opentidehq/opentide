@@ -98,25 +98,20 @@ impl Reads {
                 }
                 _ => {}
             }
-            // The green tree's children, with no cursor for each (ADR 0014).
-            let mut at = usize::from(node.text_range().start());
+            // The green tree's children, with no cursor for each (ADR 0014). A
+            // read is placed at its node, which no `let` starts or ends in: the
+            // nodes come in the order of the text, and so do the places.
             for child in node.green().children() {
-                if let NodeOrToken::Token(token) = child {
-                    let kind = <Lang as rowan::Language>::kind_from_raw(token.kind());
-                    let names = matches!(kind, K::IDENT | K::QUOTED_IDENT)
-                        || kind == K::STRING && node.kind() == K::TABLE_REF;
-                    if names && let Some(places) = reads.names.get_mut(name_of(kind, token.text()))
-                    {
-                        places.push(at);
-                    }
+                let NodeOrToken::Token(token) = child else {
+                    continue;
+                };
+                let kind = <Lang as rowan::Language>::kind_from_raw(token.kind());
+                if matches!(kind, K::IDENT | K::QUOTED_IDENT)
+                    && let Some(places) = reads.names.get_mut(name_of(kind, token.text()))
+                {
+                    places.push(usize::from(node.text_range().start()));
                 }
-                at += usize::from(child.text_len());
             }
-        }
-        // A node's own tokens come before its children's here, and after some
-        // of them in the text.
-        for places in reads.names.values_mut() {
-            places.sort_unstable();
         }
         reads
     }
