@@ -115,8 +115,8 @@ class StateScenarios:
             )
             count = session.count(scratch.prefix)
             if session.has(ADOPTS_BY_MARKER):
-                # docs/cli/deploy-cleanup.md, "Rules found by their marker": each rule is found on the
-                # tenant by its marker and adopted under the id it has.
+                # docs/cli/deploy-cleanup.md, "Rules found by their marker": each rule is found on
+                # the tenant by its marker and adopted under the id it has.
                 self.expect(
                     count == 3,
                     "without the state a deploy adopts each rule and creates none",
@@ -298,8 +298,8 @@ class StateScenarios:
     def step_concurrent_same(self) -> None:
         """Two ``deploy --all`` of the same new rules from one workspace at once.
 
-        The second deploy waits for the first (docs/cli/deploy-results.md, "Two deploys of one workspace",
-        #4023), so the step asks what a user would: no rule twice on the tenant, a clean result
+        The second deploy waits for the first (docs/cli/deploy-results.md, "Two deploys of one
+        workspace", #4023), so the step asks what a user would: no rule twice on the tenant, a clean result
         (a document and an exit code) from each process, and a workspace the next deploy puts right.
         """
         session = self.session
