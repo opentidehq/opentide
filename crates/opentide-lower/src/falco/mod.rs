@@ -295,18 +295,68 @@ fn alerting(
 /// # Errors
 ///
 /// The profile's.
-// unproved(library): it reads the profile, and hands each exception to
-// `Work::exception`
+// unproved(library): it reads the profile, and hands it to `each_excepted`
 pub(crate) fn excepted(
     exceptions: &[&Exception],
     definitions: &Definitions,
 ) -> Result<Vec<Option<Predicate>>, String> {
     let profile = profile().map_err(|wrong| wrong.0.clone())?;
-    let mut work = Work::new(Session::new(profile, ""), definitions);
-    let nowhere = ByteSpan::new(0, 0);
-    let mut one =
-        |exception: &&Exception| work.exception(exception, nowhere).map(Predicate::settle);
-    Ok(exceptions.iter().map(&mut one).collect())
+    let session = Session::new(profile, "");
+    Ok(each_excepted(session, exceptions, definitions).0)
+}
+
+/// Each of some exceptions as a predicate, `None` for one that says nothing, and
+/// whether a part of them is past a limit of this lowering.
+#[verus_spec(r =>
+    ensures
+        r.0@.len() == exceptions@.len(),
+        forall|i: int| 0 <= i < r.0@.len() && (#[trigger] r.0@[i]) is None ==>
+            exception_text(*exceptions@[i]) is Nothing,
+        !r.1 ==> forall|i: int| 0 <= i < r.0@.len() && (#[trigger] r.0@[i]) is Some ==>
+            comes_so(r.0@[i]->0, *definitions, 0, of_exception(*exceptions@[i], false)),
+)]
+fn each_excepted(
+    session: Session<'_>,
+    exceptions: &[&Exception],
+    definitions: &Definitions,
+) -> (Vec<Option<Predicate>>, bool) {
+    let mut work = Work::new(session, definitions);
+    let nowhere = ByteSpan {
+        start: 0,
+        end: 0,
+    };
+    let mut made: Vec<Option<Predicate>> = Vec::with_capacity(exceptions.len());
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= exceptions@.len(),
+            made@.len() == i,
+            *work.definitions == *definitions,
+            views(work.expanding@).len() == 0,
+            forall|k: int| 0 <= k < i && (#[trigger] made@[k]) is None ==>
+                exception_text(*exceptions@[k]) is Nothing,
+            !work.cut ==> forall|k: int| 0 <= k < i && (#[trigger] made@[k]) is Some ==>
+                comes_so(made@[k]->0, *definitions, 0, of_exception(*exceptions@[k], false)),
+        decreases exceptions@.len() - i
+    ))]
+    while i < exceptions.len() {
+        let one = match work.exception(exceptions[i], nowhere) {
+            Some(of) => {
+                proof_decl! { let ghost inner = of; }
+                let settled = Predicate::settle(of);
+                proof! {
+                    if !work.cut {
+                        lemma_settled_so(settled, inner, *definitions, of_exception(*exceptions@[i as int], false));
+                    }
+                }
+                Some(settled)
+            }
+            None => None,
+        };
+        made.push(one);
+        i += 1;
+    }
+    (made, work.cut)
 }
 
 /// A text that spans are into, and how far on the spans are.
@@ -569,6 +619,31 @@ proof fn lemma_settled(r: Predicate, of: Predicate, w: World, at: Scope, may: sp
             assert(may(h->Ok_0 is True));
         }
         lemma_wider(w, p, at, had, out(may));
+    }
+}
+
+/// `settle` of what comes to something comes to it too.
+proof fn lemma_settled_so(r: Predicate, of: Predicate, d: Definitions, may: Part)
+    requires
+        comes_so(of, d, 0, may),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Settle(q) && says(
+                of.formal(),
+                *q,
+            )),
+    ensures
+        comes_so(r, d, 0, may),
+{
+    assert forall|q: Asked, w: World, at: Scope, room: Room|
+        #![trigger speaks_of(q, w, at), fits(room, 0)]
+        speaks_of(q, w, at) && q.rule == d && fits(room, 0) implies comes(
+        w,
+        r,
+        at,
+        |b: bool| may(q, room, b),
+    ) by {
+        assert(comes(w, of, at, |b: bool| may(q, room, b)));
+        lemma_settled(r, of, w, at, |b: bool| may(q, room, b));
     }
 }
 
