@@ -207,6 +207,8 @@ pub struct Finding {
     /// YAML query, [`Self::suggestion`] is the text written into the
     /// scalar, with its escapes (`crate::tide::shown_suggestion`, #3125).
     pub shown_suggestion: Option<String>,
+    /// The dataset it says the workspace does not declare.
+    pub undeclared: Option<opentide_core::datasets::UndeclaredDataset>,
 }
 
 impl Finding {
@@ -742,6 +744,7 @@ impl opentide_workspace::lint::LintQueryCheck for EngineLintQueries {
     /// A query file's warnings and notes (#3416): checked as `validate
     /// --file` checks it without `--platform`, in the language its extension
     /// names, as a search. Its errors are `validate`'s, as an object's are.
+    // unproved(pending #5283)
     fn check_query_file(
         &self,
         file: &Path,
@@ -757,15 +760,7 @@ impl opentide_workspace::lint::LintQueryCheck for EngineLintQueries {
             .check_query(text, language, None, None, crate::QueryPosition::Search)
             .iter()
             .filter(|item| item.severity != EngineSeverity::Error && lint_owned(&item.code))
-            .map(|item| {
-                let severity = if item.severity == EngineSeverity::Warning {
-                    Severity::Warning
-                } else {
-                    Severity::Info
-                };
-                let diagnostic = engine_diagnostic(item, severity, file, relative.to_owned());
-                opentide_workspace::lint::LintFinding::from_engine(relative, None, diagnostic)
-            })
+            .map(|item| lint_finding(item, file, relative, None))
             .collect())
     }
 }
@@ -795,9 +790,56 @@ pub fn query_file_language_on(file: &Path, platform: Option<&str>) -> Option<cra
         .flatten()
 }
 
+/// The engine's finding `item` as lint's. One about a dataset the workspace
+/// does not declare is about the workspace where the catalogue says so: its
+/// subject is the dataset, `<system>::<name>` as a signal names it.
+// unproved(pending #5283)
+fn lint_finding(
+    item: &Finding,
+    file: &Path,
+    relative: &str,
+    uuid: Option<&str>,
+) -> opentide_workspace::lint::LintFinding {
+    use opentide_schema::configuration::lints::{CATALOGUE, Judged};
+    let severity = if item.severity == EngineSeverity::Warning {
+        Severity::Warning
+    } else {
+        Severity::Info
+    };
+    let mut diagnostic = engine_diagnostic(item, severity, file, relative.to_owned());
+    let lint = CATALOGUE.lint(&item.code);
+    let dataset = item
+        .undeclared
+        .as_ref()
+        .filter(|_| lint.is_some_and(|lint| lint.judged == Judged::Workspace));
+    let Some(dataset) = dataset else {
+        return opentide_workspace::lint::LintFinding::from_engine(relative, uuid, diagnostic);
+    };
+    if item.suggestion.is_none() {
+        diagnostic.help = Some(format!(
+            "declare it once: a [[logsources]] entry with name = {} and system = \"{}\" in visibility.toml",
+            opentide_schema::vocab::quote(&dataset.name),
+            dataset.platform,
+        ));
+    }
+    // A sourcetype is the same in any case (visibility.md, "Matching").
+    let name = if dataset.platform == PlatformId::Splunk {
+        dataset.name.to_lowercase()
+    } else {
+        dataset.name.clone()
+    };
+    opentide_workspace::lint::LintFinding::from_engine(relative, uuid, diagnostic).about(
+        opentide_workspace::lint::Subject {
+            key: format!("{}::{name}", dataset.platform),
+            needs: 1,
+        },
+    )
+}
+
 impl EngineLintQueries {
     /// The queries check's findings on `text`, reading its YAML tree from
     /// `parsed` when lint already parsed it (#1233).
+    // unproved(pending #5283)
     fn findings(
         &self,
         file: &Path,
@@ -844,15 +886,7 @@ impl EngineLintQueries {
             if !lint_owned(&item.code) {
                 continue;
             }
-            let severity = if item.severity == EngineSeverity::Warning {
-                Severity::Warning
-            } else {
-                Severity::Info
-            };
-            let diagnostic = engine_diagnostic(&item, severity, file, relative.to_owned());
-            out.push(opentide_workspace::lint::LintFinding::from_engine(
-                relative, uuid, diagnostic,
-            ));
+            out.push(lint_finding(&item, file, relative, uuid));
         }
         out.extend(document.map_or_else(Vec::new, |document| {
             block_advisories(
@@ -1116,6 +1150,7 @@ pub fn finding(text: &str, lines: &LineStarts, diagnostic: crate::Diagnostic) ->
 
 /// [`finding`], with the styles of `text`'s scalars read once for all its
 /// findings (`ShownStyles`), which their shown suggestions read.
+// unproved(pending #5283)
 pub fn finding_in(
     text: &str,
     lines: &LineStarts,
@@ -1141,6 +1176,7 @@ pub fn finding_in(
         field_path: diagnostic.field_path.unwrap_or_default(),
         suggestion: diagnostic.suggestion,
         shown_suggestion,
+        undeclared: diagnostic.undeclared,
     }
 }
 
@@ -2183,6 +2219,7 @@ mod tests {
             field_path: Vec::new(),
             suggestion: None,
             shown_suggestion: None,
+            undeclared: None,
         }
     }
 
@@ -2726,11 +2763,17 @@ mod tests {
                 ..LintOptions::default()
             },
         );
-        let mut undeclared: Vec<String> = report
+        let found: Vec<_> = report
             .findings
             .iter()
             .filter(|finding| finding.code() == "spl_dataset_not_declared")
-            .filter_map(|finding| finding.entry.uuid.clone())
+            .collect();
+        // One finding for the sourcetype, with every rule that reads it.
+        assert_eq!(found.len(), 1, "{:#?}", report.findings);
+        let mut undeclared: Vec<String> = found[0]
+            .places
+            .iter()
+            .filter_map(|place| place.uuid.clone())
             .collect();
         undeclared.sort();
         let expected: Vec<String> = rules

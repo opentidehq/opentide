@@ -216,6 +216,8 @@ impl Stub {
 pub(crate) struct Buffers {
     pub files: BTreeMap<PathBuf, String>,
     pub stubs: Vec<Stub>,
+    /// Whether the host gave the text of `visibility.toml` for every root.
+    pub visibility: bool,
 }
 
 /// Whether a change at `path` is to a configuration file, or to the folder that holds them
@@ -271,6 +273,9 @@ pub(crate) struct RootChecks {
     /// file, the resolved path and the path of each open document that names
     /// it, which the workspace reads a link by.
     overlay: BTreeMap<PathBuf, String>,
+    /// Whether the host gave the text of `visibility.toml` for every root
+    /// ([`Buffers::visibility`]).
+    supplies_visibility: bool,
     workspace: Option<Workspace>,
     /// The workspace being loaded on a thread of its own, for its root
     /// ([`prefetch`](Self::prefetch)).
@@ -342,6 +347,7 @@ impl Default for RootChecks {
             fs: Arc::new(OverlayFs::new()),
             buffers: BTreeMap::new(),
             overlay: BTreeMap::new(),
+            supplies_visibility: false,
             named: BTreeMap::new(),
             workspace: None,
             #[cfg(not(any(target_family = "wasm", fuzzing)))]
@@ -446,6 +452,7 @@ impl RootChecks {
             .map_or_else(Levels::default, |held| {
                 with_routes(held, |reach| Levels::of(held, files, reach))
             })
+            .supplied(self.supplies_visibility)
     }
 
     /// The levels of a query that is in no object.
@@ -453,6 +460,7 @@ impl RootChecks {
         self.workspace
             .as_ref()
             .map_or_else(Levels::default, Levels::of_configuration)
+            .supplied(self.supplies_visibility)
     }
 
     /// `path` as the workspace names its files: a path that is not
@@ -629,10 +637,12 @@ impl RootChecks {
     /// The workspace at `root` with `buffers` in place of their files,
     /// brought up to date. `None` while its configuration does not resolve
     /// ([`failure`](Self::failure) says why).
+    // unproved(pending #5284)
     pub(crate) fn workspace(&mut self, root: &Path, buffers: Buffers) -> Option<&Workspace> {
         let root = &self.resolve(root);
         let mut files = buffers.files.clone();
         self.set_buffers(buffers.files);
+        self.supplies_visibility = buffers.visibility;
         self.update(root);
         if buffers.stubs.is_empty() {
             return self.workspace.as_ref();
@@ -3204,6 +3214,7 @@ mod tests {
         let buffers = Buffers {
             files: [(rule.clone(), mended)].into(),
             stubs: Vec::new(),
+            visibility: false,
         };
         let found = kept.findings(&root, buffers.clone(), vec![rule.clone()], 1, 0);
         let fresh = RootChecks::default().findings(&root, buffers, vec![rule], 1, 0);
@@ -3242,6 +3253,7 @@ mod tests {
         let buffers = Buffers {
             files: [(nested.clone(), rule)].into(),
             stubs: Vec::new(),
+            visibility: false,
         };
         // The workspace lists resolved paths: macOS's temporary directory is a
         // link (`/var` to `/private/var`).
@@ -3284,6 +3296,7 @@ mod tests {
         let buffers = Buffers {
             files: [(path.clone(), newer.clone())].into(),
             stubs: Vec::new(),
+            visibility: false,
         };
         // The workspace holds resolved paths (macOS: `/var` is `/private/var`).
         let listed = kept.resolve(&path);
@@ -3397,6 +3410,7 @@ mod tests {
         let buffers = Buffers {
             files: open(&root).into_iter().collect(),
             stubs: Vec::new(),
+            visibility: false,
         };
         let _ = kept.findings(&root, buffers, vec![rule], 1, 0);
         let resolutions = kept.stats().unwrap().config_resolutions;

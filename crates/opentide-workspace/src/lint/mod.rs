@@ -31,6 +31,7 @@
 pub mod allow;
 mod expected;
 pub mod levels;
+pub mod places;
 pub mod plan;
 pub mod stems;
 
@@ -61,7 +62,9 @@ use crate::validate::scope::Scope;
 pub use allow::AllowedFinding;
 use allow::Settled;
 use expected::{Claim, Stems};
+use levels::has_visibility;
 pub use levels::{Levels, TenantReach};
+pub use places::{Place, Subject};
 pub use stems::{
     device_safe, expected_stem, is_windows_device, object_stem, slugify, split_object_name,
     with_object_stem,
@@ -456,6 +459,11 @@ pub struct LintFinding {
     /// Whether an allow comment may accept it: not where `lint.toml` says
     /// `allow = false`.
     pub allow: bool,
+    /// What a finding on the workspace is about: a check returns such a finding
+    /// for every place, and the run makes one of them.
+    pub subject: Option<Subject>,
+    /// Where a finding on the workspace was found; empty for any other.
+    pub places: Vec<Place>,
     /// The finding as a diagnostic: what a frame, SARIF and a CI annotation
     /// show (its message may be the parser's, where the JSON keeps lint's).
     pub diagnostic: Diagnostic,
@@ -568,9 +576,26 @@ impl LintFinding {
             level_from: DEFAULT_LEVEL.to_owned(),
             assumes: Vec::new(),
             allow: true,
+            subject: None,
+            places: Vec::new(),
             entry,
             diagnostic,
         }
+    }
+
+    /// The finding as one place of what `subject` names.
+    #[must_use]
+    pub fn about(mut self, subject: Subject) -> Self {
+        self.subject = Some(subject);
+        self
+    }
+
+    /// Gives it the level the settings resolve to: `severity`, set by `from`.
+    // unproved(pending #5360)
+    fn set_level(&mut self, severity: Severity, from: String) {
+        self.diagnostic.severity = severity;
+        severity.as_str().clone_into(&mut self.entry.severity);
+        self.level_from = from;
     }
 
     /// `severity` in the JSON.
@@ -605,12 +630,15 @@ impl Serialize for LintFinding {
             group: &'a str,
             level_from: &'a str,
             assumes: &'a [String],
+            #[serde(skip_serializing_if = "<[Place]>::is_empty")]
+            places: &'a [Place],
         }
         Written {
             entry: &self.entry,
             group: &self.group,
             level_from: &self.level_from,
             assumes: &self.assumes,
+            places: &self.places,
         }
         .serialize(serializer)
     }
@@ -987,7 +1015,7 @@ fn lint_with(
 ) -> LintReport {
     let folders = tree.folders.as_slice();
     let target = fs.resolve(tree.root);
-    let judge = Judge::new(tree, config, options);
+    let judge = Judge::new(fs, tree, config, options);
     let selected = selected_checks(config, options);
     let listed = listed(fs, folders, cache);
     let (object_files, nested) = (&listed.0, &listed.1);
@@ -1079,13 +1107,41 @@ fn lint_with(
         );
         judge.drafts(&mut named, &objects);
         findings.extend(named);
-        rewrite_renamed_paths(&mut findings);
+        rewrite_renamed_paths(&mut findings, &mut engine, &target);
     }
     // A run that renames files may have put one at the path of another: what
     // is there now is read.
     let held = writer.map_or(parses, |_| Parses::new());
     let all = finish_findings(fs, held, &target, findings, engine, engine_at);
-    let all = allow::settle(fs, &target, all, (&records, &shown), &selected, &judge);
+    let mut all = allow::settle(fs, &target, all, (&records, &shown), &selected, &judge);
+    // What a selected file shares with the workspace is judged at every place:
+    // the other files are read for it, and only then.
+    let mut elsewhere = Vec::new();
+    if reported.is_some() && all.findings.iter().any(|finding| finding.subject.is_some()) {
+        let others: Vec<&PathBuf> = object_files.iter().filter(|p| !in_scope(p)).collect();
+        let loading = Loading {
+            fs,
+            target: &target,
+            folders,
+            parses,
+            cache: None,
+            query_check,
+            recommended: false,
+            in_scope: &|_: &Path| true,
+            judge: &judge,
+        };
+        let (records, checked, _) = loading.load(&others);
+        let every: Vec<usize> = (0..records.len()).collect();
+        let mut found = match engine_findings(checked, &target, &selected, config) {
+            Ok(found) => found,
+            Err(report) => return *report,
+        };
+        found.retain(|finding| finding.subject.is_some());
+        judge.engine(&mut found, &facts_of(&records, &every));
+        // No check: what is wrong with a comment there is not this run's to say.
+        elsewhere = allow::settle(fs, &target, found, (&records, &every), &[], &judge).findings;
+    }
+    all.findings = places::fold(all.findings, elsewhere);
     let files = shown.len() + queried;
     let mut result = report(fs, &target, selected, all, scope, files, options);
     result.skipped = unjudged(config);
@@ -1393,9 +1449,14 @@ struct Judge<'a> {
 impl<'a> Judge<'a> {
     /// The levels of `config` on the objects of `tree`.
     // unproved(pending #5360)
-    fn new(tree: &Tree<'a>, config: &LintConfig, options: &LintOptions<'a>) -> Self {
+    fn new(
+        fs: &dyn FileSystem,
+        tree: &Tree<'a>,
+        config: &LintConfig,
+        options: &LintOptions<'a>,
+    ) -> Self {
         Self {
-            resolver: Resolver::new(config),
+            resolver: Resolver::new(config).with_visibility(has_visibility(fs, tree.root)),
             reading: levels::Reading {
                 index: tree.workspace.map(|workspace| workspace.index().as_ref()),
                 reach: options.reach,
@@ -1499,9 +1560,7 @@ impl<'a> Judge<'a> {
             let Some(severity) = levels::severity_of(found.level) else {
                 return false;
             };
-            finding.diagnostic.severity = severity;
-            severity.as_str().clone_into(&mut finding.entry.severity);
-            finding.level_from = found.from;
+            finding.set_level(severity, found.from);
             finding.allow = found.allow;
             true
         });
@@ -2204,6 +2263,8 @@ impl Draft {
             level_from: self.level_from,
             assumes: Vec::new(),
             allow: self.allow,
+            subject: None,
+            places: Vec::new(),
             entry,
             diagnostic,
         }
@@ -2671,15 +2732,24 @@ fn pattern_draft(record: &Record, config: &FilenameConfig, current: &Path) -> Op
 }
 
 /// Points earlier findings at the path `--fix` just renamed their file to.
-fn rewrite_renamed_paths(findings: &mut [Draft]) {
+// unproved(pending #5360)
+fn rewrite_renamed_paths(findings: &mut [Draft], engine: &mut [LintFinding], root: &Path) {
     let renamed: Vec<(String, String)> = findings
         .iter()
         .filter(|draft| draft.fixed())
         .filter_map(|draft| Some((draft.from.clone()?, draft.path.clone())))
         .collect();
+    let now = |path: &str| renamed.iter().find(|(from, _)| from == path);
     for draft in findings {
-        if let Some((_, to)) = renamed.iter().find(|(from, _)| *from == draft.path) {
+        if let Some((_, to)) = now(&draft.path) {
             draft.path.clone_from(to);
+        }
+    }
+    for finding in engine {
+        if let Some((_, to)) = now(&finding.entry.path) {
+            finding.entry.path.clone_from(to);
+            finding.diagnostic.path = Some(to.clone());
+            finding.diagnostic.file_path = Some(root.join(to));
         }
     }
 }
