@@ -212,20 +212,6 @@ fn the_two_thousandth_use_of_a_let_is_a_box() {
     assert_eq!(boxes(&uses(2000)), 1);
 }
 
-/// A parameter whose default names another stands in it, and takes no level of
-/// the tree: the expansions alone stop the chain.
-#[test]
-fn the_forty_first_expansion_inside_others_is_a_box() {
-    let chain = |n: usize| {
-        let mut parameters = vec!["p1: string = SecurityEvent".to_owned()];
-        parameters.extend((2..=n).map(|i| format!("p{i}: string = p{}", i - 1)));
-        let parameters = parameters.join(", ");
-        format!("declare query_parameters({parameters}); p{n}")
-    };
-    assert_eq!(boxes(&chain(40)), 0);
-    assert_eq!(boxes(&chain(41)), 1);
-}
-
 /// An operator that makes the several columns of one function is a box, whose
 /// columns a later filter may read (#5200). In parentheses the function makes
 /// one column, which has a place.

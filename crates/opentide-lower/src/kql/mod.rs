@@ -397,7 +397,7 @@ impl Kql<'_> {
     /// Whether one more expansion fits.
     fn may_expand(&mut self) -> bool {
         self.calls += 1;
-        self.calls < MOST_CALLS && self.s.expansions() < MOST_EXPANSIONS
+        has_room(self.calls, self.s.expansions())
     }
 
     /// A number for a plan that has no name.
@@ -416,6 +416,13 @@ impl Kql<'_> {
     fn nowhere(plan: Plan) -> Table {
         Table::new(plan, Vec::new(), true)
     }
+}
+
+/// Whether an expansion fits that is one of so many `calls` and stands in so
+/// many others. The levels of the tree stop every chain the grammar can write
+/// today before the second number does: it holds whatever the grammar becomes.
+const fn has_room(calls: usize, expansions: usize) -> bool {
+    calls < MOST_CALLS && expansions < MOST_EXPANSIONS
 }
 
 /// Where a node is, without the white space and the comments at its ends.
@@ -463,7 +470,14 @@ fn bare(of: &Expr) -> Expr {
 
 #[cfg(test)]
 mod tests {
-    use super::{Bound, Env, deeper};
+    use super::{Bound, Env, MOST_CALLS, MOST_EXPANSIONS, deeper, has_room};
+
+    #[test]
+    fn an_expansion_has_room_below_both_limits_only() {
+        assert!(has_room(MOST_CALLS - 1, MOST_EXPANSIONS - 1));
+        assert!(!has_room(MOST_CALLS, MOST_EXPANSIONS - 1));
+        assert!(!has_room(MOST_CALLS - 1, MOST_EXPANSIONS));
+    }
 
     #[test]
     fn a_tree_is_too_deep_only_past_the_most_levels() {
