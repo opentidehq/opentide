@@ -6,10 +6,87 @@ use super::{P, expr, statement};
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::CompletedMarker;
 
+/// What a comma-separated list holds: a value, and not a function pointer, so
+/// that the proof knows which rule each item reads.
+#[derive(Clone, Copy)]
+enum Item {
+    /// `name = value` or an expression.
+    AssignmentOrExpr,
+    /// `name = value`.
+    Assignment,
+    /// The name an assignment gives.
+    DeclaredName,
+    /// An expression.
+    Expr,
+    /// A column of `distinct`, or `*`.
+    Distinct,
+    /// A column or a pattern of columns.
+    ColumnRef,
+    /// A column and its order.
+    Reorder,
+    /// `new = old`.
+    Rename,
+    /// A sort key.
+    Sort,
+    /// A level of `top-nested`.
+    TopNested,
+    /// A table of `union`.
+    UnionLeg,
+    /// What `mv-expand` expands.
+    MvExpand,
+    /// What `mv-apply` expands.
+    MvApply,
+    /// An aggregate of `make-series`.
+    SeriesAggregate,
+    /// A column of `facet`.
+    Ident,
+    /// A parameter, or a column `scan` declares.
+    Parameter,
+    /// A table of a search's `in` list.
+    SearchTable,
+    /// A column of `find ... project`.
+    FindColumn,
+    /// A table of nodes and its key.
+    NodeTable,
+    /// A table `graph-to-table` makes.
+    GraphToTable,
+    /// A value of `datatable`.
+    DatatableValue,
+}
+
+/// One item of a list.
+fn item(p: &mut P<'_>, item: Item) {
+    match item {
+        Item::AssignmentOrExpr => assignment_or_expr(p),
+        Item::Assignment => assignment(p),
+        Item::DeclaredName => declared_name(p),
+        Item::Expr => {
+            expr::expr(p);
+        }
+        Item::Distinct => distinct_item(p),
+        Item::ColumnRef => column_ref(p),
+        Item::Reorder => reorder_item(p),
+        Item::Rename => rename_item(p),
+        Item::Sort => sort_item(p),
+        Item::TopNested => top_nested_clause(p),
+        Item::UnionLeg => union_leg(p),
+        Item::MvExpand => mv_expand_item(p),
+        Item::MvApply => mv_apply_item(p),
+        Item::SeriesAggregate => series_aggregate(p),
+        Item::Ident => ident(p),
+        Item::Parameter => statement::parameter(p),
+        Item::SearchTable => search_table(p),
+        Item::FindColumn => find_column(p),
+        Item::NodeTable => make_graph_node_table(p),
+        Item::GraphToTable => graph_to_table_item(p),
+        Item::DatatableValue => expr::literal(p, "a value of `datatable`"),
+    }
+}
+
 /// `item, item, ...`
-fn list(p: &mut P<'_>, item: fn(&mut P<'_>)) {
+fn list(p: &mut P<'_>, of: Item) {
     loop {
-        item(p);
+        item(p, of);
         if !p.eat(K::COMMA) {
             break;
         }
@@ -17,9 +94,9 @@ fn list(p: &mut P<'_>, item: fn(&mut P<'_>)) {
 }
 
 /// `item, item,` up to `close`, a trailing comma allowed.
-fn list_until(p: &mut P<'_>, close: K, item: fn(&mut P<'_>)) {
+fn list_until(p: &mut P<'_>, close: K, of: Item) {
     loop {
-        item(p);
+        item(p, of);
         if !p.eat(K::COMMA) || p.at(close) {
             break;
         }
@@ -93,13 +170,7 @@ fn source(p: &mut P<'_>) {
     }
     let next = p.nth(1);
     match p.current() {
-        K::L_PAREN => {
-            let m = p.start();
-            p.bump();
-            tabular_expression(p);
-            p.expect(K::R_PAREN);
-            p.done(m, K::PAREN_TABULAR);
-        }
+        K::L_PAREN => paren_tabular(p),
         K::PRINT_KW => print_operator(p),
         K::UNION_KW => union_operator(p),
         K::DATATABLE_KW => datatable(p),
@@ -129,8 +200,9 @@ fn source(p: &mut P<'_>) {
 
 /// Whether the source is an expression (`2 * 3`, `-1`, `"x"`, `T + 1`,
 /// `T.a`, `f(1) + 1`): Kusto reads any expression as a query. A literal or a
-/// sign starts one; a name or a call is one only when an operator, a `.` or
-/// a test follows it (`T`, `f(1)` and `database("d").T` stay tables), and a
+/// sign starts one; a name, a call or a group is one only when an operator, a
+/// `.` or a test follows it (`T`, `f(1)`, `(T)` and `database("d").T` stay
+/// tables), and a
 /// source keyword (`search *`, `find in (T)`, `print`) never is.
 fn at_scalar_source(p: &P<'_>) -> bool {
     match p.current() {
@@ -158,34 +230,52 @@ fn at_scalar_source(p: &P<'_>) -> bool {
             } else {
                 1
             };
-            match p.nth(after) {
-                // `T.a`; after a call, a `.` is a scope's table
-                // (`database("d").T`), or an error (`DATABASE("d").T`).
-                K::DOT => after == 1,
-                // `T[0]`, `f(1)['a']`.
-                K::L_BRACKET => true,
-                K::IN_KW => p.nth(after + 1) == K::L_PAREN,
-                K::PLUS
-                | K::MINUS
-                | K::STAR
-                | K::SLASH
-                | K::PERCENT
-                | K::CMP_OP
-                | K::SET_OP
-                | K::BETWEEN_OP
-                | K::MATCHES_KW
-                | K::AND_KW
-                | K::OR_KW => true,
-                _ => false,
-            }
+            // `T.a`; after a call, a `.` is a scope's table
+            // (`database("d").T`), or an error (`DATABASE("d").T`).
+            p.value_goes_on(after) && (after == 1 || p.nth(after) != K::DOT)
         }
+        // `(a) + 1`, though `(a)` alone is a table.
+        K::L_PAREN => p.value_goes_on(p.after_group(0)),
         _ => false,
     }
 }
 
 /// The functions that name another scope's table: `cluster("c")`,
-/// `database("d")`, `workspace("w")`, `app("a")`, spelt in lower case.
-const SCOPES: [&str; 4] = ["cluster", "database", "workspace", "app"];
+/// `database("d")`, `workspace("w")`, `app("a")`, and those of Azure Monitor
+/// for a table of Resource Graph (`arg("")`) and of Data Explorer
+/// (`adx("https://…/d")`), spelt in lower case.
+const SCOPES: [&str; 6] = ["cluster", "database", "workspace", "app", "arg", "adx"];
+
+/// The index of the token after the table in another scope that starts here
+/// (`database("d").T`, `cluster("c").database("d").f(1)`), if one does.
+pub(super) fn after_qualified_table(p: &P<'_>) -> Option<usize> {
+    let scope =
+        |n: usize| p.call_at(n) && SCOPES.contains(&crate::schema::unquote_name(p.nth_text(n)));
+    if !scope(0) {
+        return None;
+    }
+    let mut n = p.after_group(1);
+    if p.nth(n) != K::DOT {
+        return None;
+    }
+    // `cluster(...)` names the cluster a `database(...)` is in.
+    if crate::schema::unquote_name(p.nth_text(0)) == "cluster" {
+        if !scope(n + 1) {
+            return None;
+        }
+        n = p.after_group(n + 2);
+        if p.nth(n) != K::DOT {
+            return None;
+        }
+    }
+    // `.['T']`: the name is three tokens after a dot.
+    n += if p.nth(n + 1) == K::L_BRACKET { 4 } else { 2 };
+    Some(if p.nth(n) == K::L_PAREN {
+        p.after_group(n)
+    } else {
+        n
+    })
+}
 
 /// A table by name, quoted (`['My Table']`) or not, or "expected a name".
 /// `starts` when it starts a query, and is no operand (`union T`, `join T`).
@@ -269,23 +359,23 @@ fn operator(p: &mut P<'_>) {
         K::FILTER_KW => predicate(p, K::FILTER_OPERATOR),
         K::PROJECT_KW => {
             p.bump();
-            list(p, assignment_or_expr);
+            list(p, Item::AssignmentOrExpr);
             K::PROJECT_OPERATOR
         }
         K::PROJECT_AWAY_KW | K::PROJECT_KEEP_KW => project_away_keep(p),
         K::PROJECT_REORDER_KW => {
             p.bump();
-            list(p, reorder_item);
+            list(p, Item::Reorder);
             K::PROJECT_REORDER_OPERATOR
         }
         K::PROJECT_RENAME_KW => {
             p.bump();
-            list(p, rename_item);
+            list(p, Item::Rename);
             K::PROJECT_RENAME_OPERATOR
         }
         K::EXTEND_KW => {
             p.bump();
-            list(p, assignment_or_expr);
+            list(p, Item::AssignmentOrExpr);
             K::EXTEND_OPERATOR
         }
         K::SUMMARIZE_KW => summarize(p),
@@ -297,10 +387,7 @@ fn operator(p: &mut P<'_>) {
         K::PARSE_KV_KW => parse_kv(p),
         K::TAKE_KW | K::LIMIT_KW => take_limit(p),
         K::TOP_KW => top_operator(p),
-        K::COUNT_KW => {
-            p.bump();
-            K::COUNT_OPERATOR
-        }
+        K::COUNT_KW => count_operator(p),
         K::SORT_KW | K::ORDER_KW => sort_operator(p),
         K::MV_EXPAND_KW | K::MVEXPAND_KW => mv_expand(p),
         K::MV_APPLY_KW => mv_apply(p),
@@ -313,7 +400,7 @@ fn operator(p: &mut P<'_>) {
         K::TOP_HITTERS_KW => top_hitters_operator(p),
         K::REDUCE_KW => reduce(p),
         K::TOP_NESTED_KW => {
-            list(p, top_nested_clause);
+            list(p, Item::TopNested);
             K::TOP_NESTED_OPERATOR
         }
         K::SAMPLE_DISTINCT_KW => sample_distinct_operator(p),
@@ -341,17 +428,39 @@ fn operator(p: &mut P<'_>) {
     p.done(m, kind);
 }
 
+/// The options of `parse-kv`, which knows no other.
+const PARSE_KV_OPTIONS: &[&str] = &[
+    "pair_delimiter",
+    "kv_delimiter",
+    "quote",
+    "escape",
+    "greedy",
+    "regex",
+];
+
 /// `parse-kv`: the expression, the typed columns and the options.
 fn parse_kv(p: &mut P<'_>) -> K {
     p.bump();
-    if expr::at_expr_start(p) {
-        expr::expr(p);
-    }
-    if p.eat(K::AS_KW) {
+    expr::expr(p);
+    if p.expect(K::AS_KW) {
         typed_columns(p);
     }
-    with_options(p);
+    with_options(p, PARSE_KV_OPTIONS);
     K::PARSE_KV_OPERATOR
+}
+
+/// `count`, or `count as Total`: the name a bare word.
+fn count_operator(p: &mut P<'_>) -> K {
+    p.bump();
+    if p.eat(K::AS_KW) {
+        if p.current() == K::IDENT {
+            p.refuse_reserved(Place::Called);
+            p.bump();
+        } else {
+            p.expected("a name");
+        }
+    }
+    K::COUNT_OPERATOR
 }
 
 /// `top n by x`.
@@ -401,18 +510,23 @@ fn evaluate_schema(p: &mut P<'_>) {
     p.done(m, K::EVALUATE_SCHEMA);
 }
 
-/// `distinct` and its columns or `*`.
+/// `distinct` and its columns, `*` among them.
 fn distinct_operator(p: &mut P<'_>) -> K {
     p.bump();
     hint_options(p);
+    list(p, Item::Distinct);
+    K::DISTINCT_OPERATOR
+}
+
+/// A column, or `*` for all of them.
+fn distinct_item(p: &mut P<'_>) {
     if p.at(K::STAR) {
         let star = p.start();
         p.bump();
         p.done(star, K::STAR_ARG);
-    } else if expr::at_expr_start(p) {
-        list(p, assignment_or_expr);
+    } else {
+        assignment_or_expr(p);
     }
-    K::DISTINCT_OPERATOR
 }
 
 /// A call where a table or a list may stand, its name no keyword.
@@ -436,17 +550,14 @@ fn reread_called(p: &mut P<'_>) {
 /// `render` and its legacy properties.
 fn render_operator(p: &mut P<'_>) -> K {
     p.bump();
-    // `3Dchart`, Kusto's one chart type that starts with a digit, is the
-    // number `3` and the word `Dchart` to the lexer (#3440): both are the
-    // chart's name. Lower-case `3dchart`, a timespan then `chart`, Kusto
-    // rejects too.
-    if p.current() == K::NUMBER
-        && p.nth_text(0) == "3"
-        && p.nth_text(1) == "Dchart"
-        && p.tokens_touch(0, 1)
-    {
-        p.bump_as(K::IDENT);
-        p.bump_as(K::IDENT);
+    // `3Dchart` is Kusto's one chart type that starts with a digit (#3440):
+    // it rejects `3dchart` as it does any other name of the kind.
+    let chart = p.nth_text(0);
+    if chart.starts_with(|c: char| c.is_ascii_digit()) && chart != "3Dchart" {
+        p.expected("a name");
+        if p.name_at(0) {
+            p.bump_as(K::IDENT);
+        }
     } else {
         p.expect_name();
     }
@@ -520,12 +631,14 @@ fn fork_operator(p: &mut P<'_>) -> K {
 
 /// An operator keyword the grammar does not know: a name and an optional expression.
 fn unknown_operator(p: &mut P<'_>) -> K {
+    let print = p.current() == K::PRINT_KW;
     if p.name_at(0) {
         p.bump_as(K::IDENT);
     } else {
         p.expected("an operator");
     }
-    if expr::at_expr_start(p) {
+    // `T | print` prints nothing: an error.
+    if print || expr::at_expr_start(p) {
         expr::expr(p);
     }
     K::UNKNOWN_OPERATOR
@@ -539,7 +652,7 @@ fn project_away_keep(p: &mut P<'_>) -> K {
         K::PROJECT_KEEP_OPERATOR
     };
     p.bump();
-    list(p, column_ref);
+    list(p, Item::ColumnRef);
     kind
 }
 
@@ -551,6 +664,7 @@ fn take_limit(p: &mut P<'_>) -> K {
         K::LIMIT_OPERATOR
     };
     p.bump();
+    hint_options(p);
     // `take -1`, `take 1 + 1`, `take toint(n)`: the count is an
     // expression to Kusto.
     expr::expr(p);
@@ -575,7 +689,7 @@ fn serialize_operator(p: &mut P<'_>) -> K {
         option_after_name(p, K::OPERATOR_OPTION);
     }
     if expr::at_expr_start(p) {
-        list(p, assignment_or_expr);
+        list(p, Item::AssignmentOrExpr);
     }
     K::SERIALIZE_OPERATOR
 }
@@ -598,26 +712,79 @@ fn graph_mark_components(p: &mut P<'_>) -> K {
     K::GRAPH_MARK_COMPONENTS_OPERATOR
 }
 
-/// An operator that is a keyword and an optional expression.
+/// `invoke f()`, `getschema`, `sample 5`, `consume`.
 fn keyword_operator(p: &mut P<'_>) -> K {
-    let getschema = p.current() == K::GETSCHEMA_KW;
-    let invoke = p.current() == K::INVOKE_KW;
-    p.bump();
-    // `invoke long(1)`: a conversion, one token to the lexer, is no function.
-    if invoke && p.current() == K::TYPED_LITERAL {
-        p.expected("a function to invoke");
-    } else if invoke && p.nth(1) == K::L_PAREN && !reserved::in_calls(p.nth_text(0)) {
-        // The other keywords the expression reports.
-        p.refuse_reserved(Place::Called);
-    }
-    // `getschema kind=csl`: its one option.
-    if getschema && at_named_option(p, &["kind"]) {
-        option_after_name(p, K::OPERATOR_OPTION);
-    }
-    if expr::at_expr_start(p) {
-        expr::expr(p);
+    match p.current() {
+        K::INVOKE_KW => {
+            p.bump();
+            invoked(p);
+        }
+        K::GETSCHEMA_KW => {
+            p.bump();
+            // `getschema kind=csl`: its one option.
+            if at_named_option(p, &["kind"]) {
+                option_after_name(p, K::OPERATOR_OPTION);
+            }
+        }
+        K::SAMPLE_KW => {
+            p.bump();
+            hint_options(p);
+            expr::expr(p);
+        }
+        K::CONSUME_KW => {
+            p.bump();
+            loop {
+                if at_named_option(p, &["decodeblocks"]) {
+                    option_after_name(p, K::OPERATOR_OPTION);
+                } else if at_known_hint(p) {
+                    option_after_name(p, K::HINT_OPTION);
+                } else {
+                    break;
+                }
+            }
+        }
+        // `externaldata` starts a query, and is no operator.
+        _ => {
+            p.expected("an operator");
+            p.bump();
+        }
     }
     K::KEYWORD_OPERATOR
+}
+
+/// What `invoke` takes: calls, joined by dots (`f(1)`, `database("d").f()`),
+/// and nothing else a value may be.
+fn invoked(p: &mut P<'_>) {
+    if !at_calls(p) {
+        // `invoke long(1)` too: a conversion, one token to the lexer.
+        p.expected("a function to invoke");
+        return;
+    }
+    // The other keywords the expression reports.
+    if !reserved::in_calls(p.nth_text(0)) {
+        p.refuse_reserved(Place::Called);
+    }
+    expr::postfix(p);
+}
+
+/// Whether calls joined by dots start here, and end the value.
+fn at_calls(p: &P<'_>) -> bool {
+    if !p.call_at(0) {
+        return false;
+    }
+    let mut n = p.after_group(1);
+    while p.nth(n) == K::DOT {
+        // `.['f'](1)`: the name is three tokens after a dot.
+        let bracketed = p.nth(n + 1) == K::L_BRACKET
+            && p.nth(n + 2) == K::STRING
+            && p.nth(n + 3) == K::R_BRACKET;
+        let open = if bracketed { n + 4 } else { n + 2 };
+        if p.nth(open) != K::L_PAREN || !(bracketed || p.any_name_at(n + 1)) {
+            return false;
+        }
+        n = p.after_group(open);
+    }
+    !p.value_goes_on(n)
 }
 
 /// `sort by` and `order by`.
@@ -625,7 +792,7 @@ fn sort_operator(p: &mut P<'_>) -> K {
     p.bump();
     hint_options(p);
     p.expect(K::BY_KW);
-    list(p, sort_item);
+    list(p, Item::Sort);
     K::SORT_OPERATOR
 }
 
@@ -657,7 +824,7 @@ fn assignment(p: &mut P<'_>) {
     let kind = if p.at(K::L_PAREN) {
         let tuple = p.start();
         p.bump();
-        list(p, declared_name);
+        list(p, Item::DeclaredName);
         p.expect(K::R_PAREN);
         p.done(tuple, K::NAME_TUPLE);
         K::TUPLE_ASSIGNMENT
@@ -691,7 +858,7 @@ fn declared_name(p: &mut P<'_>) {
 /// with a word of the language (`where*`), but not with an option's name or a
 /// boolean (`kind*`).
 fn refuse_unless_pattern(p: &mut P<'_>, place: Place) {
-    let alone = p.nth(1) != K::STAR || !p.tokens_touch(0, 1);
+    let alone = p.nth(1) != K::STAR || !p.touches(0);
     if alone || p.current() == K::BOOLEAN || !reserved::at(Place::Read, p.nth_text(0)) {
         p.refuse_reserved(place);
     }
@@ -702,14 +869,15 @@ fn gluable(p: &P<'_>) -> bool {
     matches!(p.current(), K::NUMBER | K::TIMESPAN | K::STAR) || p.name_at(0)
 }
 
-/// A name, or a pattern (`User*`, `*Id`, `*`): a run of touching words,
-/// numbers and stars with a star in it. A single token is a name.
+/// A name, or a pattern (`User*`, `3p*`, `*Id`, `*`): a run of touching
+/// words, numbers and stars with a star in it. A single token is a name.
 fn column_ref(p: &mut P<'_>) {
     if p.at(K::QUOTED_IDENT) {
         expr::name_ref(p);
         return;
     }
-    if !gluable(p) {
+    // A number starts neither (`project-away 3*`).
+    if !gluable(p) || matches!(p.current(), K::NUMBER | K::TIMESPAN) {
         name_ref(p);
         return;
     }
@@ -798,18 +966,22 @@ const NAMING: &[&str] = &[
     "withsource",
 ];
 
-/// `name = value`: the value is a word, a boolean, a number or a string.
+/// `name = value`: the value is a word, a boolean, a number or a run of
+/// strings.
 fn option_value(p: &mut P<'_>) {
     let v = p.start();
     match p.current() {
         // `threshold=-0.1`: Kusto takes a sign that touches its number.
-        K::MINUS | K::PLUS
-            if matches!(p.nth(1), K::NUMBER | K::TIMESPAN) && p.tokens_touch(0, 1) =>
-        {
+        K::MINUS | K::PLUS if matches!(p.nth(1), K::NUMBER | K::TIMESPAN) && p.touches(0) => {
             p.bump();
             p.bump();
         }
-        K::BOOLEAN | K::NUMBER | K::TIMESPAN | K::STRING => p.bump(),
+        K::BOOLEAN | K::NUMBER | K::TIMESPAN => p.bump(),
+        K::STRING => {
+            while p.current() == K::STRING {
+                p.bump();
+            }
+        }
         _ if p.name_at(0) => p.bump_as(K::IDENT),
         _ => p.expected("an option value"),
     }
@@ -847,6 +1019,10 @@ fn named_option_value(p: &mut P<'_>, naming: bool) {
 /// `kind=inner isfuzzy=true hint.strategy=shuffle`: any name.
 fn options(p: &mut P<'_>) {
     while at_option(p) {
+        if p.current() == K::HINT_NAME && !HINTS.contains(&p.nth_text(0)) {
+            let message = format!("`{}` is no hint Kusto knows", p.nth_text(0));
+            p.error(&message);
+        }
         option_after_name(p, K::OPERATOR_OPTION);
     }
 }
@@ -879,9 +1055,14 @@ fn mv_options(p: &mut P<'_>) {
 /// (`hint.x=1`) is left for the operator's next step to report, as Kusto
 /// reports it.
 fn hint_options(p: &mut P<'_>) {
-    while p.current() == K::HINT_NAME && p.nth(1) == K::EQ && HINTS.contains(&p.nth_text(0)) {
+    while at_known_hint(p) {
         option_after_name(p, K::HINT_OPTION);
     }
+}
+
+/// Whether `hint.name = value` starts here, the name one of [`HINTS`].
+fn at_known_hint(p: &P<'_>) -> bool {
+    p.current() == K::HINT_NAME && p.nth(1) == K::EQ && HINTS.contains(&p.nth_text(0))
 }
 
 /// The `hint.*` names Kusto's parser knows, spelt as it spells them: it
@@ -906,15 +1087,17 @@ fn summarize(p: &mut P<'_>) -> K {
     p.bump();
     hint_options(p);
     if !p.at(K::BY_KW) && expr::at_expr_start(p) {
-        list(p, assignment_or_expr);
+        list(p, Item::AssignmentOrExpr);
     }
     if p.eat(K::BY_KW) {
-        list(p, assignment_or_expr);
+        list(p, Item::AssignmentOrExpr);
     }
     K::SUMMARIZE_OPERATOR
 }
 
-/// `join` and `lookup`: options, the right side, `on`, conditions.
+/// `join` and `lookup`: options, the right side, `on`, conditions. A `join`
+/// may say `where` and one predicate over both sides in place of its `on`
+/// (#5200); Kusto refuses that of a `lookup`.
 fn join(p: &mut P<'_>) -> K {
     let kind = if p.current() == K::JOIN_KW {
         K::JOIN_OPERATOR
@@ -926,30 +1109,35 @@ fn join(p: &mut P<'_>) -> K {
     let s = p.start();
     source(p);
     p.done(s, K::TABULAR_SOURCE);
-    p.expect(K::ON_KW);
-    list(p, expr_item);
+    if kind == K::JOIN_OPERATOR && p.eat(K::WHERE_KW) {
+        expr::expr(p);
+    } else {
+        p.expect(K::ON_KW);
+        list(p, Item::Expr);
+    }
     kind
-}
-
-fn expr_item(p: &mut P<'_>) {
-    expr::expr(p);
 }
 
 fn union_operator(p: &mut P<'_>) {
     let m = p.start();
     p.bump();
     options(p);
-    list(p, union_leg);
+    list(p, Item::UnionLeg);
     p.done(m, K::UNION_OPERATOR);
+}
+
+/// `(T | where x)`, at its `(`.
+pub(super) fn paren_tabular(p: &mut P<'_>) {
+    let m = p.start();
+    p.bump();
+    tabular_expression(p);
+    p.expect(K::R_PAREN);
+    p.done(m, K::PAREN_TABULAR);
 }
 
 fn union_leg(p: &mut P<'_>) {
     if p.at(K::L_PAREN) {
-        let m = p.start();
-        p.bump();
-        tabular_expression(p);
-        p.expect(K::R_PAREN);
-        p.done(m, K::PAREN_TABULAR);
+        paren_tabular(p);
     } else if p.call_at(0) {
         call_or_qualified_table(p, true);
     } else if !table_run(p, Some(K::TABLE_REF)) {
@@ -1071,7 +1259,7 @@ fn refuse_own_word(p: &mut P<'_>, own: &[K]) {
 fn mv_expand(p: &mut P<'_>) -> K {
     p.bump();
     mv_options(p);
-    list(p, mv_expand_item);
+    list(p, Item::MvExpand);
     if p.eat(K::LIMIT_KW) {
         expr::expr(p);
     }
@@ -1110,7 +1298,7 @@ fn mv_apply(p: &mut P<'_>) -> K {
     if p.current() == K::ON_KW && p.nth(1) != K::EQ {
         refuse_own_word(p, &[K::ON_KW]);
     }
-    list(p, mv_apply_item);
+    list(p, Item::MvApply);
     if p.eat(K::LIMIT_KW) {
         expr::expr(p);
     }
@@ -1122,14 +1310,14 @@ fn mv_apply(p: &mut P<'_>) -> K {
 fn make_series(p: &mut P<'_>) -> K {
     p.bump();
     mv_options(p);
-    list(p, series_aggregate);
+    list(p, Item::SeriesAggregate);
     p.expect(K::ON_KW);
     expr::expr(p);
     if p.eat(K::IN_KW) {
-        if p.name_at(0) && p.nth(1) == K::L_PAREN {
+        if p.current() == K::RANGE_KW && p.nth(1) == K::L_PAREN {
             expr::function_call(p);
         } else {
-            p.expected("a call such as range(start, stop, step)");
+            p.expected("`range(start, stop, step)`");
         }
     } else {
         if p.eat(K::FROM_KW) {
@@ -1143,7 +1331,7 @@ fn make_series(p: &mut P<'_>) -> K {
         }
     }
     if p.eat(K::BY_KW) {
-        list(p, assignment_or_expr);
+        list(p, Item::AssignmentOrExpr);
     }
     K::MAKE_SERIES_OPERATOR
 }
@@ -1222,7 +1410,7 @@ fn fork_branch(p: &mut P<'_>) {
 fn facet(p: &mut P<'_>) -> K {
     p.bump();
     p.expect(K::BY_KW);
-    list(p, ident);
+    list(p, Item::Ident);
     if p.eat(K::WITH_KW) {
         if p.at(K::L_PAREN) {
             paren_subquery(p);
@@ -1269,17 +1457,17 @@ fn scan(p: &mut P<'_>) -> K {
     if p.at(K::ORDER_KW) {
         p.bump();
         p.expect(K::BY_KW);
-        list(p, sort_item);
+        list(p, Item::Sort);
     }
     if p.at(K::PARTITION_KW) {
         p.bump();
         p.expect(K::BY_KW);
-        list(p, expr_item);
+        list(p, Item::Expr);
     }
     if p.eat(K::DECLARE_KW) {
         p.expect(K::L_PAREN);
         if !p.at(K::R_PAREN) {
-            list(p, statement::parameter);
+            list(p, Item::Parameter);
         }
         p.expect(K::R_PAREN);
     }
@@ -1313,7 +1501,7 @@ fn scan_step(p: &mut P<'_>) {
     p.expect(K::COLON);
     expr::expr(p);
     if p.eat(K::FAT_ARROW) {
-        list(p, assignment);
+        list(p, Item::Assignment);
     }
     p.expect(K::SEMICOLON);
     p.done(m, K::SCAN_STEP);
@@ -1323,7 +1511,7 @@ fn scan_step(p: &mut P<'_>) {
 fn print_operator(p: &mut P<'_>) {
     let m = p.start();
     p.bump();
-    list(p, assignment_or_expr);
+    list(p, Item::AssignmentOrExpr);
     p.done(m, K::PRINT_OPERATOR);
 }
 
@@ -1344,16 +1532,19 @@ fn datatable(p: &mut P<'_>) {
     typed_columns(p);
     p.expect(K::L_BRACKET);
     if !p.at(K::R_BRACKET) {
-        list_until(p, K::R_BRACKET, expr_item);
+        list_until(p, K::R_BRACKET, Item::DatatableValue);
     }
     p.expect(K::R_BRACKET);
     p.done(m, K::DATATABLE_EXPRESSION);
 }
 
-/// `(a: string, b: int, ...)`, with an optional trailing comma.
+/// `(a: string, b: int, ...)`, with an optional trailing comma, or `()`: a
+/// table of no columns (#5200).
 fn typed_columns(p: &mut P<'_>) {
     p.expect(K::L_PAREN);
-    column_types(p);
+    if !p.at(K::R_PAREN) {
+        column_types(p);
+    }
     p.expect(K::R_PAREN);
 }
 
@@ -1378,18 +1569,24 @@ fn externaldata(p: &mut P<'_>) {
     options(p);
     typed_columns(p);
     p.expect(K::L_BRACKET);
-    list_until(p, K::R_BRACKET, expr_item);
+    list_until(p, K::R_BRACKET, Item::Expr);
     p.expect(K::R_BRACKET);
-    with_options(p);
+    with_options(p, &[]);
     p.done(m, K::EXTERNALDATA_EXPRESSION);
 }
 
-/// `with (format = "csv", ignoreFirstRecord = true)`, when `with` comes.
-fn with_options(p: &mut P<'_>) {
+/// `with (format = "csv", ignoreFirstRecord = true)`, when `with` comes: the
+/// options of `names`, or any where there is none. `with ()` has none.
+fn with_options(p: &mut P<'_>, names: &[&str]) {
     if p.eat(K::WITH_KW) {
         p.expect(K::L_PAREN);
+        if p.current() == K::R_PAREN {
+            p.bump();
+            return;
+        }
         loop {
-            if at_option(p) {
+            let known = names.is_empty() || at_named_option(p, names);
+            if known && at_option(p) {
                 option_after_name(p, K::OPERATOR_OPTION);
             } else {
                 p.expected("an option");
@@ -1510,7 +1707,7 @@ fn search_body(p: &mut P<'_>, find: Find) {
     if p.at(K::IN_KW) {
         p.bump();
         if p.expect(K::L_PAREN) {
-            list(p, search_table);
+            list(p, Item::SearchTable);
             p.expect(K::R_PAREN);
         }
         if find == Find::MaybeWhere {
@@ -1527,6 +1724,14 @@ fn search_body(p: &mut P<'_>, find: Find) {
         }
     }
     let find = find != Find::No;
+    // `search * and a == 1`: the star is every row, and stands first or not
+    // at all, so it is no part of the predicate.
+    if !find && p.at(K::STAR) && p.nth(1) == K::AND_KW {
+        p.bump();
+        p.bump();
+        expr::expr(p);
+        return;
+    }
     // `search *`: every row, the star standing alone where the predicate is.
     // Elsewhere a bare `*` is no expression (`T | where *` is an error).
     if !find && p.at(K::STAR) && matches!(p.nth(1), K::EOF | K::PIPE | K::R_PAREN | K::SEMICOLON) {
@@ -1546,14 +1751,14 @@ fn find_project(p: &mut P<'_>) {
     let smart = p.nth(1) == K::MINUS
         && p.nth(2) == K::IDENT
         && p.nth_text(2) == "smart"
-        && p.tokens_touch(0, 1)
-        && p.tokens_touch(1, 2);
+        && p.touches(0)
+        && p.touches(1);
     p.bump();
     if smart {
         p.bump();
         p.bump();
     } else {
-        list(p, find_column);
+        list(p, Item::FindColumn);
     }
     p.done(m, K::FIND_PROJECT);
 }
@@ -1583,8 +1788,29 @@ fn find_column(p: &mut P<'_>) {
 
 // ------------------------------------------------- render, reduce
 
-/// `with (title = "x", ycolumns = a, b)`: a property's value is an expression,
-/// and a bare name after it continues its column list.
+/// The properties of `render`: after a list of columns, one of these names is
+/// no column but a property that misses its value.
+const RENDER_PROPERTIES: &[&str] = &[
+    "accumulate",
+    "anomalycolumns",
+    "legend",
+    "series",
+    "title",
+    "xaxis",
+    "xcolumn",
+    "xmax",
+    "xmin",
+    "xtitle",
+    "yaxis",
+    "ycolumns",
+    "ymax",
+    "ymin",
+    "ysplit",
+    "ytitle",
+];
+
+/// `with (title = "x", ycolumns = a, b)`: a property's value is a primary
+/// expression with no operator after it, or a list of columns' names.
 fn render_with(p: &mut P<'_>) {
     let m = p.start();
     p.bump();
@@ -1599,10 +1825,14 @@ fn render_with(p: &mut P<'_>) {
                 let property = p.start();
                 p.bump_as(K::IDENT);
                 p.bump();
-                expr::expr(p);
+                if in_list {
+                    declared_name(p);
+                } else {
+                    expr::signed(p);
+                }
                 p.done(property, K::NAMED_ARGUMENT);
-            } else if in_list && p.name_at(0) {
-                name_ref(p);
+            } else if in_list && p.any_name_at(0) && !RENDER_PROPERTIES.contains(&p.nth_text(0)) {
+                declared_name(p);
             } else {
                 p.expected("`name = value`");
                 break;
@@ -1672,8 +1902,8 @@ fn make_graph(p: &mut P<'_>) -> K {
     p.bump();
     graph_name(p);
     let arrow = p.start();
-    if p.at(K::MINUS) && p.nth(1) == K::MINUS && p.tokens_touch(0, 1) {
-        let head = at_arrow_head(p, 2, ">") && p.tokens_touch(1, 2);
+    if p.at(K::MINUS) && p.nth(1) == K::MINUS && p.touches(0) {
+        let head = at_arrow_head(p, 2, ">") && p.touches(1);
         p.bump();
         p.bump();
         if head {
@@ -1687,7 +1917,7 @@ fn make_graph(p: &mut P<'_>) -> K {
     if p.at(K::WITH_KW) {
         let m = p.start();
         p.bump();
-        list(p, make_graph_node_table);
+        list(p, Item::NodeTable);
         p.done(m, K::MAKE_GRAPH_NODES);
     } else if at_named_option(p, &["with_node_id"]) {
         // The column it makes: `with_node_id=1` is an error here, though not
@@ -1703,8 +1933,8 @@ fn make_graph(p: &mut P<'_>) -> K {
     if p.nth_text(0) == "partitioned"
         && p.nth(1) == K::MINUS
         && p.nth(2) == K::BY_KW
-        && p.tokens_touch(0, 1)
-        && p.tokens_touch(1, 2)
+        && p.touches(0)
+        && p.touches(1)
     {
         let m = p.start();
         p.bump_as(K::IDENT);
@@ -1722,11 +1952,30 @@ fn graph_name_token(p: &mut P<'_>) {
     p.expect_name_at(Place::Listed);
 }
 
-/// `Nodes on id`, the table a source, as a join's right side is.
+/// A table of nodes: what a join takes on its right, but no source operator
+/// (`print`, `union`, `range`) and no operator after a value (`T + 1`).
+fn graph_node_source(p: &mut P<'_>) {
+    let operator = match p.current() {
+        K::PRINT_KW | K::UNION_KW | K::SEARCH_KW | K::FIND_KW | K::MATERIALIZE_KW => true,
+        K::RANGE_KW => p.nth(1) != K::ON_KW,
+        _ => false,
+    };
+    if operator {
+        p.expected("a table");
+    } else if at_scalar_source(p) {
+        let m = p.start();
+        expr::postfix(p);
+        p.done(m, K::SCALAR_SOURCE);
+    } else {
+        source(p);
+    }
+}
+
+/// `Nodes on id`, the table a source.
 fn make_graph_node_table(p: &mut P<'_>) {
     let m = p.start();
     let s = p.start();
-    source(p);
+    graph_node_source(p);
     p.done(s, K::TABULAR_SOURCE);
     p.expect(K::ON_KW);
     graph_name(p);
@@ -1747,7 +1996,7 @@ fn graph_match(p: &mut P<'_>, kind: K, names: &[&str]) -> K {
     if p.at(K::PROJECT_KW) {
         let m = p.start();
         p.bump();
-        list(p, assignment_or_expr);
+        list(p, Item::AssignmentOrExpr);
         p.done(m, K::GRAPH_PROJECT);
     }
     kind
@@ -1797,10 +2046,10 @@ fn graph_path(p: &mut P<'_>) {
 fn at_graph_edge(p: &P<'_>) -> bool {
     let back = at_arrow_head(p, 0, "<");
     let dash = usize::from(back);
-    (!back || p.tokens_touch(0, 1))
+    (!back || p.touches(0))
         && p.nth(dash) == K::MINUS
         && matches!(p.nth(dash + 1), K::L_BRACKET | K::MINUS)
-        && p.tokens_touch(dash, dash + 1)
+        && p.touches(dash)
 }
 
 /// `-[e]->`, `<-[e*1..3]-`, `-->`, `<--`, `--`.
@@ -1822,9 +2071,9 @@ fn graph_edge(p: &mut P<'_>) {
         if p.at(K::STAR) {
             let r = p.start();
             p.bump();
-            expr::graph_bound(p);
+            expr::signed(p);
             p.expect(K::DOT_DOT);
-            expr::graph_bound(p);
+            expr::signed(p);
             p.done(r, K::GRAPH_RANGE);
         }
         if !p.at(K::R_BRACKET) {
@@ -1832,7 +2081,7 @@ fn graph_edge(p: &mut P<'_>) {
             p.done(m, K::GRAPH_EDGE);
             return;
         }
-        if p.nth(1) == K::MINUS && p.tokens_touch(0, 1) {
+        if p.nth(1) == K::MINUS && p.touches(0) {
             p.bump();
         } else {
             p.expected("`]-` or `]->`, the tokens together");
@@ -1844,7 +2093,7 @@ fn graph_edge(p: &mut P<'_>) {
     // The closing dash: the second of a bare `--`, or the one after `]`.
     // The arrow head `>` goes with a bare `-->`, and with a bracketed edge;
     // `<-->` is no arrow.
-    let head = (bracketed || !back) && at_arrow_head(p, 1, ">") && p.tokens_touch(0, 1);
+    let head = (bracketed || !back) && at_arrow_head(p, 1, ">") && p.touches(0);
     p.bump();
     if head {
         p.bump();
@@ -1855,7 +2104,7 @@ fn graph_edge(p: &mut P<'_>) {
 /// `graph-to-table nodes as N with_node_id=id, edges as E with_source_id=s`.
 fn graph_to_table(p: &mut P<'_>) -> K {
     p.bump();
-    list(p, graph_to_table_item);
+    list(p, Item::GraphToTable);
     K::GRAPH_TO_TABLE_OPERATOR
 }
 
@@ -1863,9 +2112,9 @@ fn graph_to_table_item(p: &mut P<'_>) {
     let names: &[&str] = if !p.name_at(0) {
         &[]
     } else if p.nth_text(0) == "nodes" {
-        &["with_node_id"]
+        &["with_node_id", "kind"]
     } else if p.nth_text(0) == "edges" {
-        &["with_source_id", "with_target_id"]
+        &["with_source_id", "with_target_id", "kind"]
     } else {
         &[]
     };

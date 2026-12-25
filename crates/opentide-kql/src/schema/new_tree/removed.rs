@@ -127,19 +127,21 @@ impl Removal<'_> {
             | O::ProjectReorderOperator(_) => removed,
             O::ProjectOperator(_) => lists("project"),
             O::SummarizeOperator(_) => lists("summarize"),
-            // `distinct *` keeps every column.
-            O::DistinctOperator(_) => {
-                if node
-                    .children()
-                    .any(|child| ast::StarArg::can_cast(child.kind()))
-                {
-                    removed
+            // `distinct *` keeps every column, and `distinct *, x = 1` adds one.
+            O::DistinctOperator(op) => {
+                if op.star_args().next().is_some() {
+                    if op.column_items().any(|item| self.may_name(item.syntax())) {
+                        None
+                    } else {
+                        removed
+                    }
                 } else {
                     lists("distinct")
                 }
             }
-            O::CountOperator(_) => {
-                if self.column == "Count" {
+            O::CountOperator(count) => {
+                let made = count.name();
+                if self.column == made.as_ref().map_or("Count", |name| name.text()) {
                     None
                 } else {
                     here("count")
@@ -309,6 +311,18 @@ mod tests {
             "T | project (",
         ] {
             assert_eq!(by(query, "a"), None, "{query}");
+        }
+    }
+
+    /// An item with no name of its own is read for the column's: a `*` in it
+    /// brings every column only under an aggregate that returns many.
+    #[test]
+    fn a_star_brings_the_column_only_under_an_aggregate_that_returns_many() {
+        for query in [
+            "T | summarize count() * 2 by c",
+            "T | summarize arg_max(t, b) by c",
+        ] {
+            assert_eq!(by(query, "a").as_deref(), Some("summarize"), "{query}");
         }
     }
 

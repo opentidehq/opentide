@@ -1,7 +1,6 @@
 //! What a call gives for its arguments' values (specs/mir.md, "Functions").
 //! `list_map` and `list_filter`, which compute a term or a predicate for each
 //! element, are computed with the terms.
-
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -12,6 +11,8 @@ use opentide_semantics::formed::extends;
 use opentide_semantics::function as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::unicode::unicode_space;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 #[cfg(verus_keep_ghost)]
@@ -24,9 +25,8 @@ use crate::arithmetic::{Operation, arithmetic, divide, int};
 use crate::as_text::as_text;
 use crate::cast::cast;
 use crate::constant::plain;
-#[cfg(verus_keep_ghost)]
-use crate::dates::is_ahead;
-use crate::dates::{date_diff, date_part, fixed_zone};
+use crate::converted::{decoding, formatted};
+use crate::dates::{date_diff, date_part};
 use crate::given::{Ended, Environment, Kernel, Lacks};
 #[cfg(verus_keep_ghost)]
 use crate::given::{given_of, is_fate};
@@ -57,6 +57,9 @@ use crate::wording::{
     change_case, join_texts, position_in_text, replace_text, reverse, split_text, substring,
     text_length, trim, truncate,
 };
+#[cfg(verus_keep_ghost)]
+use crate::zone::is_clock;
+use crate::zone::{Clocks, clock_of};
 
 verus! {
 
@@ -117,7 +120,6 @@ pub open spec fn is_call(
 }
 
 } // verus!
-
 /// A function that has no proved kernel.
 #[verus_spec(r =>
     ensures
@@ -135,7 +137,7 @@ fn without(kernel: Kernel) -> Result<Value, Ended> {
             OnFail::Error => r == Err::<Value, Ended>(Ended::Run),
         },
 )]
-fn failed(how: OnFail) -> Result<Value, Ended> {
+pub(crate) fn failed(how: OnFail) -> Result<Value, Ended> {
     match how {
         OnFail::Missing => Ok(Value::Missing),
         OnFail::Error => Err(Ended::Run),
@@ -233,7 +235,6 @@ pub open spec fn fits_arity(f: Function, many: nat) -> bool {
 }
 
 } // verus!
-
 verus! {
 
 /// What a function takes for its characters, when it names them.
@@ -245,7 +246,6 @@ pub open spec fn chars_of(chars: Option<&String>) -> Option<opentide_semantics::
 }
 
 } // verus!
-
 /// A text without the characters at its ends.
 #[verus_spec(r =>
     ensures
@@ -267,19 +267,25 @@ fn trimmed(
     chars: Option<&String>,
     side: &Choice<TextSide>,
 ) -> Result<Value, Ended> {
-    let Some(chars) = chars else {
-        return without(Kernel::Space);
+    let named = match chars {
+        Some(chars) => Some(chars.as_str()),
+        None => None,
     };
-    let made = trim(v, chars.as_str(), word(g, side)?);
+    let made = trim(v, named, word(g, side)?);
     proof! {
         reveal(formal::function);
-        let named = Some(chars@);
-        let of = |c: char|
-            match named {
+        let asked = chars_of(chars);
+        let want = |c: char|
+            match asked {
                 Some(chars) => chars.contains(c),
-                None => opentide_semantics::text::unicode_space(c),
+                None => unicode_space(c),
             };
-        assert(of =~= crate::texts::some_of(chars@));
+        let have = |c: char|
+            match named {
+                Some(chars) => chars@.contains(c),
+                None => unicode_space(c),
+            };
+        assert(want =~= have);
     }
     Ok(made)
 }
@@ -348,14 +354,8 @@ fn of_wording(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value,
         assert(args@.len() > 2 ==> values_of(*args)[2] == value_of(args@[2]));
     }
     match f {
-        Function::Lower { case } => match change_case(v, word(g, case)?, false) {
-            Some(v) => Ok(v),
-            None => without(Kernel::LetterCase),
-        },
-        Function::Upper { case } => match change_case(v, word(g, case)?, true) {
-            Some(v) => Ok(v),
-            None => without(Kernel::LetterCase),
-        },
+        Function::Lower { case } => Ok(change_case(v, word(g, case)?, false)),
+        Function::Upper { case } => Ok(change_case(v, word(g, case)?, true)),
         Function::Length { unit } => Ok(text_length(v, word(g, unit)?)),
         Function::Substring { unit } => {
             let count = if args.len() < 3 { None } else { Some(&args[2]) };
@@ -373,10 +373,13 @@ fn of_wording(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value,
             if dialect.is_some() {
                 return without(Kernel::Regex);
             }
-            match replace_text(v, &args[1], &args[2], word(g, case)?, word(g, first)?) {
-                Some(v) => Ok(v),
-                None => without(Kernel::LetterCase),
-            }
+            Ok(replace_text(
+                v,
+                &args[1],
+                &args[2],
+                word(g, case)?,
+                word(g, first)?,
+            ))
         }
         _ => Ok(Value::Missing),
     }
@@ -390,9 +393,9 @@ fn of_wording(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value,
         fits_arity(*f, args@.len()),
         args@.len() > 0,
     ensures
-        is_function(*_g, *f, values_of(*args), None, r),
+        is_function(*g, *f, values_of(*args), None, r),
 )]
-fn of_text(_g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
+fn of_text(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
     let v = &args[0];
     proof! {
         reveal(formal::function);
@@ -413,13 +416,16 @@ fn of_text(_g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, E
         }),
         Function::Reverse => Ok(reverse(v)),
         Function::IndexOf => Ok(index_of(v, &args[1])),
-        Function::Hash { .. } => without(Kernel::Hash),
+        Function::Hash { .. }
+        | Function::Base64Decode { .. }
+        | Function::HexDecode { .. }
+        | Function::UrlDecode { .. } => decoding(g, f, args),
         Function::ParseJson { .. } => match as_json(v) {
             Some(v) => Ok(v),
             None => Err(Ended::Lacks(Lacks::Depth)),
         },
         Function::ToJson => Ok(Value::Str(to_json(v))),
-        _ => without(Kernel::Decoding),
+        _ => Ok(Value::Missing),
     }
 }
 
@@ -478,7 +484,7 @@ fn as_json(v: &Value) -> Option<Value> {
 }
 
 /// The functions of numbers.
-#[verus_verify(spinoff_prover, rlimit(20))]
+#[verus_verify(spinoff_prover, rlimit(60))]
 #[verus_spec(r =>
     requires
         is_number(*f),
@@ -543,22 +549,21 @@ fn of_number(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, 
     }
 }
 
-/// How far ahead of UTC a zone is. Those with a name take a table that this
-/// crate does not have.
+/// The clocks of a zone.
 #[verus_spec(r =>
     ensures
         match r {
             Err(Ended::Lacks(what)) => crate::given::lacking(*g, what),
             Err(_) => false,
-            Ok(ahead) => -86400 < ahead < 86400 && forall|e: Env| #[trigger] extends(e, given_of(*g))
-                ==> is_ahead(taken(e, option_of(*zone)), ahead),
+            Ok(clock) => (exists|zone: Text| is_clock(zone, clock)) && forall|e: Env| #[trigger]
+                extends(e, given_of(*g)) ==> is_clock(taken(e, option_of(*zone)), clock),
         },
 )]
-pub(crate) fn zone_ahead(g: &Environment, zone: &Choice<String>) -> Result<i64, Ended> {
+pub(crate) fn zone_clock(g: &Environment, zone: &Choice<String>) -> Result<Clocks, Ended> {
     let zone = name(g, zone)?;
-    match fixed_zone(zone.as_str()) {
-        Some(ahead) => Ok(ahead),
-        None => Err(Ended::Lacks(Lacks::Function(Kernel::Zone))),
+    match clock_of(zone.as_str()) {
+        Some(clock) => Ok(clock),
+        None => Err(Ended::Lacks(Lacks::Zone(zone))),
     }
 }
 
@@ -638,7 +643,6 @@ broadcast proof fn lemma_date_part(
 }
 
 } // verus!
-
 /// Where a bin starts.
 #[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
@@ -697,18 +701,18 @@ fn dated(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, Ende
     }
     match f {
         Function::DateDiff { unit, count, zone } => {
-            let ahead = zone_ahead(g, zone)?;
+            let clock = zone_clock(g, zone)?;
             Ok(match (v, &args[1]) {
                 (Value::Time(from), Value::Time(to)) => {
-                    Value::Int(date_diff(*from, *to, *unit, *count, ahead))
+                    Value::Int(date_diff(*from, *to, *unit, *count, &clock))
                 }
                 _ => Value::Missing,
             })
         }
         Function::DatePart { part, zone } => {
-            let ahead = zone_ahead(g, zone)?;
+            let clock = zone_clock(g, zone)?;
             Ok(match v {
-                Value::Time(at) => Value::Int(date_part(*at, *part, ahead)),
+                Value::Time(at) => Value::Int(date_part(*at, *part, &clock)),
                 _ => Value::Missing,
             })
         }
@@ -769,9 +773,9 @@ fn of_made(
         fits_arity(*f, args@.len()),
         args@.len() > 0,
     ensures
-        is_function(*_g, *f, values_of(*args), None, r),
+        is_function(*g, *f, values_of(*args), None, r),
 )]
-fn of_other(_g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
+fn of_other(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
     let v = &args[0];
     proof! {
         reveal(formal::function);
@@ -781,7 +785,7 @@ fn of_other(_g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, 
         assert(args@.len() > 2 ==> values_of(*args)[2] == value_of(args@[2]));
     }
     match f {
-        Function::FormatTime { .. } | Function::ParseTime { .. } => without(Kernel::DateFormat),
+        Function::FormatTime { .. } | Function::ParseTime { .. } => formatted(g, f, args),
         Function::Get => Ok(get(v, &args[1])),
         Function::Size => Ok(int(i64::try_from(elements(v).len()).ok())),
         Function::ListDistinct => Ok(Value::List(list_distinct(&elements(v)))),
@@ -957,7 +961,6 @@ pub proof fn lemma_each_stops<T>(n: nat, f: spec_fn(int) -> Fate<T>, k: nat)
 }
 
 } // verus!
-
 /// Whether a function reads a list as a list.
 #[verus_spec(r =>
     ensures
@@ -1205,7 +1208,6 @@ broadcast proof fn lemma_others(
 }
 
 } // verus!
-
 /// The value of a function that has rules of its own for a missing argument.
 #[verus_spec(r =>
     requires

@@ -1,0 +1,44 @@
+---
+source: crates/opentide-kql/src/parser/tests.rs
+expression: "show(\"let x = (a) / 2;\\n(f(1)) : 'x'\")"
+---
+SOURCE_FILE@0..29
+  LET_STATEMENT@0..16
+    LET_KW@0..3 "let"
+    WHITESPACE@3..4 " "
+    IDENT@4..5 "x"
+    WHITESPACE@5..6 " "
+    EQ@6..7 "="
+    WHITESPACE@7..8 " "
+    MULTIPLICATIVE_EXPR@8..15
+      PAREN_EXPR@8..11
+        L_PAREN@8..9 "("
+        NAME_REF@9..10
+          IDENT@9..10 "a"
+        R_PAREN@10..11 ")"
+      WHITESPACE@11..12 " "
+      SLASH@12..13 "/"
+      WHITESPACE@13..14 " "
+      LITERAL@14..15
+        NUMBER@14..15 "2"
+    SEMICOLON@15..16 ";"
+  WHITESPACE@16..17 "\n"
+  QUERY@17..29
+    TABULAR_EXPRESSION@17..29
+      TABULAR_SOURCE@17..29
+        SCALAR_SOURCE@17..29
+          COMPARISON_EXPR@17..29
+            PAREN_EXPR@17..23
+              L_PAREN@17..18 "("
+              FUNCTION_CALL@18..22
+                IDENT@18..19 "f"
+                L_PAREN@19..20 "("
+                LITERAL@20..21
+                  NUMBER@20..21 "1"
+                R_PAREN@21..22 ")"
+              R_PAREN@22..23 ")"
+            WHITESPACE@23..24 " "
+            COLON@24..25 ":"
+            WHITESPACE@25..26 " "
+            LITERAL@26..29
+              STRING@26..29 "'x'"

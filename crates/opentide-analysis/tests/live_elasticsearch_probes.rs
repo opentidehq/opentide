@@ -80,7 +80,12 @@ const EXCEPTIONS: &[(&str, &str)] = &[
         "esql-reference/204_highlight_error_on_message_title_with_number_of.esql",
         NEWER,
     ),
+    ("esql-reference/205_highlight_h_error_on.esql", NEWER),
     ("esql-reference/206_dense_vector_v_text.esql", NEWER),
+    (
+        "esql-reference/207_dense_vector_suffix_vec_on_a_b.esql",
+        NEWER,
+    ),
     // `??f` is valid syntax; the request did not bind the parameter.
     (
         "esql-syntax/identifier_parameter_unbound.esql",

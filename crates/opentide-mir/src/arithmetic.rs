@@ -13,6 +13,7 @@ use opentide_semantics::words::{Half, Quotient};
 
 use crate::keyed::one;
 use crate::numeral::number;
+use crate::quick::{quick_product, quick_quotient, quick_sum};
 use crate::ratio::{Ratio, down, fitting, fraction, real_value, rounded, towards_zero};
 #[cfg(verus_keep_ghost)]
 use crate::ratio::{ratio_of, signed_of};
@@ -167,6 +168,9 @@ fn product(a: &Value, b: &Value) -> Value {
         (Value::Duration(x), Value::Int(_) | Value::Real(_)) => scaled_duration(*x, b),
         (Value::Int(_) | Value::Real(_), Value::Duration(y)) => scaled_duration(*y, a),
         (Value::Int(_) | Value::Real(_), Value::Int(_) | Value::Real(_)) => {
+            if let Some(r) = quick_product(a, b) {
+                return r;
+            }
             let (x, y) = (fraction(a), fraction(b));
             proof! { lemma_above(x.under.is(), y.under.is()); }
             real_value(&x.top.times(&y.top), &x.under.times(&y.under))
@@ -225,6 +229,9 @@ fn added(x: i64, y: i64, less: bool) -> Option<i64> {
         }),
 )]
 fn real_sum(a: &Value, b: &Value, less: bool) -> Value {
+    if let Some(r) = quick_sum(a, b, less) {
+        return r;
+    }
     let (x, y) = (fraction(a), fraction(b));
     proof! {
         lemma_above(x.under.is(), y.under.is());
@@ -361,6 +368,11 @@ pub fn divide(a: &Value, b: &Value, result: Quotient) -> Value {
     );
     if by_long && !long {
         return Value::Missing;
+    }
+    if matches!(result, Quotient::Real) && !long {
+        if let Some(r) = quick_quotient(&a, &b) {
+            return r;
+        }
     }
     let Some(ratio) = quotient(&a, &b) else {
         return Value::Missing;

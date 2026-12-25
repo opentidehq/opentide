@@ -1,10 +1,10 @@
 ---
 source: crates/opentide-kql/src/parser/tests.rs
-expression: "show(\"T | union withsource = S A, (B | take 1), f(\\\"a\\\") | parse Msg with \\\"id=\\\" id:long * \\\"x\\\" rest | parse-where Msg with * \\\"a\\\" b | parse-kv Msg\")"
+expression: "show(\"T | union withsource = S A, (B | take 1), f(\\\"a\\\") | parse Msg with \\\"id=\\\" id:long * \\\"x\\\" rest | parse-where Msg with * \\\"a\\\" b | parse-kv Msg as (k: string)\")"
 ---
-SOURCE_FILE@0..136
-  QUERY@0..136
-    TABULAR_EXPRESSION@0..136
+SOURCE_FILE@0..151
+  QUERY@0..151
+    TABULAR_EXPRESSION@0..151
       TABULAR_SOURCE@0..1
         TABLE_REF@0..1
           IDENT@0..1 "T"
@@ -99,8 +99,19 @@ SOURCE_FILE@0..136
       WHITESPACE@121..122 " "
       PIPE@122..123 "|"
       WHITESPACE@123..124 " "
-      PARSE_KV_OPERATOR@124..136
+      PARSE_KV_OPERATOR@124..151
         PARSE_KV_KW@124..132 "parse-kv"
         WHITESPACE@132..133 " "
         NAME_REF@133..136
           IDENT@133..136 "Msg"
+        WHITESPACE@136..137 " "
+        AS_KW@137..139 "as"
+        WHITESPACE@139..140 " "
+        L_PAREN@140..141 "("
+        DATATABLE_COLUMN@141..150
+          IDENT@141..142 "k"
+          COLON@142..143 ":"
+          WHITESPACE@143..144 " "
+          TYPE@144..150
+            IDENT@144..150 "string"
+        R_PAREN@150..151 ")"

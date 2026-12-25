@@ -34,4 +34,4 @@ SOURCE_FILE@0..76
       LIMIT_KW@70..75 "LIMIT"
   WHITESPACE@75..76 "\n"
 --- errors
-75..76: expected a constant
+75..76: expected a whole number (expected NUMBER_LIT)

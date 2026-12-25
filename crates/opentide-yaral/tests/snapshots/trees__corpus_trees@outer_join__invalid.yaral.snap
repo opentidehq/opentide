@@ -1,0 +1,51 @@
+---
+source: crates/opentide-yaral/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yaral/outer_join__invalid.yaral
+---
+SOURCE_FILE@0..117
+  COMMENT@0..26 "// prod:outer_join invalid"
+  WHITESPACE@26..27 "\n"
+  SEARCH_QUERY@27..116
+    SEARCH_EVENTS@27..98
+      COMPARISON@27..65
+        UDM_FIELD@27..50
+          VARIABLE@27..30
+            VAR_TOKEN@27..30 "$e1"
+          MEMBER@30..39
+            ACCESS_DOT@30..31 "."
+            FIELD_NAME@31..39 "metadata"
+          MEMBER@39..50
+            ACCESS_DOT@39..40 "."
+            FIELD_NAME@40..50 "event_type"
+        WHITESPACE@50..51 " "
+        EQ@51..52 "="
+        WHITESPACE@52..53 " "
+        LITERAL@53..65
+          STRING@53..65 "\"USER_LOGIN\""
+      WHITESPACE@65..66 "\n"
+      OUTER_JOIN@66..98
+        LEFT_KW@66..70 "left"
+        WHITESPACE@70..71 " "
+        JOIN_KW@71..75 "join"
+        WHITESPACE@75..76 " "
+        COMPARISON@76..98
+          UDM_FIELD@76..98
+            VARIABLE@76..79
+              VAR_TOKEN@76..79 "$e1"
+            MEMBER@79..89
+              ACCESS_DOT@79..80 "."
+              FIELD_NAME@80..89 "principal"
+            MEMBER@89..98
+              ACCESS_DOT@89..90 "."
+              FIELD_NAME@90..98 "hostname"
+    ERROR@98..116
+      COMMA@98..99 ","
+      WHITESPACE@99..100 " "
+      REF_LIST_TOKEN@100..107 "%assets"
+      DOT@107..108 "."
+      IDENT@108..116 "hostname"
+  WHITESPACE@116..117 "\n"
+errors:
+98..98: expected `=` (expected `=`)
+98..98: expected a section such as `events:` (expected `=`)

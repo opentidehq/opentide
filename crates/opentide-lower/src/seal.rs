@@ -14,7 +14,7 @@ use opentide_mir::{Checked, DEEPEST, Json, Kind, Problem};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_mir::json;
+use opentide_mir::{is_form, json};
 
 /// A place in the query's text: from one byte, included, to another, excluded.
 pub type Place = (usize, usize);
@@ -240,7 +240,7 @@ pub open spec fn keeps(j: Json, o: Outline) -> bool {
         r matches Ok(it) ==> it.form() == json(draft) && spans_inside(draft, len as nat) && keeps(
             draft,
             *outline,
-        ),
+        ) && is_form(it.form(), it@),
 )]
 pub fn seal(draft: Json, outline: &Outline, guide: &Guide, len: usize) -> Result<Checked, Broken> {
     if !inside(&draft, len, DEEPEST) {

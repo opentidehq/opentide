@@ -1,6 +1,5 @@
 //! The hours in which a rule alerts: `active` (specs/mir.md, "The alert
 //! level").
-
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -11,14 +10,15 @@ use opentide_semantics::module as means;
 use opentide_semantics::text::{digits_value, month_days};
 
 use crate::as_text::date_of;
-use crate::dates::{digits, fixed_zone, on_clock};
-use crate::given::{Ended, Kernel, Lacks};
+use crate::dates::{digits, on_clock};
+use crate::given::{Ended, Lacks};
 #[cfg(verus_keep_ghost)]
 use crate::given::{Environment, lacking};
 use crate::module::{Days, Hours, MonthDay};
 use crate::read::characters;
 #[cfg(verus_keep_ghost)]
 use crate::view::{counts_of, date_of as nth_of, dates_of, days_of, hours_list_of, hours_of};
+use crate::zone::clock_of;
 
 /// The second of the day that a text names. `None` for one that is not
 /// `HH:MM`.
@@ -78,7 +78,7 @@ fn has_number(of: &Vec<u64>, n: u64) -> bool {
     ensures
         r == month_days(year as int, month as int),
 )]
-fn days_in(year: u64, month: u64) -> u64 {
+pub(crate) fn days_in(year: u64, month: u64) -> u64 {
     if month == 2 {
         if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) {
             29
@@ -159,9 +159,7 @@ pub open(crate) spec fn in_hours(of: means::Hours, now: int) -> bool {
 }
 
 } // verus!
-
-/// Whether these hours have a time in them. A zone with a name takes a table
-/// that this crate does not have.
+/// Whether these hours have a time in them.
 #[verus_spec(r =>
     ensures
         match r {
@@ -174,15 +172,15 @@ fn has_time(of: &Hours, now: i64) -> Result<bool, Ended> {
     let (Some(from), Some(to)) = (minute(of.from.as_str()), minute(of.to.as_str())) else {
         return Err(Ended::Lacks(Lacks::Module));
     };
-    let Some(ahead) = fixed_zone(of.zone.as_str()) else {
-        return Err(Ended::Lacks(Lacks::Function(Kernel::Zone)));
+    let Some(clock) = clock_of(of.zone.as_str()) else {
+        return Err(Ended::Lacks(Lacks::Zone(of.zone.clone())));
     };
-    let (today, second) = on_clock(now, ahead);
+    let (today, second) = on_clock(now, &clock);
     if !(-190_000 < today && today < 190_000) {
         // No time in 64 bits is so far away, so this never happens.
         return Err(Ended::Lacks(Lacks::Range));
     }
-    proof! { assert(crate::dates::is_ahead(of.zone@, ahead)); }
+    proof! { assert(crate::zone::is_clock(of.zone@, clock)); }
     Ok(if from < to {
         from <= second && second < to && starts_on(&of.days, today)
     } else {

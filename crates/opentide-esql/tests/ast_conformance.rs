@@ -77,7 +77,7 @@ fn every_command_and_expression_form_conforms() {
         "FROM a | REGISTERED_DOMAIN d = TO_LOWER(host.name)",
         "FROM a | USER_AGENT ua = message WITH {\"properties\": [\"name\"]}",
         "FROM a | IP_LOCATION g = source.ip",
-        "FROM a | DENSE_VECTOR e = message::keyword WITH {\"inference_id\": \"m\"}",
+        "FROM a | DENSE_VECTOR e = message WITH {\"inference_id\": \"m\"}",
         "FROM a | HIGHLIGHT \"q\" ON host.*, message WITH {\"k\": 1}",
         "FROM a | MMR ?q ON a LIMIT 10 WITH {\"lambda\": 0.5}",
         "FROM a | RERANK r = \"q\" ON message, b = TO_LOWER(x) WITH {\"inference_id\": \"m\"}",

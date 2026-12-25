@@ -5,7 +5,7 @@
 //! (prefix), the predicates (`in`, `is null`, `like`, `rlike`, `:`) 4,
 //! comparison 5, additive 6, multiplicative 7, unary 8, cast `::` 9.
 
-use super::{at_kw, comma_list, eat_kw, expect_kw, nth_kw, token_node};
+use super::{Reserved, at_kw, comma_list, eat_kw, expect_kw, nth_kw, token_node};
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::{CompletedMarker, Parser, TokenSet};
 
@@ -91,7 +91,8 @@ fn infix(p: &mut Parser<'_>) -> Option<(u8, Infix)> {
         k if k == K::COLON_COLON.raw() => (9, Infix::Cast),
         k if k == K::COLON.raw() => (4, Infix::Match),
         k if k == K::WORD.raw() => {
-            let is = |w: &str| p.current_text().eq_ignore_ascii_case(w);
+            let text = p.current_text();
+            let is = |w: &str| text.eq_ignore_ascii_case(w);
             let not = is("not");
             let after = |w: &str| p.nth_text(1).eq_ignore_ascii_case(w);
             if is("or") {
@@ -199,7 +200,7 @@ fn rest(p: &mut Parser<'_>, lhs: CompletedMarker, op: Infix) -> CompletedMarker 
         }
         Infix::Match => {
             p.bump();
-            constant(p);
+            signed_constant(p);
             m.complete(p, K::MATCH_EXPRESSION.raw())
         }
         Infix::Comparison => {
@@ -297,7 +298,7 @@ fn param_atom(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     } else if next == K::L_PAREN.raw() {
         Some(function_call(p))
     } else {
-        constant(p)
+        Some(parameter(p))
     }
 }
 
@@ -305,8 +306,11 @@ fn param_atom(p: &mut Parser<'_>) -> Option<CompletedMarker> {
 fn parenthesized(p: &mut Parser<'_>, tuple_ok: bool) -> CompletedMarker {
     let m = p.start();
     p.bump();
-    expr(p);
+    let first = expr(p);
     let tuple = p.at(K::COMMA.raw());
+    if tuple && first.is_some_and(|of| BOOLEAN.map(K::raw).contains(&of.kind())) {
+        p.error("a tuple holds values: put a condition in it in parentheses");
+    }
     while p.eat(K::COMMA.raw()) {
         expr_bp(p, 5);
     }
@@ -351,7 +355,7 @@ fn is_subquery(p: &Parser<'_>) -> bool {
 fn patterns(p: &mut Parser<'_>) {
     if p.eat(K::L_PAREN.raw()) {
         comma_list(p, |p| {
-            if p.current() == K::PARAM.raw() {
+            if at_value_param(p) {
                 token_node(p, K::PARAM, K::PARAMETER);
             } else if p.current() == K::STRING_LIT.raw() {
                 token_node(p, K::STRING_LIT, K::STRING);
@@ -388,6 +392,8 @@ fn type_name(p: &mut Parser<'_>) {
     let t = p.start();
     if p.at(K::IDENT.raw()) || p.current() == K::WORD.raw() {
         token_node(p, K::IDENT, K::IDENTIFIER);
+    } else if p.current() == K::QUOTED_IDENT.raw() {
+        token_node(p, K::QUOTED_IDENT, K::QUOTED_IDENTIFIER);
     } else {
         p.error("expected a type name after `::`");
     }
@@ -451,7 +457,7 @@ pub(super) fn map_expression(p: &mut Parser<'_>) {
                 if p.at(K::L_BRACE.raw()) {
                     map_expression(p);
                 } else {
-                    constant(p);
+                    signed_constant(p);
                 }
                 entry.complete(p, K::MAP_ENTRY.raw());
             });
@@ -483,10 +489,7 @@ pub(super) fn constant(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         Some(m.complete(p, K::BOOLEAN.raw()))
     } else if kind == K::NUMBER_LIT.raw() {
         let number = number(p);
-        let unit = p.current() == K::WORD.raw()
-            && !NOT_A_UNIT
-                .iter()
-                .any(|w| p.current_text().eq_ignore_ascii_case(w));
+        let unit = p.current() == K::WORD.raw() && !at_reserved(p);
         if !unit {
             return Some(number);
         }
@@ -497,10 +500,8 @@ pub(super) fn constant(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         let m = p.start();
         p.bump();
         Some(m.complete(p, K::STRING.raw()))
-    } else if kind == K::PARAM.raw() {
-        let m = p.start();
-        p.bump();
-        Some(m.complete(p, K::PARAMETER.raw()))
+    } else if at_value_param(p) {
+        Some(parameter(p))
     } else if kind == K::L_BRACK.raw() {
         Some(array(p))
     } else {
@@ -509,36 +510,79 @@ pub(super) fn constant(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     }
 }
 
+/// A constant whose number may have a sign, after `:` in a match and in a map. Elsewhere in an
+/// expression the sign is an operator.
+fn signed_constant(p: &mut Parser<'_>) {
+    if p.current() != K::MINUS.raw() && p.current() != K::PLUS.raw() {
+        constant(p);
+        return;
+    }
+    let m = p.start();
+    p.bump();
+    if p.at(K::NUMBER_LIT.raw()) {
+        constant(p);
+    } else {
+        p.error("expected a number");
+    }
+    m.complete(p, K::UNARY_EXPRESSION.raw());
+}
+
+/// Whether the parser is at a parameter that stands for a value: `??p` stands for a name, and is
+/// an operand but no constant.
+fn at_value_param(p: &Parser<'_>) -> bool {
+    p.current() == K::PARAM.raw() && !p.current_text().starts_with("??")
+}
+
+fn parameter(p: &mut Parser<'_>) -> CompletedMarker {
+    let m = p.start();
+    p.bump();
+    m.complete(p, K::PARAMETER.raw())
+}
+
 fn number(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
     p.bump();
     m.complete(p, K::NUMBER.raw())
 }
 
-/// `[1, 2]`, `["a"]`, `[true]`.
+/// `[1, 2]`, `["a"]`, `[true]`: values of one type.
 fn array(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
     p.bump();
-    comma_list(p, |p| {
-        if p.current() == K::PLUS.raw() || p.current() == K::MINUS.raw() {
-            p.bump();
-            if p.at(K::NUMBER_LIT.raw()) {
-                number(p);
-            } else {
-                p.error("expected a number");
-            }
-        } else if p.at(K::NUMBER_LIT.raw()) {
-            number(p);
-        } else if p.at(K::STRING_LIT.raw()) {
-            token_node(p, K::STRING_LIT, K::STRING);
-        } else if !(at_kw(p, K::TRUE_KW) || at_kw(p, K::FALSE_KW)) {
-            p.err_recover("expected an array element", RECOVERY);
-        } else {
-            constant(p);
+    let first = element(p);
+    while p.eat(K::COMMA.raw()) {
+        let next = element(p);
+        if first.is_some() && next.is_some() && next != first {
+            p.error("an array holds values of one type");
         }
-    });
+    }
     p.expect(K::R_BRACK.raw(), "expected `]`");
     m.complete(p, K::ARRAY.raw())
+}
+
+/// One element of an array, and what it is: a `NUMBER`, a `STRING` or a `BOOLEAN`.
+fn element(p: &mut Parser<'_>) -> Option<K> {
+    if p.current() == K::PLUS.raw() || p.current() == K::MINUS.raw() {
+        p.bump();
+        if p.at(K::NUMBER_LIT.raw()) {
+            number(p);
+        } else {
+            p.error("expected a number");
+        }
+        Some(K::NUMBER)
+    } else if p.at(K::NUMBER_LIT.raw()) {
+        number(p);
+        Some(K::NUMBER)
+    } else if p.at(K::STRING_LIT.raw()) {
+        token_node(p, K::STRING_LIT, K::STRING);
+        Some(K::STRING)
+    } else if at_kw(p, K::TRUE_KW) || at_kw(p, K::FALSE_KW) {
+        constant(p);
+        Some(K::BOOLEAN)
+    } else {
+        p.err_recover("expected an array element", RECOVERY);
+        None
+    }
 }
 
 /// One part of a name: an identifier, a quoted identifier or a parameter.
@@ -566,34 +610,77 @@ pub(super) fn qualified_name(p: &mut Parser<'_>) -> CompletedMarker {
     m.complete(p, K::QUALIFIED_NAME.raw())
 }
 
-/// `a*.b`: a name pattern, where a word may hold `*`. No part of it is the bare word `reserved`,
-/// the keyword that ends the pattern: Elasticsearch lexes `as` in `RENAME`, and `with` in
-/// `ENRICH`, as the keyword wherever it stands.
-pub(super) fn name_pattern(p: &mut Parser<'_>, reserved: Option<K>) {
+/// `a*.b`: a name pattern, where a word may hold `*`. No part of it is one of the `reserved`
+/// words: Elasticsearch lexes `as` in `RENAME`, and `with` in `ENRICH`, as the keyword wherever
+/// it stands.
+pub(super) fn name_pattern(p: &mut Parser<'_>, reserved: Reserved) {
     let m = p.start();
     loop {
-        let kind = p.current();
-        if reserved.is_some_and(|word| nth_kw(p, 0, word)) {
-            let word = p.current_text().to_owned();
-            p.err_recover(
-                format!(
-                    "`{word}` is a keyword here; quote a field with that name as `` `{word}` ``"
-                ),
-                RECOVERY,
-            );
-        } else if kind == K::WORD.raw() {
-            token_node(p, K::ID_PATTERN_TEXT, K::ID_PATTERN);
-        } else if kind == K::QUOTED_IDENT.raw() {
-            token_node(p, K::QUOTED_IDENT, K::QUOTED_IDENTIFIER);
-        } else if kind == K::PARAM.raw() {
-            token_node(p, K::PARAM, K::PARAMETER);
-        } else {
-            let _ = p.at(K::ID_PATTERN_TEXT.raw());
-            p.err_recover("expected a name pattern", RECOVERY);
-        }
+        pattern_part(p, reserved);
         if !p.eat(K::DOT.raw()) {
             break;
         }
     }
     m.complete(p, K::NAME_PATTERN.raw());
+}
+
+/// One part of a pattern: a parameter, or words and quoted names with nothing between them,
+/// which Elasticsearch reads as one word (`` `my-field`* ``).
+fn pattern_part(p: &mut Parser<'_>, reserved: Reserved) {
+    let text = |kind| kind == K::WORD.raw() || kind == K::QUOTED_IDENT.raw();
+    if p.current() == K::PARAM.raw() {
+        return token_node(p, K::PARAM, K::PARAMETER);
+    }
+    let long = text(p.current()) && text(p.nth(1)) && p.touches(0);
+    if !long && reserved.at(p) {
+        return reserved_word(p);
+    }
+    if !long {
+        return pattern_word(p);
+    }
+    let m = p.start();
+    pattern_token(p);
+    while text(p.current()) && p.touches_previous() {
+        pattern_token(p);
+    }
+    m.complete(p, K::ID_PATTERN.raw());
+}
+
+/// A part of a pattern that is one token: a quoted name, or text.
+pub(super) fn pattern_word(p: &mut Parser<'_>) {
+    if p.current() == K::WORD.raw() {
+        token_node(p, K::ID_PATTERN_TEXT, K::ID_PATTERN);
+    } else if p.current() == K::QUOTED_IDENT.raw() {
+        token_node(p, K::QUOTED_IDENT, K::QUOTED_IDENTIFIER);
+    } else {
+        let _ = p.at(K::ID_PATTERN_TEXT.raw());
+        p.err_recover("expected a name pattern", RECOVERY);
+    }
+}
+
+/// One token of an `IdPattern`: a quoted name, or text.
+pub(super) fn pattern_token(p: &mut Parser<'_>) {
+    if p.current() == K::QUOTED_IDENT.raw() {
+        p.bump();
+    } else {
+        p.bump_as(K::ID_PATTERN_TEXT.raw());
+    }
+}
+
+/// An error at a keyword that stands where a name is expected.
+pub(super) fn reserved_word(p: &mut Parser<'_>) {
+    let word = p.current_text().to_owned();
+    p.err_recover(
+        format!("`{word}` is a keyword here; quote a field with that name as `` `{word}` ``"),
+        RECOVERY,
+    );
+}
+
+/// Whether the parser is at a word an expression reserves.
+pub(super) fn at_reserved(p: &Parser<'_>) -> bool {
+    if p.current() != K::WORD.raw() {
+        return false;
+    }
+    let text = p.current_text();
+    NOT_A_UNIT.iter().any(|w| text.eq_ignore_ascii_case(w))
 }

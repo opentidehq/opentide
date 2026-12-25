@@ -39,6 +39,7 @@ FunctionDefinition =
   view:'ident'? '(' (Parameter (',' Parameter)*)? ')'
   '{' LetStatement* body:LetValue ';'? '}'
 
+// The default is a literal: Kusto computes nothing there.
 Parameter = name:('ident' | 'quoted_ident') ':' Type ('=' default:Expr)?
 
 // A scalar type, or `(*)` / `(col: type, ...)` for a tabular parameter.
@@ -87,7 +88,7 @@ ParenTabular = '(' TabularExpression ')'
 // `search in (database("d").T) "x"`.
 SearchSource =
   name:('search' | 'find') OperatorOption*
-  ('in' '(' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable) (',' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable))* ')')? 'where'? predicate:Expr
+  ('in' '(' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable) (',' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable))* ')')? ('*' 'and')? 'where'? predicate:Expr
   FindProject?
 // `find … project a, b:long` or `find … project-smart`.
 FindProject = 'project' (FindColumn (',' FindColumn)* | '-' smart:'ident')
@@ -95,21 +96,22 @@ FindColumn = name:('ident' | 'quoted_ident') (':' Type)?
 
 MaterializeExpression = 'materialize' '(' body:TabularExpression ')'
 
+// Its values are literals.
 DatatableExpression =
-  'datatable' '(' DatatableColumn (',' DatatableColumn)* ')'
+  'datatable' '(' (DatatableColumn (',' DatatableColumn)* ','?)? ')'
   '[' (Expr (',' Expr)* ','?)? ']'
 DatatableColumn = name:('ident' | 'quoted_ident') ':' Type
 
 // `externaldata (c: string) [@"https://..."] with (format = "csv")`.
 ExternaldataExpression =
   name:('externaldata' | 'external_data') OperatorOption*
-  '(' DatatableColumn (',' DatatableColumn)* ','? ')'
+  '(' (DatatableColumn (',' DatatableColumn)* ','?)? ')'
   '[' Expr (',' Expr)* ','? ']'
-  ('with' '(' OperatorOption (',' OperatorOption)* ')')?
+  ('with' '(' (OperatorOption (',' OperatorOption)*)? ')')?
 
 // `kind=inner`, `isfuzzy=true`, `hint.strategy=shuffle`.
 OperatorOption = name:('ident' | 'hint_name') '=' value:OptionValue
-OptionValue = sign:('-' | '+')? value:('ident' | 'quoted_ident' | 'boolean' | 'number' | 'timespan' | 'string')
+OptionValue = sign:('-' | '+')? value:('ident' | 'quoted_ident' | 'boolean' | 'number' | 'timespan' | 'string') 'string'*
 // mv-expand and mv-apply options are a fixed set of names.
 MvOption = name:('kind' | 'bagexpansion' | 'with_itemindex' | 'hint_name') '=' value:OptionValue
 // summarize, make-series and evaluate take `hint.*` options only.
@@ -198,7 +200,7 @@ TupleAssignment = NameTuple '=' value:Expr
 NameTuple = '(' NameRef (',' NameRef)* ')'
 
 JoinOperator =
-  'join' OperatorOption* TabularSource 'on' Expr (',' Expr)*
+  'join' OperatorOption* TabularSource ('on' Expr (',' Expr)* | 'where' Expr)
 LookupOperator =
   'lookup' OperatorOption* TabularSource 'on' Expr (',' Expr)*
 
@@ -217,15 +219,16 @@ ParsePiece = piece:('string' | '*')
 ParseColumn = name:('ident' | 'quoted_ident') (':' Type)?
 // `parse-kv Message as (Level: string) with (pair_delimiter = ",")`.
 ParseKvOperator =
-  keyword:'parse-kv' args:Expr?
-  ('as' '(' DatatableColumn (',' DatatableColumn)* ','? ')')?
-  ('with' '(' OperatorOption (',' OperatorOption)* ')')?
+  keyword:'parse-kv' args:Expr
+  'as' '(' DatatableColumn (',' DatatableColumn)* ','? ')'
+  ('with' '(' (OperatorOption (',' OperatorOption)*)? ')')?
 
 // The count is an expression: `take -1`, `take 1 + 1`, `top n by x`.
-TakeOperator = 'take' count:Expr
-LimitOperator = 'limit' count:Expr
+TakeOperator = 'take' HintOption* count:Expr
+LimitOperator = 'limit' HintOption* count:Expr
 TopOperator = 'top' HintOption* count:Expr 'by' SortItem
-CountOperator = 'count'
+// `count`, `count as Total`.
+CountOperator = 'count' ('as' name:'ident')?
 
 SortOperator = name:('sort' | 'order') HintOption* 'by' SortItem (',' SortItem)*
 SortItem = Expr order:('asc' | 'desc')? ('nulls' nulls:('first' | 'last'))?
@@ -253,7 +256,8 @@ SeriesDefault = 'default' '=' Expr
 EvaluateOperator = 'evaluate' HintOption* plugin:FunctionCall (':' schema:EvaluateSchema)?
 // The columns the plugin returns; `*` is the input's own.
 EvaluateSchema = '(' '*'? ','? (DatatableColumn (',' DatatableColumn)* ','?)? ')'
-DistinctOperator = 'distinct' HintOption* (StarArg | ColumnItem (',' ColumnItem)*)?
+// `distinct a, b`, `distinct *`: a column, or `*` for all of them.
+DistinctOperator = 'distinct' HintOption* (StarArg | ColumnItem) (',' (StarArg | ColumnItem))*
 // `render timechart with (title = "x", ycolumns = a, b)`.
 RenderOperator = 'render' kind:'ident' (OperatorOption | NamedArgument)* RenderWith?
 RenderWith = 'with' '(' (RenderProperty (',' RenderProperty)*)? ')'
@@ -312,10 +316,10 @@ ReduceOperator =
   'reduce' OperatorOption* 'by' value:Expr
   ('with' (OperatorOption (',' OperatorOption)*)?)?
 
-// `T | search kind=case_sensitive in (U) "x"`.
+// `T | search kind=case_sensitive in (U) "x"`, `search * and a == 1`.
 SearchOperator =
   'search' OperatorOption*
-  ('in' '(' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable) (',' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable))* ')')? predicate:Expr
+  ('in' '(' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable) (',' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable))* ')')? ('*' 'and')? predicate:Expr
 
 // `T | find in (U) where x == 1 project a`: a `find` source's grammar.
 FindOperator =
@@ -323,12 +327,13 @@ FindOperator =
   ('in' '(' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable) (',' (table:('ident' | 'quoted_ident') | TablePattern | QualifiedTable))* ')')? 'where'? predicate:Expr
   FindProject?
 
-// `invoke`, `getschema`, `sample`, `consume`, ...: an operator that takes at
-// most one argument.
+// `invoke f()`, `getschema kind=csl`, `sample 5`, `consume`: an operator that
+// takes options and at most one argument. (`externaldata` is one only in broken
+// input: it starts a query.)
 KeywordOperator =
   name:('invoke' | 'getschema' | 'sample'
       | 'externaldata' | 'consume')
-  OperatorOption?
+  (OperatorOption | HintOption)*
   args:Expr?
 
 // The graph operators. Their arrows and brackets are runs of touching
@@ -434,9 +439,9 @@ IndexExpr = object:Expr '.'? '[' index:Expr ']'
 FunctionCall = name:('ident' | 'quoted_ident') '(' (Argument (',' Argument)*)? ')'
 // `f(datatable(a: long)[1])`: a tabular literal is an argument of its own.
 // A `TableColumn` is one of `typeof(a: string)`.
-Argument = NamedArgument | StarArg | TableColumn | DatatableExpression | ExternaldataExpression | Expr
+Argument = NamedArgument | StarArg | TableColumn | DatatableExpression | ExternaldataExpression | ParenTabular | Expr
 // `_Im_NetworkSession(starttime = ago(1d))`.
-NamedArgument = name:('ident' | 'quoted_ident') '=' value:Expr
+NamedArgument = name:('ident' | 'quoted_ident') '=' (ParenTabular | value:Expr)
 StarArg = '*'
 StarExpr = '*'
 
@@ -449,8 +454,8 @@ Literal = value:('string' | 'number' | 'boolean' | 'null' | 'timespan' | 'typed_
 
 // `dynamic([1, "a"])`, `dynamic({"k": null})`, `dynamic(null)`.
 DynamicLiteral = 'dynamic' '(' JsonValue? ')'
-JsonValue = JsonArray | JsonObject | JsonScalar
-JsonArray = '[' (JsonValue (',' JsonValue)* ','?)? ']'
-JsonObject = '{' (JsonProperty (',' JsonProperty)* ','?)? '}'
+JsonValue = JsonArray | JsonObject | JsonScalar | DynamicLiteral
+JsonArray = '[' (JsonValue (',' JsonValue)*)? ']'
+JsonObject = '{' (JsonProperty (',' JsonProperty)*)? '}'
 JsonProperty = key:'string' ':' value:JsonValue
-JsonScalar = '-'? value:('string' | 'number' | 'boolean' | 'null') more:'string'*
+JsonScalar = '-'? value:('string' | 'number' | 'timespan' | 'typed_literal' | 'boolean' | 'null') more:'string'*

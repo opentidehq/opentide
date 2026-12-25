@@ -38,6 +38,8 @@ mod assist;
 mod check;
 mod cst;
 mod event_types;
+#[cfg(verus_keep_ghost)]
+mod grammar;
 mod highlight;
 mod lexer;
 mod loader;

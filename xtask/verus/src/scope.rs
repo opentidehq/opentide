@@ -14,7 +14,10 @@
 //!   in its first doc comment why it does not: `//! Verus: proved in #N`,
 //!   `//! Verus: pending #N` or `//! Verus: out of scope (rule K): <reason>`.
 //!   Generated files (`generated/`) and tests (`tests/`, `tests.rs`,
-//!   `*_tests.rs`) are exempt.
+//!   `*_tests.rs`) are exempt. So is a file whose functions each answer for themselves.
+//!
+//! - **Functions.** Every function that decides something is proved or says why not, above it:
+//!   [`crate::asked`]. Only printed until `[functions] enforce` is true.
 //!
 //! - **`unsafe_code`.** The workspace forbids it; `opentide-spec` copies the table with `deny`
 //!   and one module of Verus specifications allows it for a proof run (ADR 0021);
@@ -33,11 +36,11 @@ use crate::pin::Pin;
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// `cargo xtask verify-scope`'s arguments.
-#[derive(Debug, Args)]
+#[derive(Debug, Clone, Args)]
 pub struct ScopeArgs {
     /// Remove the entries of `[modules] baseline` that no longer need one (a
     /// file that has since gained a proof or a classification, or is gone) and
@@ -45,6 +48,20 @@ pub struct ScopeArgs {
     /// the list only shrinks
     #[arg(long)]
     pub update_baseline: bool,
+    /// Ask the functions that are new or changed since this git revision: name each that is
+    /// neither proved nor says why not, and list the new answers for the review
+    #[arg(long, value_name = "REV")]
+    pub base: Option<String>,
+    /// Also ask GitHub, with `gh`, whether each `pending #N` is an open issue (with `--base`, those
+    /// of the new and changed functions)
+    #[arg(long)]
+    pub issues: bool,
+    /// Also print where the functions of each crate are
+    #[arg(long, conflicts_with = "base")]
+    pub by_crate: bool,
+    /// Also list the functions of this crate that are neither proved nor say why not
+    #[arg(long, value_name = "CRATE", conflicts_with = "base")]
+    pub unanswered: Option<String>,
 }
 
 /// A workspace package: its name and its `src/` directory from the root.
@@ -91,7 +108,7 @@ pub struct ModuleReport {
     pub files: usize,
     /// Files holding a proof.
     pub proved: usize,
-    /// Files with a `//! Verus:` line and no proof.
+    /// Files with no proof and a `//! Verus:` line, or functions that each answer.
     pub classified: usize,
     /// Files only the baseline excuses.
     pub grandfathered: usize,
@@ -238,6 +255,17 @@ pub fn read_sources(root: &Path, packages: &[Package], pin: &Pin) -> Result<Vec<
         })?;
         collect(root, &package.src, &mut paths)?;
     }
+    read_paths(root, paths)
+}
+
+/// Reads every non-exempt `.rs` file below `dir`, sorted by path.
+pub fn sources_of(root: &Path, dir: &str) -> Result<Vec<Source>> {
+    let mut paths = Vec::new();
+    collect(root, dir, &mut paths)?;
+    read_paths(root, paths)
+}
+
+fn read_paths(root: &Path, mut paths: Vec<String>) -> Result<Vec<Source>> {
     paths.retain(|path| !exempt(path));
     paths.sort();
     paths.dedup();
@@ -403,11 +431,13 @@ pub fn check_modules(baseline: &[String], sources: &[Source]) -> ModuleReport {
             }
         } else if in_baseline {
             report.grandfathered += 1;
+        } else if crate::asked::each_answers(&source.text) {
+            report.classified += 1;
         } else {
             report.blocking.push(format!(
                 "{path}: no proof (`verus!`, `#[verus_spec]`, `#[verus_verify]`) and no `//! Verus:` \
-                 line in its first doc comment: prove it, or write `//! Verus: proved in #N`, \
-                 `//! Verus: pending #N` or `//! Verus: out of scope (rule K): <reason>` \
+                 line in its first doc comment: prove it, or say above each function that decides \
+                 something `// unproved(<cause>): <reason>` or `// unproved(pending #N)` \
                  (.agents/skills/verus/SKILL.md section 1); the baseline does not take new files"
             ));
         }
@@ -454,17 +484,24 @@ struct Found {
     fixable: usize,
     /// An `unsafe` the gate refuses.
     unsafe_code: usize,
+    /// A function with no answer or a wrong one, once `[functions] enforce` is true.
+    functions: usize,
 }
 
 impl Found {
     /// Whether nothing is wrong.
     fn passed(self) -> bool {
-        self.crates == 0 && self.blocking == 0 && self.fixable == 0 && self.unsafe_code == 0
+        self.fixable == 0 && self.nothing_else()
     }
 
     /// Whether `--update-baseline` would make the run pass: only entries it removes are wrong.
     fn baseline_fixes_it(self) -> bool {
-        self.fixable > 0 && self.crates == 0 && self.blocking == 0 && self.unsafe_code == 0
+        self.fixable > 0 && self.nothing_else()
+    }
+
+    /// Whether nothing is wrong that `--update-baseline` leaves.
+    fn nothing_else(self) -> bool {
+        self.crates == 0 && self.blocking == 0 && self.unsafe_code == 0 && self.functions == 0
     }
 }
 
@@ -490,14 +527,56 @@ pub fn run(args: &ScopeArgs) -> Result<bool> {
     {
         println!("verify-scope: {problem}");
     }
+    let asked = crate::asked::run(
+        &root,
+        &packages,
+        &pin,
+        crate::asked::Options {
+            base: args.base.as_deref(),
+            issues: args.issues,
+            by_crate: args.by_crate,
+            unanswered: args.unanswered.as_deref(),
+        },
+    );
+    let asked = match asked {
+        Ok(asked) => asked,
+        // While nothing is enforced, a run that cannot happen fails nothing either.
+        Err(error) if !pin.functions.enforce && !args.update_baseline => crate::asked::Outcome {
+            report: vec![format!("the functions could not be read: {error:#}")],
+            ..crate::asked::Outcome::default()
+        },
+        Err(error) => return Err(error),
+    };
+    for line in asked.problems.iter().chain(&asked.report) {
+        println!("verify-scope: {line}");
+    }
+    if !pin.functions.enforce && !asked.problems.is_empty() {
+        println!(
+            "verify-scope: the {} lines above about functions fail nothing yet \
+             ([functions] enforce in xtask/verus.toml)",
+            asked.problems.len()
+        );
+    }
     if args.update_baseline {
-        return update_baseline(&pin_path, &pin_text, &pin, &crate_problems, &report);
+        return update_baseline(
+            &pin_path,
+            &pin_text,
+            &pin,
+            &crate_problems,
+            &report,
+            &asked.noes,
+        );
     }
     let found = Found {
         crates: crate_problems.len(),
         blocking: report.blocking.len(),
         fixable: report.fixable.len(),
         unsafe_code: unsafe_problems.len(),
+        functions: if pin.functions.enforce {
+            asked.problems.len()
+        } else {
+            0
+        },
     };
     let passed = found.passed();
     if passed {
@@ -520,14 +599,15 @@ pub fn run(args: &ScopeArgs) -> Result<bool> {
     Ok(passed)
 }
 
-/// `--update-baseline`: removes what has no use left, writes only when
-/// nothing else is wrong.
+/// `--update-baseline`: removes what has no use left and lowers the budgets of `[functions.no]` to
+/// `noes`, writes only when nothing else is wrong.
 fn update_baseline(
     path: &Path,
     text: &str,
     pin: &Pin,
     crate_problems: &[String],
     report: &ModuleReport,
+    noes: &BTreeMap<String, usize>,
 ) -> Result<bool> {
     if !crate_problems.is_empty() || !report.blocking.is_empty() {
         println!(
@@ -548,14 +628,14 @@ fn update_baseline(
     if entries.len() > pin.modules.baseline.len() {
         bail!("the baseline would grow: that is never what --update-baseline does");
     }
-    let rewritten = rewrite_baseline(text, &entries)?;
+    let rewritten = crate::asked::lower_budgets(&rewrite_baseline(text, &entries)?, noes);
     let parsed = Pin::parse(&rewritten).context("the rewritten xtask/verus.toml does not parse")?;
     if parsed.modules.baseline != entries {
         bail!("the rewritten xtask/verus.toml does not hold the baseline it was given");
     }
     if rewritten == text {
         println!(
-            "verify-scope: the baseline needs no change ({} entries)",
+            "verify-scope: the baseline and the budgets need no change ({} entries)",
             entries.len()
         );
     } else {
@@ -583,6 +663,7 @@ mod tests {
             blocking: 0,
             fixable: 0,
             unsafe_code: 0,
+            functions: 0,
         };
         assert!(none.passed());
         assert!(!none.baseline_fixes_it());
@@ -597,6 +678,10 @@ mod tests {
             },
             Found {
                 unsafe_code: 1,
+                ..none
+            },
+            Found {
+                functions: 1,
                 ..none
             },
         ] {
@@ -826,13 +911,33 @@ baseline = [
     fn a_new_module_with_no_proof_and_no_line_fails_and_the_baseline_is_no_escape() {
         let sources = [
             source("crates/a/src/lib.rs", "verus! { }\n"),
-            source("crates/a/src/new.rs", "//! Something.\nfn f() {}\n"),
+            source(
+                "crates/a/src/new.rs",
+                "//! Something.\nfn f(x: u8) -> bool { x > 1 }\n",
+            ),
         ];
         let report = check_modules(&baseline(&[]), &sources);
         assert_eq!(report.blocking.len(), 1, "{report:?}");
         assert!(report.blocking[0].starts_with("crates/a/src/new.rs: no proof"));
         assert!(report.fixable.is_empty());
         assert!(report.stale.is_empty());
+    }
+
+    #[test]
+    fn a_new_module_whose_functions_answer_or_decide_nothing_needs_no_line() {
+        let sources = [
+            source(
+                "crates/a/src/consts.rs",
+                "const A: u8 = 1;\nfn a() -> u8 { A }\n",
+            ),
+            source(
+                "crates/a/src/new.rs",
+                "// unproved(pending #5)\nfn f(x: u8) -> bool { x > 1 }\n",
+            ),
+        ];
+        let report = check_modules(&baseline(&[]), &sources);
+        assert_eq!(report.problems(), Vec::<&str>::new());
+        assert_eq!(report.classified, 2);
     }
 
     #[test]
@@ -978,16 +1083,32 @@ baseline = [
         let pin = Pin::parse(&text).unwrap();
         let sources = [source("crates/a/src/old.rs", "fn f() {}\n")];
         let report = check_modules(&pin.modules.baseline, &sources);
-        assert!(update_baseline(&path, &text, &pin, &[], &report).unwrap());
+        assert!(update_baseline(&path, &text, &pin, &[], &report, &BTreeMap::new()).unwrap());
         let after = Pin::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(after.modules.baseline, baseline(&["crates/a/src/old.rs"]));
+
+        // The budgets of `[functions.no]` are lowered in the same write.
+        let (path, text) = scratch_pin("budgets", &[]);
+        let text = text.replace(
+            "[modules]",
+            "[functions]\nenforce = false\n[functions.no]\na = 3\n\n[modules]",
+        );
+        let pin = Pin::parse(&text).unwrap();
+        let noes = BTreeMap::from([("a".to_owned(), 2)]);
+        let report = check_modules(&[], &[]);
+        assert!(update_baseline(&path, &text, &pin, &[], &report, &noes).unwrap());
+        let after = Pin::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(after.functions.no, noes);
 
         // A file with no answer blocks the write: the list does not grow.
         let (path, text) = scratch_pin("grow", &["crates/a/src/gone.rs"]);
         let pin = Pin::parse(&text).unwrap();
-        let sources = [source("crates/a/src/new.rs", "fn f() {}\n")];
+        let sources = [source(
+            "crates/a/src/new.rs",
+            "fn f(x: u8) -> bool { x > 1 }\n",
+        )];
         let report = check_modules(&pin.modules.baseline, &sources);
-        assert!(!update_baseline(&path, &text, &pin, &[], &report).unwrap());
+        assert!(!update_baseline(&path, &text, &pin, &[], &report, &BTreeMap::new()).unwrap());
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             text,
@@ -997,7 +1118,17 @@ baseline = [
         // A crate with no answer blocks it too.
         let report = check_modules(&pin.modules.baseline, &[]);
         let crate_problems = vec!["d: neither".to_owned()];
-        assert!(!update_baseline(&path, &text, &pin, &crate_problems, &report).unwrap());
+        assert!(
+            !update_baseline(
+                &path,
+                &text,
+                &pin,
+                &crate_problems,
+                &report,
+                &BTreeMap::new()
+            )
+            .unwrap()
+        );
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             text,

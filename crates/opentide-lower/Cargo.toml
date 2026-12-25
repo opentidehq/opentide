@@ -33,6 +33,8 @@ opentide-s1ql.workspace = true
 # The words of a module's options are the formal definition's own types.
 opentide-semantics.workspace = true
 opentide-sigma.workspace = true
+# The specifications of the standard library's functions that the proofs read.
+opentide-spec.workspace = true
 opentide-spl.workspace = true
 opentide-yaral.workspace = true
 rowan.workspace = true

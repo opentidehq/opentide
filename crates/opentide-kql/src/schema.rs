@@ -700,6 +700,8 @@ enum Ctx<'s> {
     One(&'s Schema),
     /// A join or lookup condition: `$left.X`, `$right.X`, or `X` on both sides.
     Join(&'s Schema, &'s Schema),
+    /// The condition of a `join … where`: `X` on either side.
+    Either(&'s Schema, &'s Schema),
 }
 
 // Functions whose arguments are literals of their type, not expressions over
@@ -1102,6 +1104,80 @@ pub(crate) enum AggArg {
     Other,
 }
 
+/// Whether the scalar function `name` returns several columns
+/// (`series_stats(A)`).
+pub fn returns_several_columns(name: &str) -> bool {
+    tuple_columns_of(name).is_some()
+}
+
+/// The columns, each with its type, that the scalar function `name` returns
+/// when it returns several: `series_stats(A)` makes `series_stats_A_min`,
+/// `series_stats_A_min_idx` and five more (the KQL oracle over every function
+/// of the catalog, #5200). `None` for a function of one value.
+pub(crate) fn tuple_columns_of(name: &str) -> Option<&'static [(&'static str, &'static str)]> {
+    const DECOMPOSED: &[(&str, &str)] = &[
+        ("baseline", "dynamic"),
+        ("seasonal", "dynamic"),
+        ("trend", "dynamic"),
+        ("residual", "dynamic"),
+    ];
+    const COMPLEX: &[(&str, &str)] = &[("real", "dynamic"), ("imag", "dynamic")];
+    const PERIODS: &[(&str, &str)] = &[("periods", "dynamic"), ("scores", "dynamic")];
+    // Every name starts so: no other call costs a comparison per name.
+    Some(match name.strip_prefix("series_")? {
+        "decompose" | "decompose_forecast" => DECOMPOSED,
+        "decompose_anomalies" => &[
+            ("ad_flag", "dynamic"),
+            ("ad_score", "dynamic"),
+            ("baseline", "dynamic"),
+        ],
+        "fft" | "ifft" => COMPLEX,
+        "fit_line" => &[
+            ("rsquare", "real"),
+            ("slope", "real"),
+            ("variance", "real"),
+            ("rvariance", "real"),
+            ("interception", "real"),
+            ("line_fit", "dynamic"),
+        ],
+        "fit_2lines" => &[
+            ("rsquare", "real"),
+            ("split_idx", "long"),
+            ("variance", "real"),
+            ("rvariance", "real"),
+            ("line_fit", "dynamic"),
+            ("right_rsquare", "real"),
+            ("right_slope", "real"),
+            ("right_interception", "real"),
+            ("right_variance", "real"),
+            ("right_rvariance", "real"),
+            ("left_rsquare", "real"),
+            ("left_slope", "real"),
+            ("left_interception", "real"),
+            ("left_variance", "real"),
+            ("left_rvariance", "real"),
+        ],
+        "fit_poly" => &[
+            ("rsquare", "real"),
+            ("coefficients", "dynamic"),
+            ("variance", "real"),
+            ("rvariance", "real"),
+            ("poly_fit", "dynamic"),
+        ],
+        "periods_detect" | "periods_validate" => PERIODS,
+        "stats" => &[
+            ("min", "real"),
+            ("min_idx", "long"),
+            ("max", "real"),
+            ("max_idx", "long"),
+            ("avg", "real"),
+            ("stdev", "real"),
+            ("variance", "real"),
+        ],
+        _ => return None,
+    })
+}
+
 /// The columns an unnamed aggregate `name(args)` makes (lower-case `name`), as
 /// Kusto names them; `None` when the naming is not modelled. `by_sources` are
 /// the input's columns that the `by` keys only name (`by K`, `by A = K`,
@@ -1121,7 +1197,10 @@ pub(crate) fn aggregate_columns_for(
     match name {
         "count" => one("count_".into(), Some("long".into())),
         "countif" => one("countif_".into(), Some("long".into())),
-        "make_bag" | "make_bag_if" => one("bag_".into(), Some("dynamic".into())),
+        "make_bag" | "make_bag_if" => one(
+            format!("bag_{}", first().unwrap_or_default()),
+            Some("dynamic".into()),
+        ),
         "dcount" | "dcountif" => one(format!("{name}_{}", first()?), Some("long".into())),
         "sum" | "sumif" | "min" | "max" | "minif" | "maxif" => {
             let column = first()?;
@@ -1610,7 +1689,9 @@ pub(crate) fn unknown_column(
         Known::Closed => true,
         // A documented table is not complete: a binding in another case is
         // no evidence that the name is not one of its columns.
-        Known::Typos => suggestion.is_some(),
+        // No column of a service's table starts with a digit: such a name is
+        // a timespan or a number written wrong (`ago(5mins)`, #5200).
+        Known::Typos => suggestion.is_some() || name.starts_with(|c: char| c.is_ascii_digit()),
         Known::Open => false,
     };
     if !report {
@@ -1631,13 +1712,27 @@ pub(crate) fn unknown_column(
             ));
             Some(meant.to_string())
         }
-        None => suggestion,
+        None => suggestion.or_else(|| {
+            let timespan = timespan_meant(name)?;
+            message.push_str(&format!("; as a timespan it is written `{timespan}`"));
+            Some(timespan)
+        }),
     };
     let mut d = Diagnostic::error(codes::KQL_UNKNOWN_COLUMN, message, range);
     if let Some(s) = suggestion {
         d = d.with_suggestion(s);
     }
     Some(d)
+}
+
+/// The timespan that `name` is one letter off: its unit is in upper case
+/// (`5M`) or has an `s` that Kusto does not take (`5mins`).
+fn timespan_meant(name: &str) -> Option<String> {
+    let lower = name.to_ascii_lowercase();
+    [lower.as_str(), lower.strip_suffix('s').unwrap_or_default()]
+        .into_iter()
+        .find(|text| crate::lexer::is_timespan(text))
+        .map(str::to_owned)
 }
 
 #[cfg(test)]

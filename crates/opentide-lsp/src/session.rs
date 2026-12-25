@@ -2024,7 +2024,7 @@ impl Session {
         let own = root
             .and_then(|i| self.roots.get(i))
             .and_then(|r| r.checks.try_borrow_mut().ok()?.field_catalog());
-        self.use_field_catalog(root, own.unwrap_or_else(crate::models::compiled_in));
+        self.use_field_catalog(root, own.unwrap_or_default());
     }
 
     /// Install `catalog`, which is `root`'s ([`install_field_catalog`](Self::install_field_catalog)).
@@ -4742,7 +4742,7 @@ mod tests {
         let third = install(&session, 0, "c");
         assert!(install(&session, 1, "c") == third);
         assert_eq!(session.held_fields.borrow().len(), 2);
-        session.use_field_catalog(Some(0), crate::models::compiled_in());
+        session.use_field_catalog(Some(0), Arc::default());
         assert!(opentide_highlight::installed_tide_fields().is_none());
         assert_eq!(
             session.held_fields.borrow().keys().collect::<Vec<_>>(),

@@ -1196,7 +1196,9 @@ impl Catalog {
     }
 }
 
-/// The identifier-shaped words of `source` (`[A-Za-z_][A-Za-z0-9_]*`).
+/// The words of `source` that can name a table: letters, digits and `_`, the
+/// first no digit (`[A-Za-z_][A-Za-z0-9_]*`), which no table of a workspace
+/// starts with.
 fn identifiers(source: &str) -> impl Iterator<Item = &str> {
     source
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -1538,22 +1540,14 @@ fn check_table_named(
                 // tables, every Azure Monitor connector), so a name missing here is
                 // the engine's gap, not a mistake in the query.
                 // A near miss of a table the workspace declares or the catalog
-                // lists (`misspelt_edits`), and not a custom `_CL` table, is a
-                // typo: an error under its own code.
+                // lists (`misspelt_edits`), and not a custom `_CL` table, has
+                // its own code ([`near_a_table`]).
                 Dialect::Sentinel => match (!table.ends_with("_CL") && suggestion().is_some())
                     .then(near_miss)
                     .flatten()
                 {
                     Some(near) => {
-                        out.push(
-                            Diagnostic::error(
-                                codes::KQL_TABLE_MISSPELT,
-                                format!("'{table}' is not a table opentide knows; did you mean '{near}'?"),
-                                range,
-                            )
-                            .with_suggestion(near)
-                            .with_undeclared(system, table),
-                        );
+                        out.push(near_a_table(table, &near, range, system, opted_in));
                         return;
                     }
                     None => unknown_table(table, range, catalog.profile, opted_in),
@@ -1570,6 +1564,35 @@ fn check_table_named(
         d = d.with_suggestion(s);
     }
     out.push(d);
+}
+
+/// `kql_table_misspelt` for a Sentinel name near the table `near`: an error
+/// only where the workspace says what it holds (`opted_in`). Without that, a
+/// function it saved (`ADOAuditLogs`, near `AEWAuditLogs`) reads the same as a
+/// typo, and Kusto runs it (#5200).
+fn near_a_table(
+    table: &str,
+    near: &str,
+    range: Range,
+    system: PlatformId,
+    opted_in: bool,
+) -> Diagnostic {
+    let message = format!("'{table}' is not a table opentide knows; did you mean '{near}'?");
+    let misspelt = if opted_in {
+        Diagnostic::error(codes::KQL_TABLE_MISSPELT, message, range)
+    } else {
+        Diagnostic::warning(
+            codes::KQL_TABLE_MISSPELT,
+            format!(
+                "{message} If the workspace holds a table or a function of that name, \
+                 declare it in visibility.toml"
+            ),
+            range,
+        )
+    };
+    misspelt
+        .with_suggestion(near.to_owned())
+        .with_undeclared(system, table)
 }
 
 /// `kql_unknown_table` for a name neither the workspace nor the catalog has.
@@ -3582,17 +3605,24 @@ mod tests {
         }
     }
 
-    /// A Sentinel table that is a near miss of a known one is a typo: an error
-    /// under `kql_table_misspelt`, which suggests the table.
+    /// A Sentinel table that is a near miss of a known one is
+    /// `kql_table_misspelt`, which suggests the table: a warning, because a
+    /// workspace that declares nothing may hold a function of that name
+    /// (#5200), and an error where only the case differs, which Kusto rejects
+    /// unless the workspace took that name too. With declarations it is an
+    /// error (`opentide-analysis`'s `kql_declared_tables`).
     #[test]
-    fn near_miss_table_is_a_misspelt_error() {
-        for (query, want) in [
-            ("SecurityEvnt | take 1", "SecurityEvent"),
-            ("SigninLog | take 1", "SigninLogs"),
+    fn near_miss_table_is_misspelt() {
+        use opentide_core::Severity::{Error, Warning};
+        for (query, want, severity) in [
+            ("SecurityEvnt | take 1", "SecurityEvent", Warning),
+            ("SigninLog | take 1", "SigninLogs", Warning),
             // Two edits for a name of eight characters or more, and a match that
             // differs only in case counts (zero edits).
-            ("SigninLogsXY | take 1", "SigninLogs"),
-            ("SIGNINLOGS | take 1", "SigninLogs"),
+            ("SigninLogsXY | take 1", "SigninLogs", Warning),
+            // A function that ships with Microsoft's solutions.
+            ("ADOAuditLogs | take 1", "AEWAuditLogs", Warning),
+            ("SIGNINLOGS | take 1", "SigninLogs", Error),
         ] {
             let r = analyze(query, Dialect::Sentinel);
             let d = r
@@ -3601,7 +3631,7 @@ mod tests {
                 .find(|d| d.code == codes::KQL_TABLE_MISSPELT)
                 .unwrap_or_else(|| panic!("{query}: {:?}", r.diagnostics));
             assert_eq!(d.suggestion.as_deref(), Some(want), "{query}");
-            assert_eq!(d.severity, opentide_core::Severity::Error, "{query}");
+            assert_eq!(d.severity, severity, "{query}");
             assert!(
                 d.message.contains(&format!("did you mean '{want}'?")),
                 "{}",

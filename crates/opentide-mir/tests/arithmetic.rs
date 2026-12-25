@@ -291,3 +291,31 @@ fn a_sum_does_not_depend_on_its_order() {
     );
     assert_eq!(mixed(vec![]), None);
 }
+
+/// A sum is rounded once, whether 128 bits hold it or not.
+#[test]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "the cast rounds as the sum is to"
+)]
+fn a_sum_of_doubles_is_rounded_once() {
+    let mut numbers = Numbers(5);
+    for _ in 0..200 {
+        // Whole multiples of 2^-20: the exact sum fits 128 bits.
+        let units: Vec<i64> = (0..50)
+            .map(|_| numbers.next().cast_signed() >> 11)
+            .collect();
+        let all: Vec<Value> = units
+            .iter()
+            .map(|n| real(*n as f64 / 1_048_576.0))
+            .collect();
+        let exact: i128 = units.iter().map(|n| i128::from(*n)).sum();
+        let is = exact as f64 / 1_048_576.0;
+        assert!(same(&list_sum(&all), is), "{is:e}");
+        // Two that cancel and are far from the others change nothing.
+        let mut far = all;
+        far.push(real(1e300));
+        far.push(real(-1e300));
+        assert!(same(&list_sum(&far), is), "{is:e} with far ones");
+    }
+}

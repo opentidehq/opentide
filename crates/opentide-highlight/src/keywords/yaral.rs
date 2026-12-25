@@ -42,6 +42,8 @@ pub(super) const KEYWORDS: Option<Keywords> = Some(&[
     ("desc", Capture::KEYWORD),
     ("cross", Capture::KEYWORD),
     ("join", Capture::KEYWORD),
+    ("left", Capture::KEYWORD),
+    ("right", Capture::KEYWORD),
     ("graph_override", Capture::KEYWORD),
     ("graph_append", Capture::KEYWORD),
     ("graph_exclude", Capture::KEYWORD),

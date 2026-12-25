@@ -1,8 +1,8 @@
 //! Queries and their commands: the source commands and the pipeline. The
 //! processing commands are in `processing.rs`.
 
-use super::expressions::{constant, map_expression};
-use super::{at_kw, comma_list, expect_kw, nth_kw, processing, token_node};
+use super::expressions::{constant, map_expression, reserved_word};
+use super::{Reserved, at_kw, comma_list, expect_kw, nth_kw, processing, token_node};
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::{Parser, TokenSet};
 
@@ -25,7 +25,11 @@ pub(super) fn at_end(p: &mut Parser<'_>) -> bool {
 pub(super) fn set_command(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump_as(K::SET_KW.raw());
-    identifier(p);
+    if Reserved::Set.at(p) {
+        reserved_word(p);
+    } else {
+        identifier(p);
+    }
     p.expect(K::EQ.raw(), "expected `=`");
     if p.at(K::L_BRACE.raw()) {
         map_expression(p);
@@ -40,6 +44,8 @@ pub(super) fn set_command(p: &mut Parser<'_>) {
 pub(super) fn identifier(p: &mut Parser<'_>) {
     if p.at(K::IDENT.raw()) || p.current() == K::WORD.raw() {
         token_node(p, K::IDENT, K::IDENTIFIER);
+    } else if p.current() == K::QUOTED_IDENT.raw() {
+        token_node(p, K::QUOTED_IDENT, K::QUOTED_IDENTIFIER);
     } else {
         p.err_recover("expected a name", COMMAND_END);
     }
@@ -113,7 +119,7 @@ fn from_command(p: &mut Parser<'_>, kw: K) {
         if p.at(K::L_PAREN.raw()) {
             source_subquery(p);
         } else {
-            index_pattern(p);
+            index_pattern(p, Reserved::From);
         }
     });
     if at_kw(p, K::METADATA_KW) || (p.at(K::L_BRACK.raw()) && nth_kw(p, 1, K::METADATA_KW)) {
@@ -127,30 +133,40 @@ fn from_command(p: &mut Parser<'_>, kw: K) {
     m.complete(p, kind.raw());
 }
 
-/// `IndexPattern = (cluster:Cluster ':')? name:IndexName ('::' selector:Selector)?`
-pub(super) fn index_pattern(p: &mut Parser<'_>) {
+/// Whether the parser is at source text that is no `reserved` word.
+fn at_source(p: &mut Parser<'_>, reserved: Reserved) -> bool {
+    p.at(K::SOURCE_TEXT.raw()) && !reserved.at(p)
+}
+
+/// `IndexPattern = (cluster:Cluster ':')? name:IndexName ('::' selector:Selector)?`, in a command
+/// that reads the `reserved` words as its own.
+pub(super) fn index_pattern(p: &mut Parser<'_>, reserved: Reserved) {
     let m = p.start();
     if p.at(K::STRING_LIT.raw()) {
         let name = p.start();
         token_node(p, K::STRING_LIT, K::STRING);
         name.complete(p, K::INDEX_NAME.raw());
-    } else if p.at(K::SOURCE_TEXT.raw()) {
+    } else if at_source(p, reserved) {
         if p.nth(1) == K::COLON.raw() {
             token_node(p, K::SOURCE_TEXT, K::CLUSTER);
             p.bump();
         }
-        if p.at(K::SOURCE_TEXT.raw()) {
+        if at_source(p, reserved) {
             token_node(p, K::SOURCE_TEXT, K::INDEX_NAME);
         } else {
             p.error("expected an index pattern after the cluster");
         }
-        if p.eat(K::COLON_COLON.raw()) {
-            if p.at(K::SOURCE_TEXT.raw()) {
+        // The words after `JOIN` have no `::`.
+        if reserved != Reserved::Join && p.eat(K::COLON_COLON.raw()) {
+            if at_source(p, reserved) {
                 token_node(p, K::SOURCE_TEXT, K::SELECTOR);
             } else {
                 p.error("expected a selector after `::`");
             }
         }
+    } else if p.at(K::SOURCE_TEXT.raw()) || nth_kw(p, 0, K::ON_KW) {
+        // `FROM a, METADATA _id`, `LOOKUP JOIN ON x`: the keyword starts what follows.
+        p.error("expected an index pattern");
     } else {
         p.err_recover("expected an index pattern", COMMAND_END);
     }
@@ -183,7 +199,7 @@ fn metadata(p: &mut Parser<'_>) {
     let bracket = p.eat(K::L_BRACK.raw());
     expect_kw(p, K::METADATA_KW);
     comma_list(p, |p| {
-        if p.at(K::SOURCE_TEXT.raw()) {
+        if at_source(p, Reserved::From) {
             token_node(p, K::SOURCE_TEXT, K::METADATA_FIELD);
         } else {
             p.error("expected a metadata field");
@@ -199,6 +215,12 @@ fn metadata(p: &mut Parser<'_>) {
 fn promql_command(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump_as(K::PROMQL_KW.raw());
+    if ![K::PROMQL_WORD, K::STRING_LIT, K::L_PAREN]
+        .map(K::raw)
+        .contains(&p.current())
+    {
+        p.error("expected a PromQL query");
+    }
     let mut open = 0usize;
     loop {
         let kind = p.current();

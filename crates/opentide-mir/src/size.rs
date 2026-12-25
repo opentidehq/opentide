@@ -3,19 +3,20 @@
 //!
 //! Like the budget itself, nothing is proved about these numbers: no answer
 //! depends on them.
-
 use vstd::prelude::*;
 
-use opentide_semantics::words::{Case, ListKey, Maps};
+use opentide_semantics::words::{As, Case, ListKey, Maps, Quotient};
 
 use crate::alike::Keys;
+use crate::arithmetic::operand;
 use crate::budget::{Budget, MOST_NESTED};
 use crate::columns::column_of_row;
 use crate::compared::{Comparison, Operator};
 use crate::given::{Answer, Answers, Ended, Environment, Lacks, Row};
 use crate::hunt::Met;
-use crate::module::Function;
+use crate::module::{Agg, Choice, Function};
 use crate::past::{Known, Opened, Past};
+use crate::quick::{is_far, is_quick};
 use crate::read::characters;
 use crate::schedule::Trace;
 use crate::table::Line;
@@ -530,9 +531,10 @@ pub(crate) fn hold_tables(budget: &Budget, of: &Vec<Vec<Line>>) -> Result<(), En
     Ok(())
 }
 
-/// Takes the steps of comparing a value with each of these. A search may start
-/// at every character; the others read both sides once. What converts them reads
-/// each as a number first.
+/// Takes the steps of comparing a value with each of these. A pattern may start
+/// at every character; the others read both sides once, and look each character
+/// up in Unicode's tables where they fold it or cut words. What converts them
+/// reads each as a number first.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
@@ -543,39 +545,54 @@ pub(crate) fn hold_test(
     tested: &Value,
     values: &Vec<Value>,
 ) -> Result<(), Ended> {
-    let searches = matches!(by.op, Operator::Contains | Operator::Glob(_));
     let plain =
         matches!(by.op, Operator::Eq) && by.convert.is_none() && matches!(by.case, Case::Exact);
     let converts = by.convert.is_some() || matches!(by.op, Operator::Cidr);
+    // A character looked up costs what some ten copied ones do.
+    let looks_up =
+        matches!(by.op, Operator::Word(..)) || matches!(by.case, Case::Simple | Case::Full);
     let elements = many(tested);
     let whole = long(tested);
-    let mut sum: u64 = 0;
+    // A text that is searched is copied once for all of them, and a list of
+    // texts for each.
+    let once = matches!(tested, Value::Str(_))
+        && matches!(by.convert, None | Some(As::Auto | As::Str))
+        && matches!(
+            by.op,
+            Operator::Contains | Operator::Glob(_) | Operator::Prefix | Operator::Suffix
+        );
+    let copied = if looks_up { 16 } else { 128 };
+    let mut sum: u64 = if once { whole / copied } else { 0 };
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= values@.len(),
+            copied > 0,
         decreases values@.len() - i,
     ))]
     while i < values.len() {
-        let one = long(&values[i]);
+        let looked = long(&values[i]);
         let pairs = elements.saturating_mul(many(&values[i]));
         let read = if plain {
             // It ends where they differ.
-            whole.min(one)
+            whole.min(looked)
+        } else if once {
+            looked
         } else {
             // Each is copied for each of the other.
             whole
                 .saturating_mul(many(&values[i]))
-                .saturating_add(one.saturating_mul(elements))
+                .saturating_add(looked.saturating_mul(elements))
         };
-        let tried = if searches {
-            whole.saturating_mul(one)
-        } else {
-            0
+        let tried = match by.op {
+            Operator::Glob(_) | Operator::Word(..) => whole.saturating_mul(looked),
+            // It makes at most twice as many comparisons as there are characters.
+            Operator::Contains => whole.saturating_mul(many(&values[i])).saturating_mul(4),
+            _ => 0,
         };
         sum = sum
             .saturating_add(pairs / if converts { 2 } else { 4 })
-            .saturating_add(read / 128)
+            .saturating_add(read / copied)
             .saturating_add(tried / 2048);
         i += 1;
     }
@@ -636,6 +653,40 @@ fn has_real(of: &Vec<Value>) -> bool {
     false
 }
 
+/// The steps of computing with two numbers: a double takes the most, which is made
+/// with whole numbers of any size where 128 bits do not do.
+#[verus_spec]
+fn computed(of: &Function, a: &Value, b: &Value) -> u64 {
+    let double = matches!(a, Value::Real(_)) || matches!(b, Value::Real(_));
+    let lasts = matches!(a, Value::Duration(_)) && matches!(b, Value::Duration(_));
+    match of {
+        Function::Add | Function::Subtract | Function::Multiply => {
+            if double && !is_quick(a, b) {
+                100
+            } else {
+                1
+            }
+        }
+        Function::Divide { result } => {
+            let as_real = matches!(result, Choice::Set(Quotient::Real));
+            if as_real && is_quick(a, b) {
+                1
+            } else if double || (as_real && lasts) {
+                100
+            } else {
+                16
+            }
+        }
+        _ => {
+            if double {
+                100
+            } else {
+                0
+            }
+        }
+    }
+}
+
 /// How many elements a value has to a function that reads lists.
 #[verus_spec]
 pub(crate) fn many(of: &Value) -> u64 {
@@ -644,6 +695,27 @@ pub(crate) fn many(of: &Value) -> u64 {
         Value::Map(all) => all.len() as u64,
         _ => 1,
     }
+}
+
+/// Takes the steps of an aggregate that adds up these values: whole numbers of any
+/// size take the most.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+pub(crate) fn add_up(budget: &Budget, by: &Agg, of: &Vec<Value>) -> Result<(), Ended> {
+    let each = match by {
+        Agg::Variance(..) | Agg::Stdev(..) => 24,
+        Agg::Sum | Agg::Avg => {
+            if has_real(of) && is_far(of) {
+                8
+            } else {
+                0
+            }
+        }
+        _ => 0,
+    };
+    budget.spend((of.len() as u64).saturating_mul(each))
 }
 
 /// Takes the steps of putting a row in order by these values: a value is compared
@@ -826,6 +898,7 @@ pub(crate) fn keep_run(
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
 )]
+#[expect(clippy::too_many_lines, reason = "each function has an arm")]
 pub(crate) fn hold_call(
     budget: &Budget,
     of: &Function,
@@ -851,6 +924,17 @@ pub(crate) fn hold_call(
         Function::Trim {
             chars: Some(chars), ..
         } => long(&args[0]).saturating_mul(chars.as_str().len() as u64) / 1024,
+        // Each is looked up in Unicode's tables.
+        Function::Lower { .. }
+        | Function::Upper { .. }
+        | Function::Trim { .. }
+        | Function::Replace { .. } => long(&args[0]) / 32,
+        // Every byte goes through its rounds, or is decoded.
+        Function::Hash { .. } => long(&args[0]) / 128,
+        Function::Base64Decode { .. }
+        | Function::HexDecode { .. }
+        | Function::UrlDecode { .. }
+        | Function::ParseTime { .. } => long(&args[0]) / 256,
         _ => 0,
     };
     // What it makes: a text while it is made has four bytes for a character.
@@ -904,23 +988,39 @@ pub(crate) fn hold_call(
                 .saturating_add(decimals.unwrap_or(0))
                 .saturating_mul(first),
         ),
+        // No letter writes more than nine characters.
+        Function::FormatTime { format, .. } => (
+            0,
+            (format.as_str().len() as u64)
+                .saturating_mul(9)
+                .saturating_mul(first),
+        ),
         _ => (0, 0),
     };
     if matches!(of, Function::ParseJson { .. }) {
         read_json(budget, &args[0])?;
     }
-    // A double is made with whole numbers of any size.
-    let doubles = has_real(args);
-    let once = match of {
-        Function::Divide { .. } => {
-            if doubles {
-                100
-            } else {
-                16
+    let once = match (each_element, args.len()) {
+        (false, 2) if is_arithmetic(of) => match (operand(&args[0]), operand(&args[1])) {
+            (Some(a), Some(b)) => computed(of, &a, &b),
+            // It is `missing`.
+            _ => 1,
+        },
+        _ => match of {
+            of if is_arithmetic(of) => {
+                if has_real(args) {
+                    100
+                } else {
+                    0
+                }
             }
-        }
-        of if doubles && is_arithmetic(of) => 90,
-        _ => 0,
+            // The format is read again each time, and so is the zone's file.
+            Function::FormatTime { format, .. } | Function::ParseTime { format, .. } => {
+                (format.as_str().len() as u64 / 8).saturating_add(2)
+            }
+            Function::DateDiff { .. } | Function::DatePart { .. } => 2,
+            _ => 0,
+        },
     };
     let times = if each_element { first } else { 1 };
     budget.spend(times.saturating_mul(once))?;

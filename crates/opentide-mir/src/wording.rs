@@ -12,6 +12,8 @@ use opentide_semantics::number as numbers;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{ascii_lower, ascii_upper, joined, split as formal_split};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::unicode::{unicode_lower, unicode_space, unicode_upper};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value as Means};
 use opentide_semantics::words::{Case, PastLength, TextSide, TextUnit};
 
@@ -20,9 +22,12 @@ use crate::as_text::as_text;
 use crate::matching::lower;
 use crate::read::characters;
 use crate::sized::whole;
+use crate::texts::{
+    Trimmed, between, first_of, join, length, split, swapped, trimmed_end, trimmed_start,
+};
 #[cfg(verus_keep_ghost)]
-use crate::texts::texts_of;
-use crate::texts::{between, first_of, join, length, split, swapped, trimmed_end, trimmed_start};
+use crate::texts::{cut_of, texts_of};
+use crate::unicode;
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{value_of, values_of};
@@ -113,11 +118,14 @@ fn up_to(n: u128) -> i128 {
     n as i128
 }
 
-/// Without some characters at its ends.
+/// Without some characters at its ends, or without white space.
 #[verus_spec(r =>
     ensures
         ({
-            let (s, of) = (read_of(*v), crate::texts::some_of(chars@));
+            let (s, of) = (read_of(*v), |c: char| match chars {
+                Some(chars) => chars@.contains(c),
+                None => unicode_space(c),
+            });
             value_of(r) == Means::Str(match side {
                 TextSide::Both => formal::trimmed_end(formal::trimmed_start(s, of), of),
                 TextSide::Start => formal::trimmed_start(s, of),
@@ -125,15 +133,29 @@ fn up_to(n: u128) -> i128 {
             })
         }),
 )]
-pub fn trim(v: &Value, chars: &str, side: TextSide) -> Value {
-    let (s, chars) = (text_in(v), characters(chars));
+pub fn trim(v: &Value, chars: Option<&str>, side: TextSide) -> Value {
+    let s = text_in(v);
+    let named = match chars {
+        Some(chars) => characters(chars),
+        None => Vec::new(),
+    };
+    let of = match chars {
+        Some(_) => Trimmed::Chars(named.as_slice()),
+        None => Trimmed::Space,
+    };
+    proof! {
+        assert(cut_of(of) =~= |c: char| match chars {
+            Some(chars) => chars@.contains(c),
+            None => unicode_space(c),
+        });
+    }
     text(&match side {
         TextSide::Both => {
-            let rest = trimmed_start(s.as_slice(), chars.as_slice());
-            trimmed_end(rest.as_slice(), chars.as_slice())
+            let rest = trimmed_start(s.as_slice(), of);
+            trimmed_end(rest.as_slice(), of)
         }
-        TextSide::Start => trimmed_start(s.as_slice(), chars.as_slice()),
-        TextSide::End => trimmed_end(s.as_slice(), chars.as_slice()),
+        TextSide::Start => trimmed_start(s.as_slice(), of),
+        TextSide::End => trimmed_end(s.as_slice(), of),
     })
 }
 
@@ -230,25 +252,22 @@ pub fn split_text(of: &Value, by: &Value) -> Value {
     Value::List(out)
 }
 
-/// The text with a value for each occurrence of another, or for the first;
-/// `None` where the letter case takes Unicode's tables.
+/// The text with a value for each occurrence of another, or for the first.
 #[verus_spec(r =>
     ensures
-        r is None ==> case is Simple || case is Full,
-        r matches Some(r) ==> value_of(r) == Means::Str(
+        value_of(r) == Means::Str(
             formal::swapped(read_of(*of), read_of(*what), read_of(*new), case, first),
         ),
 )]
-pub fn replace_text(
-    of: &Value,
-    what: &Value,
-    new: &Value,
-    case: Case,
-    first: bool,
-) -> Option<Value> {
+pub fn replace_text(of: &Value, what: &Value, new: &Value, case: Case, first: bool) -> Value {
     let (of, what, new) = (text_in(of), text_in(what), text_in(new));
-    let made = swapped(of.as_slice(), what.as_slice(), new.as_slice(), case, first)?;
-    Some(text(&made))
+    text(&swapped(
+        of.as_slice(),
+        what.as_slice(),
+        new.as_slice(),
+        case,
+        first,
+    ))
 }
 
 /// Where a text first occurs in another, "from 0".
@@ -349,28 +368,26 @@ fn capital(c: char) -> char {
     }
 }
 
-/// A text in lower or upper case; `None` where that takes Unicode's tables.
+/// A text in lower or upper case.
 #[verus_spec(r =>
     ensures
-        r is None ==> case is Simple || case is Full,
-        r matches Some(r) ==> value_of(r) == Means::Str(
-            match case {
-                Case::Ascii => if upper {
-                    read_of(*of).map_values(|c: char| ascii_upper(c))
-                } else {
-                    read_of(*of).map_values(|c: char| ascii_lower(c))
-                },
-                _ => read_of(*of),
+        value_of(r) == Means::Str(
+            match (case, upper) {
+                (Case::Exact, _) => read_of(*of),
+                (Case::Ascii, true) => read_of(*of).map_values(|c: char| ascii_upper(c)),
+                (Case::Ascii, false) => read_of(*of).map_values(|c: char| ascii_lower(c)),
+                (_, true) => unicode_upper(read_of(*of), case is Full),
+                (_, false) => unicode_lower(read_of(*of), case is Full),
             },
         ),
-        r is Some ==> case is Exact || case is Ascii,
 )]
-pub fn change_case(of: &Value, case: Case, upper: bool) -> Option<Value> {
+pub fn change_case(of: &Value, case: Case, upper: bool) -> Value {
     let of = text_in(of);
     match case {
-        Case::Exact => Some(text(&of)),
-        Case::Ascii => Some(text(&cased(of.as_slice(), upper))),
-        Case::Simple | Case::Full => None,
+        Case::Exact => text(&of),
+        Case::Ascii => text(&cased(of.as_slice(), upper)),
+        Case::Simple => text(&unicode::cased(of.as_slice(), false, upper)),
+        Case::Full => text(&unicode::cased(of.as_slice(), true, upper)),
     }
 }
 

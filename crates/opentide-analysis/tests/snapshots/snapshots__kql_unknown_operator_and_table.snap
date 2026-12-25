@@ -3,4 +3,4 @@ source: crates/opentide-analysis/tests/snapshots.rs
 expression: "query(LanguageId::Kql, Some(\"sentinel\"),\n\"SecurityEvnt\\n| where EventID == 4688\\n| frobnicate\\n| take 5\\n\",)"
 ---
 error kql_unknown_operator 2:2-2:12 unknown tabular operator 'frobnicate'
-error kql_table_misspelt 0:0-0:12 'SecurityEvnt' is not a table opentide knows; did you mean 'SecurityEvent'?
+warning kql_table_misspelt 0:0-0:12 'SecurityEvnt' is not a table opentide knows; did you mean 'SecurityEvent'? If the workspace holds a table or a function of that name, declare it in visibility.toml

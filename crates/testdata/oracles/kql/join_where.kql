@@ -1,0 +1,3 @@
+let mapping = datatable(Ports: int)[1];
+SecurityEvent
+| join kind=inner ['mapping'] where Ports == EventID and $left.EventID > 1

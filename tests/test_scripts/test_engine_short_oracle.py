@@ -7,9 +7,12 @@ are; these tests give it verdicts instead.
 from __future__ import annotations
 
 import importlib.util
+import io
 import re
 import sys
+import urllib.error
 from collections.abc import Callable
+from email.message import Message
 from pathlib import Path
 from types import ModuleType
 
@@ -62,7 +65,8 @@ def test_the_alphabets_read_and_stay_small(short: ModuleType) -> None:
         count = sum(
             len(c.frames) * sum(len(c.tokens) ** n for n in range(1, c.length + 1)) for c in found
         )
-        assert count < 1_000_000, language
+        # KQL's 1.4 million take under two minutes on four processors (#5222).
+        assert count < 2_000_000, language
 
 
 def test_a_frame_without_its_place_is_refused(short: ModuleType, tmp_path: Path) -> None:
@@ -180,3 +184,29 @@ def test_a_pattern_needs_its_side(short: ModuleType, tmp_path: Path) -> None:
 def test_a_side_that_does_not_answer_every_query_fails(short: ModuleType) -> None:
     with pytest.raises(SystemExit, match="answered 1 of"):
         short.lines([sys.executable, "-c", "print('OK')"], ["a", "b"] * 100)
+
+
+@pytest.mark.parametrize(
+    ("answers", "asked"),
+    [([503, 503, b"x"], 3), ([503, 503, 503, b"x"], 3), ([404, b"x"], 1), ([429, b"x"], 1)],
+)
+def test_a_busy_server_is_asked_again_and_a_refusal_is_not(
+    short: ModuleType, monkeypatch: pytest.MonkeyPatch, answers: list[int | bytes], asked: int
+) -> None:
+    calls: list[str] = []
+
+    def urlopen(url: str, timeout: int) -> io.BytesIO:
+        answer = answers[len(calls)]
+        calls.append(url)
+        if isinstance(answer, int):
+            raise urllib.error.HTTPError(url, answer, "no", Message(), None)
+        return io.BytesIO(answer)
+
+    monkeypatch.setattr(short.oracle.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(short.oracle.time, "sleep", lambda _: None)
+    if answers[asked - 1] == b"x":
+        assert short.oracle.download("https://x/g4") == b"x"
+    else:
+        with pytest.raises(urllib.error.HTTPError):
+            short.oracle.download("https://x/g4")
+    assert len(calls) == asked
