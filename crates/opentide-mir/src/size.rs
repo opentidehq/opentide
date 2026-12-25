@@ -9,6 +9,7 @@ use opentide_semantics::words::{As, Case, ListKey, Maps, Quotient};
 
 use crate::alike::Keys;
 use crate::arithmetic::operand;
+use crate::behind::Behind;
 use crate::budget::{Budget, MOST_NESTED};
 use crate::columns::column_of_row;
 use crate::compared::{Comparison, Operator};
@@ -86,21 +87,11 @@ fn bytes_of_row(of: &Vec<(String, Value)>, room: usize) -> Option<u64> {
     Some(sum)
 }
 
-/// The bytes of the events a row stands for.
+/// The bytes of the events behind a row: its trees, and one more that joins two
+/// of them. The identities stand once for all rows, since the source's.
 #[verus_spec]
-fn bytes_of_ids(of: &Vec<String>) -> u64 {
-    let mut sum: u64 = 0;
-    let mut i: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= of@.len(),
-        decreases of@.len() - i,
-    ))]
-    while i < of.len() {
-        sum = sum.saturating_add((of[i].as_str().len() as u64).saturating_add(48));
-        i += 1;
-    }
-    sum
+fn bytes_of_ids(of: &Behind) -> u64 {
+    (of.trees() as u64).saturating_mul(80).saturating_add(64)
 }
 
 /// Holds this many bytes this many times.
@@ -397,7 +388,7 @@ pub(crate) fn hold_behind(
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
 )]
-pub(crate) fn state_bytes(state: &Row, from: &Vec<String>) -> Result<u64, Ended> {
+pub(crate) fn state_bytes(state: &Row, from: &Behind) -> Result<u64, Ended> {
     match bytes_of_row(state, MOST_NESTED) {
         Some(bytes) => Ok(bytes.saturating_add(bytes_of_ids(from))),
         None => Err(Ended::Lacks(Lacks::Depth)),

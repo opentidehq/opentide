@@ -15,6 +15,7 @@ use opentide_semantics::text::{self, glob, starts};
 use opentide_semantics::value::{Record, Text, Value as Means, one as means_one, with};
 use opentide_semantics::words::{Clock, Edges};
 
+use crate::behind::Behind;
 use crate::constant::set;
 use crate::given::Row;
 use crate::keyed::{again, one};
@@ -314,7 +315,6 @@ pub(crate) fn kept_fields(fields: &Row) -> Row {
             behind: Set::empty().insert(v.id@),
         }),
 )]
-#[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
 pub(crate) fn line(v: &Event) -> Line {
     proof! {
         reveal_strlit("$time");
@@ -327,12 +327,7 @@ pub(crate) fn line(v: &Event) -> Line {
     set(&mut row, "$arrived".to_owned(), Value::Time(v.arrived));
     set(&mut row, "$id".to_owned(), Value::Str(v.id.clone()));
     set(&mut row, "$source".to_owned(), Value::Str(v.source.clone()));
-    let mut behind: Vec<String> = Vec::new();
-    behind.push(v.id.clone());
-    proof! {
-        assert(behind@.drop_last() =~= Seq::empty());
-        assert(ids_of(behind@.drop_last()) == Set::<Text>::empty());
-    }
+    let behind = Behind::one(&v.id);
     Line { row, behind }
 }
 

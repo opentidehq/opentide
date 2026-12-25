@@ -20,6 +20,7 @@ use opentide_semantics::sequence::{self as formal, Entry, Found};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value as Means, over, value_at};
 
+use crate::behind::Behind;
 use crate::columns::own_value;
 use crate::constant::set;
 use crate::entered::Entered;
@@ -42,7 +43,6 @@ use crate::picks::numbers_of;
 use crate::picks::order;
 #[cfg(verus_keep_ghost)]
 use crate::scope::Here;
-use crate::some_groups::add_ids;
 #[cfg(verus_keep_ghost)]
 use crate::stand::key_of;
 use crate::stand::stand;
@@ -312,10 +312,10 @@ fn time_of(found: &Vec<Met<'_>>, latest: bool) -> Value {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     ensures
-        ids_of(r@) == behind(found_of(found@).map_values(|r: Entry| r.tuple)),
+        r.ids() == behind(found_of(found@).map_values(|r: Entry| r.tuple)),
 )]
-fn events(found: &Vec<Met<'_>>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+fn events(found: &Vec<Met<'_>>) -> Behind {
+    let mut out = Behind::none();
     let mut i: usize = 0;
     proof_decl! { let ghost all = found_of(found@).map_values(|r: Entry| r.tuple); }
     proof! { assert(all.take(0).len() == 0); }
@@ -324,7 +324,7 @@ fn events(found: &Vec<Met<'_>>) -> Vec<String> {
             i <= found@.len(),
             all == found_of(found@).map_values(|r: Entry| r.tuple),
             all.len() == found@.len(),
-            ids_of(out@) == behind(all.take(i as int)),
+            out.ids() == behind(all.take(i as int)),
         decreases found@.len() - i,
     ))]
     while i < found.len() {
@@ -332,7 +332,7 @@ fn events(found: &Vec<Met<'_>>) -> Vec<String> {
             assert(all.take(i + 1).drop_last() =~= all.take(i as int));
             assert(all.take(i + 1).last() == line_of(found@[i as int].of.line));
         }
-        add_ids(&mut out, &found[i].of.line.behind);
+        out.add(&found[i].of.line.behind);
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }

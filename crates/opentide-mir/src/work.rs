@@ -15,7 +15,7 @@ use crate::budget::{Budget, MOST_NESTED};
 use crate::entered::Entered;
 use crate::given::{Ended, Lacks, Row};
 use crate::module::{Alert, Dedup, Naming};
-use crate::past::{Found, Past};
+use crate::past::{Found, Known, Past};
 use crate::read::characters;
 use crate::size::{bytes_of_all, parts};
 use crate::source::{Event, begun, not_over};
@@ -387,6 +387,7 @@ pub(crate) fn search_rows(
 ) -> Result<(), Ended> {
     let mut sum = weigh_rows(until)?;
     let mut rows = until.len();
+    let mut events = more_events(until);
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -395,10 +396,33 @@ pub(crate) fn search_rows(
     ))]
     while i < tables.len() {
         sum = sum.saturating_add(weigh_rows(&tables[i])?);
+        events = events.saturating_add(more_events(&tables[i]));
         rows = rows.saturating_add(tables[i].len());
         i += 1;
     }
-    budget.spend(sum.saturating_mul(rows as u64) / 1024)
+    let rows = rows as u64;
+    let read = events.saturating_mul(events.saturating_add(rows)) / 128;
+    budget.spend((sum.saturating_mul(rows) / 1024).saturating_add(read))
+}
+
+/// How many events stand behind those of these rows that have several.
+#[verus_spec]
+fn more_events(of: &Vec<Entered>) -> u64 {
+    let mut sum: u64 = 0;
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        let many = of[i].line.behind.many();
+        if many > 1 {
+            sum = sum.saturating_add(many);
+        }
+        i += 1;
+    }
+    sum
 }
 
 /// What comparing each of these rows by its key costs.
@@ -422,7 +446,7 @@ fn weigh_rows(of: &Vec<Entered>) -> Result<u64, Ended> {
 }
 
 /// Takes the steps of comparing the events behind each of these rows with those
-/// behind the others.
+/// behind the others: each of the one is looked for among those of the other.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
@@ -436,10 +460,10 @@ pub(crate) fn compare_events(budget: &Budget, of: &Vec<Line>) -> Result<(), Ende
         decreases of@.len() - i,
     ))]
     while i < of.len() {
-        sum = sum.saturating_add(of[i].behind.len() as u64);
+        sum = sum.saturating_add(of[i].behind.many());
         i += 1;
     }
-    budget.spend(sum.saturating_mul(of.len() as u64) / 128)
+    budget.spend(sum.saturating_mul(sum) / 128)
 }
 
 /// What comparing an alert with another costs, 256 of them a step: by its keys,
@@ -458,7 +482,7 @@ fn alert_weight(of: &Found, by_events: bool) -> Result<u64, Ended> {
         decreases rows@.len() - i,
     ))]
     while by_events && i < rows.len() {
-        sum = sum.saturating_add((rows[i].behind.len() as u64).saturating_mul(64));
+        sum = sum.saturating_add(rows[i].behind.many().saturating_mul(64));
         i += 1;
     }
     let Alike {
@@ -557,8 +581,59 @@ pub(crate) fn compare_raised(
     }
     let many = of.len() as u64;
     let times = many.saturating_mul(past.known.len() as u64) / 512;
-    let read = alert_weights(of, by_events)?
+    let own = alert_weights(of, by_events)?;
+    let read = own
         .saturating_mul(lasting)
         .saturating_add(events.saturating_mul(many));
-    budget.spend(times.saturating_add(read / if by_events { 256 } else { 1024 }))
+    // Each event of the one is looked for among those of the other: a weight
+    // has 64 for each.
+    let looked = own.saturating_mul(events) / 524_288;
+    budget.spend(
+        times
+            .saturating_add(looked)
+            .saturating_add(read / if by_events { 256 } else { 1024 }),
+    )
+}
+
+/// Takes the steps of looking so many times for an event behind these rows.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+pub(crate) fn look_behind(budget: &Budget, of: &Vec<Line>, times: usize) -> Result<(), Ended> {
+    let mut sum: u64 = 0;
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        sum = sum.saturating_add(of[i].behind.many());
+        i += 1;
+    }
+    budget.spend(sum.saturating_mul(times as u64) / 128)
+}
+
+/// The same behind the rows of each of these alerts.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+pub(crate) fn look_behind_known(
+    budget: &Budget,
+    of: &Vec<Known>,
+    times: usize,
+) -> Result<(), Ended> {
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        look_behind(budget, &of[i].found.rows, times)?;
+        i += 1;
+    }
+    Ok(())
 }

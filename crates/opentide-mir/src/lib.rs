@@ -73,6 +73,7 @@ mod apply;
 mod arithmetic;
 mod as_text;
 mod asked;
+mod behind;
 mod big;
 mod boxed;
 mod budget;
@@ -230,6 +231,7 @@ pub use dates::{date_diff, date_part, fixed_zone};
 pub use decoded::{base64_decoded, hex_decoded, url_decoded};
 pub use digest::hash;
 
+pub use behind::Behind;
 pub use budget::{DEFAULT_BUDGET, MOST_NESTED};
 pub use called::call;
 pub use evaluate::{AlertRow, RaisedAlert, evaluate};

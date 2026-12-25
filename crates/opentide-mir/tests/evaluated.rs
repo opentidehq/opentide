@@ -261,7 +261,7 @@ fn wrong(
         rows.map(|r| {
             told(
                 None,
-                r.behind.clone(),
+                r.behind.names(),
                 &if want.columns {
                     columns(&r.row)
                 } else {
@@ -271,7 +271,7 @@ fn wrong(
         })
         .collect()
     } else {
-        let behind = |a: &RaisedAlert| a.rows.iter().flat_map(|r| r.behind.clone()).collect();
+        let behind = |a: &RaisedAlert| a.rows.iter().flat_map(|r| r.behind.names()).collect();
         let shows = |a: &RaisedAlert| {
             if want.columns {
                 columns(&a.payload)

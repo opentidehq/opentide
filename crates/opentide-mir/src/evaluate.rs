@@ -18,6 +18,7 @@ use opentide_semantics::value::{Record, Text, Value as Means, own, place, value_
 #[cfg(verus_keep_ghost)]
 use vstd::multiset::Multiset;
 
+use crate::behind::Behind;
 use crate::budget;
 #[cfg(verus_keep_ghost)]
 use crate::check::named_once;
@@ -44,7 +45,7 @@ use crate::schedule::{Trace, Turn, all_runs, arrived};
 use crate::schedule::{all_started, run_of, runs_of, trace_of};
 use crate::scope::Here;
 use crate::size::check_given;
-use crate::table::{Line, same_ids};
+use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::{ids_of, line_of, lines_of};
 use crate::units::rows_given;
@@ -62,7 +63,7 @@ pub struct AlertRow {
     /// Its columns, without the module's own.
     pub row: Row,
     /// The identities of the events behind it.
-    pub behind: Vec<String>,
+    pub behind: Behind,
 }
 
 /// An alert, as a consumer sees it.
@@ -85,7 +86,7 @@ pub open spec fn shown_of(of: AlertRow) -> formal::Shown {
             |c: Text| !(value_at(record_of(of.row), c) is Missing),
             |c: Text| value_at(record_of(of.row), c),
         ),
-        behind: ids_of(of.behind@),
+        behind: of.behind.ids(),
     }
 }
 
@@ -175,7 +176,7 @@ fn shown(rows: &Vec<Line>) -> Vec<AlertRow> {
         let line = &rows[i];
         let one = AlertRow {
             row: columns(&line.row, false),
-            behind: same_ids(&line.behind),
+            behind: line.behind.again(),
         };
         proof! {
             assert(all[i as int] == line_of(*line));

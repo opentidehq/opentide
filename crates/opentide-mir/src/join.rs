@@ -54,8 +54,7 @@ use crate::sides::{
 };
 use crate::sides::{Pairing, every_match, keys_of_side};
 use crate::size::hold_pairs;
-use crate::some_groups::add_ids;
-use crate::table::{Line, same_ids, same_line};
+use crate::table::{Line, same_line};
 #[cfg(verus_keep_ghost)]
 use crate::table::{line_of, lines_of};
 #[cfg(verus_keep_ghost)]
@@ -531,7 +530,7 @@ fn all_renamed(right: &Vec<Line>, names: &Vec<(String, String)>) -> Vec<Line> {
         proof! { assert(lines_of(right@)[i as int] == line_of(right@[i as int])); }
         out.push(Line {
             row: renamed(&right[i].row, names),
-            behind: same_ids(&right[i].behind),
+            behind: right[i].behind.again(),
         });
         i += 1;
     }
@@ -545,8 +544,8 @@ fn all_renamed(right: &Vec<Line>, names: &Vec<(String, String)>) -> Vec<Line> {
         line_of(r) == pair(line_of(*left), line_of(*other), clash),
 )]
 fn one_pair(left: &Line, other: &Line, clash: Clash) -> Line {
-    let mut behind = same_ids(&left.behind);
-    add_ids(&mut behind, &other.behind);
+    let mut behind = left.behind.again();
+    behind.add(&other.behind);
     Line {
         row: both(&left.row, &other.row, clash),
         behind,

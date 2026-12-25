@@ -20,6 +20,7 @@ use opentide_semantics::spelled::lemma_arguments;
 use opentide_semantics::value::{Record, Text, Value as Means, one as formal_one, over};
 use opentide_semantics::words::BoxRows;
 
+use crate::behind::Behind;
 use crate::constant::set;
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
@@ -38,8 +39,7 @@ use crate::rows;
 #[cfg(verus_keep_ghost)]
 use crate::rows::{lemma_no_rows, rows_give, to_table};
 use crate::scope::{Here, Scope};
-use crate::some_groups::add_ids;
-use crate::table::{Line, picked, same_ids, same_line};
+use crate::table::{Line, picked, same_line};
 #[cfg(verus_keep_ghost)]
 use crate::table::{ids_of, line_of, lines_of, names_if};
 use crate::terms::arguments;
@@ -213,7 +213,7 @@ fn with_more(of: &Line, more: &Row) -> Line {
             new == record_of(*more),
             new.len() == more@.len(),
             record_of(r.row) == over(was, new.take(i as int)),
-            ids_of(r.behind@) == ids_of(of.behind@),
+            r.behind.ids() == of.behind.ids(),
         decreases more@.len() - i,
     ))]
     while i < more.len() {
@@ -234,10 +234,10 @@ fn with_more(of: &Line, more: &Row) -> Line {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     ensures
-        ids_of(r@) == behind(tables_of(of@).flatten()),
+        r.ids() == behind(tables_of(of@).flatten()),
 )]
-fn all_behind(of: &Vec<Vec<Line>>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+fn all_behind(of: &Vec<Vec<Line>>) -> Behind {
+    let mut out = Behind::none();
     let mut i: usize = 0;
     proof_decl! { let ghost all = tables_of(of@); }
     proof! {
@@ -249,7 +249,7 @@ fn all_behind(of: &Vec<Vec<Line>>) -> Vec<String> {
             i <= of@.len(),
             all == tables_of(of@),
             all.len() == of@.len(),
-            ids_of(out@) == behind(all.take(i as int).flatten()),
+            out.ids() == behind(all.take(i as int).flatten()),
         decreases of@.len() - i,
     ))]
     while i < of.len() {
@@ -267,7 +267,7 @@ fn all_behind(of: &Vec<Vec<Line>>) -> Vec<String> {
                 k <= of@[i as int]@.len(),
                 rows == lines_of(of@[i as int]@),
                 rows.len() == of@[i as int]@.len(),
-                ids_of(out@) == behind(before + rows.take(k as int)),
+                out.ids() == behind(before + rows.take(k as int)),
             decreases of@[i as int]@.len() - k,
         ))]
         while k < of[i].len() {
@@ -276,7 +276,7 @@ fn all_behind(of: &Vec<Vec<Line>>) -> Vec<String> {
                 assert(more.drop_last() =~= before + rows.take(k as int));
                 assert(more.last() == line_of(of@[i as int]@[k as int]));
             }
-            add_ids(&mut out, &of[i][k].behind);
+            out.add(&of[i][k].behind);
             k += 1;
         }
         proof! {
@@ -325,7 +325,7 @@ fn answer_rows(v: &Value, inputs: &Vec<Vec<Line>>) -> Vec<Line> {
             is_row == (|r: Means| formal_one(r) is Map),
             as_row == (|r: Means|
                 Tuple { row: added(r, None), behind: behind(tables_of(inputs@).flatten()) }),
-            ids_of(behind_all@) == behind(tables_of(inputs@).flatten()),
+            behind_all.ids() == behind(tables_of(inputs@).flatten()),
             lines_of(out@) == given.take(i as int).filter(is_row).map_values(as_row),
         decreases all@.len() - i,
     ))]
@@ -342,7 +342,7 @@ fn answer_rows(v: &Value, inputs: &Vec<Vec<Line>>) -> Vec<Line> {
         if matches!(one(&all[i]), Value::Map(_)) {
             let line = Line {
                 row: answer_row(&all[i], &none),
-                behind: same_ids(&behind_all),
+                behind: behind_all.again(),
             };
             proof! { assert(line_of(line) == as_row(value_of(all@[i as int]))); }
             out.push(line);

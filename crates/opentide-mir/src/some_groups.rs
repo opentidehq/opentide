@@ -14,6 +14,7 @@ use opentide_semantics::nodes::some_of;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 
+use crate::behind::Behind;
 use crate::given::{Ended, Environment, Lacks};
 #[cfg(verus_keep_ghost)]
 use crate::given::{given_of, lacking};
@@ -282,10 +283,10 @@ pub(crate) fn some_rows(g: &Environment, rows: &Vec<usize>) -> Result<Vec<usize>
     requires
         are_rows(rows@, table@.len() as int),
     ensures
-        ids_of(r@) == behind(those(lines_of(table@), ints_of(rows@))),
+        r.ids() == behind(those(lines_of(table@), ints_of(rows@))),
 )]
-pub(crate) fn events_behind(table: &Vec<Line>, rows: &Vec<usize>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::with_capacity(rows.len());
+pub(crate) fn events_behind(table: &Vec<Line>, rows: &Vec<usize>) -> Behind {
+    let mut out = Behind::none();
     let mut i: usize = 0;
     proof_decl! { let ghost all = those(lines_of(table@), ints_of(rows@)); }
     proof! { assert(all.take(0).len() == 0); }
@@ -295,7 +296,7 @@ pub(crate) fn events_behind(table: &Vec<Line>, rows: &Vec<usize>) -> Vec<String>
             are_rows(rows@, table@.len() as int),
             all == those(lines_of(table@), ints_of(rows@)),
             all.len() == rows@.len(),
-            ids_of(out@) == behind(all.take(i as int)),
+            out.ids() == behind(all.take(i as int)),
         decreases rows@.len() - i,
     ))]
     while i < rows.len() {
@@ -305,39 +306,9 @@ pub(crate) fn events_behind(table: &Vec<Line>, rows: &Vec<usize>) -> Vec<String>
             assert(ints_of(rows@)[i as int] == rows@[i as int]);
             assert(all.take(i + 1).last() == line_of(table@[rows@[i as int] as int]));
         }
-        add_ids(&mut out, &one.behind);
+        out.add(&one.behind);
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }
     out
-}
-
-/// Adds some identities to others.
-#[verus_spec(
-    ensures
-        ids_of(final(to)@) == ids_of(old(to)@).union(ids_of(more@)),
-)]
-pub(crate) fn add_ids(to: &mut Vec<String>, more: &Vec<String>) {
-    let mut i: usize = 0;
-    proof! {
-        assert(more@.take(0).len() == 0);
-        assert(ids_of(to@) =~= ids_of(to@).union(ids_of(more@.take(0))));
-    }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= more@.len(),
-            ids_of(to@) == ids_of(old(to)@).union(ids_of(more@.take(i as int))),
-        decreases more@.len() - i,
-    ))]
-    while i < more.len() {
-        proof_decl! { let ghost was = to@; }
-        to.push(more[i].clone());
-        proof! {
-            assert(to@.drop_last() =~= was);
-            assert(more@.take(i + 1).drop_last() =~= more@.take(i as int));
-            assert(ids_of(to@) =~= ids_of(old(to)@).union(ids_of(more@.take(i + 1))));
-        }
-        i += 1;
-    }
-    proof! { assert(more@.take(i as int) =~= more@); }
 }

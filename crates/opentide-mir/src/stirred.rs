@@ -24,6 +24,7 @@ use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value as Means, over, with};
 
+use crate::behind::Behind;
 use crate::constant::set;
 #[cfg(verus_keep_ghost)]
 use crate::family::{agrees, is_here};
@@ -40,8 +41,7 @@ use crate::scope::{Here, Scope};
 #[cfg(verus_keep_ghost)]
 use crate::simple::heads;
 use crate::size::{keep_lines, state_bytes};
-use crate::some_groups::add_ids;
-use crate::table::{Line, lay, same_ids};
+use crate::table::{Line, lay};
 #[cfg(verus_keep_ghost)]
 use crate::table::{ids_of, line_of, lines_of, paired};
 use crate::terms::pred;
@@ -418,7 +418,7 @@ struct Stirs {
     /// The state.
     state: Row,
     /// The events behind it.
-    from: Vec<String>,
+    from: Behind,
     /// The rows output.
     out: Vec<Line>,
 }
@@ -427,7 +427,7 @@ verus! {
 
 /// The same, to the definition.
 spec fn stirs_of(of: Stirs) -> (Record, Set<Text>, Table) {
-    (record_of(of.state), ids_of(of.from@), lines_of(of.out@))
+    (record_of(of.state), of.from.ids(), lines_of(of.out@))
 }
 
 /// The same, or why there is none.
@@ -439,9 +439,9 @@ spec fn to_stirs(r: Result<Stirs, Ended>) -> Result<(Record, Set<Text>, Table), 
 }
 
 /// A state and the events behind it.
-spec fn to_state(r: Result<(Row, Vec<String>), Ended>) -> Result<(Record, Set<Text>), Ended> {
+spec fn to_state(r: Result<(Row, Behind), Ended>) -> Result<(Record, Set<Text>), Ended> {
     match r {
-        Ok((state, from)) => Ok((record_of(state), ids_of(from@))),
+        Ok((state, from)) => Ok((record_of(state), from.ids())),
         Err(why) => Err(why),
     }
 }
@@ -456,7 +456,7 @@ spec fn to_state(r: Result<(Row, Vec<String>), Ended>) -> Result<(Record, Set<Te
             ==> agrees(
             *w,
             to_state(r),
-            stepped(f, moves_of(*p), line_of(*line), record_of(*state), ids_of(from@), s),
+            stepped(f, moves_of(*p), line_of(*line), record_of(*state), from.ids(), s),
         ),
     decreases w.left, *p, 1nat,
 )]
@@ -465,9 +465,9 @@ fn state_after(
     p: &Plan,
     line: &Line,
     state: &Row,
-    from: &Vec<String>,
+    from: &Behind,
     at: Scope<'_>,
-) -> Result<(Row, Vec<String>), Ended> {
+) -> Result<(Row, Behind), Ended> {
     let Plan::Scan { steps, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
@@ -486,7 +486,7 @@ fn state_after(
         }
     }
     let Some(nth) = step? else {
-        return Ok((map_again(state), same_ids(from)));
+        return Ok((map_again(state), from.again()));
     };
     let made = row_set(w, state, &steps[nth].1, at);
     proof_decl! { let ghost then = to_row(made); }
@@ -506,8 +506,8 @@ fn state_after(
         }
     }
     let made = made?;
-    let mut from = same_ids(from);
-    add_ids(&mut from, &line.behind);
+    let mut from = from.again();
+    from.add(&line.behind);
     Ok((made, from))
 }
 
@@ -525,7 +525,7 @@ fn state_after(
                 line_of(*line),
                 i,
                 record_of(*state),
-                ids_of(from@),
+                from.ids(),
                 s,
             ),
         ),
@@ -536,7 +536,7 @@ fn output(
     p: &Plan,
     line: &Line,
     state: &Row,
-    from: &Vec<String>,
+    from: &Behind,
     at: Scope<'_>,
 ) -> Result<Vec<Line>, Ended> {
     let Plan::Scan { emit, .. } = p else {
@@ -558,8 +558,8 @@ fn output(
     proof! { assert(lines_of(out@) =~= Seq::empty()); }
     match said {
         Ok(Truth::True) => {
-            let mut behind = same_ids(&line.behind);
-            add_ids(&mut behind, from);
+            let mut behind = line.behind.again();
+            behind.add(from);
             out.push(Line { row, behind });
             proof! { assert(lines_of(out@) =~= seq![line_of(out@[0])]); }
             Ok(out)
@@ -706,10 +706,10 @@ pub(crate) fn scan_rows(
     start: &Row,
     at: Scope<'_>,
 ) -> Result<Vec<Line>, Ended> {
-    w.budget.hold(state_bytes(start, &Vec::new())?)?;
+    w.budget.hold(state_bytes(start, &Behind::none())?)?;
     let mut stirs = Stirs {
         state: map_again(start),
-        from: Vec::new(),
+        from: Behind::none(),
         out: Vec::new(),
     };
     let mut i: usize = 0;
@@ -721,7 +721,7 @@ pub(crate) fn scan_rows(
     }
     proof! {
         assert(lines_of(stirs.out@) =~= Seq::empty());
-        assert(ids_of(stirs.from@) == Set::<Text>::empty());
+        assert(stirs.from.ids() == Set::<Text>::empty());
         assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
             *w,
             Ok(stirs_of(stirs)),

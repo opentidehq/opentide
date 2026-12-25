@@ -28,13 +28,11 @@ use opentide_semantics::words::{ListKey, MissingKey, TriggerOp, Unit};
 use crate::alike::alone;
 #[cfg(verus_keep_ghost)]
 use crate::alike::lacks_here;
-use crate::asked::has_name;
 use crate::by_key::grouped_on;
 #[cfg(verus_keep_ghost)]
 use crate::by_key::{by_terms, to_groups};
 #[cfg(verus_keep_ghost)]
 use crate::entered::lemma_ids;
-use crate::entered::same_behind;
 #[cfg(verus_keep_ghost)]
 use crate::family::{agrees, is_here};
 #[cfg(verus_keep_ghost)]
@@ -63,7 +61,7 @@ use crate::table::{line_of, lines_of};
 use crate::value::record_of;
 #[cfg(verus_keep_ghost)]
 use crate::view::{alert_of, module_of, plan_of, terms_of};
-use crate::work::compare_events;
+use crate::work::{compare_events, look_behind};
 
 verus! {
 
@@ -111,10 +109,9 @@ fn with_event(rows: Vec<Line>, id: &String) -> Vec<Line> {
             let all = lines_of(rows@);
             assert(all.take(i + 1).drop_last() =~= all.take(i as int));
             assert(all[i as int] == line_of(rows@[i as int]));
-            lemma_ids(rows@[i as int].behind@, id@);
-            reveal(Seq::filter);
+                        reveal(Seq::filter);
         }
-        if has_name(&rows[i].behind, id.as_str()) {
+        if rows[i].behind.has(id.as_str()) {
             out.push(same_line(&rows[i]));
             proof! { assert(lines_of(out@) =~= before.push(line_of(rows@[i as int]))); }
         }
@@ -168,7 +165,10 @@ pub(crate) fn rows_given(
         }
     }
     match (found, by) {
-        (Ok(rows), Some(id)) => Ok(with_event(rows, id)),
+        (Ok(rows), Some(id)) => {
+            look_behind(w.budget, &rows, 1)?;
+            Ok(with_event(rows, id))
+        }
         (found, _) => found,
     }
 }
@@ -308,7 +308,7 @@ fn event_units(rows: Vec<Line>) -> Vec<Vec<Line>> {
                 assert(before[j as int] == lines_of(out@[j as int]@));
                 assert(before[j as int][0] == line_of(out@[j as int]@[0]));
             }
-            if same_behind(&out[j][0].behind, &row.behind) {
+            if out[j][0].behind.is_same(&row.behind) {
                 break;
             }
             j += 1;

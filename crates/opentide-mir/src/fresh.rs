@@ -14,7 +14,7 @@ use opentide_semantics::module as means;
 
 #[cfg(verus_keep_ghost)]
 use crate::alike::key_if;
-use crate::entered::same_behind;
+use crate::behind::Behind;
 use crate::keyed::same_keys;
 use crate::module::Dedup;
 use crate::past::{Found, Past};
@@ -26,7 +26,6 @@ use crate::past::{
 use crate::scope::Here;
 #[cfg(verus_keep_ghost)]
 use crate::scope::suits;
-use crate::some_groups::add_ids;
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::{ids_of, line_of, lines_of};
@@ -36,10 +35,10 @@ use crate::view::dedup_of;
 /// The identities of the events behind some rows.
 #[verus_spec(r =>
     ensures
-        ids_of(r@) == behind(lines_of(rows@)),
+        r.ids() == behind(lines_of(rows@)),
 )]
-pub(crate) fn all_behind(rows: &Vec<Line>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+pub(crate) fn all_behind(rows: &Vec<Line>) -> Behind {
+    let mut out = Behind::none();
     let mut i: usize = 0;
     proof_decl! { let ghost all = lines_of(rows@); }
     proof! { assert(all.take(0) =~= Seq::empty()); }
@@ -47,7 +46,7 @@ pub(crate) fn all_behind(rows: &Vec<Line>) -> Vec<String> {
         invariant
             i <= rows@.len(),
             all == lines_of(rows@),
-            ids_of(out@) == behind(all.take(i as int)),
+            out.ids() == behind(all.take(i as int)),
         decreases rows@.len() - i,
     ))]
     while i < rows.len() {
@@ -55,7 +54,7 @@ pub(crate) fn all_behind(rows: &Vec<Line>) -> Vec<String> {
             assert(all.take(i + 1).drop_last() =~= all.take(i as int));
             assert(all.take(i + 1).last() == line_of(rows@[i as int]));
         }
-        add_ids(&mut out, &rows[i].behind);
+        out.add(&rows[i].behind);
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }
@@ -74,7 +73,7 @@ pub(crate) fn all_behind(rows: &Vec<Line>) -> Vec<String> {
 )]
 fn same(dedup: &Dedup, a: &Found, b: &Found) -> bool {
     if let Dedup::SameEvents(_) = dedup {
-        return same_behind(&all_behind(&a.rows), &all_behind(&b.rows));
+        return all_behind(&a.rows).is_same(&all_behind(&b.rows));
     }
     match (&a.keys.dedup, &b.keys.dedup) {
         (Some(one), Some(other)) => same_keys(one, other),

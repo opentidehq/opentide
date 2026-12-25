@@ -44,11 +44,10 @@ use crate::rows::{lemma_no_rows, rows_give, to_table};
 use crate::scope::bound_of;
 use crate::scope::{Bound, Here, Scope};
 use crate::size::{hold_line, hold_lines};
-use crate::some_groups::add_ids;
 use crate::stirred::row_set;
 #[cfg(verus_keep_ghost)]
 use crate::stirred::to_row;
-use crate::table::{Line, same_ids, same_line};
+use crate::table::{Line, same_line};
 #[cfg(verus_keep_ghost)]
 use crate::table::{line_of, lines_of};
 #[cfg(verus_keep_ghost)]
@@ -236,8 +235,8 @@ fn all_joined(line: &Line, found: &Vec<Line>) -> Vec<Line> {
     ))]
     while i < found.len() {
         proof! { assert(lines_of(found@)[i as int] == line_of(found@[i as int])); }
-        let mut behind = same_ids(&line.behind);
-        add_ids(&mut behind, &found[i].behind);
+        let mut behind = line.behind.again();
+        behind.add(&found[i].behind);
         out.push(Line {
             row: merged(&line.row, &found[i].row),
             behind,

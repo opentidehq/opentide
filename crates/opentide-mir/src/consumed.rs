@@ -19,7 +19,6 @@ use opentide_semantics::value::Key;
 #[cfg(verus_keep_ghost)]
 use crate::alike::key_if;
 use crate::alike::key_of;
-use crate::asked::has_name;
 #[cfg(verus_keep_ghost)]
 use crate::by_order::to_place;
 #[cfg(verus_keep_ghost)]
@@ -51,7 +50,7 @@ use crate::value::Value;
 use crate::value::values_of;
 #[cfg(verus_keep_ghost)]
 use crate::view::{module_of, terms_of};
-use crate::work::compare_each;
+use crate::work::{compare_each, look_behind_known};
 
 verus! {
 
@@ -272,7 +271,7 @@ fn last_of(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Known) -> Option<i
             keys@.len() == w.events@.len(),
             all == seen_of(w.events@),
             all.len() == w.events@.len(),
-            ids_of(ids@) == behind(rows_in(of.found)),
+            ids.ids() == behind(rows_in(of.found)),
             has == (|j: int, time: int| keys@[j] is Some && behind(rows_in(of.found)).contains(
                 all[j].id) && time <= all[j].time),
             forall|j: int, time: int| 0 <= j < i && #[trigger] has(j, time) ==> last is Some && time
@@ -288,9 +287,8 @@ fn last_of(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Known) -> Option<i
         };
         proof! {
             assert(all[i as int] == event_of(*v));
-            lemma_ids(ids@, v.id@);
         }
-        if later && keys[i].is_some() && has_name(&ids, v.id.as_str()) {
+        if later && keys[i].is_some() && ids.has(v.id.as_str()) {
             last = Some(v.time);
             proof! {
                 assert(has(i as int, v.time as int));
@@ -571,6 +569,7 @@ pub(crate) fn unconsumed<'a>(
     let keys = keys?;
     compare_each(w.budget, &keys, past.known.len())?;
     let last = if some {
+        look_behind_known(w.budget, &past.known, w.events.len())?;
         proof_with! { Ghost(terms) }
         let last = all_last(w, &keys, &past.known);
         last
