@@ -9,6 +9,7 @@ use opentide_schema::from_node::Context;
 use opentide_schema::tree::Node;
 use opentide_schema::{ErrorKind, FromNode, SchemaError};
 use serde::de::DeserializeOwned;
+use vstd::prelude::*;
 
 pub(crate) use opentide_workspace::json_node::{json_node, write_json};
 
@@ -20,8 +21,16 @@ pub(crate) const REFUSED_HINT: &str =
     "run `opentide validate` and fix what its schema check reports on this block";
 
 /// A string the block sets, not empty: a missing key and `""` are none.
+#[verus_spec(r =>
+    ensures
+        r is Some == (value matches Some(text) && text@.len() > 0),
+        r matches Some(text) ==> value matches Some(held) && text@ == held@,
+)]
 pub(crate) fn set(value: Option<&String>) -> Option<&str> {
-    value.map(String::as_str).filter(|text| !text.is_empty())
+    match value {
+        Some(text) if !text.is_empty() => Some(text.as_str()),
+        _ => None,
+    }
 }
 
 /// `block`, the rule's `configurations.<platform>`, read by the model `T`.

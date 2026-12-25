@@ -1,16 +1,23 @@
 //! CrowdStrike Falcon: the correlation rule a deploy sends to one tenant to
 //! create, update or delete it: the body with its `null` values left out.
 
-use opentide_schema::objects::platform::crowdstrike::CrowdstrikeConfig;
+use opentide_schema::objects::platform::crowdstrike::{
+    CrowdstrikeConfig, CrowdstrikeDetails, CrowdstrikeSchedule,
+};
 use opentide_schema::platforms::PlatformId;
+use vstd::prelude::*;
 
 use crate::Context;
 use crate::config::Tenant;
 use crate::deploy::{self, Action, Write};
 use crate::json::{Json, Object};
-use crate::marker;
+#[cfg(verus_keep_ghost)]
+use crate::marker::marked;
+use crate::marker::marked_description;
+#[cfg(verus_keep_ghost)]
+use crate::request::{as_set, filled_or, members_at, only, text_at, text_set, value_of, whole_at};
+use crate::request::{filled, put_members, put_set, put_text, put_whole};
 use crate::rule::{CompileError, Rule};
-use crate::sentinel_one::without_nulls;
 use crate::strategy::StatusStrategy;
 use crate::typed::{self, set};
 
@@ -33,15 +40,40 @@ pub fn base_api(domain: &str) -> Result<&'static str, CompileError> {
 }
 
 /// CrowdStrike's severity of an opentide severity.
+#[verus_spec(r =>
+    ensures
+        match severity_of(name@) {
+            Some(number) => r matches Ok(is) && is == number,
+            None => r is Err,
+        },
+)]
 fn severity(name: &str) -> Result<i64, CompileError> {
-    Ok(match name {
-        "Informational" => 10,
-        "Low" => 30,
-        "Medium" => 50,
-        "High" => 70,
-        "Critical" => 90,
-        _ => return Err(CompileError::failed(DISPLAY, "Invalid Severity")),
-    })
+    if name == "Informational" {
+        Ok(10)
+    } else if name == "Low" {
+        Ok(30)
+    } else if name == "Medium" {
+        Ok(50)
+    } else if name == "High" {
+        Ok(70)
+    } else if name == "Critical" {
+        Ok(90)
+    } else {
+        Err(refused("Invalid Severity"))
+    }
+}
+
+/// `compile_failed` for this platform.
+#[verus_verify(external_body)]
+fn refused(reason: &str) -> CompileError {
+    CompileError::failed(DISPLAY, reason)
+}
+
+/// `text` in lower case.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r@ == lowered(text@))]
+fn lower(text: &str) -> String {
+    text.to_lowercase()
 }
 
 /// A timestamp as the API takes it (`fix_datetime`): the instant in UTC,
@@ -50,6 +82,9 @@ fn severity(name: &str) -> Result<i64, CompileError> {
 /// neither is read as UTC (`2025-04-15 19:00:00` is `2025-04-15T19:00:00Z`).
 /// Text that is not a date and time is left for the API to refuse, with the
 /// `Z` the API expects.
+// unproved(library): `jiff` reads and writes the instant
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r@ == instant_of(timestamp@))]
 pub fn fix_datetime(timestamp: &str) -> String {
     // `…+02:00Z` is one offset too many: the offset is read, the `Z` is not.
     let body = timestamp
@@ -90,30 +125,6 @@ fn ends_in_offset(text: &str) -> bool {
     }
 }
 
-/// A string the block sets, as written (empty included), or `null`.
-fn member(value: Option<&String>) -> Json {
-    value.map_or(Json::Null, |text| text.as_str().into())
-}
-
-/// *text*, trailing whitespace trimmed, then a line break and the opentide
-/// marker line of the rule called *uuid* (#4233): the marker alone when
-/// *text* is empty, *text* unchanged when its last line is that marker.
-fn marked_description(text: &str, uuid: &str) -> String {
-    let text = text.trim_end();
-    let line = marker::description_line(uuid);
-    if text.is_empty() {
-        return line;
-    }
-    if text
-        .lines()
-        .next_back()
-        .is_some_and(|last| marker::description_marks(last, uuid))
-    {
-        return text.to_owned();
-    }
-    format!("{text}\n{line}")
-}
-
 /// The block's query as `tenant` is sent it: with the exclusions that apply
 /// there. A rule to delete is not sent, so no entry holds it back.
 fn sent_query(
@@ -132,98 +143,203 @@ fn sent_query(
         .map_err(|findings| crate::exclusions::refused(DISPLAY, PLATFORM, &findings))
 }
 
-/// The correlation rule body `rule` deploys to `tenant`, `null` values left
-/// out.
+/// The correlation rule body `rule` deploys to `tenant`, what the block leaves
+/// out not sent.
 ///
 /// The block is read by `CrowdstrikeConfig`, the model `opentide validate`
 /// checks it with (#1951): a block the model refuses fails with
 /// `compile_failed` at the field it names.
 pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Json, CompileError> {
     let Some(written) = rule.block(PLATFORM).filter(|block| block.is_filled()) else {
-        return Err(CompileError::failed(DISPLAY, "Missing Crowdstrike Section"));
+        return Err(refused("Missing Crowdstrike Section"));
     };
     let block: CrowdstrikeConfig = typed::read_block(written, PLATFORM, DISPLAY)?;
-    let details = &block.details;
-    let schedule = &block.schedule;
-    let name = set(details.name.as_ref()).map_or_else(|| rule.name.as_str(), |name| name);
-    let description = marked_description(
-        set(details.description.as_ref()).map_or_else(|| rule.description(), |text| text),
-        &rule.uuid,
-    );
-    let customer_id = deploy::setup_text(tenant, "customer_id")
-        .split('-')
-        .next()
-        .unwrap_or_default()
-        .to_lowercase();
     let strategy = deploy::strategy(cx, DISPLAY, &block.status)?;
-    let rule_status = if strategy == StatusStrategy::Disablement {
-        "inactive"
-    } else {
-        "active"
+    let facts = Facts {
+        name: &rule.name,
+        description: rule.description(),
+        uuid: &rule.uuid,
+        severity: rule.alert_severity(),
+        author: deploy::rule_text(rule, &["metadata", "author"]),
+        customer: deploy::setup_text(tenant, "customer_id")
+            .split('-')
+            .next()
+            .unwrap_or_default()
+            .to_lowercase(),
+        strategy,
+        query: sent_query(cx, rule, &block, strategy, tenant)?,
     };
-    let severity = severity(set(details.severity.as_ref()).unwrap_or(rule.alert_severity()))?;
-    let outcome = details.outcome.to_lowercase();
-    let trigger_mode = details.trigger.to_lowercase();
-    if !matches!(outcome.as_str(), "detection" | "incident")
-        || !matches!(trigger_mode.as_str(), "verbose" | "summary")
+    correlation_rule(&block, &facts).map(Json::Object)
+}
+
+/// What the request says that the block does not: the rule's own values, which
+/// the block's `details` may replace, and the tenant's.
+#[verus_verify]
+struct Facts<'a> {
+    name: &'a str,
+    description: &'a str,
+    uuid: &'a str,
+    /// The rule's `response.alert_severity`.
+    severity: &'a str,
+    /// The rule's `metadata.author`.
+    author: Option<&'a str>,
+    /// The tenant's customer id, as the API takes it.
+    customer: String,
+    strategy: StatusStrategy,
+    /// The block's query with the exclusions that apply on the tenant.
+    query: String,
+}
+
+/// The request of `block`: each field the block sets is under the key the API
+/// reads (`requests`), or the rule is refused.
+///
+/// The block is taken apart field by field, so a field the model gains does not
+/// compile until this says what becomes of it.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(body) => requests(body@, *block, *facts),
+            Err(_) => !takes(*block, *facts),
+        },
+)]
+fn correlation_rule(block: &CrowdstrikeConfig, facts: &Facts<'_>) -> Result<Object, CompileError> {
+    let CrowdstrikeConfig {
+        // Which rules a run takes, and to which tenants.
+        enabled: _,
+        tenants: _,
+        flags: _,
+        platform_schema: _,
+        // The name sent is `details.name`.
+        name: _,
+        // In `facts`: the strategy, and the query with its exclusions.
+        status: _,
+        query: _,
+        exclusions: _,
+        contributors,
+        details,
+        schedule,
+    } = block;
+    let CrowdstrikeDetails {
+        trigger,
+        outcome,
+        name,
+        description,
+        severity: own_severity,
+        tactic,
+        technique,
+    } = details;
+    let CrowdstrikeSchedule {
+        frequency,
+        lookback,
+        start,
+        end,
+    } = schedule;
+    let severity = severity(filled(own_severity, facts.severity))?;
+    let outcome = lower(outcome);
+    let trigger = lower(trigger);
+    if !(outcome.as_str() == "detection" || outcome.as_str() == "incident")
+        || !(trigger.as_str() == "verbose" || trigger.as_str() == "summary")
     {
         // One message for both: a bad trigger is reported as an outcome too.
-        return Err(CompileError::failed(
-            DISPLAY,
-            "Invalid Crowdstrike outcome value",
-        ));
+        return Err(refused("Invalid Crowdstrike outcome value"));
+    }
+    // Which keys differ.
+    proof! {
+        reveal_strlit("name");
+        reveal_strlit("description");
+        reveal_strlit("customer_id");
+        reveal_strlit("severity");
+        reveal_strlit("search");
+        reveal_strlit("operation");
+        reveal_strlit("status");
+        reveal_strlit("tactic");
+        reveal_strlit("technique");
+        reveal_strlit("comment");
+        reveal_strlit("outcome");
+        reveal_strlit("filter");
+        reveal_strlit("lookback");
+        reveal_strlit("trigger_mode");
+        reveal_strlit("schedule");
+        reveal_strlit("start_on");
+        reveal_strlit("stop_on");
     }
     let mut search = Object::new();
-    search.insert("outcome".into(), outcome.into());
-    search.insert(
-        "filter".into(),
-        sent_query(cx, rule, &block, strategy, tenant)?.into(),
-    );
-    search.insert("lookback".into(), schedule.lookback.as_str().into());
-    search.insert("trigger_mode".into(), trigger_mode.into());
+    put_text(&mut search, "outcome", &outcome);
+    put_text(&mut search, "filter", &facts.query);
+    put_text(&mut search, "lookback", lookback);
+    put_text(&mut search, "trigger_mode", &trigger);
+    let mut every = "@every ".to_owned();
+    every.push_str(frequency);
     let mut definition = Object::new();
-    definition.insert(
-        "definition".into(),
-        format!("@every {}", schedule.frequency).into(),
-    );
+    put_text(&mut definition, "definition", &every);
     let mut operation = Object::new();
-    operation.insert("schedule".into(), Json::Object(definition));
-    for (at, to) in [(&schedule.start, "start_on"), (&schedule.end, "stop_on")] {
-        operation.insert(
-            to.into(),
-            set(at.as_ref()).map_or(Json::Null, |value| fix_datetime(value).into()),
-        );
+    put_members(&mut operation, "schedule", definition);
+    if let Some(start) = set(start.as_ref()) {
+        put_text(&mut operation, "start_on", &fix_datetime(start));
     }
-    let authors: Vec<String> = match block.contributors.as_deref() {
-        Some(items) if !items.is_empty() => items
-            .iter()
-            .filter(|item| !item.is_empty())
-            .cloned()
-            .collect(),
-        _ => deploy::rule_text(rule, &["metadata", "author"])
-            .map(str::to_owned)
-            .into_iter()
-            .collect(),
+    if let Some(end) = set(end.as_ref()) {
+        put_text(&mut operation, "stop_on", &fix_datetime(end));
+    }
+    let description = marked_description(filled(description, facts.description), facts.uuid);
+    let status = match facts.strategy {
+        StatusStrategy::Disablement => "inactive",
+        _ => "active",
     };
+    let mut comment = "Updated by opentide Crowdstrike Deployer - Author(s) : ".to_owned();
+    comment.push_str(&credits(contributors, facts.author));
     let mut body = Object::new();
-    body.insert("name".into(), name.into());
-    body.insert("description".into(), description.into());
-    body.insert("customer_id".into(), customer_id.into());
-    body.insert("severity".into(), Json::Int(severity));
-    body.insert("search".into(), Json::Object(search));
-    body.insert("operation".into(), Json::Object(operation));
-    body.insert("status".into(), rule_status.into());
-    body.insert("tactic".into(), member(details.tactic.as_ref()));
-    body.insert("technique".into(), member(details.technique.as_ref()));
-    body.insert(
-        "comment".into(),
-        format!(
-            "Updated by opentide Crowdstrike Deployer - Author(s) : {}",
-            authors.join(", ")
-        )
-        .into(),
-    );
-    Ok(without_nulls(Json::Object(body)))
+    put_text(&mut body, "name", filled(name, facts.name));
+    put_text(&mut body, "description", &description);
+    put_text(&mut body, "customer_id", &facts.customer);
+    put_whole(&mut body, "severity", severity);
+    put_members(&mut body, "search", search);
+    put_members(&mut body, "operation", operation);
+    put_text(&mut body, "status", status);
+    put_set(&mut body, "tactic", tactic.as_ref());
+    put_set(&mut body, "technique", technique.as_ref());
+    put_text(&mut body, "comment", &comment);
+    Ok(body)
+}
+
+/// The people the comment credits: the block's contributors, else the author.
+#[verus_spec(r => ensures r@ == credited(*contributors, author))]
+fn credits(contributors: &Option<Vec<String>>, author: Option<&str>) -> String {
+    let mut line = String::new();
+    match contributors {
+        Some(names) if !names.is_empty() => {
+            let mut at = 0;
+            proof! { assert(line@ =~= listed(names@.take(0))); }
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    at <= names@.len(),
+                    line@ == listed(names@.take(at as int)),
+                decreases names@.len() - at,
+            ))]
+            while at < names.len() {
+                let name = names[at].as_str();
+                proof! {
+                    assert(names@.take(at + 1).drop_last() =~= names@.take(at as int));
+                    assert(names@.take(at + 1).last() == names@[at as int]);
+                }
+                if !name.is_empty() {
+                    if !line.is_empty() {
+                        line.push_str(", ");
+                    }
+                    line.push_str(name);
+                    proof! { assert(line@ =~= listed(names@.take(at + 1))); }
+                }
+                at += 1;
+            }
+            proof! { assert(names@.take(at as int) =~= names@); }
+        }
+        _ => {
+            if let Some(author) = author {
+                line.push_str(author);
+                proof! { assert(line@ =~= author@); }
+            }
+        }
+    }
+    line
 }
 
 /// The one rule an update (`PATCH`) sends: *body* under *id*, with the
@@ -232,17 +348,34 @@ pub fn body(cx: &Context<'_>, rule: &Rule, tenant: &Tenant) -> Result<Json, Comp
 /// technique removed from the repository would stay on the tenant; the
 /// explicit empty value clears it. A create omits them (nothing is held).
 #[must_use]
+#[verus_spec(r =>
+    ensures
+        match *body {
+            Json::Object(body) => r matches Json::Object(rule) && updates(body@, id@, rule@),
+            _ => r == *body,
+        },
+)]
 pub fn update_rule(body: &Json, id: &str) -> Json {
-    let mut rule = body.clone();
-    if let Json::Object(object) = &mut rule {
-        for key in ["tactic", "technique"] {
-            object
-                .entry(key.to_owned())
-                .or_insert_with(|| String::new().into());
+    match body.copied() {
+        Json::Object(mut rule) => {
+            proof! {
+                reveal_strlit("tactic");
+                reveal_strlit("technique");
+                reveal_strlit("id");
+                reveal_strlit("");
+                assert(""@ =~= Seq::<char>::empty());
+            }
+            if rule.member("tactic").is_none() {
+                put_text(&mut rule, "tactic", "");
+            }
+            if rule.member("technique").is_none() {
+                put_text(&mut rule, "technique", "");
+            }
+            put_text(&mut rule, "id", id);
+            Json::Object(rule)
         }
-        object.insert("id".into(), id.into());
+        other => other,
     }
-    rule
 }
 
 /// The writes a deploy sends for `rule` to `tenant`, whose recorded id is
@@ -289,6 +422,186 @@ pub fn compile(
         }
     }])
 }
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExCrowdstrikeConfig(CrowdstrikeConfig);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExCrowdstrikeDetails(CrowdstrikeDetails);
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExCrowdstrikeSchedule(CrowdstrikeSchedule);
+
+/// What `str::to_lowercase` makes of `text`.
+pub uninterp spec fn lowered(text: Seq<char>) -> Seq<char>;
+
+/// `timestamp` as the API takes it ([`fix_datetime`]).
+pub uninterp spec fn instant_of(timestamp: Seq<char>) -> Seq<char>;
+
+/// CrowdStrike's number of an opentide severity.
+pub open spec fn severity_of(name: Seq<char>) -> Option<int> {
+    if name == "Informational"@ {
+        Some(10)
+    } else if name == "Low"@ {
+        Some(30)
+    } else if name == "Medium"@ {
+        Some(50)
+    } else if name == "High"@ {
+        Some(70)
+    } else if name == "Critical"@ {
+        Some(90)
+    } else {
+        None
+    }
+}
+
+/// The instant a key sets, as the API takes it.
+pub open spec fn instant_set(value: Option<String>) -> Option<Seq<char>> {
+    match text_set(value) {
+        Some(text) => Some(instant_of(text)),
+        None => None,
+    }
+}
+
+/// `names` with a comma between them, the empty ones left out.
+pub open spec fn listed(names: Seq<String>) -> Seq<char>
+    decreases names.len(),
+{
+    if names.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = listed(names.drop_last());
+        let name = names.last()@;
+        if name.len() == 0 {
+            before
+        } else if before.len() == 0 {
+            name
+        } else {
+            before + ", "@ + name
+        }
+    }
+}
+
+/// Whom the comment credits.
+pub open spec fn credited(contributors: Option<Vec<String>>, author: Option<&str>) -> Seq<char> {
+    match contributors {
+        Some(names) if names@.len() > 0 => listed(names@),
+        _ => match author {
+            Some(author) => author@,
+            None => Seq::empty(),
+        },
+    }
+}
+
+/// CrowdStrike takes the rule: its severity, its outcome and its trigger are ones it has.
+spec fn takes(block: CrowdstrikeConfig, facts: Facts<'_>) -> bool {
+    let outcome = lowered(block.details.outcome@);
+    let trigger = lowered(block.details.trigger@);
+    &&& severity_of(filled_or(block.details.severity, facts.severity@)) is Some
+    &&& outcome == "detection"@ || outcome == "incident"@
+    &&& trigger == "verbose"@ || trigger == "summary"@
+}
+
+/// `body` is the request of `block`: each value under its key, and nothing else.
+spec fn requests(body: Seq<(String, Json)>, block: CrowdstrikeConfig, facts: Facts<'_>) -> bool {
+    let details = block.details;
+    &&& takes(block, facts)
+    &&& text_at(body, "name"@) == Some(filled_or(details.name, facts.name@))
+    &&& text_at(body, "description"@) == Some(
+        marked(filled_or(details.description, facts.description@), facts.uuid@),
+    )
+    &&& text_at(body, "customer_id"@) == Some(facts.customer@)
+    &&& whole_at(body, "severity"@) == severity_of(filled_or(details.severity, facts.severity@))
+    &&& members_at(body, "search"@) matches Some(search) && searches(search, block, facts.query@)
+    &&& members_at(body, "operation"@) matches Some(operation) && operates(operation, block.schedule)
+    &&& text_at(body, "status"@) == Some(
+        if facts.strategy is Disablement {
+            "inactive"@
+        } else {
+            "active"@
+        },
+    )
+    &&& text_at(body, "tactic"@) == as_set(details.tactic)
+    &&& value_of(body, "tactic"@) is Some == details.tactic is Some
+    &&& text_at(body, "technique"@) == as_set(details.technique)
+    &&& value_of(body, "technique"@) is Some == details.technique is Some
+    &&& text_at(body, "comment"@) == Some(
+        "Updated by opentide Crowdstrike Deployer - Author(s) : "@ + credited(
+            block.contributors,
+            facts.author,
+        ),
+    )
+    &&& only(
+        body,
+        set![
+            "name"@,
+            "description"@,
+            "customer_id"@,
+            "severity"@,
+            "search"@,
+            "operation"@,
+            "status"@,
+            "tactic"@,
+            "technique"@,
+            "comment"@,
+        ],
+    )
+}
+
+/// `search` is the block's search, over `query`.
+spec fn searches(
+    search: Seq<(String, Json)>,
+    block: CrowdstrikeConfig,
+    query: Seq<char>,
+) -> bool {
+    &&& text_at(search, "outcome"@) == Some(lowered(block.details.outcome@))
+    &&& text_at(search, "filter"@) == Some(query)
+    &&& text_at(search, "lookback"@) == Some(block.schedule.lookback@)
+    &&& text_at(search, "trigger_mode"@) == Some(lowered(block.details.trigger@))
+    &&& only(search, set!["outcome"@, "filter"@, "lookback"@, "trigger_mode"@])
+}
+
+/// `operation` runs the search when the block says.
+spec fn operates(operation: Seq<(String, Json)>, schedule: CrowdstrikeSchedule) -> bool {
+    &&& members_at(operation, "schedule"@) matches Some(definition) && text_at(
+        definition,
+        "definition"@,
+    ) == Some("@every "@ + schedule.frequency@) && only(definition, set!["definition"@])
+    &&& text_at(operation, "start_on"@) == instant_set(schedule.start)
+    &&& value_of(operation, "start_on"@) is Some == instant_set(schedule.start) is Some
+    &&& text_at(operation, "stop_on"@) == instant_set(schedule.end)
+    &&& value_of(operation, "stop_on"@) is Some == instant_set(schedule.end) is Some
+    &&& only(operation, set!["schedule"@, "start_on"@, "stop_on"@])
+}
+
+/// `rule` is `body` under `id`, with no tactic or technique left unsaid.
+pub open spec fn updates(
+    body: Seq<(String, Json)>,
+    id: Seq<char>,
+    rule: Seq<(String, Json)>,
+) -> bool {
+    &&& text_at(rule, "id"@) == Some(id)
+    &&& forall|key: Seq<char>|
+        key != "id"@ && value_of(body, key) is Some ==> #[trigger] value_of(rule, key) == value_of(
+            body,
+            key,
+        )
+    &&& value_of(body, "tactic"@) is None ==> text_at(rule, "tactic"@) == Some(Seq::<char>::empty())
+    &&& value_of(body, "technique"@) is None ==> text_at(rule, "technique"@) == Some(
+        Seq::<char>::empty(),
+    )
+    &&& forall|key: Seq<char>|
+        #[trigger] value_of(rule, key) is Some ==> value_of(body, key) is Some || key == "id"@
+            || key == "tactic"@ || key == "technique"@
+}
+
+} // verus!
 
 #[cfg(test)]
 mod tests {
@@ -351,42 +664,6 @@ mod tests {
     }
 
     const U: &str = "00000000-0000-4000-8003-0000000000ab";
-
-    /// #4233: the marker follows the text after one line break, stands alone
-    /// for an empty text, and is never written twice.
-    #[test]
-    fn a_description_ends_with_one_marker_line() {
-        assert_eq!(
-            marked_description("Finds X.", U),
-            format!("Finds X.\nopentide: {U}")
-        );
-        assert_eq!(marked_description("", U), format!("opentide: {U}"));
-        assert_eq!(marked_description("  \n", U), format!("opentide: {U}"));
-        let marked = format!("Finds X.\nopentide: {U}");
-        assert_eq!(marked_description(&marked, U), marked);
-        assert_eq!(
-            marked_description("Finds X.  \n\n", U),
-            format!("Finds X.\nopentide: {U}")
-        );
-        // #4262: a lone `\r` ends a line, so this one is marked already.
-        let marked = format!("Finds X.\ropentide: {U}");
-        assert_eq!(marked_description(&marked, U), marked);
-        // A mention among words, a longer uuid or another rule's marker is
-        // not this rule's marker.
-        for other in [
-            format!("see opentide: {U}"),
-            format!("opentide: {U}0"),
-            "opentide: 00000000-0000-4000-8003-000000000052".to_owned(),
-            format!("opentide: {U}\nmore"),
-            format!("opentide: {}", U.to_uppercase()),
-        ] {
-            assert_eq!(
-                marked_description(&other, U),
-                format!("{other}\nopentide: {U}"),
-                "{other}"
-            );
-        }
-    }
 
     /// The update body carries the create body's description, marker
     /// included, and adds nothing to it.

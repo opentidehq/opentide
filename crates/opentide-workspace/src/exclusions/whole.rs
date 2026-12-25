@@ -174,7 +174,10 @@ pub(super) fn assembled(
     }
     let (query, pieces) = joined(language, base, &own, &terms);
     if let Some(at) = unplaced(&pieces, terms.len()) {
-        faults.push(left_out(terms[at].0, terms[at].1));
+        // An entry whose fault is known already is not told twice.
+        if faults.is_empty() {
+            faults.push(left_out(terms[at].0, terms[at].1));
+        }
     } else if let Some(fault) = checked(language, base, &query, &own, &terms, &faults) {
         faults.push(fault);
     }

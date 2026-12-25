@@ -12,30 +12,12 @@
 //! A normal build erases the specs and proofs.
 
 use opentide_compile::json::{Json, Object};
+pub(crate) use opentide_compile::request::put as set;
 #[cfg(verus_keep_ghost)]
-use opentide_core::json::{
-    index_of, insert_member, keys_of, lemma_index_of, lemma_insert, lemma_value_kept, unique_keys,
-};
+use opentide_compile::request::{same_but, value_of};
+#[cfg(verus_keep_ghost)]
+use opentide_core::json::{index_of, keys_of, lemma_index_of, unique_keys};
 use vstd::prelude::*;
-
-/// `body` with `value` under `key`, in the place of the value it had.
-#[verus_spec(
-    ensures
-        value_of(final(body)@, key@) == Some(value),
-        same_but(old(body)@, final(body)@, key@),
-)]
-pub(crate) fn set(body: &mut Object, key: &str, value: Json) {
-    let key = key.to_owned();
-    body.put(key, value);
-    proof! {
-        lemma_unique_before(old(body)@, key, value);
-        lemma_insert(old(body)@, key, value);
-        assert forall|other: Seq<char>| other != key@ implies
-            #[trigger] value_of(body@, other) == value_of(old(body)@, other) by {
-            lemma_value_kept(old(body)@, key, value, other);
-        }
-    }
-}
 
 /// `body` without `key`.
 #[verus_spec(
@@ -83,24 +65,6 @@ pub(crate) fn complete(body: &mut Object, held: Vec<(String, Json)>) {
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
 
-/// The value of `key`, if `members` has it.
-pub open spec fn value_of(members: Seq<(String, Json)>, key: Seq<char>) -> Option<Json> {
-    match index_of(members, key) {
-        Some(i) => Some(members[i].1),
-        None => None,
-    }
-}
-
-/// Every field but `key` has the value it had, or is still absent.
-pub open spec fn same_but(
-    before: Seq<(String, Json)>,
-    after: Seq<(String, Json)>,
-    key: Seq<char>,
-) -> bool {
-    forall|other: Seq<char>|
-        other != key ==> #[trigger] value_of(after, other) == value_of(before, other)
-}
-
 /// `after` is `before`, each field in its place with its value, then fields of
 /// `held` and nothing else; and it has every field `held` has.
 pub open spec fn completes(
@@ -112,22 +76,6 @@ pub open spec fn completes(
     &&& after.take(before.len() as int) == before
     &&& forall|i: int| before.len() <= i < after.len() ==> held.contains(#[trigger] after[i])
     &&& forall|j: int| 0 <= j < held.len() ==> keys_of(after).contains((#[trigger] held[j]).0@)
-}
-
-/// The keys were unique before an insert that leaves them unique.
-proof fn lemma_unique_before(members: Seq<(String, Json)>, key: String, value: Json)
-    requires
-        unique_keys(insert_member(members, key, value)),
-    ensures
-        unique_keys(members),
-{
-    let after = insert_member(members, key, value);
-    lemma_index_of(members, key@);
-    assert forall|i: int, j: int| 0 <= i < j < members.len() implies #[trigger] members[i].0@
-        != #[trigger] members[j].0@ by {
-        assert(after[i].0@ == members[i].0@);
-        assert(after[j].0@ == members[j].0@);
-    }
 }
 
 /// One more field of `held`, added when the body has none of its name.

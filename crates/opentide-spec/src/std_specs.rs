@@ -89,6 +89,12 @@ pub assume_specification[ str::trim ](s: &str) -> (r: &str)
         r@ == trimmed(s@),
 ;
 
+/// `str::trim_end` is the text without its trailing white space.
+pub assume_specification[ str::trim_end ](s: &str) -> (r: &str)
+    ensures
+        r@ == trim_end(s@),
+;
+
 /// The error `str::from_utf8` gives: no proof reads it.
 #[verifier::external_type_specification]
 #[verifier::external_body]

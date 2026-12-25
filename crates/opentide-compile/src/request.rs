@@ -1,0 +1,220 @@
+//! The members of a request body, put in one at a time.
+//!
+//! Each function says what it puts and that every other member stays as it was,
+//! so the proof of a platform's body reads as the list of its fields: which
+//! value the author wrote is under which key ([`text_at`], [`whole_at`],
+//! [`members_at`]), and that nothing else is sent.
+//!
+//! Proved with Verus over the members of the object. A normal build erases the
+//! specs and proofs.
+
+#[cfg(verus_keep_ghost)]
+use opentide_core::json::{
+    index_of, insert_member, lemma_index_of, lemma_insert, lemma_value_kept, unique_keys, whole,
+};
+use vstd::prelude::*;
+
+use crate::json::{Json, Object};
+#[cfg(verus_keep_ghost)]
+use crate::rule::CompileError;
+use crate::typed::set;
+
+/// `body` with `value` under `key`, in the place of the value it had.
+#[verus_spec(
+    ensures
+        value_of(final(body)@, key@) == Some(value),
+        same_but(old(body)@, final(body)@, key@),
+)]
+pub fn put(body: &mut Object, key: &str, value: Json) {
+    let key = key.to_owned();
+    body.put(key, value);
+    proof! {
+        lemma_unique_before(old(body)@, key, value);
+        lemma_insert(old(body)@, key, value);
+        assert forall|other: Seq<char>| other != key@ implies
+            #[trigger] value_of(body@, other) == value_of(old(body)@, other) by {
+            lemma_value_kept(old(body)@, key, value, other);
+        }
+    }
+}
+
+/// [`put`] of a text.
+#[verus_spec(
+    ensures
+        text_at(final(body)@, key@) == Some(text@),
+        same_but(old(body)@, final(body)@, key@),
+)]
+pub(crate) fn put_text(body: &mut Object, key: &str, text: &str) {
+    put(body, key, Json::Str(text.to_owned()));
+}
+
+/// [`put`] of a text the block sets; one it leaves out is not sent.
+#[verus_spec(
+    ensures
+        text matches Some(text) ==> text_at(final(body)@, key@) == Some(text@),
+        text is Some ==> same_but(old(body)@, final(body)@, key@),
+        text is None ==> final(body)@ == old(body)@,
+)]
+pub(crate) fn put_set(body: &mut Object, key: &str, text: Option<&String>) {
+    if let Some(text) = text {
+        put_text(body, key, text);
+    }
+}
+
+/// [`put`] of a whole number.
+#[verus_spec(
+    ensures
+        whole_at(final(body)@, key@) == Some(number as int),
+        same_but(old(body)@, final(body)@, key@),
+)]
+pub(crate) fn put_whole(body: &mut Object, key: &str, number: i64) {
+    put(body, key, Json::Int(number));
+}
+
+/// [`put`] of an object.
+#[verus_spec(
+    ensures
+        members_at(final(body)@, key@) == Some(members@),
+        same_but(old(body)@, final(body)@, key@),
+)]
+pub(crate) fn put_members(body: &mut Object, key: &str, members: Object) {
+    put(body, key, Json::Object(members));
+}
+
+/// The text the block sets, else `other`: an empty one is not set.
+#[verus_spec(r => ensures r@ == filled_or(*value, other@))]
+pub(crate) fn filled<'a>(value: &'a Option<String>, other: &'a str) -> &'a str {
+    match set(value.as_ref()) {
+        Some(text) => text,
+        None => other,
+    }
+}
+
+// The contract: what the code above is proved against. Ghost only, erased from a normal build.
+verus! {
+
+/// The value of `key`, if `members` has it.
+pub open spec fn value_of(members: Seq<(String, Json)>, key: Seq<char>) -> Option<Json> {
+    match index_of(members, key) {
+        Some(i) => Some(members[i].1),
+        None => None,
+    }
+}
+
+/// Every field but `key` has the value it had, or is still absent.
+pub open spec fn same_but(
+    before: Seq<(String, Json)>,
+    after: Seq<(String, Json)>,
+    key: Seq<char>,
+) -> bool {
+    forall|other: Seq<char>|
+        other != key ==> #[trigger] value_of(after, other) == value_of(before, other)
+}
+
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExCompileError(CompileError);
+
+/// The text a key sets, empty included.
+pub open spec fn as_set(value: Option<String>) -> Option<Seq<char>> {
+    match value {
+        Some(text) => Some(text@),
+        None => None,
+    }
+}
+
+/// The text a key sets; an empty one is not set.
+pub open spec fn text_set(value: Option<String>) -> Option<Seq<char>> {
+    match value {
+        Some(text) if text@.len() > 0 => Some(text@),
+        _ => None,
+    }
+}
+
+/// The text a key sets, else `other`; an empty one is not set.
+pub open spec fn filled_or(value: Option<String>, other: Seq<char>) -> Seq<char> {
+    match text_set(value) {
+        Some(text) => text,
+        None => other,
+    }
+}
+
+/// The text under `key`, if that is what `members` has there.
+pub open spec fn text_at(members: Seq<(String, Json)>, key: Seq<char>) -> Option<Seq<char>> {
+    match value_of(members, key) {
+        Some(Json::Str(text)) => Some(text@),
+        _ => None,
+    }
+}
+
+/// The whole number under `key`.
+pub open spec fn whole_at(members: Seq<(String, Json)>, key: Seq<char>) -> Option<int> {
+    match value_of(members, key) {
+        Some(value) => whole(value),
+        None => None,
+    }
+}
+
+/// The members of the object under `key`.
+pub open spec fn members_at(members: Seq<(String, Json)>, key: Seq<char>) -> Option<
+    Seq<(String, Json)>,
+> {
+    match value_of(members, key) {
+        Some(Json::Object(object)) => Some(object@),
+        _ => None,
+    }
+}
+
+/// Nothing but `keys` is in `members`.
+pub open spec fn only(members: Seq<(String, Json)>, keys: Set<Seq<char>>) -> bool {
+    forall|key: Seq<char>| #[trigger] value_of(members, key) is Some ==> keys.contains(key)
+}
+
+/// An object with no member has no value.
+pub(crate) proof fn lemma_empty(members: Seq<(String, Json)>)
+    requires
+        members.len() == 0,
+    ensures
+        forall|key: Seq<char>| #[trigger] value_of(members, key) is None,
+{
+}
+
+/// The keys were unique before an insert that leaves them unique.
+proof fn lemma_unique_before(members: Seq<(String, Json)>, key: String, value: Json)
+    requires
+        unique_keys(insert_member(members, key, value)),
+    ensures
+        unique_keys(members),
+{
+    let after = insert_member(members, key, value);
+    lemma_index_of(members, key@);
+    assert forall|i: int, j: int| 0 <= i < j < members.len() implies #[trigger] members[i].0@
+        != #[trigger] members[j].0@ by {
+        assert(after[i].0@ == members[i].0@);
+        assert(after[j].0@ == members[j].0@);
+    }
+}
+
+} // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_member_is_put_under_its_key_and_an_unset_text_is_left_out() {
+        let mut inner = Object::new();
+        put_whole(&mut inner, "n", 3);
+        let mut body = Object::new();
+        put_text(&mut body, "a", "x");
+        put_set(&mut body, "b", None);
+        put_set(&mut body, "c", Some(&String::new()));
+        put_members(&mut body, "d", inner);
+        put_text(&mut body, "a", "y");
+        assert_eq!(
+            Json::Object(body).to_compact(),
+            r#"{"a":"y","c":"","d":{"n":3}}"#
+        );
+    }
+}
