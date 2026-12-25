@@ -5,21 +5,25 @@
 
 use indexmap::IndexMap;
 use opentide_core::Severity;
+use opentide_core::stitched::Stitched;
 use opentide_kql::{Dialect, filters, kql_string};
 use opentide_schema::objects::platform::exclusion::{Condition, Literal, Operator};
 use opentide_schema::platforms::PlatformId;
 
-use super::Term;
+use super::{Bound, Term};
 use crate::validate::exclusions::kql_real;
 
-pub(super) fn assemble(base: &str, lets: &IndexMap<String, String>, terms: &[Term<'_>]) -> String {
-    let mut query = String::new();
-    for (name, value) in lets {
-        query.push_str(&format!("let {name} = {value};\n"));
+pub(super) fn assemble<'q>(
+    base: &'q str,
+    lets: &IndexMap<String, Bound>,
+    terms: &[Term<'_>],
+) -> Stitched<'q> {
+    let mut query = Stitched::around(base);
+    for (name, bound) in lets {
+        let written = format!("let {name} = {};\n", bound.literal);
+        query = query.entry(bound.entry, &written);
     }
-    query.push_str(base.trim_end());
-    super::stages(&mut query, "| where not(", " or ", terms);
-    query
+    super::stages(query, base, ["| where not(", " or ", ")"], terms)
 }
 
 /// One condition in KQL. Text compares without case (`=~`, `in~`); numbers

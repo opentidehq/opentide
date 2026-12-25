@@ -129,11 +129,21 @@ pub fn rule_for_tenant<'r>(
 /// as a `PRODUCTION` one, where a platform's body follows the strategy). The
 /// rule itself when it has no such block.
 pub fn with_status(rule: &crate::Rule, platform: &PlatformKey, status: &str) -> crate::Rule {
+    with_key(rule, platform, "status", Json::Str(status.to_owned()))
+}
+
+/// `rule` with `key` of its `platform` block set to `value`.
+pub(crate) fn with_key(
+    rule: &crate::Rule,
+    platform: &PlatformKey,
+    key: &str,
+    value: Json,
+) -> crate::Rule {
     let Some(whole @ Json::Object(block)) = rule.block(platform.as_str()) else {
         return rule.clone();
     };
     let mut changed = block.clone();
-    changed.insert("status".to_owned(), Json::Str(status.to_owned()));
+    changed.insert(key.to_owned(), value);
     let before = whole.clone();
     let after = Json::Object(changed);
     let mut released = rule.clone();

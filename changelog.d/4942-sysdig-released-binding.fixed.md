@@ -1,0 +1,1 @@
+- **Sysdig: a pull request that takes a rule's former name back is done in one run** ([#4942](https://github.com/opentidehq/opentide/issues/4942)). Beside a merged pull request, the inflight record went on naming the rule the run had deleted, and the next run wrote again. A rule the run leaves on the tenant, because production's own rename is unfinished, stays named.

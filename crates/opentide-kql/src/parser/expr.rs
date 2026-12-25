@@ -578,6 +578,9 @@ fn json_value(p: &mut P<'_>) {
             let m = p.start();
             if p.eat(K::MINUS) {
                 p.expect(K::NUMBER);
+            } else if p.eat(K::STRING) {
+                // Strings side by side are one (`dynamic('a' 'b')`).
+                while p.eat(K::STRING) {}
             } else {
                 p.bump();
             }
