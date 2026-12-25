@@ -1513,6 +1513,10 @@ def test_the_plan_lists_the_mutants_without_the_proved_ones(
     (workspace / "crates" / "c" / "src" / "lib.rs").write_text(
         "#[verus_spec(ensures true)]\nfn proved() {}\n", encoding="utf-8"
     )
+    # Proved too, and not in the night's diff: it has no pattern (#5448).
+    (workspace / "crates" / "c" / "src" / "other.rs").write_text(
+        "#[verus_spec(ensures true)]\nfn other() {}\n", encoding="utf-8"
+    )
     seen: list[tuple[str, ...]] = []
 
     def cargo(*argv: str) -> str:
