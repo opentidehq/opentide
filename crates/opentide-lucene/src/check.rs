@@ -264,13 +264,13 @@ fn lowercase_operators(node: &Node, cx: Cx<'_>, out: &mut Vec<Diagnostic>) {
         if i + 1 == items.len() || item.kind() != K::TermQuery {
             continue;
         }
-        let word = item.text(source);
-        let upper = word.to_ascii_uppercase();
         // A word that starts the clauses is meant only as the `not` of a field: `not found` and
         // `or x:1` are words.
-        if i == 0 && (upper != "NOT" || items[1].kind() != K::FieldQuery) {
+        if i == 0 && (items[1].kind() != K::FieldQuery || !item.is_word(source, "not")) {
             continue;
         }
+        let word = item.text(source);
+        let upper = word.to_ascii_uppercase();
         if matches!(upper.as_str(), "AND" | "OR" | "NOT") && word != upper {
             out.push(
                 Diagnostic::warning(

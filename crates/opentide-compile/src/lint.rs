@@ -1,6 +1,8 @@
 //! Where a rule deploys, for the `tenants` conditions of `lint.toml`: the
 //! routing of a deploy, given to `opentide-workspace`'s lint, which every host
 //! runs with it (`opentide lint`, the language server).
+//!
+//! Verus: pending #5360
 
 use std::sync::OnceLock;
 

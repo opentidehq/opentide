@@ -3,6 +3,8 @@
 //! ([`level_of`]): `opentide lint`, the language server and the MCP server.
 //!
 //! The decision is [`Resolver`]'s (`opentide_schema::configuration::resolver`).
+//!
+//! Verus: pending #5360
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

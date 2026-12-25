@@ -6,6 +6,8 @@
 //! [`CATALOGUE`] is the one list. Every code of `opentide explain` that is not
 //! retired is in exactly one half of it: a test of the command line fails for a
 //! code that is in neither.
+//!
+//! Verus: pending #5360
 
 use std::sync::LazyLock;
 

@@ -2520,7 +2520,10 @@ mod tests {
             assert_eq!(report.outcome.exit_code, ExitCode::Failure, "plan {plan}");
             assert_eq!(report.outcome.status, Status::Failed, "plan {plan}");
             assert!(
-                report.outcome.message.contains("unknown check(s)"),
+                report
+                    .outcome
+                    .message
+                    .contains("unknown table \"nonsense\""),
                 "{}",
                 report.outcome.message
             );
