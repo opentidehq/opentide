@@ -192,7 +192,8 @@ fn no_fold_forgets_a_rule_or_moves_production_to_one_it_does_not_deploy() {
                     _ => Merged::Open,
                 };
                 let deploy = |_: &str, _: &str, _: ProductionCopy<'_>| deploys;
-                let says = format!("{case:?} deploys {deploys:?} {confirmed} {open}");
+                // Written only for a failure: a case's text costs more than its checks.
+                let says = || format!("{case:?} deploys {deploys:?} {confirmed} {open}");
                 let folded = fold(
                     &mut record,
                     &mut shard,
@@ -203,19 +204,19 @@ fn no_fold_forgets_a_rule_or_moves_production_to_one_it_does_not_deploy() {
                 )
                 .expect("folds");
                 record.validate().expect("a valid record");
-                assert!(was.is_subset(&known(&record, &shard)), "{says}");
+                assert!(was.is_subset(&known(&record, &shard)), "{}", says());
                 let now = shard.get(sysdig::PLATFORM, T).map(str::to_owned);
                 if now != production {
                     moved += 1;
-                    assert_eq!(now, bound, "{says}");
-                    assert_eq!(deploys, Some(true), "{says}");
-                    assert!(production.is_none() || confirmed, "{says}");
+                    assert_eq!(now, bound, "{}", says());
+                    assert_eq!(deploys, Some(true), "{}", says());
+                    assert!(production.is_none() || confirmed, "{}", says());
                 }
                 // The record saved first loses none either, whichever shard
                 // the next write leaves.
                 let staged = with_displaced(&before, &folded).expect("stages");
                 let staged = staged.as_ref().unwrap_or(&before);
-                assert!(was.is_subset(&known(staged, &shard)), "{says}");
+                assert!(was.is_subset(&known(staged, &shard)), "{}", says());
             }
         }
     }
@@ -250,7 +251,7 @@ fn no_cleanup_forgets_a_rule_or_deletes_productions() {
                 let plan = facts_plan(&record, &shard, bits);
                 // Every delete is accepted; then each in turn fails.
                 for failed in std::iter::once(None).chain((0..plan.retirements.len()).map(Some)) {
-                    let says = format!("{case:?} facts {bits} {open} fails {failed:?}");
+                    let says = || format!("{case:?} facts {bits} {open} fails {failed:?}");
                     let outcomes: Vec<Outcome> = (0..plan.retirements.len())
                         .map(|at| match failed {
                             Some(failed) if failed == at => Outcome::Failed,
@@ -270,14 +271,14 @@ fn no_cleanup_forgets_a_rule_or_deletes_productions() {
                             Some((Action::Delete, outcome)) => {
                                 deleted += 1;
                                 let production = shard.get(sysdig::PLATFORM, T);
-                                assert_ne!(production, Some(id.as_str()), "{says}");
+                                assert_ne!(production, Some(id.as_str()), "{}", says());
                                 *outcome == Outcome::Deleted
                             }
                             Some((Action::Leave(left), _)) => left != Left::Unfinished,
                             // What the binding replaced: another record's.
                             None => bits & 4 != 0,
                         };
-                        assert!(gone || now.contains(id), "{id} is forgotten: {says}");
+                        assert!(gone || now.contains(id), "{id} is forgotten: {}", says());
                     }
                 }
             }
