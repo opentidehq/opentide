@@ -1722,27 +1722,41 @@ pub open spec fn may_except(q: Asked, of: Exception, b: bool, room: Room) -> boo
 /// joins the texts".
 pub uninterp spec fn stays_whole(d: Definitions, fragment: Text) -> bool;
 
+/// What the condition of a rule may come to, a text of its own or one that is
+/// appended to the condition of another.
+pub open spec fn may_meet(q: Asked, text: Text, b: bool, room: Room) -> bool {
+    match condition_in(text) {
+        Some((_, shift)) if shift > 0 && !stays_whole(q.rule, text) => host_says(
+            q,
+            by_anything("tuned_rule_condition"@),
+            seq![event(q)],
+            b,
+        ),
+        Some((of, shift)) => may(q, Page { text, shift }, of, b, Seq::empty(), room),
+        None => true,
+    }
+}
+
+/// Whether an event may pass the first so many exceptions of a rule: none of them
+/// holds of it.
+pub open spec fn may_pass(q: Asked, n: nat, b: bool, room: Room) -> bool {
+    if b {
+        forall|i: int|
+            0 <= i < n ==> may_except(q, #[trigger] q.rule.exceptions@[i], false, room)
+    } else {
+        exists|i: int|
+            0 <= i < n && may_except(q, #[trigger] q.rule.exceptions@[i], true, room)
+    }
+}
+
 /// Whether a rule may alert on an event, or may not: "the condition and not (the
 /// exception as Falco writes it), one for each exception".
 pub open spec fn may_alert(q: Asked, text: Text, b: bool, room: Room) -> bool {
-    let condition = |b: bool|
-        match condition_in(text) {
-            Some((_, shift)) if shift > 0 && !stays_whole(q.rule, text) => host_says(
-                q,
-                by_anything("tuned_rule_condition"@),
-                seq![event(q)],
-                b,
-            ),
-            Some((of, shift)) => may(q, Page { text, shift }, of, b, Seq::empty(), room),
-            None => true,
-        };
-    let except = |i: int, b: bool| may_except(q, q.rule.exceptions@[i], b, room);
+    let all = q.rule.exceptions@.len();
     if b {
-        condition(true) && forall|i: int|
-            0 <= i < q.rule.exceptions@.len() ==> #[trigger] except(i, false)
+        may_meet(q, text, true, room) && may_pass(q, all, true, room)
     } else {
-        condition(false) || exists|i: int|
-            0 <= i < q.rule.exceptions@.len() && #[trigger] except(i, true)
+        may_meet(q, text, false, room) || may_pass(q, all, false, room)
     }
 }
 

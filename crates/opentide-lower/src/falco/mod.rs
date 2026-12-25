@@ -6,12 +6,15 @@
 //! the module is a filter over the event source. [`Definitions`] holds what the
 //! rule gives beside its condition.
 //!
-//! Verus: out of scope (rule 4): driven from `rowan` trees; `crate::seal` checks
-//! what comes out
+//! What is proved: the module of a rule (`alerting`) gives an event of its source
+//! exactly when the rule may alert on it, as `meaning` defines that, for every
+//! condition, event and answer of the host. `docs/internal/proofs.md` lists what
+//! it trusts.
 
 mod asked;
 mod compare;
 mod constant;
+mod exception;
 mod field;
 mod host;
 mod list;
@@ -19,7 +22,10 @@ mod list;
 pub mod meaning;
 mod number;
 mod operator;
+mod part;
 mod pattern;
+#[cfg(verus_keep_ghost)]
+mod sift;
 mod stand;
 
 use std::collections::BTreeMap;
@@ -29,15 +35,66 @@ use opentide_core::ByteSpan;
 use opentide_falco::catalog::Catalog;
 pub use opentide_falco::exceptions::{Exception, Item, Strs};
 use opentide_falco::expr::{Expr, Span};
-
-use crate::form::{Argument, Boxed, From, Plan, Predicate, Term, Why};
-use crate::profile::{Profile, Wrong};
-use crate::seal::Connective;
-use crate::session::{Lowered, Refused, Session};
-use crate::words::{Depends, OnFailure};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::member;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Fate, Scope, Stop};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{World, table};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::truth::Truth as Said;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Text as Word, Value};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{Argument, Plan, Predicate, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::{each_says, lemma_dressed_plan, says, says_plan};
+#[cfg(verus_keep_ghost)]
+use crate::pattern::views;
+use crate::profile::{Profile, Wrong};
+use crate::session::{Lowered, Refused, Session, is_among};
+#[cfg(verus_keep_ghost)]
+use crate::told::exact::{
+    May, all_of, any_of, comes_to, decided, drawn, in_order, joined_all, joined_any,
+    lemma_all_comes, lemma_any_comes, lemma_not_comes, lemma_settle_comes, lemma_wider, not_of,
+    settle_of, turned as turned_fate,
+};
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_each, lemma_text_worth};
+#[cfg(verus_keep_ghost)]
+use crate::words::Clock;
+
+#[cfg(verus_keep_ghost)]
+use compare::told;
+use exception::written;
+#[cfg(verus_keep_ghost)]
+use field::beyond;
+use field::{Cannot, Kind};
+#[cfg(verus_keep_ghost)]
+use host::{all_argued, comes, lemma_comes_wider, out};
+#[cfg(verus_keep_ghost)]
+use list::MAX_LISTS;
+#[cfg(verus_keep_ghost)]
+use meaning::{
+    Asked, Room, by_anything, comparison, condition_in, event, exception_text, existence,
+    host_says, macro_text, may, may_alert, may_except, may_meet, may_pass, may_say, source_of,
+    stays_whole,
+};
+use part::Written;
+#[cfg(verus_keep_ghost)]
+use part::{lemma_may_part, may_join, may_part, turns};
+#[cfg(verus_keep_ghost)]
+use sift::{Either, both, lemma_one_filter, lemma_sifts_twice, lemma_sifts_wider, sifts};
 use stand::Place;
+#[cfg(verus_keep_ghost)]
+use stand::speaks_of;
 
 /// How many levels of predicates a condition and the macros in it may make before
 /// the rest is a box. A module may nest 64 deep, terms within these included, and
@@ -47,6 +104,7 @@ const MAX_NEST: usize = 20;
 
 /// How many macros one condition may expand. Macros that call each other twice
 /// double with each level.
+#[verus_verify]
 const MAX_EXPANSIONS: usize = 2_000;
 
 /// What a rule gives beside its condition.
@@ -108,6 +166,7 @@ pub fn profile() -> Result<&'static Profile, &'static Wrong> {
 ///
 /// When the text is empty, when libsinsp would not read it, or when it is too
 /// long to say places in.
+// unproved(library): it hands the tree of a text to `alerting`
 pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused> {
     let profile = profile().map_err(|wrong| Refused::Syntax(None, wrong.0.clone()))?;
     if query.trim().is_empty() {
@@ -117,10 +176,43 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
         let at = query.floor_char_boundary(error.offset);
         Refused::Syntax(Some(ByteSpan::new(at, at)), error.message)
     })?;
-    let mut work = Work::new(Session::new(profile, query), definitions);
+    let session = Session::new(profile, query);
+    alerting(session, definitions, query, &ast, shift).map(|made| made.of)
+}
+
+/// The module of a rule, and whether it is past a limit of this lowering.
+#[verus_verify]
+struct Whole {
+    of: Lowered,
+    cut: bool,
+}
+
+/// The module of a rule whose condition is read.
+#[verus_spec(r =>
+    requires
+        condition_in(query@) == Some((*ast, shift as nat)),
+        session.named().len() == 0,
+    ensures
+        r matches Ok(it) ==> !it.cut && it.of.gave_up is None && it.of.unread@.len() == 0 ==> {
+            &&& it.of.module@.plans.dom().contains("main"@)
+            &&& gives(it.of.module@.plans["main"@], *definitions, query@)
+        },
+)]
+fn alerting(
+    session: Session<'_>,
+    definitions: &Definitions,
+    query: &str,
+    ast: &Expr,
+    shift: usize,
+) -> Result<Whole, Refused> {
+    let mut work = Work::new(session, definitions);
+    proof_decl! { let ghost (new, d) = (work, *definitions); }
     let text = Text { text: query, shift };
-    let all = ByteSpan::new(0, query.len());
-    let condition = if shift > 0 && !work.stands_alone(query) {
+    let all = ByteSpan {
+        start: 0,
+        end: query.len(),
+    };
+    let condition = if shift > 0 && !stands_alone(definitions, query) {
         // Falco joins the texts, so an `or` of the first would take in what the
         // fragment joins with `and`.
         let why = if definitions.appends_to.is_some() {
@@ -128,34 +220,78 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
         } else {
             Why::Unresolved
         };
-        work.boxed(
-            opentide_falco::TUNED_RULE,
-            why,
-            vec![Argument::Row],
-            None,
-            all,
-        )
+        let r = work.of_row("tuned_rule_condition", why, all);
+        proof! {
+            assert(comes_so(r, d, 0, of_host("tuned_rule_condition"@)));
+            lemma_more(r, d, 0, of_host("tuned_rule_condition"@), 0, of_condition(query@));
+        }
+        r
     } else {
-        let whole = Written::of(&ast, text, 0);
+        let whole = Written::of(ast, text, 0);
         work.outline(&whole, text);
-        work.predicate(&whole, text, 0)
+        proof_decl! { let ghost within = views(work.expanding@); }
+        let r = work.predicate(&whole, text, 0);
+        proof! {
+            if !work.cut {
+                let had = of_tree(page(text), *whole.of, whole.nots@.len(), within);
+                assert forall|q: Asked, room: Room, b: bool| q.rule == d && fits(room, 0) && #[trigger] had(q, room, b)
+                    implies of_condition(query@)(q, room, b) by {
+                    lemma_may_part(q, page(text), whole, *ast, b, within, room);
+                }
+                lemma_more(r, d, 0, had, 0, of_condition(query@));
+            }
+        }
+        r
     };
-    let source = std::slice::from_ref(&definitions.source);
-    let mut plan = Plan::source(source)
-        .at(all, &[])
-        .filter(condition)
-        .at(all, &[]);
-    let exceptions = work.exceptions(all);
-    if !exceptions.is_empty() {
-        let mut exceptions = exceptions;
-        let not = if exceptions.len() == 1 {
-            exceptions.remove(0)
-        } else {
-            Predicate::all(exceptions).at(all, &[])
-        };
-        plan = plan.filter(not).with("from", From::Rule).at(all, &[]);
+    proof_decl! { let ghost first = condition; }
+    let source = vec![definitions.source.clone()];
+    proof! { assert(source@.map_values(|n: String| n@) =~= seq![source_of(d)]); }
+    let from = Plan::source(&source);
+    let from_at = from.at(all, &[]);
+    let sifted = from_at.filter(condition);
+    let plan = sifted.at(all, &[]);
+    proof! {
+        assert forall|p: means::Plan| #[trigger] says_plan(plan.formal(), p) implies is_first(p, first, d) by {
+            lemma_dressed_plan(plan.formal(), sifted.formal(), p);
+            let input = *p->Filter_input;
+            assert(says_plan(from_at.formal(), input));
+            lemma_dressed_plan(from_at.formal(), from.formal(), input);
+        }
     }
-    work.session.finish_boxing(plan)
+    let but = work.no_exception(all);
+    proof_decl! { let ghost second = but; }
+    let main = match but {
+        None => plan,
+        Some(but) => {
+            let both = plan.filter_by_rule(but);
+            let r = both.at(all, &[]);
+            proof! {
+                assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies
+                    (p matches means::Plan::Filter { input, condition: not } && says(second->0.formal(), not) && is_first(*input, first, d)) by {
+                    lemma_dressed_plan(r.formal(), both.formal(), p);
+                }
+            }
+            r
+        }
+    };
+    let cut = work.cut;
+    proof_decl! { let ghost (named, it) = (work.session.named(), main.formal()); }
+    match work.session.finish_boxing(main) {
+        Ok(of) => {
+            proof! {
+                if !cut && of.gave_up is None && of.unread@.len() == 0 {
+                    assert(named.push(("main"@, it)) =~= seq![("main"@, it)]);
+                    lemma_member_of_one("main"@, it);
+                    assert(of.module@.plans.dom().contains("main"@));
+                    let p = of.module@.plans["main"@];
+                    assert(says_plan(it, p));
+                    lemma_gives(p, first, second, d, query@);
+                }
+            }
+            Ok(Whole { of, cut })
+        }
+        Err(why) => Err(why),
+    }
 }
 
 /// Whether each of some exceptions holds for an event of a rule. They are not of its
@@ -164,6 +300,8 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
 /// # Errors
 ///
 /// The profile's.
+// unproved(library): it reads the profile, and hands each exception to
+// `Work::exception`
 pub(crate) fn excepted(
     exceptions: &[&Exception],
     definitions: &Definitions,
@@ -171,7 +309,8 @@ pub(crate) fn excepted(
     let profile = profile().map_err(|wrong| wrong.0.clone())?;
     let mut work = Work::new(Session::new(profile, ""), definitions);
     let nowhere = ByteSpan::new(0, 0);
-    let mut one = |exception: &&Exception| work.exception(exception, nowhere);
+    let mut one =
+        |exception: &&Exception| work.exception(exception, nowhere).map(Predicate::settle);
     Ok(exceptions.iter().map(&mut one).collect())
 }
 
@@ -229,158 +368,813 @@ impl<'t> Text<'t> {
     fn of(self, of: Span) -> &'t str {
         self.part(self.span(of))
     }
+
+    /// The text of a place, for a part that nothing is said of.
+    // unproved(no-promise): only a box shows it
+    #[verus_verify(external_body)]
+    fn at(self, at: ByteSpan) -> &'t str {
+        self.part(at)
+    }
 }
 
+/// A condition at work.
+#[verus_verify]
 struct Work<'q> {
     session: Session<'q>,
     definitions: &'q Definitions,
-    catalog: &'static Catalog,
+    /// The macros it is in.
     expanding: Vec<String>,
     expansions: usize,
     /// Whether a part is past a limit of this lowering, and says nothing.
     cut: bool,
 }
 
-/// A part of a condition as the query writes it. The tree has one `not` for an
-/// odd number of them in a row and none for an even one, and the module keeps
-/// each, so they are read from the text before the part.
-struct Written<'e> {
-    /// The place of each `not` with what it negates, the outermost first.
-    nots: Vec<ByteSpan>,
-    /// What they negate: no `not`.
-    of: &'e Expr,
-    at: ByteSpan,
+verus! {
+
+/// What a part of a condition may come to: true, false, or either.
+#[cfg(verus_keep_ghost)]
+type Part = spec_fn(Asked, Room, bool) -> bool;
+
+/// How deep the macros and the lists of a rule may nest for this lowering, from
+/// a part that is this deep in the module on.
+spec fn fits(room: Room, depth: nat) -> bool {
+    room.macros + depth >= MAX_NEST && room.lists == MAX_LISTS
 }
 
-impl<'e> Written<'e> {
-    /// A part before which nothing but connectives, blanks and parentheses
-    /// stands since `from`.
-    fn of(mut of: &'e Expr, text: Text<'_>, from: usize) -> Self {
-        let mut said = Vec::new();
-        while let Expr::Not(part, at) = of {
-            said.push(text.span(*at));
-            of = part;
+/// Whether a predicate comes for every event to what a part of a rule's
+/// condition may.
+spec fn comes_so(r: Predicate, d: Definitions, depth: nat, may: Part) -> bool {
+    forall|q: Asked, w: World, at: Scope, room: Room|
+        #![trigger speaks_of(q, w, at), fits(room, depth)]
+        speaks_of(q, w, at) && q.rule == d && fits(room, depth) ==> comes(
+            w,
+            r,
+            at,
+            |b: bool| may(q, room, b),
+        )
+}
+
+/// A part of the tree, with so many `not`s before it.
+spec fn of_tree(page: meaning::Page, e: Expr, nots: nat, within: Seq<Word>) -> Part {
+    |q: Asked, room: Room, b: bool| may(q, page, e, b != turns(nots), within, room)
+}
+
+/// Some parts that are joined.
+spec fn of_join(page: meaning::Page, parts: Seq<Written<'_>>, all: bool, within: Seq<Word>) -> Part {
+    |q: Asked, room: Room, b: bool| may_join(q, page, parts, all, b, within, room)
+}
+
+/// What the name of a macro may come to: what [`meaning::may`] says of it.
+spec fn of_name(name: Word, within: Seq<Word>) -> Part {
+    |q: Asked, room: Room, b: bool|
+        match macro_text(q.rule, name) {
+            None => host_says(q, by_anything(name), seq![event(q)], b),
+            Some(text) => within.contains(name) || match condition_in(text) {
+                Some((of, shift)) if shift == 0 => room.macros > 0 && may(
+                    q,
+                    meaning::Page { text, shift: 0 },
+                    of,
+                    b,
+                    within.push(name),
+                    Room { macros: (room.macros - 1) as nat, ..room },
+                ),
+                _ => true,
+            },
         }
-        let at = text.span(of.span());
-        let before = text.part(ByteSpan::new(from.min(at.start), at.start));
-        let mut nots: Vec<ByteSpan> = Vec::new();
-        // From the part outwards: how many parentheses open since, and the end
-        // of what they hold.
-        let mut end = at.end;
-        let mut rest = before;
-        while let Some(last) = rest.chars().next_back() {
-            if last == '(' {
-                let after = text.part(ByteSpan::new(end, text.text.len()));
-                end += after.find(')').map_or(0, |close| close + 1);
-            } else if last.is_ascii_alphabetic() {
-                // libsinsp needs no blank between `and` and `not`.
-                if rest.ends_with("not") {
-                    let start = from.min(at.start) + rest.len() - "not".len();
-                    nots.push(ByteSpan::new(start, end));
-                }
-                rest = rest.trim_end_matches(|c: char| c.is_ascii_alphabetic());
-                continue;
+}
+
+/// The condition of a rule.
+spec fn of_condition(text: Word) -> Part {
+    |q: Asked, room: Room, b: bool| may_meet(q, text, b, room)
+}
+
+/// That none of the first so many exceptions of a rule holds.
+spec fn of_no_exception(n: nat) -> Part {
+    |q: Asked, room: Room, b: bool| may_pass(q, n, b, room)
+}
+
+/// An exception, or that it does not hold.
+spec fn of_exception(of: Exception, not: bool) -> Part {
+    |q: Asked, room: Room, b: bool| may_except(q, of, b != not, room)
+}
+
+/// What only the host can answer of an event.
+spec fn of_host(name: Word) -> Part {
+    |q: Asked, room: Room, b: bool| host_says(q, by_anything(name), seq![event(q)], b)
+}
+
+/// Anything.
+spec fn of_any() -> Part {
+    |q: Asked, room: Room, b: bool| true
+}
+
+/// What comes to less may come to more, also deeper in a condition.
+proof fn lemma_more(
+    r: Predicate,
+    d: Definitions,
+    depth: nat,
+    may: Part,
+    less: nat,
+    more: Part,
+)
+    requires
+        comes_so(r, d, depth, may),
+        less <= depth,
+        forall|q: Asked, room: Room, b: bool|
+            q.rule == d && fits(room, less) && #[trigger] may(q, room, b) ==> more(q, room, b),
+    ensures
+        comes_so(r, d, less, more),
+{
+    assert forall|q: Asked, w: World, at: Scope, room: Room|
+        #![trigger speaks_of(q, w, at), fits(room, less)]
+        speaks_of(q, w, at) && q.rule == d && fits(room, less) implies comes(
+        w,
+        r,
+        at,
+        |b: bool| more(q, room, b),
+    ) by {
+        assert(fits(room, depth));
+        lemma_comes_wider(w, r, at, |b: bool| may(q, room, b), |b: bool| more(q, room, b));
+    }
+}
+
+/// `not` of what is settled comes to the other.
+proof fn lemma_negated(
+    r: Predicate,
+    settled: Predicate,
+    of: Predicate,
+    w: World,
+    at: Scope,
+    may: spec_fn(bool) -> bool,
+    turned: spec_fn(bool) -> bool,
+)
+    requires
+        comes(w, of, at, may),
+        forall|p: means::Predicate| #[trigger]
+            says(settled.formal(), p) ==> (p matches means::Predicate::Settle(q) && says(
+                of.formal(),
+                *q,
+            )),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Not(q) && says(
+                settled.formal(),
+                *q,
+            )),
+        forall|b: bool| #[trigger] may(b) ==> turned(!b),
+    ensures
+        comes(w, r, at, turned),
+{
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(
+        w,
+        p,
+        at,
+        out(turned),
+    ) by {
+        let middle = *p->Not_0;
+        assert(says(settled.formal(), middle));
+        let inner = *middle->Settle_0;
+        assert(says(of.formal(), inner));
+        lemma_settle_comes(w, inner, at, out(may));
+        assert(means::Predicate::Settle(Box::new(inner)) == middle);
+        lemma_not_comes(w, middle, at, settle_of(out(may)));
+        assert(means::Predicate::Not(Box::new(middle)) == p);
+        let had = not_of(settle_of(out(may)));
+        assert forall|f: Fate<Said>| #[trigger] had(f) implies out(turned)(f) by {
+            let g = choose|g: Fate<Said>| #[trigger] settle_of(out(may))(g) && f == turned_fate(g);
+            let h = choose|h: Fate<Said>| #[trigger] out(may)(h) && g == decided(h);
+            assert(may(h->Ok_0 is True));
+        }
+        lemma_wider(w, p, at, had, out(turned));
+    }
+}
+
+/// `settle` changes nothing of what is true or not.
+proof fn lemma_settled(
+    r: Predicate,
+    of: Predicate,
+    w: World,
+    at: Scope,
+    may: spec_fn(bool) -> bool,
+)
+    requires
+        comes(w, of, at, may),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Settle(q) && says(
+                of.formal(),
+                *q,
+            )),
+    ensures
+        comes(w, r, at, may),
+{
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(
+        w,
+        p,
+        at,
+        out(may),
+    ) by {
+        let inner = *p->Settle_0;
+        assert(says(of.formal(), inner));
+        lemma_settle_comes(w, inner, at, out(may));
+        assert(means::Predicate::Settle(Box::new(inner)) == p);
+        let had = settle_of(out(may));
+        assert forall|f: Fate<Said>| #[trigger] had(f) implies out(may)(f) by {
+            let h = choose|h: Fate<Said>| #[trigger] out(may)(h) && f == decided(h);
+            assert(may(h->Ok_0 is True));
+        }
+        lemma_wider(w, p, at, had, out(may));
+    }
+}
+
+/// What some that are joined come to, by what each of them may.
+spec fn joined(each: Seq<spec_fn(bool) -> bool>, all: bool) -> spec_fn(bool) -> bool {
+    |b: bool|
+        if b == all {
+            forall|i: int| 0 <= i < each.len() ==> (#[trigger] each[i])(b)
+        } else {
+            exists|i: int| 0 <= i < each.len() && (#[trigger] each[i])(b)
+        }
+}
+
+/// `all` or `any` of some comes to what they are joined to.
+proof fn lemma_joined(
+    r: Predicate,
+    of: Seq<Predicate>,
+    all: bool,
+    w: World,
+    at: Scope,
+    may: Seq<spec_fn(bool) -> bool>,
+)
+    requires
+        of.len() == may.len(),
+        forall|i: int| 0 <= i < of.len() ==> comes(w, #[trigger] of[i], at, may[i]),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> if all {
+                p matches means::Predicate::All(ps) && each_says(of, ps)
+            } else {
+                p matches means::Predicate::Any(ps) && each_says(of, ps)
+            },
+    ensures
+        comes(w, r, at, joined(may, all)),
+{
+    let mays = may.map_values(|m: spec_fn(bool) -> bool| out(m));
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(
+        w,
+        p,
+        at,
+        out(joined(may, all)),
+    ) by {
+        let ps = if all {
+            p->All_0
+        } else {
+            p->Any_0
+        };
+        assert(each_says(of, ps));
+        assert forall|i: int| 0 <= i < ps.len() implies comes_to(
+            w,
+            #[trigger] ps[i],
+            at,
+            mays[i],
+        ) by {
+            assert(says(of[i].formal(), ps[i]));
+            assert(comes(w, of[i], at, may[i]));
+        }
+        if all {
+            lemma_all_comes(w, ps, at, mays);
+        } else {
+            lemma_any_comes(w, ps, at, mays);
+        }
+        let had = if all {
+            all_of(mays)
+        } else {
+            any_of(mays)
+        };
+        assert forall|f: Fate<Said>| #[trigger] had(f) implies out(joined(may, all))(f) by {
+            let fates = if all {
+                choose|fates: Seq<Fate<Said>>| #[trigger] drawn(mays, fates) && f == joined_all(fates)
+            } else {
+                choose|fates: Seq<Fate<Said>>| #[trigger] drawn(mays, fates) && f == joined_any(fates)
+            };
+            lemma_said(may, mays, fates, all, f);
+        }
+        lemma_wider(w, p, at, had, out(joined(may, all)));
+    }
+}
+
+/// The same of the outcomes.
+proof fn lemma_said(
+    may: Seq<spec_fn(bool) -> bool>,
+    mays: Seq<May>,
+    fates: Seq<Fate<Said>>,
+    all: bool,
+    f: Fate<Said>,
+)
+    requires
+        mays == may.map_values(|m: spec_fn(bool) -> bool| out(m)),
+        drawn(mays, fates),
+        f == if all {
+            joined_all(fates)
+        } else {
+            joined_any(fates)
+        },
+    ensures
+        out(joined(may, all))(f),
+{
+    let one = |i: int| fates[i];
+    assert forall|i: int| 0 <= i < fates.len() implies (#[trigger] one(i)) is Ok && may[i](
+        one(i)->Ok_0 is True,
+    ) by {
+        assert(mays[i](fates[i]));
+    }
+    lemma_each(fates.len(), one);
+    let said = in_order(fates)->Ok_0;
+    assert forall|i: int| 0 <= i < said.len() implies may[i]((#[trigger] said[i]) is True) by {
+        assert(one(i) == Ok::<Said, Stop>(said[i]));
+    }
+    let b = f->Ok_0 is True;
+    if b == all {
+        assert forall|i: int| 0 <= i < may.len() implies (#[trigger] may[i])(b) by {
+            assert(said.contains(said[i]));
+        }
+    } else if all {
+        let i = choose|i: int| 0 <= i < said.len() && !((#[trigger] said[i]) is True);
+        assert(exists|i: int| 0 <= i < said.len() && !((#[trigger] said[i]) is True)) by {
+            if forall|i: int| 0 <= i < said.len() ==> (#[trigger] said[i]) is True {
+                assert forall|t: Said| said.contains(t) implies t is True by {}
             }
-            rest = rest.get(..rest.len() - last.len_utf8()).unwrap_or_default();
         }
-        nots.reverse();
-        // The tree decides what the condition means.
-        if nots.len() % 2 != said.len() % 2 {
-            nots = said;
-        }
-        Self { nots, of, at }
-    }
-
-    /// The place of all of it.
-    fn whole(&self) -> ByteSpan {
-        self.nots.first().copied().unwrap_or(self.at)
+        assert(may[i](b));
+    } else {
+        assert(said.contains(Said::True));
+        let i = choose|i: int| 0 <= i < said.len() && said[i] == Said::True;
+        assert(may[i](b));
     }
 }
 
-/// The parts of a chain of one connective, whatever its parentheses, in their
-/// order.
-fn chain<'e>(of: &'e Expr, text: Text<'_>) -> Vec<Written<'e>> {
-    let all = matches!(of, Expr::And(..));
-    let start = text.span(of.span()).start;
-    let mut parts = Vec::new();
-    let mut rest = vec![(of, start)];
-    while let Some((next, from)) = rest.pop() {
-        let part = Written::of(next, text, from);
-        match part.of {
-            Expr::And(children, _) | Expr::Or(children, _)
-                if part.nots.is_empty() && matches!(part.of, Expr::And(..)) == all =>
-            {
-                let mut from = part.at.start;
-                let below = rest.len();
-                for child in children {
-                    rest.push((child, from));
-                    from = text.span(child.span()).end;
+/// The parts of a chain, joined, come to what the chain may.
+proof fn lemma_chain(
+    r: Predicate,
+    of: Seq<Predicate>,
+    parts: Seq<Written<'_>>,
+    all: bool,
+    d: Definitions,
+    depth: nat,
+    on: meaning::Page,
+    within: Seq<Word>,
+)
+    requires
+        of.len() == parts.len(),
+        forall|i: int|
+            0 <= i < of.len() ==> comes_so(
+                #[trigger] of[i],
+                d,
+                depth + 1,
+                of_tree(on, *parts[i].of, parts[i].nots@.len(), within),
+            ),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> if all {
+                p matches means::Predicate::All(ps) && each_says(of, ps)
+            } else {
+                p matches means::Predicate::Any(ps) && each_says(of, ps)
+            },
+    ensures
+        comes_so(r, d, depth, of_join(on, parts, all, within)),
+{
+    let whole = of_join(on, parts, all, within);
+    assert forall|q: Asked, w: World, at: Scope, room: Room|
+        #![trigger speaks_of(q, w, at), fits(room, depth)]
+        speaks_of(q, w, at) && q.rule == d && fits(room, depth) implies comes(
+        w,
+        r,
+        at,
+        |b: bool| whole(q, room, b),
+    ) by {
+        assert(fits(room, depth + 1));
+        let mays = Seq::new(
+            of.len(),
+            |i: int| |b: bool| may_part(q, on, parts[i], b, within, room),
+        );
+        assert forall|i: int| 0 <= i < of.len() implies comes(w, #[trigger] of[i], at, mays[i]) by {
+            let one = of_tree(on, *parts[i].of, parts[i].nots@.len(), within);
+            assert(comes_so(of[i], d, depth + 1, one));
+            lemma_comes_wider(w, of[i], at, |b: bool| one(q, room, b), mays[i]);
+        }
+        lemma_joined(r, of, all, w, at, mays);
+        assert forall|b: bool| #[trigger] joined(mays, all)(b) implies whole(q, room, b) by {
+            if b == all {
+                assert forall|i: int| 0 <= i < parts.len() implies may_part(
+                    q,
+                    on,
+                    #[trigger] parts[i],
+                    b,
+                    within,
+                    room,
+                ) by {
+                    assert(mays[i](b));
                 }
-                if let Some(added) = rest.get_mut(below..) {
-                    added.reverse();
-                }
+            } else {
+                let i = choose|i: int| 0 <= i < mays.len() && (#[trigger] mays[i])(b);
+                assert(may_part(q, on, parts[i], b, within, room));
             }
-            _ => parts.push(part),
         }
+        lemma_comes_wider(w, r, at, joined(mays, all), |b: bool| whole(q, room, b));
     }
-    parts
 }
 
+/// The condition of a macro comes to what its name may.
+proof fn lemma_expanded(
+    r: Predicate,
+    d: Definitions,
+    depth: nat,
+    part: Written<'_>,
+    e: Expr,
+    on: meaning::Page,
+    name: Word,
+    within: Seq<Word>,
+)
+    requires
+        depth < MAX_NEST,
+        part.is(e),
+        on.shift == 0,
+        macro_text(d, name) == Some(on.text),
+        condition_in(on.text) == Some((e, 0nat)),
+        comes_so(r, d, depth + 1, of_tree(on, *part.of, part.nots@.len(), within.push(name))),
+    ensures
+        comes_so(r, d, depth, of_name(name, within)),
+{
+    let (inner, whole) = (
+        of_tree(on, *part.of, part.nots@.len(), within.push(name)),
+        of_name(name, within),
+    );
+    assert forall|q: Asked, w: World, at: Scope, room: Room|
+        #![trigger speaks_of(q, w, at), fits(room, depth)]
+        speaks_of(q, w, at) && q.rule == d && fits(room, depth) implies comes(
+        w,
+        r,
+        at,
+        |b: bool| whole(q, room, b),
+    ) by {
+        let less = Room { macros: (room.macros - 1) as nat, ..room };
+        assert(fits(less, depth + 1));
+        assert forall|b: bool| #[trigger] inner(q, less, b) implies whole(q, room, b) by {
+            lemma_may_part(q, on, part, e, b, within.push(name), less);
+        }
+        lemma_comes_wider(w, r, at, |b: bool| inner(q, less, b), |b: bool| whole(q, room, b));
+    }
+}
+
+/// The predicates of some exceptions, each that it does not hold, come to that
+/// none does. `which` says whose they are; the others say nothing.
+proof fn lemma_no_exception(
+    r: Predicate,
+    of: Seq<Predicate>,
+    which: Seq<int>,
+    d: Definitions,
+)
+    requires
+        are_exceptions(of, which, d, d.exceptions@.len()),
+        of.len() == 1 && r == of[0] || forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(of, ps)),
+    ensures
+        comes_so(r, d, 0, of_no_exception(d.exceptions@.len())),
+{
+    let n = d.exceptions@.len();
+    let whole = of_no_exception(n);
+    assert forall|q: Asked, w: World, at: Scope, room: Room|
+        #![trigger speaks_of(q, w, at), fits(room, 0)]
+        speaks_of(q, w, at) && q.rule == d && fits(room, 0) implies comes(
+        w,
+        r,
+        at,
+        |b: bool| whole(q, room, b),
+    ) by {
+        let mays = Seq::new(
+            of.len(),
+            |k: int| |b: bool| may_except(q, d.exceptions@[which[k]], !b, room),
+        );
+        assert forall|k: int| 0 <= k < of.len() implies comes(w, #[trigger] of[k], at, mays[k]) by {
+            let one = of_exception(d.exceptions@[which[k]], true);
+            assert(comes_so(of[k], d, 0, one));
+            lemma_comes_wider(w, of[k], at, |b: bool| one(q, room, b), mays[k]);
+        }
+        assert forall|b: bool| #[trigger] joined(mays, true)(b) implies whole(q, room, b) by {
+            if b {
+                assert forall|i: int| 0 <= i < n implies may_except(
+                    q,
+                    #[trigger] q.rule.exceptions@[i],
+                    false,
+                    room,
+                ) by {
+                    if which.contains(i) {
+                        let k = choose|k: int| 0 <= k < which.len() && which[k] == i;
+                        assert(mays[k](true));
+                    }
+                }
+            } else {
+                let k = choose|k: int| 0 <= k < mays.len() && (#[trigger] mays[k])(b);
+                assert(may_except(q, q.rule.exceptions@[which[k]], true, room));
+            }
+        }
+        if of.len() == 1 && r == of[0] {
+            assert(comes(w, of[0], at, mays[0]));
+            assert forall|b: bool| #[trigger] mays[0](b) implies joined(mays, true)(b) by {}
+            lemma_comes_wider(w, r, at, mays[0], joined(mays, true));
+        } else {
+            lemma_joined(r, of, true, w, at, mays);
+        }
+        lemma_comes_wider(w, r, at, joined(mays, true), |b: bool| whole(q, room, b));
+    }
+}
+
+/// Whether these are the first so many exceptions of a rule, each that it does
+/// not hold, but for those that say nothing.
+spec fn are_exceptions(of: Seq<Predicate>, which: Seq<int>, d: Definitions, n: nat) -> bool {
+    &&& of.len() == which.len()
+    &&& forall|k: int|
+        0 <= k < which.len() ==> 0 <= #[trigger] which[k] < n && comes_so(
+            of[k],
+            d,
+            0,
+            of_exception(d.exceptions@[which[k]], true),
+        )
+    &&& forall|i: int|
+        0 <= i < n && !which.contains(i) ==> exception_text(
+            #[trigger] d.exceptions@[i],
+        ) is Nothing
+}
+
+/// How deep the macros and the lists of a rule may nest.
+spec fn enough() -> Room {
+    Room { macros: MAX_NEST as nat, lists: MAX_LISTS as nat }
+}
+
+/// Whether a rule may alert on an event of a run, or may not.
+spec fn alerts(w: World, d: Definitions, text: Word) -> Either {
+    |row: Record|
+        |b: bool|
+            may_alert(
+                Asked { env: w.env, own: w.module.tokenizers, rule: d, row },
+                text,
+                b,
+                enough(),
+            )
+}
+
+/// What the filters of a plan read, and where it stands.
+spec fn source_in(p: means::Plan, at: Scope) -> (means::Plan, Scope)
+    decreases p,
+{
+    match p {
+        means::Plan::Filter { input, .. } => source_in(*input, at.part(0)),
+        _ => (p, at),
+    }
+}
+
+/// Whether a plan is every event of a source.
+spec fn reads_all(p: means::Plan, source: Word) -> bool {
+    p matches means::Plan::Source { names, clock, window } && names == seq![source] && clock
+        == means::Choice::Set(Clock::Time) && window is Run
+}
+
+/// Whether a plan gives, in every run, the events of a rule's source that the
+/// rule may alert on, in their order, without those that it may not. It stops
+/// only where the reading of the source does.
+spec fn gives(p: means::Plan, d: Definitions, text: Word) -> bool {
+    forall|w: World, at: Scope| #[trigger]
+        gives_in(w, p, at, d, text)
+}
+
+/// The same in one run.
+spec fn gives_in(w: World, p: means::Plan, at: Scope, d: Definitions, text: Word) -> bool {
+    let (source, here) = source_in(p, at);
+    reads_all(source, source_of(d)) && sifts(
+        table(w, p, at),
+        table(w, source, here),
+        alerts(w, d, text),
+    )
+}
+
+/// The filter of a condition, and one of its exceptions on top where there are
+/// any, give what the rule alerts on.
+proof fn lemma_gives(
+    main: means::Plan,
+    condition: Predicate,
+    but: Option<Predicate>,
+    d: Definitions,
+    text: Word,
+)
+    requires
+        comes_so(condition, d, 0, of_condition(text)),
+        match but {
+            Some(but) => {
+                &&& comes_so(but, d, 0, of_no_exception(d.exceptions@.len()))
+                &&& main matches means::Plan::Filter { input, condition: not } && says(
+                    but.formal(),
+                    not,
+                ) && is_first(*input, condition, d)
+            },
+            None => {
+                &&& is_first(main, condition, d)
+                &&& forall|i: int|
+                    0 <= i < d.exceptions@.len() ==> exception_text(
+                        #[trigger] d.exceptions@[i],
+                    ) is Nothing
+            },
+        },
+    ensures
+        gives(main, d, text),
+{
+    let n = d.exceptions@.len();
+    assert forall|w: World, at: Scope| #[trigger] gives_in(w, main, at, d, text) by {
+        let (first, here) = if but is Some {
+            (*main->Filter_input, at.part(0))
+        } else {
+            (main, at)
+        };
+        let source = *first->Filter_input;
+        reveal_with_fuel(source_in, 4);
+        let meets = of_row(w, d, of_condition(text));
+        lemma_heard(w, condition, first->Filter_condition, d, of_condition(text));
+        lemma_one_filter(w, first, here, meets);
+        let of = table(w, source, here.part(0));
+        let whole = alerts(w, d, text);
+        if but is Some {
+            let passes = of_row(w, d, of_no_exception(n));
+            lemma_heard(w, but->0, main->Filter_condition, d, of_no_exception(n));
+            lemma_one_filter(w, main, at, passes);
+            lemma_sifts_twice(table(w, main, at), table(w, first, here), of, meets, passes);
+            lemma_sifts_wider(table(w, main, at), of, both(meets, passes), whole);
+        } else {
+            assert forall|row: Record, b: bool| #[trigger] meets(row)(b) implies whole(row)(b) by {}
+            lemma_sifts_wider(table(w, main, at), of, meets, whole);
+        }
+    }
+}
+
+/// Whether a plan is the filter of a condition over a rule's source.
+spec fn is_first(p: means::Plan, condition: Predicate, d: Definitions) -> bool {
+    p matches means::Plan::Filter { input, condition: it } && says(condition.formal(), it)
+        && reads_all(*input, source_of(d))
+}
+
+/// What a part of a rule may come to for a row of a run.
+spec fn of_row(w: World, d: Definitions, may: Part) -> Either {
+    |row: Record|
+        |b: bool| may(Asked { env: w.env, own: w.module.tokenizers, rule: d, row }, enough(), b)
+}
+
+/// A predicate comes to that wherever it stands.
+proof fn lemma_heard(w: World, of: Predicate, p: means::Predicate, d: Definitions, may: Part)
+    requires
+        comes_so(of, d, 0, may),
+        says(of.formal(), p),
+    ensures
+        forall|here: Scope| #[trigger] comes_to(w, p, here, out(of_row(w, d, may)(here.row))),
+{
+    assert forall|here: Scope| #[trigger]
+        comes_to(w, p, here, out(of_row(w, d, may)(here.row))) by {
+        let q = Asked { env: w.env, own: w.module.tokenizers, rule: d, row: here.row };
+        assert(speaks_of(q, w, here));
+        assert(fits(enough(), 0));
+        assert(comes(w, of, here, |b: bool| may(q, enough(), b)));
+        lemma_wider(
+            w,
+            p,
+            here,
+            out(|b: bool| may(q, enough(), b)),
+            out(of_row(w, d, may)(here.row)),
+        );
+    }
+}
+
+impl Work<'_> {
+    /// Whether it is where another was, with more made.
+    spec fn follows(self, before: Self) -> bool {
+        &&& self.session.keeps(before.session)
+        &&& self.definitions == before.definitions
+        &&& views(self.expanding@) == views(before.expanding@)
+        &&& before.cut ==> self.cut
+    }
+}
+
+} // verus!
+
+#[verus_verify]
 impl<'q> Work<'q> {
+    #[verus_spec(r =>
+        ensures
+            r.session == session,
+            *r.definitions == *definitions,
+            views(r.expanding@) == Seq::<Word>::empty(),
+            !r.cut,
+    )]
     fn new(session: Session<'q>, definitions: &'q Definitions) -> Self {
-        Self {
+        let r = Self {
             session,
             definitions,
-            catalog: Catalog::cached(),
             expanding: Vec::new(),
             expansions: 0,
             cut: false,
-        }
+        };
+        proof! { assert(views(r.expanding@) =~= Seq::<Word>::empty()); }
+        r
     }
 
     /// Says to the session which connectives the query writes.
+    #[verus_spec(
+        ensures
+            final(self).follows(*old(self)),
+            final(self).cut == old(self).cut,
+    )]
     fn outline(&mut self, part: &Written<'_>, text: Text<'_>) {
-        for (n, not) in part.nots.iter().enumerate() {
-            let below = part.nots.get(n + 1).copied().unwrap_or(part.at);
-            self.session.connective(*not, Connective::Not, &[below]);
-        }
-        let what = match part.of {
-            Expr::And(..) => Connective::All,
-            Expr::Or(..) => Connective::Any,
-            _ => return,
-        };
-        let parts = chain(part.of, text);
-        let at: Vec<ByteSpan> = parts.iter().map(Written::whole).collect();
-        self.session.connective(part.at, what, &at);
-        for part in &parts {
-            self.outline(part, text);
+        let shapes = part::shapes(part, text);
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                self.follows(*old(self)),
+                self.cut == old(self).cut,
+        ))]
+        for (at, what, of) in shapes {
+            self.session.connective(at, what, &of);
         }
     }
 
     /// A part of a condition as a predicate, with its place.
+    #[verus_spec(r =>
+        requires
+            depth <= MAX_NEST,
+        ensures
+            final(self).follows(*old(self)),
+            !final(self).cut ==> comes_so(r, *old(self).definitions, depth as nat, of_tree(page(text), *part.of, part.nots@.len(), views(old(self).expanding@))),
+        decreases MAX_NEST + 4 - depth, 2nat,
+    )]
     fn predicate(&mut self, part: &Written<'_>, text: Text<'_>, depth: usize) -> Predicate {
+        proof_decl! {
+            let ghost (d, within) = (*self.definitions, views(self.expanding@));
+            let ghost (on, e, n) = (page(text), *part.of, part.nots@.len());
+        }
         // A `not` is two levels of the module: it and its `settle`.
-        let fit = MAX_NEST.saturating_sub(depth).div_ceil(2);
-        let mut made = if let Some(deep) = part.nots.get(fit) {
-            self.too_deep(*deep, text)
+        let fit = (MAX_NEST - depth + 1) / 2;
+        let (mut made, mut i) = if part.nots.len() > fit {
+            (self.too_deep(part.nots[fit], text), fit)
         } else {
-            self.positive(part, text, depth + 2 * part.nots.len())
+            let inner = depth + 2 * part.nots.len();
+            let made = self.positive(part, text, inner);
+            proof! {
+                if !self.cut {
+                    lemma_more(made, d, inner as nat, of_tree(on, e, 0, within), depth as nat, of_tree(on, e, 0, within));
+                }
+            }
+            (made, part.nots.len())
         };
-        let within = part.nots.iter().skip(1).copied().chain([part.at]);
-        let levels: Vec<_> = part.nots.iter().copied().zip(within).take(fit).collect();
-        for (not, below) in levels.into_iter().rev() {
-            let settled = Predicate::settle(made).at(self.session.place(below), self.session.via());
-            made = Predicate::not(settled).at(self.session.place(not), self.session.via());
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.follows(*old(self)),
+                d == *old(self).definitions,
+                i <= n,
+                n == part.nots@.len(),
+                !self.cut ==> comes_so(made, d, depth as nat, of_tree(on, e, (n - i) as nat, within)),
+            decreases i
+        ))]
+        while i > 0 {
+            i -= 1;
+            let below = if i + 1 < part.nots.len() {
+                part.nots[i + 1]
+            } else {
+                part.at
+            };
+            proof_decl! { let ghost was = made; }
+            let settled = self.here(below).put(Predicate::settle(made));
+            made = self.here(part.nots[i]).put(Predicate::not(settled));
+            proof! {
+                if !self.cut {
+                    let (had, has) = (of_tree(on, e, (n - i - 1) as nat, within), of_tree(on, e, (n - i) as nat, within));
+                    assert forall|q: Asked, w: World, at: Scope, room: Room|
+                        #![trigger speaks_of(q, w, at), fits(room, depth as nat)]
+                        speaks_of(q, w, at) && q.rule == d && fits(room, depth as nat) implies
+                        comes(w, made, at, |b: bool| has(q, room, b)) by {
+                        assert(comes(w, was, at, |b: bool| had(q, room, b)));
+                        lemma_negated(made, settled, was, w, at, |b: bool| had(q, room, b), |b: bool| has(q, room, b));
+                    }
+                }
+            }
         }
         made
     }
 
+    /// A part that is past a limit.
+    #[verus_spec(r =>
+        ensures
+            final(self).follows(*old(self)),
+            final(self).cut,
+    )]
     fn too_deep(&mut self, at: ByteSpan, text: Text<'_>) -> Predicate {
-        let part = Argument::Of(Term::text(text.part(at)));
-        self.boxed("condition", Why::Unsupported, vec![part], None, at)
+        self.cut = true;
+        let args = vec![Argument::Of(Term::text(text.at(at)))];
+        let of = Cannot::new("condition", Why::Unsupported, Kind::TooDeep);
+        host::host(&of, args, self.here(at))
     }
 
     /// Where a part is, with the macros around it.
+    #[verus_spec]
     fn here(&self, at: ByteSpan) -> Place<'_> {
         Place {
             at: self.session.place(at),
@@ -388,29 +1182,103 @@ impl<'q> Work<'q> {
         }
     }
 
+    /// A box over the whole event, which anything may decide.
+    #[verus_spec(r =>
+        ensures
+            forall|d: Definitions, depth: nat| #[trigger] comes_so(r, d, depth, of_host(name@)),
+            forall|d: Definitions, depth: nat| #[trigger] comes_so(r, d, depth, of_any()),
+    )]
+    fn of_row(&self, name: &str, why: Why, at: ByteSpan) -> Predicate {
+        let of = Cannot::new(name, why, Kind::ByAnything);
+        let args = vec![Argument::Row];
+        proof_decl! { let ghost given = args@; }
+        let r = host::host(&of, args, self.here(at));
+        proof! {
+            assert(given =~= seq![Argument::Row]);
+            assert(beyond(of) == by_anything(name@));
+            assert forall|q: Asked, w: World, here: Scope| #[trigger] speaks_of(q, w, here) implies
+                comes(w, r, here, |b: bool| host_says(q, by_anything(name@), seq![event(q)], b)) by {
+                assert(all_argued(w, given, here, seq![event(q)]));
+            }
+            assert forall|d: Definitions, depth: nat| #[trigger] comes_so(r, d, depth, of_host(name@)) by {
+                assert forall|q: Asked, w: World, here: Scope, room: Room|
+                    #![trigger speaks_of(q, w, here), fits(room, depth)]
+                    speaks_of(q, w, here) && q.rule == d && fits(room, depth) implies
+                    comes(w, r, here, |b: bool| of_host(name@)(q, room, b)) by {
+                    lemma_comes_wider(w, r, here, |b: bool| host_says(q, by_anything(name@), seq![event(q)], b), |b: bool| of_host(name@)(q, room, b));
+                }
+            }
+            assert forall|d: Definitions, depth: nat| #[trigger] comes_so(r, d, depth, of_any()) by {
+                assert(comes_so(r, d, depth, of_host(name@)));
+                lemma_more(r, d, depth, of_host(name@), depth, of_any());
+            }
+        }
+        r
+    }
+
     /// The same without its `not`s.
+    #[verus_spec(r =>
+        requires
+            depth <= MAX_NEST + 1,
+        ensures
+            final(self).follows(*old(self)),
+            !final(self).cut ==> comes_so(r, *old(self).definitions, depth as nat, of_tree(page(text), *part.of, 0, views(old(self).expanding@))),
+        decreases MAX_NEST + 4 - depth, 1nat,
+    )]
     fn positive(&mut self, part: &Written<'_>, text: Text<'_>, depth: usize) -> Predicate {
         let at = part.at;
         if depth >= MAX_NEST {
             return self.too_deep(at, text);
         }
+        proof_decl! {
+            let ghost (d, within) = (*self.definitions, views(self.expanding@));
+            let ghost (on, e) = (page(text), *part.of);
+            let ghost whole = of_tree(on, e, 0, within);
+        }
         match part.of {
             Expr::And(..) | Expr::Or(..) => {
-                let parts = chain(part.of, text)
-                    .iter()
-                    .map(|part| self.predicate(part, text, depth + 1))
-                    .collect();
-                let made = if matches!(part.of, Expr::And(..)) {
-                    Predicate::all(parts)
+                let all = matches!(part.of, Expr::And(..));
+                let parts = part::chain(part.of, text);
+                let made = self.each(&parts, text, depth + 1);
+                proof_decl! { let ghost of = made@; }
+                let joined = if all {
+                    Predicate::all(made)
                 } else {
-                    Predicate::some_of(parts)
+                    Predicate::some_of(made)
                 };
-                made.at(self.session.place(at), self.session.via())
+                let r = self.here(at).put(joined);
+                proof! {
+                    if !self.cut {
+                        lemma_chain(r, of, parts@, all, d, depth as nat, on, within);
+                        lemma_more(r, d, depth as nat, of_join(on, parts@, all, within), depth as nat, whole);
+                    }
+                }
+                r
             }
-            Expr::Identifier(name, _) => self.name(name, at, depth),
+            Expr::Identifier(name, _) => {
+                let r = self.name(name, at, depth);
+                proof! {
+                    if !self.cut {
+                        lemma_more(r, d, depth as nat, of_name(name@, within), depth as nat, whole);
+                    }
+                }
+                r
+            }
             Expr::Unary { left, span, .. } => {
                 let made = compare::unary(self.definitions, left, text, *span, self.here(at));
-                self.cut |= made.cut;
+                self.cut = self.cut || made.cut;
+                proof! {
+                    if !self.cut {
+                        assert forall|q: Asked, w: World, here: Scope, room: Room|
+                            #![trigger speaks_of(q, w, here), fits(room, depth as nat)]
+                            speaks_of(q, w, here) && q.rule == d && fits(room, depth as nat) implies
+                            comes(w, made.of, here, |b: bool| whole(q, room, b)) by {
+                            let says = existence(q, on, **left, *span);
+                            assert(told(w, made.of, here, q, says));
+                            lemma_comes_wider(w, made.of, here, |b: bool| may_say(q, says, b), |b: bool| whole(q, room, b));
+                        }
+                    }
+                }
                 made.of
             }
             Expr::Binary {
@@ -424,226 +1292,459 @@ impl<'q> Work<'q> {
                 let sides = (&**left, op.as_str(), &**right);
                 let place = self.here(at);
                 let made = compare::binary(self.definitions, sides, text, *span, place, &mut used);
+                self.cut = self.cut || made.cut;
+                proof_decl! { let ghost cut = self.cut; }
+                #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+                    invariant
+                        self.follows(*old(self)),
+                        self.cut == cut,
+                ))]
                 for name in used {
-                    self.session.used(format!("list::{name}"));
+                    self.session.used(as_used("list", &name));
                 }
-                self.cut |= made.cut;
+                proof! {
+                    if !self.cut {
+                        assert forall|q: Asked, w: World, here: Scope, room: Room|
+                            #![trigger speaks_of(q, w, here), fits(room, depth as nat)]
+                            speaks_of(q, w, here) && q.rule == d && fits(room, depth as nat) implies
+                            comes(w, made.of, here, |b: bool| whole(q, room, b)) by {
+                            let says = comparison(q, on, **left, op@, **right, *span, MAX_LISTS as nat);
+                            assert(told(w, made.of, here, q, says));
+                            lemma_comes_wider(w, made.of, here, |b: bool| may_say(q, says, b), |b: bool| whole(q, room, b));
+                        }
+                    }
+                }
                 made.of
             }
+            // The parser makes a condition of nothing else.
             _ => self.too_deep(at, text),
         }
     }
 
-    /// A box where a test stands.
-    fn boxed(
-        &mut self,
-        name: &str,
-        why: Why,
-        args: Vec<Argument>,
-        reads: Option<Depends>,
-        at: ByteSpan,
-    ) -> Predicate {
-        let mut of = Boxed::new(name, why, args);
-        of.reads = reads;
-        self.boxed_as(of, at)
-    }
-
-    fn boxed_as(&mut self, mut of: Boxed, at: ByteSpan) -> Predicate {
-        // A condition is true or false: where the host has no answer it is false.
-        of.on_failure = Some(OnFailure::Missing);
-        let place = self.session.place(at);
-        let term = Term::boxed(of).at(place, self.session.via());
-        Predicate::truth(term).at(place, self.session.via())
-    }
-
-    /// Whether the condition a fragment is appended to can be read as one
-    /// part of it: `or` binds last, so an appended `or` always can, and an
-    /// appended `and` only where the condition has no `or` of its own.
-    fn stands_alone(&self, fragment: &str) -> bool {
-        if fragment.trim_start().starts_with("or") {
-            return true;
+    /// Each of some parts.
+    #[verus_spec(r =>
+        requires
+            depth <= MAX_NEST,
+        ensures
+            final(self).follows(*old(self)),
+            r@.len() == parts@.len(),
+            !final(self).cut ==> forall|i: int| 0 <= i < r@.len() ==>
+                comes_so(#[trigger] r@[i], *old(self).definitions, depth as nat, of_tree(page(text), *parts@[i].of, parts@[i].nots@.len(), views(old(self).expanding@))),
+        decreases MAX_NEST + 4 - depth, 3nat,
+    )]
+    fn each(&mut self, parts: &[Written<'_>], text: Text<'_>, depth: usize) -> Vec<Predicate> {
+        let mut made: Vec<Predicate> = Vec::with_capacity(parts.len());
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                made@.len() == i,
+                depth <= MAX_NEST,
+                self.follows(*old(self)),
+                !self.cut ==> forall|k: int| 0 <= k < i ==>
+                    comes_so(#[trigger] made@[k], *old(self).definitions, depth as nat, of_tree(page(text), *parts@[k].of, parts@[k].nots@.len(), views(old(self).expanding@))),
+            decreases parts@.len() - i
+        ))]
+        while i < parts.len() {
+            let one = self.predicate(&parts[i], text, depth);
+            made.push(one);
+            i += 1;
         }
-        self.definitions
-            .appends_to
-            .as_deref()
-            .is_some_and(|condition| {
-                matches!(
-                    opentide_falco::condition(condition),
-                    Ok((ref ast, 0)) if !matches!(ast, Expr::Or(..))
-                )
-            })
-    }
-
-    /// The condition of a macro, and where it is from.
-    fn macro_of(&self, name: &str) -> Option<(&'q str, &'q str)> {
-        let definitions: &'q Definitions = self.definitions;
-        if name == opentide_falco::TUNED_RULE {
-            return definitions.appends_to.as_deref().map(|c| (c, "rule"));
-        }
-        if let Some(condition) = definitions.macros.get(name) {
-            return Some((condition, "rule"));
-        }
-        let catalog: &'static Catalog = self.catalog;
-        catalog
-            .macros
-            .get(name)
-            .filter(|m| definitions.default_rules && m.source == definitions.source)
-            .map(|m| (m.condition.as_str(), m.origin.as_str()))
+        made
     }
 
     /// A macro, expanded in place.
+    #[verus_spec(r =>
+        requires
+            depth < MAX_NEST,
+        ensures
+            final(self).follows(*old(self)),
+            !final(self).cut ==> comes_so(r, *old(self).definitions, depth as nat, of_name(name@, views(old(self).expanding@))),
+        decreases MAX_NEST + 4 - depth, 0nat,
+    )]
     fn name(&mut self, name: &str, at: ByteSpan, depth: usize) -> Predicate {
-        let row = || vec![Argument::Row];
-        let Some((condition, from)) = self.macro_of(name) else {
-            return self.boxed(name, Why::Unresolved, row(), None, at);
+        proof_decl! {
+            let ghost (d, within) = (*self.definitions, views(self.expanding@));
+            let ghost whole = of_name(name@, within);
+        }
+        let Some((condition, from)) = macro_of(self.definitions, name) else {
+            let r = self.of_row(name, Why::Unresolved, at);
+            proof! {
+                assert(comes_so(r, d, depth as nat, of_host(name@)));
+                lemma_more(r, d, depth as nat, of_host(name@), depth as nat, whole);
+            }
+            return r;
         };
         // Falco refuses a macro that calls itself.
-        if self.expanding.iter().any(|n| n == name) {
-            return self.boxed(name, Why::Closed, row(), None, at);
+        if is_among(&self.expanding, name) {
+            let r = self.of_row(name, Why::Closed, at);
+            proof! {
+                assert(comes_so(r, d, depth as nat, of_any()));
+                lemma_more(r, d, depth as nat, of_any(), depth as nat, whole);
+            }
+            return r;
         }
         if self.expansions >= MAX_EXPANSIONS {
-            return self.boxed(name, Why::Unsupported, row(), None, at);
+            self.cut = true;
+            return self.of_row(name, Why::Unsupported, at);
         }
-        let Ok((ast, 0)) = opentide_falco::condition(condition) else {
-            return self.boxed(name, Why::Closed, row(), None, at);
+        let Some(ast) = alone(condition) else {
+            let r = self.of_row(name, Why::Closed, at);
+            proof! {
+                assert(comes_so(r, d, depth as nat, of_any()));
+                lemma_more(r, d, depth as nat, of_any(), depth as nat, whole);
+            }
+            return r;
         };
         self.expansions += 1;
-        self.session.used(format!("macro::{name}"));
+        self.session.used(as_used("macro", name));
         self.session.enter(name, at, from);
         self.expanding.push(name.to_owned());
+        proof! { assert(views(self.expanding@) =~= within.push(name@)); }
         let text = Text {
             text: condition,
             shift: 0,
         };
-        let made = self.predicate(&Written::of(&ast, text, 0), text, depth + 1);
+        let part = Written::of(&ast, text, 0);
+        let made = self.predicate(&part, text, depth + 1);
+        proof! {
+            if !self.cut {
+                lemma_expanded(made, d, depth as nat, part, ast, page(text), name@, within);
+            }
+        }
+        proof_decl! { let ghost inside = self.expanding@; }
         self.expanding.pop();
+        proof! {
+            assert(self.expanding@ == inside.drop_last());
+            assert(views(self.expanding@) =~= views(inside).drop_last());
+            assert(within.push(name@).drop_last() =~= within);
+        }
         self.session.leave();
         made
     }
 
-    /// The `not (...)` of each exception, as Falco writes them into the
-    /// condition.
-    fn exceptions(&mut self, all: ByteSpan) -> Vec<Predicate> {
+    /// That no exception of the rule holds, each as Falco writes it into the
+    /// condition; `None` where all of them say nothing.
+    #[verus_spec(r =>
+        requires
+            views(old(self).expanding@).len() == 0,
+        ensures
+            final(self).follows(*old(self)),
+            !final(self).cut ==> match r {
+                Some(of) => comes_so(of, *old(self).definitions, 0, of_no_exception(old(self).definitions.exceptions@.len())),
+                None => forall|i: int| 0 <= i < old(self).definitions.exceptions@.len() ==>
+                    exception_text(#[trigger] old(self).definitions.exceptions@[i]) is Nothing,
+            },
+    )]
+    fn no_exception(&mut self, all: ByteSpan) -> Option<Predicate> {
         let definitions: &'q Definitions = self.definitions;
-        let mut made = Vec::new();
-        for exception in &definitions.exceptions {
+        let mut made: Vec<Predicate> = Vec::new();
+        let mut i = 0;
+        proof_decl! { let ghost d = *self.definitions; let ghost mut which: Seq<int> = Seq::empty(); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= definitions.exceptions@.len(),
+                *definitions == d,
+                d == *old(self).definitions,
+                views(old(self).expanding@).len() == 0,
+                self.follows(*old(self)),
+                !self.cut ==> are_exceptions(made@, which, d, i as nat),
+            decreases definitions.exceptions@.len() - i
+        ))]
+        while i < definitions.exceptions.len() {
+            let exception = &definitions.exceptions[i];
+            proof_decl! { let ghost (had, before) = (which, made@); }
             self.session.enter(&exception.name, all, "rule");
-            let at = self.session.place(all);
             if let Some(inner) = self.exception(exception, all) {
-                let inner = inner.at(at, self.session.via());
-                made.push(Predicate::not(inner).at(at, self.session.via()));
+                let settled = Predicate::settle(inner);
+                let placed = self.here(all).put(settled);
+                let not = self.here(all).put(Predicate::not(placed));
+                made.push(not);
+                proof! {
+                    which = which.push(i as int);
+                    if !self.cut {
+                        lemma_not_excepted(not, placed, inner, d, *exception);
+                    }
+                }
+            }
+            proof! {
+                if !self.cut {
+                    lemma_one_exception_more(before, had, made@, which, d, i as nat);
+                }
             }
             self.session.leave();
+            i += 1;
         }
-        made
+        proof_decl! { let ghost of = made@; }
+        if made.is_empty() {
+            return None;
+        }
+        let r = if made.len() == 1 {
+            made.remove(0)
+        } else {
+            self.here(all).put(Predicate::all(made))
+        };
+        proof! {
+            if !self.cut {
+                lemma_no_exception(r, of, which, d);
+            }
+        }
+        Some(r)
     }
 
     /// Whether an exception holds for an event; `None` for one that says nothing.
-    fn exception(&mut self, exception: &Exception, all: ByteSpan) -> Option<Predicate> {
-        let inner = match written(exception).transpose()? {
-            Ok(written) => match opentide_falco::condition(&written) {
-                Ok((ast, 0)) => {
-                    let text = Text {
-                        text: &written,
-                        shift: 0,
-                    };
-                    self.predicate(&Written::of(&ast, text, 0), text, 3)
-                }
-                // Falco refuses the rule.
-                _ => {
-                    let part = vec![Argument::Of(Term::text(&written))];
-                    self.boxed("exceptions", Why::Closed, part, None, all)
-                }
+    #[verus_spec(r =>
+        requires
+            views(old(self).expanding@).len() == 0,
+        ensures
+            final(self).follows(*old(self)),
+            match r {
+                Some(of) => !final(self).cut ==> comes_so(of, *old(self).definitions, 0, of_exception(*exception, false)),
+                None => exception_text(*exception) is Nothing,
             },
-            Err(why) => self.boxed("exceptions", why, vec![Argument::Row], None, all),
-        };
-        Some(Predicate::settle(inner))
-    }
-}
-
-/// An item as Falco writes it: in quotes when it has a blank.
-fn quoted(item: &str) -> String {
-    if item.contains(' ') && !item.starts_with(['"', '\'']) {
-        format!("\"{item}\"")
-    } else {
-        item.to_owned()
-    }
-}
-
-fn scalar(item: &Item) -> Option<&str> {
-    match item {
-        Item::Scalar(of) => Some(of),
-        Item::List(_) => None,
-    }
-}
-
-/// The text Falco's `build_rule_exception_infos` makes of an exception, or that
-/// it adds nothing to the condition.
-///
-/// # Errors
-///
-/// `Closed` where Falco refuses the rule for it, and `Unresolved` where it adds
-/// values to an exception that nobody gave.
-fn written(exception: &Exception) -> Result<Option<String>, Why> {
-    let Some(fields) = exception.fields.as_ref() else {
-        let nothing = exception.values.is_empty();
-        return if nothing {
-            Ok(None)
-        } else {
-            Err(Why::Unresolved)
-        };
-    };
-    let trimmed = |comp: &String| comp.trim_matches([' ', '\t', '\r', '\n']).to_owned();
-    let comps: Vec<String> = match (&exception.comps, fields) {
-        (Some(Strs::One(of)), _) => vec![trimmed(of)],
-        (Some(Strs::Many(_)), Strs::One(_)) => return Err(Why::Closed),
-        (Some(Strs::Many(of)), Strs::Many(_)) => of.iter().map(trimmed).collect(),
-        (None, Strs::One(_)) => vec!["in".to_owned()],
-        (None, Strs::Many(of)) => vec!["=".to_owned(); of.len()],
-    };
-    let takes_list =
-        |comp: &str| comp.contains(' ') || matches!(comp, "in" | "pmatch" | "intersects");
-    let texts = |of: &[Item]| -> Result<Vec<String>, Why> {
-        of.iter()
-            .map(|item| scalar(item).map(quoted).ok_or(Why::Closed))
-            .collect()
-    };
-    match fields {
-        Strs::One(field) => {
-            let comp = comps.first().ok_or(Why::Closed)?;
-            if !takes_list(comp) {
-                return Err(Why::Closed);
-            }
-            let values = texts(&exception.values)?;
-            Ok((!values.is_empty()).then(|| format!("({field} {comp} ({}))", values.join(", "))))
-        }
-        Strs::Many(fields) => {
-            if comps.len() != fields.len() {
-                return Err(Why::Closed);
-            }
-            let mut rows = Vec::new();
-            for row in &exception.values {
-                let Item::List(items) = row else {
-                    return Err(Why::Closed);
-                };
-                if items.len() != fields.len() {
-                    return Err(Why::Closed);
+    )]
+    fn exception(&mut self, exception: &Exception, all: ByteSpan) -> Option<Predicate> {
+        proof_decl! { let ghost d = *self.definitions; let ghost whole = of_exception(*exception, false); }
+        let text = match written(exception) {
+            Ok(None) => return None,
+            Ok(Some(text)) => text,
+            Err(why) => {
+                let r = self.of_row("exceptions", why, all);
+                proof! {
+                    if exception_text(*exception) is NotGiven {
+                        assert(comes_so(r, d, 0, of_host("exceptions"@)));
+                        lemma_more(r, d, 0, of_host("exceptions"@), 0, whole);
+                    } else {
+                        assert(comes_so(r, d, 0, of_any()));
+                        lemma_more(r, d, 0, of_any(), 0, whole);
+                    }
                 }
-                let mut checks = Vec::new();
-                for ((field, comp), item) in fields.iter().zip(&comps).zip(items) {
-                    let value = match item {
-                        Item::List(of) => format!("({})", texts(of)?.join(", ")),
-                        Item::Scalar(of) if takes_list(comp) && !of.starts_with('(') => {
-                            format!("({of})")
-                        }
-                        Item::Scalar(of) if takes_list(comp) => of.clone(),
-                        Item::Scalar(of) => quoted(of),
-                    };
-                    checks.push(format!("{field} {comp} {value}"));
-                }
-                rows.push(format!("({})", checks.join(" and ")));
+                return Some(r);
             }
-            Ok((!rows.is_empty()).then(|| format!("({})", rows.join(" or "))))
+        };
+        let Some(ast) = alone(&text) else {
+            // Falco refuses the rule.
+            let r = self.closed(&text, all);
+            proof! {
+                assert(comes_so(r, d, 0, of_any()));
+                lemma_more(r, d, 0, of_any(), 0, whole);
+            }
+            return Some(r);
+        };
+        let on = Text {
+            text: &text,
+            shift: 0,
+        };
+        let part = Written::of(&ast, on, 0);
+        proof_decl! { let ghost within = views(self.expanding@); }
+        // Around it stand a filter, a `not` and its `settle`.
+        let r = self.predicate(&part, on, 3);
+        proof! {
+            if !self.cut {
+                assert(within =~= Seq::<Word>::empty());
+                let had = of_tree(page(on), *part.of, part.nots@.len(), within);
+                assert forall|q: Asked, room: Room, b: bool| q.rule == d && fits(room, 0) && #[trigger] had(q, room, b)
+                    implies whole(q, room, b) by {
+                    lemma_may_part(q, page(on), part, ast, b, within, room);
+                }
+                lemma_more(r, d, 3, had, 0, whole);
+            }
+        }
+        Some(r)
+    }
+
+    /// The box of an exception that Falco refuses the rule for.
+    #[verus_spec(r =>
+        ensures
+            forall|d: Definitions, depth: nat| #[trigger] comes_so(r, d, depth, of_any()),
+    )]
+    fn closed(&self, text: &str, at: ByteSpan) -> Predicate {
+        let of = Cannot::new("exceptions", Why::Closed, Kind::Refused);
+        let part = Term::text(text);
+        let args = vec![Argument::Of(part)];
+        proof_decl! { let ghost given = args@; }
+        let r = host::host(&of, args, self.here(at));
+        proof! {
+            assert(given =~= seq![Argument::Of(part)]);
+            assert forall|d: Definitions, depth: nat| #[trigger] comes_so(r, d, depth, of_any()) by {
+                assert forall|q: Asked, w: World, here: Scope, room: Room|
+                    #![trigger speaks_of(q, w, here), fits(room, depth)]
+                    speaks_of(q, w, here) && q.rule == d && fits(room, depth) implies
+                    comes(w, r, here, |b: bool| of_any()(q, room, b)) by {
+                    let vs = seq![Value::Str(text@)];
+                    lemma_text_worth(w, part, here, text@);
+                    assert(all_argued(w, given, here, vs));
+                    lemma_comes_wider(w, r, here, |b: bool| host_says(q, beyond(of), vs, b), |b: bool| of_any()(q, room, b));
+                }
+            }
+        }
+        r
+    }
+}
+
+/// The condition of a macro, and where it is from: the rule, or the file of
+/// Falco's default rules that has it.
+// unproved(vendor): the default rules are Falco's
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match macro_text(*d, name@) {
+            Some(of) => r matches Some((it, _)) && it@ == of,
+            None => r is None,
+        },
+)]
+fn macro_of<'d>(d: &'d Definitions, name: &str) -> Option<(&'d str, &'d str)> {
+    if name == opentide_falco::TUNED_RULE {
+        return d.appends_to.as_deref().map(|c| (c, "rule"));
+    }
+    if let Some(condition) = d.macros.get(name) {
+        return Some((condition, "rule"));
+    }
+    let catalog: &'static Catalog = Catalog::cached();
+    catalog
+        .macros
+        .get(name)
+        .filter(|m| d.default_rules && m.source == d.source)
+        .map(|m| (m.condition.as_str(), m.origin.as_str()))
+}
+
+/// The tree of a condition that is one by itself, no fragment of another.
+// unproved(library): `opentide-falco` reads it
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match condition_in(text@) {
+            Some((of, shift)) if shift == 0 => r == Some(of),
+            _ => r is None,
+        },
+)]
+fn alone(text: &str) -> Option<Expr> {
+    match opentide_falco::condition(text) {
+        Ok((ast, 0)) => Some(ast),
+        _ => None,
+    }
+}
+
+/// Whether the condition a fragment is appended to can be read as one
+/// part of it: `or` binds last, so an appended `or` always can, and an
+/// appended `and` only where the condition has no `or` of its own.
+// unproved(library): `opentide-falco` reads the condition
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == stays_whole(*d, fragment@),
+)]
+fn stands_alone(d: &Definitions, fragment: &str) -> bool {
+    if fragment.trim_start().starts_with("or") {
+        return true;
+    }
+    d.appends_to.as_deref().is_some_and(|condition| {
+        matches!(
+            opentide_falco::condition(condition),
+            Ok((ref ast, 0)) if !matches!(ast, Expr::Or(..))
+        )
+    })
+}
+
+/// What a module says it read of the context.
+// unproved(no-promise): a wording
+#[verus_verify(external_body)]
+fn as_used(kind: &str, name: &str) -> String {
+    format!("{kind}::{name}")
+}
+
+verus! {
+
+/// An exception, settled and turned, comes to that it does not hold.
+proof fn lemma_not_excepted(
+    r: Predicate,
+    settled: Predicate,
+    of: Predicate,
+    d: Definitions,
+    exception: Exception,
+)
+    requires
+        comes_so(of, d, 0, of_exception(exception, false)),
+        forall|p: means::Predicate| #[trigger]
+            says(settled.formal(), p) ==> (p matches means::Predicate::Settle(q) && says(
+                of.formal(),
+                *q,
+            )),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Not(q) && says(
+                settled.formal(),
+                *q,
+            )),
+    ensures
+        comes_so(r, d, 0, of_exception(exception, true)),
+{
+    let (had, has) = (of_exception(exception, false), of_exception(exception, true));
+    assert forall|q: Asked, w: World, at: Scope, room: Room|
+        #![trigger speaks_of(q, w, at), fits(room, 0)]
+        speaks_of(q, w, at) && q.rule == d && fits(room, 0) implies comes(
+        w,
+        r,
+        at,
+        |b: bool| has(q, room, b),
+    ) by {
+        assert(comes(w, of, at, |b: bool| had(q, room, b)));
+        lemma_negated(
+            r,
+            settled,
+            of,
+            w,
+            at,
+            |b: bool| had(q, room, b),
+            |b: bool| has(q, room, b),
+        );
+    }
+}
+
+/// One exception more.
+proof fn lemma_one_exception_more(
+    before: Seq<Predicate>,
+    had: Seq<int>,
+    of: Seq<Predicate>,
+    which: Seq<int>,
+    d: Definitions,
+    n: nat,
+)
+    requires
+        n < d.exceptions@.len(),
+        are_exceptions(before, had, d, n),
+        ({
+            &&& of == before
+            &&& which == had
+            &&& exception_text(d.exceptions@[n as int]) is Nothing
+        }) || ({
+            &&& of.len() == before.len() + 1
+            &&& of == before.push(of.last())
+            &&& which == had.push(n as int)
+            &&& comes_so(of.last(), d, 0, of_exception(d.exceptions@[n as int], true))
+        }),
+    ensures
+        are_exceptions(of, which, d, n + 1),
+{
+    if which != had {
+        assert(which.last() == n as int);
+        assert forall|i: int| 0 <= i < n + 1 && !which.contains(i) implies exception_text(
+            #[trigger] d.exceptions@[i],
+        ) is Nothing by {
+            assert(which.contains(n as int));
+            if had.contains(i) {
+                let k = choose|k: int| 0 <= k < had.len() && had[k] == i;
+                assert(which[k] == i);
+            }
         }
     }
 }
+
+/// One plan is found by its name.
+proof fn lemma_member_of_one(name: Word, of: formal::Json)
+    ensures
+        member(seq![(name, of)], name) == Some(of),
+{
+    reveal_with_fuel(member, 2);
+}
+
+} // verus!

@@ -15,6 +15,7 @@ use super::number::letters;
 use super::{Definitions, Text};
 #[cfg(verus_keep_ghost)]
 use crate::pattern::views;
+use crate::session::is_among;
 
 /// How many items one comparison may take from its lists, those that are the
 /// names of other lists among them.
@@ -299,28 +300,6 @@ fn alone(of: String) -> Vec<String> {
     let r = vec![of];
     proof! { assert(views(r@) =~= seq![of@]); }
     r
-}
-
-#[verus_spec(r =>
-    ensures
-        r == views(all@).contains(name@),
-)]
-fn is_among(all: &[String], name: &str) -> bool {
-    let mut i = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= all@.len(),
-            forall|k: int| 0 <= k < i ==> all@[k]@ != name@,
-        decreases all@.len() - i
-    ))]
-    while i < all.len() {
-        if all[i].as_str() == name {
-            proof! { assert(views(all@)[i as int] == name@); }
-            return true;
-        }
-        i += 1;
-    }
-    false
 }
 
 /// Whether an item is in quotes.

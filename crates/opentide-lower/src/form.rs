@@ -2449,6 +2449,37 @@ impl Plan {
 
 #[verus_verify]
 impl Plan {
+    /// The rows for which something holds that the rule asks beside its query.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> (
+                p matches means::Plan::Filter { input, condition }
+                    && says_plan(self.formal(), *input) && says(meets.formal(), condition)),
+    )]
+    pub fn filter_by_rule(self, meets: Predicate) -> Self {
+        let members = vec![
+            ("input", self.0),
+            ("where", meets.0),
+            ("from", From::Rule.json()),
+        ];
+        proof! {
+            assert(written(members@) =~= seq![("input"@, self.formal()), ("where"@, meets.formal()), ("from"@, From::Rule.formal())]);
+        }
+        let r = node("filter", members);
+        proof! {
+            assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies (
+                p matches means::Plan::Filter { input, condition }
+                    && says_plan(self.formal(), *input) && says(meets.formal(), condition)) by {
+                lemma_filter_by_rule(self.formal(), meets.formal(), From::Rule.formal(), p);
+            }
+        }
+        r
+    }
+}
+
+#[verus_verify]
+impl Plan {
     /// A source reads by another clock.
     #[must_use]
     #[verus_spec(r =>
