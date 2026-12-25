@@ -15,7 +15,7 @@ use opentide_compile::google_secops::{
     tenant_instance, verify_request,
 };
 use opentide_compile::{Json, Owned, Rule, preview};
-use opentide_core::stitched::Whose;
+use opentide_core::stitched::{Piece, Whose};
 use opentide_schema::objects::platform::GoogleSecopsConfig;
 use opentide_schema::platforms::PlatformKey;
 use opentide_schema::vocab::Vocabularies;
@@ -531,7 +531,15 @@ fn each_tenants_exclusions_end_its_events() {
             }
             assert_eq!(written.pieces.len(), 3);
             let alone = google_secops::assemble_written(cx, rule, "soc").unwrap();
-            assert_eq!((alone.query, alone.entries), (soc, Vec::new()));
+            assert_eq!((&alone.query, &alone.entries), (&soc, &Vec::new()));
+            // All of it is the author's, in one piece.
+            let whole = Piece {
+                start: 0,
+                end: soc.len(),
+                of: Whose::Query(0),
+            };
+            assert_eq!(alone.pieces, [whole]);
+            assert_eq!(google_secops::own_text(cx, rule).unwrap(), soc);
         },
     );
     run(&with("{field: $e.target.port, is: 0}"), &|cx, rule| {
@@ -542,4 +550,33 @@ fn each_tenants_exclusions_end_its_events() {
         );
         assert!(google_secops::compile_deployment(cx, rule, "soc").is_ok());
     });
+}
+
+/// A blank line of a raw exclusion is written blank, not indented, and the
+/// rule's parts still have a place in its text.
+#[test]
+fn a_blank_line_of_a_raw_exclusion_stays_blank() {
+    let fixture =
+        std::fs::read_to_string(fixtures().join("rule-google-secops-process-1.0.yaml")).unwrap();
+    let text = fixture.replace(
+        "    run_frequency: LIVE\n",
+        "    run_frequency: LIVE\n    exclusions:\n      - name: two\n        reason: r\n        \
+         owner: o\n        raw: \"not $e.principal.hostname = \\\"a\\\" or\\n\\n\
+         not $e.principal.hostname = \\\"b\\\"\"\n",
+    );
+    let workspace = workspace(&text);
+    let owned = Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .unwrap();
+    let index = workspace.index().clone();
+    let cx = owned.context(&index);
+    let object = index
+        .get("rule", "00000000-0000-4000-8003-000000000061")
+        .unwrap();
+    let rule = Rule::new(object.root().unwrap(), None);
+    let written = google_secops::assemble_written(&cx, &rule, "lab").unwrap();
+    let lines = "not $e.principal.hostname = \"a\" or\n\n    not $e.principal.hostname = \"b\")\n";
+    assert!(written.query.contains(lines), "{:?}", written.query);
 }

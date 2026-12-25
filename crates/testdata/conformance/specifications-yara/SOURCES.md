@@ -1,6 +1,6 @@
 # YARA fixtures of the opentide specifications
 
-Copied unchanged from [opentidehq/specifications](https://github.com/opentidehq/specifications) at `a6378a8787a19a47ee05cc2eb3987c75961d6237`, licensed CC BY 4.0. Each file's header comment names the code it expects; `crates/opentide-analysis/tests/yara.rs` asserts it.
+Copied unchanged from [opentidehq/specifications](https://github.com/opentidehq/specifications) at `a6378a8787a19a47ee05cc2eb3987c75961d6237`, licensed under the EUPL-1.2 (CC BY 4.0 at that commit). Each file's header comment names the code it expects; `crates/opentide-analysis/tests/yara.rs` asserts it.
 
 | File | From | Expected |
 |------|------|----------|

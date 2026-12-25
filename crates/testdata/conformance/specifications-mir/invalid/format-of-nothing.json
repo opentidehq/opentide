@@ -1,0 +1,17 @@
+{
+  "about": "a format that ends in the middle of a letter",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "set": [["x", {"call": "format_time", "args": [{"const": "2026-02-03T04:05:06.123456789Z", "type": "time"}], "format": "%Y%"}]]
+      }
+    },
+    "alert": null
+  },
+  "says": "does not match"
+}

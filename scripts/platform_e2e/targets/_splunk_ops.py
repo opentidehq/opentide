@@ -150,15 +150,20 @@ def step_auth(lc: Any) -> None:
             "auth: drift with the variable unset is not_reached",
         )
         # -- no token at all, and a user name and password only
-        for label, extra in (
-            ("no token", {}),
-            ("user and password", {"username": '"admin"', "password": '"x"'}),
+        for label, extra, says in (
+            ("no token", {}, "token"),
+            # The connector takes a token only: these keys stop the run (#5194).
+            (
+                "user and password",
+                {"username": '"admin"', "password": '"x"'},
+                "setup.username: unknown key",
+            ),
         ):
             box.set_toml(toml(lc, sb.tenant_block(env, "lab", token=None, extra=extra)))
             failed = box.run("validate", "query", "--live", *base)
             lc.expect(
-                failed.exit_code == 1 and "token" in str(failed.get("message")),
-                f"auth: a tenant with {label} fails and asks for the token (token-only connector)",
+                failed.exit_code == 1 and says in str(failed.get("message")),
+                f"auth: a tenant with {label} fails and says {says!r} (token-only connector)",
                 message=_quiet(failed),
             )
             written = box.deploy("--all")

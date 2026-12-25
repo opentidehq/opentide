@@ -128,7 +128,7 @@ impl<'i> P<'i> {
         let flooding = self
             .1
             .last_error
-            .is_some_and(|at| self.1.consumed <= at + 2);
+            .is_some_and(|at| self.1.consumed <= at.saturating_add(2));
         self.1.last_error = Some(self.1.consumed);
         flooding
     }
@@ -149,13 +149,10 @@ impl<'i> P<'i> {
         self.0.current_range()
     }
 
-    /// Whether the significant tokens `a` and `b` ahead touch: no blank or
+    /// Whether the token `n` ahead and the one after it touch: no blank or
     /// comment between them.
-    pub(crate) fn tokens_touch(&self, a: usize, b: usize) -> bool {
-        matches!(
-            (self.0.nth_range(a), self.0.nth_range(b)),
-            (Some(a), Some(b)) if a.end() == b.start()
-        )
+    pub(crate) fn touches(&self, n: usize) -> bool {
+        self.0.touches(n)
     }
 
     /// Notes a quoted name right after an expression: the old grammar read

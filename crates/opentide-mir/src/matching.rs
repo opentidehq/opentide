@@ -85,36 +85,6 @@ pub(crate) fn ends(s: &[char], v: &[char]) -> bool {
     starts_at(s, at, v)
 }
 
-/// "Or contains the value."
-#[verus_spec(r =>
-    ensures
-        r == formal::contains(s@, v@),
-)]
-pub(crate) fn contains(s: &[char], v: &[char]) -> bool {
-    if v.len() > s.len() {
-        return false;
-    }
-    let last = s.len() - v.len();
-    let mut at: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            last == s@.len() - v@.len(),
-            at <= last + 1,
-            forall|k: int| 0 <= k < at ==> !starts(#[trigger] s@.skip(k), v@),
-        decreases last + 1 - at,
-    ))]
-    while at <= last {
-        if starts_at(s, at, v) {
-            return true;
-        }
-        if at == last {
-            return false;
-        }
-        at += 1;
-    }
-    false
-}
-
 /// A part of a pattern.
 #[verus_verify]
 pub(crate) enum Piece {

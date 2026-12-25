@@ -1,5 +1,4 @@
 //! What a rule raises over all of its runs (specs/mir.md, "The alert level").
-
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -97,7 +96,6 @@ proof fn lemma_at_start(w: Here, f: World, rows: Table, more: bool)
 }
 
 } // verus!
-
 /// An alert that is raised.
 #[verus_spec(r =>
     requires
@@ -188,7 +186,6 @@ proof fn lemma_raised_with(
 }
 
 } // verus!
-
 /// The alerts that a run raises, after those of before.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -338,7 +335,6 @@ proof fn lemma_known_with(
 }
 
 } // verus!
-
 /// What counts as an earlier alert after a run: that of before, and each alert
 /// it raised.
 #[verus_verify(spinoff_prover)]
@@ -590,7 +586,6 @@ proof fn lemma_left(
 }
 
 } // verus!
-
 /// What is remembered of a run's alerts.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -739,7 +734,6 @@ pub open(crate) spec fn leaves(
 }
 
 } // verus!
-
 /// What is left after a run that ended.
 #[verus_spec(r =>
     ensures
@@ -779,6 +773,10 @@ fn ran_on(w: &Here<'_>, rule: &Alert, by: Option<&String>, past: Past) -> Result
         Ok(rows) => rows,
         Err(why) => return stopped(past, why),
     };
+    if let Some(hours) = &rule.active {
+        // Each reads the file of its zone, as a `date_part` does.
+        w.budget.spend((hours.len() as u64).saturating_mul(2))?;
+    }
     proof_with! { Ghost(formal_rule) }
     let active = is_active(&rule.active, w.times.now);
     if !active? {
@@ -892,7 +890,6 @@ proof fn lemma_past_anywhere(past: Past, h: History, f: World, g: World, rule: m
 }
 
 } // verus!
-
 /// What one run leaves.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -1025,7 +1022,7 @@ pub(crate) fn history(
             continue;
         }
         let turn = &turns[i];
-        budget.spend(t.events.len() as u64 / 8 + 1)?;
+        budget.spend(t.events.len() as u64 / 128 + 1)?;
         let had = (past.raised.len(), past.known.len());
         let events = arrived(t, turn.times.now);
         let w = Here {

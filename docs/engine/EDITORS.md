@@ -42,7 +42,7 @@ See `editors/zed/opentide.json`.
 
 ## VS Code
 
-Lives in **opentidehq/vscode-extension** (other repository, #17). MIT client, EUPL engine notices.
+Lives in **opentidehq/vscode-extension** (other repository, #17). EUPL-1.2, like opentide.
 
 Language ids are the server's: `opentide-yaml`, `kql`, `spl`, `esql`, `eql`, `kuery`, `lucene`, `falco`, `cql`, `yara`, `exabeam`, `yaral`, `datadog`, `s1ql`, `sigma`, `opentide-config`. Use `DOCUMENT_SELECTOR` from `@opentide/lsp-client`, which matches each language by id and by file pattern (`opentide-config` is `**/.opentide/configurations/**/*.toml`). Its patterns match `file:` URIs only. On vscode.dev and github.dev, where documents are `vscode-vfs:` and other virtual URIs, use `WEB_DOCUMENT_SELECTOR`: the same filters with no scheme ([#197](https://github.com/opentidehq/language-server/issues/197)).
 
