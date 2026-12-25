@@ -321,10 +321,6 @@ impl Client {
             json!({ "processId": null, "rootUri": file_uri(root), "capabilities": capabilities }),
         );
         client.notify("initialized", json!({}));
-        // The field catalogs are generated on a thread of their own, and an
-        // analysis made before they arrive differs from one made after
-        // (#2164): the debug build answers this once they have.
-        client.request("opentide/__catalogs", json!({}));
         client
     }
 
@@ -365,11 +361,8 @@ impl Client {
             .find(|m| m.get("id") == Some(&json!(id)) && m.get("method").is_none())
             .unwrap_or_else(|| panic!("{method}: no response"));
         // An error is an answer the comparison cannot use: it would be the
-        // same on both servers. (`opentide/__catalogs` is debug-only.)
-        assert!(
-            response.get("error").is_none() || method == "opentide/__catalogs",
-            "{method}: {response}"
-        );
+        // same on both servers.
+        assert!(response.get("error").is_none(), "{method}: {response}");
         response
     }
 

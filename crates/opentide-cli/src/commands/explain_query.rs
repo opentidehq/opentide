@@ -15,7 +15,8 @@ use std::sync::Arc;
 
 use opentide_compile::Rule;
 use opentide_compile::backtest::extract;
-use opentide_compile::{exclusions, harfanglab, modifiers};
+use opentide_compile::exclusions::{self, Target, Written};
+use opentide_compile::{harfanglab, modifiers};
 use opentide_core::splunk_macros::{MacroWorkspace, Tenant, calls};
 use opentide_core::sysdig::{DefinitionKind, FalcoWorkspace};
 use opentide_lower::explain::{self, Notes};
@@ -103,7 +104,10 @@ struct Asked {
     platform: Option<PlatformId>,
     language: String,
     label: Option<String>,
+    /// The query as its author wrote it: every place is in it.
     text: String,
+    /// The text that deploy sends, when exclusions were compiled into the query.
+    sent: Option<Written>,
     falco: Definitions,
     /// The macros of the Splunk tenant it runs on.
     macros: Option<(Arc<MacroWorkspace>, Tenant)>,
@@ -115,12 +119,23 @@ struct Asked {
     without: Option<String>,
 }
 
+impl Asked {
+    /// The query as deploy sends it.
+    fn deployed(&self) -> &str {
+        self.sent
+            .as_ref()
+            .map_or(self.text.as_str(), |sent| &sent.query)
+    }
+}
+
 /// A query, explained.
 struct Explained {
     asked: Asked,
     /// The module as the specification writes it, with its text and its notes.
     module: Option<(String, String, Notes)>,
     left_out: Vec<(usize, usize, String)>,
+    /// What of an exclusion the module leaves out: its name, and why.
+    left_out_of_exclusions: Vec<(String, &'static str)>,
     /// Why there is no module.
     reason: Option<String>,
 }
@@ -466,9 +481,17 @@ impl Of<'_> {
         match self.platform {
             PlatformId::GoogleSecops => {
                 let cx = self.owned.context(self.workspace.index());
-                let rule = opentide_compile::google_secops::assemble(&cx, sent, self.tenant())
-                    .map_err(|error| error.reason)?;
-                Ok(vec![one("yaral", rule.text)])
+                let written =
+                    opentide_compile::google_secops::assemble_written(&cx, sent, self.tenant())
+                        .map_err(|error| error.reason)?;
+                let own = if written.entries.is_empty() {
+                    written.query.clone()
+                } else {
+                    // The rule of a tenant that no exclusion is for.
+                    opentide_compile::google_secops::own_text(&cx, sent)
+                        .map_err(|error| error.reason)?
+                };
+                Ok(vec![excluded(one("yaral", own), written)])
             }
             PlatformId::Sysdig => self.falco(sent, missing).map(|of| vec![of]),
             PlatformId::Bitdefender => Err(YARA.to_owned()),
@@ -489,10 +512,15 @@ impl Of<'_> {
                 let mut all = Vec::new();
                 for mut query in queries {
                     query.share(&self.owned.config.exclusions, sent, name);
-                    let text = query
-                        .text_for(self.tenant(), self.owned.today)
+                    let written = query
+                        .written_for(self.tenant(), self.owned.today)
                         .map_err(|findings| exclusions::described(&findings))?;
-                    let mut of = one(query.language.as_deref().unwrap_or(default), text);
+                    let language = query.language.as_deref().unwrap_or(default);
+                    let mut of = one(language, query.text.clone());
+                    // Else they are in the rule's `filters`, which `note` says.
+                    if !query.target.as_ref().is_some_and(Target::is_filters) {
+                        of = excluded(of, written);
+                    }
                     of.missing.extend(query.note);
                     of.label = query.label;
                     all.push(of);
@@ -515,7 +543,9 @@ impl Of<'_> {
         missing: &mut Vec<String>,
     ) -> Option<(Arc<MacroWorkspace>, Tenant)> {
         let called = self.platform == PlatformId::Splunk
-            && queries.iter().any(|query| !calls(&query.text).is_empty());
+            && queries
+                .iter()
+                .any(|query| !calls(query.deployed()).is_empty());
         if !called {
             return None;
         }
@@ -656,12 +686,21 @@ fn exception(of: &Json) -> Exception {
     }
 }
 
+/// `of`, with the exclusions that `written` has in the query.
+fn excluded(of: Asked, written: Written) -> Asked {
+    Asked {
+        sent: Some(written).filter(|written| !written.entries.is_empty()),
+        ..of
+    }
+}
+
 /// The module of a query.
 fn explain(mut asked: Asked) -> Explained {
     let none = |asked, reason| Explained {
         asked,
         module: None,
         left_out: Vec::new(),
+        left_out_of_exclusions: Vec::new(),
         reason: Some(reason),
     };
     if let Some(why) = asked.without.take() {
@@ -695,11 +734,18 @@ fn explain(mut asked: Asked) -> Explained {
                 zone: None,
             },
         };
-        language::lower(&asked.language, &asked.text, &given)
+        language::lower(&asked.language, asked.deployed(), &given)
     };
     let lowered: Lowered = match lowered {
         Ok(lowered) => lowered,
         Err(why) => return none(asked, why.to_string()),
+    };
+    let (lowered, left_out_of_exclusions) = match &asked.sent {
+        None => (lowered, Vec::new()),
+        Some(sent) => match exclusions::named(lowered, sent) {
+            Ok(named) => (named.lowered, named.left_out),
+            Err(why) => return none(asked, format!("its exclusions: {why}")),
+        },
     };
     if let Some(why) = &lowered.gave_up {
         asked
@@ -729,6 +775,7 @@ fn explain(mut asked: Asked) -> Explained {
             .iter()
             .map(|one| (one.at.start, one.at.end, one.because.to_owned()))
             .collect(),
+        left_out_of_exclusions,
         reason: None,
         asked,
     }
@@ -777,6 +824,11 @@ impl Explained {
             ("language", Json::str(&self.asked.language)),
             ("label", Json::opt_str(self.asked.label.clone())),
             ("query", Json::str(text)),
+            (
+                "sent",
+                Json::opt_str(self.asked.sent.as_ref().map(|sent| sent.query.clone())),
+            ),
+            ("exclusions", self.exclusions()),
             ("reason", Json::opt_str(self.reason.clone())),
             (
                 "open",
@@ -790,6 +842,7 @@ impl Explained {
                                 vec![
                                     ("id", Json::str(&one.id)),
                                     ("reason", Json::str(&one.reason)),
+                                    ("exclusion", Json::opt_str(one.exclusion.clone())),
                                 ],
                             )
                         })
@@ -809,6 +862,7 @@ impl Explained {
                                     ("name", Json::str(&one.name)),
                                     ("why", Json::str(&one.why)),
                                     ("conversion", Json::Bool(one.conversion)),
+                                    ("exclusion", Json::opt_str(one.exclusion.clone())),
                                 ],
                             )
                         })
@@ -828,6 +882,7 @@ impl Explained {
                                     ("of", Json::str(&one.of)),
                                     ("value", Json::str(&one.value)),
                                     ("from", Json::str(&one.from)),
+                                    ("exclusion", Json::opt_str(one.exclusion.clone())),
                                 ],
                             )
                         })
@@ -853,6 +908,36 @@ impl Explained {
         ])
     }
 
+    /// The exclusions that are in the query that deploy sends.
+    fn exclusions(&self) -> Json {
+        let entries = self.asked.sent.iter().flat_map(|sent| &sent.entries);
+        Json::Array(
+            entries
+                .map(|(home, name)| {
+                    let left_out = self.left_out_of_exclusions.iter();
+                    let of = if *home == exclusions::RULE_SOURCE {
+                        "rule"
+                    } else {
+                        "workspace"
+                    };
+                    Json::object([
+                        ("name", Json::str(name)),
+                        ("from", Json::str(of)),
+                        (
+                            "left_out",
+                            Json::Array(
+                                left_out
+                                    .filter(|(of, _)| of == name)
+                                    .map(|(_, why)| Json::str(*why))
+                                    .collect(),
+                            ),
+                        ),
+                    ])
+                })
+                .collect(),
+        )
+    }
+
     /// What it is, in one line.
     fn title(&self) -> String {
         let mut title = self
@@ -875,6 +960,10 @@ impl Explained {
                 format!(" ({line}:{column})")
             })
         };
+        let by = |at_: Option<(usize, usize)>, exclusion: &Option<String>| match exclusion {
+            Some(name) => format!(" (exclusion {name})"),
+            None => at(at_),
+        };
         let mut page = format!("{}\n", self.title());
         let mut part = |head: &str, lines: Vec<String>| {
             if !lines.is_empty() {
@@ -896,13 +985,20 @@ impl Explained {
             notes
                 .open
                 .iter()
-                .map(|one| format!("{}: {}{}", one.id, one.reason, at(one.at)))
+                .map(|one| format!("{}: {}{}", one.id, one.reason, by(one.at, &one.exclusion)))
                 .collect(),
         );
         let (typed, closed): (Vec<_>, Vec<_>) = notes.closed.iter().partition(|of| of.conversion);
         let mut lines: Vec<String> = closed
             .iter()
-            .map(|one| format!("{}: {}{}", one.name, why(&one.why), at(one.at)))
+            .map(|one| {
+                format!(
+                    "{}: {}{}",
+                    one.name,
+                    why(&one.why),
+                    by(one.at, &one.exclusion)
+                )
+            })
             .collect();
         if !typed.is_empty() {
             lines.push(format!(
@@ -922,7 +1018,12 @@ impl Explained {
                     } else {
                         "the default"
                     };
-                    format!("{}: {}, {from}{}", one.of, one.value, at(one.at))
+                    format!(
+                        "{}: {}, {from}{}",
+                        one.of,
+                        one.value,
+                        by(one.at, &one.exclusion)
+                    )
                 })
                 .collect(),
         );
@@ -931,6 +1032,11 @@ impl Explained {
             self.left_out
                 .iter()
                 .map(|(from, to, reason)| format!("{reason}{}", at(Some((*from, *to)))))
+                .chain(
+                    self.left_out_of_exclusions
+                        .iter()
+                        .map(|(name, why)| format!("{why} (exclusion {name})")),
+                )
                 .collect(),
         );
         part("Not said of the rule", self.asked.missing.clone());

@@ -62,7 +62,7 @@ pub struct Client {
 }
 
 impl Client {
-    /// A session initialized on `root`, its field catalogs loaded.
+    /// A session initialized on `root`.
     pub fn start(root: &Path, capabilities: Capabilities) -> Self {
         let mut client = Self {
             session: MessageSession::new(),
@@ -78,10 +78,6 @@ impl Client {
             }),
         );
         client.notify("initialized", json!({}));
-        // The field catalogs are generated on a thread of their own, and an
-        // analysis made before they arrive differs from one made after
-        // (#2164): the debug build answers this once they have.
-        client.request("opentide/__catalogs", json!({}));
         client
     }
 

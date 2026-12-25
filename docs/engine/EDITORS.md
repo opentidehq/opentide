@@ -117,9 +117,8 @@ in `relatedInformation`, and the document `version` on a published set.
 
 `capabilities.experimental.opentide` says who runs the server:
 `{ host: { name, version } | null, engine, catalog: "models" | "host", configurationChecks, configurationSchemas, workspaceUpdates }`. `catalog` is
-`models` when the server generates the Tide field catalogs hover, completion
-and highlighting read from opentide's models for each root's configuration
-(#926), and `host` when the host supplied them; servers before #926 said
+`models` when the Tide field catalogs hover, completion and highlighting read
+come from opentide's models, for each root's configuration (#926), and `host` when the host supplied them; servers before #926 said
 `workspace` or `bundled`. `configurationSchemas` is always `true` since #926.
 `workspaceUpdates` is `true` when the server takes `opentide/didChangeWorkspace`
 (the release after 0.10.0 on); a client of an older server restarts it to give it a new
@@ -178,7 +177,7 @@ Requests beyond LSP, for clients that know them (`crates/opentide-lsp/src/handle
 | `opentide/fs/read` | `{ path }` | `{ text }`: the file as the server sees it: the open buffer, else the copy the server indexed or the host supplied; `""` when there is none. `path` is absolute, or relative to a workspace folder (each folder is tried in order; `./` parts are dropped) |
 | `opentide/didChangeWorkspace` (notification) | `{ documents?, objects?, removed?, visibility? }` | None. The workspace a host supplied on `initialize` changed (below): `documents` and `objects` as on `initialize`, added or replacing what has their URI; `removed`, the URIs of files that are gone (`opentide-object:<uuid>` for an object supplied with no `uri`); `visibility`, the new text of `visibility.toml`, or `null` when it is gone (absent: unchanged). The index is rebuilt, open documents are checked again (or the client asked to pull), and a catalog the client got that changed gets `opentide/catalogChanged`. Params that are not an object are logged and ignored |
 
-Debug builds also answer `opentide/__panic`, `opentide/__hold`, `opentide/__sleep`, `opentide/__catalogs` and `opentide/__stats`, for the server's own tests, and with `OPENTIDE_LSP_HOLD_CATALOGS` set to a path they generate no field catalog before that path exists, so a test decides when the catalogs arrive. Release builds do not have them.
+Debug builds also answer `opentide/__panic`, `opentide/__hold`, `opentide/__sleep` and `opentide/__stats`, for the server's own tests, and with `OPENTIDE_LSP_HOLD_CATALOGS` set to a path they generate no field catalog before that path exists, so a test decides when the catalogs arrive. Release builds do not have them.
 
 ### Exclusions
 

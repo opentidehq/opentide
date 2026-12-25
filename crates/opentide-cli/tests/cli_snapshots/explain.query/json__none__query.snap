@@ -16,6 +16,7 @@ exit: 0
   "ok": true,
   "queries": [
     {
+      "exclusions": [],
       "label": null,
       "language": "kql",
       "left_out": [],
@@ -90,6 +91,7 @@ exit: 0
           "conversion": false,
           "end_column": 26,
           "end_line": 1,
+          "exclusion": null,
           "line": 1,
           "name": "rand",
           "why": "closed"
@@ -98,7 +100,8 @@ exit: 0
       "open": [],
       "platform": "sentinel",
       "query": "SigninLogs | where rand() > 0.5 | take 5",
-      "reason": null
+      "reason": null,
+      "sent": null
     }
   ],
   "rule": null,
