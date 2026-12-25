@@ -35,7 +35,7 @@ use super::listed::{Held, Place};
 use super::listed::{Seen, lists, marks_one};
 use super::steps::Rule;
 #[cfg(verus_keep_ghost)]
-use super::steps::{Ask, Grounds, grounded};
+use super::steps::{Ask, Grounds, grounded, only_ours};
 #[cfg(verus_keep_ghost)]
 use crate::connector::Operation;
 
@@ -227,6 +227,24 @@ pub(crate) open(crate) spec fn rightful<P: Place>(
     }
 }
 
+/// The delete that `ask` is may not be sent: its clearance does not permit it
+/// for the rule that is `ask`'s.
+pub(crate) open(crate) spec fn withheld<P: Place>(
+    ask: Ask<'_>,
+    marker: Seq<char>,
+    at: P::At,
+) -> bool {
+    ask.operation is Delete && {
+        ||| recorded(ask, ask.rule_id@) && !may_delete(
+            ask.clearance,
+            ask.rule_id@,
+            Identity::Recorded,
+        )
+        ||| exists|seen: Seen<P>, id: Seq<char>| #[trigger]
+            one_ours(ask, marker, at, seen, id) && !may_delete(ask.clearance, id, Identity::Proven)
+    }
+}
+
 /// What the listing `held` was read from.
 pub(crate) open(crate) spec fn seen_of<P: Place>(held: Option<Arc<Held<P>>>) -> Option<Seen<P>> {
     match held {
@@ -298,6 +316,37 @@ proof fn lemma_candidates<P: Place>(
             marks_one(seen.rules(), marker, held) && trimmed(held) == id;
         let k = choose|k: int| 0 <= k < listed.len() && #[trigger] listed[k]@ == held;
         assert(trimmed(listed[k]@) == id);
+    }
+}
+
+/// The one rule that a lookup in `seen` finds is `ask`'s.
+pub(crate) proof fn lemma_found<P: Place>(
+    ask: Ask<'_>,
+    marker: Seq<char>,
+    at: P::At,
+    stale: Option<Seq<char>>,
+    listed: Seq<String>,
+    seen: Option<Seen<P>>,
+    gone: bool,
+)
+    requires
+        rests::<P>(ask, marker, at, Grounds::Looked { stale, listed, ours: None }, seen, gone),
+    ensures
+        forall|id: Seq<char>| #[trigger]
+            only_ours(ask, stale, listed, id) ==> one_ours(ask, marker, at, seen->Some_0, id),
+{
+    let seen = seen->Some_0;
+    assert forall|id: Seq<char>| #[trigger] only_ours(ask, stale, listed, id) implies one_ours(
+        ask,
+        marker,
+        at,
+        seen,
+        id,
+    ) by {
+        assert forall|other: Seq<char>| #[trigger]
+            is_ours(ask, marker, seen, other) <==> candidate(listed, ask.bound@, other) by {
+            lemma_candidates(ask, marker, seen, listed, other);
+        }
     }
 }
 

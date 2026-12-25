@@ -202,7 +202,7 @@ fn every_delete_of_a_rule_takes_a_permit() {
             "bitdefender.rs",
             "carbon_black.rs",
             "crowdstrike.rs",
-            "datadog.rs",
+            "datadog/deploy.rs",
             "elastic.rs",
             "exabeam.rs",
             "google_secops/client.rs",

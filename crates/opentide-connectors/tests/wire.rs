@@ -84,7 +84,7 @@ const DATADOG: Proved = Proved {
         ("Made::new(", &["made"]),
         (
             "Gone::new(",
-            &["confirmed_gone", "gone", "remove", "retire", "retire"],
+            &["confirmed_gone", "gone", "remove", "clean", "clean"],
         ),
     ],
 };
@@ -170,6 +170,8 @@ fn a_proved_connector_sends_by_a_wire_alone() {
         for write in ["Method::PUT", "Method::DELETE", "Method::PATCH"] {
             assert_eq!(others(&[write]), [""; 0], "{write} beside a wire");
         }
+        // Nor by hand what a wire does for a call.
+        assert_eq!(others(&[".carry("]), [""; 0], "carries a call itself");
         let posts: Vec<&str> = who(&codes, "Method::POST")
             .into_iter()
             .map(|(name, _)| name)
@@ -214,12 +216,46 @@ fn nothing_unread_touches_a_wire_or_evidence() {
                 !sends || (read && !trusted),
                 "{file}: unread, on a wire: {body}"
             );
+            // Evidence, by any way to name its type.
+            let evidence = ["Made", "Gone"].iter().any(|made| {
+                ["::new(", ">::new(", " {", "<Place>::new("]
+                    .iter()
+                    .any(|how| names(&body, &format!("{made}{how}")))
+            });
+            assert!(
+                !evidence || (read && !trusted),
+                "{file}: unread, makes evidence: {body}"
+            );
             // `Self {` and the fields: only what Verus reads makes or changes them.
             assert!(
                 *file != EVIDENCE || (read && !trusted),
                 "{file}: unread beside evidence: {body}"
             );
         }
+    }
+}
+
+/// Whether *body* says *what*, a name and what follows it, where the name is
+/// no longer one's end, nor an enum's variant.
+fn names(body: &str, what: &str) -> bool {
+    body.match_indices(what).any(|(at, _)| {
+        let before = body.get(..at).unwrap();
+        !before.ends_with("::") && !before.ends_with(|c: char| c.is_alphanumeric() || c == '_')
+    })
+}
+
+#[test]
+fn a_name_is_not_the_end_of_another() {
+    for (body, named) in [
+        ("let made = Made::new(at);", true),
+        ("<Gone>::new(at, id)", true),
+        ("Cleaned::Gone {", false),
+        ("HandMade::new(", false),
+    ] {
+        let found = ["Made::new(", "Gone>::new(", "Gone {"]
+            .iter()
+            .any(|what| names(body, what));
+        assert_eq!(found, named, "{body}");
     }
 }
 

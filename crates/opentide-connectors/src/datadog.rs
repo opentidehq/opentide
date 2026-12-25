@@ -207,6 +207,18 @@ pub const RULE_MISSING: &str = "datadog_rule_missing";
 /// The event of a rule created (a create, or a rule created again).
 #[verus_verify]
 pub const RULE_CREATED: &str = "datadog_rule_created";
+
+/// The event of a rule updated.
+#[verus_verify]
+const RULE_UPDATED: &str = "datadog_rule_updated";
+
+/// The event of a rule turned off.
+#[verus_verify]
+const RULE_DISABLED: &str = "datadog_rule_disabled";
+
+/// The event of a rule deleted.
+#[verus_verify]
+const RULE_DELETED: &str = "datadog_rule_deleted";
 /// The stored id was gone, and deploy created a new rule.
 pub const RULE_RECREATED: &str = "datadog_rule_recreated";
 /// The stored id is a default rule: opentide never changes one.
@@ -971,7 +983,7 @@ impl<'a> Session<'a> {
     /// `meta.page.total_count` a page gave, never on a short page alone: a page
     /// that comes back short before that total, or an answer without it, fails,
     /// as does an org of more than [`LISTING_PAGE`] times [`LISTING_PAGES`]
-    /// rules ([`listed`]).
+    /// rules.
     pub async fn list_rules(&self) -> Result<Vec<Listed>, Failure> {
         let held = listed::list(Line::new(self), &self.place())
             .await
@@ -1955,7 +1967,8 @@ impl Deployer for Datadog {
         })
     }
 
-    /// One rule from the compiled body: a [`Operation::Disable`] disables, a
+    /// One rule from the compiled body: a disable turns the
+    /// rule off, a
     /// delete takes no body. What was done is the outcome's event
     /// (`datadog_rule_created`, `_updated`, `_disabled`, `_deleted`,
     /// or `rule_unchanged`, with its `rule_id`). A rule Datadog refuses fails with its

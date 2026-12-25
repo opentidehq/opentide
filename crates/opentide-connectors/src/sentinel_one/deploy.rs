@@ -61,7 +61,7 @@ use crate::connector::{
 };
 use crate::deploy::adopt::{self, Sent as Answered, Target};
 #[cfg(verus_keep_ghost)]
-use crate::deploy::adopt::{id_of, left};
+use crate::deploy::adopt::{Listing, id_of, left};
 #[cfg(verus_keep_ghost)]
 use crate::deploy::kept::lemma_unlisted;
 #[cfg(verus_keep_ghost)]
@@ -72,7 +72,8 @@ use crate::deploy::listing::{Keyed, listed, name_of};
 use crate::deploy::ours::{Staged, looked_for, ours};
 #[cfg(verus_keep_ghost)]
 use crate::deploy::ours::{
-    lemma_right, none_ours, one_ours, recorded, rests, rightful, seen_of, theirs, uuid_of,
+    lemma_found, lemma_right, none_ours, one_ours, recorded, rests, rightful, seen_of, theirs,
+    uuid_of, withheld,
 };
 #[cfg(verus_keep_ghost)]
 use crate::deploy::steps::{Ask, Grounds, grounded, names};
@@ -404,7 +405,7 @@ pub(super) async fn deploy(
             step.sound(*rule.ask),
             step is End || none_by(wire.log(), Verb::Post),
             step matches Step::End(end) ==> (*end matches Ok(done) ==> reported(*rule.ask, at@, done)),
-            step matches Step::LookUp(looking) ==> follows_gone(*rule.ask, at@, looking.stale(), wire.log()),
+            step matches Step::LookUp(looking) ==> follows_gone(*rule.ask, at@, looking.stale(), looking.said(), wire.log()),
             step matches Step::Send(_, sending) ==> grounds_hold(*rule.ask, at@, sending.grounds(), seen, wire.log()),
         decreases step.left(),
     ))]
@@ -430,6 +431,19 @@ pub(super) async fn deploy(
                     }
                     None => Err(unmarked(&rule)),
                 };
+                proof! {
+                    if let Ok(Listing::Complete(listed)) = &found {
+                        lemma_found(
+                            *rule.ask,
+                            uuid_of(*rule.ask),
+                            at@,
+                            looking.stale(),
+                            listed@,
+                            seen,
+                            answered_gone(at@, rule.ask.rule_id@, wire.log()),
+                        );
+                    }
+                }
                 looking.found(found)
             }
             Step::Send(target, sending) => {
@@ -560,6 +574,8 @@ async fn send_to(
     ensures
         r.remote_id is Some <==> id is Some,
         r.remote_id matches Some(held) ==> id matches Some(id) && held@ == id@,
+        !r.released,
+        r.operation == operation,
 )]
 #[expect(clippy::manual_map, reason = "Verus reasons about the `match`")]
 fn done(operation: Operation, id: Option<&str>) -> DeployOutcome {
@@ -812,6 +828,11 @@ fn looked_up_next(request: &DeployRequest, id: &str) -> bool {
 
 /// *gone*, saying that the rule *id* was gone already.
 #[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r.remote_id == gone.remote_id,
+        r.released == gone.released,
+)]
 fn already_gone(mut gone: DeployOutcome, id: &str) -> DeployOutcome {
     gone.events
         .push(DeployEvent::new(RULE_GONE).with_field("rule_id", id));
@@ -1103,15 +1124,27 @@ pub(super) open(super) spec fn marked_as(ask: Ask<'_>, change: Change) -> bool {
 
 /// `stale` is the recorded id of a rule not found, or there is none and the
 /// request adopts.
-spec fn follows_gone(ask: Ask<'_>, at: At, stale: Option<Seq<char>>, log: Seq<Exchange>) -> bool {
+spec fn follows_gone(
+    ask: Ask<'_>,
+    at: At,
+    stale: Option<Seq<char>>,
+    said: Option<DeployOutcome>,
+    log: Seq<Exchange>,
+) -> bool {
     match stale {
         Some(id) => !ask.adopt && id == ask.rule_id@ && (ask.operation is Update ==> answered_gone(
             at,
             id,
             log,
-        )) && (ask.operation is Delete ==> gone_in(at, id, log)),
-        None => ask.adopt,
+        )) && (ask.operation is Delete ==> gone_in(at, id, log) && (said matches Some(done)
+            && reported(ask, at, done))),
+        None => ask.adopt && said is None,
     }
+}
+
+/// [`follows_gone`], once the lookup has been made.
+spec fn looked_after(ask: Ask<'_>, at: At, stale: Option<Seq<char>>, log: Seq<Exchange>) -> bool {
+    exists|said: Option<DeployOutcome>| #[trigger] follows_gone(ask, at, stale, said, log)
 }
 
 /// A read in `log` shows that the console does not hold the rule `id`.
@@ -1133,12 +1166,19 @@ pub(super) open(super) spec fn written(by: Exchange, at: At, body: Seq<u8>, id: 
 /// else: the console took the compiled body, under the id it gives.
 pub(super) open(super) spec fn reported(ask: Ask<'_>, at: At, done: DeployOutcome) -> bool {
     if ask.operation is Delete {
-        left(done) || exists|by: Exchange, id: Seq<char>| #[trigger]
+        ||| left(done) && withheld::<Place>(ask, uuid_of(ask), at)
+        ||| forgets(done) && exists|by: Exchange, id: Seq<char>| #[trigger]
             shows_gone(at, by, id) && theirs::<Place>(ask, uuid_of(ask), at, id)
     } else {
-        id_of(done) matches Some(id) && exists|by: Exchange| #[trigger]
+        &&& !done.released
+        &&& id_of(done) matches Some(id) && exists|by: Exchange| #[trigger]
             written(by, at, ask.body@, id)
     }
+}
+
+/// `done` says that the rule is gone, and deployment state forgets its id.
+pub(super) open(super) spec fn forgets(done: DeployOutcome) -> bool {
+    done.remote_id is None && !done.released
 }
 
 /// What the grounds of a step rest on here.
@@ -1150,7 +1190,7 @@ spec fn grounds_hold(
     log: Seq<Exchange>,
 ) -> bool {
     &&& rests(ask, uuid_of(ask), at, grounds, seen, answered_gone(at, ask.rule_id@, log))
-    &&& grounds matches Grounds::Looked { stale, .. } ==> follows_gone(ask, at, stale, log)
+    &&& grounds matches Grounds::Looked { stale, .. } ==> looked_after(ask, at, stale, log)
 }
 
 /// `license` allows what is sent to `target`.
@@ -1223,12 +1263,12 @@ spec fn answers(
     log: Seq<Exchange>,
 ) -> bool {
     match answer {
-        Ok(Answered::Gone(_)) => match target {
+        Ok(Answered::Gone(gone)) => match target {
             Target::Create => false,
             Target::Existing(id) => answered_gone(at, id@, log) && (ask.adopt || ask.uuid is Some),
-            Target::Delete(permit) => gone_in(at, permit@, log),
+            Target::Delete(permit) => gone_in(at, permit@, log) && forgets(gone),
         },
-        Ok(Answered::Done(done)) => match target {
+        Ok(Answered::Done(done)) => !done.released && done.operation == ask.operation && match target {
             Target::Create => id_of(done) matches Some(id) && took(log.last(), id)
                 && log.last().sent == post_of(at, ask.body@),
             Target::Existing(to) => id_of(done) matches Some(id) && took(log.last(), id)
@@ -1260,8 +1300,11 @@ proof fn lemma_reported(
     ensures
         answer matches Ok(Answered::Done(sent)) ==> forall|done: DeployOutcome| #[trigger]
             names(grounds, sent, done) ==> reported(ask, at, done),
-        answer is Ok && ask.operation is Delete ==> forall|done: DeployOutcome| #[trigger]
-            reported(ask, at, done),
+        answer matches Ok(Answered::Gone(gone)) ==> (ask.operation is Delete ==> reported(
+            ask,
+            at,
+            gone,
+        )),
 {
     if answer is Ok {
         if let Target::Delete(permit) = target {

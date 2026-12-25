@@ -702,11 +702,14 @@ pub open(crate) spec fn adopts(
         done.operation
     }
     &&& reported.warnings == done.warnings
+    &&& reported.released == done.released
 }
 
-/// `done` says that the rule was left as it is, and deployment state too.
+/// `done` says that the rule was left as it is, and deployment state too: it
+/// keeps the id, and raises the event that says so, without which the id is
+/// forgotten.
 pub(crate) open(crate) spec fn left(done: DeployOutcome) -> bool {
-    done.id_change == Some(IdChange::Keep)
+    done.id_change == Some(IdChange::Keep) && raised(events_of(done), RULE_KEPT@)
 }
 
 } // verus!
@@ -971,6 +974,7 @@ pub fn adopted(codes: &Codes, id: &str, mut done: DeployOutcome) -> DeployOutcom
         r.remote_id == done.remote_id,
         r.id_change == done.id_change,
         r.operation == done.operation,
+        r.released == done.released,
         r.events@ == gone.events@.filter(|event: DeployEvent| event.name@ != RULE_GONE@) + done.events@,
 )]
 pub(super) fn after(gone: DeployOutcome, mut done: DeployOutcome) -> DeployOutcome {

@@ -228,10 +228,10 @@ pub(super) open(super) spec fn names_rule(by: Exchange, id: Seq<char>) -> bool {
     }
 }
 
-/// The read `by` of the rule `id` says that it is deleted.
+/// The read `by` showed the rule `id`, deleted.
 pub(super) open(super) spec fn reads_deleted(at: Seq<char>, by: Exchange, id: Seq<char>) -> bool {
     &&& by.sent == got(rule_url(at, id))
-    &&& said(by) matches Some(rule) && says(rule, "isDeleted"@)
+    &&& said(by) matches Some(rule) && id_in(rule) == Some(id) && says(rule, "isDeleted"@)
 }
 
 /// Datadog took the delete `by` of the rule `id`.
