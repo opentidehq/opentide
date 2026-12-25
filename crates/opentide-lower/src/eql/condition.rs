@@ -20,7 +20,7 @@ use super::value::{
     Literal, Reading, expression, glob, in_both_cases, letters_folded, literally, wild,
 };
 use crate::esql::value::{Ty, number, stored};
-use crate::form::{Constant, Op, Predicate, Term, Unknown};
+use crate::form::{Argument, Boxed, Constant, Op, Predicate, Term, Unknown, Why};
 use crate::index::{Order, Val, any_of, equal, in_networks, negated, ordered, pure, test};
 use crate::profile::{Given, Lowers};
 use crate::seal::Connective;
@@ -372,11 +372,23 @@ impl<'q> Lower<'q> {
                 let of = lower.value(node).term;
                 test(of, Op::Eq(None), vec![Literal::Bool(true).term()])
             }),
-            _ => {
-                let of = pure(self.text(node), Vec::new());
-                Cond::sure(Predicate::settle(Predicate::truth(of)))
-            }
+            _ => Cond::sure(self.unread(node)),
         }
+    }
+
+    /// A condition that is not read, as a box where it is written: what is in
+    /// it is in the box.
+    fn unread(&self, node: &SyntaxNode) -> Predicate {
+        let of = self.unread_value(node);
+        let of = of.at(self.s.place(span(node)), self.s.via());
+        Predicate::settle(Predicate::truth(of))
+    }
+
+    /// A part that is not read. Its text names fields, so its answer is another
+    /// for each event.
+    fn unread_value(&self, node: &SyntaxNode) -> Term {
+        let row = vec![Argument::Row];
+        Term::boxed(Boxed::new(self.text(node), Why::Unsupported, row))
     }
 
     /// A condition the index is asked, or one a script computes from each
@@ -455,8 +467,7 @@ impl<'q> Lower<'q> {
     fn comparison(&mut self, node: &SyntaxNode) -> Cond {
         let parts: Vec<_> = inside(node).iter().map(bare).collect();
         let [left, right] = parts.as_slice() else {
-            let of = pure(self.text(node), Vec::new());
-            return Cond::sure(Predicate::settle(Predicate::truth(of)));
+            return Cond::sure(self.unread(node));
         };
         let operator = node
             .children_with_tokens()
@@ -499,6 +510,7 @@ impl<'q> Lower<'q> {
             return self.with_null(left, operator, script);
         }
         if left.kind() == K::NULL && !matches!(operator, K::EQ_EQ | K::NOT_EQ) {
+            self.unasked(right);
             return Cond::none();
         }
         let nulls = nulls_in(left, self.source);
@@ -575,13 +587,26 @@ impl<'q> Lower<'q> {
         }
     }
 
+    /// A part that no event is asked about, whatever it says.
+    fn unasked(&mut self, of: &SyntaxNode) {
+        self.s.leave_out(
+            span(of),
+            "a comparison with `null` is neither true nor false",
+        );
+    }
+
     /// `x == null` asks whether `x` has no value and `x != null` whether it has one.
     /// So does `x < null` of a field, for the index is asked for a range without an
     /// end; a computed value is not before or after `null`.
     fn with_null(&mut self, of: &SyntaxNode, operator: K, script: bool) -> Cond {
         if !matches!(operator, K::EQ_EQ | K::NOT_EQ) {
             if !reads_a_field(of) {
+                self.unasked(of);
                 return Cond::none();
+            }
+            // Nor is a computed value, which is not asked about either.
+            if script {
+                self.unasked(of);
             }
             return self.asked(script, true, |lower| {
                 let of = lower.value(of).term;
@@ -622,8 +647,16 @@ impl<'q> Lower<'q> {
                 ) && !has(node, K::NOT_EQ)
                     && !has(node, K::NOT_KW)
                     && inside(node).iter().all(|n| {
-                        !n.descendants()
-                            .any(|n| matches!(n.kind(), K::NULL | K::COMPARISON))
+                        !n.descendants().any(|n| {
+                            matches!(
+                                n.kind(),
+                                K::NULL
+                                    | K::COMPARISON
+                                    | K::NOT_EXPRESSION
+                                    | K::AND_EXPRESSION
+                                    | K::OR_EXPRESSION
+                            )
+                        })
                     }) =>
             {
                 // It is null where a field it reads has no value; but `==` is
@@ -716,8 +749,7 @@ impl<'q> Lower<'q> {
     fn predicate(&mut self, node: &SyntaxNode) -> Cond {
         let parts: Vec<_> = inside(node).iter().map(bare).collect();
         let Some((left, values)) = parts.split_first() else {
-            let of = pure(self.text(node), Vec::new());
-            return Cond::sure(Predicate::settle(Predicate::truth(of)));
+            return Cond::sure(self.unread(node));
         };
         let negate = has(node, K::NOT_KW);
         let operator = [
@@ -947,9 +979,12 @@ impl<'q> Lower<'q> {
                 // The index reads the text that comes of a call, as a pattern too.
                 (_, _, None) if !script => boxed(lower),
                 // A script finds an empty text in none.
-                ("stringContains", _, Some(texts))
-                    if script && texts.iter().all(String::is_empty) =>
+                ("stringContains", [of, ..], Some(texts))
+                    if script && !texts.is_empty() && texts.iter().all(String::is_empty) =>
                 {
+                    lower
+                        .s
+                        .leave_out(span(of), "a script finds an empty text in none");
                     Predicate::literal(Truth::False)
                 }
                 ("cidrMatch", [of, ..], Some(networks)) if !networks.is_empty() => {
@@ -1002,7 +1037,7 @@ impl<'q> Lower<'q> {
         match node.kind() {
             K::FIELD => match field(node, self.source) {
                 Some((name, optional)) => self.read(&name, optional),
-                None => Val::new(pure(self.text(node), Vec::new()), Ty::Unknown),
+                None => Val::new(self.unread_value(node), Ty::Unknown),
             },
             K::UNARY_EXPRESSION => {
                 let of = inside(node).first().map(|n| self.value(n));
@@ -1020,7 +1055,7 @@ impl<'q> Lower<'q> {
                 let (name, folded) = self.function(node);
                 self.call(&name, folded, &Self::arguments(node))
             }
-            _ => Val::new(pure(self.text(node), Vec::new()), Ty::Unknown),
+            _ => Val::new(self.unread_value(node), Ty::Unknown),
         }
     }
 

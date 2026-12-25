@@ -33,7 +33,7 @@ use super::search::{lemma_sum_prefix, lemma_sum_step};
 use super::what::characters;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Boxed, Plan, Predicate, Why};
+use crate::form::{Argument, Boxed, Plan, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{is_node, lemma_box_says, lemma_union_says};
 #[cfg(verus_keep_ghost)]
@@ -233,7 +233,7 @@ pub(super) fn alone(documents: &[Document]) -> bool {
 /// When it has no rule, or its text is too long.
 #[verus_spec(r =>
     ensures
-        r matches Ok(it) ==> it.gave_up is None && it.unread@.len() == 0 && s.named().len() == 0
+        r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 && s.named().len() == 0
             ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& is_file(it.module@.plans["main"@], dialect, documents@, bare(filters@))
@@ -284,7 +284,7 @@ pub(super) fn rules(
             }
             let r = s.finish_boxing(main);
             proof! {
-                if r is Ok && r->Ok_0.gave_up is None && r->Ok_0.unread@.len() == 0 && named.len()
+                if r is Ok && r->Ok_0.as_drafted && r->Ok_0.unread@.len() == 0 && named.len()
                     == 0 {
                     lemma_only_plan(r->Ok_0.module@, named, last);
                 }
@@ -462,7 +462,8 @@ pub(super) fn detection(
                 && inputs.len() == 1 && says_plan(of.formal(), inputs[0])),
 )]
 fn aggregated(s: &Session<'_>, of: Plan, at: ByteSpan) -> Plan {
-    let call = Boxed::new("aggregation", Why::Unsupported, Vec::new());
+    let args = vec![Argument::Of(Term::text(s.written(at)))];
+    let call = Boxed::new("aggregation", Why::Unsupported, args);
     let inputs = vec![of];
     proof_decl! { let ghost (asks, parts) = (call, inputs@); }
     let boxed = Plan::boxed(call, inputs, BoxRows::Any);

@@ -1145,7 +1145,7 @@ pub open spec fn absent_or_empty(q: Asked, v: Value) -> Truth {
     said(!is_there(v) || is_empty(q, v) is True)
 }
 
-/// What `null` says of a field: "The meaning of `null` depends on the system" (`null`).
+/// What `null` says of a field: absent, or absent or empty, as the product has it (`null`).
 pub open spec fn is_null(q: Asked, v: Value) -> Truth {
     if answer(q, "null"@, 2) == 0 {
         said(!is_there(v))
