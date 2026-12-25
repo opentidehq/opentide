@@ -95,7 +95,7 @@ The nightly CI job passes `--strategy RELEASE` by default, so a staging tenant w
 | [`exabeam`](../usage/platforms/exabeam.md) | The correlation rule | not yet qualified |
 | [`google_secops`](../usage/platforms/google-secops.md) | The rule and its deployment | not yet qualified |
 
-Where there is a note, no recorded tenant answer backs the read-back yet, so treat its results with care. Each platform page has the details.
+Where there is a note, no recorded tenant answer backs the read-back yet, so treat its results with care.
 
 ## Exit codes
 

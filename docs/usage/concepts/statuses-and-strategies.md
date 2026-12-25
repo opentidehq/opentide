@@ -32,7 +32,7 @@ A status is the `status:` label on a rule's platform block. You define the statu
 | `DISABLED` | `DISABLEMENT` |
 | `REMOVED` | `DELETION` |
 
-**Status names have no special meaning.** Rename them, delete them or add your own, and deploy follows the strategy:
+**Status names have no special meaning.** Use your own, and deploy follows the strategy. Your list replaces the default one, so include every status your rules use, and name the one that rules get on merge:
 
 ```toml title=".opentide/configurations/deployment.toml"
 [[statuses]]
@@ -44,6 +44,9 @@ strategy = "PREVIEW"
 name = "LIVE"
 description = "In production"
 strategy = "RELEASE"
+
+[promotion]
+promotion_target = "LIVE"
 ```
 
 ## Strategies

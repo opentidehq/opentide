@@ -1,7 +1,7 @@
 //! The `deploy` output schema `opentide --json commands` publishes accepts the
 //! dry-run documents the command prints (#1728, E2E-4): `RulePayload.api_request`
 //! was `object | null`, and refused the list of `{method, url, body}` requests
-//! six platforms put there (docs/cli/deploy.md, "Payloads").
+//! six platforms put there (docs/cli/deploy-results.md, "Payloads").
 //!
 //! The documents are the dry runs of the `tide-corpus` fixture, the one the
 //! snapshot cases `deploy dry-run` and `deploy platform` run, one run per

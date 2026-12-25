@@ -401,7 +401,7 @@ pub fn is_inconclusive(status: u16) -> bool {
 /// `403`. Every live check and query runner reads the two through this, except
 /// where the platform's `403` can be about one source the query reads (a
 /// table, a stream): Log Analytics and Graylog answer a whole-tenant refusal
-/// and a scoped one alike (docs/cli/validate.md, "A `403` from Log Analytics
+/// and a scoped one alike (docs/cli/validate-query.md, "A `403` from Log Analytics
 /// or Graylog"), so their `403` fails that query alone, with their reason.
 pub fn refuses_credential(status: u16) -> bool {
     matches!(status, 401 | 403)

@@ -407,7 +407,7 @@ fn a_copy_of_a_retired_rule_is_lost_with_the_state() {
 
 /// A pull request makes a rule again that a person deleted, and closes. While
 /// production's shard is lost, the cleanup leaves that copy to production, and
-/// the record forgets it (docs/cli/deploy.md, "deploy retire-staging", 3). The
+/// the record forgets it (docs/cli/deploy-cleanup.md, "deploy retire-staging", 3). The
 /// rule's next production job finds it by its marker, and makes no second one.
 #[test]
 fn a_copy_left_to_production_after_a_lost_state_is_found_again() {

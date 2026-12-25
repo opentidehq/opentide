@@ -7,7 +7,7 @@ description: Keep the files that let opentide update or delete the rules it alre
 
 Some platforms give each rule their own id. opentide saves those ids in files under `.opentide/states/`, and you commit them with your rules.
 
-This applies to SentinelOne, CrowdStrike, HarfangLab (YARA rules), Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps, Datadog and [platform plugins](../../sdk/platforms.md#platform-plugins). The other platforms address a rule by its UUID or title.
+This applies to the platforms that keep vendor ids (SentinelOne, CrowdStrike, HarfangLab, Sysdig, Bitdefender, Graylog, Exabeam, Google SecOps, Datadog, and platform plugins). On HarfangLab, only YARA rules need it. The other platforms address a rule by its UUID or title.
 
 ## Commit the files
 
