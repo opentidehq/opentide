@@ -317,9 +317,10 @@ CHECKS: Mapping[str, tuple[str, ...]] = {
         "xtask/Cargo.toml",
     ),
     # xtask's tests that read files of the tree xtask is not built from (WIRING_TESTS), when xtask
-    # is not affected itself: every crate's Rust (`unsafe_listing`, `engine_vocabulary`,
-    # `folder_listings`, `lint_policy`, `masking`; xtask does not depend on opentide-fuzz-engine,
-    # say), and the places each query language must be in, outside a crate (`language_wiring`).
+    # is not affected itself: every crate's Rust (`unsafe_listing`, `coverage_reasons`,
+    # `engine_vocabulary`, `folder_listings`, `lint_policy`, `masking`; xtask does not depend on
+    # opentide-fuzz-engine, say), and the places each query language must be in, outside a crate
+    # (`language_wiring`).
     "wiring": (
         "*.rs",
         "scripts/engine/wasm-smoke.mjs",
@@ -514,6 +515,7 @@ def proof_shards(crates: Iterable[str]) -> list[list[str]]:
 
 #: The tests of `CHECKS["wiring"]`, which a shard of their own runs when xtask is not affected.
 WIRING_TESTS = (
+    "coverage_reasons",
     "duties",
     "engine_vocabulary",
     "folder_listings",

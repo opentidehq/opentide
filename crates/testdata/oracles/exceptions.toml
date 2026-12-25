@@ -208,6 +208,17 @@ ours = "rejects"
 short = ['scan ([^(]* )?order by a = 1']
 
 [[kql]]
+id = "kql-short-path-of-no-table"
+reason = "Kept on purpose. Kusto.Language parses any path where a table goes, and then finds no table: a member of a table (`database('d').T.a`), of a function's result (`f().a`), or of a cluster with no database (`cluster('c').T`)."
+ours = "rejects"
+short = [
+  "join (\\( )?cluster\\('c'\\) \\.(T|g|\\['T'\\])",
+  "join (\\( )?(arg|database|cluster\\('c'\\) \\.database)\\('\\w?'\\) \\.\\S+ \\.",
+  "join (\\( )?cluster\\('c'\\) \\.database\\('d'\\)( \\))? on",
+  "join (\\( )?T \\( \\) \\.",
+]
+
+[[kql]]
 id = "kql-short-words-after-where"
 reason = "Kept on purpose. Kusto.Language parses `where project a` and `where where a` in a graph's operators, and `find (project a)`, as a name before the operand, or a query of a value."
 ours = "rejects"

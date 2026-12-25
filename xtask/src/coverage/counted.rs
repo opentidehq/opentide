@@ -3,7 +3,7 @@
 //! change adds) read this.
 
 use super::fuzz::{LcovFile, parse_lcov};
-use super::source::{Lines, Source};
+use super::source::{Lines, Module, Source, When, normal};
 use super::{Member, REASONS_TABLE};
 use anyhow::{Context, Result};
 use rayon::prelude::*;
@@ -156,8 +156,10 @@ pub struct Counted {
     pub excused: BTreeSet<u32>,
     /// Lines no test ran, with none.
     pub missed: BTreeSet<u32>,
-    /// The files and folders of the modules it declares for tests only.
-    pub(super) test_places: Vec<PathBuf>,
+    /// The modules it declares.
+    pub(super) modules: Vec<Module>,
+    /// Whether a build that has the file has lines to count in it.
+    pub(super) functions: bool,
     /// The reasons that excuse nothing, or a line that runs.
     pub problems: Vec<Problem>,
 }
@@ -172,7 +174,11 @@ pub fn count(path: &Path, text: &str, lines: &BTreeMap<u32, u64>) -> Result<Coun
     let source = Source::parse(text).with_context(|| format!("read {}", path.display()))?;
     let shape = source.shape();
     let in_tests = |line: u32| shape.tests.iter().any(|item| item.contains(&line));
-    let mut counted = Counted::default();
+    let mut counted = Counted {
+        modules: shape.modules.clone(),
+        functions: shape.functions,
+        ..Counted::default()
+    };
     for (&line, &times) in lines {
         // A line past the file's end or without code is llvm-cov's, not ours.
         if !shape.code.contains(&line) || in_tests(line) {
@@ -192,9 +198,6 @@ pub fn count(path: &Path, text: &str, lines: &BTreeMap<u32, u64>) -> Result<Coun
                 counted.problems.push(problem(path, &reason, message));
             }
         }
-    }
-    for module in &shape.test_modules {
-        counted.test_places.extend(module.places(path));
     }
     Ok(counted)
 }
@@ -271,6 +274,8 @@ pub fn measured(
         // An empty report is a run that failed, not one with nothing to say.
         anyhow::ensure!(!files.is_empty(), "{} holds no counts", report.display());
         for (path, file) in files {
+            // One file has several names when `#[path = "../x.rs"]` reaches it.
+            let path = normal(&path);
             let path = measured_in
                 .and_then(|there| path.strip_prefix(there).ok())
                 .map_or_else(|| path.clone(), |inside| root.join(inside));
@@ -284,51 +289,143 @@ pub fn measured(
     Ok(all)
 }
 
-/// The measured files that count.
+/// The members' files, and which of the measured ones count.
 #[derive(Debug, Default)]
 pub struct Files {
-    /// By path, without those that hold test code only.
+    /// The measured ones, by path, without those that hold test code only.
     pub counted: BTreeMap<PathBuf, Counted>,
-    /// The files and folders that hold test code only.
-    tests: Vec<PathBuf>,
+    /// Those that hold test code only.
+    tests: BTreeSet<PathBuf>,
+    /// Those with functions that every build has: a run that compiled one measured it.
+    compiled: BTreeSet<PathBuf>,
 }
 
 impl Files {
-    /// Whether `path` holds test code only, by its folder or by the module that declares it.
+    /// Whether `path` holds test code only, by its folder or by what declares it.
     pub fn is_test(&self, members: &[Member], path: &Path) -> bool {
-        in_test_folder(members, path) || self.tests.iter().any(|place| path.starts_with(place))
+        in_test_folder(members, path) || self.tests.contains(path)
+    }
+
+    /// Whether a run that compiled `path` has counts of it.
+    pub fn has_counts(&self, path: &Path) -> bool {
+        self.compiled.contains(path)
     }
 }
 
-/// Sorts the lines of every measured file.
+/// Sorts the lines of every measured file, and says which of the members' files are test code.
 ///
 /// # Errors
 ///
 /// A measured file is not in this checkout, or is not Rust: the counts are another commit's.
 pub fn count_all(members: &[Member], measured: &BTreeMap<PathBuf, LcovFile>) -> Result<Files> {
-    let counted: Vec<(PathBuf, Counted)> = measured
-        .par_iter()
-        .filter(|(path, _)| !in_test_folder(members, path))
-        .map(|(path, file)| {
-            let text = read(path).context(
-                "the counts are of another checkout: measure this one, or pass --measured-in",
-            )?;
-            Ok((path.clone(), count(path, &text, &file.lines)?))
+    let mut paths: BTreeSet<PathBuf> = measured.keys().cloned().collect();
+    for member in members {
+        paths.extend(files_under(&member.dir, "rs", &[])?);
+    }
+    let all: BTreeMap<PathBuf, Counted> = paths
+        .into_par_iter()
+        .filter_map(|path| {
+            let sorted = match measured.get(&path) {
+                Some(file) => read(&path)
+                    .context(
+                        "the counts are of another checkout: measure this one, or pass \
+                         --measured-in",
+                    )
+                    .and_then(|text| count(&path, &text, &file.lines)),
+                None => match read(&path) {
+                    // A fixture need not be Rust: no build has it.
+                    Ok(text) => Ok(count(&path, &text, &BTreeMap::new()).ok()?),
+                    Err(error) => Err(error),
+                },
+            };
+            Some(sorted.map(|counted| (path, counted)))
         })
         .collect::<Result<_>>()?;
+
+    let declared = declarations(members, &all);
+    let roots = members.iter().flat_map(|member| &member.targets);
+    let tests = only(
+        &declared,
+        |file, when| when == When::Tests || in_test_folder(members, file),
+        roots.filter(|root| root.test).map(|root| root.path.clone()),
+    );
+    let configured = only(&declared, |_, when| when != When::Always, []);
     let mut files = Files {
-        counted: BTreeMap::new(),
-        tests: counted
+        compiled: all
             .iter()
-            .flat_map(|(_, file)| file.test_places.clone())
+            .filter(|(path, file)| file.functions && !configured.contains(*path))
+            .map(|(path, _)| path.clone())
             .collect(),
+        tests,
+        ..Files::default()
     };
-    for (path, file) in counted {
-        if !files.is_test(members, &path) {
+    for (path, file) in all {
+        if measured.contains_key(&path) && !files.is_test(members, &path) {
             files.counted.insert(path, file);
         }
     }
     Ok(files)
+}
+
+/// The files each file is declared a module in, and which builds have the declaration.
+type Declared<'a> = BTreeMap<PathBuf, Vec<(&'a Path, When)>>;
+
+fn declarations<'a>(members: &[Member], all: &'a BTreeMap<PathBuf, Counted>) -> Declared<'a> {
+    // The files that declare their modules beside them: a crate's roots, and those that a
+    // `#[path]` names.
+    let mut roots: BTreeSet<PathBuf> = members
+        .iter()
+        .flat_map(|member| &member.targets)
+        .map(|target| target.path.clone())
+        .collect();
+    let named = |module: &&Module| module.at.is_some() && module.inside.is_empty();
+    for (path, file) in all {
+        for module in file.modules.iter().filter(named) {
+            roots.extend(module.files(path, true));
+        }
+    }
+    let mut declared = Declared::new();
+    for (path, file) in all {
+        let stem = path.file_stem().unwrap_or_default();
+        let own_folder =
+            roots.contains(path) || ["lib", "main", "mod"].iter().any(|name| stem == *name);
+        for module in &file.modules {
+            for target in module.files(path, own_folder) {
+                if all.contains_key(&target) {
+                    declared
+                        .entry(target)
+                        .or_default()
+                        .push((path, module.when));
+                }
+            }
+        }
+    }
+    declared
+}
+
+/// The files that are in no build but some: `known`, and each that every declaration of it leaves
+/// out, by `out` or by the file it is in.
+fn only(
+    declared: &Declared<'_>,
+    out: impl Fn(&Path, When) -> bool,
+    known: impl IntoIterator<Item = PathBuf>,
+) -> BTreeSet<PathBuf> {
+    let mut found: BTreeSet<PathBuf> = known.into_iter().collect();
+    loop {
+        let more: Vec<PathBuf> = declared
+            .iter()
+            .filter(|(path, _)| !found.contains(*path))
+            .filter(|(_, by)| {
+                by.iter()
+                    .all(|&(file, when)| out(file, when) || found.contains(file))
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
+        if more.is_empty() {
+            return found;
+        }
+        found.extend(more);
+    }
 }
 
 /// Whether `path` is in a member's `tests`, `benches` or `examples`.

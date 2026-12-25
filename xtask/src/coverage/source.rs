@@ -6,10 +6,10 @@
 //! line.
 
 use anyhow::{Result, anyhow};
-use proc_macro2::{Delimiter, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Lines, both ends included, from 1.
 pub type Lines = RangeInclusive<u32>;
@@ -29,40 +29,72 @@ pub struct Shape {
     pub code: BTreeSet<u32>,
     /// The items compiled for tests only.
     pub tests: Vec<Lines>,
-    /// The `#[cfg(test)] mod name;` declarations: the name, or the `#[path]` it gives.
-    pub test_modules: Vec<TestModule>,
+    /// The `mod name;` declarations.
+    pub modules: Vec<Module>,
+    /// Whether a function with a body is compiled whatever the configuration, one that a macro
+    /// takes aside: a build that has the file then has lines to count.
+    pub functions: bool,
 }
 
-/// A module of its own file that only tests compile.
-#[derive(Debug, PartialEq, Eq)]
-pub enum TestModule {
-    /// `mod name;`
-    Named(String),
-    /// `#[path = "file.rs"] mod name;`
-    At(String),
+/// `mod name;`: a module of its own file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Module {
+    /// Its name.
+    pub name: String,
+    /// The file its `#[path = "…"]` names.
+    pub at: Option<String>,
+    /// The inline modules it is declared in, the outermost first.
+    pub inside: Vec<String>,
+    /// How much of a build has it.
+    pub when: When,
 }
 
-impl TestModule {
-    /// The file and the folder the module's code is in, declared in `file`.
-    pub fn places(&self, file: &Path) -> [PathBuf; 2] {
-        let parent = file.parent().unwrap_or_else(|| Path::new(""));
-        match self {
-            Self::At(path) => {
-                let path = parent.join(path);
-                let folder = path.with_extension("");
-                [path, folder]
-            }
-            Self::Named(name) => {
-                let stem = file.file_stem().unwrap_or_default();
-                let folder = if ["lib", "main", "mod"].iter().any(|root| stem == *root) {
-                    parent.to_path_buf()
-                } else {
-                    parent.join(stem)
-                };
-                [folder.join(format!("{name}.rs")), folder.join(name)]
-            }
+/// Which builds have an item.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum When {
+    /// Every build.
+    #[default]
+    Always,
+    /// One with the `cfg` it names.
+    Configured,
+    /// A test build only.
+    Tests,
+}
+
+impl Module {
+    /// The files that may hold it, declared in `file`. `own_folder` says that `file` declares its
+    /// modules beside it, as `lib.rs` and `mod.rs` do.
+    pub fn files(&self, file: &Path, own_folder: bool) -> Vec<PathBuf> {
+        let beside = file.parent().unwrap_or_else(|| Path::new(""));
+        let mut folder = beside.to_path_buf();
+        if !own_folder {
+            folder.push(file.file_stem().unwrap_or_default());
+        }
+        folder.extend(&self.inside);
+        match &self.at {
+            Some(path) if self.inside.is_empty() => vec![normal(&beside.join(path))],
+            Some(path) => vec![normal(&folder.join(path))],
+            None => vec![
+                folder.join(format!("{}.rs", self.name)),
+                folder.join(&self.name).join("mod.rs"),
+            ],
         }
     }
+}
+
+/// `path` with each `a/..` taken out, as text: two spellings of one file are then equal.
+pub fn normal(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        if part == Component::ParentDir
+            && matches!(out.components().next_back(), Some(Component::Normal(_)))
+        {
+            out.pop();
+        } else {
+            out.push(part);
+        }
+    }
+    out
 }
 
 impl Source {
@@ -79,7 +111,7 @@ impl Source {
     /// The lines with code, and the test code.
     pub fn shape(&self) -> Shape {
         let mut shape = Shape::default();
-        walk(&self.tokens, &mut shape);
+        walk(&trees(&self.tokens), &Place::default(), &mut shape);
         shape
     }
 
@@ -97,8 +129,8 @@ impl Source {
                 _ => {
                     let first = (at..level.len()).find(|&index| start(&level[index]) > line)?;
                     let first = after_attributes(&level, first);
-                    let last = statement_end(&level, first);
-                    return Some(start(level.get(first)?)..=end(&level[last]));
+                    let from = start(level.get(first)?);
+                    return Some(from..=end(&level[statement_end(&level, first)]));
                 }
             }
         }
@@ -125,76 +157,146 @@ fn is_brace(tree: &TokenTree) -> bool {
     matches!(tree, TokenTree::Group(group) if group.delimiter() == Delimiter::Brace)
 }
 
-/// The end of the attribute that starts at `at` (`#[…]` or `#![…]`): the index after it, and its
-/// tokens.
-fn attribute(level: &[TokenTree], at: usize) -> Option<(usize, TokenStream)> {
+/// An attribute.
+struct Attribute {
+    /// The index after it.
+    next: usize,
+    /// Whether it is `#![…]`, of all that it is in.
+    inner: bool,
+    /// What is in its brackets.
+    tokens: TokenStream,
+}
+
+/// The attribute that starts at `at`, if one does.
+fn attribute(level: &[TokenTree], at: usize) -> Option<Attribute> {
     if !is_punct(level.get(at), '#') {
         return None;
     }
-    let bracket = at + 1 + usize::from(is_punct(level.get(at + 1), '!'));
+    let inner = is_punct(level.get(at + 1), '!');
+    let bracket = at + 1 + usize::from(inner);
     match level.get(bracket) {
         Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Bracket => {
-            Some((bracket + 1, group.stream()))
+            Some(Attribute {
+                next: bracket + 1,
+                inner,
+                tokens: group.stream(),
+            })
         }
         _ => None,
     }
 }
 
 fn after_attributes(level: &[TokenTree], mut at: usize) -> usize {
-    while let Some((next, _)) = attribute(level, at) {
-        at = next;
+    while let Some(attribute) = attribute(level, at) {
+        at = attribute.next;
     }
     at
 }
 
-/// Whether an attribute's tokens say that only a test build has the item: `test`, `cfg(test)`,
-/// `cfg(all(test, …))`.
-fn only_in_tests(attribute: &TokenStream) -> bool {
+/// The builds an attribute leaves its item to: `test`, `cfg(test)` and `cfg(all(test, …))` name a
+/// test build.
+fn builds(attribute: &TokenStream) -> When {
     let text: String = attribute.to_string().split_whitespace().collect();
-    text == "test" || text == "cfg(test)" || text.starts_with("cfg(all(test,")
+    if text == "test" || text == "cfg(test)" || text.starts_with("cfg(all(test,") {
+        When::Tests
+    } else if text.starts_with("cfg(") {
+        When::Configured
+    } else {
+        When::Always
+    }
+}
+
+/// What starts at a place, by what ends it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// A block, or a `;`: `fn`, `impl`, `struct`.
+    Item,
+    /// A `;` alone: `let`, `use`, `const X`.
+    Declaration,
+    /// Anything else: an expression, a match arm, a field.
+    Other,
+}
+
+fn kind(level: &[TokenTree], first: usize) -> Kind {
+    let word = |at: usize| match level.get(at) {
+        Some(TokenTree::Ident(word)) => word.to_string(),
+        _ => String::new(),
+    };
+    let mut at = first;
+    loop {
+        let next = level.get(at + 1);
+        let named = matches!(next, Some(TokenTree::Ident(_)));
+        match word(at).as_str() {
+            "fn" | "trait" | "struct" | "enum" | "union" | "mod" if named => return Kind::Item,
+            "impl" => return Kind::Item,
+            "let" | "use" => return Kind::Declaration,
+            "type" | "static" if named => return Kind::Declaration,
+            "const" => {
+                let modified = ["fn", "unsafe", "async", "extern"].contains(&word(at + 1).as_str());
+                if !modified {
+                    // `const { … }` is an expression.
+                    return if next.is_some_and(is_brace) {
+                        Kind::Other
+                    } else {
+                        Kind::Declaration
+                    };
+                }
+            }
+            // `async { … }` and `unsafe { … }` are expressions, `pub(crate)` and `extern "C"` are
+            // not over yet.
+            "pub" | "unsafe" | "async" | "extern" if !next.is_some_and(is_brace) => {
+                at += usize::from(matches!(
+                    next,
+                    Some(TokenTree::Group(_) | TokenTree::Literal(_))
+                ));
+            }
+            _ => return Kind::Other,
+        }
+        at += 1;
+    }
+}
+
+/// Whether `=>` is at `at`.
+fn is_arrow(level: &[TokenTree], at: usize) -> bool {
+    is_punct(level.get(at), '=') && is_punct(level.get(at + 1), '>')
+}
+
+/// Whether an expression whose block ended goes on with what is at `at`, on the next line.
+fn goes_on(level: &[TokenTree], at: usize) -> bool {
+    let twice = |mark| is_punct(level.get(at), mark) && is_punct(level.get(at + 1), mark);
+    is_punct(level.get(at), '.') || is_punct(level.get(at), '?') || twice('&') || twice('|')
 }
 
 /// The index of the last token of what starts at `first`: an item, a statement, a match arm, a
-/// field, or the block's last expression.
+/// field, or the block's last expression. `level` has a token at `first`.
 fn statement_end(level: &[TokenTree], first: usize) -> usize {
-    // The first word that says what this is.
-    let kind = level[first.min(level.len())..]
-        .iter()
-        .take(8)
-        .find_map(|tree| match tree {
-            TokenTree::Ident(word) => match word.to_string().as_str() {
-                "fn" | "impl" | "trait" | "struct" | "enum" | "union" | "mod" => Some(true),
-                "use" | "static" | "type" | "let" => Some(false),
-                "pub" | "unsafe" | "async" | "extern" | "const" | "default" => None,
-                _ => Some(false),
-            },
-            TokenTree::Group(_) | TokenTree::Literal(_) => None,
-            TokenTree::Punct(_) => Some(false),
-        });
-    let item = kind == Some(true);
-    for index in first..level.len() {
+    let kind = kind(level, first);
+    // Only the body of a `match`, or of a macro like one, has an arrow beside its parts.
+    let arm = (first..level.len())
+        .find(|&at| is_arrow(level, at))
+        .filter(|_| kind == Kind::Other);
+    // A pattern, with its guard, is no end.
+    let body = arm.map_or(first, |arrow| arrow + 2);
+    for index in body..level.len() {
         let tree = &level[index];
-        if is_punct(Some(tree), ';') || (item && is_brace(tree)) {
-            return index;
-        }
-        // Not the comma of `HashMap<K, V>`, nor the block before an `else`.
-        let last_on_line = level
-            .get(index + 1)
-            .is_none_or(|next| start(next) > end(tree));
-        let continued = is_punct(level.get(index + 1), '.') || is_punct(level.get(index + 1), '?');
-        if !item && last_on_line && !continued && (is_punct(Some(tree), ',') || is_brace(tree)) {
+        let next = level.get(index + 1);
+        let last_on_line = next.is_none_or(|next| start(next) > end(tree));
+        let ends = match kind {
+            Kind::Item => is_punct(Some(tree), ';') || is_brace(tree),
+            Kind::Declaration => is_punct(Some(tree), ';'),
+            // Not the comma of `HashMap<K, V>`, nor the block before an `else`.
+            Kind::Other => {
+                is_punct(Some(tree), ';')
+                    || (last_on_line
+                        && (is_punct(Some(tree), ',')
+                            || (is_brace(tree) && !goes_on(level, index + 1))))
+            }
+        };
+        if ends {
             return index;
         }
     }
     level.len().saturating_sub(1)
-}
-
-/// The name a `mod name;` declares, when `item` is one.
-fn declared_module(item: &[TokenTree]) -> Option<String> {
-    let [.., TokenTree::Ident(word), TokenTree::Ident(name), last] = item else {
-        return None;
-    };
-    (word == "mod" && is_punct(Some(last), ';')).then(|| name.to_string())
 }
 
 /// The file of `#[path = "…"]`.
@@ -235,47 +337,177 @@ fn assertion(level: &[TokenTree], at: usize) -> Option<TokenStream> {
     })
 }
 
-fn walk(stream: &TokenStream, shape: &mut Shape) {
-    let level: Vec<TokenTree> = stream.clone().into_iter().collect();
+fn trees(stream: &TokenStream) -> Vec<TokenTree> {
+    stream.clone().into_iter().collect()
+}
+
+/// Where [`walk`] is.
+#[derive(Clone, Default)]
+struct Place {
+    /// The inline modules around it.
+    inside: Vec<String>,
+    /// The builds that have it.
+    when: When,
+    /// Whether a macro takes it, and may drop it.
+    in_macro: bool,
+}
+
+fn walk(level: &[TokenTree], place: &Place, shape: &mut Shape) {
     let mut at = 0;
     while at < level.len() {
         let from = at;
-        let mut test = false;
+        let mut when = When::Always;
         let mut path = None;
-        while let Some((next, tokens)) = attribute(&level, at) {
-            // `#![cfg(test)]` is the file's own, and its whole file is then declared so.
-            test |= only_in_tests(&tokens);
-            path = path.or_else(|| path_attribute(&tokens));
-            at = next;
+        while let Some(attribute) = attribute(level, at) {
+            let builds = builds(&attribute.tokens);
+            at = attribute.next;
+            if attribute.inner && builds != When::Always {
+                // All of the file, or of the block, from here.
+                let rest = level.get(at..).unwrap_or_default();
+                if let (Some(first), Some(last)) = (rest.first(), rest.last())
+                    && builds == When::Tests
+                {
+                    shape.tests.push(start(first)..=end(last));
+                }
+                return walk_configured(rest, builds, None, place, shape);
+            }
+            if when != When::Tests && builds != When::Always {
+                when = builds;
+            }
+            path = path.or_else(|| path_attribute(&attribute.tokens));
         }
         if at >= level.len() {
             break;
         }
-        if test {
-            let last = statement_end(&level, at);
-            shape.tests.push(start(&level[from])..=end(&level[last]));
-            if let Some(name) = declared_module(&level[at..=last]) {
-                shape
-                    .test_modules
-                    .push(path.map_or(TestModule::Named(name), TestModule::At));
+        if when != When::Always {
+            let last = statement_end(level, at);
+            if when == When::Tests {
+                shape.tests.push(start(&level[from])..=end(&level[last]));
             }
+            walk_configured(&level[at..=last], when, path, place, shape);
             at = last + 1;
             continue;
         }
-        if let Some(checked) = assertion(&level, at) {
-            shape.code.insert(start(&level[at]));
-            walk(&checked, shape);
-            at += 3;
-            continue;
-        }
-        let tree = &level[at];
-        match tree {
-            TokenTree::Group(group) => walk(&group.stream(), shape),
-            TokenTree::Punct(punct) if matches!(punct.as_char(), ';' | ',' | '?') => {}
-            _ => shape.code.extend(start(tree)..=end(tree)),
-        }
-        at += 1;
+        at += step(level, at, path, place, shape);
     }
+}
+
+/// Reads what only the builds `when` have.
+fn walk_configured(
+    level: &[TokenTree],
+    when: When,
+    path: Option<String>,
+    place: &Place,
+    shape: &mut Shape,
+) {
+    let place = Place {
+        when: if place.when == When::Tests {
+            When::Tests
+        } else {
+            when
+        },
+        ..place.clone()
+    };
+    if when == When::Tests {
+        // Of test code only the modules matter.
+        let mut inner = Shape::default();
+        let read = step(level, 0, path, &place, &mut inner);
+        walk(level.get(read..).unwrap_or_default(), &place, &mut inner);
+        shape.modules.append(&mut inner.modules);
+    } else {
+        let read = step(level, 0, path, &place, shape);
+        walk(level.get(read..).unwrap_or_default(), &place, shape);
+    }
+}
+
+/// Reads what is at `at`, past its attributes, of which `path` is the `#[path]`: how many tokens it
+/// took.
+fn step(
+    level: &[TokenTree],
+    at: usize,
+    path: Option<String>,
+    place: &Place,
+    shape: &mut Shape,
+) -> usize {
+    if let Some(checked) = assertion(level, at) {
+        shape.code.insert(start(&level[at]));
+        walk(&trees(&checked), place, shape);
+        return 3;
+    }
+    // Past a `pub` or a `pub(crate)`, for the `#[path]` of the `mod` after it.
+    if let Some(TokenTree::Ident(word)) = level.get(at)
+        && word == "pub"
+    {
+        shape.code.insert(start(&level[at]));
+        let scope = matches!(level.get(at + 1), Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Parenthesis);
+        let read = 1 + usize::from(scope);
+        return if at + read < level.len() {
+            read + step(level, at + read, path, place, shape)
+        } else {
+            read
+        };
+    }
+    match level.get(at..).unwrap_or_default() {
+        [TokenTree::Ident(word), TokenTree::Ident(name), next, ..] if word == "mod" => {
+            shape.code.insert(start(&level[at]));
+            if is_punct(Some(next), ';') {
+                shape.modules.push(Module {
+                    name: name.to_string(),
+                    at: path,
+                    inside: place.inside.clone(),
+                    when: place.when,
+                });
+            } else if let TokenTree::Group(group) = next {
+                let mut place = place.clone();
+                place.inside.push(name.to_string());
+                walk(&trees(&group.stream()), &place, shape);
+            }
+            3
+        }
+        [TokenTree::Punct(bang), TokenTree::Group(group), ..] if bang.as_char() == '!' => {
+            shape.code.insert(start(&level[at]));
+            take_macro(group, place, shape);
+            2
+        }
+        // `macro_rules! name { … }`
+        [
+            TokenTree::Punct(bang),
+            TokenTree::Ident(_),
+            TokenTree::Group(group),
+            ..,
+        ] if bang.as_char() == '!' => {
+            shape.code.insert(start(&level[at]));
+            shape.code.insert(start(&level[at + 1]));
+            take_macro(group, place, shape);
+            3
+        }
+        [TokenTree::Group(group), ..] => {
+            walk(&trees(&group.stream()), place, shape);
+            1
+        }
+        [TokenTree::Punct(punct), ..] if matches!(punct.as_char(), ';' | ',' | '?') => 1,
+        [tree, ..] => {
+            shape.code.extend(start(tree)..=end(tree));
+            let named = matches!(level.get(at + 1), Some(TokenTree::Ident(_)));
+            if matches!(tree, TokenTree::Ident(word) if word == "fn")
+                && named
+                && place.when == When::Always
+                && !place.in_macro
+            {
+                shape.functions |= is_brace(&level[statement_end(level, at)]);
+            }
+            1
+        }
+        [] => 1,
+    }
+}
+
+fn take_macro(group: &Group, place: &Place, shape: &mut Shape) {
+    let place = Place {
+        in_macro: true,
+        ..place.clone()
+    };
+    walk(&trees(&group.stream()), &place, shape);
 }
 
 #[cfg(test)]
@@ -323,6 +555,11 @@ fn f() -> R {
             shape("#![allow(x)]\nmacro_rules! m {\n    ($a:ident) => {\n        #$a\n    };\n}\n");
         assert_eq!(got.code.into_iter().collect::<Vec<_>>(), [2, 3, 4]);
         assert_eq!(shape("#![cfg(test)]\n"), Shape::default());
+        let all = shape("#![cfg(test)]\nfn a() {}\nmod b;\nfn c() {}\n");
+        assert_eq!(all.tests, vec![2..=4; 1]);
+        assert!(all.code.is_empty());
+        assert_eq!(shape("#![allow(x)]\n"), Shape::default());
+        assert_eq!(shape("m!(\n    pub\n);\n").code, [1, 2].into());
     }
 
     #[test]
@@ -377,40 +614,119 @@ impl A {
         let got = shape(text);
         assert_eq!(got.tests, [1..=2, 7..=10, 12..=18]);
         assert_eq!(got.code.into_iter().collect::<Vec<_>>(), [4, 6, 11, 19]);
-        assert!(got.test_modules.is_empty());
+        assert_eq!((got.modules, got.functions), (vec![], true));
+    }
+
+    /// `name`, or `name=path`, after the modules around it.
+    fn module(name: &str, when: When) -> Module {
+        let mut inside: Vec<String> = name.split("::").map(str::to_owned).collect();
+        let last = inside.pop().unwrap();
+        let (name, at) = last.split_once('=').unwrap_or((&last, ""));
+        Module {
+            name: name.to_owned(),
+            at: (!at.is_empty()).then(|| at.to_owned()),
+            inside,
+            when,
+        }
     }
 
     #[test]
-    fn a_test_module_of_its_own_file_is_found_beside_its_parent() {
+    fn each_module_of_its_own_file_is_found_with_the_builds_that_have_it() {
         let got = shape(
-            "#[cfg(test)]\nmod tests;\n#[cfg(test)]\n#[path = \"other.rs\"]\npub(crate) mod more;\nmod kept;\n",
+            "\
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+#[path = \"other.rs\"]
+pub(crate) mod more;
+#[cfg(test)]
+use a::b;
+pub mod kept;
+#[path = \"../x.rs\"]
+mod at;
+mod a {
+    pub mod b {
+        mod c;
+    }
+}
+#[cfg(unix)]
+mod os {
+    mod deep;
+    #[cfg(test)]
+    mod checks;
+}
+#[cfg(test)]
+mod inline {
+    #[cfg(unix)]
+    mod helper;
+}
+",
         );
         assert_eq!(
-            got.test_modules,
+            got.modules,
             [
-                TestModule::Named("tests".into()),
-                TestModule::At("other.rs".into())
+                module("tests", When::Tests),
+                module("more=other.rs", When::Tests),
+                module("kept", When::Always),
+                module("at=../x.rs", When::Always),
+                module("a::b::c", When::Always),
+                module("os::deep", When::Configured),
+                module("os::checks", When::Tests),
+                module("inline::helper", When::Tests),
             ]
         );
-        let named = &got.test_modules[0];
+        assert_eq!(got.tests, [1..=2, 3..=5, 6..=7, 19..=20, 22..=26]);
+        let code: Vec<u32> = got.code.into_iter().collect();
+        assert_eq!(code, [8, 10, 11, 12, 13, 17, 18]);
+    }
+
+    #[test]
+    fn a_module_is_sought_where_rustc_does() {
+        let files = |name: &str, file: &str, own_folder: bool| -> Vec<String> {
+            module(name, When::Always)
+                .files(Path::new(file), own_folder)
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect()
+        };
         assert_eq!(
-            named.places(Path::new("c/src/lib.rs")),
-            [
-                PathBuf::from("c/src/tests.rs"),
-                PathBuf::from("c/src/tests")
-            ]
+            files("m", "c/src/lib.rs", true),
+            ["c/src/m.rs", "c/src/m/mod.rs"]
         );
         assert_eq!(
-            named.places(Path::new("c/src/kql.rs"))[0],
-            Path::new("c/src/kql/tests.rs")
+            files("a::m", "c/src/kql.rs", false),
+            ["c/src/kql/a/m.rs", "c/src/kql/a/m/mod.rs"]
         );
+        assert_eq!(files("m=../x.rs", "c/src/kql.rs", false), ["c/x.rs"]);
         assert_eq!(
-            got.test_modules[1].places(Path::new("c/src/kql.rs")),
-            [
-                PathBuf::from("c/src/other.rs"),
-                PathBuf::from("c/src/other")
-            ]
+            files("a::m=x.rs", "c/src/kql.rs", false),
+            ["c/src/kql/a/x.rs"]
         );
+        assert_eq!(normal(Path::new("../a/../../b")), Path::new("../../b"));
+        assert_eq!(normal(Path::new("/a/b/../c")), Path::new("/a/c"));
+    }
+
+    #[test]
+    fn a_file_has_functions_when_every_build_has_one_with_a_body() {
+        for text in [
+            "fn f() {}",
+            "impl A { pub(crate) const unsafe fn f() -> [u8; 2] { g() } }",
+            "mod a { trait T { fn f(); fn g() {} } }",
+        ] {
+            assert!(shape(text).functions, "{text}");
+        }
+        for text in [
+            "struct A; const F: fn(u8) -> u8 = g;",
+            "trait T { fn f(); }",
+            "verus! { fn f() {} }",
+            "macro_rules! m { () => { fn f() {} } }",
+            "#[cfg(windows)] fn f() {}",
+            "#![cfg(windows)] fn f() {}",
+            "#[cfg(windows)] mod a { fn f() {} }",
+            "#[test] fn f() {}",
+        ] {
+            assert!(!shape(text).functions, "{text}");
+        }
     }
 
     const BODY: &str = "\
@@ -475,6 +791,100 @@ fn g() {}
             "an item below its attribute"
         );
         assert_eq!(below(BODY, 38), None, "the end of the file");
+    }
+
+    #[test]
+    fn a_reason_ends_with_the_arm_it_stands_above() {
+        let text = "\
+fn f() {
+    match x {
+        // 3
+        K::A {
+            x, ..
+        }
+        | K::B { y: x }
+            if x =>
+        {
+            1
+        }
+        // 12
+        5 => 5,
+        ..=0 => 0,
+        // 15
+        K::C { .. } => W {
+            a: 1,
+        }
+        .go(),
+        default => 2,
+    }
+}
+";
+        assert_eq!(below(text, 3), Some((4, 11)), "patterns and a guard");
+        assert_eq!(below(text, 12), Some((13, 13)), "not the range after it");
+        assert_eq!(below(text, 15), Some((16, 19)), "a call on a literal");
+        assert_eq!(below(text, 19), Some((20, 20)), "a name like a keyword");
+    }
+
+    #[test]
+    fn a_reason_ends_with_the_statement_or_item_it_stands_above() {
+        let text = "\
+fn f() {
+    // 2
+    let g = |
+        A { x }: A,
+        y: u8,
+    | x + y;
+    // 7
+    type M = Map<
+        K,
+        V,
+    >;
+    // 12
+    if a {
+        b();
+    }
+    if c {}
+    // 17
+    a == B {}
+        && c
+        || d;
+    // 21
+    unsafe {
+        b();
+    }
+    c();
+    // 26
+    const {
+        b();
+    }
+    c();
+}
+// 32
+pub(crate) const unsafe extern \"C\" fn g() {
+}
+// 35
+pub(crate) const X: A = A {
+    x: 1,
+};
+// 39
+union U {
+    a: u8,
+}
+// 43
+static S: [u8; 1] = [
+    1,
+];
+";
+        assert_eq!(below(text, 2), Some((3, 6)), "a closure's parameters");
+        assert_eq!(below(text, 7), Some((8, 11)), "generics over lines");
+        assert_eq!(below(text, 12), Some((13, 15)), "not the next `if`");
+        assert_eq!(below(text, 17), Some((18, 20)), "a condition");
+        assert_eq!(below(text, 21), Some((22, 24)), "an unsafe block");
+        assert_eq!(below(text, 26), Some((27, 29)), "a const block");
+        assert_eq!(below(text, 32), Some((33, 34)), "a function");
+        assert_eq!(below(text, 35), Some((36, 38)), "a constant");
+        assert_eq!(below(text, 39), Some((40, 42)), "a union");
+        assert_eq!(below(text, 43), Some((44, 46)), "a static");
     }
 
     #[test]

@@ -372,17 +372,6 @@ fn coverage_gaps_lists_what_the_suite_reaches_and_the_replay_does_not() {
     );
 }
 
-#[test]
-fn the_reasons_why_a_line_cannot_run_hold_on_this_repository() {
-    let output = real_xtask(&["coverage", "reasons"]);
-    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
-    assert!(
-        String::from_utf8_lossy(&output.stdout).starts_with("coverage reasons: "),
-        "{}",
-        text(&output)
-    );
-}
-
 /// `src/lib.rs` of the measured crate: line 3 is behind a reason, line 5 is not.
 const MEASURED: &str = "pub fn f(x: u8) -> u8 {
     // uncovered(unreachable): the caller refuses all but 1
@@ -521,8 +510,9 @@ fn coverage_new_fails_on_an_added_line_no_test_runs() {
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     assert!(text(&output).contains("0 added lines"), "{}", text(&output));
 
-    // A file git does not track yet is new in whole.
-    write(&repo.join("crates/measured/src/é more.rs"), "fn f() {}\n");
+    // A file git does not track yet is new in whole, and so is one that no `mod` declares.
+    let orphan = repo.join("crates/measured/src/é more.rs");
+    write(&orphan, "struct A;\n");
     let output = new("HEAD");
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     assert!(
@@ -530,11 +520,99 @@ fn coverage_new_fails_on_an_added_line_no_test_runs() {
         "{}",
         text(&output)
     );
+    write(&orphan, "fn f() {}\n");
+    let output = new("HEAD");
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains("error: crates/measured/src/é more.rs has functions"),
+        "{}",
+        text(&output)
+    );
+    std::fs::remove_file(&orphan).unwrap();
 
     let output = new("no-such-revision");
     assert_eq!(output.status.code(), Some(2), "{}", text(&output));
     assert!(
         text(&output).contains("git diff no-such-revision: "),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn coverage_new_finds_each_files_lines_whatever_git_is_set_to() {
+    let repo = measured_repository("git-settings");
+    // Two hunks a line apart in the first file, a NUL byte and a move in the second.
+    let first = repo.join("crates/measured/src/a.rs");
+    write(&first, "a\nb\nc\n");
+    write(&repo.join("crates/measured/src/old.rs"), "x\ny\nz\nv\nw\n");
+    write(
+        &repo.join(".gitattributes"),
+        "crates/measured/src/lib.rs -diff\n",
+    );
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "measured"]);
+    write(&first, "a1\nb\nc1\n");
+    std::fs::rename(
+        repo.join("crates/measured/src/old.rs"),
+        repo.join("crates/measured/src/new.rs"),
+    )
+    .unwrap();
+    git(&repo, &["add", "."]);
+    write(
+        &repo.join("crates/measured/src/lib.rs"),
+        &MEASURED.replace("return 8", "return \"\0\".len() as u8"),
+    );
+    git(&repo, &["config", "diff.interHunkContext", "5"]);
+    git(&repo, &["config", "diff.noprefix", "true"]);
+    git(&repo, &["config", "diff.renames", "false"]);
+    git(&repo, &["config", "diff.external", "false"]);
+    let mut command = xtask(&repo, &["coverage", "new", "--base", "HEAD"]);
+    command.args(COUNTS).env("GIT_DIFF_OPTS", "-u3");
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    let said = text(&output);
+    assert!(
+        said.contains(
+            "coverage new: 1 added lines of code: 0 ran in a test, 0 have a reason, 1 have \
+             neither\nnote: no line of crates/measured/src/a.rs was measured: it has no function, \
+             or none compiled here\nerror: crates/measured/src/lib.rs: no test runs line 5\n"
+        ),
+        "{said}"
+    );
+}
+
+#[test]
+fn coverage_new_refuses_counts_older_than_the_code() {
+    let repo = measured_repository("stale");
+    let lcov = repo.join("lcov.info");
+    let here = std::fs::read_to_string(&lcov)
+        .unwrap()
+        .replace("/ci", &repo.canonicalize().unwrap().to_string_lossy());
+    write(&lcov, &here);
+    let source = std::fs::File::options()
+        .append(true)
+        .open(repo.join("crates/measured/src/lib.rs"))
+        .unwrap();
+    let counted = std::fs::metadata(&lcov).unwrap().modified().unwrap();
+    let second = std::time::Duration::from_secs(1);
+    let new = || {
+        let mut command = xtask(&repo, &["coverage", "new", "--base", "HEAD"]);
+        command.args(["--lcov", "lcov.info"]).output().unwrap()
+    };
+    source.set_modified(counted + second).unwrap();
+    let output = new();
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("lcov.info: run the tests again"),
+        "{}",
+        text(&output)
+    );
+    source.set_modified(counted - second).unwrap();
+    let output = new();
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains("no test runs line 5"),
         "{}",
         text(&output)
     );

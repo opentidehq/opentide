@@ -610,6 +610,10 @@ fn coverage_new(lcov: &[PathBuf], base: &str, measured_in: Option<&Path>) -> Res
     let measured = coverage::counted::measured(lcov, measured_in, &root)?;
     let files = coverage::counted::count_all(&members, &measured)?;
     let added = coverage::added::added_since(&root, base)?;
+    // Another machine's clock and checkout say nothing of this one's files.
+    if measured_in.is_none() {
+        coverage::added::not_edited_since(&added, lcov)?;
+    }
     let found = coverage::added::judge(&members, &policy.ghosts(), &added, &files);
     print!("{}", found.text(&root));
     Ok(found.passed())

@@ -86,9 +86,9 @@ a line, its reason goes.
 
 | | |
 |---|---|
-| `cargo xtask coverage reasons` | Reads every reason, Python's too, and holds each crate's number of them to `[reasons]` in [`xtask/coverage.toml`](https://github.com/opentidehq/opentide/blob/development/xtask/coverage.toml). The two are equal: raise a number by hand in the change that adds the reason, and say why in the pull request; `--lower` lowers those that are too high. It runs no test, takes a second, and is one of `xtask`'s tests |
+| `cargo xtask coverage reasons` | Reads every reason, Python's too, and holds each crate's number of them to `[reasons]` in [`xtask/coverage.toml`](https://github.com/opentidehq/opentide/blob/development/xtask/coverage.toml). The two are equal: raise a number by hand in the change that adds the reason, and say why in the pull request; `--lower` lowers those that are too high. It runs no test and takes a second. A test of `xtask` runs it on any change to Rust, and one of the package's holds Python's reasons on any change to Python |
 | `cargo xtask coverage gate --lcov FILE` | Holds each crate to its floor, in [coverage.yml](https://github.com/opentidehq/opentide/blob/development/.github/workflows/coverage.yml)'s job **Rust coverage gates**, nightly and on demand. It also fails on a wrong reason, and on a crate with no line measured |
-| `cargo xtask coverage new --lcov FILE --base REV` | Holds each line the working tree adds to `REV` to the rule itself, whatever the crate's floor. It needs the counts of the changed crates' tests, from any number of reports (`--lcov` again), and fails on a changed crate that they say nothing of |
+| `cargo xtask coverage new --lcov FILE --base REV` | Holds each line the working tree adds to `REV` to the rule itself, whatever the crate's floor. It needs the counts of the changed crates' tests, from any number of reports (`--lcov` again), and fails on a changed crate or a new file that they say nothing of. Counts taken in this checkout before the last edit of a changed file are refused |
 | `cargo xtask fuzz-floors --base REV` | Fails a pull request that lowers a floor, unless it has the label `fuzz-floor-lowered` and gives the reason on a line that starts with `Coverage floor lowered:` |
 | Python | `fail_under = 100` in `pyproject.toml`, in ci.yml's `python` job. `pragma: no cover` excuses nothing |
 

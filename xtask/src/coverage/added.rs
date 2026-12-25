@@ -29,6 +29,9 @@ pub fn added_since(root: &Path, base: &str) -> Result<BTreeMap<PathBuf, BTreeSet
             "--find-renames",
             "--ignore-all-space",
             "--unified=0",
+            "--inter-hunk-context=0",
+            // A file with a NUL byte in it, or one `.gitattributes` gives no diff, is text too.
+            "--text",
             "--end-of-options",
             base,
             "--",
@@ -37,6 +40,7 @@ pub fn added_since(root: &Path, base: &str) -> Result<BTreeMap<PathBuf, BTreeSet
     )
     .with_context(|| format!("git diff {base}"))?;
     let mut added: BTreeMap<PathBuf, BTreeSet<u32>> = parse_diff(&output)
+        .with_context(|| format!("read git diff {base}"))?
         .into_iter()
         .map(|(path, lines)| (root.join(path), lines))
         .collect();
@@ -73,6 +77,7 @@ fn git(root: &Path, arguments: &[&str]) -> Result<String> {
         // A setting of the machine that changes how a path looks.
         .args(["-c", "core.quotePath=false"])
         .args(arguments)
+        .env_remove("GIT_DIFF_OPTS")
         .output()
         .context("run git")?;
     if !output.status.success() {
@@ -81,16 +86,54 @@ fn git(root: &Path, arguments: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// Refuses counts taken here before a file of `added` was last written: they are of other lines.
+///
+/// # Errors
+///
+/// A file is newer than one of the `reports`, or the time of one cannot be read.
+pub fn not_edited_since(
+    added: &BTreeMap<PathBuf, BTreeSet<u32>>,
+    reports: &[PathBuf],
+) -> Result<()> {
+    let written = |path: &Path| {
+        std::fs::metadata(path)
+            .and_then(|file| file.modified())
+            .with_context(|| format!("read when {} was written", path.display()))
+    };
+    for report in reports {
+        let counted = written(report)?;
+        for path in added.keys() {
+            if written(path)? > counted {
+                bail!(
+                    "{} was written after {}: run the tests again",
+                    path.display(),
+                    report.display()
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The added lines of a diff without context lines, by path.
-fn parse_diff(text: &str) -> BTreeMap<String, BTreeSet<u32>> {
+///
+/// # Errors
+///
+/// A hunk is not as long as it says.
+fn parse_diff(text: &str) -> Result<BTreeMap<String, BTreeSet<u32>>> {
     let mut added: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
     let mut path = None;
     // The lines of the current hunk still to come: a removed line may itself read `-- x`, and an
     // added one `++ b/x`.
     let mut left = 0;
     for line in text.lines() {
-        if left > 0 && line.starts_with(['+', '-']) {
-            left -= 1;
+        if left > 0 {
+            match line.chars().next() {
+                Some('+' | '-') => left -= 1,
+                // `\ No newline at end of file`
+                Some('\\') => {}
+                _ => bail!("a hunk of {} holds `{line}`", path.unwrap_or_default()),
+            }
         } else if let Some(hunk) = line.strip_prefix("@@ -") {
             let mut sides = hunk.split(' ');
             let removed = side(sides.next().unwrap_or_default());
@@ -110,7 +153,8 @@ fn parse_diff(text: &str) -> BTreeMap<String, BTreeSet<u32>> {
                 .map(str::to_owned);
         }
     }
-    added
+    anyhow::ensure!(left == 0, "the diff ends inside a hunk");
+    Ok(added)
 }
 
 /// `<first>,<count>` of a hunk's header; the count is left out when it is 1.
@@ -128,9 +172,11 @@ pub struct NewLines {
     pub excused: usize,
     /// Added lines no test ran, by file.
     pub missed: BTreeMap<PathBuf, BTreeSet<u32>>,
-    /// Changed files the counts say nothing of, in a crate they measured: no code in them, or none
-    /// this machine compiles.
+    /// Changed files the counts say nothing of, in a crate they measured: no function in them, or
+    /// none this machine compiles.
     pub silent: BTreeSet<PathBuf>,
+    /// Changed files with functions that the counts say nothing of, in a crate they measured.
+    pub uncounted: BTreeSet<PathBuf>,
     /// Changed crates the counts say nothing of.
     pub unmeasured: BTreeSet<String>,
     /// Reasons that are wrong, in any file measured.
@@ -158,7 +204,8 @@ pub fn judge(
             .collect(),
         ..NewLines::default()
     };
-    for (path, lines) in added {
+    // Code that a change only removes needs no test.
+    for (path, lines) in added.iter().filter(|(_, lines)| !lines.is_empty()) {
         let Some(member) = member_of(members, path) else {
             continue;
         };
@@ -168,10 +215,12 @@ pub fn judge(
             continue;
         }
         let Some(file) = files.counted.get(path) else {
-            if measured.contains(member.name.as_str()) {
-                found.silent.insert(path.clone());
-            } else {
+            if !measured.contains(member.name.as_str()) {
                 found.unmeasured.insert(member.name.clone());
+            } else if files.has_counts(path) {
+                found.uncounted.insert(path.clone());
+            } else {
+                found.silent.insert(path.clone());
             }
             continue;
         };
@@ -188,7 +237,10 @@ pub fn judge(
 impl NewLines {
     /// Whether the change may go in.
     pub fn passed(&self) -> bool {
-        self.missed.is_empty() && self.unmeasured.is_empty() && self.problems.is_empty()
+        self.missed.is_empty()
+            && self.uncounted.is_empty()
+            && self.unmeasured.is_empty()
+            && self.problems.is_empty()
     }
 
     /// The verdict in words, with what to do.
@@ -206,7 +258,7 @@ impl NewLines {
         for path in &self.silent {
             let _ = writeln!(
                 out,
-                "note: no line of {} was measured: it has no code, or none compiled here",
+                "note: no line of {} was measured: it has no function, or none compiled here",
                 super::fuzz::relative(root, path)
             );
         }
@@ -216,6 +268,14 @@ impl NewLines {
                 "error: {}: no test runs line {}",
                 super::fuzz::relative(root, path),
                 ranges(lines.iter().copied())
+            );
+        }
+        for path in &self.uncounted {
+            let _ = writeln!(
+                out,
+                "error: {} has functions, and the counts hold nothing of it: no `mod` declares \
+                 it, or the counts are older than it",
+                super::fuzz::relative(root, path)
             );
         }
         for krate in &self.unmeasured {
@@ -247,6 +307,7 @@ mod tests {
 
     fn lines(text: &str) -> Vec<(String, Vec<u32>)> {
         parse_diff(text)
+            .unwrap()
             .into_iter()
             .map(|(path, lines)| (path, lines.into_iter().collect()))
             .collect()
@@ -268,6 +329,12 @@ diff --git a/a b.rs b/a b.rs
 -y
 @@ -20,0 +18 @@
 +++ b/not/a/file.rs
+@@ -30,0 +30 @@
++z
+@@ -40 +41 @@
+-p
+\\ No newline at end of file
++q
 diff --git a/gone.rs b/gone.rs
 --- a/gone.rs
 +++ /dev/null
@@ -285,9 +352,22 @@ diff --git a/new.rs b/new.rs
         assert_eq!(
             lines(text),
             [
-                ("a b.rs".to_owned(), vec![1, 2, 18]),
+                ("a b.rs".to_owned(), vec![1, 2, 18, 30, 41]),
                 ("new.rs".to_owned(), vec![1, 2, 3])
             ]
         );
+    }
+
+    #[test]
+    fn a_hunk_of_another_length_is_an_error() {
+        let head = "+++ b/a.rs\n@@ -1 +1 @@\n-x\n";
+        for (rest, said) in [
+            (" same\n+y\n", "a hunk of a.rs holds ` same`"),
+            ("\n", "a hunk of a.rs holds ``"),
+            ("", "the diff ends inside a hunk"),
+        ] {
+            let error = parse_diff(&format!("{head}{rest}")).unwrap_err();
+            assert_eq!(error.to_string(), said);
+        }
     }
 }
