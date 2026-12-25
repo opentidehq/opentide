@@ -562,6 +562,43 @@ fn each_fault_names_its_place_and_what_to_write() {
 }
 
 #[test]
+fn a_table_or_a_value_that_is_no_key_of_a_check_is_an_unknown_key() {
+    // Only a table under `[filenames]` is read as the name of an object kind.
+    for (file, place, message) in [
+        (
+            "[metadata.hunts]\nstyle = \"slug\"\n",
+            "metadata.hunts",
+            "lint.toml [metadata]: unknown key \"hunts\". Known keys: ",
+        ),
+        (
+            "[filenames]\nhunts = 1\n",
+            "filenames.hunts",
+            "lint.toml [filenames]: unknown key \"hunts\". Known keys: ",
+        ),
+        (
+            "[filenames.hunts]\nstyle = \"slug\"\n",
+            "filenames.hunts",
+            "lint.toml [filenames.hunts]: unknown object kind \"hunts\". Known kinds: ",
+        ),
+    ] {
+        let (code, at, said) = one(file);
+        assert_eq!((code, at.as_str()), (codes::LINT_UNKNOWN_KEY, place));
+        assert!(said.starts_with(message), "{said}");
+    }
+}
+
+#[test]
+fn a_file_read_alone_keeps_its_codes_and_its_overrides() {
+    let file = "[codes]\nperformance = \"off\"\n[[overrides]]\nname = \"a\"\n\
+                conditions = { platforms = [\"splunk\"] }\ncodes = { tests = \"info\" }\n";
+    let document = config_toml::parse(file).unwrap();
+    let config = parse_lint_config(Some(document.node())).unwrap();
+    assert_eq!(config.codes, [("performance".to_owned(), Level::Off)]);
+    assert_eq!(config.overrides.len(), 1);
+    assert_eq!(config.overrides[0].name, "a");
+}
+
+#[test]
 fn a_condition_names_what_exists() {
     for (key, wrong, near) in [
         ("kinds", "rules", ". Did you mean \"rule\"?"),
@@ -650,7 +687,8 @@ fn several_old_codes_of_one_lint_name_the_entry_to_write() {
         })
     };
     // A lint that is not built yet replaces nothing: its old codes still report.
-    assert!(lint(false).is_some());
+    // The warning itself is tested on this one, in `lint.rs`.
+    assert_eq!(lint(false).unwrap().code, "schedule_gap");
     assert!(lint(true).is_none(), "test the warning on this lint");
 }
 

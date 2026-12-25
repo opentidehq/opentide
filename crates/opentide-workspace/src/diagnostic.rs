@@ -541,4 +541,20 @@ mod tests {
         assert!(!Diagnostic::warning("c", "m").is_error());
         assert!(!Diagnostic::new("c", Severity::Info, "m").is_error());
     }
+
+    #[test]
+    fn severities_go_from_the_heaviest_to_a_note() {
+        use Severity::{Advisory, Error, Info, Warning};
+        let order = [Error, Warning, Advisory, Info];
+        for (at, one) in order.iter().enumerate() {
+            for (to, other) in order.iter().enumerate() {
+                assert_eq!(one.cmp(other), at.cmp(&to), "{one:?} {other:?}");
+                assert_eq!(one.partial_cmp(other), Some(at.cmp(&to)));
+            }
+            assert_eq!(Severity::parse(one.as_str()), Some(*one));
+        }
+        let names = order.map(Severity::as_str);
+        assert_eq!(names, ["error", "warning", "advisory", "info"]);
+        assert_eq!(Severity::parse("loud"), None);
+    }
 }
