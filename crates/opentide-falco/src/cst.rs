@@ -990,6 +990,20 @@ fn end_of_current(p: &P<'_>) -> usize {
     }
 }
 
+/// Where the current token starts and ends.
+#[verus_spec(r =>
+    requires
+        sound(*p),
+    ensures
+        cut(*p) || r.0 == g::start(text(*p), p.tree@.pos) && r.1 == g::end(text(*p), p.tree@.pos),
+)]
+fn extent_of_current(p: &P<'_>) -> (usize, usize) {
+    match p.tree.current_range() {
+        Some(r) => bounds(r),
+        None => (p.bytes.len(), p.bytes.len()),
+    }
+}
+
 /// The byte after the current token.
 #[verus_spec(r =>
     requires
@@ -1101,8 +1115,8 @@ fn quoted(p: &mut P<'_>) -> bool {
     if !p.tree.at(K::QuotedString.raw()) {
         return false;
     }
-    let end = end_of_current(p);
-    let range = range(start_of_current(p), end);
+    let (start, end) = extent_of_current(p);
+    let range = range(start, end);
     match refused_escape(p.tree.current_text()) {
         Some(message) => {
             p.refuse_saying(end, Said::Escape(range));
@@ -1735,23 +1749,29 @@ fn field_argument(p: &mut P<'_>) {
 }
 
 /// Whether the current token ends a bare string: a value, or a field's
-/// argument in a `subscript`.
+/// argument in a `subscript`. The text's end does.
 #[verus_spec(r =>
     requires
         held(*p),
     ensures
-        cut(*p) || r == g::ends_run(text(*p), p.tree@.pos, subscript),
+        !r ==> p.tree@.live(),
+        cut(*p) || r == (p.tree@.pos == p.tree@.toks.len() || g::ends_run(
+            text(*p),
+            p.tree@.pos,
+            subscript,
+        )),
 )]
 fn ends_run(p: &P<'_>, subscript: bool) -> bool {
     proof! {
         reveal(g::ends_run);
     }
     let kind = p.tree.nth(0);
-    if subscript {
-        ARGUMENT_STOP.contains(kind)
-    } else {
-        VALUE_STOP.contains(kind)
-    }
+    kind.0 == K::Eof.raw().0
+        || if subscript {
+            ARGUMENT_STOP.contains(kind)
+        } else {
+            VALUE_STOP.contains(kind)
+        }
 }
 
 /// A run of tokens that touch, none of them one that ends it: what libsinsp
@@ -1785,12 +1805,11 @@ fn glue(p: &mut P<'_>, subscript: bool) -> Option<usize> {
         let ghost x = text(*p);
         let ghost i = p.tree@.pos;
     }
-    if p.tree.at_eof() || ends_run(p, subscript) {
+    if ends_run(p, subscript) {
         return None;
     }
-    let start = start_of_current(p);
-    let mut end = end_of_current(p);
-    p.bump();
+    let (start, mut end) = extent_of_current(p);
+    p.tree.bump();
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             held(*p),
@@ -1804,14 +1823,24 @@ fn glue(p: &mut P<'_>, subscript: bool) -> Option<usize> {
                 &&& g::run(x, i + 1, subscript) == g::run(x, p.tree@.pos, subscript)
                 &&& end == g::end(x, p.tree@.pos - 1)
             },
+        ensures
+            lost(begun) || cut(*p) || p.tree@.pos == x.t.len() || g::ends_run(
+                x,
+                p.tree@.pos,
+                subscript,
+            ) || !g::glued(x.b, end as int, g::start(x, p.tree@.pos)),
         decreases p.tree@.left(),
     ))]
-    while !p.tree.at_eof() && glued(p.bytes, end, start_of_current(p)) && !ends_run(p, subscript) {
+    while !ends_run(p, subscript) {
         proof! {
             reveal_with_fuel(g::run, 2);
         }
-        end = end_of_current(p);
-        p.bump();
+        let (from, to) = extent_of_current(p);
+        if !glued(p.bytes, end, from) {
+            break;
+        }
+        end = to;
+        p.tree.bump();
     }
     proof! {
         reveal_with_fuel(g::run, 2);
