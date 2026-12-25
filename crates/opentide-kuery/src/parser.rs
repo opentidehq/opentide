@@ -500,7 +500,7 @@ pub(crate) fn close(p: &mut Parser<'_>, kind: K, missing: &'static str) {
     ensures
         ready(*final(p)),
         r ==> eats(final(p)@, old(p)@, g::literal(old(p)@.toks, old(p)@.pos)),
-        !r ==> final(p)@.follows(old(p)@) && (final(p)@.cut() || g::literal(
+        !r ==> final(p)@.follows(old(p)@) && final(p)@.level(old(p)@) && (final(p)@.cut() || g::literal(
             old(p)@.toks,
             old(p)@.pos,
         ) is None),
@@ -515,6 +515,7 @@ fn literal(p: &mut Parser<'_>) -> bool {
         invariant
             ready(*p),
             p@.follows(old(p)@),
+            p@.level(old(p)@),
             p@.cut() || p@.errors == old(p)@.errors && p@.pos == old(p)@.pos || p@.errors.len()
                 > old(p)@.errors.len() && g::literal(old(p)@.toks, old(p)@.pos) is None,
         decreases p@.left(),
@@ -537,6 +538,7 @@ fn literal(p: &mut Parser<'_>) -> bool {
         invariant
             ready(*p),
             p@.follows(old(p)@),
+            p@.level(old(p)@),
             p@.cut() || if p@.errors == old(p)@.errors {
                 p@.pos > old(p)@.pos && g::literal(old(p)@.toks, old(p)@.pos) == Some(
                     g::words(p@.toks, p@.pos),
@@ -711,6 +713,7 @@ spec fn eats(new: Cursor, old: Cursor, end: Option<int>) -> bool {
 /// to `rest` from `new`, or the rule has no reading and an error says so.
 spec fn goes_on(new: Cursor, old: Cursor, whole: Option<int>, rest: Option<int>) -> bool {
     &&& new.follows(old)
+    &&& new.level(old)
     &&& new.cut() || if new.errors == old.errors {
         new.pos > old.pos && whole == rest
     } else {

@@ -299,9 +299,11 @@ struct List {
     requires
         ready(*old(p)),
         old(p)@.cut() || old(p)@.pos == 0 && old(p)@.errors.len() == 0,
+        old(p)@.depth == 0,
     ensures
         ready(*final(p)),
         final(p)@.follows(old(p)@),
+        final(p)@.level(old(p)@),
         final(p)@.cut() || g::accepts(old(p)@.toks) == (final(p)@.errors.len() == 0),
 )]
 fn query(p: &mut Parser<'_>) {
@@ -322,7 +324,7 @@ fn query(p: &mut Parser<'_>) {
             nested(list, outer@),
             state(p@, list, outer@.len()),
         ensures
-            p@.cut() || g::accepts(p@.toks) == (p@.errors.len() == 0),
+            p@.cut() || p@.depth == 0 && g::accepts(p@.toks) == (p@.errors.len() == 0),
         decreases p@.left(), outer@.len(),
     ))]
     loop {
@@ -389,7 +391,8 @@ fn query(p: &mut Parser<'_>) {
                 &&& state(final(p)@, around, final(outer)@.len())
                 &&& final(outer)@.len() < old(outer)@.len()
             },
-            None => final(p)@.cut() || g::accepts(final(p)@.toks) == (final(p)@.errors.len() == 0),
+            None => final(p)@.cut() || final(p)@.depth == 0 && g::accepts(final(p)@.toks) == (
+            final(p)@.errors.len() == 0),
         },
 )]
 fn end(p: &mut Parser<'_>, list: List, outer: &mut Vec<List>) -> Option<List> {
@@ -625,13 +628,14 @@ fn suffix(p: &mut Parser<'_>) {
     }
 }
 
-/// A group's `)` and boost, after its clauses.
+/// A group's `)` and boost, after its clauses: the level that `body` entered is left.
 #[verus_spec(
     requires
         ready(*old(p)),
+        old(p)@.cut() || old(p)@.depth > 0,
     ensures
         ready(*final(p)),
-        final(p)@.reads(old(p)@, g::group_end(old(p)@.toks, Some(old(p)@.pos))),
+        closes(final(p)@, old(p)@, g::group_end(old(p)@.toks, Some(old(p)@.pos))),
 )]
 fn close_group(p: &mut Parser<'_>, m: Marker) {
     if at(p, K::RParen) {
@@ -734,17 +738,22 @@ spec fn still(new: Cursor, old: Cursor) -> bool {
 }
 
 /// What the parser is after reading a clause's rule from `old`, which ends at `end`. When its body
-/// is a group (`group`), only the group's `(` is read: the rule ends where the group does.
+/// is a group (`group`), only the group's `(` is read, one level deeper: the rule ends where the
+/// group does.
 spec fn opens(new: Cursor, old: Cursor, group: bool, end: Option<int>) -> bool {
     if group {
         &&& new.follows(old)
-        &&& new.cut() || new.errors == old.errors && end == g::group_end(
-            new.toks,
-            g::clauses(new.toks, new.pos, g::At::Start),
-        )
+        &&& new.cut() || new.depth == old.depth + 1 && new.errors == old.errors && end
+            == g::group_end(new.toks, g::clauses(new.toks, new.pos, g::At::Start))
     } else {
         new.reads(old, end)
     }
+}
+
+/// What the parser is after reading the end of a group from `old`, which ends at `end`: as after
+/// any rule, but one level up.
+spec fn closes(new: Cursor, old: Cursor, end: Option<int>) -> bool {
+    new.reads(Cursor { depth: old.depth - 1, ..old }, end)
 }
 
 /// Every list but the outermost is a group's.
@@ -781,10 +790,10 @@ spec fn goes_on(new: Cursor, list: List, depth: nat) -> bool {
     )
 }
 
-/// Inside `depth` groups, reading `list`: with no error so far the parse [`goes_on`], and with one
-/// the grammar refuses the query.
+/// Inside `depth` groups, as many levels deep, reading `list`: with no error so far the parse
+/// [`goes_on`], and with one the grammar refuses the query.
 spec fn state(new: Cursor, list: List, depth: nat) -> bool {
-    new.cut() || if new.errors.len() == 0 {
+    new.cut() || new.depth == depth && if new.errors.len() == 0 {
         goes_on(new, list, depth)
     } else {
         !g::accepts(new.toks)
