@@ -41,6 +41,8 @@ macro_rules! letters {
 
 mod dressed;
 #[cfg(verus_keep_ghost)]
+pub mod nodes;
+#[cfg(verus_keep_ghost)]
 pub use dressed::{
     dressed, lemma_dress, lemma_dressed, lemma_dressed_plainly, lemma_dressed_plan,
     lemma_dressed_term,

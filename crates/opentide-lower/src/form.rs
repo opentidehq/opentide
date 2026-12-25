@@ -18,7 +18,7 @@ use opentide_core::ByteSpan;
 use opentide_mir::json;
 use opentide_mir::{Kind as Is, Value as Known, as_text};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::canonical::{get, has_key};
+use opentide_semantics::canonical::{get, has_key, member};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -34,6 +34,11 @@ use vstd::prelude::*;
 pub use opentide_mir::Json;
 
 #[cfg(verus_keep_ghost)]
+use crate::made::nodes::{
+    adds, aggregate_json, by_name, each_equal, each_row, each_two, each_update, edge, equal,
+    is_node, lemma_adds_none, lemma_adds_one, lemma_adds_two, order_key, two, update,
+};
+#[cfg(verus_keep_ghost)]
 use crate::made::*;
 
 use crate::words::{
@@ -43,6 +48,11 @@ use crate::words::{
     WordPart,
 };
 
+verus! {
+
+broadcast use crate::made::nodes::lemma_adds_one;
+
+} // verus!
 /// Something a key can hold.
 #[verus_verify]
 pub trait Value: Sized {
@@ -340,16 +350,24 @@ open spec fn formal(self) -> formal::Json {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Duration(pub i64);
 
+#[verus_verify]
 impl Duration {
     /// So many seconds; as many as fit where that is too many.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            i64::MIN <= of * 1_000_000_000 <= i64::MAX ==> r.0 == of * 1_000_000_000,
+            of * 1_000_000_000 > i64::MAX ==> r.0 == i64::MAX,
+            of * 1_000_000_000 < i64::MIN ==> r.0 == i64::MIN,
+    )]
     pub const fn seconds(of: i64) -> Self {
-        Self(of.saturating_mul(1_000_000_000))
+        match of.checked_mul(1_000_000_000) {
+            Some(n) => Self(n),
+            None if of < 0 => Self(i64::MIN),
+            None => Self(i64::MAX),
+        }
     }
-}
 
-#[verus_verify]
-impl Duration {
     /// As a module writes it: `1h30m`.
     #[must_use]
     #[verus_spec(r =>
@@ -528,6 +546,8 @@ impl<T: Value> Choice<T> {
     }
 }
 impl<T: Value> std::convert::From<T> for Choice<T> {
+    // unproved(library): a contract of `from` is the trait's to give, so what is
+    // proved writes `Choice::of`, which this is.
     fn from(value: T) -> Self {
         Self::of(value)
     }
@@ -2006,26 +2026,45 @@ pub open spec fn says(self) -> Seq<(Seq<char>, formal::Json)> {
 }
 
 /// An order: its keys.
+#[verus_verify]
 #[derive(Default)]
 pub struct Order(pub Vec<(Term, Choice<Dir>, Choice<Place>)>);
+#[verus_verify]
 impl Value for Order {
+    #[rustfmt::skip]
+    verus! {
+
+open spec fn formal(self) -> formal::Json {
+    formal::Json::List(self.0@.map_values(|k: (Term, Choice<Dir>, Choice<Place>)| order_key(k)))
+}
+
+} // verus!
+    #[verus_spec]
     fn json(self) -> Json {
-        list(
-            self.0
-                .into_iter()
-                .map(|(by, dir, missing)| {
-                    object(vec![
-                        ("by", by.0),
-                        ("dir", dir.json()),
-                        ("missing", missing.json()),
-                    ])
-                })
-                .collect(),
-        )
+        proof_decl! { let ghost keys = self.0@; }
+        let mut out: Vec<Json> = Vec::with_capacity(self.0.len());
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                iter.seq() == keys,
+                out@.len() == iter.index(),
+                forall|i: int| 0 <= i < out@.len() ==> json(#[trigger] out@[i]) == order_key(keys[i]),
+        ))]
+        for (by, dir, missing) in self.0 {
+            let one = vec![
+                ("by", by.0),
+                ("dir", dir.json()),
+                ("missing", missing.json()),
+            ];
+            proof! { assert(written(one@) =~= order_key((by, dir, missing))->Object_0); }
+            out.push(object(one));
+        }
+        proof! { assert(listed(out@)->List_0 =~= keys.map_values(|k: (Term, Choice<Dir>, Choice<Place>)| order_key(k))); }
+        list(out)
     }
 }
 
 /// What puts rows together, and what a row does that lacks a key.
+#[verus_verify]
 pub enum Keys<T> {
     /// Nothing: every row is with every other.
     None,
@@ -2033,48 +2072,160 @@ pub enum Keys<T> {
     By(Vec<T>, Choice<MissingKey>, Option<Choice<ListKey>>),
 }
 
+#[verus_verify]
 impl<T> Keys<T> {
+    #[rustfmt::skip]
+    verus! {
+
+/// The keys.
+pub open spec fn of(self) -> Seq<T> {
+    match self {
+        Self::None => Seq::empty(),
+        Self::By(of, _, _) => of@,
+    }
+}
+
+/// What the node says beside them: nothing when there are none.
+pub open spec fn options(self) -> Seq<(Seq<char>, formal::Json)> {
+    match self {
+        Self::None => Seq::empty(),
+        Self::By(_, missing, None) => seq![("missing_key"@, missing.formal())],
+        Self::By(_, missing, Some(list)) => seq![
+            ("missing_key"@, missing.formal()),
+            ("list_key"@, list.formal()),
+        ],
+    }
+}
+
+} // verus!
     /// These keys, a list being one value.
+    #[verus_spec(r =>
+        ensures
+            r.of() == of@,
+            r.options() == if of@.len() == 0 {
+                Seq::<(Seq<char>, formal::Json)>::empty()
+            } else {
+                seq![("missing_key"@, missing.chosen())]
+            },
+    )]
     pub fn by(of: Vec<T>, missing: impl Chosen<MissingKey>) -> Self {
         if of.is_empty() {
+            proof! { assert(of@ =~= Seq::empty()); }
             Self::None
         } else {
             Self::By(of, missing.choice(), None)
         }
     }
 
-    fn put(self, key: &str, node: Plan, json: impl Fn(Vec<T>) -> Json) -> Plan {
+    /// The keys, and what a node says beside them.
+    #[verus_spec(r =>
+        ensures
+            r.0@ =~= self.of(),
+            r.1.says() == self.options(),
+    )]
+    fn apart(self) -> (Vec<T>, KeyOptions) {
         match self {
-            Self::None => node.with(key, json(Vec::new())),
-            Self::By(of, missing, list) => {
-                let node = node.with(key, json(of)).with("missing_key", missing);
-                match list {
-                    Some(list) => node.with("list_key", list),
-                    None => node,
-                }
+            Self::None => (Vec::new(), KeyOptions(None)),
+            Self::By(of, missing, list) => (of, KeyOptions(Some((missing, list)))),
+        }
+    }
+}
+
+/// What a node with keys says of one that is missing, or is a list.
+#[verus_verify]
+struct KeyOptions(Option<(Choice<MissingKey>, Option<Choice<ListKey>>)>);
+
+#[verus_verify]
+impl KeyOptions {
+    #[rustfmt::skip]
+    verus! {
+
+spec fn says(self) -> Seq<(Seq<char>, formal::Json)> {
+    match self.0 {
+        None => Seq::empty(),
+        Some((missing, None)) => seq![("missing_key"@, missing.formal())],
+        Some((missing, Some(list))) => seq![
+            ("missing_key"@, missing.formal()),
+            ("list_key"@, list.formal()),
+        ],
+    }
+}
+
+} // verus!
+    #[verus_spec(r =>
+        ensures
+            adds(node.formal(), r.formal(), self.says()),
+    )]
+    fn put(self, node: Plan) -> Plan {
+        match self.0 {
+            None => {
+                proof! { lemma_adds_none(node.formal()); }
+                node
+            }
+            Some((missing, None)) => node.with("missing_key", missing),
+            Some((missing, Some(list))) => {
+                proof_decl! { let ghost (m, l) = (missing.formal(), list.formal()); }
+                let one = node.with("missing_key", missing);
+                let two = one.with("list_key", list);
+                proof! { lemma_adds_two(node.formal(), one.formal(), two.formal(), ("missing_key"@, m), ("list_key"@, l)); }
+                two
             }
         }
     }
 }
 
 /// Which rows of a partition an aggregate of a `window` reads.
+#[verus_verify]
 pub enum Frame {
     /// All of them.
     All,
     /// From a distance to another; `None` has no limit.
     Rows(Option<i64>, Option<i64>),
 }
+#[verus_verify]
 impl Value for Frame {
+    #[rustfmt::skip]
+    verus! {
+
+open spec fn formal(self) -> formal::Json {
+    match self {
+        Self::All => formal::Json::Str("all"@),
+        Self::Rows(from, to) => formal::Json::Object(
+            seq![("rows"@, formal::Json::List(seq![edge(from), edge(to)]))],
+        ),
+    }
+}
+
+} // verus!
+    #[verus_spec]
     fn json(self) -> Json {
-        let edge = |of: Option<i64>| of.map_or_else(|| made(Is::Null), int);
         match self {
             Self::All => text("all"),
-            Self::Rows(from, to) => object(vec![("rows", list(vec![edge(from), edge(to)]))]),
+            Self::Rows(from, to) => {
+                let ends = vec![far(from), far(to)];
+                proof! { assert(listed(ends@)->List_0 =~= seq![edge(from), edge(to)]); }
+                let rows = vec![("rows", list(ends))];
+                proof! { assert(written(rows@) =~= self.formal()->Object_0); }
+                object(rows)
+            }
         }
     }
 }
 
+/// The end of a frame.
+#[verus_spec(r =>
+    ensures
+        json(r) == edge(of),
+)]
+fn far(of: Option<i64>) -> Json {
+    match of {
+        Some(n) => int(n),
+        None => made(Is::Null),
+    }
+}
+
 /// The window a source reads, where the query sets it.
+#[verus_verify]
 pub enum Reach {
     /// Everything that has arrived.
     All,
@@ -2082,7 +2233,26 @@ pub enum Reach {
     Between(Term, Term),
 }
 
+#[verus_verify]
+impl Reach {
+    #[rustfmt::skip]
+    verus! {
+
+/// What a source says of it.
+pub open spec fn says(self) -> formal::Json {
+    match self {
+        Self::All => formal::Json::Str("all"@),
+        Self::Between(from, to) => formal::Json::Object(
+            seq![("from"@, from.formal()), ("to"@, to.formal())],
+        ),
+    }
+}
+
+} // verus!
+}
+
 /// What a `fill` adds.
+#[verus_verify]
 pub struct Fill {
     /// The columns whose combinations are filled.
     pub keys: Vec<String>,
@@ -2101,6 +2271,7 @@ pub struct Fill {
 }
 
 /// What a `sequence` takes beside its steps.
+#[verus_verify]
 pub struct Sequence {
     /// The order rows are read in; its first key is a time.
     pub order: Order,
@@ -2114,14 +2285,41 @@ pub struct Sequence {
     pub missing_key: Option<Choice<MissingKey>>,
 }
 
+#[verus_spec(r =>
+    ensures
+        json(r) == each(of@),
+)]
 fn plans(of: Vec<Plan>) -> Json {
-    list(of.into_iter().map(Value::json).collect())
+    all(of)
+}
+
+/// Pairs of names.
+#[verus_spec(r =>
+    ensures
+        json(r) == each_two(of@),
+)]
+fn twos(of: Vec<(String, String)>) -> Json {
+    let mut out: Vec<Json> = Vec::with_capacity(of.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == of@,
+            out@.len() == iter.index(),
+            forall|i: int| 0 <= i < out@.len() ==> json(#[trigger] out@[i]) == two(of@[i]),
+    ))]
+    for (from, to) in of {
+        let one = vec![text(&from), text(&to)];
+        proof! { assert(listed(one@)->List_0 =~= two((from, to))->List_0); }
+        out.push(list(one));
+    }
+    proof! { assert(listed(out@)->List_0 =~= each_two(of@)->List_0); }
+    list(out)
 }
 
 /// A node of a plan with its members.
 #[verus_spec(r =>
     ensures
         r.formal() == node_json(name@, written(of@)),
+        is_node(r.formal(), name@, written(of@)),
 )]
 fn node<'n>(name: &str, of: Vec<(&'n str, Json)>) -> Plan {
     let mut members: Vec<(&'n str, Json)> = vec![("node", text(name))];
@@ -2225,77 +2423,140 @@ impl Plan {
     }
 }
 
+#[verus_verify]
 impl Plan {
     /// A source reads by another clock.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            adds(self.formal(), r.formal(), seq![("clock"@, clock.chosen())]),
+    )]
     pub fn clock(self, clock: impl Chosen<Clock>) -> Self {
         self.with("clock", clock.choice())
     }
 
     /// A source reads another window than the run's.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            adds(self.formal(), r.formal(), seq![("window"@, reach.says())]),
+    )]
     pub fn window_of(self, reach: Reach) -> Self {
         match reach {
             Reach::All => self.with("window", "all"),
             Reach::Between(from, to) => {
-                self.with("window", object(vec![("from", from.0), ("to", to.0)]))
+                let ends = vec![("from", from.0), ("to", to.0)];
+                proof! { assert(written(ends@) =~= reach.says()->Object_0); }
+                self.with("window", object(ends))
             }
         }
     }
 
     /// A table of the environment.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(r.formal(), "reference"@, seq![("name"@, formal::Json::Str(name@)), ("columns"@, each(columns@))]),
+    )]
     pub fn reference(name: &str, columns: Vec<String>) -> Self {
-        node(
-            "reference",
-            vec![("name", text(name)), ("columns", names(columns))],
-        )
+        let members = vec![("name", text(name)), ("columns", names(columns))];
+        proof! { assert(written(members@) =~= seq![("name"@, formal::Json::Str(name@)), ("columns"@, each(columns@))]); }
+        node("reference", members)
     }
 
     /// The alerts a rule raised.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(r.formal(), "alerts"@, seq![("rule"@, formal::Json::Str(rule@))]),
+    )]
     pub fn alerts(rule: &str) -> Self {
-        node("alerts", vec![("rule", text(rule))])
+        let members = vec![("rule", text(rule))];
+        proof! { assert(written(members@) =~= seq![("rule"@, formal::Json::Str(rule@))]); }
+        node("alerts", members)
     }
 
     /// The rows the query writes.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(r.formal(), "values"@, seq![("columns"@, each(columns@)), ("rows"@, each_row(rows@))]),
+    )]
     pub fn values(columns: Vec<String>, rows: Vec<Vec<Term>>) -> Self {
-        node(
-            "values",
-            vec![
-                ("columns", names(columns)),
-                ("rows", list(rows.into_iter().map(terms).collect())),
-            ],
-        )
+        let mut all: Vec<Json> = Vec::with_capacity(rows.len());
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                iter.seq() == rows@,
+                all@.len() == iter.index(),
+                forall|i: int| 0 <= i < all@.len() ==> json(#[trigger] all@[i]) == each(rows@[i]@),
+        ))]
+        for row in rows {
+            all.push(terms(row));
+        }
+        proof! { assert(listed(all@)->List_0 =~= each_row(rows@)->List_0); }
+        let members = vec![("columns", names(columns)), ("rows", list(all))];
+        proof! { assert(written(members@) =~= seq![("columns"@, each(columns@)), ("rows"@, each_row(rows@))]); }
+        node("values", members)
     }
 
     /// A plan by its name.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(r.formal(), "ref"@, seq![("plan"@, formal::Json::Str(plan@))]),
+    )]
     pub fn named(plan: &str) -> Self {
-        node("ref", vec![("plan", text(plan))])
+        let members = vec![("plan", text(plan))];
+        proof! { assert(written(members@) =~= seq![("plan"@, formal::Json::Str(plan@))]); }
+        node("ref", members)
     }
 
     /// Each row with new columns beside its own.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(r.formal(), "map"@, seq![("input"@, self.formal()), ("set"@, each_pair(set@))]),
+    )]
     pub fn map(self, set: Vec<(String, Term)>) -> Self {
-        node("map", vec![("input", self.0), ("set", pairs(set))])
+        let members = vec![("input", self.0), ("set", pairs(set))];
+        proof! { assert(written(members@) =~= seq![("input"@, self.formal()), ("set"@, each_pair(set@))]); }
+        node("map", members)
     }
 
     /// Each row with new columns and only these of its own.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(r.formal(), "map"@, seq![("input"@, self.formal()), ("set"@, each_pair(set@)), ("keep"@, each(keep@))]),
+    )]
     pub fn project(self, set: Vec<(String, Term)>, keep: Vec<String>) -> Self {
-        self.map(set).with("keep", names(keep))
+        proof_decl! { let ghost (of, more) = (seq![("input"@, self.formal()), ("set"@, each_pair(set@))], each(keep@)); }
+        let map = self.map(set);
+        let r = map.with("keep", names(keep));
+        proof! { assert(of + seq![("keep"@, more)] =~= seq![of[0], of[1], ("keep"@, more)]); }
+        r
     }
 
     /// Each row without some of its columns.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(r.formal(), "map"@, seq![("input"@, self.formal()), ("set"@, each_pair(Seq::empty())), ("drop"@, each(drop@))]),
+    )]
     pub fn without(self, drop: Vec<String>) -> Self {
-        self.map(Vec::new()).with("drop", names(drop))
+        proof_decl! { let ghost (of, more) = (seq![("input"@, self.formal()), ("set"@, each_pair(Seq::empty()))], each(drop@)); }
+        let map = self.map(Vec::new());
+        let r = map.with("drop", names(drop));
+        proof! { assert(of + seq![("drop"@, more)] =~= seq![of[0], of[1], ("drop"@, more)]); }
+        r
     }
 
     /// A row for each element of its list columns, given as column and new name.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(r.formal(), "expand"@, seq![("input"@, self.formal()), ("columns"@, each_two(columns@)), ("missing"@, missing.chosen()), ("empty"@, empty.chosen()), ("maps"@, maps.formal())]),
+    )]
     pub fn expand(
         self,
         columns: Vec<(String, String)>,
@@ -2303,24 +2564,23 @@ impl Plan {
         empty: impl Chosen<DropKeep>,
         maps: Maps,
     ) -> Self {
-        let columns = columns
-            .iter()
-            .map(|(of, name)| list(vec![text(of), text(name)]))
-            .collect();
-        node(
-            "expand",
-            vec![
-                ("input", self.0),
-                ("columns", list(columns)),
-                ("missing", missing.choice().json()),
-                ("empty", empty.choice().json()),
-                ("maps", maps.json()),
-            ],
-        )
+        let members = vec![
+            ("input", self.0),
+            ("columns", twos(columns)),
+            ("missing", missing.choice().json()),
+            ("empty", empty.choice().json()),
+            ("maps", maps.json()),
+        ];
+        proof! { assert(written(members@) =~= seq![("input"@, self.formal()), ("columns"@, each_two(columns@)), ("missing"@, missing.chosen()), ("empty"@, empty.chosen()), ("maps"@, maps.formal())]); }
+        node("expand", members)
     }
 
     /// A row for each window that holds its time.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(r.formal(), "hop"@, seq![("input"@, self.formal()), ("time"@, time.formal()), ("size"@, size.formal()), ("step"@, step.formal()), ("as"@, formal::Json::List(seq![formal::Json::Str(start@), formal::Json::Str(end@)]))]),
+    )]
     pub fn hop(
         self,
         time: Term,
@@ -2329,50 +2589,94 @@ impl Plan {
         start: &str,
         end: &str,
     ) -> Self {
-        node(
-            "hop",
-            vec![
-                ("input", self.0),
-                ("time", time.0),
-                ("size", size.json()),
-                ("step", step.json()),
-                ("as", list(vec![text(start), text(end)])),
-            ],
-        )
+        let ends = vec![text(start), text(end)];
+        proof! { assert(listed(ends@)->List_0 =~= seq![formal::Json::Str(start@), formal::Json::Str(end@)]); }
+        let members = vec![
+            ("input", self.0),
+            ("time", time.0),
+            ("size", size.json()),
+            ("step", step.json()),
+            ("as", list(ends)),
+        ];
+        proof! { assert(written(members@) =~= seq![("input"@, self.formal()), ("time"@, time.formal()), ("size"@, size.formal()), ("step"@, step.formal()), ("as"@, formal::Json::List(seq![formal::Json::Str(start@), formal::Json::Str(end@)]))]); }
+        node("hop", members)
     }
 
     /// Every row of every table.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(r.formal(), "union"@, seq![("inputs"@, each(of@))]),
+    )]
     pub fn union(of: Vec<Self>) -> Self {
-        node("union", vec![("inputs", plans(of))])
+        let members = vec![("inputs", plans(of))];
+        proof! { assert(written(members@) =~= seq![("inputs"@, each(of@))]); }
+        node("union", members)
     }
 
     /// A row for each combination of keys. `on_empty` says whether no rows
     /// still give one when there are no keys.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(
+                r.formal(),
+                "group"@,
+                seq![("input"@, self.formal()), ("keys"@, each_pair(keys.of()))] + keys.options()
+                    + seq![("aggs"@, each(aggs@))] + if keys is None {
+                    seq![("on_empty"@, on_empty.chosen())]
+                } else {
+                    Seq::empty()
+                },
+            ),
+    )]
     pub fn group(
         self,
         keys: Keys<(String, Term)>,
         aggs: Vec<Aggregate>,
         on_empty: impl Chosen<OnEmpty>,
     ) -> Self {
-        let on_empty = matches!(keys, Keys::None).then(|| on_empty.choice());
-        let of = keys.put("keys", node("group", vec![("input", self.0)]), pairs);
-        let of = of.with("aggs", list(aggs.into_iter().map(Value::json).collect()));
-        match on_empty {
-            Some(on_empty) => of.with("on_empty", on_empty),
-            None => of,
+        let alone = matches!(keys, Keys::None);
+        proof_decl! { let ghost given = keys; }
+        let (keys, options) = keys.apart();
+        let members = vec![("input", self.0), ("keys", pairs(keys))];
+        proof! { assert(written(members@) =~= seq![("input"@, self.formal()), ("keys"@, each_pair(given.of()))]); }
+        let of = options.put(node("group", members)).with("aggs", all(aggs));
+        if alone {
+            of.with("on_empty", on_empty.choice())
+        } else {
+            proof! { lemma_adds_none(of.formal()); }
+            of
         }
     }
 
     /// A `group` with a limit on its groups, and what those past it do.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            adds(self.formal(), r.formal(), seq![("max_groups"@, groups.formal()), ("past"@, past.chosen())]),
+    )]
     pub fn at_most(self, groups: Limit<u32>, past: impl Chosen<PastGroups>) -> Self {
-        self.with("max_groups", groups).with("past", past.choice())
+        proof_decl! { let ghost (before, a, b) = (self.formal(), groups.formal(), past.chosen()); }
+        let one = self.with("max_groups", groups);
+        let two = one.with("past", past.choice());
+        proof! { lemma_adds_two(before, one.formal(), two.formal(), ("max_groups"@, a), ("past"@, b)); }
+        two
     }
 
     /// Each row with aggregates over its frame.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(
+                r.formal(),
+                "window"@,
+                seq![("input"@, self.formal()), ("partition"@, each(partition.of()))]
+                    + partition.options() + seq![("order"@, order.chosen())] + seq![
+                    ("frame"@, frame.formal()),
+                ] + seq![("aggs"@, each(aggs@))],
+            ),
+    )]
     pub fn window(
         self,
         partition: Keys<Term>,
@@ -2380,15 +2684,30 @@ impl Plan {
         frame: Frame,
         aggs: Vec<Aggregate>,
     ) -> Self {
-        partition
-            .put("partition", node("window", vec![("input", self.0)]), terms)
+        proof_decl! { let ghost given = partition; }
+        let (keys, options) = partition.apart();
+        let members = vec![("input", self.0), ("partition", terms(keys))];
+        proof! { assert(written(members@) =~= seq![("input"@, self.formal()), ("partition"@, each(given.of()))]); }
+        options
+            .put(node("window", members))
             .with("order", order.choice())
             .with("frame", frame)
-            .with("aggs", list(aggs.into_iter().map(Value::json).collect()))
+            .with("aggs", all(aggs))
     }
 
     /// Rows that update a state, those output for which `emit` is true.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(
+                r.formal(),
+                "scan"@,
+                seq![("input"@, self.formal()), ("partition"@, each(partition.of()))]
+                    + partition.options() + seq![("order"@, order.chosen())] + seq![
+                    ("state"@, each_pair(state@)),
+                ] + seq![("steps"@, each_update(steps@))] + seq![("emit"@, emit.formal())],
+            ),
+    )]
     pub fn scan(
         self,
         partition: Keys<Term>,
@@ -2397,175 +2716,350 @@ impl Plan {
         steps: Vec<(Predicate, Vec<(String, Term)>)>,
         emit: Predicate,
     ) -> Self {
-        let steps = steps
-            .into_iter()
-            .map(|(when, set)| object(vec![("when", when.0), ("set", pairs(set))]))
-            .collect();
-        partition
-            .put("partition", node("scan", vec![("input", self.0)]), terms)
+        proof_decl! { let ghost given = partition; }
+        let mut updates: Vec<Json> = Vec::with_capacity(steps.len());
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                iter.seq() == steps@,
+                updates@.len() == iter.index(),
+                forall|i: int| 0 <= i < updates@.len() ==> json(#[trigger] updates@[i]) == update(steps@[i]),
+        ))]
+        for (when, set) in steps {
+            let one = vec![("when", when.0), ("set", pairs(set))];
+            proof! { assert(written(one@) =~= update((when, set))->Object_0); }
+            updates.push(object(one));
+        }
+        proof! { assert(listed(updates@)->List_0 =~= each_update(steps@)->List_0); }
+        let (keys, options) = partition.apart();
+        let members = vec![("input", self.0), ("partition", terms(keys))];
+        proof! { assert(written(members@) =~= seq![("input"@, self.formal()), ("partition"@, each(given.of()))]); }
+        options
+            .put(node("scan", members))
             .with("order", order.choice())
             .with("state", pairs(state))
-            .with("steps", list(steps))
+            .with("steps", list(updates))
             .with("emit", emit)
     }
 
     /// The rows, and one for every point that has none.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(
+                r.formal(),
+                "fill"@,
+                seq![("input"@, self.formal()), ("keys"@, each(of.keys@)), ("axis"@, formal::Json::Str(of.axis@)), ("from"@, of.from.formal()), ("to"@, of.to.formal()), ("step"@, json(of.step)), ("set"@, each_pair(of.set@))] + if of.keys@.len() == 0 {
+                    seq![("on_empty"@, of.on_empty.formal())]
+                } else {
+                    Seq::empty()
+                },
+            ),
+    )]
     pub fn fill(self, of: Fill) -> Self {
         let alone = of.keys.is_empty();
-        let plan = node(
-            "fill",
-            vec![
-                ("input", self.0),
-                ("keys", names(of.keys)),
-                ("axis", text(&of.axis)),
-                ("from", of.from.0),
-                ("to", of.to.0),
-                ("step", of.step),
-                ("set", pairs(of.set)),
-            ],
-        );
+        let members = vec![
+            ("input", self.0),
+            ("keys", names(of.keys)),
+            ("axis", text(&of.axis)),
+            ("from", of.from.0),
+            ("to", of.to.0),
+            ("step", of.step),
+            ("set", pairs(of.set)),
+        ];
+        proof! { assert(written(members@) =~= seq![("input"@, self.formal()), ("keys"@, each(of.keys@)), ("axis"@, formal::Json::Str(of.axis@)), ("from"@, of.from.formal()), ("to"@, of.to.formal()), ("step"@, json(of.step)), ("set"@, each_pair(of.set@))]); }
+        let plan = node("fill", members);
         if alone {
             plan.with("on_empty", of.on_empty)
         } else {
+            proof! { lemma_adds_none(plan.formal()); }
             plan
         }
     }
 
     /// The first rows of each group, in an order. With none the engine picks.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(
+                r.formal(),
+                "keep"@,
+                seq![("input"@, self.formal()), ("n"@, n.formal()), ("per"@, each(per.of()))]
+                    + per.options() + seq![("order"@, order.chosen())],
+            ),
+    )]
     pub fn keep(self, n: Limit<u32>, per: Keys<Term>, order: impl Chosen<Order>) -> Self {
-        per.put(
-            "per",
-            node("keep", vec![("input", self.0), ("n", n.json())]),
-            terms,
-        )
-        .with("order", order.choice())
+        proof_decl! { let ghost given = per; }
+        let (keys, options) = per.apart();
+        let members = vec![("input", self.0), ("n", n.json()), ("per", terms(keys))];
+        proof! {
+            assert(written(members@) =~= seq![("input"@, self.formal()), ("n"@, n.formal()), ("per"@, each(given.of()))]);
+        }
+        options
+            .put(node("keep", members))
+            .with("order", order.choice())
     }
 
     /// What a `keep` does with the rows past its number.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            adds(self.formal(), r.formal(), seq![("past"@, what.chosen())]),
+    )]
     pub fn past(self, what: impl Chosen<PastKeep>) -> Self {
         self.with("past", what.choice())
     }
 
     /// A `keep` lets every row stay that is tied with the last.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            adds(self.formal(), r.formal(), seq![("ties"@, what.formal())]),
+    )]
     pub fn ties(self, what: KeepTies) -> Self {
         self.with("ties", what)
     }
 
     /// Pairs of rows with equal keys.
     #[must_use]
-    pub fn join(kind: JoinKind, left: Self, right: Self, on: Keys<(Term, Term)>) -> Self {
-        on.put(
-            "on",
-            node(
-                "join",
-                vec![("kind", kind.json()), ("left", left.0), ("right", right.0)],
+    #[verus_spec(r =>
+        ensures
+            is_node(
+                r.formal(),
+                "join"@,
+                seq![
+                    ("kind"@, kind.formal()),
+                    ("left"@, left.formal()),
+                    ("right"@, right.formal()),
+                    ("on"@, each_equal(on.of())),
+                ] + on.options(),
             ),
-            |of| {
-                list(
-                    of.into_iter()
-                        .map(|(left, right)| list(vec![left.0, right.0]))
-                        .collect(),
-                )
-            },
-        )
+    )]
+    pub fn join(kind: JoinKind, left: Self, right: Self, on: Keys<(Term, Term)>) -> Self {
+        proof_decl! { let ghost given = on; }
+        let (keys, options) = on.apart();
+        let mut both: Vec<Json> = Vec::with_capacity(keys.len());
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                iter.seq() == keys@,
+                both@.len() == iter.index(),
+                forall|i: int| 0 <= i < both@.len() ==> json(#[trigger] both@[i]) == equal(keys@[i]),
+        ))]
+        for (a, b) in keys {
+            let one = vec![a.0, b.0];
+            proof! { assert(listed(one@)->List_0 =~= equal((a, b))->List_0); }
+            both.push(list(one));
+        }
+        proof! { assert(listed(both@)->List_0 =~= each_equal(given.of())->List_0); }
+        let members = vec![
+            ("kind", kind.json()),
+            ("left", left.0),
+            ("right", right.0),
+            ("on", list(both)),
+        ];
+        proof! {
+            assert(written(members@) =~= seq![
+                ("kind"@, kind.formal()),
+                ("left"@, left.formal()),
+                ("right"@, right.formal()),
+                ("on"@, each_equal(given.of())),
+            ]);
+        }
+        options.put(node("join", members))
     }
 
     /// New names for columns of a join's right side.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            adds(self.formal(), r.formal(), seq![("names"@, by_name(names@))]),
+    )]
     pub fn renamed(self, names: Vec<(String, String)>) -> Self {
-        self.with(
-            "names",
-            object(
-                names
-                    .iter()
-                    .map(|(old, new)| (old.as_str(), text(new)))
-                    .collect(),
-            ),
-        )
+        let mut all: Vec<(&str, Json)> = Vec::with_capacity(names.len());
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                iter.seq() == names@.map_values(|n: (String, String)| &n),
+                all@.len() == iter.index(),
+                forall|i: int| 0 <= i < all@.len() ==> #[trigger] written(all@)[i] == (
+                    names@[i].0@,
+                    formal::Json::Str(names@[i].1@),
+                ),
+        ))]
+        for one in &names {
+            proof_decl! { let ghost before = all@; }
+            all.push((one.0.as_str(), text(&one.1)));
+            proof! { assert forall|i: int| 0 <= i < before.len() implies #[trigger] written(all@)[i] == written(before)[i] by {} }
+        }
+        proof! { assert(written(all@) =~= by_name(names@)->Object_0); }
+        self.with("names", object(all))
     }
 
     /// Whose value stays when a column is on both sides of a join.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            adds(self.formal(), r.formal(), seq![("clash"@, whose.chosen())]),
+    )]
     pub fn clash(self, whose: impl Chosen<Clash>) -> Self {
         self.with("clash", whose.choice())
     }
 
     /// A row for each time the steps happen in their order.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(
+                r.formal(),
+                "sequence"@,
+                seq![
+                    ("steps"@, each(steps@)),
+                    ("order"@, of.order.formal()),
+                    ("ties"@, of.ties.formal()),
+                    ("pick"@, of.pick.formal()),
+                ] + match of.within {
+                    Some((within, edge)) => seq![("within"@, within.formal()), ("edge"@, edge.formal())],
+                    None => seq![("within"@, formal::Json::Null)],
+                } + match of.missing_key {
+                    Some(missing) => seq![("missing_key"@, missing.formal())],
+                    None => Seq::empty(),
+                },
+            ),
+    )]
     pub fn sequence(steps: Vec<Step>, of: Sequence) -> Self {
-        let plan = node(
-            "sequence",
-            vec![
-                ("steps", list(steps.into_iter().map(Value::json).collect())),
-                ("order", of.order.json()),
-                ("ties", of.ties.json()),
-                ("pick", of.pick.json()),
-            ],
-        );
+        let members = vec![
+            ("steps", all(steps)),
+            ("order", of.order.json()),
+            ("ties", of.ties.json()),
+            ("pick", of.pick.json()),
+        ];
+        proof! {
+            assert(written(members@) =~= seq![
+                ("steps"@, each(steps@)),
+                ("order"@, of.order.formal()),
+                ("ties"@, of.ties.formal()),
+                ("pick"@, of.pick.formal()),
+            ]);
+        }
+        let plan = node("sequence", members);
         let plan = match of.within {
-            Some((within, edge)) => plan.with("within", within).with("edge", edge),
+            Some((within, edge)) => {
+                proof_decl! { let ghost (before, w, e) = (plan.formal(), within.formal(), edge.formal()); }
+                let one = plan.with("within", within);
+                let two = one.with("edge", edge);
+                proof! { lemma_adds_two(before, one.formal(), two.formal(), ("within"@, w), ("edge"@, e)); }
+                two
+            }
             None => plan.with("within", made(Is::Null)),
         };
         match of.missing_key {
             Some(missing) => plan.with("missing_key", missing),
-            None => plan,
+            None => {
+                proof! { lemma_adds_none(plan.formal()); }
+                plan
+            }
         }
     }
 
     /// The inner plan's rows for each row; with `left`, a row without any stays.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(r.formal(), "apply"@, seq![("input"@, self.formal()), ("params"@, each_pair(params@)), ("plan"@, plan.formal()), ("kind"@, (if left { JoinKind::Left } else { JoinKind::Inner }).formal())]),
+    )]
     pub fn apply(self, params: Vec<(String, Term)>, plan: Self, left: bool) -> Self {
-        node(
-            "apply",
-            vec![
-                ("input", self.0),
-                ("params", pairs(params)),
-                ("plan", plan.0),
-                ("kind", text(if left { "left" } else { "inner" })),
-            ],
-        )
+        let kind = if left {
+            JoinKind::Left
+        } else {
+            JoinKind::Inner
+        };
+        let members = vec![
+            ("input", self.0),
+            ("params", pairs(params)),
+            ("plan", plan.0),
+            ("kind", kind.json()),
+        ];
+        proof! { assert(written(members@) =~= seq![("input"@, self.formal()), ("params"@, each_pair(params@)), ("plan"@, plan.formal()), ("kind"@, (if left { JoinKind::Left } else { JoinKind::Inner }).formal())]); }
+        node("apply", members)
     }
 
     /// The most rows an `apply` runs for, and what the others do.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            adds(self.formal(), r.formal(), seq![("max"@, max.formal()), ("past"@, past.chosen())]),
+    )]
     pub fn runs(self, max: Limit<u32>, past: impl Chosen<PastApply>) -> Self {
-        self.with("max", max).with("past", past.choice())
+        proof_decl! { let ghost (before, a, b) = (self.formal(), max.formal(), past.chosen()); }
+        let one = self.with("max", max);
+        let two = one.with("past", past.choice());
+        proof! { lemma_adds_two(before, one.formal(), two.formal(), ("max"@, a), ("past"@, b)); }
+        two
     }
 
     /// A stage nobody can compute, over its inputs.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.formal() is Object,
+            forall|k: Seq<char>| #[trigger] get(r.formal(), k) == member(
+                of.says().insert(0, ("node"@, formal::Json::Str("box"@))).insert(2, ("inputs"@, each(inputs@))).push(("rows"@, rows.formal())),
+                k,
+            ),
+    )]
     pub fn boxed(of: Boxed, inputs: Vec<Self>, rows: BoxRows) -> Self {
+        proof_decl! { let ghost says = of.says(); }
         let mut members = of.members();
         // `explain` prints them in this order: the box, and then what is in it.
         members.insert(0, ("node", text("box")));
         members.insert(2, ("inputs", plans(inputs)));
-        Self(object(members)).with("rows", rows)
+        proof! {
+            assert(written(members@) =~= says.insert(0, ("node"@, formal::Json::Str("box"@))).insert(2, ("inputs"@, each(inputs@))));
+        }
+        proof_decl! { let ghost (all, last) = (written(members@), rows.formal()); }
+        let own = Self(object(members));
+        let r = own.with("rows", rows);
+        proof! {
+            assert forall|k: Seq<char>| #[trigger] get(r.formal(), k) == member(all.push(("rows"@, last)), k) by {
+                assert(all.push(("rows"@, last)).drop_last() =~= all);
+            }
+        }
+        r
     }
 
     /// The columns a box adds or changes.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            adds(self.formal(), r.formal(), seq![("sets"@, each(columns@))]),
+    )]
     pub fn sets(self, columns: Vec<String>) -> Self {
         self.with("sets", names(columns))
     }
 
     /// The rows, which are also sent elsewhere.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(r.formal(), "write"@, seq![("input"@, self.formal()), ("target"@, formal::Json::Str(target@))]),
+    )]
     pub fn write(self, target: &str) -> Self {
-        node("write", vec![("input", self.0), ("target", text(target))])
+        let members = vec![("input", self.0), ("target", text(target))];
+        proof! { assert(written(members@) =~= seq![("input"@, self.formal()), ("target"@, formal::Json::Str(target@))]); }
+        node("write", members)
     }
 
     /// The query does not write this filter: who does.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            adds(self.formal(), r.formal(), seq![("from"@, who.formal())]),
+    )]
     pub fn from(self, who: From) -> Self {
         self.with("from", who)
     }
 }
 
 /// Which aggregate, with what the specification requires it to say.
+#[verus_verify]
 pub enum Agg {
     /// How many rows.
     Rows,
@@ -2607,18 +3101,86 @@ pub enum Agg {
     Lead(Term, u32),
 }
 
-impl Aggregate {
-    /// An aggregate and the column it gives.
-    #[must_use]
-    pub fn new(name: &str, agg: Agg) -> Self {
-        let (word, of, more): (&str, Option<Term>, Vec<(&str, Json)>) = match agg {
-            Agg::Rows => ("count", None, vec![]),
-            Agg::Count(of) => ("count", Some(of), vec![]),
-            Agg::Distinct(of) => ("distinct", Some(of), vec![]),
-            Agg::Sum(of) => ("sum", Some(of), vec![]),
-            Agg::Avg(of) => ("avg", Some(of), vec![]),
-            Agg::Min(of) => ("min", Some(of), vec![]),
-            Agg::Max(of) => ("max", Some(of), vec![]),
+#[verus_verify]
+impl Agg {
+    #[rustfmt::skip]
+    verus! {
+
+/// Its word and its options.
+pub open spec fn says(self) -> (Seq<char>, Seq<(Seq<char>, formal::Json)>) {
+    match self {
+        Self::Rows => ("count"@, Seq::empty()),
+        Self::Count(_) => ("count"@, Seq::empty()),
+        Self::Distinct(_) => ("distinct"@, Seq::empty()),
+        Self::Sum(_) => ("sum"@, Seq::empty()),
+        Self::Avg(_) => ("avg"@, Seq::empty()),
+        Self::Min(_) => ("min"@, Seq::empty()),
+        Self::Max(_) => ("max"@, Seq::empty()),
+        Self::Stdev(_, over, one) => (
+            "stdev"@,
+            seq![("over"@, over.formal()), ("one"@, one.formal())],
+        ),
+        Self::Variance(_, over, one) => (
+            "variance"@,
+            seq![("over"@, over.formal()), ("one"@, one.formal())],
+        ),
+        Self::Percentile(_, p, method) => (
+            "percentile"@,
+            seq![("p"@, json(p)), ("method"@, method.formal())],
+        ),
+        Self::First(_, order) => ("first"@, seq![("order"@, order.formal())]),
+        Self::Last(_, order) => ("last"@, seq![("order"@, order.formal())]),
+        Self::Any(_) => ("any"@, Seq::empty()),
+        Self::List(_) => ("list"@, Seq::empty()),
+        Self::Set(_) => ("set"@, Seq::empty()),
+        Self::RowNumber => ("row_number"@, Seq::empty()),
+        Self::Rank => ("rank"@, Seq::empty()),
+        Self::Lag(_, n) => ("lag"@, seq![("offset"@, n.formal())]),
+        Self::Lead(_, n) => ("lead"@, seq![("offset"@, n.formal())]),
+    }
+}
+
+/// What it reads of each row; none for the row itself.
+pub open spec fn reads(self) -> Option<Term> {
+    match self {
+        Self::Count(of) => Some(of),
+        Self::Distinct(of) => Some(of),
+        Self::Sum(of) => Some(of),
+        Self::Avg(of) => Some(of),
+        Self::Min(of) => Some(of),
+        Self::Max(of) => Some(of),
+        Self::Stdev(of, ..) => Some(of),
+        Self::Variance(of, ..) => Some(of),
+        Self::Percentile(of, ..) => Some(of),
+        Self::First(of, ..) => Some(of),
+        Self::Last(of, ..) => Some(of),
+        Self::Any(of) => Some(of),
+        Self::List(of) => Some(of),
+        Self::Set(of) => Some(of),
+        Self::Lag(of, ..) => Some(of),
+        Self::Lead(of, ..) => Some(of),
+        _ => None,
+    }
+}
+
+} // verus!
+    /// Its word, what it reads and its options.
+    #[verus_spec(r =>
+        ensures
+            r.0@ == self.says().0,
+            r.1 == self.reads(),
+            written(r.2@) == self.says().1,
+    )]
+    fn parts(self) -> (&'static str, Option<Term>, Vec<(&'static str, Json)>) {
+        proof_decl! { let ghost all = self; }
+        let r: (&'static str, Option<Term>, Vec<(&'static str, Json)>) = match self {
+            Agg::Rows => ("count", None, Vec::new()),
+            Agg::Count(of) => ("count", Some(of), Vec::new()),
+            Agg::Distinct(of) => ("distinct", Some(of), Vec::new()),
+            Agg::Sum(of) => ("sum", Some(of), Vec::new()),
+            Agg::Avg(of) => ("avg", Some(of), Vec::new()),
+            Agg::Min(of) => ("min", Some(of), Vec::new()),
+            Agg::Max(of) => ("max", Some(of), Vec::new()),
             Agg::Stdev(of, over, one) => (
                 "stdev",
                 Some(of),
@@ -2636,22 +3198,62 @@ impl Aggregate {
             ),
             Agg::First(of, order) => ("first", Some(of), vec![("order", order.json())]),
             Agg::Last(of, order) => ("last", Some(of), vec![("order", order.json())]),
-            Agg::Any(of) => ("any", Some(of), vec![]),
-            Agg::List(of) => ("list", Some(of), vec![]),
-            Agg::Set(of) => ("set", Some(of), vec![]),
-            Agg::RowNumber => ("row_number", None, vec![]),
-            Agg::Rank => ("rank", None, vec![]),
+            Agg::Any(of) => ("any", Some(of), Vec::new()),
+            Agg::List(of) => ("list", Some(of), Vec::new()),
+            Agg::Set(of) => ("set", Some(of), Vec::new()),
+            Agg::RowNumber => ("row_number", None, Vec::new()),
+            Agg::Rank => ("rank", None, Vec::new()),
             Agg::Lag(of, n) => ("lag", Some(of), vec![("offset", n.json())]),
             Agg::Lead(of, n) => ("lead", Some(of), vec![("offset", n.json())]),
         };
-        let mut members = vec![("name", text(name)), ("agg", text(word))];
-        members.extend(of.map(|t| ("of", t.0)));
-        members.extend(more);
+        proof! { assert(written(r.2@) =~= all.says().1); }
+        r
+    }
+}
+
+#[verus_verify]
+impl Aggregate {
+    /// An aggregate and the column it gives.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.formal() == aggregate_json(name@, agg),
+    )]
+    pub fn new(name: &str, agg: Agg) -> Self {
+        proof_decl! { let ghost given = agg; }
+        let (word, of, more) = agg.parts();
+        let mut members: Vec<(&str, Json)> = vec![("name", text(name)), ("agg", text(word))];
+        if let Some(of) = of {
+            members.push(("of", of.0));
+        }
+        proof_decl! { let ghost first = written(members@); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                iter.seq() == more@,
+                written(members@) == first + written(more@).take(iter.index() as int),
+        ))]
+        for one in more {
+            proof_decl! { let ghost before = written(members@); }
+            proof! {
+                let i = iter.index() as int;
+                assert(written(more@).take(i + 1) =~= written(more@).take(i).push(written(more@)[i]));
+            }
+            members.push(one);
+            proof! { assert(written(members@) =~= before.push((one.0@, json(one.1)))); }
+        }
+        proof! {
+            assert(written(more@).take(more@.len() as int) =~= written(more@));
+            assert(written(members@) =~= aggregate_json(name@, given)->Object_0);
+        }
         Self(object(members))
     }
 
     /// It reads only the rows that meet a predicate.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            put_in(self.formal(), "where"@, meets.formal(), r.formal()),
+    )]
     pub fn only(self, meets: Predicate) -> Self {
         self.with("where", meets)
     }
@@ -2659,30 +3261,78 @@ impl Aggregate {
     /// What its vendor says of an estimate: a key of the specification's and its
     /// value, or nothing at all.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            put_in(
+                self.formal(),
+                "estimate"@,
+                formal::Json::Object(
+                    match says {
+                        Some((key, of)) => seq![(key@, json(of))],
+                        None => Seq::empty(),
+                    },
+                ),
+                r.formal(),
+            ),
+    )]
     pub fn estimate(self, says: Option<(&str, Json)>) -> Self {
-        self.with("estimate", object(says.into_iter().collect()))
+        proof_decl! { let ghost given = says; }
+        let mut of = Vec::new();
+        if let Some(one) = says {
+            of.push(one);
+        }
+        proof! {
+            assert(written(of@) =~= match given {
+                Some((key, of)) => seq![(key@, json(of))],
+                None => Seq::empty(),
+            });
+        }
+        self.with("estimate", object(of))
     }
 }
 
+#[verus_verify]
 impl Step {
     /// A step: its name, its rows and their key.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.formal() == formal::Json::Object(
+                seq![
+                    ("name"@, formal::Json::Str(name@)),
+                    ("input"@, input.formal()),
+                    ("by"@, each(by@)),
+                ],
+            ),
+    )]
     pub fn new(name: &str, input: Plan, by: Vec<Term>) -> Self {
-        Self(object(vec![
-            ("name", text(name)),
-            ("input", input.0),
-            ("by", terms(by)),
-        ]))
+        let members = vec![("name", text(name)), ("input", input.0), ("by", terms(by))];
+        proof! {
+            assert(written(members@) =~= seq![
+                ("name"@, formal::Json::Str(name@)),
+                ("input"@, input.formal()),
+                ("by"@, each(by@)),
+            ]);
+        }
+        Self(object(members))
     }
 
     /// What its row must meet.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            put_in(self.formal(), "where"@, meets.formal(), r.formal()),
+    )]
     pub fn only(self, meets: Predicate) -> Self {
         self.with("where", meets)
     }
 
     /// No such row may be there.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            put_in(self.formal(), "forbid"@, formal::Json::Bool(true), r.formal()),
+    )]
     pub fn forbidden(self) -> Self {
         self.with("forbid", true)
     }
