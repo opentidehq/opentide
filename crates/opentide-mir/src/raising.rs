@@ -388,7 +388,8 @@ fn after_dedup(
                 Dedup::SameEvents(limit) | Dedup::SameValues(_, limit) => span_if(w.env, limit)?,
                 Dedup::Joins(..) => None,
             };
-            compare_raised(w.budget, dedup, all, past, limit, w.times.now)?;
+            let by_events = matches!(dedup, Dedup::SameEvents(_));
+            compare_raised(w.budget, by_events, all, past, limit, w.times.now)?;
             proof_with! { Ghost(formal_rule) }
             let kept = fresh(w, dedup, past, all, waited, limit);
             Ok((None, kept))
@@ -424,6 +425,7 @@ fn after_suppression(
     match &rule.suppression {
         Some((length, by, false)) => {
             let length = span(w.env, length)?;
+            compare_raised(w.budget, false, all, past, Some(length), w.times.now)?;
             proof! { assert(terms_of(by.terms).len() == by.terms@.len()); }
             proof_with! { Ghost(alert_of(*rule)), Ghost(keyed_of(*by)) }
             let r = unsuppressed(w, !by.terms.is_empty(), length, past, all, &of);

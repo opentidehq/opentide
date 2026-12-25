@@ -6,17 +6,18 @@
 
 use vstd::prelude::*;
 
-use opentide_semantics::words::{Case, ListKey, Maps, Quotient};
+use opentide_semantics::words::{As, Case, ListKey, Maps, Quotient};
 
 use crate::alike::Keys;
+use crate::arithmetic::operand;
 use crate::budget::{Budget, MOST_NESTED};
 use crate::columns::column_of_row;
 use crate::compared::{Comparison, Operator};
 use crate::given::{Answer, Answers, Ended, Environment, Lacks, Row};
 use crate::hunt::Met;
-use crate::module::{Choice, Function};
+use crate::module::{Agg, Choice, Function};
 use crate::past::{Known, Opened, Past};
-use crate::quick::is_quick;
+use crate::quick::{is_far, is_quick};
 use crate::read::characters;
 use crate::schedule::Trace;
 use crate::table::Line;
@@ -552,6 +553,7 @@ pub(crate) fn hold_test(
     // A text that is searched is copied once for all of them, and a list of
     // texts for each.
     let once = matches!(tested, Value::Str(_))
+        && matches!(by.convert, None | Some(As::Auto | As::Str))
         && matches!(
             by.op,
             Operator::Contains | Operator::Glob(_) | Operator::Prefix | Operator::Suffix
@@ -579,7 +581,7 @@ pub(crate) fn hold_test(
         };
         let tried = match by.op {
             Operator::Glob(_) => whole.saturating_mul(looked),
-            // It reads each character at most twice.
+            // It makes at most twice as many comparisons as there are characters.
             Operator::Contains => whole.saturating_mul(many(&values[i])).saturating_mul(4),
             _ => 0,
         };
@@ -646,6 +648,40 @@ fn has_real(of: &Vec<Value>) -> bool {
     false
 }
 
+/// The steps of computing with two numbers: a double takes the most, which is made
+/// with whole numbers of any size where 128 bits do not do.
+#[verus_spec]
+fn computed(of: &Function, a: &Value, b: &Value) -> u64 {
+    let double = matches!(a, Value::Real(_)) || matches!(b, Value::Real(_));
+    let lasts = matches!(a, Value::Duration(_)) && matches!(b, Value::Duration(_));
+    match of {
+        Function::Add | Function::Subtract | Function::Multiply => {
+            if double && !is_quick(a, b) {
+                100
+            } else {
+                1
+            }
+        }
+        Function::Divide { result } => {
+            let as_real = matches!(result, Choice::Set(Quotient::Real));
+            if as_real && is_quick(a, b) {
+                1
+            } else if double || (as_real && lasts) {
+                100
+            } else {
+                16
+            }
+        }
+        _ => {
+            if double {
+                100
+            } else {
+                0
+            }
+        }
+    }
+}
+
 /// How many elements a value has to a function that reads lists.
 #[verus_spec]
 pub(crate) fn many(of: &Value) -> u64 {
@@ -654,6 +690,27 @@ pub(crate) fn many(of: &Value) -> u64 {
         Value::Map(all) => all.len() as u64,
         _ => 1,
     }
+}
+
+/// Takes the steps of an aggregate that adds up these values: whole numbers of any
+/// size take the most.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+pub(crate) fn add_up(budget: &Budget, by: &Agg, of: &Vec<Value>) -> Result<(), Ended> {
+    let each = match by {
+        Agg::Variance(..) | Agg::Stdev(..) => 24,
+        Agg::Sum | Agg::Avg => {
+            if has_real(of) && is_far(of) {
+                8
+            } else {
+                0
+            }
+        }
+        _ => 0,
+    };
+    budget.spend((of.len() as u64).saturating_mul(each))
 }
 
 /// Takes the steps of putting a row in order by these values: a value is compared
@@ -919,22 +976,19 @@ pub(crate) fn hold_call(
     if matches!(of, Function::ParseJson { .. }) {
         read_json(budget, &args[0])?;
     }
-    // A double is made with whole numbers of any size.
-    let doubles = has_real(args);
-    let quick = !each_element && args.len() == 2 && is_quick(&args[0], &args[1]);
-    let plain = match of {
-        Function::Add | Function::Subtract | Function::Multiply => true,
-        Function::Divide { result } => matches!(result, Choice::Set(Quotient::Real)),
-        _ => false,
-    };
-    let once = if quick && plain {
-        1
-    } else if matches!(of, Function::Divide { .. }) {
-        if doubles { 100 } else { 16 }
-    } else if doubles && is_arithmetic(of) {
-        90
-    } else {
-        0
+    let once = match (each_element, args.len()) {
+        (false, 2) if is_arithmetic(of) => match (operand(&args[0]), operand(&args[1])) {
+            (Some(a), Some(b)) => computed(of, &a, &b),
+            // It is `missing`.
+            _ => 1,
+        },
+        _ => {
+            if has_real(args) && is_arithmetic(of) {
+                100
+            } else {
+                0
+            }
+        }
     };
     let times = if each_element { first } else { 1 };
     budget.spend(times.saturating_mul(once))?;

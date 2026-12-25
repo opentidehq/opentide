@@ -18,6 +18,7 @@ use crate::arithmetic::{duration, int, operand, time};
 use crate::big::Big;
 #[cfg(verus_keep_ghost)]
 use crate::nearest::lemma_nearest_times;
+use crate::quick::quick_total;
 use crate::ratio::{Signed, as_int, down, fraction, real_value, signed, wide};
 #[cfg(verus_keep_ghost)]
 use crate::ratio::{ratio_of, signed_of};
@@ -317,6 +318,9 @@ pub(crate) fn summed(of: &Vec<Value>, middle: bool) -> Value {
     }
     let many = Big::of(of.len() as u128);
     if matches!(sort, Sort::Reals) {
+        if let Some(r) = quick_total(of, middle) {
+            return r;
+        }
         let unit = Big::of(1).doubled(1074);
         proof! { assert(1 * two_to(1074) == two_to(1074)); }
         let top = added_up(of, &unit);

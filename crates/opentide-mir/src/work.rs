@@ -442,7 +442,7 @@ pub(crate) fn compare_events(budget: &Budget, of: &Vec<Line>) -> Result<(), Ende
     budget.spend(sum.saturating_mul(of.len() as u64) / 128)
 }
 
-/// What comparing an alert with another costs, 1024 of them a step: by its keys,
+/// What comparing an alert with another costs, 256 of them a step: by its keys,
 /// or by the events of its rows, where `by_events` says so.
 #[verus_spec(r =>
     ensures
@@ -527,13 +527,14 @@ pub(crate) fn compare_alerts(
 )]
 pub(crate) fn compare_raised(
     budget: &Budget,
-    dedup: &Dedup,
+    by_events: bool,
     of: &Vec<Found>,
     past: &Past,
     limit: Option<i64>,
     now: i64,
 ) -> Result<(), Ended> {
     let mut lasting: u64 = 0;
+    let mut events: u64 = 0;
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -548,10 +549,16 @@ pub(crate) fn compare_raised(
         };
         if lasts {
             lasting += 1;
+            if by_events {
+                events = events.saturating_add(alert_weight(&past.known[i].found, true)?);
+            }
         }
         i += 1;
     }
-    let times = (of.len() as u64).saturating_mul(past.known.len() as u64) / 256;
-    let read = alert_weights(of, matches!(dedup, Dedup::SameEvents(_)))?;
-    budget.spend(times.saturating_add(read.saturating_mul(lasting) / 256))
+    let many = of.len() as u64;
+    let times = many.saturating_mul(past.known.len() as u64) / 512;
+    let read = alert_weights(of, by_events)?
+        .saturating_mul(lasting)
+        .saturating_add(events.saturating_mul(many));
+    budget.spend(times.saturating_add(read / if by_events { 256 } else { 1024 }))
 }

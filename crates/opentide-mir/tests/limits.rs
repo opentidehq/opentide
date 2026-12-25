@@ -832,7 +832,7 @@ fn ordinary_rules_on_many_events_are_evaluated() {
 fn a_stream_over_many_events_is_evaluated() {
     let alert = json!({"schedule": {"stream": true, "lookback": "1h"}, "unit": "row"});
     let plans = json!({"main": source()});
-    let got = raised(&plans, &alert, &events(3_000, user), None);
+    let got = raised(&plans, &alert, &events(3_000, user), Some(600_000));
     assert!(got.is_ok_and(|all| !all.is_empty()));
 }
 
@@ -848,4 +848,106 @@ fn a_step_of_many_rows_lacks_depth() {
         ),
         Err(Lacks::Depth)
     ));
+}
+
+/// Rules that read more than their size tells, each with a budget that is a
+/// fraction of what it takes.
+#[test]
+fn what_is_read_again_takes_steps() {
+    let set = |of: Json| -> Vec<Json> { (0..20).map(|i| json!([format!("c{i}"), of])).collect() };
+    let map = |of: Json| json!({"node": "map", "input": source(), "keep": [], "set": set(of)});
+    let counts: Vec<Json> = (0..50)
+        .map(|i| json!({"name": format!("c{i}"), "agg": "count"}))
+        .collect();
+    let cases = [
+        (
+            "each count of a window",
+            json!({"node": "window", "input": source(), "partition": [], "order": [],
+                "frame": "all", "aggs": counts}),
+            1_000,
+            30_000,
+        ),
+        (
+            "quotients of durations",
+            map(json!({"call": "divide", "args": [field("d"), field("e")], "result": "real"})),
+            200,
+            100_000,
+        ),
+        (
+            "products of doubles that are far from each other",
+            map(json!({"call": "multiply", "args": [{"const": 1e300}, {"const": 1e-300}]})),
+            200,
+            100_000,
+        ),
+        (
+            "a long text read as a number for each value",
+            json!({"node": "filter", "input": source(), "where": {"test": {"const": "1".repeat(4_000)},
+                "op": "prefix", "values": vec![json!({"const": "2"}); 200], "case": "exact",
+                "as": "number", "missing": false}}),
+            100,
+            100_000,
+        ),
+    ];
+    let rows = |_: usize| {
+        vec![
+            ("d".to_owned(), Value::Duration(7 * MINUTE)),
+            ("e".to_owned(), Value::Duration(3 * MINUTE)),
+        ]
+    };
+    for (what, plan, many, few) in cases {
+        let plans = json!({"main": plan});
+        let trace = events(many, rows);
+        assert!(
+            matches!(given(&plans, &trace, Some(few)), Err(Lacks::Budget)),
+            "{what}"
+        );
+        assert!(given(&plans, &trace, None).is_ok(), "{what}");
+    }
+}
+
+/// Alerts are compared with those of earlier runs that still last, and those
+/// that no longer do are nearly free.
+#[test]
+fn alerts_that_earlier_runs_raised_take_steps() {
+    let by = json!([{"run": "now"}, field("n")]);
+    let dedup = |lasts: &str| json!({"dedup": {"by": by, "for": lasts}});
+    let suppression = |lasts: &str| {
+        json!({"suppression": {"by": by, "missing_key": "drop",
+        "what": "alert", "for": lasts}})
+    };
+    let mut trace = events(60, |i| {
+        vec![("n".to_owned(), Value::Int(i64::try_from(i).unwrap()))]
+    });
+    let end = trace.times[0];
+    trace.times = (0..60).map(|run| end + run * 5 * MINUTE).collect();
+    let plans = json!({"main": source()});
+    for (what, lasting, over) in [
+        ("dedup", dedup("7d"), dedup("5m")),
+        ("suppression", suppression("7d"), suppression("5m")),
+    ] {
+        let run = |part: &Json| {
+            let mut alert =
+                json!({"schedule": {"every": "5m", "lookback": "1000h"}, "unit": "row"});
+            alert
+                .as_object_mut()
+                .unwrap()
+                .extend(part.as_object().unwrap().clone());
+            raised(&plans, &alert, &trace, Some(100_000))
+        };
+        assert!(matches!(run(&lasting), Err(Lacks::Budget)), "{what}");
+        assert!(run(&over).is_ok(), "{what} that is over");
+    }
+}
+
+/// A running mean of doubles is an ordinary rule, and takes few steps for each.
+#[test]
+fn a_running_mean_of_doubles_is_evaluated() {
+    let running = json!({"node": "window", "input": source(), "partition": [], "order": by_time(),
+        "frame": {"rows": [null, 0]},
+        "aggs": [{"name": "a", "agg": "avg", "of": field("r")}]});
+    let trace = events(2_000, |i| {
+        let r = f64::from(u32::try_from(i).unwrap()) * 0.25;
+        vec![("r".to_owned(), Value::Real(r.to_bits()))]
+    });
+    assert!(given(&json!({"main": running}), &trace, Some(8_000_000)).is_ok());
 }

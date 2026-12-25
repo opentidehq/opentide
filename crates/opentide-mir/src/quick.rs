@@ -5,6 +5,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::aggregate::sum;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{doublings, fraction, nearest_size, ratio, real_value, rounded};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::two_to;
@@ -20,7 +22,7 @@ use crate::rules::{lemma_cuts, lemma_grows, lemma_two_to};
 use crate::sums::lemma_same_real;
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
-use crate::value::value_of;
+use crate::value::{value_of, values_of};
 
 verus! {
 
@@ -828,8 +830,201 @@ proof fn lemma_quotient(a: Parts, b: Parts, n: int, d: int, m: int, e: int, top:
 
 } // verus!
 
+verus! {
+
+/// One number more: units are added, and so are the fractions.
+proof fn lemma_one_more(out: int, x: int, low: int, n: int, d: int, m: int, e: int, z: int)
+    requires
+        out * low * d == n * z,
+        x * low * e == m * z,
+        d > 0,
+        e > 0,
+    ensures
+        (out + x) * low * (d * e) == (n * e + m * d) * z,
+        d * e > 0,
+{
+    let (a, b) = (out * low, x * low);
+    assert((out + x) * low == a + b) by (nonlinear_arith)
+        requires
+            a == out * low,
+            b == x * low,
+    ;
+    assert((a + b) * (d * e) == (a * d) * e + (b * e) * d) by (nonlinear_arith);
+    assert((n * z) * e + (m * z) * d == (n * e + m * d) * z) by (nonlinear_arith);
+    assert(d * e > 0) by (nonlinear_arith)
+        requires
+            d > 0,
+            e > 0,
+    ;
+}
+
+/// So many units over so many times 2^1074 are the mean, each doubled as often.
+proof fn lemma_mean(out: int, low: int, n: int, d: int, z: int, count: int, by: int)
+    requires
+        out * low * d == n * z,
+        d > 0,
+        z > 0,
+        count > 0,
+        by >= 1,
+    ensures
+        real_value((out * by) * low, count * (z * by)) == real_value(n, d * count),
+{
+    let a = out * low;
+    assert((out * by) * low == a * by) by (nonlinear_arith)
+        requires
+            a == out * low,
+    ;
+    assert((a * by) * (d * count) == (a * d) * (by * count)) by (nonlinear_arith);
+    assert((n * z) * (by * count) == n * (count * (z * by))) by (nonlinear_arith);
+    assert(count * (z * by) > 0 && d * count > 0) by (nonlinear_arith)
+        requires
+            d > 0,
+            z > 0,
+            count > 0,
+            by >= 1,
+    ;
+    lemma_same_real((out * by) * low, count * (z * by), n, d * count);
+}
+
+} // verus!
+
+/// The lowest power of 2 among some numbers that are not 0.
+#[verus_spec(r =>
+    ensures
+        r <= 2046,
+)]
+fn lowest(of: &Vec<Value>) -> u32 {
+    let mut low: u32 = 2046;
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            low <= 2046,
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        if let Some(x) = parts(&of[i]) {
+            if x.digits > 0 && x.power < low {
+                low = x.power;
+            }
+        }
+        i += 1;
+    }
+    low
+}
+
+/// The sum of some numbers, at the lowest power of 2 among them.
+#[verus_spec(r =>
+    requires
+        low <= 2046,
+    ensures
+        r matches Some(r) ==> ({
+            let (n, d) = sum(values_of(*of));
+            &&& r * two_to(low as nat) * d == n * two_to(1074)
+            &&& d > 0
+            &&& -0x100_0000_0000_0000_0000_0000_0000_0000 <= r <= 0x100_0000_0000_0000_0000_0000_0000_0000
+        }),
+)]
+fn added(of: &Vec<Value>, low: u32) -> Option<i128> {
+    const MOST: i128 = 0x100_0000_0000_0000_0000_0000_0000_0000;
+    let mut out: i128 = 0;
+    let mut i: usize = 0;
+    proof_decl! {
+        let ghost all = values_of(*of);
+        let ghost l = two_to(low as nat) as int;
+        let ghost z = two_to(1074) as int;
+    }
+    proof! {
+        assert(0 * l == 0 && 0 * z == 0) by (nonlinear_arith);
+        assert(all.take(0) =~= Seq::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            low <= 2046,
+            all == values_of(*of),
+            all.len() == of@.len(),
+            l == two_to(low as nat),
+            z == two_to(1074),
+            MOST == 0x100_0000_0000_0000_0000_0000_0000_0000,
+            ({
+                let (n, d) = sum(all.take(i as int));
+                out * l * d == n * z && d > 0
+            }),
+            -MOST <= out <= MOST,
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        let one = parts(&of[i])?;
+        let x = at_power(one, low)?;
+        let next = out + x;
+        proof! {
+            let more = all.take(i + 1);
+            assert(more.drop_last() =~= all.take(i as int));
+            assert(more.last() == value_of(of@[i as int]));
+            let ((n, d), (m, e)) = (sum(all.take(i as int)), fraction(more.last()));
+            lemma_one_more(out as int, x as int, l, n, d, m, e, z);
+            assert(sum(more) == (n * e + m * d, d * e));
+        }
+        if next > MOST || next < -MOST {
+            return None;
+        }
+        out = next;
+        i += 1;
+    }
+    proof! { assert(all.take(i as int) =~= all); }
+    Some(out)
+}
+
+/// The sum of some numbers as a `real`, or their mean, where 128 bits do.
+#[verus_spec(r =>
+    requires
+        middle ==> of@.len() > 0,
+    ensures
+        r matches Some(r) ==> ({
+            let (n, d) = sum(values_of(*of));
+            value_of(r) == real_value(n, if middle { d * of@.len() } else { d })
+        }),
+)]
+pub(crate) fn quick_total(of: &Vec<Value>, middle: bool) -> Option<Value> {
+    let low = lowest(of);
+    let out = added(of, low)?;
+    #[expect(clippy::cast_sign_loss, reason = "it is not below 0")]
+    let size = (if out < 0 { -out } else { out }) as u128;
+    let count = if middle { of.len() as u128 } else { 1 };
+    // Enough digits for the 53 of the mean and what is left.
+    let room = 126 - length(size);
+    if room < 0 {
+        return None;
+    }
+    #[expect(clippy::cast_possible_truncation, reason = "126 at most")]
+    #[expect(clippy::cast_sign_loss, reason = "it is not below 0")]
+    let more = if middle { room as u32 } else { 0 };
+    let top = doubled(size, more)?;
+    proof! {
+        let (n, d) = sum(values_of(*of));
+        let (l, z, by) = (two_to(low as nat) as int, two_to(1074) as int, two_to(more as nat) as int);
+        lemma_grows(0, 1074);
+        lemma_grows(0, more as nat);
+        lemma_two_to(1074, more as nat);
+        assert((-(size as int)) * by == -(size * by)) by (nonlinear_arith);
+        assert(turned(out < 0, top as int) == out * by);
+        lemma_mean(out as int, l, n, d, z, count as int, by);
+        assert(d * 1 == d);
+    }
+    quick(out < 0, top, count, low, 1074 + more)
+}
+
+/// Whether some numbers are too far from each other for [`quick_total`]. Only
+/// what the sum costs depends on it.
+#[verus_spec]
+pub(crate) fn is_far(of: &Vec<Value>) -> bool {
+    added(of, lowest(of)).is_none()
+}
+
 /// Whether 128 bits do for the sum, the product and the quotient of two numbers:
-/// neither is far from the other or from 1. Only what they cost depends on it.
+/// neither is far from the other or from 1. Without a value there is nothing to
+/// compute. Only what they cost depends on it.
 #[verus_spec]
 pub(crate) fn is_quick(a: &Value, b: &Value) -> bool {
     match (parts(a), parts(b)) {
@@ -839,6 +1034,6 @@ pub(crate) fn is_quick(a: &Value, b: &Value) -> bool {
                 a.power <= b.power.saturating_add(62) && b.power <= a.power.saturating_add(62);
             plain(a) && plain(b) && (a.digits == 0 || b.digits == 0 || near)
         }
-        _ => true,
+        _ => matches!(a, Value::Missing) || matches!(b, Value::Missing),
     }
 }

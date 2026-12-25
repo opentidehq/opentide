@@ -782,8 +782,9 @@ fn one_row(
     (part, i): (&Vec<Stood>, usize),
     at: Scope<'_>,
 ) -> Result<Vec<Line>, Ended> {
-    // Finding the frame reads the number of each row of it.
-    w.budget.spend(part.len() as u64 / 128 + 1)?;
+    // Each aggregate finds the frame, and reads the number of each row of it.
+    w.budget
+        .spend((part.len() as u64 / 512 + 1).saturating_mul(names.len() as u64))?;
     proof! {
         reveal(runs_by);
         assert(names_of(*names).len() == names@.len());
