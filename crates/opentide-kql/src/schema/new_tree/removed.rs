@@ -8,9 +8,9 @@
 //!
 //! Verus: out of scope (rule 1): what an operator returns is Kusto's to say
 
-use super::{assigned_names, glob_matches, simple_ident, simple_primary, text, value_of};
+use super::{assigned_names, glob_matches, simple_call, simple_ident, text, value_of};
 use crate::ast;
-use crate::syntax::{SyntaxKind as K, SyntaxNode, name_text};
+use crate::syntax::{SyntaxNode, name_text};
 use crate::syntax_util::name;
 use foldhash::{HashMap, HashMapExt};
 use opentide_parse::ast::AstNode;
@@ -203,8 +203,7 @@ impl Removal<'_> {
             .iter()
             .any(|r| name(self.source, r.syntax()) == self.column);
         let value = value_of(item).unwrap_or_else(|| item.clone());
-        let many = simple_primary(&value)
-            .filter(|n| n.kind() == K::FUNCTION_CALL)
+        let many = simple_call(&value)
             .and_then(ast::FunctionCall::cast)
             .and_then(|call| call.name())
             .is_some_and(|n| MANY_COLUMNS.contains(&name_text(&n)));

@@ -121,3 +121,35 @@ pub(super) fn errors(query: &str) -> Vec<(String, String)> {
         .map(|diagnostic| (diagnostic.code, diagnostic.message))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use opentide_schema::objects::platform::exclusion::{Condition, Literal, Operator};
+
+    use super::{errors, predicate};
+
+    #[test]
+    fn a_value_search_would_read_as_a_wildcard_or_a_macro_is_refused() {
+        for value in ["a*", "`m`"] {
+            let condition = Condition {
+                field: "user".into(),
+                operator: Operator::Is(vec![Literal::Str(value.into())]),
+            };
+            assert_eq!(
+                predicate(&condition).err().map(|refused| refused.why),
+                Some("a value with `*` or a backtick, which `search` cannot escape".into()),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_language_check_reports_the_errors_of_a_query_and_of_no_other() {
+        assert_eq!(errors("index=main user=a"), Vec::new());
+        assert_eq!(codes("index=main | where ("), ["spl_parse_error"]);
+    }
+
+    fn codes(query: &str) -> Vec<String> {
+        errors(query).into_iter().map(|(code, _)| code).collect()
+    }
+}

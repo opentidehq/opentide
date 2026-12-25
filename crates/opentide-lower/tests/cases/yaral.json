@@ -3227,6 +3227,44 @@
   ]
  },
  {
+  "name": "allow_zero_values that is false drops it",
+  "quiet": true,
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $host = $e.principal.hostname\n  match:\n    $host by 1h\n  outcome:\n    $n = count($e.metadata.id)\n  condition:\n    $e\n  options:\n    allow_zero_values = false\n}",
+  "covers": [
+   "option::allow_zero_values",
+   "section::options"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/options-syntax",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "host": "x",
+    "n": 2,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
+ },
+ {
   "name": "a value a function made is not dropped",
   "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $host = strings.to_lower($e.principal.hostname)\n  match:\n    $host by 1h\n  condition:\n    $e\n}",
   "covers": [

@@ -220,3 +220,55 @@ pub(super) fn errors(query: &str) -> Vec<(String, String)> {
         .map(|diagnostic| (diagnostic.code, diagnostic.message))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use opentide_schema::objects::platform::exclusion::{Condition, Literal, Operator};
+
+    use super::{errors, predicate, removed_column};
+
+    fn on(field: &str) -> Condition {
+        Condition {
+            field: field.into(),
+            operator: Operator::Is(vec![Literal::Str("A".into())]),
+        }
+    }
+
+    #[test]
+    fn strings_are_compared_lowered_and_numbers_as_they_are() {
+        let condition = Condition {
+            field: "code".into(),
+            operator: Operator::Is(vec![Literal::Str("Ab".into()), Literal::Int(7)]),
+        };
+        assert_eq!(
+            predicate(&condition).ok(),
+            Some(r#"(TO_LOWER(TO_STRING(code)) == "ab" OR code == 7)"#.into())
+        );
+    }
+
+    #[test]
+    fn a_removed_column_names_the_stage_that_removed_it_and_what_is_left() {
+        let base = "FROM logs | WHERE a > 1 | STATS c = COUNT(*) BY host | SORT c";
+        assert_eq!(removed_column(base, &[on("host"), on("c")]), None);
+        assert_eq!(
+            removed_column(base, &[on("host"), on("user")]),
+            Some((
+                1,
+                "`user` is no column after the query's `STATS`, so ES|QL would fail with an \
+                 unknown column: exclude on a column the query still has, one of `c`, `host`, or \
+                 filter `user` in the query before `STATS`"
+                    .into()
+            ))
+        );
+    }
+
+    #[test]
+    fn the_language_check_reports_the_errors_of_a_query_and_of_no_other() {
+        assert_eq!(errors("FROM logs | WHERE a == 1"), Vec::new());
+        assert_eq!(codes("FROM logs | WHERE ("), ["esql_parse_error"]);
+    }
+
+    fn codes(query: &str) -> Vec<String> {
+        errors(query).into_iter().map(|(code, _)| code).collect()
+    }
+}

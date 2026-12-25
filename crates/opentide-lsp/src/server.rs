@@ -818,6 +818,22 @@ mod tests {
     }
 
     #[test]
+    fn the_hosts_reader_of_the_base_revision_is_the_one_registered() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static ASKED: AtomicBool = AtomicBool::new(false);
+        // Other tests of this process see no base for their roots.
+        set_read_base(|root| {
+            if root == Path::new("base-revision-test") {
+                ASKED.store(true, Ordering::Relaxed);
+            }
+            None
+        });
+        let read = read_base().expect("the reader registered");
+        assert!(read(Path::new("base-revision-test")).is_none());
+        assert!(ASKED.load(Ordering::Relaxed));
+    }
+
+    #[test]
     fn host_info_names_the_engine_and_no_host_by_default() {
         let info = host_info();
         assert_eq!(info["engine"], crate::VERSION);
@@ -853,6 +869,8 @@ mod tests {
     fn yaml_files_reads_every_yaml_file_and_link_to_one_in_name_order() {
         let base = yaml_tree("yaml-files");
         let shown = |name: &str| base.join(name).display().to_string();
+        // A link to a device reads as an empty text, and is no file.
+        std::os::unix::fs::symlink("/dev/null", base.join("device.yaml")).unwrap();
         assert_eq!(
             yaml_files(&base),
             vec![
