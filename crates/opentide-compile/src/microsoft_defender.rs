@@ -276,7 +276,7 @@ fn technique_of(parent: &str, subs: &[String]) -> Json {
     ensures
         strings_are(r@, texts_view(texts@)),
 )]
-fn texts_of(texts: &[String]) -> Vec<Json> {
+pub(crate) fn texts_of(texts: &[String]) -> Vec<Json> {
     let mut list: Vec<Json> = Vec::new();
     let mut at = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
