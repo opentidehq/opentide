@@ -60,6 +60,9 @@ pub struct Case {
     source: String,
     /// The time of the run; 2026-01-02T00:00:00Z by default.
     now: Option<String>,
+    /// The time range that a hunt is run over, as a duration up to `now`. The
+    /// query does not say it, so the evaluator is given it as a schedule.
+    window: Option<String>,
     /// The log, as in a trace. `id` is `a`, `b`, `c` … by default, `source`
     /// `events`, and `time` one second after the event before it, from
     /// 2026-01-01T00:00:00Z.
@@ -226,9 +229,17 @@ pub fn cases(profile: &Profile, lower: impl Fn(&Case) -> Result<Lowered, Refused
         }
         let lowered = lower(case).unwrap_or_else(|e| panic!("{}: {e}", case.name));
         assert_eq!(lowered.gave_up, None, "{}: {}", case.name, case.query);
-        let module = value(&lowered.module);
+        let mut module = value(&lowered.module);
         if !case.quiet {
             writeln!(modules, "## {}\n{}\n{module}\n", case.name, case.query).unwrap();
+        }
+        if let Some(window) = &case.window {
+            assert!(
+                module["alert"].is_null(),
+                "{}: it has a schedule",
+                case.name
+            );
+            module["alert"] = json!({"unit": "row", "schedule": {"lookback": window}});
         }
         run_on.push((case, module));
     }

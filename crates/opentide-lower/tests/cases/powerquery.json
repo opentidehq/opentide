@@ -8492,5 +8492,98 @@
         "t": "http"
       }
     ]
+  },
+  {
+    "name": "the edges of the time range in nanoseconds",
+    "query": "a = * | columns s = querystart(), e = queryend(), n = queryspan()",
+    "covers": [
+      "window::querystart",
+      "window::queryend",
+      "window::queryspan"
+    ],
+    "says": "documented",
+    "source": "https://raw.githubusercontent.com/Sentinel-One/ai-siem/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/functions-reference.md (querystart and queryend are the edges of the query window, queryspan its length, in ns or the unit named); the numbers are of this run's window",
+    "window": "2h",
+    "now": "2026-01-01T02:00:00Z",
+    "events": [
+      {
+        "fields": {
+          "a": "in"
+        }
+      }
+    ],
+    "rows": [
+      {
+        "s": 1767225600000000000,
+        "e": 1767232800000000000,
+        "n": 7200000000000
+      }
+    ],
+    "quiet": true
+  },
+{
+    "name": "the edges of the time range in a unit",
+    "query": "a = * | columns s = querystart('seconds'), e = queryend('s'), h = queryspan('hours'), m = queryspan('minutes')",
+    "covers": [
+      "window::querystart",
+      "window::queryend",
+      "window::queryspan"
+    ],
+    "says": "documented",
+    "source": "https://raw.githubusercontent.com/Sentinel-One/ai-siem/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/functions-reference.md (querystart and queryend are the edges of the query window, queryspan its length, in ns or the unit named); the numbers are of this run's window",
+    "window": "2h",
+    "now": "2026-01-01T02:00:00Z",
+    "events": [
+      {
+        "fields": {
+          "a": "in"
+        }
+      }
+    ],
+    "rows": [
+      {
+        "s": 1767225600,
+        "e": 1767232800,
+        "h": 2,
+        "m": 120
+      }
+    ],
+    "quiet": true
+  },
+{
+    "name": "a rate over the time range",
+    "query": "a = * | group rate = count() / queryspan('minutes') by a",
+    "covers": [
+      "window::queryspan"
+    ],
+    "says": "documented",
+    "source": "https://raw.githubusercontent.com/Sentinel-One/ai-siem/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/functions-reference.md (querystart and queryend are the edges of the query window, queryspan its length, in ns or the unit named); the numbers are of this run's window",
+    "window": "4m",
+    "now": "2026-01-01T00:04:00Z",
+    "events": [
+      {
+        "fields": {
+          "a": "x"
+        }
+      },
+      {
+        "fields": {
+          "a": "x"
+        }
+      },
+      {
+        "time": "2025-12-31T23:00:00Z",
+        "fields": {
+          "a": "x"
+        }
+      }
+    ],
+    "rows": [
+      {
+        "a": "x",
+        "rate": 0.5
+      }
+    ],
+    "quiet": true
   }
 ]
