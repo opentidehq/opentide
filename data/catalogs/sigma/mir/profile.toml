@@ -6,6 +6,9 @@
 # into a query of a product, whose own habits then decide the rest. So `documented` is what the
 # specification says, or, where it says nothing, what pySigma, its reference implementation, does to
 # every backend alike. What is left to the backend is an open value, never one backend's answer.
+# pySigma's own matcher (sigma/matching/compiler.py) is one more consumer that answers the open
+# values its own way: an absent field compares false, so `not` makes it true, a list is one of its
+# values, and a keyword is a part of the log's raw text. None of that is taken from it here.
 
 profile = "sigma/1"
 language = "sigma"
@@ -60,7 +63,7 @@ source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/conversion/base.p
 
 [[answer]]
 to = "words"
-says = "A keyword is searched for in the whole event. Whether it may be part of a word, and whether the event is its values or the text of the log, is the open value `keywords`."
+says = "A keyword is applied to \"the full log message\" and searched for \"across an entire event\". Whether a product has that text or only the event's fields, and whether a keyword may be a part of a word, is the open value `keywords`."
 status = "open"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#keywords-search"
 
@@ -104,7 +107,7 @@ reason = "The specification says that `windash` tries every permutation of its f
 
 [[open]]
 name = "keywords"
-reason = "Sigma searches for a keyword in the whole event and does not say whether it may be a part of a word, nor whether the event is the values of its fields or the text of the log."
+reason = "Sigma applies a keyword to the full log message and does not say what a product does that has an event's fields and not that text, nor whether a keyword may be a part of a word."
 
 [[open]]
 name = "keyword_words"
@@ -168,14 +171,14 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "modifier"
 names = ["startswith"]
-code = "A `prefix` test, or a `glob` with `*` at its end. Of a regular expression, a match from the start of the text."
+code = "A `prefix` test, or a `glob` with `*` at its end. Of a regular expression, a match from the start of the text, as the specification has it: pySigma only adds `.*` where the end is open and leaves the start to the product's search. The specification wins."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers"
 
 [[row]]
 of = "modifier"
 names = ["endswith"]
-code = "A `suffix` test, or a `glob` with `*` at its start. Of a regular expression, a match up to the end of the text."
+code = "A `suffix` test, or a `glob` with `*` at its start. Of a regular expression, a match up to the end of the text, as the specification has it: pySigma only adds `.*` where the start is open and leaves the end to the product's search. The specification wins."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers"
 
@@ -189,7 +192,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "modifier"
 names = ["exists"]
-code = "`present` of the field, or its `not`. The specification asks whether the field is there, be it empty or null; a log's null column is an absent one here, as in specs/mir.md."
+code = "`present` of the field, or its `not`. A deviation: the specification asks whether the field is there, \"be it empty or null\", and here a field that is there and null is not, as the MIR has one value for null and absent (#5454)."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers"
 
@@ -403,7 +406,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "value"
 names = ["number"]
-code = "The number as a text."
+code = "The number as a text: the specification treats all values as strings. pySigma keeps it a number, which its matcher does not find in a field that holds the text. The specification wins."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#general"
 
@@ -494,7 +497,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "condition"
 names = ["them"]
-code = "Every search identifier whose name does not start with `_`."
+code = "Every search identifier whose name does not start with `_`, within a filter too. There pySigma takes those that do as well: the specification wins."
 status = "documented"
 source = "https://github.com/opentidehq/specifications/blob/main/specs/languages/sigma-1.0.md#condition-grammar"
 
