@@ -17,11 +17,11 @@
 //!   compiles it with the rule: a value the field's type cannot hold, or an
 //!   item the text breaks on, refuses the rule.
 
-use vstd::prelude::*;
 use crate::compile::{Compiler, Level};
 use crate::loader::{collect_listed_names, expand_lists};
 use crate::{Catalog, Context, expr};
 use opentide_core::codes;
+use vstd::prelude::*;
 
 /// A YAML string or list of strings (`fields`, `comps`).
 #[verus_verify]

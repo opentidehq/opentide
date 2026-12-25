@@ -867,19 +867,27 @@ pub open spec fn operator_in(op: Text) -> Option<Operator> {
     let sign = sign_in(base);
     let modifier = match modifier {
         None => Some(None),
-        Some(of) => if of == "anyof"@ {
-            Some(Some(Join::Any))
-        } else if of == "allof"@ {
-            Some(Some(Join::All))
-        } else if of == "oneof"@ {
-            Some(Some(Join::One))
-        } else {
-            None
+        Some(of) => match join_in(of) {
+            Some(of) => Some(Some(of)),
+            None => None,
         },
     };
     match (sign, modifier) {
         (Some(sign), Some(modifier)) => Some(Operator { sign, modifier }),
         _ => None,
+    }
+}
+
+/// A modifier.
+pub open spec fn join_in(of: Text) -> Option<Join> {
+    if of == "anyof"@ {
+        Some(Join::Any)
+    } else if of == "allof"@ {
+        Some(Join::All)
+    } else if of == "oneof"@ {
+        Some(Join::One)
+    } else {
+        None
     }
 }
 

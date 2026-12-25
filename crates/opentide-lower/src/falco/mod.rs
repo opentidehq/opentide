@@ -13,6 +13,7 @@ mod compare;
 mod field;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
+mod number;
 mod pattern;
 
 use std::collections::BTreeMap;

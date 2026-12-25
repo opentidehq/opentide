@@ -524,10 +524,11 @@ proof fn lemma_none(s: Text, by: char)
 }
 
 /// A character is found where it first stands.
-proof fn lemma_find(s: Text, by: char, from: nat)
+pub proof fn lemma_find(s: Text, by: char, from: nat)
     ensures
         match find(s, seq![by], from) {
-            Some(n) => from <= n < s.len() && s[n as int] == by,
+            Some(n) => from <= n < s.len() && s[n as int] == by && forall|i: int|
+                from <= i < n ==> s[i] != by,
             None => forall|i: int| from <= i < s.len() ==> s[i] != by,
         },
     decreases s.len() + 1 - from,

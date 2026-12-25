@@ -11,9 +11,20 @@ use opentide_core::ByteSpan;
 use opentide_falco::expr::{Expr, Span, unescape_str};
 
 use super::field::{Cannot, Many, Operand, Ty};
-use super::{Text, Work, pattern};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{
+    Sort, allowed, comparable, is_order, join_in, operator_in, sign_in, takes_list, text_in,
+};
+use super::number::{digits, letters, whole_number};
+use super::{Text as Written, Work, pattern};
+#[cfg(verus_keep_ghost)]
+use crate::called::lemma_find;
 use crate::form::{Argument, Constant, Op, Predicate, Term, Why};
 use crate::words::{As, Case, Dialect, Elements, Quantor, Span as Over, Truth, Wildcards};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::find;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
 /// How many items one comparison may take from its lists.
@@ -129,59 +140,253 @@ pub struct Operator {
     pub modifier: Option<Join>,
 }
 
+#[verus_verify]
+impl Operator {
+    /// An operator as a condition has it: `startswith anyof`.
+    #[verus_spec(r =>
+        ensures
+            r == operator_in(op@),
+    )]
+    fn read(op: &str) -> Option<Self> {
+        let (base, modifier) = cut(op);
+        let modifier = match modifier {
+            None => None,
+            Some(of) => Some(Join::read(of.as_str())?),
+        };
+        let sign = Sign::read(base.as_str())?;
+        Some(Self { sign, modifier })
+    }
+}
+
+/// An operator before and after its first blank.
+#[verus_spec(r =>
+    ensures
+        match find(op@, " "@, 0) {
+            Some(at) => r.0@ == op@.take(at as int) && (r.1 matches Some(of) && of@ == op@.skip(at as int + 1)),
+            None => r.0@ == op@ && r.1 is None,
+        },
+)]
+fn cut(op: &str) -> (String, Option<String>) {
+    let mut base = String::new();
+    let mut modifier: Option<String> = None;
+    proof! { assert(op@.take(0) =~= Seq::<char>::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == op@,
+            is_cut(op@.take(iter.index() as int), base@, text_in(modifier)),
+    ))]
+    for c in op.chars() {
+        proof_decl! { let ghost (n, head, tail) = (iter.index() as int, base@, text_in(modifier)); }
+        match &mut modifier {
+            Some(of) => of.push(c),
+            None if c == ' ' => modifier = Some(String::new()),
+            None => base.push(c),
+        }
+        proof! {
+            let (before, now) = (op@.take(n), op@.take(n + 1));
+            assert(now =~= before.push(c));
+            match tail {
+                Some(of) => {
+                    assert(now =~= head + seq![' '] + of.push(c));
+                },
+                None => {
+                    assert(now =~= head.push(c));
+                    if c == ' ' {
+                        assert(now =~= head + seq![' '] + Seq::<char>::empty());
+                    }
+                },
+            }
+        }
+    }
+    proof! {
+        assert(op@.take(op@.len() as int) =~= op@);
+        lemma_cut(op@, base@, text_in(modifier));
+    }
+    (base, modifier)
+}
+
+#[verus_verify]
+impl Join {
+    #[verus_spec(r =>
+        ensures
+            r == join_in(of@),
+    )]
+    fn read(of: &str) -> Option<Self> {
+        if of == "anyof" {
+            Some(Self::Any)
+        } else if of == "allof" {
+            Some(Self::All)
+        } else if of == "oneof" {
+            Some(Self::One)
+        } else {
+            None
+        }
+    }
+}
+
+#[verus_verify]
+impl Sign {
+    #[verus_spec(r =>
+        ensures
+            r == sign_in(base@),
+    )]
+    fn read(base: &str) -> Option<Self> {
+        let of = if base == "=" || base == "==" {
+            Self::Eq
+        } else if base == "!=" {
+            Self::Ne
+        } else if base == "<" {
+            Self::Lt
+        } else if base == "<=" {
+            Self::Le
+        } else if base == ">" {
+            Self::Gt
+        } else if base == ">=" {
+            Self::Ge
+        } else if base == "contains" {
+            Self::Contains(false)
+        } else if base == "icontains" {
+            Self::Contains(true)
+        } else if base == "startswith" {
+            Self::Starts
+        } else if base == "endswith" {
+            Self::Ends
+        } else if base == "bcontains" {
+            Self::HexContains
+        } else if base == "bstartswith" {
+            Self::HexStarts
+        } else if base == "glob" {
+            Self::Glob(false)
+        } else if base == "iglob" {
+            Self::Glob(true)
+        } else if base == "regex" {
+            Self::Regex
+        } else if base == "pmatch" {
+            Self::Under
+        } else if base == "in" {
+            Self::In
+        } else if base == "intersects" {
+            Self::Intersects
+        } else {
+            return None;
+        };
+        Some(of)
+    }
+
+    /// Whether libsinsp compares values of a type so.
+    #[verus_spec(r =>
+        ensures
+            r == comparable(self, ty),
+    )]
+    fn compares(self, ty: Ty) -> bool {
+        let equality = matches!(self, Self::Eq | Self::Ne | Self::In | Self::Intersects);
+        match ty {
+            Ty::Text | Ty::Unknown => !matches!(self, Self::HexContains | Self::HexStarts),
+            Ty::Number { .. } | Ty::Port => equality || self.orders(),
+            Ty::Bool | Ty::Address | Ty::Network => equality,
+            Ty::Bytes => {
+                equality
+                    || matches!(
+                        self,
+                        Self::Contains(false)
+                            | Self::Starts
+                            | Self::Ends
+                            | Self::HexContains
+                            | Self::HexStarts
+                    )
+            }
+        }
+    }
+
+    #[verus_spec(r =>
+        ensures
+            r == is_order(self),
+    )]
+    fn orders(self) -> bool {
+        matches!(self, Self::Lt | Self::Le | Self::Gt | Self::Ge)
+    }
+}
+
+#[verus_verify]
+impl Operator {
+    /// Whether it takes a list: one with a modifier does too.
+    #[verus_spec(r =>
+        ensures
+            r == takes_list(self),
+    )]
+    fn listed(self) -> bool {
+        self.modifier.is_some() || matches!(self.sign, Sign::In | Sign::Intersects | Sign::Under)
+    }
+
+    /// Whether Falco compares a side of this type and this many values with
+    /// constants so.
+    #[verus_spec(r =>
+        ensures
+            forall|sort: Sort| sort.ty == ty && sort.many == many ==> r == #[trigger] allowed(self, sort),
+    )]
+    fn allows(self, ty: Ty, many: Many) -> bool {
+        let sign = self.sign;
+        let equality = matches!(sign, Sign::Eq | Sign::Ne | Sign::In);
+        let fits = match many {
+            Many::List => matches!(sign, Sign::In | Sign::Intersects),
+            Many::Ends => equality || (sign.orders() && matches!(ty, Ty::Port)),
+            Many::One | Many::Ancestors | Many::Nets => true,
+        };
+        let plain = matches!(sign, Sign::In | Sign::Intersects | Sign::Under) || sign.orders();
+        sign.compares(ty) && fits && !(self.modifier.is_some() && plain)
+    }
+}
+
+verus! {
+
+/// Whether a text is these two with a blank between them, or the first alone,
+/// and that has none.
+spec fn is_cut(of: Text, base: Text, modifier: Option<Text>) -> bool {
+    &&& forall|i: int| 0 <= i < base.len() ==> base[i] != ' '
+    &&& of == match modifier {
+        Some(modifier) => base + seq![' '] + modifier,
+        None => base,
+    }
+}
+
+/// That is where the first blank is.
+proof fn lemma_cut(of: Text, base: Text, modifier: Option<Text>)
+    requires
+        is_cut(of, base, modifier),
+    ensures
+        match find(of, " "@, 0) {
+            Some(at) => base == of.take(at as int) && modifier == Some(of.skip(at as int + 1)),
+            None => base == of && modifier is None,
+        },
+{
+    reveal_strlit(" ");
+    assert(" "@ =~= seq![' ']);
+    lemma_find(of, ' ', 0);
+    if let Some(modifier) = modifier {
+        let n = base.len() as int;
+        assert(of[n] == ' ');
+        assert forall|i: int| 0 <= i < n implies of[i] != ' ' by {
+            assert(of[i] == base[i]);
+        }
+        let at = find(of, " "@, 0)->0;
+        assert(at == n);
+        assert(of.take(n) =~= base);
+        assert(of.skip(n + 1) =~= modifier);
+    }
+}
+
+} // verus!
 const NAMES: [&str; 4] = ["fd.cip.name", "fd.sip.name", "fd.lip.name", "fd.rip.name"];
 
 fn is_name(operand: &Operand) -> bool {
     operand.field.as_deref().is_some_and(|f| NAMES.contains(&f))
 }
 
-/// Whether libsinsp compares values of a type with an operator.
-fn comparable(base: &str, ty: Ty) -> bool {
-    let equality = matches!(base, "=" | "==" | "!=" | "in" | "intersects");
-    match ty {
-        Ty::Text | Ty::Unknown => !matches!(base, "bcontains" | "bstartswith"),
-        Ty::Number { .. } | Ty::Port => equality || matches!(base, "<" | "<=" | ">" | ">="),
-        Ty::Bool | Ty::Address | Ty::Network => equality,
-        Ty::Bytes => {
-            equality
-                || matches!(
-                    base,
-                    "contains" | "startswith" | "endswith" | "bcontains" | "bstartswith"
-                )
-        }
-    }
-}
-
-/// A whole number as libsinsp reads one (`sscanf`): blanks and a sign may stand
-/// before it, and what does not fit the bits of the field wraps round, so that
-/// `-1` is the greatest number of an unsigned field.
-fn whole_number(value: &str, signed: bool, bits: u8) -> Result<Term, Why> {
-    let value = value.trim_start_matches([' ', '\t', '\n', '\r', '\u{b}', '\u{c}']);
-    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(Why::Closed);
-    }
-    // Past 64 bits C gives the greatest, or the least.
-    let size = digits.parse::<i128>().unwrap_or(i128::MAX);
-    let below = value.starts_with('-');
-    let read = if signed {
-        let read = if below { -size } else { size };
-        read.clamp(i64::MIN.into(), i64::MAX.into())
-    } else if size > u64::MAX.into() {
-        u64::MAX.into()
-    } else if below {
-        (-size).rem_euclid(1 << 64)
-    } else {
-        size
-    };
-    let kept = read.rem_euclid(1_i128 << bits);
-    let kept = if signed && kept >= 1_i128 << (bits - 1) {
-        kept - (1_i128 << bits)
-    } else {
-        kept
-    };
-    // A number of 64 bits without a sign may be past what the MIR has.
-    i64::try_from(kept)
+/// A whole number that a field holds, where the MIR has room for it: one of 64
+/// bits without a sign may be past what it has.
+fn number(value: &str, signed: bool, bits: u8) -> Result<Term, Why> {
+    let n = whole_number(value, signed, bits).ok_or(Why::Closed)?;
+    i64::try_from(n)
         .map(|n| Term::constant(Constant::Int(n)))
         .map_err(|_| Why::Unsupported)
 }
@@ -194,13 +399,13 @@ fn whole_number(value: &str, signed: bool, bits: u8) -> Result<Term, Why> {
 fn constant(value: &str, ty: Ty) -> Result<Term, Why> {
     let of = match ty {
         Ty::Text | Ty::Bytes | Ty::Unknown => return Ok(Term::text(value)),
-        Ty::Number { signed, bits } => return whole_number(value, signed, bits),
-        Ty::Port if value.is_empty() => Constant::Int(0),
+        Ty::Number { signed, bits } => return number(value, signed, bits),
         Ty::Port => {
-            if !value.bytes().all(|b| b.is_ascii_digit()) || value.parse::<i32>().is_err() {
-                return Err(Why::Closed);
+            let past = i64::from(i32::MAX);
+            match digits(&letters(value), 0).and_then(|n| i64::try_from(n).ok()) {
+                Some(n) if n <= past => Constant::Int(n % 0x1_0000),
+                _ => return Err(Why::Closed),
             }
-            return whole_number(value, false, 16);
         }
         Ty::Bool => match value {
             "true" => Constant::Bool(true),
@@ -445,7 +650,7 @@ impl Work<'_> {
     }
 
     /// `field exists`.
-    pub(super) fn exists(&mut self, left: &Expr, text: Text<'_>, at: ByteSpan) -> Predicate {
+    pub(super) fn exists(&mut self, left: &Expr, text: Written<'_>, at: ByteSpan) -> Predicate {
         let left = match self.operand(left, 0) {
             Ok(left) => left,
             Err(cannot) => {
@@ -499,7 +704,7 @@ impl Work<'_> {
     fn right(
         &mut self,
         of: &Expr,
-        text: Text<'_>,
+        text: Written<'_>,
         in_list_position: bool,
     ) -> Result<Right, Cannot> {
         // A list's name is bare: Falco replaces its text, not a quoted one.
@@ -540,25 +745,19 @@ impl Work<'_> {
         left: &Expr,
         op: &str,
         right: &Expr,
-        text: Text<'_>,
+        text: Written<'_>,
         at: ByteSpan,
     ) -> Predicate {
         let whole = || Term::text(text.part(at));
-        let (base, modifier) = match op.split_once(' ') {
-            Some((base, modifier)) => (base, Some(modifier)),
-            None => (op, None),
+        let Some(operator) = Operator::read(op) else {
+            return self.cannot(Cannot::new(op, Why::Closed), vec![whole()], at);
         };
-        let join = match modifier {
-            Some("allof") => Join::All,
-            Some("oneof") => Join::One,
-            _ => Join::Any,
-        };
-        let listed = modifier.is_some() || matches!(base, "in" | "intersects" | "pmatch");
+        let base = op.split(' ').next().unwrap_or(op);
         let left = match self.operand(left, 0) {
             Ok(left) => left,
             Err(cannot) => return self.cannot(cannot, vec![whole()], at),
         };
-        let right = match self.right(right, text, listed) {
+        let right = match self.right(right, text, operator.listed()) {
             Ok(right) => right,
             Err(cannot) => return self.cannot(cannot, vec![whole()], at),
         };
@@ -567,7 +766,7 @@ impl Work<'_> {
                 let cannot = Cannot::new(&name, Why::Unresolved);
                 return self.cannot(cannot, vec![left.term], at);
             }
-            Right::Field(right) => return self.fields(left, base, *right, at, whole()),
+            Right::Field(right) => return self.fields(left, base, operator, *right, at, whole()),
             Right::Values(values) => values,
         };
         if is_name(&left) {
@@ -578,32 +777,7 @@ impl Work<'_> {
             args.extend(values.iter().map(|v| Term::text(v)));
             return self.cannot(cannot, args, at);
         }
-        self.constants(left, base, modifier.map(|_| join), values, at, whole())
-    }
-
-    /// The box of a comparison with constants that no test is made of, whatever
-    /// the constants.
-    fn refusal(left: &Operand, base: &str) -> Option<Cannot> {
-        let refused = || Some(Cannot::new(base, Why::Closed));
-        let unsupported = || Some(Cannot::new(base, Why::Unsupported));
-        if !comparable(base, left.ty)
-            || (left.many == Many::List && !matches!(base, "in" | "intersects"))
-        {
-            return refused();
-        }
-        match left.many {
-            Many::Ends => {
-                let ordered = matches!(base, "<" | "<=" | ">" | ">=");
-                let equality = matches!(base, "=" | "==" | "!=" | "in");
-                if !(equality || (ordered && left.ty == Ty::Port)) {
-                    return refused();
-                }
-            }
-            // `intersects` is asked of a listening socket and of no other.
-            Many::Nets if base == "intersects" => return unsupported(),
-            _ => {}
-        }
-        None
+        self.constants(left, base, operator, values, at, whole())
     }
 
     /// A comparison with values the condition writes.
@@ -611,21 +785,22 @@ impl Work<'_> {
         &mut self,
         left: Operand,
         base: &str,
-        modifier: Option<Join>,
+        operator: Operator,
         mut values: Vec<String>,
         at: ByteSpan,
         whole: Term,
     ) -> Predicate {
+        if !operator.allows(left.ty, left.many) {
+            return self.cannot(Cannot::new(base, Why::Closed), vec![whole], at);
+        }
         // A modifier over no values is false, also `allof`.
-        if modifier.is_some() && values.is_empty() {
+        if operator.modifier.is_some() && values.is_empty() {
             return self.truth_of_nothing(at);
         }
-        if let Some(cannot) = Self::refusal(&left, base) {
-            let args = match cannot.0.why {
-                Why::Closed => vec![whole],
-                _ => vec![left.term],
-            };
-            return self.cannot(cannot, args, at);
+        // It is asked of a listening socket and of no other.
+        if left.many == Many::Nets && operator.sign == Sign::Intersects {
+            let cannot = Cannot::new(base, Why::Unsupported);
+            return self.cannot(cannot, vec![left.term], at);
         }
         let base = match base {
             "bcontains" | "bstartswith" => {
@@ -666,7 +841,7 @@ impl Work<'_> {
             };
             terms.push(term);
         }
-        let mut modifier = modifier;
+        let mut modifier = operator.modifier;
         if left.many.ignores_modifiers() && (modifier.is_some() || left.many == Many::Nets) {
             terms.truncate(1);
             modifier = None;
@@ -762,6 +937,7 @@ impl Work<'_> {
         &mut self,
         left: Operand,
         base: &str,
+        operator: Operator,
         right: Operand,
         at: ByteSpan,
         whole: Term,
@@ -774,7 +950,8 @@ impl Work<'_> {
             && (left.ty == Ty::Unknown
                 || right.ty == Ty::Unknown
                 || (left.declared == right.declared && left.many == right.many))
-            && comparable(base, left.ty)
+            && operator.modifier.is_none()
+            && operator.sign.compares(left.ty)
             && (member || (left.many == Many::One && right.many == Many::One));
         if !allowed {
             return self.cannot(Cannot::new(base, Why::Closed), vec![whole], at);
