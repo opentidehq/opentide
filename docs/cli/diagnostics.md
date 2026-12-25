@@ -444,7 +444,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`kql_rule_search_star`](#kql_rule_search_star) | A Microsoft Sentinel analytics rule's query contains `search *`, which Microsoft does not allow in a scheduled rule. |
 | [`kql_rule_too_long`](#kql_rule_too_long) | A Microsoft Sentinel analytics rule's query is longer than the 10,000 characters Microsoft allows. |
 | [`kql_rule_union_star`](#kql_rule_union_star) | A Microsoft Sentinel analytics rule's query contains `union *`, which Microsoft does not allow in a scheduled rule. |
-| [`kql_table_misspelt`](#kql_table_misspelt) | A KQL table is not one the engine knows or the workspace declares, but is a near miss of one that is (one edit for a name of up to seven characters, two for a longer one, and not a custom `_CL` table): most likely a typo. |
+| [`kql_table_misspelt`](#kql_table_misspelt) | A KQL table is not one the engine knows or the workspace declares, but is a near miss of one that is (one edit for a name of up to seven characters, two for a longer one, and not a custom `_CL` table): most likely a typo, unless the workspace saved a function of that name. |
 | [`kql_table_not_declared`](#kql_table_not_declared) | The table is one the engine knows for the platform, but no log source of the workspace declares it in visibility.toml. |
 | [`kql_type_mismatch`](#kql_type_mismatch) | The operator cannot apply to the column's documented or declared type. |
 | [`kql_unknown_column`](#kql_unknown_column) | The column is not in the documented schema of the table or ASIM parser it comes from, or in the columns visibility.toml declares for the table. |
@@ -8899,9 +8899,9 @@ Name the tables the rule reads: `union SecurityEvent, WindowsEvent | where Event
 
 ## kql_table_misspelt
 
-A KQL table is not one the engine knows or the workspace declares, but is a near miss of one that is (one edit for a name of up to seven characters, two for a longer one, and not a custom `_CL` table): most likely a typo.
+A KQL table is not one the engine knows or the workspace declares, but is a near miss of one that is (one edit for a name of up to seven characters, two for a longer one, and not a custom `_CL` table): most likely a typo, unless the workspace saved a function of that name.
 
-Severity: error. Reported by the analysis engine in a KQL query under `sentinel`, at the table's name: as an error, a query the platform would reject, by `opentide validate` (its `queries` check) and `opentide validate query`; an editor running `opentide lsp start` shows it too. It never applies to a `_CL` table, to a `let` binding or a function the engine knows, or to a name further from every known table than the bound: those are `kql_unknown_table`, a warning, because a Sentinel workspace holds tables and functions no catalog lists (`Sysmon` is a parser function two edits from `Syslog`, so it is not reported here). A match that differs only in case, `_`, `-` or spaces counts as no edit at all, so `SIGNINLOGS` is reported. Under `microsoft_defender` an unknown table is already an error, `kql_unknown_table`, with the same suggestion.
+Severity: error where the workspace declares its `sentinel` log sources in `visibility.toml`, or where only the case is wrong; warning otherwise, because nothing then tells a typo from a function the workspace holds (`ADOAuditLogs`, a function one of Microsoft's solutions saves, is two letters from `AEWAuditLogs`). Reported by the analysis engine in a KQL query under `sentinel`, at the table's name: the error by `opentide validate` (its `queries` check) and `opentide validate query`, the warning by `opentide lint` (its `queries` check); an editor running `opentide lsp start` shows both. It never applies to a `_CL` table, to a `let` binding or a function the engine knows, or to a name further from every known table than the bound: those are `kql_unknown_table`, a warning, because a Sentinel workspace holds tables and functions no catalog lists (`Sysmon` is a parser function two edits from `Syslog`, so it is not reported here). A match that differs only in case, `_`, `-` or spaces counts as no edit at all, so `SIGNINLOGS` is reported. Under `microsoft_defender` an unknown table is already an error, `kql_unknown_table`, with the same suggestion.
 
 KQL names are case-sensitive ([#3405](https://github.com/opentidehq/opentide/issues/3405)). A catalog table or ASIM parser written in another case is this error under every dialect, with the exact name as the suggestion. That includes names that start with a lowercase letter (`securityevent`, `_im_networksession`). Without `visibility.toml`, other lowercase names are left alone, because they may be workspace functions. A `let` binding of that name is not reported, nor is a log source the workspace declares by exactly that name (a pattern such as `Sec*` does not count). If a workspace saves a function whose name is a catalog table's in another case, declare it in `visibility.toml`.
 
@@ -8916,7 +8916,7 @@ SecurityEvnt   // one letter from SecurityEvent
 
 ### How to fix
 
-Correct the name to the table in the message (`did you mean 'SecurityEvent'?`). If the workspace really holds a table or function by that name, declare it as a log source in `visibility.toml` so it is known (the editor offers this as a quick fix), or run `opentide validate --queries warn` to report it as a warning:
+Correct the name to the table in the message (`did you mean 'SecurityEvent'?`). If the workspace really holds a table or function by that name, declare it as a log source in `visibility.toml` so it is known (the editor offers this as a quick fix), or, for a workspace that already declares some, run `opentide validate --queries warn` to report it as a warning:
 
 ```toml
 [[logsources]]

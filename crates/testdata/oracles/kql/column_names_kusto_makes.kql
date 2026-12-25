@@ -1,0 +1,5 @@
+SecurityEvent
+| extend p = bag_pack("a", EventID)
+| summarize make_bag(p), make_bag_if(todynamic(Computer), true), l = make_list(EventID)
+| extend series_decompose_anomalies(l), series_stats(l), slope = series_fit_line(l)
+| project bag_p, bag_Computer, series_decompose_anomalies_l_ad_flag, series_decompose_anomalies_l_ad_score, series_decompose_anomalies_l_baseline, series_stats_l_min_idx, slope, series_fit_line_l_slope
