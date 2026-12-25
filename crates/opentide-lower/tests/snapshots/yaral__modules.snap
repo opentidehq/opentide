@@ -2083,3 +2083,21 @@ match:
 outcome:
   $n = count(metadata.id)
 {"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"aggs":[{"agg":"count","at":[92,110],"name":"n","of":{"at":[98,109],"field":"$id"}}],"at":[63,75],"input":{"at":[53,62],"input":{"at":[0,52],"input":{"at":[0,110],"input":{"at":[0,110],"columns":[["$list.group(principal.ip, about.ip, target.hostname)","$element.group(principal.ip, about.ip, target.hostname)"]],"empty":"keep","input":{"at":[0,110],"input":{"at":[0,110],"name":"events","node":"source"},"node":"map","set":[["$list.group(principal.ip, about.ip, target.hostname)",{"at":[6,52],"id":"yaral:group_twice","open":[{"args":[{"args":[{"at":[6,52],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[6,52],"call":"coalesce"},{"args":[{"at":[6,52],"field":"about.ip"},{"args":[],"call":"list"}],"at":[6,52],"call":"coalesce"},{"args":[{"args":[{"at":[6,52],"field":"target.hostname"},{"const":""}],"at":[6,52],"call":"coalesce"}],"at":[6,52],"call":"list"}],"at":[6,52],"call":"list_concat"},{"args":[{"args":[{"args":[{"at":[6,52],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[6,52],"call":"coalesce"},{"args":[{"at":[6,52],"field":"about.ip"},{"args":[],"call":"list"}],"at":[6,52],"call":"coalesce"},{"args":[{"args":[{"at":[6,52],"field":"target.hostname"},{"const":""}],"at":[6,52],"call":"coalesce"}],"at":[6,52],"call":"list"}],"at":[6,52],"call":"list_concat"}],"at":[6,52],"call":"list_distinct"}],"reason":"No page says whether an event that has one value in two of the fields of `group` has it twice."}]]},"maps":"one","missing":"keep","node":"expand"},"node":"map","set":[["$element.group(principal.ip, about.ip, target.hostname)",{"args":[{"at":[6,52],"field":"$element.group(principal.ip, about.ip, target.hostname)"},{"const":""}],"at":[6,52],"call":"coalesce"}]]},"node":"map","set":[["$ph.ip",{"at":[6,52],"field":"$element.group(principal.ip, about.ip, target.hostname)"}]]},"node":"filter","where":{"at":[53,62],"missing":true,"negated":true,"op":"eq","test":{"at":[53,56],"field":"$ph.ip"},"values":[{"at":[60,62],"const":""}]}},"keys":[["ip",{"at":[63,75],"id":"yaral:search_case","open":[{"at":[63,75],"field":"$ph.ip"},{"args":[{"at":[63,75],"field":"$ph.ip"}],"at":[63,75],"call":"lower","case":"simple"}],"reason":"Search compares case-insensitively by default on one page and case-sensitively on another, and a setting of the screen changes it."}]],"missing_key":"same","node":"group"}},"profile":"yaral/1"}
+
+## the hour at an offset of one digit
+rule r {
+  events:
+    timestamp.get_hour($e.metadata.event_timestamp.seconds, "-8") = 5
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,88],"input":{"at":[0,110],"name":"events","node":"source"},"node":"filter","where":{"at":[23,88],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[42,77],"field":"$time"}],"at":[42,77],"call":"cast","to":"int","unit":"1s"}],"at":[23,84],"call":"cast","to":"time","unit":"1s"}],"at":[23,84],"call":"date_part","part":"hour","zone":"-08:00"},"values":[{"at":[87,88],"const":5}]}}},"profile":"yaral/1"}
+
+## the Sunday of the week at an offset
+rule r {
+  events:
+    timestamp.get_timestamp($e.metadata.event_timestamp.seconds, "WEEK", "+2") = "2026-01-04"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,112],"input":{"at":[0,134],"name":"events","node":"source"},"node":"filter","where":{"at":[23,112],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"args":[{"at":[47,82],"field":"$time"}],"at":[47,82],"call":"cast","to":"int","unit":"1s"}],"at":[23,97],"call":"cast","to":"time","unit":"1s"},{"args":[{"args":[{"args":[{"args":[{"args":[{"at":[47,82],"field":"$time"}],"at":[47,82],"call":"cast","to":"int","unit":"1s"}],"at":[23,97],"call":"cast","to":"time","unit":"1s"}],"at":[23,97],"call":"date_part","part":"weekday","zone":"+02:00"},{"at":[23,97],"const":7}],"at":[23,97],"call":"modulo","result":"truncate"},{"at":[23,97],"const":"1d","type":"duration"}],"at":[23,97],"call":"multiply"}],"at":[23,97],"call":"subtract"}],"at":[23,97],"call":"format_time","format":"%F","zone":"+02:00"},"values":[{"at":[100,112],"const":"2026-01-04"}]}}},"profile":"yaral/1"}

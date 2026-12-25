@@ -6,7 +6,7 @@ use crate::syntax::SyntaxKind;
 use SyntaxKind as K;
 use logos::Logos;
 use opentide_parse::rowan;
-use opentide_parse::{Grammar, Input, Lexeme, lexeme_bounds, set_kind};
+use opentide_parse::{Lexeme, lexeme_bounds, set_kind};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{lemma_tiled_rekinded, lexeme_span, tiled};
 use vstd::prelude::*;
@@ -196,12 +196,6 @@ pub(crate) fn lex(source: &str, mask: bool) -> Vec<Lexeme> {
         };
     }
     lexemes
-}
-
-/// The parser's input: `source`'s lexemes ([`lex`]), which tile it.
-#[verus_verify]
-pub(crate) fn input(source: &str, mask: bool, grammar: Grammar) -> Input<'_> {
-    Input::new(source, lex(source, mask), grammar)
 }
 
 /// Where the first quote the lexer left unclosed starts, among `lexemes` of

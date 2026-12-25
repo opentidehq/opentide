@@ -28,7 +28,15 @@ use opentide_schema::objects::platform::harfanglab::document::sigma;
 use opentide_schema::platforms::PlatformId;
 use serde_json::{Value, json};
 
-const FILES: [(PlatformId, &str); 10] = [
+const FILES: [(PlatformId, &str); 12] = [
+    (
+        PlatformId::Crowdstrike,
+        include_str!("fixtures/exclusions/crowdstrike.yaml"),
+    ),
+    (
+        PlatformId::SentinelOne,
+        include_str!("fixtures/exclusions/sentinel_one.yaml"),
+    ),
     (
         PlatformId::Graylog,
         include_str!("fixtures/exclusions/graylog.yaml"),
@@ -136,6 +144,10 @@ fn lower(platform: PlatformId, query: &str) -> Lowered {
         PlatformId::Elastic => {
             opentide_lower::esql::lower(query, opentide_lower::esql::Context::default())
         }
+        PlatformId::Crowdstrike => {
+            opentide_lower::cql::lower(query, &opentide_lower::cql::Definitions::default())
+        }
+        PlatformId::SentinelOne => opentide_lower::s1ql::lower(query),
         PlatformId::GoogleSecops => opentide_lower::yaral::lower(query),
         PlatformId::Harfanglab => {
             let context = opentide_lower::sigma::Context {
@@ -248,16 +260,12 @@ fn cases() -> Vec<Case> {
         let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
         let before = all.len();
         for case in goldens["cases"].as_array().unwrap() {
-            let base = if platform == PlatformId::Elastic {
-                if case["part"] != "esql" {
-                    continue;
-                }
-                &case["base"]
-            } else {
-                let own = case.get("base").filter(|base| base.is_object());
-                own.unwrap_or(&goldens["base"])
-            };
-            let base = &base_text(platform, base);
+            if platform == PlatformId::Elastic && case["part"] != "esql" {
+                continue;
+            }
+            // A rule that takes no exclusion has an empty base.
+            let own = case.get("base").filter(|base| **base != "");
+            let base = &base_text(platform, own.unwrap_or(&goldens["base"]));
             for last_is_shared in [false, true] {
                 // An entry of the file has a `match`, never a `raw`.
                 let last = case["exclusions"].as_array().unwrap().last().unwrap();

@@ -15421,5 +15421,402 @@
     "_shannonentropy": 2.0
    }
   ]
+ },
+ {
+  "name": "join finds a number by the text of it",
+  "query": "t=main | join(query={t=side}, field=u, include=[dept])",
+  "covers": [
+   "function::join"
+  ],
+  "says": "hand",
+  "source": "A field of LogScale holds a text, so the number 5 and the text 5 are one value (https://library.humio.com/crowdstrike-query-language/functions-join.html)",
+  "events": [
+   {
+    "fields": {
+     "t": "main",
+     "u": 5
+    }
+   },
+   {
+    "fields": {
+     "t": "main",
+     "u": "7"
+    }
+   },
+   {
+    "fields": {
+     "t": "side",
+     "u": "5",
+     "dept": "it"
+    }
+   },
+   {
+    "fields": {
+     "t": "side",
+     "u": 7,
+     "dept": "hr"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "t": "main",
+    "u": 5,
+    "dept": "it"
+   },
+   {
+    "t": "main",
+    "u": "7",
+    "dept": "hr"
+   }
+  ]
+ },
+ {
+  "name": "a negated join finds a number by the text of it",
+  "query": "t=main | !join(query={t=side}, field=u)",
+  "covers": [
+   "function::join"
+  ],
+  "says": "hand",
+  "source": "A field of LogScale holds a text, so the number 5 and the text 5 are one value (https://library.humio.com/crowdstrike-query-language/functions-join.html)",
+  "events": [
+   {
+    "fields": {
+     "t": "main",
+     "u": 5
+    }
+   },
+   {
+    "fields": {
+     "t": "main",
+     "u": 6
+    }
+   },
+   {
+    "fields": {
+     "t": "side",
+     "u": "5"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "correlate links a number to the text of it",
+  "query": "correlate(A: {l=S}, B: {l=F | u <=> A.u}, sequence=true, within=10m) | select([A.u])",
+  "covers": [
+   "function::correlate"
+  ],
+  "says": "hand",
+  "source": "A field of LogScale holds a text, so the number 5 and the text 5 are one value (https://library.humio.com/crowdstrike-query-language/functions-join.html)",
+  "events": [
+   {
+    "fields": {
+     "l": "S",
+     "u": 5
+    }
+   },
+   {
+    "fields": {
+     "l": "F",
+     "u": "5"
+    }
+   },
+   {
+    "fields": {
+     "l": "S",
+     "u": "6"
+    }
+   },
+   {
+    "fields": {
+     "l": "F",
+     "u": 7
+    }
+   }
+  ],
+  "rows": [
+   {
+    "A.u": 5
+   }
+  ]
+ },
+ {
+  "name": "correlate has one key for a number and the text of it",
+  "query": "correlate(A: {l=S} include: [n], B: {l=F} include: [n], globalConstraints=[u], sequence=true, within=10m) | select([A.n, B.n])",
+  "covers": [
+   "function::correlate"
+  ],
+  "says": "hand",
+  "source": "A field of LogScale holds a text, so the number 5 and the text 5 are one value (https://library.humio.com/crowdstrike-query-language/functions-join.html)",
+  "events": [
+   {
+    "fields": {
+     "l": "S",
+     "u": 5,
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "l": "F",
+     "u": "6",
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "l": "F",
+     "u": "5",
+     "n": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "A.n": "1",
+    "B.n": "3"
+   }
+  ]
+ },
+ {
+  "name": "selfJoinFilter has one key for a number and the text of it",
+  "query": "selfJoinFilter(field=u, where=[{a=1}, {b=1}])",
+  "covers": [
+   "function::selfJoinFilter"
+  ],
+  "says": "hand",
+  "source": "A field of LogScale holds a text, so the number 5 and the text 5 are one value (https://library.humio.com/crowdstrike-query-language/functions-join.html)",
+  "events": [
+   {
+    "fields": {
+     "u": 5,
+     "a": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "5",
+     "b": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "6",
+     "a": "1"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "groupBy has one group for a number and the text of it",
+  "query": "groupBy(u)",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "hand",
+  "source": "A field of LogScale holds a text, so the number 5 and the text 5 are one value (https://library.humio.com/crowdstrike-query-language/functions-join.html)",
+  "events": [
+   {
+    "fields": {
+     "u": 5
+    }
+   },
+   {
+    "fields": {
+     "u": "5"
+    }
+   },
+   {
+    "fields": {
+     "u": "6"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "5",
+    "_count": 2
+   },
+   {
+    "u": "6",
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "a number and the text of it are one distinct value",
+  "query": "count(u, distinct=true)",
+  "covers": [
+   "function::count"
+  ],
+  "says": "hand",
+  "source": "A field of LogScale holds a text, so the number 5 and the text 5 are one value (https://library.humio.com/crowdstrike-query-language/functions-join.html)",
+  "events": [
+   {
+    "fields": {
+     "u": 5
+    }
+   },
+   {
+    "fields": {
+     "u": "5"
+    }
+   },
+   {
+    "fields": {
+     "u": "6"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "formatTime in the zones LogScale has other names for",
+  "now": "2026-07-02T00:00:00Z",
+  "query": "a := formatTime(\"%H:%M\", timezone=EST) | b := formatTime(\"%H:%M\", timezone=\"GMT-8\") | c := formatTime(\"%H:%M\", timezone=\"UTC+02:00\") | d := formatTime(\"%H:%M\", timezone=PST) | e := formatTime(\"%H:%M\", timezone=\"Europe/Paris\") | select([a, b, c, d, e])",
+  "covers": [
+   "function::formatTime"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-time-timezones.html",
+  "events": [
+   {
+    "fields": {
+     "x": "1"
+    },
+    "time": "2026-07-01T12:00:00Z"
+   }
+  ],
+  "rows": [
+   {
+    "a": "07:00",
+    "b": "04:00",
+    "c": "14:00",
+    "d": "05:00",
+    "e": "14:00"
+   }
+  ]
+ },
+ {
+  "name": "the parts of a time in a zone",
+  "query": "h := time:hour(timezone=\"-8\") | d := time:dayOfMonth(timezone=\"Asia/Tokyo\") | select([h, d])",
+  "covers": [
+   "function::time:hour",
+   "function::time:dayOfMonth"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-time-timezones.html",
+  "events": [
+   {
+    "fields": {
+     "x": "1"
+    },
+    "time": "2026-01-01T20:00:00Z"
+   }
+  ],
+  "rows": [
+   {
+    "h": 12,
+    "d": 2
+   }
+  ]
+ },
+ {
+  "name": "the week of the year in a zone",
+  "now": "2026-01-05T00:00:00Z",
+  "query": "w := time:weekOfYear(timezone=\"+02:00\") | select([w])",
+  "covers": [
+   "function::time:weekOfYear"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-time-timezones.html",
+  "events": [
+   {
+    "fields": {
+     "x": "1"
+    },
+    "time": "2026-01-04T21:59:00Z"
+   },
+   {
+    "fields": {
+     "x": "1"
+    },
+    "time": "2026-01-04T22:00:00Z"
+   }
+  ],
+  "rows": [
+   {
+    "w": 1
+   },
+   {
+    "w": 2
+   }
+  ]
+ },
+ {
+  "name": "bucket reads an offset after UTC",
+  "query": "bucket(span=1d, timezone=\"UTC+2\")",
+  "covers": [
+   "function::bucket"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-time-timezones.html",
+  "events": [
+   {
+    "fields": {},
+    "time": "2026-01-01T10:00:00Z"
+   },
+   {
+    "fields": {},
+    "time": "2026-01-01T22:30:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_bucket": 0
+   }
+  },
+  "rows": [
+   {
+    "_bucket": 1767218400000,
+    "_count": 1
+   },
+   {
+    "_bucket": 1767304800000,
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "parseTimestamp in a zone with a short name",
+  "query": "parseTimestamp(\"yyyy-MM-dd HH:mm:ss\", field=t, timezone=EST, as=ms) | select([ms])",
+  "covers": [
+   "function::parseTimestamp"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-time-timezones.html",
+  "events": [
+   {
+    "fields": {
+     "t": "2026-01-01 00:00:00"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "ms": 1767243600000
+   }
+  ]
  }
 ]

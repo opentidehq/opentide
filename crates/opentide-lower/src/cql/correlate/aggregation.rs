@@ -354,7 +354,7 @@ impl Lowerer<'_> {
         for (l, (field, column, at)) in values.into_iter().enumerate() {
             let param = format!("link{l}");
             params.push((param.clone(), self.at(Term::field(&column, None), at)));
-            let own = self.read(&field, &own.cols, at).0;
+            let own = self.text_key(&field, &own.cols, at);
             let value = self.at(Term::param(&param), at);
             let same = Predicate::test(own, Op::Eq(None), vec![value], Truth::False);
             tests.push(self.at(same, at));

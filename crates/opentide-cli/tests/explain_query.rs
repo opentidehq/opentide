@@ -370,6 +370,48 @@ fn a_yaral_rule_has_its_exclusions_by_name() {
     assert!(module.contains("exclusion::lab"), "{module}");
 }
 
+/// A CrowdStrike rule's exclusions, and a SentinelOne rule's in each query of its
+/// correlation.
+#[test]
+fn a_falcon_and_a_sentinel_one_rule_have_their_exclusions_by_name() {
+    let (_scratch, ws) = corpus();
+    for (rule, platform, field, queries) in [
+        ("crowdstrike-minimal", "crowdstrike", "ComputerName", 1),
+        ("s1-single", "sentinel_one", "endpoint.name", 1),
+        ("s1-correlation", "sentinel_one", "endpoint.name", 2),
+    ] {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../tests/golden/payloads/corpus/objects/rules/{rule}.yaml"
+        ));
+        let block = format!("  {platform}:\n");
+        let text = std::fs::read_to_string(fixture).unwrap().replace(
+            &block,
+            &format!(
+                "{block}    exclusions:\n      - name: lab\n        reason: r\n        owner: o\n        \
+                 match: [{{field: {field}, is: lab-01}}]\n"
+            ),
+        );
+        write(&ws, "objects/rules/one.yaml", &text);
+        let (found, code) = document(&ws, &["--file", "objects/rules/one.yaml"]);
+        assert_eq!(code, 0, "{rule}: {found}");
+        let all = found["queries"].as_array().unwrap();
+        assert_eq!(all.len(), queries, "{rule}");
+        for one in all {
+            let sent = one["sent"].as_str().unwrap();
+            assert!(sent.contains("lab-01"), "{rule}: {sent}");
+            assert!(!one["query"].to_string().contains("lab-01"), "{one}");
+            assert_eq!(
+                one["exclusions"],
+                json!([{ "name": "lab", "from": "rule", "left_out": [] }])
+            );
+            let module = one["module"].to_string();
+            assert!(module.contains("exclusion::lab"), "{module}");
+            let said = one["missing"].to_string();
+            assert!(!said.contains("exclusions"), "{said}");
+        }
+    }
+}
+
 /// A Sysdig rule's exclusions are exceptions that deploy sends beside its condition: the
 /// module has them, and `query` is all of the condition.
 #[test]
