@@ -4,7 +4,7 @@ The `raw` text of an exclusion does more than remove rows from the query.
 
 Severity: error. Reported by `opentide validate` (check `schema`).
 
-Each stage must be `where`, `filter`, `search` or `join kind=leftanti`, and the text starts with `|`. No `let`, control command or second statement.
+On a language of stages the text starts with `|`, and each stage only removes rows: `where`, `filter`, `search` or `join kind=leftanti` in KQL, `search`, `where` or `regex` in SPL, `WHERE` in ES|QL. No `let`, control command or second statement. On the other languages that take `raw`, it is one expression with no pipe.
 
 ## Example
 
