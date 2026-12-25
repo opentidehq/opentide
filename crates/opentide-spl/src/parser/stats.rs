@@ -248,7 +248,9 @@ fn aggregate_argument(p: &mut Parser<'_>) -> bool {
 /// `count`, `dc(src) as c`, `values(*) as *`, `min(eval(if(...))) as e`.
 fn aggregate_item(p: &mut Parser<'_>) -> bool {
     let m = p.start();
-    if at_call(p) {
+    if at_call(p) && super::at_word(p, "eval") {
+        expr::name_or_call(p);
+    } else if at_call(p) {
         let call = p.start();
         name_leaf(p);
         p.bump();

@@ -7,7 +7,7 @@ use super::expr;
 use super::search;
 use super::stats::{
     at_bare_boolean, at_call, at_field, at_option, at_quoted_name, at_stage_end, command_option,
-    kw, list_commas, name_leaf,
+    kw, list_commas, name_leaf, option_name, option_value,
 };
 use super::{at_name, at_word, leaf};
 use crate::syntax::SyntaxKind as K;
@@ -64,14 +64,14 @@ pub(super) fn command(p: &mut Parser<'_>, name: &str) {
         K::RENAME_COMMAND => rename(p),
         K::DEDUP_COMMAND => dedup(p),
         K::SORT_COMMAND => sort(p),
-        K::HEAD_COMMAND => {
-            number(p);
-            list_commas(p, false);
-            while at_option(p) {
+        K::HEAD_COMMAND => head(p),
+        K::TAIL_COMMAND => {
+            if at_word(p, "limit") && at_option(p) {
                 command_option(p);
+            } else {
+                number(p);
             }
         }
-        K::TAIL_COMMAND => number(p),
         K::REX_COMMAND => rex(p),
         K::FILLNULL_COMMAND => fillnull(p),
         K::MVEXPAND_COMMAND => mvexpand(p),
@@ -116,6 +116,40 @@ fn field_list(p: &mut Parser<'_>) -> bool {
         any = true;
     }
     any
+}
+
+/// `head [n | expression] options`, with the options also before: `head null=t (count > 5)`.
+/// Another name with a `=` is a comparison: `head user="root"`.
+fn head(p: &mut Parser<'_>) {
+    let mut until = false;
+    loop {
+        list_commas(p, false);
+        if at_option(p) && ["limit", "null", "keeplast"].iter().any(|o| at_word(p, o)) {
+            head_option(p);
+        } else if until || at_stage_end(p) {
+            break;
+        } else {
+            until = true;
+            if p.current() == K::NUMBER_TOKEN.raw() && p.nth(1) != K::GT.raw() {
+                number(p);
+            } else if expr::expression(p).is_none() {
+                break;
+            }
+        }
+    }
+}
+
+/// An option of `head`. Its value is one word: in `null=t (x > 5)` the parenthesis is the condition.
+fn head_option(p: &mut Parser<'_>) {
+    let m = p.start();
+    option_name(p);
+    p.bump();
+    if super::stats::at_name(p) {
+        name_leaf(p);
+    } else if !option_value(p) {
+        p.error("missing the value of the option");
+    }
+    m.complete(p, K::COMMAND_OPTION.raw());
 }
 
 /// `rename a as b, DNS.* as *`.
@@ -206,10 +240,14 @@ fn dedup_option(p: &mut Parser<'_>) {
         .map_or(K::KEEPEVENTS_KW, |(_, k)| *k);
     p.bump_as(keyword.raw());
     if p.eat(K::EQ.raw()) {
-        // `choice($.boolean, $.identifier)` in grammar.js: a name, not a
-        // number or a field word (`keepevents=1` is an error there).
+        // A boolean, which Splunk also takes as `1`, `0` and in quotes. Which name is one is the
+        // analysis's business.
         if p.current() == K::IDENT.raw() {
             expr::name_or_call(p);
+        } else if p.current() == K::NUMBER_TOKEN.raw() {
+            leaf(p, K::NUMBER, K::NUMBER_TOKEN);
+        } else if at_quoted_name(p) {
+            leaf(p, K::STR, K::STRING_TOKEN);
         } else {
             p.error("expected a value");
         }
@@ -244,6 +282,10 @@ fn dedup(p: &mut Parser<'_>) {
         let mut keys = false;
         loop {
             list_commas(p, keys);
+            if keys && at_dedup_option(p) {
+                dedup_option(p);
+                continue;
+            }
             if !sort_item(p) {
                 break;
             }
@@ -334,8 +376,12 @@ fn rex(p: &mut Parser<'_>) {
                 p.error("expected a field name");
             }
             m.complete(p, K::COMMAND_OPTION.raw());
-        } else if at_option(p) {
+        } else if at_option(p) && (pattern || rex_option(p)) {
             command_option(p);
+        } else if at_option(p) {
+            // `rex user="(?<name>.*)"`: Splunk reads the whole word as the pattern.
+            command_option(p);
+            pattern = true;
         } else if !pattern && p.current() == K::STRING_TOKEN.raw() {
             leaf(p, K::STR, K::STRING_TOKEN);
             pattern = true;
@@ -346,6 +392,13 @@ fn rex(p: &mut Parser<'_>) {
     if !pattern {
         p.error("expected a regular expression");
     }
+}
+
+/// Whether an option of `rex` starts here.
+fn rex_option(p: &Parser<'_>) -> bool {
+    ["mode", "max_match", "offset_field"]
+        .into_iter()
+        .any(|name| at_word(p, name))
 }
 
 /// `fillnull [value=x] [fields]`: everything optional.
@@ -394,6 +447,21 @@ fn mvexpand(p: &mut Parser<'_>) {
 
 /// `makemv [delim="x"] [options] field`; `delim` is a keyword.
 fn makemv(p: &mut Parser<'_>) {
+    makemv_options(p);
+    list_commas(p, false);
+    if at_field(p) {
+        name_leaf(p);
+    } else if at_quoted_name(p) {
+        leaf(p, K::STR, K::STRING_TOKEN);
+    } else {
+        p.error("expected a field");
+    }
+    list_commas(p, false);
+    makemv_options(p);
+}
+
+/// The options of `makemv`, which stand before its field or after it.
+fn makemv_options(p: &mut Parser<'_>) {
     loop {
         if at_name(p, "delim") || (at_word(p, "delim") && at_option(p)) {
             p.bump_as(K::DELIM_KW.raw());
@@ -412,15 +480,6 @@ fn makemv(p: &mut Parser<'_>) {
             break;
         }
     }
-    list_commas(p, false);
-    if at_field(p) {
-        name_leaf(p);
-    } else if at_quoted_name(p) {
-        leaf(p, K::STR, K::STRING_TOKEN);
-    } else {
-        p.error("expected a field");
-    }
-    list_commas(p, false);
 }
 
 #[cfg(test)]
@@ -497,9 +556,9 @@ mod tests {
         // With a space it is two names, the second without its `as`.
         assert!(render(r#"| rename "Processes" .* AS *"#).contains("expected `as`"));
         assert!(render("| dedup 2 keepempty=true a b sortby -c").ends_with("--\n"));
-        // An option's value is a name or a boolean, as in grammar.js.
+        // An option's value is a name, a number or a text: which is a boolean, the analysis says.
         assert!(render("| dedup keepevents=x a").ends_with("--\n"));
-        assert!(render("| dedup keepevents=1 a").contains("expected a value"));
+        assert!(render("| dedup keepevents=1 a sortby b, keepempty=\"t\" c").ends_with("--\n"));
         assert!(render("| dedup keepevents=a-b a").contains("expected a value"));
         assert!(render("| sort 0 -a, +b num(c) desc").ends_with("--\n"));
         assert!(render("| sort limit=0 a d").ends_with("--\n"));

@@ -43,7 +43,12 @@ const SEARCH_PREFIX: &str = "search ";
 
 /// What is not asked of a macro alone: the types of its values. An argument may stand for a
 /// condition, or for several values, and a `validation` is a condition, which `eval` cannot assign.
-const TYPES: [&str; 2] = [codes::SPL_TYPE_MISMATCH, codes::SPL_FUNCTION_ARGUMENTS];
+/// And every argument is read as one name here, which `dedup $a$ $b$` would then have twice.
+const TYPES: [&str; 3] = [
+    codes::SPL_TYPE_MISMATCH,
+    codes::SPL_FUNCTION_ARGUMENTS,
+    codes::SPL_COMMAND_ARGUMENTS,
+];
 
 /// The engine's errors over `value`, read after `prefix`, with `args`
 /// replaced by [`NEUTRAL_ARGUMENT`].

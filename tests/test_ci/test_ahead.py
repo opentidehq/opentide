@@ -44,6 +44,55 @@ def test_a_program_and_what_it_starts_see_the_clock_moved(tmp_path: Path) -> Non
     assert all(moved in (400, 401) for moved in seen), seen
 
 
+WAITS = """
+import ctypes, multiprocessing, time
+
+libc = ctypes.CDLL(None)
+
+class Time(ctypes.Structure):
+    _fields_ = [("seconds", ctypes.c_long), ("nanoseconds", ctypes.c_long)]
+
+def waited(wait):
+    started = time.monotonic()
+    wait()
+    return round(time.monotonic() - started, 1)
+
+def condition(clock):
+    made, mutex = ctypes.create_string_buffer(64), ctypes.create_string_buffer(64)
+    kind = ctypes.create_string_buffer(64)
+    libc.pthread_condattr_init(kind)
+    libc.pthread_condattr_setclock(kind, clock)
+    libc.pthread_cond_init(made, kind)
+    libc.pthread_mutex_lock(mutex)
+    until = time.clock_gettime(clock) + 0.5
+    deadline = Time(int(until), int(until % 1 * 1e9))
+    libc.pthread_cond_timedwait(made, mutex, ctypes.byref(deadline))
+
+def mutex():
+    held = ctypes.create_string_buffer(64)
+    libc.pthread_mutex_lock(held)
+    until = time.time() + 0.5
+    libc.pthread_mutex_timedlock(held, ctypes.byref(Time(int(until), int(until % 1 * 1e9))))
+
+lock = multiprocessing.Lock()
+lock.acquire()
+print(waited(lambda: lock.acquire(timeout=0.5)))
+print(waited(mutex))
+print(waited(lambda: condition(time.CLOCK_REALTIME)))
+print(waited(lambda: condition(time.CLOCK_MONOTONIC)))
+"""
+
+
+def test_a_wait_until_a_time_of_day_ends_when_it_should(tmp_path: Path) -> None:
+    """The deadline is counted from the moved clock and held to the real one: a wait of
+    half a second lasted 400 days."""
+    ran = ahead(tmp_path, sys.executable, "-c", WAITS)
+    assert ran.returncode == 0, ran.stderr
+    waits = [float(wait) for wait in ran.stdout.split()]
+    assert len(waits) == 4
+    assert all(0.4 <= wait < 5 for wait in waits), waits
+
+
 def test_the_commands_failure_is_the_runs(tmp_path: Path) -> None:
     assert ahead(tmp_path, sys.executable, "-c", "raise SystemExit(7)").returncode == 7
 

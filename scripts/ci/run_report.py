@@ -16,7 +16,9 @@ failed last time, or did not run last time. The new ones come first.
 
 Then, on the base branch, it books the open issues that jobs filed without a milestone on the
 next release's (every open issue is on one: the orchestration skill, section 9). The jobs that
-file issues do not know the next release.
+file issues do not know the next release. A milestone whose description has the line
+"Scope: locked" takes only what keeps the release from shipping: a failed run and a gap in a
+proof. The rest goes on the first release after it that is not locked.
 
 An answer GitHub refuses to give is an error here (exit 2), never "nothing failed" or
 "no issue is open". The comparison alone is optional: without it the issue is still filed.
@@ -53,6 +55,10 @@ FAILED = frozenset({"failure", "timed_out", "cancelled"})
 LINKS = 10
 #: The title of a release's milestone.
 RELEASE = re.compile(r"\d+\.\d+\.\d+")
+#: The line of a milestone's description that closes its scope.
+LOCKED = re.compile(r"^scope: locked\b", re.IGNORECASE | re.MULTILINE)
+#: The labels of the issues that say a run failed.
+RUN_LABELS = frozenset({LABEL, "platform-e2e"})
 #: The jobs per page: GitHub answers a page of 100 of a long night's with a 502, every time.
 PAGE = 50
 #: The seconds to wait before each new try of a read.
@@ -217,31 +223,41 @@ def on_base(env: Mapping[str, str]) -> bool:
     return env["GITHUB_REF"] == f"refs/heads/{BASE_BRANCH}"
 
 
-def next_release(milestones: Iterable[Mapping[str, Any]]) -> int | None:
-    """The number of the open milestone of the lowest version: `1.9.0` before `1.10.0`, and
-    never one that is no release (`setup-cli-v1`)."""
-    releases = [
-        (tuple(map(int, milestone["title"].split("."))), milestone["number"])
-        for milestone in milestones
-        if RELEASE.fullmatch(milestone["title"])
-    ]
-    return min(releases)[1] if releases else None
+def releases(milestones: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The open releases, the lowest version first: `1.9.0` before `1.10.0`, and never a
+    milestone that is no release (`setup-cli-v1`)."""
+    found = [milestone for milestone in milestones if RELEASE.fullmatch(milestone["title"])]
+    return sorted(found, key=lambda milestone: tuple(map(int, milestone["title"].split("."))))
+
+
+def is_locked(milestone: Mapping[str, Any]) -> bool:
+    return LOCKED.search(milestone.get("description") or "") is not None
+
+
+def holds_the_release(issue: Mapping[str, Any]) -> bool:
+    """Whether a release whose scope is locked still takes *issue*."""
+    labels = {label["name"] for label in issue["labels"]}
+    return bool(labels & RUN_LABELS) or issue["title"].startswith("Spec gap")
 
 
 def book_issues(run_gh: Gh, repo: str) -> None:
-    """Put the open issues the jobs filed without a milestone on the next release's."""
-    milestone = next_release(
+    """Put the open issues the jobs filed without a milestone on a release's."""
+    open_releases = releases(
         json.loads(run_gh("api", f"repos/{repo}/milestones?state=open&per_page=100"))
     )
-    if milestone is None:
+    if not open_releases:
         print("::warning::no open release milestone: the jobs' issues are not booked on one")
         return
+    following = open_releases[0]
+    # With every release locked, the last one: no issue is without a milestone.
+    unlocked = next((one for one in open_releases if not is_locked(one)), open_releases[-1])
     listed = run_gh(
         "api",
         f"repos/{repo}/issues?state=open&milestone=none&creator=github-actions%5Bbot%5D&per_page=100",
     )
     for issue in json.loads(listed):
         if "pull_request" not in issue:
+            milestone = (following if holds_the_release(issue) else unlocked)["number"]
             path = f"repos/{repo}/issues/{issue['number']}"
             run_gh("api", "-X", "PATCH", path, "-F", f"milestone={milestone}", "--silent")
 

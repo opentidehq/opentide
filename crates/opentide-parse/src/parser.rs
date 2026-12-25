@@ -132,6 +132,25 @@ fn nodes_message() -> (u32, String) {
     (limit, message)
 }
 
+/// The most tokens [`usual_events`] makes room for: a parse of more grows its
+/// list, which then costs little a token, and a huge input reserves no memory
+/// it may not use.
+#[verus_verify]
+const ROOMY: usize = 4096;
+
+/// Room for the events of a parse of `tokens` tokens. Four a token hold the
+/// parse of about half of Datadog's published queries, and one doubling the
+/// others: each token, the nodes around it, and the markers abandoned where a
+/// grammar tried a node.
+#[verus_verify]
+fn usual_events(tokens: usize) -> usize {
+    if tokens < ROOMY {
+        4 * tokens
+    } else {
+        4 * ROOMY
+    }
+}
+
 /// "expected *what*", in one allocation of its size.
 #[verus_verify(external_body)]
 fn expected_message(what: &str) -> String {
@@ -197,12 +216,12 @@ impl<'i> Parser<'i> {
             r@.errors == Seq::<ErrorKind>::empty(),
     )]
     pub fn with_fuel(input: &'i Input<'i>, fuel: u32) -> Self {
-        // Read for the invariant alone: how many tokens there are fits in a `usize`.
-        let _ = input.token_count();
+        // Read for the invariant too: how many tokens there are fits in a `usize`.
+        let tokens = input.token_count();
         Self {
             input,
             pos: 0,
-            rec: Recorder::new(),
+            rec: Recorder::with_room(usual_events(tokens)),
             expected: TokenSet::empty(),
             fuel: Tank::new(fuel),
             stall_reported: false,

@@ -26,7 +26,7 @@ use crate::given::Ended;
 use crate::given::{given_of, is_taken, lacking};
 use crate::grouping::{Grouping, add_row, no_groups};
 #[cfg(verus_keep_ghost)]
-use crate::grouping::{grouping_of, within};
+use crate::grouping::{findable, grouping_of, within};
 use crate::keyed::keys_of;
 #[cfg(verus_keep_ghost)]
 use crate::keyed::row_keys_of;
@@ -35,7 +35,7 @@ use crate::option::word;
 #[cfg(verus_keep_ghost)]
 use crate::scope::suits;
 use crate::scope::{Here, Scope};
-use crate::size::hold_ways;
+use crate::size::{find_groups, hold_ways};
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::{line_of, lines_of};
@@ -334,6 +334,7 @@ pub(crate) fn grouped_on(
         invariant
             i <= rows@.len(),
             within(out, i as int),
+            findable(out),
             forall|f: World, s: Sees| is_here(*w, at, f, s) ==> #[trigger] grouped_by(
                 by_terms(f, terms_of(*of), how),
                 lines_of(rows@),
@@ -367,6 +368,7 @@ pub(crate) fn grouped_on(
         }
         match keys {
             Ok(keys) => {
+                find_groups(w.budget, &keys, out.groups.len())?;
                 add_row(&mut out, &keys, i);
                 proof! { assert(within(before, i + 1)); }
             }

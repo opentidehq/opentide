@@ -21,6 +21,7 @@ fn rows() -> Vec<Row> {
         ),
         row("spl_search_operator", "index=main user==a", ""),
         row("spl_type_mismatch", S, "where len(user)=\"5\""),
+        row("spl_command_arguments", S, "dedup user, host, user"),
         row("spl_function_arguments", S, "eval x=len(a, b)"),
         row("spl_unknown_function", S, "eval x=lenn(a)"),
         row("spl_empty_command", S, "fields"),
