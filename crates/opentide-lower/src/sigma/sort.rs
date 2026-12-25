@@ -442,3 +442,195 @@ fn text_or_number(of: &Made, shape: Shape) -> Term {
         }
     }
 }
+
+verus! {
+
+/// Whether some values are read as they should be.
+pub(super) open spec fn all_sound(all: Seq<Made>) -> bool {
+    forall|i: int| 0 <= i < all.len() ==> sound(#[trigger] all[i])
+}
+
+/// One more value: it is one more of its kind, or none.
+proof fn lemma_one_more(all: Seq<Made>, n: int, sort: Sort)
+    requires
+        0 <= n < all.len(),
+    ensures
+        picked(all.take(n + 1), sort) == if sort_of(what(all[n])) == sort {
+            picked(all.take(n), sort).push(what(all[n]))
+        } else {
+            picked(all.take(n), sort)
+        },
+{
+    assert(all.take(n + 1).drop_last() =~= all.take(n));
+    assert(all.take(n + 1).last() == all[n]);
+}
+
+/// Whether a term stands for a thing of a kind, under the operator of a shape where it is a text.
+spec fn is_written(term: Term, of: What, sort: Sort, shape: Shape) -> bool {
+    match sort {
+        Sort::Texts => exists|v: Value| #[trigger] constant_is(term, v) && written_as(v, of, shape),
+        Sort::Patterns(_) => of matches What::Pattern(r) && constant_is(term, Value::Str(r.pattern)),
+        Sort::Networks => of matches What::Network(n) && constant_is(term, Value::Str(n)),
+        _ => false,
+    }
+}
+
+/// Whether one operator says all the texts and numbers of some values.
+spec fn one_shape(all: Seq<Made>, shape: Shape) -> bool {
+    shape is Glob || forall|i: int| 0 <= i < all.len() && sort_of(what(#[trigger] all[i])) is Texts ==> shape_of(all[i]) == shape
+}
+
+} // verus!
+
+/// Whether a value is of a kind.
+#[verus_spec(r =>
+    requires
+        sound(*of),
+    ensures
+        r == (sort_of(what(*of)) == sort(kind)),
+)]
+pub(super) fn is_a(of: &Made, kind: Kind) -> bool {
+    match (of, kind) {
+        (Made::Null, Kind::Null) | (Made::Number(_) | Made::Encoded(..), Kind::Texts) | (Made::Network(_), Kind::Networks) => true,
+        (Made::Text(p), Kind::Empty) => {
+            let r = p.is_empty();
+            proof! { assert(p.syms().len() == 0 || !(sort_of(what(*of)) is Empty)); }
+            r
+        }
+        (Made::Text(p), Kind::Texts) => !p.is_empty(),
+        (Made::Regex(r), Kind::Patterns(f)) => {
+            r.any_case == f.any_case && r.lines == f.lines && r.dots == f.dots && r.spaced == f.spaced && r.anchored == f.anchored
+        }
+        (Made::Field(_, a, b), Kind::Others(before, after)) => *a == before && *b == after,
+        _ => false,
+    }
+}
+
+/// The operator that compares every one of the texts.
+#[verus_spec(r =>
+    requires
+        all_sound(all@),
+    ensures
+        one_shape(all@, r),
+)]
+fn shape_in(all: &[Made]) -> Shape {
+    let mut one: Option<Shape> = None;
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= all@.len(),
+            all_sound(all@),
+            forall|i: int| 0 <= i < n && sort_of(what(#[trigger] all@[i])) is Texts ==> one == Some(shape_of(all@[i])),
+        decreases all@.len() - n
+    ))]
+    while n < all.len() {
+        if is_a(&all[n], Kind::Texts) {
+            let shape = match &all[n] {
+                Made::Text(p) => p.shape().0,
+                _ => Shape::Whole,
+            };
+            match one {
+                Some(before) => {
+                    if !same_shape(before, shape) {
+                        return Shape::Glob;
+                    }
+                }
+                None => one = Some(shape),
+            }
+        }
+        n += 1;
+    }
+    match one {
+        Some(shape) => shape,
+        None => Shape::Whole,
+    }
+}
+
+/// Whether how letter case is ignored can change what one of the texts matches.
+#[verus_spec(r =>
+    requires
+        all_sound(all@),
+    ensures
+        r == exists|i: int| 0 <= i < all@.len() && sort_of(what(#[trigger] all@[i])) is Texts && has_case(what(all@[i])),
+)]
+fn case_in(all: &[Made]) -> bool {
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= all@.len(),
+            all_sound(all@),
+            forall|i: int| 0 <= i < n ==> !(sort_of(what(#[trigger] all@[i])) is Texts && has_case(what(all@[i]))),
+        decreases all@.len() - n
+    ))]
+    while n < all.len() {
+        if is_a(&all[n], Kind::Texts) {
+            let cased = match &all[n] {
+                Made::Text(p) => p.has_case(),
+                Made::Number(Scalar::Real(_)) => true,
+                _ => false,
+            };
+            if cased {
+                proof! { assert(has_case(what(all@[n as int]))); }
+                return true;
+            }
+        }
+        n += 1;
+    }
+    false
+}
+
+/// The constant of a value of a kind.
+#[verus_spec(r =>
+    requires
+        sound(*of),
+        sort_of(what(*of)) == sort(kind),
+        kind is Texts || kind is Patterns || kind is Networks,
+        kind is Texts ==> shape is Glob || shape_of(*of) == shape,
+    ensures
+        is_written(r, what(*of), sort(kind), shape),
+)]
+fn constant_of(of: &Made, kind: Kind, shape: Shape) -> Term {
+    let text = match of {
+        Made::Regex(r) => &r.pattern,
+        Made::Network(n) => n,
+        _ => return text_or_number(of, shape),
+    };
+    let r = Term::text(text);
+    proof! { assert(constant_is(r, Value::Str(text@))); }
+    r
+}
+
+/// The constants of the values of a kind.
+#[verus_spec(r =>
+    requires
+        all_sound(all@),
+        kind is Texts || kind is Patterns || kind is Networks,
+        kind is Texts ==> one_shape(all@, shape),
+    ensures
+        r@.len() == picked(all@, sort(kind)).len(),
+        forall|i: int| 0 <= i < r@.len() ==> is_written(#[trigger] r@[i], picked(all@, sort(kind))[i], sort(kind), shape),
+)]
+fn constants(all: &[Made], kind: Kind, shape: Shape) -> Vec<Term> {
+    let mut out = Vec::new();
+    let mut n = 0;
+    proof! { assert(all@.take(0) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= all@.len(),
+            all_sound(all@),
+            kind is Texts || kind is Patterns || kind is Networks,
+            kind is Texts ==> one_shape(all@, shape),
+            out@.len() == picked(all@.take(n as int), sort(kind)).len(),
+            forall|i: int| 0 <= i < out@.len() ==> is_written(#[trigger] out@[i], picked(all@.take(n as int), sort(kind))[i], sort(kind), shape),
+        decreases all@.len() - n
+    ))]
+    while n < all.len() {
+        proof! { lemma_one_more(all@, n as int, sort(kind)); }
+        if is_a(&all[n], kind) {
+            out.push(constant_of(&all[n], kind, shape));
+        }
+        n += 1;
+    }
+    proof! { assert(all@.take(n as int) =~= all@); }
+    out
+}
