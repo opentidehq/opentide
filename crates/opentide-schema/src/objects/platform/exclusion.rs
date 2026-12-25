@@ -737,6 +737,16 @@ pub(crate) fn is_kql_field(field: &str) -> bool {
     field.split('.').all(is_kql_name)
 }
 
+/// Whether a condition of a `platform` block may be on `field`, as its
+/// language names fields; `true` for a platform whose names are not judged.
+pub fn is_field_name(platform: &str, field: &str) -> bool {
+    let condition = Condition {
+        field: field.to_owned(),
+        operator: Operator::Is(Vec::new()),
+    };
+    field_fault(platform, &condition).is_none()
+}
+
 /// Why `condition`'s field is no field name of the language a `platform`
 /// block is written in (`exclusions.md`, "Conditions"), or `None`: a platform
 /// whose exclusions opentide compiles writes the name into the query as it

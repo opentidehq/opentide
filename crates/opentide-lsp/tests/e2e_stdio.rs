@@ -3539,7 +3539,8 @@ fn an_exclusion_is_helped_before_it_is_refused() {
         (
             "sentinel",
             "sentinel",
-            "    query: SecurityEvent\n",
+            // A table opentide has no schema for: no column is offered.
+            "    query: Custom_CL\n",
             &[][..],
             "**This rule takes every exclusion.**",
         ),
@@ -3570,6 +3571,57 @@ fn an_exclusion_is_helped_before_it_is_refused() {
         let value = hover["result"]["contents"]["value"].as_str().unwrap();
         assert!(value.contains(said), "{value}");
         assert!(value.contains("The filter lands on "), "{value}");
+    }
+    lsp.request("shutdown", json!(null));
+    lsp.notify("exit", json!({}));
+}
+
+/// Completion of an entry's `field` offers the columns of the query's result,
+/// where the filter lands (#5132).
+#[test]
+fn an_exclusions_field_is_completed_with_the_result_s_columns() {
+    let mut lsp = Lsp::spawn();
+    lsp.request("initialize", json!({ "capabilities": {} }));
+    lsp.notify("initialized", json!({}));
+    for (name, query, columns) in [
+        (
+            "project",
+            "SigninLogs | project UserPrincipalName, IPAddress",
+            ["UserPrincipalName", "IPAddress"],
+        ),
+        (
+            "summarize",
+            "SigninLogs | summarize Attempts = count() by AppDisplayName",
+            ["AppDisplayName", "Attempts"],
+        ),
+    ] {
+        let text = format!(
+            "name: A\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000001\n  schema: \
+             rule::1.0\nconfigurations:\n  sentinel:\n    status: PRODUCTION\n    query: \
+             {query}\n    exclusions:\n      - name: a\n        match:\n          - field: \
+             \n            is: x\n"
+        );
+        let uri = format!("file:///tmp/{name}.yaml");
+        published_codes(&mut lsp, &uri, "opentide-yaml", &text);
+        let (line, found) = text
+            .lines()
+            .enumerate()
+            .find_map(|(line, held)| Some((line, held.find("field: ")?)))
+            .unwrap();
+        let completion = lsp.request(
+            "textDocument/completion",
+            json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": found + "field: ".len() }
+            }),
+        );
+        let labels: Vec<&str> = completion["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["label"].as_str().unwrap())
+            .collect();
+        assert_eq!(labels, columns, "{completion}");
     }
     lsp.request("shutdown", json!(null));
     lsp.notify("exit", json!({}));
