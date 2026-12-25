@@ -3,11 +3,9 @@
 use std::time::Duration;
 
 use jiff::Timestamp;
+use opentide_compile::backtest::grid::{self, Cut};
 
 use crate::connector::TimeWindow;
-
-/// Nanoseconds in a UTC day.
-pub(super) const DAY_NANOS: i128 = 86_400_000_000_000;
 
 /// `nanos` since the epoch as a timestamp, the nearest bound when out of range.
 pub(super) fn instant(nanos: i128) -> Timestamp {
@@ -21,11 +19,6 @@ pub(super) fn instant(nanos: i128) -> Timestamp {
 /// `t` moved back by `by`, the earliest instant when that is out of range.
 pub(super) fn back(t: Timestamp, by: Duration) -> Timestamp {
     t.checked_sub(by).unwrap_or(Timestamp::MIN)
-}
-
-/// `d` in nanoseconds, saturating.
-pub(super) fn nanos(d: Duration) -> i128 {
-    i128::try_from(d.as_nanos()).unwrap_or(i128::MAX)
 }
 
 /// The time from `earlier` to `later`; zero when `later` is not after it.
@@ -43,13 +36,6 @@ pub(super) fn since(later: Timestamp, earlier: Timestamp) -> Duration {
 /// so, rather than allocate for a span that a platform's limits cut too fine.
 pub(super) const MAX_CHUNKS: usize = 1_000_000;
 
-/// How many chunks of `step` (more than zero) nanoseconds `[from, to)` (a
-/// span of more than zero) takes, when none is cut short: the last one
-/// included.
-fn whole_chunks(from: i128, to: i128, step: i128) -> u128 {
-    (to - from).cast_unsigned().div_ceil(step.cast_unsigned())
-}
-
 /// `[start, end)` cut into chunks of at most `len`, in order, with no gap and no
 /// overlap: the first starts at `start`, each starts where the one before ends,
 /// the last ends at `end`. `None` when that takes more than `max` chunks, which
@@ -62,8 +48,8 @@ fn whole_chunks(from: i128, to: i128, step: i128) -> u128 {
 /// platform's call windows are the same on every day). A zero `len` is one
 /// chunk. An empty or reversed span has no chunks.
 ///
-/// The tiling is held by the property tests; Verus rule 1 would apply, but the
-/// loop's bound arithmetic on timestamps is not worth a proof here.
+/// The cuts are [`grid::cuts`], where the tiling is proved.
+// unproved(pending #5281)
 pub(super) fn tile(
     start: Timestamp,
     end: Timestamp,
@@ -75,45 +61,27 @@ pub(super) fn tile(
     if from >= to {
         return Some(Vec::new());
     }
-    let mut step = nanos(len);
+    let mut step = grid::nanos(len);
     if step <= 0 {
         step = to - from;
     }
-    let by_days = step >= DAY_NANOS;
-    if by_days {
-        step -= step % DAY_NANOS;
-    }
-    // More than `max` is refused before one is built.
-    if whole_chunks(from, to, step) > u128::try_from(max).unwrap_or(u128::MAX) {
-        return None;
-    }
-    let mut chunks = Vec::new();
-    let mut at = from;
-    while at < to {
-        let next = if by_days {
-            if at.rem_euclid(DAY_NANOS) == 0 {
-                at.saturating_add(step)
-            } else {
-                (at.div_euclid(DAY_NANOS) + 1) * DAY_NANOS
-            }
-        } else if midnights {
-            let day = at.div_euclid(DAY_NANOS) * DAY_NANOS;
-            let k = (at - day).div_euclid(step);
-            (day + (k + 1) * step).min(day + DAY_NANOS)
-        } else {
-            at.saturating_add(step)
-        };
-        let next = next.min(to);
-        if chunks.len() >= max {
-            return None;
-        }
-        chunks.push(TimeWindow {
-            start: instant(at),
-            end: instant(next),
-        });
-        at = next;
-    }
-    Some(chunks)
+    let cut = if step >= grid::DAY {
+        step -= step % grid::DAY;
+        Cut::WholeDays
+    } else if midnights {
+        Cut::WithinDays
+    } else {
+        Cut::FromTheStart
+    };
+    let cuts = grid::cuts(from, to, step, cut, max)?;
+    Some(
+        cuts.into_iter()
+            .map(|(from, to)| TimeWindow {
+                start: instant(from),
+                end: instant(to),
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -133,7 +101,7 @@ mod tests {
     fn an_instant_is_the_nanosecond_and_the_nearest_bound_when_out_of_range() {
         assert_eq!(instant(0), Timestamp::UNIX_EPOCH);
         assert_eq!(instant(-1).as_nanosecond(), -1);
-        assert_eq!(instant(DAY_NANOS), ts("1970-01-02T00:00:00Z"));
+        assert_eq!(instant(grid::DAY), ts("1970-01-02T00:00:00Z"));
         assert_eq!(instant(i128::MAX), Timestamp::MAX);
         assert_eq!(instant(i128::MIN), Timestamp::MIN);
         // one nanosecond past either bound
@@ -437,16 +405,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn a_span_takes_as_many_chunks_as_its_steps_rounded_up() {
-        assert_eq!(whole_chunks(0, 1, 5), 1);
-        assert_eq!(whole_chunks(0, 5, 5), 1);
-        assert_eq!(whole_chunks(0, 6, 5), 2);
-        assert_eq!(whole_chunks(3, 13, 5), 2);
-        assert_eq!(whole_chunks(3, 14, 5), 3);
-        assert_eq!(whole_chunks(100, 200, 1), 100);
-        assert_eq!(whole_chunks(-4, 6, 5), 2);
     }
 }

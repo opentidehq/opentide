@@ -4,9 +4,12 @@
 use std::collections::BTreeMap;
 
 use jiff::Timestamp;
+use vstd::prelude::*;
 
 use super::dedup::Key;
 
+#[cfg(verus_keep_ghost)]
+use crate::backtest::alert_model::meets;
 use crate::backtest::alert_model::{AlertModel, Comparator, Trigger, Unit};
 use crate::backtest::observation::Observation;
 
@@ -26,7 +29,12 @@ pub(super) struct Candidate {
     pub summary: bool,
 }
 
-/// Whether `count` results meet `trigger`.
+/// Whether `count` results meet `trigger`. Proved: it is the comparison the
+/// rule states.
+#[verus_spec(r =>
+    ensures
+        r == meets(trigger.comparator, trigger.threshold as int, count as int),
+)]
 pub(super) fn met(trigger: &Trigger, count: u64) -> bool {
     let threshold = trigger.threshold;
     match trigger.comparator {

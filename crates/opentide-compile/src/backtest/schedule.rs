@@ -6,6 +6,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 
 use super::NotModelled;
+use super::grid;
 use super::window::{Window, back};
 use crate::json::{Json, Object};
 
@@ -202,11 +203,14 @@ impl Run {
     }
 
     /// The run at `t` of a schedule with `lookback` and `delay`.
+    // unproved(pending #5281)
     pub fn at(t: Timestamp, lookback: Duration, delay: Duration) -> Self {
+        // One step after the other: a lookback and a delay can overflow added.
+        let read_to = back(t, delay);
         Self {
             t,
-            read_from: back(t, delay + lookback),
-            read_to: back(t, delay),
+            read_from: back(read_to, lookback),
+            read_to,
         }
     }
 }
@@ -350,6 +354,7 @@ impl Schedule {
     }
 
     /// The runs of an interval schedule: see [`Schedule::runs`].
+    // unproved(pending #5281)
     fn interval_runs(&self, window: &Window, anchor: Duration) -> Result<Runs, NotModelled> {
         let Self::Interval {
             every,
@@ -375,13 +380,11 @@ impl Schedule {
             }
             None => (Vec::new(), Zone::get("UTC")?),
         };
-        let every_ns = i128::try_from(every.as_nanos()).unwrap_or(i128::MAX);
+        let every_ns = grid::nanos(*every);
         if every_ns == 0 {
             return Err(ZERO_INTERVAL);
         }
-        let phase = i128::try_from(anchor.as_nanos())
-            .unwrap_or(0)
-            .rem_euclid(every_ns);
+        let phase = grid::nanos(anchor) % every_ns;
         let mut low = window.from.as_nanosecond();
         let mut high = window.to.as_nanosecond();
         if let Some(active) = active {
@@ -392,22 +395,9 @@ impl Schedule {
                 high = high.min(to.as_nanosecond());
             }
         }
-        if high <= low {
-            return Ok(Runs::new(Vec::new()));
-        }
-        // the first `phase + k * every` at or after `low`
-        let first = phase + (low - phase + every_ns - 1).div_euclid(every_ns) * every_ns;
-        let count = if first >= high {
-            0
-        } else {
-            (high - first - 1) / every_ns + 1
-        };
-        if usize::try_from(count).map_or(true, |count| count > MAX_RUNS) {
-            return Err(TOO_MANY);
-        }
-        let mut runs = Vec::with_capacity(usize::try_from(count).unwrap_or(0));
-        let mut t = first;
-        while t < high {
+        let times = grid::fires(low, high, every_ns, phase, MAX_RUNS).ok_or(TOO_MANY)?;
+        let mut runs = Vec::with_capacity(times.len());
+        for t in times {
             let Ok(at) = Timestamp::from_nanosecond(t) else {
                 break;
             };
@@ -420,7 +410,6 @@ impl Schedule {
                     run
                 });
             }
-            t += every_ns;
         }
         Ok(Runs::new(runs))
     }

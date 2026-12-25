@@ -20,6 +20,7 @@ use opentide_analysis::backtest::{
 };
 use opentide_compile::Json;
 use opentide_compile::backtest::extract::DATA_VIEW_SCOPE_PREFIX;
+use opentide_compile::backtest::grid::{floored, nanos, reads_whole_bins};
 use opentide_compile::backtest::{
     Dedup, Extracted, Fidelity, NotModelled, Note, PlanKind, Run, Runs, Schedule, Window,
 };
@@ -37,7 +38,7 @@ mod sample;
 
 pub use sample::{Sample, Stratum};
 
-use chunk::{DAY_NANOS, MAX_CHUNKS, back, instant, nanos, since, tile};
+use chunk::{MAX_CHUNKS, back, instant, since, tile};
 
 /// An effective window shorter than this many whole days is `incomplete`
 /// (`specs/backtest.md`, The window). A constant, not a key.
@@ -352,6 +353,7 @@ fn plan_with(input: &PlanInput<'_>, env: &Env<'_>) -> Result<Plan, NotModelled> 
 /// The plan; `per_run_only` builds the run-by-run plan whatever the rule is, for
 /// a folded plan's fallback.
 #[expect(clippy::too_many_lines, reason = "one pass that reads top to bottom")]
+// unproved(pending #5281)
 fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Plan, NotModelled> {
     let extracted = input.extracted;
     let schedule = &extracted.schedule;
@@ -448,9 +450,8 @@ fn build(input: &PlanInput<'_>, env: &Env<'_>, per_run_only: bool) -> Result<Pla
     };
     let bin = bin_width(extracted, input.limits, folds, &cron_runs);
     if let (PlanKind::Folded, Some(every)) = (kind, bin) {
-        let grid = nanos(every);
-        let floored = required.start.as_nanosecond().div_euclid(grid) * grid;
-        required.start = instant(floored);
+        let every = nanos(every);
+        required.start = instant(floored(required.start.as_nanosecond(), every) * every);
     }
 
     let context = Context {
@@ -600,13 +601,8 @@ fn bin_width(
             return None;
         }
     };
-    let width = nanos(*every);
-    let aligned = width > 0
-        && DAY_NANOS % width == 0
-        && nanos(*lookback) % width == 0
-        && nanos(*delay) % width == 0
-        && nanos(limits.max_span) >= width;
-    (folded && counts_only && aligned).then_some(*every)
+    let whole = reads_whole_bins(every.as_nanos(), lookback.as_nanos(), delay.as_nanos());
+    (folded && counts_only && whole && limits.max_span >= *every).then_some(*every)
 }
 
 /// The widest bin that divides a day and has every read of `runs` start and end

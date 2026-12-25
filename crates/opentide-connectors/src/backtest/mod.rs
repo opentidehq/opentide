@@ -59,6 +59,7 @@ pub mod exec;
 pub mod extent;
 pub mod kql;
 pub mod plan;
+mod reasons;
 pub mod rule;
 pub mod slots;
 

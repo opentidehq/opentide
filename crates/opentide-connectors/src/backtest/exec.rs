@@ -56,7 +56,9 @@ use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
 use super::cache::{Cache, CacheKey, NoCache};
+use super::extent::Extent;
 use super::plan::{Phase, Plan, PlannedQuery, PlannedRequest};
+use super::reasons::{Fate, Reasons, Role};
 use super::{
     Backtester, Bins, BinsRequest, Limits, NativeAlerts, NativeRequest, Rows, RowsRequest,
     SourceEvents, SourceOrigin, SourceRequest, UnsupportedScope,
@@ -506,6 +508,7 @@ fn with_leftovers(
     clippy::too_many_arguments,
     reason = "the execution's inputs, which the fallback passes on as they are"
 )]
+// unproved(pending #5281)
 pub(crate) async fn run(
     backtester: &dyn Backtester,
     cx: TenantContext<'_>,
@@ -649,7 +652,7 @@ pub(crate) async fn run(
     };
     let data_from = retention.and_then(|kept| input.now.checked_sub(kept).ok());
 
-    let mut tally = Tally::default();
+    let mut tally = Tally::of(plan.queries.len());
     // A retention that was asked for and not read (no permission, a partial or
     // lost answer, a tenant that cannot say) clips nothing, and a day before
     // the data begins counts as quiet: the report says so (specs/backtest.md 1.10).
@@ -660,53 +663,36 @@ pub(crate) async fn run(
     let (mut sets, mut natives, mut source) = (Vec::new(), Vec::new(), None::<u64>);
     let mut source_unknown = false;
     for (query, answer) in plan.queries.iter().zip(answers) {
-        let answer = match answer {
-            Ok(answer) => answer,
-            Err(lost) => {
+        let role = role_of(plan, query);
+        let fate = match (answer, &query.request) {
+            (Err(lost), request) => {
                 // A source count that did not answer cannot say there was
                 // data, or that there was none.
-                if matches!(query.request, PlannedRequest::Source(_)) {
+                if matches!(request, PlannedRequest::Source(_)) {
                     source_unknown = true;
                 }
-                match lost {
-                    // A presence count that timed out says nothing about the
-                    // alerts: its answer stays unknown, and the count is whole.
-                    Lost::QueryTimeout if !matches!(query.request, PlannedRequest::Source(_)) => {
-                        tally.lower.insert(LowerBound::TimedOut);
-                    }
-                    Lost::QueryTimeout => {}
-                    // One answer that could not be read: what the rest says
-                    // is a lower bound.
-                    Lost::Unreadable if !matches!(query.request, PlannedRequest::Source(_)) => {
-                        tally.lower.insert(LowerBound::Partial);
-                    }
-                    Lost::Unreadable | Lost::NotSent | Lost::Dropped => {}
-                }
-                continue;
+                lost.fate()
             }
-        };
-        match (answer, &query.request) {
-            (Answer::Rows(rows), PlannedRequest::Rows(request)) => {
+            (Ok(Answer::Rows(rows)), PlannedRequest::Rows(request)) => {
                 let held = rows.observations.len() as u64 >= limits.max_rows;
-                tally.cut(held || rows.truncated, rows.partial);
                 sets.push(RowSet {
                     run: query.run,
                     span: request.span,
                     rows: rows.observations,
                 });
+                read(Extent::of(rows.partial, held || rows.truncated))
             }
-            (Answer::Bins(bins), PlannedRequest::Bins(request)) => {
+            (Ok(Answer::Bins(bins)), PlannedRequest::Bins(request)) => {
                 let held = bins.bins.len() as u64 >= limits.max_rows;
-                tally.cut(held || bins.truncated, bins.partial);
                 let (rows, over) = expand(&bins, &mut room);
-                tally.cut(over, false);
                 sets.push(RowSet {
                     run: query.run,
                     span: request.span,
                     rows,
                 });
+                read(Extent::of(bins.partial, held || bins.truncated || over))
             }
-            (Answer::Source(counted), _) => {
+            (Ok(Answer::Source(counted)), PlannedRequest::Source(_)) => {
                 // A count that was cut or clipped and found nothing says
                 // nothing: it must never read as "no events".
                 if counted.partial && counted.events == 0 {
@@ -714,18 +700,26 @@ pub(crate) async fn run(
                 } else {
                     source = Some(source.unwrap_or(0).saturating_add(counted.events));
                 }
+                read(Extent::whole())
             }
-            (Answer::Native(alerts), PlannedRequest::Native(request)) => {
+            (Ok(Answer::Native(alerts)), PlannedRequest::Native(request)) => {
+                let fate = Fate::Read {
+                    extent: Extent::of(false, alerts.truncated),
+                    aborted: alerts.aborted,
+                };
                 natives.push((request.window, alerts));
+                fate
             }
-            _ => {}
-        }
+            // An answer of another kind than was asked for holds nothing of it.
+            (Ok(_), _) => Fate::Unreadable,
+        };
+        tally.reasons.record(role, fate);
     }
     if gate.timed_out() {
-        tally.lower.insert(LowerBound::TimedOut);
+        tally.reasons.give(LowerBound::TimedOut);
     }
     if gate.quota() {
-        tally.lower.insert(LowerBound::QuotaExhausted);
+        tally.reasons.give(LowerBound::QuotaExhausted);
     }
     // Events were found, so data is present; else a count that could not say
     // leaves it unsaid.
@@ -803,12 +797,14 @@ pub(crate) async fn run(
             // The fallback ran out of time or quota: the folded count stands,
             // as a lower bound, with what the fallback found.
             Ok(again) => {
-                tally.lower.extend(again.lower_bound.iter().copied());
+                for reason in &again.lower_bound {
+                    tally.reasons.give(*reason);
+                }
             }
             Err(ExecError::Cancelled) => return Err(ExecError::Cancelled),
             // The fallback failed: the folded count stands, as a lower bound.
             Err(_) => {
-                tally.lower.insert(LowerBound::Partial);
+                tally.reasons.give(LowerBound::Partial);
             }
         }
     }
@@ -824,7 +820,7 @@ pub(crate) async fn run(
     // a deduplication's columns decide which alerts are raised, and name none.
     measured.grouped = !input.extracted.model.group_by.is_empty();
     measured.source_events = source;
-    measured.lower_bound = tally.lower.iter().copied().collect();
+    measured.lower_bound = tally.reasons.list();
     measured.non_monotone = !input.extracted.model.cut_is_a_bound();
     measured.notes = tally.notes.iter().copied().collect();
     measured.queries_sent = sent.load(Ordering::SeqCst);
@@ -852,6 +848,26 @@ pub(crate) async fn run(
 fn is_auxiliary(plan: &Plan, query: &PlannedQuery) -> bool {
     matches!(query.request, PlannedRequest::Source(_))
         || (plan.kind == PlanKind::Folded && query.run.is_some())
+}
+
+/// What the count takes from `query`.
+// unproved(no-promise): what each kind of query is for is a choice, and it is this table
+fn role_of(plan: &Plan, query: &PlannedQuery) -> Role {
+    if matches!(query.request, PlannedRequest::Source(_)) {
+        Role::Presence
+    } else if is_auxiliary(plan, query) {
+        Role::Check
+    } else {
+        Role::Count
+    }
+}
+
+/// An answer that holds `extent` of what was asked.
+const fn read(extent: Extent) -> Fate {
+    Fate::Read {
+        extent,
+        aborted: false,
+    }
 }
 
 /// Whether a result was cut short by time or quota.
@@ -917,9 +933,8 @@ fn cache_key(plan: &Plan, input: &ExecInput<'_>, label: &TenantLabel, limits: &L
 }
 
 /// What is kept of the answers while the measurement is built.
-#[derive(Default)]
 struct Tally {
-    lower: BTreeSet<LowerBound>,
+    reasons: Reasons,
     notes: BTreeSet<Note>,
     /// Set when the fidelity is below the plan's (a failed self-check).
     fidelity: Option<Fidelity>,
@@ -931,12 +946,14 @@ struct Tally {
 }
 
 impl Tally {
-    fn cut(&mut self, truncated: bool, partial: bool) {
-        if truncated {
-            self.lower.insert(LowerBound::Truncated);
-        }
-        if partial {
-            self.lower.insert(LowerBound::Partial);
+    /// Nothing kept yet, of a plan of `queries` queries.
+    const fn of(queries: usize) -> Self {
+        Self {
+            reasons: Reasons::of(queries),
+            notes: BTreeSet::new(),
+            fidelity: None,
+            runs: 0,
+            mismatch: false,
         }
     }
 }
@@ -1037,18 +1054,14 @@ fn merge(sets: &[&RowSet]) -> Vec<Observation> {
 
 /// A native plan: the vendor's alerts of every chunk, each kept to the window
 /// the chunk was asked for, bucketed by UTC day.
+// unproved(pending #5281)
 fn native(answers: &[(TimeWindow, NativeAlerts)], env: &Env<'_>, tally: &mut Tally) -> Measurement {
     let effective = env
         .planned
         .unwrap_or_else(|| effective_start(env.window, env.data_from));
     let mut daily = vec![0u32; effective.days() as usize];
     let first_day = effective.from.as_second().div_euclid(86_400);
-    let mut alerts = 0u64;
     for (asked, answer) in answers {
-        tally.cut(answer.truncated, false);
-        if answer.aborted {
-            tally.lower.insert(LowerBound::Aborted);
-        }
         if !answer.state_resets.is_empty() {
             tally.notes.insert(Note::StateReset);
         }
@@ -1058,8 +1071,7 @@ fn native(answers: &[(TimeWindow, NativeAlerts)], env: &Env<'_>, tally: &mut Tal
             }
             let day = alert.at.as_second().div_euclid(86_400) - first_day;
             if let Some(slot) = usize::try_from(day).ok().and_then(|day| daily.get_mut(day)) {
-                *slot += 1;
-                alerts += 1;
+                *slot = slot.saturating_add(1);
             }
         }
         // A vendor's own count of a UTC day: already kept to the span asked, so
@@ -1067,16 +1079,14 @@ fn native(answers: &[(TimeWindow, NativeAlerts)], env: &Env<'_>, tally: &mut Tal
         for counted in &answer.counted {
             let day = counted.day.as_second().div_euclid(86_400) - first_day;
             if let Some(slot) = usize::try_from(day).ok().and_then(|day| daily.get_mut(day)) {
-                // a day holds a `u32`: the total is what the days kept
-                let kept = slot.saturating_add(u32::try_from(counted.alerts).unwrap_or(u32::MAX));
-                alerts += u64::from(kept - *slot);
-                *slot = kept;
+                *slot = slot.saturating_add(u32::try_from(counted.alerts).unwrap_or(u32::MAX));
             }
         }
     }
     let mut measured = Measurement::empty(effective);
-    measured.alerts = alerts;
     measured.daily = Daily::new(daily);
+    // The total is what the days hold, whatever a day's `u32` could not.
+    measured.alerts = measured.daily.total();
     measured
 }
 
@@ -1105,6 +1115,7 @@ fn guardrail_crossed(model: &AlertModel, interval: &SampleInterval) -> bool {
 /// A replay: the simulator over the rows, an anchor at a time. The anchor
 /// with the highest `daily_mean` is the measurement; the busiest day over
 /// every anchor, and a guardrail crossed at any, are kept too (`--phases`).
+// unproved(pending #5281)
 fn replay(
     plan: &Plan,
     sets: Vec<RowSet>,
@@ -1182,15 +1193,7 @@ fn replay(
 
     if plan.kind == PlanKind::Folded {
         let checks: Vec<&RowSet> = sets.iter().filter(|set| set.run.is_some()).collect();
-        let cut = tally.lower.iter().any(|reason| {
-            matches!(
-                reason,
-                LowerBound::Truncated
-                    | LowerBound::Partial
-                    | LowerBound::TimedOut
-                    | LowerBound::QuotaExhausted
-            )
-        });
+        let cut = !tally.reasons.list().is_empty();
         // Rows cut short, or a folded query that was lost, differ for a
         // reason already reported: nothing to check.
         if folded_ok && !cut && self_check(plan, env, &spanning_rows, &checks)? {
@@ -1488,6 +1491,19 @@ enum Lost {
     /// An auxiliary query (the source count, a self-check run) was refused:
     /// the measurement goes on without it.
     Dropped,
+}
+
+impl Lost {
+    /// What became of the query, for the reasons its count is too low.
+    // unproved(no-decision): the same case under the other type's name
+    const fn fate(&self) -> Fate {
+        match self {
+            Self::NotSent => Fate::NotSent,
+            Self::QueryTimeout => Fate::TimedOut,
+            Self::Unreadable => Fate::Unreadable,
+            Self::Dropped => Fate::Refused,
+        }
+    }
 }
 
 /// Why an execution stopped sending.

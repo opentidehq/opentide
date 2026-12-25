@@ -10,12 +10,16 @@ use opentide_schema::platforms::{Fidelity, PlatformId};
 use super::budget_types::{ResolvedBudget, number, uint};
 use super::observation::{Daily, Peak};
 use super::schedule::ScheduleSummary;
+use vstd::prelude::*;
+
 use super::window::Window;
 use crate::json::{Json, Object};
 
 string_enum! {
     /// A result's status: exactly one, the first that applies from the top
     /// (declaration order is that order).
+    #[verus_verify]
+    #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
     pub enum Status {
         /// Nothing to measure: the compiled rule is unchanged, or the change
         /// retires it.
@@ -43,6 +47,8 @@ string_enum! {
 
 string_enum! {
     /// Why a count may be too low (`lower_bound`).
+    #[verus_verify]
+    #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
     pub enum LowerBound {
         /// A row or detection cap was hit.
         Truncated => "truncated",
