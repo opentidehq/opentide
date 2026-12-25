@@ -57,7 +57,7 @@ length = 1
 [[kql]]
 name = "materialize"
 frames = [
-  "{}", "let x = {}; x", "let x = ({}); x", "let f = () {{ {} }}; f()", "T | join ({}) on a",
+  "{}", "let x = {}; x", "let x = ({}); x", "let f = () { {} }; f()", "T | join ({}) on a",
   "T | where a in ({})", "print toscalar({})", "union ({}), U",
 ]
 tokens = ["materialize", "(", ")", "T", "| take 1", ", 1", "materialize(T)"]
@@ -258,6 +258,69 @@ name = "let and functions"
 frames = ["let f = {}; T", "let f = (a:int) { {} }; T", "let f = ({}) { 1 }; T", "let f = view {}; T"]
 tokens = ["f", "=", "(", ")", "{", "}", "a", ":", "int", ";", "1", ","]
 length = 3
+
+# A function's body (#5431). The alphabet above stops at three tokens, and a function
+# as the body's value takes four. A frame's `{}` is the only brace that is replaced.
+[[kql]]
+name = "function bodies"
+frames = ["let f = () { {} }; f()", "let f = () { let g = {}; g }; f()"]
+tokens = [
+  "()", "{", "}", "view", "view()", "T", "1", "search *", "| take 1", ";", "let g = 1;", "(a:int)",
+]
+length = 4
+
+# Every source and every operator, whole, before each token that can end a pipeline: the end,
+# `;`, `|`, `)` and `}` (#5432). A new one needs a line in one of the two.
+[[kql]]
+name = "sources before an end"
+frames = [
+  "{}", "{}; T", "{} | take 1", "let x = ({}); x", "T | join ({}) on a",
+  "let f = () { {} }; f()", "let f = () { {}; }; f()", "T | partition by a { {} }",
+]
+tokens = [
+  "T", "['T']", "f()", "database('d').T", "cluster('c').database('d').T", "(T)",
+  "materialize(T)", "1", "T.a", "print 1", "print a = 1, b = 2", "union T", "union T, U",
+  "union *", "union withsource = s T*", "range x from 1 to 2 step 1", "datatable(a:int)[1]",
+  "datatable(a:int)[]", "externaldata(a:int)['u']",
+  "externaldata(a:int)['u'] with (format = 'csv')", "search 'x'", "search *",
+  "search * and a == 1", "search kind = default *", "search in (T) *", "search in (T) 'x'",
+  "find 'x'", "find a == 1", "find in (T) where a == 1", "find in (T) where a == 1 project a",
+  "find where a == 1 project-smart", "find in (T) where a == 1 project a:int",
+]
+length = 1
+
+[[kql]]
+name = "operators before an end"
+frames = [
+  "T | {}", "T | {}; T", "T | {} | take 1", "T | join (U | {}) on a", "T | fork ({})",
+  "let f = () { T | {} }; f()", "let f = () { T | {}; }; f()",
+]
+tokens = [
+  "where a", "filter a", "project a", "project-away a", "project-away *", "project-keep a*",
+  "project-reorder *", "project-reorder a desc", "project-rename b = a", "extend a = 1",
+  "summarize count()", "summarize by a", "summarize count() by a", "join U on a",
+  "join (U) on a", "join (U) where a == 1", "lookup U on a", "union U", "union *",
+  "parse a with *", "parse a with * 's' b", "parse a with * 's' b:int", "parse-where a with *",
+  "parse-kv a as (b:int)", "parse-kv a as (b:int) with (quote = 'q')", "take 1", "limit 1",
+  "top 1 by a", "top 1 by a desc nulls last", "count", "count as n", "sort by a", "order by a",
+  "sort by a asc nulls first", "mv-expand a", "mv-expand a to typeof(int)", "mv-expand a limit 1",
+  "mvexpand a", "mv-apply a on (take 1)", "make-series count() on a step 1",
+  "make-series count() on a from 1 to 2 step 1 by b",
+  "make-series count() on a in range(1, 2, 1)", "evaluate f()", "evaluate f() : (*)",
+  "distinct a", "distinct *", "render table", "render timechart with (title = 'a')",
+  "render barchart kind = stacked", "serialize", "serialize a = 1", "as n", "top-hitters 1 of a",
+  "top-hitters 1 of a by b", "reduce by a", "reduce by a with", "reduce by a with threshold = 1",
+  "top-nested 1 of a by count()", "sample-distinct 1 of a", "fork (take 1)", "facet by a",
+  "facet by a with take 1", "facet by a with (take 1)", "partition by a (take 1)",
+  "partition by a { T }", "scan with (step s: true;)", "search *", "search 'x'",
+  "search in (T) *", "search kind = default *", "search * and a == 1", "find where a == 1",
+  "find in (T) where a == 1 project a", "make-graph a --> b", "make-graph a -- b with_node_id = n",
+  "graph-match (a)-->(b)", "graph-match (a) where 1 == 1", "graph-match (a) project a",
+  "graph-shortest-paths (a)-[e]->(b)", "graph-to-table nodes", "graph-to-table edges as e",
+  "graph-mark-components", "invoke f()", "getschema", "getschema kind = csl", "sample 1",
+  "consume", "consume decodeblocks = true",
+]
+length = 1
 
 [[kql]]
 name = "let values"
