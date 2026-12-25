@@ -401,6 +401,15 @@ pub trait LintQueryCheck: Sync {
         Vec::new()
     }
 
+    /// Whether the engine finds an error in the object in `file`, whose text is
+    /// `text`: `validate` reports it, and most lints do not judge a query that
+    /// has one, so an allow comment there is not called unused. The default
+    /// says that it finds none.
+    fn rejects(&self, file: &Path, text: &str) -> bool {
+        let _ = (file, text);
+        false
+    }
+
     /// The findings of a query file `--file` named ([`LintOptions::query_files`]:
     /// a `.datadog` search, #3416), its text `text`, its path as shown
     /// `relative`: the query's warnings and notes, as lint findings of the
@@ -1168,7 +1177,7 @@ fn lint_with(
         .map(|&at| &records[at])
         .chain(&nested)
         .collect();
-    let mut all = allow::settle(fs, &target, all, &commented, &selected, &judge);
+    let mut all = allow::settle(fs, &target, all, &commented, &selected, &judge, query_check);
     write_fixes(fs, fixer, &mut all.findings);
     all.findings = match loading.whole(all.findings, object_files, elsewhere, &selected, config) {
         Ok(findings) => findings,
@@ -1592,7 +1601,16 @@ impl<F: Fn(&Path) -> bool + Sync> Loading<'_, '_, F> {
         let found = self.judge.engine(found, &facts_of(records, &every));
         let commented: Vec<&Record> = records.iter().collect();
         // No check: what is wrong with a comment there is not this run's to say.
-        allow::settle(self.fs, self.target, found, &commented, &[], self.judge).findings
+        allow::settle(
+            self.fs,
+            self.target,
+            found,
+            &commented,
+            &[],
+            self.judge,
+            None,
+        )
+        .findings
     }
 }
 
@@ -2602,12 +2620,13 @@ fn write_fixes(fs: &dyn FileSystem, writer: Option<&dyn WriteFs>, findings: &mut
             diagnostic.notes.push(("note".to_owned(), note));
         }
         // The place is that of the text that is there now.
-        let moved = |column: usize| moved(&written, &entry.path, entry.line, column);
-        let start = entry.column.map(moved);
+        let moved = |line, column: Option<usize>| {
+            column.map(|column| moved(&written, &entry.path, line, column))
+        };
+        let start = moved(entry.line, entry.column);
         let end = match change {
             Some(change) => start.map(|start| start + change.after.chars().count()),
-            None if entry.end_line == entry.line => entry.end_column.map(moved),
-            None => entry.end_column,
+            None => moved(entry.end_line, entry.end_column),
         };
         (entry.column, diagnostic.column) = (start, start);
         (entry.end_column, diagnostic.end_column) = (end, end);

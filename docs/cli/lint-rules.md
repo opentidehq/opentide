@@ -439,7 +439,7 @@ Delete the code from the comment, or the whole comment when it names no other. I
 
 ### How it is found
 
-A `# opentide:allow` comment covers no finding of a code it names: the finding is gone, or the comment is on another line. Not reported when the lint did not run there, because it is `off` or `--check` left it out. It is a note, and prints only with `--verbose`.
+A `# opentide:allow` comment covers no finding of a code it names: the finding is gone, or the comment is on another line. Not reported when the lint did not run there, because it is `off`, `--check` left it out, or the query has an error, which `opentide validate` reports. It is a note, and prints only with `--verbose`.
 
 ### When to ignore it
 

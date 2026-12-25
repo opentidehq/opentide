@@ -384,6 +384,12 @@ fn an_insertion_ends_the_line_or_joins_the_comment_that_is_there() {
             1,
             "a: 1 # opentide:allow name_unused\n",
         ),
+        // One on another line is left alone.
+        (
+            "a: 1 # opentide:allow query_copied -- why\nb: 2\n",
+            2,
+            "a: 1 # opentide:allow query_copied -- why\nb: 2  # opentide:allow name_unused -- \n",
+        ),
         // A comment above the line does not stop one on it.
         (
             "# opentide:allow query_copied -- why\na: 1\n",
