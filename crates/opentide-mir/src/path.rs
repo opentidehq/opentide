@@ -67,7 +67,7 @@ use crate::terms::to_value;
 use crate::value::{record_of, value_of};
 #[cfg(verus_keep_ghost)]
 use crate::view::{limit_of, plan_of, term_of};
-use crate::work::lay_columns;
+use crate::work::{lay_columns, widths};
 
 verus! {
 
@@ -676,7 +676,8 @@ fn told(
             hold_line(budget, &rows[last], 1)?;
             budget.hold((chain.len() as u64).saturating_mul(80))?;
             let wide = (rows[chain[0]].row.len() as u64).saturating_add(4);
-            lay_columns(budget, wide, rows[last].row.len() as u64)?;
+            let next = &rows[last].row;
+            lay_columns(budget, wide, next.len() as u64, widths(next))?;
             out.push(row_of(p, rows, chain)?);
             proof! { assert(lines_of(out@) =~= was.push(row(own))); }
         }

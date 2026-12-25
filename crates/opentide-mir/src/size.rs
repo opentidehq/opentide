@@ -6,7 +6,7 @@
 
 use vstd::prelude::*;
 
-use opentide_semantics::words::{ListKey, Maps};
+use opentide_semantics::words::{Case, ListKey, Maps};
 
 use crate::alike::Keys;
 use crate::budget::{Budget, MOST_NESTED};
@@ -544,6 +544,10 @@ pub(crate) fn hold_test(
     values: &Vec<Value>,
 ) -> Result<(), Ended> {
     let searches = matches!(by.op, Operator::Contains | Operator::Glob(_));
+    let plain =
+        matches!(by.op, Operator::Eq) && by.convert.is_none() && matches!(by.case, Case::Exact);
+    let converts = by.convert.is_some() || matches!(by.op, Operator::Cidr);
+    let elements = many(tested);
     let whole = long(tested);
     let mut sum: u64 = 0;
     let mut i: usize = 0;
@@ -554,17 +558,28 @@ pub(crate) fn hold_test(
     ))]
     while i < values.len() {
         let one = long(&values[i]);
-        // Both are copied, and a search may compare each character with each.
-        let read = if searches {
-            (whole.saturating_mul(one) / 512).saturating_add(whole.saturating_add(one) / 64)
+        let pairs = elements.saturating_mul(many(&values[i]));
+        let read = if plain {
+            // It ends where they differ.
+            whole.min(one)
         } else {
-            whole.min(one) / 256
+            // Each is copied for each of the other.
+            whole
+                .saturating_mul(many(&values[i]))
+                .saturating_add(one.saturating_mul(elements))
         };
-        sum = sum.saturating_add(many(&values[i])).saturating_add(read);
+        let tried = if searches {
+            whole.saturating_mul(one)
+        } else {
+            0
+        };
+        sum = sum
+            .saturating_add(pairs / if converts { 2 } else { 4 })
+            .saturating_add(read / 128)
+            .saturating_add(tried / 2048);
         i += 1;
     }
-    let all = sum.saturating_mul(many(tested));
-    budget.spend(if by.convert.is_some() { all } else { all / 4 })
+    budget.spend(sum)
 }
 
 /// Holds some rows more.
@@ -629,6 +644,25 @@ pub(crate) fn many(of: &Value) -> u64 {
         Value::Map(all) => all.len() as u64,
         _ => 1,
     }
+}
+
+/// Takes the steps of putting a row in order by these values: a value is compared
+/// about as often as the number of rows has digits.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+pub(crate) fn hold_place(budget: &Budget, of: &Vec<Value>) -> Result<(), Ended> {
+    match bytes_of_all(of, MOST_NESTED) {
+        Some(bytes) => budget.spend(bytes / 128),
+        None => Err(Ended::Lacks(Lacks::Depth)),
+    }
+}
+
+/// How many values stand in a value.
+#[verus_spec]
+pub(crate) fn parts(of: &Value) -> u64 {
+    bytes(of, MOST_NESTED).unwrap_or(u64::MAX) / 32
 }
 
 /// How long a value is as a text, about.
@@ -813,6 +847,10 @@ pub(crate) fn hold_call(
         | Function::ListSum
         | Function::IndexOf
         | Function::Join => first.saturating_mul(whole) / 4096,
+        // Each character is looked for among those.
+        Function::Trim {
+            chars: Some(chars), ..
+        } => long(&args[0]).saturating_mul(chars.as_str().len() as u64) / 1024,
         _ => 0,
     };
     // What it makes: a text while it is made has four bytes for a character.
@@ -871,11 +909,21 @@ pub(crate) fn hold_call(
     if matches!(of, Function::ParseJson { .. }) {
         read_json(budget, &args[0])?;
     }
-    if is_arithmetic(of) && has_real(args) {
-        // A double is rounded with whole numbers of any size.
-        let times = if each_element { first } else { 1 };
-        budget.spend(times.saturating_mul(24))?;
-    }
+    // A double is made with whole numbers of any size.
+    let doubles = has_real(args);
+    let once = match of {
+        Function::Divide { .. } => {
+            if doubles {
+                100
+            } else {
+                16
+            }
+        }
+        of if doubles && is_arithmetic(of) => 90,
+        _ => 0,
+    };
+    let times = if each_element { first } else { 1 };
+    budget.spend(times.saturating_mul(once))?;
     budget.spend(steps.saturating_add(read))?;
     budget.hold(
         whole

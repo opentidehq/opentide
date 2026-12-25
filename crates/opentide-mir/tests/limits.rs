@@ -526,13 +526,17 @@ fn scattered(i: usize) -> Row {
     vec![("n".to_owned(), Value::Int(n))]
 }
 
-/// A group is found by halving the keys that stand in order, so the steps of
-/// many groups grow with the rows, not with their square.
+/// A group is found by halving the keys that stand in order. Were each row
+/// compared with every group before it, this would run into the runner's time
+/// limit.
 #[test]
 fn many_groups_are_evaluated() {
     let group = json!({"node": "group", "input": source(), "keys": [["k", field("n")]],
         "aggs": [{"name": "c", "agg": "count"}], "missing_key": "drop"});
-    let trace = events(20_000, scattered);
+    let trace = events(100_000, |i| {
+        let n = i64::try_from(i * 7_919 % 100_000).unwrap();
+        vec![("n".to_owned(), Value::Int(n))]
+    });
     let got = given(&json!({"main": group}), &trace, None).ok().unwrap();
     let int = |of: &Value| {
         let Value::Int(n) = of else {
@@ -546,7 +550,7 @@ fn many_groups_are_evaluated() {
         keys.push(int(&row.row[1].1));
     }
     keys.sort_unstable();
-    assert_eq!(keys, (0..20_000).collect::<Vec<i64>>());
+    assert_eq!(keys, (0..100_000).collect::<Vec<i64>>());
 }
 
 /// A long search takes steps: each of these compares far more than it reads.
@@ -661,4 +665,128 @@ fn many_alerts_of_an_ordinary_rule_are_evaluated() {
         );
         assert!(got.is_ok_and(|all| !all.is_empty()), "{alert}");
     }
+}
+
+/// Each of these reads or compares something long again and again.
+#[test]
+fn long_values_read_again_lack_budget() {
+    let long = "x".repeat(10_000);
+    let key = format!("{}{{}}", "k".repeat(4_000));
+    let test = |op: &str| {
+        json!({"node": "filter", "input": source(), "where": {"test": {"const": long},
+            "op": op, "values": vec![json!({"const": "q"}); 400], "case": "ascii",
+            "missing": false}})
+    };
+    let map = |of: Json| json!({"node": "map", "input": source(), "keep": [], "set": vec![json!(["a", of]); 1]});
+    let present = json!({"present": field("m.b.x")});
+    let by_key = |pick: &str| {
+        let step = |name: &str| json!({"name": name, "input": source(), "by": [field("k")]});
+        sequence(&json!([step("a"), step("b")]), pick)
+    };
+    let firsts: Vec<Json> = (0..50)
+        .map(|i| {
+            json!({"name": format!("f{i}"), "agg": "first", "of": field("n"),
+            "order": [{"by": field("k"), "dir": "asc", "missing": "first"}]})
+        })
+        .collect();
+    let cases = [
+        ("a short value against a long text", test("eq")),
+        ("a prefix of a long text", test("prefix")),
+        (
+            "characters looked for among many",
+            map(json!({"call": "trim",
+            "args": [{"const": long}], "chars": format!("{}x", "a".repeat(10_000))})),
+        ),
+        (
+            "a list inside a map",
+            json!({"node": "filter", "input": source(),
+            "where": {"any": vec![present; 100]}}),
+        ),
+        (
+            "links with long keys",
+            json!({"node": "path", "link": source(), "from": field("k"),
+            "to": field("k"), "min": 1, "max": 1, "as": ["first", "last", "hops"]}),
+        ),
+        ("a sequence by long keys", by_key("every")),
+        (
+            "rows ordered by long keys",
+            json!({"node": "group", "input": source(), "keys": [],
+            "aggs": firsts, "on_empty": "row"}),
+        ),
+    ];
+    let trace = events(300, |i| {
+        let inside = Value::List((0..5_000).map(Value::Int).collect());
+        vec![
+            (
+                "k".to_owned(),
+                Value::Str(key.replace("{}", &i.to_string())),
+            ),
+            ("n".to_owned(), Value::Int(1)),
+            ("m".to_owned(), Value::Map(vec![("b".to_owned(), inside)])),
+        ]
+    });
+    for (what, plan) in cases {
+        let got = given(&json!({"main": plan}), &trace, Some(60_000));
+        assert!(matches!(got, Err(Lacks::Budget)), "{what}");
+    }
+}
+
+/// Whole numbers that are divided are rounded with numbers of any size.
+#[test]
+fn many_divisions_lack_budget() {
+    let divide = json!({"call": "divide", "args": [field("u"), {"const": 7}], "result": "real"});
+    let set: Vec<Json> = (0..100).map(|i| json!([format!("c{i}"), divide])).collect();
+    let map = json!({"node": "map", "input": source(), "set": set});
+    assert!(matches!(
+        given(&json!({"main": map}), &events(200, user), Some(200_000)),
+        Err(Lacks::Budget)
+    ));
+}
+
+/// Later runs compare every event with every alert that they know.
+#[test]
+fn events_that_known_alerts_consume_lack_budget() {
+    let alert = json!({"schedule": {"every": "1m", "lookback": "100h"}, "unit": "row",
+        "consumes": {"per": [field("n")]}});
+    let mut trace = events(300, scattered);
+    let end = trace.times[0];
+    trace.times = (0..100).map(|run| end + run * MINUTE).collect();
+    let plans = json!({"main": source()});
+    assert!(matches!(
+        raised(&plans, &alert, &trace, Some(100_000)),
+        Err(Lacks::Budget)
+    ));
+}
+
+/// Names of a JSON object are compared with those of the same object, and a
+/// colon in a text is no name.
+#[test]
+fn ordinary_json_is_evaluated() {
+    let record = json!({"at": "2026-01-02T03:04:05Z", "ip": "2001:db8:0:0:0:0:0:1",
+        "url": "https://example.com:8443/a"});
+    let raw = json!({"records": vec![record; 40]}).to_string();
+    let parsed = call("parse_json", &json!([field("raw")]));
+    let map = json!({"node": "map", "input": source(), "keep": [],
+        "set": [["n", call("size", &json!([parsed]))]]});
+    let trace = events(1_000, |_| vec![("raw".to_owned(), Value::Str(raw.clone()))]);
+    assert!(given(&json!({"main": map}), &trace, Some(2_000_000)).is_ok());
+}
+
+/// A rule that runs every five minutes for a day, and raises 100 alerts a run.
+#[test]
+fn a_day_of_deduplicated_alerts_is_evaluated() {
+    let alert = json!({"schedule": {"every": "5m", "lookback": "5m"}, "unit": "row",
+        "dedup": {"by": [field("n"), field("k")], "for": "1h"}});
+    let mut trace = events(28_800, |i| {
+        vec![
+            ("n".to_owned(), Value::Int(i64::try_from(i).unwrap())),
+            ("k".to_owned(), Value::Str(format!("host-{}", i % 50))),
+        ]
+    });
+    for (i, event) in trace.events.iter_mut().enumerate() {
+        event.time = i64::try_from(i).unwrap() * (MINUTE / 20);
+        event.arrived = event.time;
+    }
+    trace.times = (1..=288).map(|run| run * 5 * MINUTE).collect();
+    assert!(raised(&json!({"main": source()}), &alert, &trace, None).is_ok());
 }

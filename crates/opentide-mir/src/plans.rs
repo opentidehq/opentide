@@ -1458,7 +1458,7 @@ fn map(
             row: &rows[i].row,
             ..at
         };
-        choose_columns(w.budget, &rows[i].row, keep, drop, names.len())?;
+        choose_columns(w.budget, &rows[i].row, keep, drop, &names)?;
         let found = set_values(w, set, on);
         proof_decl! { let ghost given = to_values(found); }
         let made = match found {
