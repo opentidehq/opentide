@@ -28,6 +28,7 @@ pub const MAX_ERROR_CHARS: usize = 300;
 
 /// Where the published `opentide explain <code>` page lives: a lint has one of
 /// its own.
+// unproved(pending #5285)
 pub fn explain_url(code: &str) -> String {
     opentide_schema::configuration::pages::address(code)
         .unwrap_or_else(|| format!("{DIAGNOSTICS_DOCS_URL}#{code}"))

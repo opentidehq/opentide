@@ -2,7 +2,7 @@ code = "allow_code_unknown"
 title = "A code that is no lint"
 why = "The comment does not cover the finding you meant, so the finding is still reported."
 how = "A `# opentide:allow` comment names something that is not the code of a lint. The name is misspelt, is a group such as `performance`, is retired, or is a code that only `opentide validate` reports: no comment allows an error. The other codes of the comment still count."
-fix = "Write the code as the finding shows it, one for each lint: `# opentide:allow kql_wildcard_table, kql_leading_wildcard -- <reason>`."
+fix = "Write the code as the finding shows it, one for each lint: `# opentide:allow kql_unscoped_search, kql_where_not_first -- <reason>`."
 ignore = "Never. Correct the name or delete it."
 
 [[finds]]
@@ -24,8 +24,8 @@ metadata:
 configurations:
   sentinel:
     status: PRODUCTION
-    query: |  # opentide:allow kql_wildcard_tabel -- every event table is wanted
-      union Security* | where EventID == 4688
+    query: |  # opentide:allow kql_unscoped_serach -- the host can appear in any table
+      search "HOST-0042" | where TimeGenerated > ago(1h)
 '''
 
 [[accepts]]
@@ -47,6 +47,6 @@ metadata:
 configurations:
   sentinel:
     status: PRODUCTION
-    query: |  # opentide:allow kql_wildcard_table -- every event table is wanted
-      union Security* | where EventID == 4688
+    query: |  # opentide:allow kql_unscoped_search -- the host can appear in any table
+      search "HOST-0042" | where TimeGenerated > ago(1h)
 '''

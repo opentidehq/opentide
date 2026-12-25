@@ -32,7 +32,7 @@ exit: 0
       ],
       "fix": null,
       "group": "performance",
-      "help": "the KQL reference: https://learn.microsoft.com/kusto/query/",
+      "help": "https://opentide.org/docs/cli/lint-rules/kql_unscoped_search/",
       "level_from": "[codes] kql_unscoped_search",
       "line": 28,
       "message": "unscoped `search` reads every table; scope it with `in (Table, ...)` or start from a table (https://learn.microsoft.com/en-us/kusto/query/best-practices)",

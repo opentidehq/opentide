@@ -36,7 +36,6 @@ use opentide_schema::configuration::lints::CATALOGUE;
 use opentide_schema::configuration::pages::{self, Example, LintPage};
 use opentide_schema::platforms::{PLATFORMS, Platform};
 use rayon::prelude::*;
-use serde_json::Value;
 
 fn folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/catalogs/lints/pages")
@@ -236,7 +235,7 @@ fn codes(example: &Example, platform: &Platform) -> (BTreeSet<String>, BTreeSet<
         .into_iter()
         .flatten()
     {
-        if finding["severity"] == Value::from("error") {
+        if finding["severity"] == "error" {
             errors.insert(finding["code"].as_str().unwrap().to_owned());
         }
     }

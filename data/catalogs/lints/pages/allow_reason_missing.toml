@@ -2,7 +2,7 @@ code = "allow_reason_missing"
 title = "No reason given"
 why = "The comment allows nothing, so the finding is still reported. Without a reason, nobody can judge later whether the exception still holds."
 how = "A `# opentide:allow` comment names no code, or has no text after `--`. It is reported at the comment."
-fix = "End the comment with two dashes and why the finding is fine here: `# opentide:allow kql_wildcard_table -- every event table is wanted`. If there is no reason, change the rule and delete the comment."
+fix = "End the comment with two dashes and why the finding is fine here: `# opentide:allow kql_unscoped_search -- the host can appear in any table`. If there is no reason, change the rule and delete the comment."
 ignore = "Never. The comment does nothing as it is."
 
 [[finds]]
@@ -24,8 +24,8 @@ metadata:
 configurations:
   sentinel:
     status: PRODUCTION
-    query: |  # opentide:allow kql_wildcard_table
-      union Security* | where EventID == 4688
+    query: |  # opentide:allow kql_unscoped_search
+      search "HOST-0042" | where TimeGenerated > ago(1h)
 '''
 
 [[accepts]]
@@ -47,6 +47,6 @@ metadata:
 configurations:
   sentinel:
     status: PRODUCTION
-    query: |  # opentide:allow kql_wildcard_table -- every event table is wanted
-      union Security* | where EventID == 4688
+    query: |  # opentide:allow kql_unscoped_search -- the host can appear in any table
+      search "HOST-0042" | where TimeGenerated > ago(1h)
 '''

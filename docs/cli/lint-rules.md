@@ -24,6 +24,9 @@ The evasion lints build on the [Adversarial Detection Engineering framework](htt
 
 | Lint | Group | Level | Platforms | What it finds |
 |------|-------|-------|-----------|---------------|
+| [`allow_code_unknown`](#allow_code_unknown) | hygiene | warning | All | An allow comment names a code that does not exist. |
+| [`allow_reason_missing`](#allow_reason_missing) | hygiene | warning | All | An allow comment gives no reason. |
+| [`allow_unused`](#allow_unused) | hygiene | info | All | An allow comment matches no finding. |
 | [`bitdefender_contains_no_wildcard`](#bitdefender_contains_no_wildcard) | reliability | warning | Bitdefender GravityZone | A `contains` value has neither `*` nor `?`, so GravityZone matches it as written; the author most likely meant `*value*`. |
 | [`bitdefender_criterion_field`](#bitdefender_criterion_field) | reliability | warning | Bitdefender GravityZone | The criterion's field is not a field of the rule's target in the GravityZone criteria catalogue (a warning for a target bitdefender-1.0 does not list). |
 | [`bitdefender_registry_full_hive`](#bitdefender_registry_full_hive) | reliability | warning | Bitdefender GravityZone | A `Registry.Key` value starts with a full hive name: GravityZone accepts it, and the rule never triggers. Write `HKLM`, `HKCU`, `HKU`, `HKCR`, `HKCC`, or `HKLU`. |
@@ -214,6 +217,237 @@ The evasion lints build on the [Adversarial Detection Engineering framework](htt
 | [`yaral_reference_list_deprecated`](#yaral_reference_list_deprecated) | portability | warning | Google Security Operations | Reference lists are deprecated from May 2027 and migrate to data tables by July 2027: use a data table (`%table.column`). |
 | [`yaral_string_escape`](#yaral_string_escape) | portability | warning | Google Security Operations | A double-quoted string holds an escape Google does not document (only backslash, double quote, n, r and t); the tenant decides whether it compiles. |
 | [`yaral_unfiltered_event`](#yaral_unfiltered_event) | performance | warning | Google Security Operations | An event variable has no equality on `metadata.event_type`, `metadata.log_type` or `metadata.product_name`, so the rule scans every event. |
+
+## allow_code_unknown
+
+An allow comment names a code that does not exist.
+
+Severity: warning. Group: hygiene. Platforms: all.
+
+**A code that is no lint.** The comment does not cover the finding you meant, so the finding is still reported.
+
+### Reported
+
+The code has a typo.
+
+```yaml
+name: Example
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000001
+  schema: rule::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+  author: analyst@example.com
+  organisation:
+    uuid: 00000000-0000-4000-8009-000000000001
+    name: Example
+configurations:
+  sentinel:
+    status: PRODUCTION
+    query: |  # opentide:allow kql_unscoped_serach -- the host can appear in any table
+      search "HOST-0042" | where TimeGenerated > ago(1h)
+```
+
+### Not reported
+
+The code is the one the finding shows.
+
+```yaml
+name: Example
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000001
+  schema: rule::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+  author: analyst@example.com
+  organisation:
+    uuid: 00000000-0000-4000-8009-000000000001
+    name: Example
+configurations:
+  sentinel:
+    status: PRODUCTION
+    query: |  # opentide:allow kql_unscoped_search -- the host can appear in any table
+      search "HOST-0042" | where TimeGenerated > ago(1h)
+```
+
+### How to fix
+
+Write the code as the finding shows it, one for each lint: `# opentide:allow kql_unscoped_search, kql_where_not_first -- <reason>`.
+
+### How it is found
+
+A `# opentide:allow` comment names something that is not the code of a lint. The name is misspelt, is a group such as `performance`, is retired, or is a code that only `opentide validate` reports: no comment allows an error. The other codes of the comment still count.
+
+### When to ignore it
+
+Never. Correct the name or delete it.
+
+### Change its level
+
+In `.opentide/configurations/lint.toml`:
+
+```toml
+[codes]
+allow_code_unknown = "off"
+```
+
+## allow_reason_missing
+
+An allow comment gives no reason.
+
+Severity: warning. Group: hygiene. Platforms: all.
+
+**No reason given.** The comment allows nothing, so the finding is still reported. Without a reason, nobody can judge later whether the exception still holds.
+
+### Reported
+
+The comment says what it allows, not why.
+
+```yaml
+name: Example
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000001
+  schema: rule::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+  author: analyst@example.com
+  organisation:
+    uuid: 00000000-0000-4000-8009-000000000001
+    name: Example
+configurations:
+  sentinel:
+    status: PRODUCTION
+    query: |  # opentide:allow kql_unscoped_search
+      search "HOST-0042" | where TimeGenerated > ago(1h)
+```
+
+### Not reported
+
+The reason follows two dashes.
+
+```yaml
+name: Example
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000001
+  schema: rule::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+  author: analyst@example.com
+  organisation:
+    uuid: 00000000-0000-4000-8009-000000000001
+    name: Example
+configurations:
+  sentinel:
+    status: PRODUCTION
+    query: |  # opentide:allow kql_unscoped_search -- the host can appear in any table
+      search "HOST-0042" | where TimeGenerated > ago(1h)
+```
+
+### How to fix
+
+End the comment with two dashes and why the finding is fine here: `# opentide:allow kql_unscoped_search -- the host can appear in any table`. If there is no reason, change the rule and delete the comment.
+
+### How it is found
+
+A `# opentide:allow` comment names no code, or has no text after `--`. It is reported at the comment.
+
+### When to ignore it
+
+Never. The comment does nothing as it is.
+
+### Change its level
+
+In `.opentide/configurations/lint.toml`:
+
+```toml
+[codes]
+allow_reason_missing = "off"
+```
+
+## allow_unused
+
+An allow comment matches no finding.
+
+Severity: info. Group: hygiene. Platforms: all.
+
+**A comment with nothing to allow.** A comment left behind hides the next finding of that lint, one that nobody has looked at.
+
+### Reported
+
+The query names one table, so nothing is left to allow.
+
+```yaml
+name: Example
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000001
+  schema: rule::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+  author: analyst@example.com
+  organisation:
+    uuid: 00000000-0000-4000-8009-000000000001
+    name: Example
+configurations:
+  sentinel:
+    status: PRODUCTION
+    query: |  # opentide:allow kql_unscoped_search -- the host can appear in any table
+      SecurityEvent | where EventID == 4688
+```
+
+### Not reported
+
+The comment covers a finding.
+
+```yaml
+name: Example
+metadata:
+  uuid: 00000000-0000-4000-8003-000000000001
+  schema: rule::1.1
+  version: 1
+  created: 2026-01-01
+  modified: 2026-01-02
+  tlp: clear
+  author: analyst@example.com
+  organisation:
+    uuid: 00000000-0000-4000-8009-000000000001
+    name: Example
+configurations:
+  sentinel:
+    status: PRODUCTION
+    query: |  # opentide:allow kql_unscoped_search -- the host can appear in any table
+      search "HOST-0042" | where TimeGenerated > ago(1h)
+```
+
+### How to fix
+
+Delete the code from the comment, or the whole comment when it names no other. If the finding is still there, move the comment to its line, or for a query to the key that holds it (`query: |`).
+
+### How it is found
+
+A `# opentide:allow` comment covers no finding of a code it names: the finding is gone, or the comment is on another line. Not reported when the lint did not run there, because it is `off` or `--check` left it out. It is a note, and prints only with `--verbose`.
+
+### When to ignore it
+
+The finding comes and goes, for example with the tables that `visibility.toml` declares.
+
+### Change its level
+
+In `.opentide/configurations/lint.toml`:
+
+```toml
+[codes]
+allow_unused = "off"
+```
 
 ## bitdefender_contains_no_wildcard
 

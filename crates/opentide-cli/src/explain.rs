@@ -207,6 +207,7 @@ fn summary_of(markdown: &str) -> String {
 }
 
 /// Every code that has a page, the engine's and the retired ones included, sorted.
+// unproved(pending #5285)
 pub fn codes() -> Vec<&'static str> {
     let mut codes: Vec<&'static str> = pages::PAGES.iter().map(|(code, _)| *code).collect();
     codes.extend(opentide_core::codes::ALL.iter().copied());
@@ -218,6 +219,7 @@ pub fn codes() -> Vec<&'static str> {
 }
 
 /// The page for `code` (in any case), or `None` when there is none.
+// unproved(pending #5285)
 pub fn page(code: &str) -> Option<Page> {
     let code = code.trim().to_lowercase();
     if code.is_empty() || code.contains(['/', '\\']) || code == "." || code == ".." {
@@ -276,6 +278,7 @@ fn query_reported_by(article: &str, language: &str) -> String {
 }
 
 /// A page for an analysis-engine code, from the engine's sentence.
+// unproved(pending #5285)
 fn engine_page(code: &str) -> Option<Page> {
     let sentence = opentide_core::codes::describe(code)?;
     let (where_, example, fix) =
@@ -433,6 +436,7 @@ pub fn lints_markdown() -> String {
 /// `text` fence that does not hold a command is marked `illustrative`, so
 /// the docs check does not run it; prose is made safe for MDX
 /// ([`mdx_prose`]). `cargo xtask codegen` writes it.
+// unproved(pending #5285)
 pub fn reference_markdown() -> String {
     let pages: Vec<Page> = all()
         .into_iter()
@@ -453,6 +457,7 @@ pub fn reference_markdown() -> String {
 }
 
 /// `lines`, then each of `pages` with its headings one level down.
+// unproved(pending #5285)
 fn sections(mut lines: Vec<String>, pages: &[Page]) -> String {
     for page in pages {
         lines.push(String::new());

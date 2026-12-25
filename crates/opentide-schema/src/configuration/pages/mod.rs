@@ -35,6 +35,8 @@ pub fn all() -> &'static [LintPage] {
 
 /// The page of `code`.
 #[must_use]
+// unproved(library): the search is `binary_search_by` of a list read with serde; a test
+// finds each page by its code, and none for another
 pub fn page(code: &str) -> Option<&'static LintPage> {
     let at = PAGES
         .binary_search_by(|page| page.code.as_str().cmp(code))
@@ -44,6 +46,7 @@ pub fn page(code: &str) -> Option<&'static LintPage> {
 
 /// The address of the page of `code` on the site, when it has one.
 #[must_use]
+// unproved(no-promise): the text of an address
 pub fn address(code: &str) -> Option<String> {
     page(code).map(|page| format!("{SITE}{}/", page.code))
 }
@@ -51,6 +54,7 @@ pub fn address(code: &str) -> Option<String> {
 /// What the lint finds, in one sentence: the catalogue's, or for a code of the
 /// engines theirs.
 #[must_use]
+// unproved(no-promise): which sentence reads best where a lint has two
 pub fn summary(lint: &Entry) -> &str {
     lint.summary
         .as_deref()
@@ -60,6 +64,7 @@ pub fn summary(lint: &Entry) -> &str {
 
 /// The page of `code` as Markdown, the text that every host shows.
 #[must_use]
+// unproved(no-decision): the catalogue's entry and the page of one code, handed to the layout
 pub fn markdown(code: &str) -> Option<String> {
     let lint = CATALOGUE.lint(code)?;
     page(code).map(|page| page.markdown(lint))
@@ -68,6 +73,7 @@ pub fn markdown(code: &str) -> Option<String> {
 impl LintPage {
     /// The names of the platforms it can report on, as people know them.
     #[must_use]
+    // unproved(no-decision): a name looked up for each id
     pub fn platform_labels(&self) -> Vec<&str> {
         self.platforms
             .iter()
@@ -82,6 +88,7 @@ impl LintPage {
 
     /// The page as Markdown, with the group and the level of its entry `lint`.
     #[must_use]
+    // unproved(no-promise): the layout of a page
     pub fn markdown(&self, lint: &Entry) -> String {
         let mut out = format!("# {}\n\n{}\n\n", self.code, summary(lint));
         let _ = write!(
@@ -142,14 +149,17 @@ impl LintPage {
 }
 
 /// The kinds of finding with a level of their own, after the lint's.
+// unproved(no-promise): the wording of a line
 fn cases(lint: &Entry) -> String {
-    lint.cases
-        .iter()
-        .map(|case| format!(", or {} when {}", case.level.name(), case.when))
-        .collect()
+    let mut out = String::new();
+    for case in &lint.cases {
+        let _ = write!(out, ", or {} when {}", case.level.name(), case.when);
+    }
+    out
 }
 
 /// A setting that changes the lint's level, to copy.
+// unproved(no-promise): the example a page suggests
 fn settings(lint: &Entry) -> String {
     let other = if lint.level == Level::Off {
         Level::Info
@@ -160,6 +170,7 @@ fn settings(lint: &Entry) -> String {
 }
 
 /// A section of examples: each its note and its text.
+// unproved(no-promise): the layout of a section
 fn examples(out: &mut String, heading: &str, examples: &[Example]) {
     let _ = write!(out, "## {heading}\n\n");
     for example in examples {
@@ -176,6 +187,7 @@ fn examples(out: &mut String, heading: &str, examples: &[Example]) {
 impl Evidence {
     /// The numbers as a sentence.
     #[must_use]
+    // unproved(no-promise): the wording of a sentence
     pub fn sentence(&self) -> String {
         let mut out = format!(
             "{}: {} in {} rules.",
@@ -194,6 +206,7 @@ impl Evidence {
 }
 
 /// `1 finding`, `2 findings`.
+// unproved(no-promise): the wording of a count
 fn counted(count: u32, noun: &str) -> String {
     format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
 }

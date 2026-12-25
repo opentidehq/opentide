@@ -129,6 +129,7 @@ fn rule_name(code: &str) -> String {
 }
 
 /// A SARIF `reportingDescriptor` from a code's page.
+// unproved(pending #5285)
 pub fn sarif_rule(page: &RulePage) -> Json {
     let mut rule = vec![
         ("id", Json::str(&page.code)),

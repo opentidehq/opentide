@@ -1435,6 +1435,7 @@ fn at<'a>(
 
 /// One engine diagnostic as LSP sends it, pushed or pulled alike. The
 /// optional parts follow what the client said it reads (P2.3).
+// unproved(pending #5284)
 fn lsp_diagnostic(
     session: &Session,
     root: Option<usize>,
@@ -1981,6 +1982,7 @@ fn workspace_report(
 // ---------------------------------------------------------------------------
 // Hover, completion, signature help.
 
+// unproved(pending #5284)
 fn handle_hover(session: &mut Session, params: lsp::HoverParams) -> Option<lsp::Hover> {
     let position = params.text_document_position_params.position;
     let documented = documentation(session, &params.text_document_position_params);
@@ -2004,6 +2006,7 @@ fn handle_hover(session: &mut Session, params: lsp::HoverParams) -> Option<lsp::
 
 /// The page of each lint reported at `position`: the text `opentide explain`
 /// prints.
+// unproved(pending #5284)
 fn lint_pages(session: &Session, uri: &lsp::Uri, position: lsp::Position) -> Option<String> {
     let mut codes: Vec<String> = Vec::new();
     for found in diagnostics_for(session, uri.as_str()) {
@@ -2023,6 +2026,7 @@ fn lint_pages(session: &Session, uri: &lsp::Uri, position: lsp::Position) -> Opt
 }
 
 /// What the editor knows of the word at a position.
+// unproved(pending #5284)
 fn documentation(session: &mut Session, place: &lsp::TextDocumentPositionParams) -> Option<String> {
     let (uri, doc, offset) = at(session, place)?;
     let path = uri_to_path(uri);

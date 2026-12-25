@@ -24,7 +24,7 @@ metadata:
 configurations:
   sentinel:
     status: PRODUCTION
-    query: |  # opentide:allow kql_wildcard_table -- every event table is wanted
+    query: |  # opentide:allow kql_unscoped_search -- the host can appear in any table
       SecurityEvent | where EventID == 4688
 '''
 
@@ -47,6 +47,6 @@ metadata:
 configurations:
   sentinel:
     status: PRODUCTION
-    query: |  # opentide:allow kql_wildcard_table -- every event table is wanted
-      union Security* | where EventID == 4688
+    query: |  # opentide:allow kql_unscoped_search -- the host can appear in any table
+      search "HOST-0042" | where TimeGenerated > ago(1h)
 '''
