@@ -2149,6 +2149,41 @@ mod lint {
         );
     }
 
+    /// The levels a host asks for know whether the workspace has a
+    /// `visibility.toml`, or are told that it supplies one.
+    #[test]
+    fn an_unknown_table_is_a_note_for_a_host_until_there_is_a_visibility_toml() {
+        use opentide_workspace::lint::Levels;
+        let level = |levels: &Levels| {
+            let found = levels.level_of(None, "kql_unknown_table", false, &[], None);
+            found.unwrap().level.name()
+        };
+        let levels = |files: &[(&str, &str)]| {
+            let fs = Arc::new(workspace());
+            for (path, text) in files {
+                fs.write(format!("/ws/.opentide/configurations/{path}"), *text);
+            }
+            let roots = RootOptions {
+                repo: Some(ROOT.into()),
+                cwd: ROOT.into(),
+                ..RootOptions::default()
+            };
+            let options = opentide_workspace::Options { roots };
+            Levels::of_configuration(&Workspace::open(fs, options).unwrap())
+        };
+        let settings = ("lint.toml", "[codes]\nkql_unknown_table = \"advisory\"\n");
+        assert_eq!(level(&levels(&[])), "info");
+        assert_eq!(level(&levels(&[("visibility.toml", "")])), "warning");
+        assert_eq!(level(&levels(&[settings])), "advisory");
+        assert_eq!(level(&levels(&[]).supplied(true)), "warning");
+        assert_eq!(level(&levels(&[]).supplied(false)), "info");
+        // Supplying none takes nothing from a workspace that has one, and
+        // supplying one leaves the settings.
+        let has = levels(&[("visibility.toml", "")]);
+        assert_eq!(level(&has.supplied(false)), "warning");
+        assert_eq!(level(&levels(&[settings]).supplied(true)), "advisory");
+    }
+
     /// The language server's lint (#926): `lint_file`'s findings on the
     /// files it names, or on every object file, in one run that reads the
     /// objects from the workspace's own parse.
