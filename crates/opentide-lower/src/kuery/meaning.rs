@@ -14,6 +14,8 @@ use crate::indexed::{Stands, Written, beside, is_literal, is_ranged, itself, sig
 #[cfg(verus_keep_ghost)]
 use crate::kuery::Mapped;
 #[cfg(verus_keep_ghost)]
+use crate::lucene::meaning::{digit, digits_in};
+#[cfg(verus_keep_ghost)]
 use crate::pattern::{is_like, views};
 #[cfg(verus_keep_ghost)]
 use crate::told::{child, one_meets, says_so, second, there};
@@ -164,16 +166,55 @@ pub open spec fn value_of(q: Asked, name: Text) -> Value {
     }
 }
 
-/// A text with a wildcard, as the query writes it but for its escapes.
-pub open spec fn starred(pieces: Seq<String>) -> Text
+/// Whether a character of a literal is written after a `\\`, for the query reads
+/// it as itself only so. A `?` is one where the literal has an escape, which
+/// tells it from a wildcard of `KQL()`.
+pub open spec fn marked_off(c: char, quoted: bool, escaped: bool) -> bool {
+    c == '\\' || c == '"' || !quoted && (c == '*' || c == '(' || c == ')' || c == ':' || c == '<'
+        || c == '>' || c == '{' || c == '}' || c == '?' && escaped)
+}
+
+/// A text of a literal as the query writes it.
+pub open spec fn written(text: Text, quoted: bool, escaped: bool) -> Text
+    decreases text.len(),
+{
+    if text.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = written(text.drop_last(), quoted, escaped);
+        if marked_off(text.last(), quoted, escaped) {
+            before.push('\\').push(text.last())
+        } else {
+            before.push(text.last())
+        }
+    }
+}
+
+/// The texts of a literal, each as written, with its wildcards between them.
+pub open spec fn starred(pieces: Seq<String>, quoted: bool, escaped: bool) -> Text
     decreases pieces.len(),
 {
     if pieces.len() == 0 {
         Seq::empty()
     } else if pieces.len() == 1 {
-        pieces[0]@
+        written(pieces[0]@, quoted, escaped)
     } else {
-        starred(pieces.drop_last()) + seq!['*'] + pieces.last()@
+        starred(pieces.drop_last(), quoted, escaped) + seq!['*'] + written(
+            pieces.last()@,
+            quoted,
+            escaped,
+        )
+    }
+}
+
+/// A literal as a box has it: as the query would write it, so that `"a b"` is
+/// not `a b`, and `foo\*` not `foo*`.
+pub open spec fn shown(of: Literal) -> Text {
+    let text = starred(of.pieces@, of.quoted, of.escaped);
+    if of.quoted {
+        seq!['"'] + text + seq!['"']
+    } else {
+        text
     }
 }
 
@@ -182,10 +223,10 @@ pub open spec fn index_says(q: Asked, name: Text, args: Seq<Value>) -> bool {
     says_so(q.env, name, args)
 }
 
-/// "A path with a wildcard": the index finds the fields, and is told whether the
-/// clauses hold.
+/// "A path with a wildcard": the index finds the fields in the document, and is
+/// told whether the clauses hold.
 pub open spec fn answered_nested(q: Asked, path: Literal, of: bool) -> bool {
-    index_says(q, "nested"@, seq![Value::Str(starred(path.pieces@)), Value::Bool(of)])
+    index_says(q, "nested"@, seq![every_value(q.row), Value::Str(shown(path)), Value::Bool(of)])
 }
 
 /// How the index is asked for an order.
@@ -213,7 +254,7 @@ pub open spec fn in_range(q: Asked, name: Literal, order: Order, value: Literal)
         _ => index_says(
             q,
             sign_of(order_of(order)),
-            seq![Value::Str(starred(name.pieces@)), Value::Str(starred(value.pieces@))],
+            seq![every_value(q.row), Value::Str(shown(name)), Value::Str(shown(value))],
         ),
     }
 }
@@ -228,22 +269,28 @@ pub open spec fn ranges(
     value: Literal,
 ) -> bool {
     let text = value.pieces@[0]@;
-    let asked = index_says(q, sign_of(order), seq![v, Value::Str(text)]);
+    let asked = index_says(q, sign_of(order), seq![v, Value::Str(shown(value))]);
     if text == "null"@ && !value.quoted && q.reader is Kibana {
         // "A range without an end", which every value is in.
         asked
     } else {
         match kind {
-            // "A `wildcard` field leaves out the bound itself" where it is not of
+            // "A `wildcard` field mistakes the bound itself" where it is not of
             // ASCII.
             Mapped::Value(Ty::Text, true) if !ascii(text) => asked,
-            // "One past the numbers of its type fails the search."
-            Mapped::Value(ty, _) => if (ty is Int || ty is Long) && past_all(text) {
+            // "One past the numbers of its type fails the search", and a `float`
+            // "keeps 24 bits" of one of more than six digits.
+            Mapped::Value(ty, _) => if (ty is Int || ty is Long) && past_all(text) || ty is Double
+                && digits_in(text) > 6 {
                 asked
             } else {
                 ordered(q, name, v, ty, order, text, value.quoted)
             },
-            Mapped::Unknown => if second(q.env, undecided("mapping"@, name)) {
+            // "Past 64 bits, and an odd network", as beside a type.
+            Mapped::Unknown => if past_all(text) || odd_address(text) || second(
+                q.env,
+                undecided("mapping"@, name),
+            ) {
                 asked
             } else {
                 ordered(q, name, v, Ty::Unknown, order, text, value.quoted)
@@ -272,9 +319,24 @@ pub open spec fn ordered(
         ty,
         order,
         itself(of),
-        stands_for(of, ty),
+        bound_of(of, ty, text),
         second(q.env, undecided("version"@, name)),
     )
+}
+
+/// What a bound stands for. "A version bound of one part" is a number also where
+/// a field may be a version.
+pub open spec fn bound_of(of: Written, ty: Ty, text: Text) -> Seq<Stands> {
+    if ty is Unknown && one_part(text) {
+        stands_for(of, ty).push(Stands::Version)
+    } else {
+        stands_for(of, ty)
+    }
+}
+
+/// Whether a text is digits alone.
+pub open spec fn one_part(text: Text) -> bool {
+    text.len() > 0 && forall|i: int| 0 <= i < text.len() ==> digit(#[trigger] text[i])
 }
 
 /// Whether every character of a text is of ASCII.
@@ -293,6 +355,10 @@ pub uninterp spec fn past_all(text: Text) -> bool;
 
 /// Whether a text is a network that Elasticsearch refuses, or reads its own way.
 pub uninterp spec fn odd(text: Text) -> bool;
+
+/// The same of one that begins with an address: a field of unknown mapping may
+/// hold paths, which have a `/` too.
+pub uninterp spec fn odd_address(text: Text) -> bool;
 
 /// Whether a text begins as no number does.
 pub uninterp spec fn no_number(text: Text) -> bool;
@@ -378,11 +444,7 @@ pub open spec fn found(q: Asked, name: Option<Literal>, value: Literal) -> bool 
         if any && value.pieces@.len() == 2 && (q.path is None || !(q.reader is Kibana)) {
             true
         } else {
-            index_says(
-                q,
-                "multi_match"@,
-                seq![every_value(q.row), Value::Str(starred(value.pieces@))],
-            )
+            index_says(q, "multi_match"@, seq![every_value(q.row), Value::Str(shown(value))])
         }
     } else {
         match one_field(q.reader, name->0) {
@@ -390,7 +452,7 @@ pub open spec fn found(q: Asked, name: Option<Literal>, value: Literal) -> bool 
             None => index_says(
                 q,
                 "fields"@,
-                seq![Value::Str(starred(name->0.pieces@)), Value::Str(starred(value.pieces@))],
+                seq![every_value(q.row), Value::Str(shown(name->0)), Value::Str(shown(value))],
             ),
             Some(name) => has(
                 q,
@@ -420,7 +482,7 @@ pub open spec fn undecided(name: Text, field: Text) -> Text {
 /// Whether a field has a value that is asked for.
 pub open spec fn has(q: Asked, name: Text, v: Value, kind: Mapped, value: Literal) -> bool {
     let any = !value.quoted && anything(value);
-    let asked = index_says(q, ":"@, seq![v, Value::Str(starred(value.pieces@))]);
+    let asked = asked(q, v, value);
     if kind is Other || kind is Rounded && !any {
         // "A field that holds others", and one "which the index rounds".
         asked
@@ -616,16 +678,36 @@ pub open spec fn marked(pieces: Seq<Text>) -> bool {
 
 /// What the index is asked whole.
 pub open spec fn asked(q: Asked, v: Value, value: Literal) -> bool {
-    index_says(q, ":"@, seq![v, Value::Str(starred(value.pieces@))])
+    index_says(q, ":"@, seq![v, Value::Str(shown(value))])
 }
 
-/// "Of a `wildcard` field each part between spaces is a pattern of its own."
+/// "Words without `*` that follow each other are one", with a space between
+/// them.
+pub open spec fn grouped(words: Seq<Seq<Text>>) -> Seq<Seq<Text>>
+    decreases words.len(),
+{
+    if words.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = grouped(words.drop_last());
+        let word = words.last();
+        if word.len() == 1 && words.len() > 1 && words[words.len() - 2].len() == 1 {
+            before.drop_last().push(seq![before.last()[0] + seq![' '] + word[0]])
+        } else {
+            before.push(word)
+        }
+    }
+}
+
+/// "From `KQL()`, of a `wildcard` field each part between spaces is a pattern of
+/// its own", and the words between two of them are one.
 pub open spec fn like_each(q: Asked, v: Value, value: Literal) -> bool {
     let words = apart(views(value.pieces@));
+    let each = grouped(words);
     if has_operator(words) {
         asked(q, v, value)
     } else {
-        exists|i: int| 0 <= i < words.len() && is_like(v, #[trigger] words[i])
+        exists|i: int| 0 <= i < each.len() && is_like(v, #[trigger] each[i])
     }
 }
 
@@ -648,8 +730,10 @@ pub open spec fn like(q: Asked, name: Text, v: Value, kind: Mapped, value: Liter
     if q.reader is Elasticsearch && (value.escaped || marked(pieces)) {
         asked(q, v, value)
     } else {
+        // "Kibana asks for the whole pattern": only `KQL()` cuts it.
+        let cut = q.reader is Elasticsearch && spaced(pieces);
         match kind {
-            Mapped::Value(Ty::Text, words) => if words && spaced(pieces) {
+            Mapped::Value(Ty::Text, words) => if words && cut {
                 like_each(q, v, value)
             } else {
                 is_like(v, pieces)
@@ -657,7 +741,7 @@ pub open spec fn like(q: Asked, name: Text, v: Value, kind: Mapped, value: Liter
             Mapped::Words => like_words(q, v, value),
             Mapped::Unknown => if second(q.env, undecided("mapping"@, name)) {
                 like_words(q, v, value)
-            } else if spaced(pieces) && second(q.env, undecided("patterns"@, name)) {
+            } else if cut && second(q.env, undecided("patterns"@, name)) {
                 like_each(q, v, value)
             } else {
                 is_like(v, pieces)
@@ -734,10 +818,16 @@ pub open spec fn same(q: Asked, name: Text, v: Value, kind: Mapped, value: Liter
             false
         } else {
             let drops = q.reader is Elasticsearch && !value.quoted && never_a(text, ty);
-            equals(q, v, ty, text, value.quoted, drops)
+            if ty is Double && digits_in(text) > 6 && !no_number(text) {
+                asked(q, v, value)
+            } else {
+                equals(q, v, ty, text, value.quoted, drops)
+            }
         },
         _ => if second(q.env, undecided("mapping"@, name)) {
             words
+        } else if odd_address(text) {
+            asked(q, v, value)
         } else {
             equals(q, v, Ty::Unknown, text, value.quoted, false)
         },

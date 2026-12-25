@@ -2970,7 +2970,7 @@ fn dated(text: &str) -> Read {
     ensures
         r == (meaning::digits_in(text@) > 6),
 )]
-fn many_digits(text: &str) -> bool {
+pub(crate) fn many_digits(text: &str) -> bool {
     let mut n: u8 = 0;
     proof! { assert(text@.take(0).len() == 0); }
     #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
