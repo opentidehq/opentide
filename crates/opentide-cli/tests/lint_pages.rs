@@ -313,7 +313,9 @@ fn skipped(code: &str, example: &Example) -> bool {
         .as_array()
         .into_iter()
         .flatten()
-        .any(|entry| entry["code"] == code)
+        .filter_map(|entry| entry["codes"].as_array())
+        .flatten()
+        .any(|skipped| skipped == code)
 }
 
 /// What is wrong with the examples of `page`.
