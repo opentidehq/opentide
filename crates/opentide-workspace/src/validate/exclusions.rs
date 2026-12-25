@@ -618,6 +618,36 @@ fn file_unknown_fields<'a, 'r: 'a>(
 /// merged platform configuration, `shown` gives a layer's file as findings
 /// name it. `exclusion_field_unknown`, which reads each query, is found in the
 /// rules `fields_of` holds: a narrowed run's are the ones it selects.
+/// The date findings of `entry` of `exclusions.toml`, written in the file at
+/// `path`: its lifetime against the base (`exclusion_lifetime`), and how near
+/// its `expires` is (`exclusion_expiring`, `exclusion_expired`).
+fn file_dates(
+    context: &Context,
+    entry: &WorkspaceExclusion,
+    expires: Option<jiff::civil::Date>,
+    path: Option<&Path>,
+) -> (Option<Diagnostic>, Option<Diagnostic>) {
+    let file = &context.file;
+    let name = &entry.name;
+    let lifetime = expires.zip(path).and_then(|(expires, path)| {
+        let at = Written::File { path, entry };
+        let (today, days) = (context.today, file.settings.max_lifetime_days);
+        let code = codes::EXCLUSION_LIFETIME;
+        context
+            .base
+            .judge(at, name, expires, today, days)
+            .map(|(severity, message)| match severity {
+                Severity::Error => Diagnostic::error(code, message),
+                _ => Diagnostic::warning(code, message),
+            })
+    });
+    let date = expires
+        .filter(|_| entry.enabled)
+        .and_then(|expires| dated(name, expires, context.today, file.settings))
+        .map(|(code, message)| Diagnostic::warning(code, message));
+    (lifetime, date)
+}
+
 pub(super) fn file_issues<'r>(
     context: &Context,
     rules: impl Iterator<Item = (&'r str, Node<'r>)> + Clone,
@@ -652,25 +682,13 @@ pub(super) fn file_issues<'r>(
                 .map(|found| placed(found, &["conditions", "tenants"])),
         );
         let expires = entry.expires.as_deref().and_then(exclusion::date);
-        if let Some((expires, path)) = expires.zip(path.as_deref()) {
-            let at = Written::File { path, entry };
-            let (today, days) = (context.today, file.settings.max_lifetime_days);
-            let code = codes::EXCLUSION_LIFETIME;
-            match context.base.judge(at, name, expires, today, days) {
-                Some((Severity::Error, message)) => {
-                    errors.push(placed(Diagnostic::error(code, message), &["expires"]));
-                }
-                Some((_, message)) => {
-                    warnings.push(placed(Diagnostic::warning(code, message), &["expires"]));
-                }
-                None => {}
+        let (lifetime, date) = file_dates(context, entry, expires, path.as_deref());
+        for found in lifetime.into_iter().chain(date) {
+            let found = placed(found, &["expires"]);
+            match found.severity {
+                Severity::Error => errors.push(found),
+                _ => warnings.push(found),
             }
-        }
-        if let Some((code, message)) = expires
-            .filter(|_| entry.enabled)
-            .and_then(|expires| dated(name, expires, context.today, file.settings))
-        {
-            warnings.push(placed(Diagnostic::warning(code, message), &["expires"]));
         }
         let live = entry.enabled && expires.is_some_and(|expires| context.today <= expires);
         let mut used = false;
