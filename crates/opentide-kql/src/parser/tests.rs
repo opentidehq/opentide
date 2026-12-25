@@ -712,9 +712,10 @@ fn an_unclosed_value_list_before_a_pipe_is_a_missing_paren() {
 }
 
 // #1638: `materialize(...)` is a tabular keyword; in a scalar position Kusto
-// rejects it and hints at the bracketed name.
+// rejects it and hints at the bracketed name. As a table it is the whole value of
+// a `let` and nothing else (#5370).
 #[test]
-fn materialize_in_a_scalar_position_is_an_error_and_in_a_tabular_one_is_not() {
+fn materialize_is_the_whole_value_of_a_let_and_nothing_else() {
     for source in [
         "T | extend x = materialize(y)",
         "T | where materialize(a) == 1",
@@ -727,13 +728,28 @@ fn materialize_in_a_scalar_position_is_an_error_and_in_a_tabular_one_is_not() {
     }
     for source in [
         "let x = materialize(T | take 10); x",
-        "materialize(T | take 10) | take 1",
-        "T | join (materialize(U | take 1)) on a",
+        "let f = () { let m = materialize(T); m }; f()",
         "T | extend ['materialize'] = 1",
         "T | extend x = ['materialize']",
-        "T | where a in (materialize(U | take 1))",
     ] {
         assert_eq!(errors(source), Vec::<String>::new(), "{source}");
+    }
+    for source in [
+        "materialize(T | take 10)",
+        "materialize(T | take 10) | take 1",
+        "(materialize(T))",
+        "T | join (materialize(U | take 1)) on a",
+        "union (materialize(T)), U",
+        "T | where a in (materialize(U | take 1))",
+        "print toscalar(materialize(T))",
+        "let x = (materialize(T)); x",
+        "let x = materialize(T) | take 1; x",
+        "let x = materialize(materialize(T)); x",
+        "let f = () { materialize(T) }; f()",
+    ] {
+        let found = errors(source);
+        assert_eq!(found.len(), 1, "{source}: {found:?}");
+        assert!(found[0].contains("name it first"), "{source}: {found:?}");
     }
 }
 
