@@ -491,16 +491,16 @@ struct Found {
 impl Found {
     /// Whether nothing is wrong.
     fn passed(self) -> bool {
-        self.fixable == 0 && self.only_fixable()
+        self.fixable == 0 && self.nothing_else()
     }
 
     /// Whether `--update-baseline` would make the run pass: only entries it removes are wrong.
     fn baseline_fixes_it(self) -> bool {
-        self.fixable > 0 && self.only_fixable()
+        self.fixable > 0 && self.nothing_else()
     }
 
     /// Whether nothing is wrong that `--update-baseline` leaves.
-    fn only_fixable(self) -> bool {
+    fn nothing_else(self) -> bool {
         self.crates == 0 && self.blocking == 0 && self.unsafe_code == 0 && self.functions == 0
     }
 }
