@@ -89,6 +89,7 @@ jobs:
       website: ${{ steps.plan.outputs.website }}
       node: ${{ steps.plan.outputs.node }}
       wasm: ${{ steps.plan.outputs.wasm }}
+      wasm_modules: ${{ steps.plan.outputs.wasm_modules }}
       ts_packages: ${{ steps.plan.outputs.ts_packages }}
       textmate: ${{ steps.plan.outputs.textmate }}
       gitlab: ${{ steps.plan.outputs.gitlab }}
@@ -1380,12 +1381,13 @@ jobs:
         run: npm test
 
   # The browser module and the WASI language server, each smoke-tested, and the npm packages build
-  # and pack. When the parser layer changes too: a C dependency gained, and the stack a deep parse
-  # needs, show only in WebAssembly.
+  # and pack. When opentide-parse changes too: the stack a deep parse needs shows only in
+  # WebAssembly. For the other crates a pull request runs clippy on the targets (`engine-lint-wasm`),
+  # and the push this job.
   wasm:
     name: Packages / WebAssembly
     needs: changes
-    if: needs.changes.outputs.wasm == 'true'
+    if: needs.changes.outputs.wasm_modules == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -1435,7 +1437,7 @@ jobs:
   wasm-cli:
     name: Packages / WebAssembly command line
     needs: changes
-    if: needs.changes.outputs.wasm == 'true'
+    if: needs.changes.outputs.wasm_modules == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:

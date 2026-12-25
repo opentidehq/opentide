@@ -11,6 +11,7 @@ import importlib.util
 import json
 import math
 import re
+import subprocess
 import sys
 import tomllib
 from collections.abc import Mapping
@@ -80,6 +81,7 @@ CRATES: dict[str, tuple[str, list[tuple[str, str | None]]]] = {
     "opentide-native": ("bindings/python", [("opentide", None)]),
     "opentide-node": ("bindings/node", [("opentide", None)]),
     "opentide-wasm": ("crates/opentide-wasm", [("opentide-analysis", None)]),
+    "opentide-lsp": ("crates/opentide-lsp", [("opentide-analysis", None)]),
     # A test-only dependency affects the crate that tests with it.
     "xtask": ("xtask", [("opentide-schema", "dev")]),
     "opentide-compare": ("crates/opentide-compare", []),
@@ -113,6 +115,7 @@ ABOVE_PARSE = {
     "opentide-native",
     "opentide-node",
     "opentide-wasm",
+    "opentide-lsp",
     "opentide-connectors",
     "opentide-workspace",
     "xtask",
@@ -126,6 +129,7 @@ ABOVE_KUERY = {
     "opentide-native",
     "opentide-node",
     "opentide-wasm",
+    "opentide-lsp",
 }
 
 
@@ -264,13 +268,14 @@ def test_a_crate_runs_itself_and_its_reverse_dependencies() -> None:
     assert set(outputs["crates"].split()) == ABOVE_PARSE
     # The parser layer is compiled into the command line, so the wheel and
     # the Python E2E run (#1715); of the specialised jobs, it runs the
-    # WebAssembly builds (WASI and browser) and the analysis's instruction
-    # counts, which it is built into.
+    # WebAssembly lint and modules (WASI and browser) and the analysis's
+    # instruction counts, which it is built into.
     # Its own proofs run too (`verify`: xtask/verus.toml lists it).
     assert on(outputs) == {
         "rust",
         "lint",
         "wasm",
+        "wasm_modules",
         "throughput",
         "python",
         "native",
@@ -309,45 +314,117 @@ def test_a_shard_builds_the_query_engines_as_the_workspace_does() -> None:
 
 
 @pytest.mark.parametrize(
-    ("path", "wasm", "ts_packages"),
+    ("path", "jobs"),
     [
-        # The parser layer: the `wasm` job (browser, WASI server and command
-        # line), a known path, not the fail-open of an unknown one, without the
-        # TypeScript client's native tests.
-        ("crates/opentide-kuery/src/lib.rs", True, False),
-        ("crates/opentide-kql/src/parse.rs", True, False),
-        ("crates/opentide-parse/src/lib.rs", True, False),
-        ("crates/opentide-parse/src/parser.rs", True, False),
-        ("highlights/spec.toml", True, False),
-        # The job's own paths; the browser module also runs the client's tests.
-        ("crates/opentide-wasm/src/lib.rs", True, True),
-        ("vendor/memmap2/src/lib.rs", True, False),
-        ("packages/lsp-client/src/index.ts", True, True),
+        # A query language: clippy on the wasm32 targets. The push builds the modules.
+        ("crates/opentide-kuery/src/lib.rs", {"wasm"}),
+        ("crates/opentide-kql/src/parse.rs", {"wasm"}),
+        ("highlights/spec.toml", {"wasm"}),
+        # The parsers' depth limits: the modules' stack is smaller than a native one.
+        ("crates/opentide-parse/src/lib.rs", {"wasm", "wasm_modules"}),
+        # The modules' own paths; the browser module also runs the client's tests.
+        ("crates/opentide-wasm/src/lib.rs", {"wasm", "wasm_modules", "ts_packages"}),
+        ("vendor/memmap2/src/lib.rs", {"wasm", "wasm_modules"}),
+        ("packages/lsp-client/src/index.ts", {"wasm_modules", "ts_packages"}),
         # The server the browser module holds, and the workspace it loads (#4768).
-        ("crates/opentide-lsp/src/checks.rs", True, True),
-        ("crates/opentide-workspace/src/fs.rs", False, True),
-        ("crates/opentide-workspace/tests/unreadable.rs", False, False),
-        # A wasm script alone: `wasm` without `rust`, so engine-lint-variants
-        # runs its wasm32 clippy alone (ci.yml).
-        ("scripts/engine/build-wasm.sh", True, False),
-        ("scripts/engine/wasm-smoke.mjs", True, False),
-        # Elsewhere, neither.
-        ("docs/usage/configuration.md", False, False),
-        ("crates/opentide-schema/src/lib.rs", False, False),
-        ("crates/opentide-cli/src/main.rs", False, False),
-        ("highlights/test/embedded.test.mjs", False, False),
+        ("crates/opentide-lsp/src/checks.rs", {"ts_packages"}),
+        ("crates/opentide-workspace/src/fs.rs", {"ts_packages"}),
+        ("crates/opentide-workspace/tests/unreadable.rs", set()),
+        # The build's script, whose `clippy` engine-lint-wasm runs, and the smoke tests'.
+        ("scripts/engine/build-wasm.sh", {"wasm", "wasm_modules"}),
+        ("scripts/engine/wasm-smoke.mjs", {"wasm_modules"}),
+        ("bindings/node/src/lib.rs", {"node"}),
+        # Elsewhere, none.
+        ("docs/usage/configuration.md", set()),
+        ("crates/opentide-schema/src/lib.rs", set()),
+        ("crates/opentide-cli/src/main.rs", set()),
+        ("highlights/test/embedded.test.mjs", set()),
     ],
 )
-def test_the_webassembly_and_typescript_jobs_run_on_their_inputs(
-    path: str, wasm: bool, ts_packages: bool
-) -> None:
+def test_the_packages_are_built_for_their_own_inputs(path: str, jobs: set[str]) -> None:
     outputs = plan(path)
-    assert outputs["wasm"] == str(wasm).lower()
-    assert outputs["ts_packages"] == str(ts_packages).lower()
+    assert on(outputs) & {"wasm", *changes.PACKAGES} == jobs
     if path.startswith(("scripts/", "packages/")):
         assert outputs["rust"] == "false"  # no Rust job for a script or a client
-    if wasm and not ts_packages and not path.startswith(("scripts/", "vendor/")):
-        assert outputs["node"] == "false"  # the parser layer runs no other specialised job
+
+
+@pytest.mark.parametrize(
+    ("paths", "packages"),
+    [
+        # Shared configuration that no package's build reads.
+        (["scripts/ci/changes.py"], set()),
+        ([".config/nextest.toml", "clippy.toml", ".github/workflows/nightly.yml"], set()),
+        # Another file of the change still runs its own package, whichever comes first.
+        (["scripts/ci/changes.py", "bindings/node/src/lib.rs"], {"node"}),
+        (["bindings/node/src/lib.rs", "scripts/ci/changes.py"], {"node"}),
+        # What every build reads.
+        (["scripts/ci/changes.py", "Cargo.toml"], set(changes.PACKAGES)),
+        ([".github/actions/rust-setup/action.yml"], set(changes.PACKAGES)),
+        ([".github/workflows/ci.yml"], set(changes.PACKAGES)),
+    ],
+)
+def test_shared_configuration_builds_the_packages_only_when_they_read_it(
+    paths: list[str], packages: set[str]
+) -> None:
+    outputs = plan(*paths)
+    assert on(outputs) & set(changes.PACKAGES) == packages
+    # Everything else runs, all the same.
+    everything = {area for area in changes.AREAS if area not in changes.PACKAGES}
+    assert everything <= on(outputs)
+    assert set(crates_tested(shards(outputs))) == set(CRATES) - {changes.ANCHOR}
+
+
+LOCK = """
+[[package]]
+name = "opentide-kql"
+version = "0.1.0"
+dependencies = ["logos"]
+
+[[package]]
+name = "logos"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa"
+"""
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "changed"),
+    [
+        # A crate of the workspace gains an edge, or a version.
+        ('["logos"]', '["logos", "opentide-parse"]', False),
+        ('version = "0.1.0"', 'version = "0.2.0"', False),
+        # A crate from the registry moves.
+        ('version = "0.15.0"', 'version = "0.15.1"', True),
+        ('checksum = "aa"', 'checksum = "bb"', True),
+        # A lock nobody can read.
+        ("[[package]]", "[[package", True),
+    ],
+)
+def test_a_lock_that_changes_no_registry_crate_builds_no_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, old: str, new: str, changed: bool
+) -> None:
+    def git(*args: str) -> str:
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        return subprocess.run(
+            ["git", *identity, *args], cwd=tmp_path, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    git("init", "-q")
+    commits = []
+    for lock in (LOCK, LOCK.replace(old, new)):
+        (tmp_path / "Cargo.lock").write_text(lock, encoding="utf-8")
+        git("add", "Cargo.lock")
+        git("commit", "-q", "--no-gpg-sign", "-m", "lock")
+        commits.append(git("rev-parse", "HEAD"))
+    monkeypatch.setattr(changes, "ROOT", tmp_path)
+    assert changes.locks_new_crates(*commits) is changed
+    assert changes.locks_new_crates("0" * 40, commits[1])  # git cannot tell: they are built
+
+    env = {"EVENT": "pull_request", "BASE_SHA": commits[0], "HEAD_SHA": commits[1]}
+    planned = changes.plan_run(env, metadata())
+    assert planned.areas & set(changes.PACKAGES) == (set(changes.PACKAGES) if changed else set())
+    assert "wasm" in planned.areas  # the wasm32 targets are still compiled
 
 
 @pytest.mark.parametrize(
@@ -481,7 +558,7 @@ def test_shared_configuration_and_unknown_paths_mark_everything(path: str) -> No
     outputs = plan(path)
     tested = {c for shard in shards(outputs) for c in shard["crates"].split()}
     assert tested == set(CRATES) - {changes.ANCHOR}
-    expected = {"rust", "python", "node", "wasm", "ts_packages", "docs", "deny", "facade"}
+    expected = {"rust", "python", "wasm", "docs", "deny", "facade", *changes.PACKAGES}
     assert expected <= on(outputs)
 
 

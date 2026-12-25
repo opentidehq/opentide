@@ -50,7 +50,8 @@ The rules of the gate, which `tests/test_ci/` holds:
 1. **A pull request runs what it changed; a push runs everything.** What a filter leaves out is checked
    by the push.
 2. **The filter fails open.** A file marks its crate and every crate that depends on it. A path no rule
-   knows marks everything, and so do the lock file, the toolchain, a workflow and `scripts/ci/`.
+   knows marks everything, and so do the lock file, the toolchain, a workflow and `scripts/ci/`. The
+   jobs of [the packages](#the-packages) alone ask more of a shared file.
 3. **One place decides.** Every path filter is in `changes.py` (`CHECKS`); no job diffs the tree.
 4. **`PR gate` needs every job but `throughput`.**
 5. **No mutation testing and no fuzzing on a pull request.**
@@ -86,7 +87,7 @@ filter, or move it to the nightly.
 | `stubs` | API / Python stubs | The committed `.pyi` files against the extension, on Python 3.11 |
 | `native` | Packages / Python wheel | The wheel, built as a release builds it |
 | `node` | Packages / Node | The npm addon for Linux, its generated files, `npm test` |
-| `wasm` | Packages / WebAssembly | The browser module, the WASI language server, the npm packs |
+| `wasm` | Packages / WebAssembly | The browser module, the WASI language server, the npm packs. [When](#the-packages) |
 | `wasm-cli` | Packages / WebAssembly command line | The module the VS Code extension runs |
 | `ts-packages` | Packages / TypeScript clients | The clients against the native, worker and WASI servers. It also runs when the language server or the workspace changes: only here do they run without a disk |
 | `docs` | Docs | The docs' structure, their tests, [the website's check](#the-website-sync-guard) |
@@ -123,6 +124,19 @@ A new `tests/*.rs` joins one by itself.
 - To refresh the weights: `python scripts/ci/shard_weights.py <junit.xml>... <cargo-timing.html>` on a
   push's artifacts.
 - No test archives and no nextest partitions: measured, both cost more than they saved.
+
+### The packages
+
+`node`, `wasm`, `wasm-cli` and `ts-packages` each build most of the engine once more, for seven to ten
+minutes. A pull request runs one when its own files change, or what every build reads: `Cargo.toml`,
+the toolchain, `ci.yml`, an action, or a crate of `Cargo.lock` that is not ours (`PACKAGES` in
+`changes.py`). A push runs all four.
+
+- A change to a query language runs clippy on the wasm32 targets (`engine-lint-wasm`), which compiles
+  the same code. Only opentide-parse, with the parsers' depth limits, also builds the modules.
+- Measured on 1,000 failed pull request runs (#5272): one of these jobs failed in 48, and these rules
+  still run it in each where no other job showed the cause. Of 188 successful runs with Rust tests,
+  they build the Node package in 21, not 61, and the WebAssembly modules in 34, not 109.
 
 ### The slow tests
 
