@@ -1,7 +1,7 @@
 where(dessert="banana pudding")
 where(key = "banana ' pudding")
 where(key = 'banana " pudding')
-where(key = \'\'\'banana ' apple " pudding\'\'\')
+where(key = '''banana ' apple " pudding''')
 where(answer = 42 AND time_dif < -1e-03 AND PI >= 3.1415 AND A = 6.0221409e+23)
 where(expr1 NOT expr2)
 where(fieldA !== fieldB)

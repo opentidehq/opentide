@@ -465,6 +465,27 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`kuery_question_mark`](#kuery_question_mark) | ? is a literal in Kibana KQL (kuery), not a single-character wildcard. |
 | [`kuery_quoted_wildcard`](#kuery_quoted_wildcard) | A wildcard inside quotes is a literal * in Kibana KQL (kuery). |
 | [`kuery_range_type`](#kuery_range_type) | A range compares a value of the wrong type. |
+| [`leql_bad_cidr`](#leql_bad_cidr) | A LEQL `IP()` stands outside a key-value condition, or is not an IPv4 block with a prefix from /1 to /32. |
+| [`leql_bad_negation`](#leql_bad_negation) | A LEQL `!` stands before an operator family, or `NOT` before `=`, `>`, `<` or `==`. |
+| [`leql_bad_regex`](#leql_bad_regex) | A LEQL regular expression is one RE2 refuses, or has a flag other than `i`. |
+| [`leql_catalogue_not_synced`](#leql_catalogue_not_synced) | The LEQL event type, key and value checks did not run: no Rapid7 catalogue is synced, or the event type is not known. |
+| [`leql_clause_in_rule`](#leql_clause_in_rule) | A Rapid7 detection rule's query or exception uses `select`, `groupby`, `calculate`, `having`, `sort`, `limit` or `timeslice`, or an exception uses `from`. |
+| [`leql_clause_order`](#leql_clause_order) | LEQL clauses are out of the reference's order (`where`, `groupby`, `calculate`, `having`, `sort`, `limit`, `timeslice`), or one is written twice. |
+| [`leql_groupby_keys`](#leql_groupby_keys) | A LEQL `groupby` takes more than 5 keys. |
+| [`leql_having`](#leql_having) | A LEQL `having` names a function the query does not calculate. |
+| [`leql_implicit_and`](#leql_implicit_and) | Two terms of a Rapid7 detection rule or exception have no `AND` or `OR` between them. |
+| [`leql_keyword_in_rule`](#leql_keyword_in_rule) | A Rapid7 detection rule's query or exception searches by keyword: a word, a string or a regular expression with no key. |
+| [`leql_loose_in_rule`](#leql_loose_in_rule) | A Rapid7 detection rule uses `loose`, which Rapid7 documents for searches only. |
+| [`leql_not_precedence`](#leql_not_precedence) | A LEQL `NOT` stands before an `OR` that no parentheses close: Rapid7 does not document which binds first. |
+| [`leql_parse_error`](#leql_parse_error) | The LEQL query does not parse: an unbalanced bracket or quote, a missing operator or value, an unknown clause or function, a `limit` or percentile out of range, a second `from`, `where` or `select`, or a `from` in a search. |
+| [`leql_rule_needs_from`](#leql_rule_needs_from) | A Rapid7 detection rule's query has no `from(event_type = …)`. |
+| [`leql_rule_needs_where`](#leql_rule_needs_where) | A Rapid7 detection rule's query or exception has no `where(…)` that tests a key. |
+| [`leql_select`](#leql_select) | A LEQL `select` is not the first clause, or stands with `groupby` or `calculate`. |
+| [`leql_timeslice`](#leql_timeslice) | A LEQL `timeslice` is neither 1 to 200 intervals nor a positive number of `s`, `m`, `h` or `d`. |
+| [`leql_type_mismatch`](#leql_type_mismatch) | A LEQL condition compares a text key with `>` or `<`, or `IP()` with a key that is not an address. |
+| [`leql_unknown_event_type`](#leql_unknown_event_type) | A LEQL `from(event_type = …)` names no event type of the synced Rapid7 catalogue. |
+| [`leql_unknown_key`](#leql_unknown_key) | A LEQL key is not listed by the schema of the query's event type. |
+| [`leql_unknown_value`](#leql_unknown_value) | A LEQL value is outside the closed list of its key, or a prefix or substring that matches none of it. |
 | [`lookback_long`](#lookback_long) | The Elastic rule's lookback exceeds an hour; it is added to the interval, not the whole window. |
 | [`lookback_zero`](#lookback_zero) | The Elastic rule's lookback is zero, so events that arrive late are missed. |
 | [`lsp_catalog`](#lsp_catalog) | opentide can generate the language server's catalog for this workspace, and a committed copy is current. |
@@ -9260,6 +9281,391 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Kibana KQL reference](https://www.elastic.co/docs/reference/query-languages/kql) describes the syntax and the commands the engine checks against.
+
+## leql_bad_cidr
+
+A LEQL `IP()` stands outside a key-value condition, or is not an IPv4 block with a prefix from /1 to /32.
+
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+`IP()` is the value of a key, holding an IPv4 block with a prefix from `/1` to `/32`.
+
+### Example
+
+```leql
+where(source_address = IP(10.0.0.0/33))
+where(IP(10.0.0.0/8))
+```
+
+### How to fix
+
+Name the key and write a valid block: `source_address = IP(10.0.0.0/8)`.
+
+## leql_bad_negation
+
+A LEQL `!` stands before an operator family, or `NOT` before `=`, `>`, `<` or `==`.
+
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+`!` negates `=` alone (`!=`), and `NOT` negates a term or an operator family, not a comparison.
+
+### Example
+
+```leql
+where(user !ICONTAINS admin)
+where(user NOT = admin)
+```
+
+### How to fix
+
+Write `user NOT ICONTAINS admin`, or `user != admin`.
+
+## leql_bad_regex
+
+A LEQL regular expression is one RE2 refuses, or has a flag other than `i`.
+
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+LEQL's regular expressions are RE2's, between slashes, with the one flag `i`. RE2 has no lookaround and no backreference.
+
+### Example
+
+```leql
+where(user = /(?=a)/)
+where(user = /admin/g)
+```
+
+### How to fix
+
+Rewrite the pattern without what RE2 refuses, and keep only `/i`.
+
+## leql_catalogue_not_synced
+
+The LEQL event type, key and value checks did not run: no Rapid7 catalogue is synced, or the event type is not known.
+
+Severity: information. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+Without the catalogue the engine cannot check event types, keys or values, and says so, rather than report nothing.
+
+### Example
+
+```leql
+from(event_type = asset_auth) where(user = admin)
+```
+
+### How to fix
+
+Sync the catalogue (the `opentide catalogs sync rapid7` command arrives with the Rapid7 wiring, #5159), or give the query an event type the catalogue knows.
+
+## leql_clause_in_rule
+
+A Rapid7 detection rule's query or exception uses `select`, `groupby`, `calculate`, `having`, `sort`, `limit` or `timeslice`, or an exception uses `from`.
+
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profiles `rule` and `exception`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+A rule's query takes `from` and `where` only, an exception `where` only. The other clauses shape a search's results.
+
+### Example
+
+```leql
+from(event_type = asset_auth) where(user = admin) groupby(user)
+```
+
+### How to fix
+
+Remove the clause. Aggregate in a log search instead.
+
+## leql_clause_order
+
+LEQL clauses are out of the reference's order (`where`, `groupby`, `calculate`, `having`, `sort`, `limit`, `timeslice`), or one is written twice.
+
+Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+The reference writes the clauses in one order.
+
+### Example
+
+```leql
+where(a = 1) limit(5) sort(asc)
+```
+
+### How to fix
+
+Order them `where`, `groupby`, `calculate`, `having`, `sort`, `limit`, `timeslice`.
+
+## leql_groupby_keys
+
+A LEQL `groupby` takes more than 5 keys.
+
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+`groupby` takes at most 5 keys.
+
+### Example
+
+```leql
+where(a = 1) groupby(a, b, c, d, e, f)
+```
+
+### How to fix
+
+Keep 5 keys or fewer.
+
+## leql_having
+
+A LEQL `having` names a function the query does not calculate.
+
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profile `search`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+`having` filters groups by a value the query's `calculate` produces.
+
+### Example
+
+```leql
+where(a = 1) groupby(a) calculate(count) having(sum:b > 5)
+```
+
+### How to fix
+
+Calculate the function: `calculate(sum:b) having(sum:b > 5)`.
+
+## leql_implicit_and
+
+Two terms of a Rapid7 detection rule or exception have no `AND` or `OR` between them.
+
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profiles `rule` and `exception`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+A search reads two terms side by side as an `AND`. Rapid7 does not support that in a detection rule.
+
+### Example
+
+```leql
+from(event_type = asset_auth) where(user = admin result = SUCCESS)
+```
+
+### How to fix
+
+Write the operator: `user = admin AND result = SUCCESS`.
+
+## leql_keyword_in_rule
+
+A Rapid7 detection rule's query or exception searches by keyword: a word, a string or a regular expression with no key.
+
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profiles `rule` and `exception`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+A detection rule tests keys. A word, a string or a regular expression on its own searches the whole entry, which a rule cannot do.
+
+### Example
+
+```leql
+from(event_type = asset_auth) where("mimikatz")
+```
+
+### How to fix
+
+Name the key to test: `where(process.cmd_line ICONTAINS "mimikatz")`.
+
+## leql_loose_in_rule
+
+A Rapid7 detection rule uses `loose`, which Rapid7 documents for searches only.
+
+Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in profile `rule`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+`loose` turns a comparison into a partial, case-insensitive match. Rapid7 documents it for searches.
+
+### Example
+
+```leql
+from(event_type = asset_auth) where(user = admin, loose)
+```
+
+### How to fix
+
+Remove `loose` and write the whole value, or a partial-match operator such as `ICONTAINS`.
+
+## leql_not_precedence
+
+A LEQL `NOT` stands before an `OR` that no parentheses close: Rapid7 does not document which binds first.
+
+Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+Rapid7 documents no precedence between `NOT` and `OR`.
+
+### Example
+
+```leql
+where(NOT a = 1 OR b = 2)
+```
+
+### How to fix
+
+Write the parentheses you mean: `(NOT a = 1) OR b = 2`, or `NOT (a = 1 OR b = 2)`.
+
+## leql_parse_error
+
+The LEQL query does not parse: an unbalanced bracket or quote, a missing operator or value, an unknown clause or function, a `limit` or percentile out of range, a second `from`, `where` or `select`, or a `from` in a search.
+
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+The engine reports where the query stops reading as LEQL. It also refuses a `limit` that is not a whole number above 0, a percentile outside (0, 100], a repeated `from`, `where` or `select`, a `from` after `where`, and a `from` in a search, whose log sets come from the request.
+
+### Example
+
+```leql
+where(user = "admin"
+where(a = 1) where(b = 2)
+```
+
+### How to fix
+
+Close the bracket or quote, or write each clause once: `where(user = "admin" AND b = 2)`.
+
+## leql_rule_needs_from
+
+A Rapid7 detection rule's query has no `from(event_type = …)`.
+
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profile `rule`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+A custom detection rule watches one event type, which its query names with `from`.
+
+### Example
+
+```leql
+where(user = "admin")
+```
+
+### How to fix
+
+Name the event type: `from(event_type = asset_auth) where(user = "admin")`.
+
+## leql_rule_needs_where
+
+A Rapid7 detection rule's query or exception has no `where(…)` that tests a key.
+
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profiles `rule` and `exception`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+A rule's query and an exception each need a `where` that tests at least one key.
+
+### Example
+
+```leql
+from(event_type = asset_auth)
+```
+
+### How to fix
+
+Add the condition: `from(event_type = asset_auth) where(user = "admin")`.
+
+## leql_select
+
+A LEQL `select` is not the first clause, or stands with `groupby` or `calculate`.
+
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+`select` chooses the keys a search returns. It is the first clause, and an aggregating query has none.
+
+### Example
+
+```leql
+where(a = 1) select(a)
+select(a) where(a = 1) groupby(a)
+```
+
+### How to fix
+
+Put `select` first, or remove it beside `groupby` and `calculate`.
+
+## leql_timeslice
+
+A LEQL `timeslice` is neither 1 to 200 intervals nor a positive number of `s`, `m`, `h` or `d`.
+
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+`timeslice` takes a number of intervals from 1 to 200, or the length of each: a positive whole number of `s`, `m`, `h` or `d`, in lower case.
+
+### Example
+
+```leql
+where(a = 1) calculate(count) timeslice(201)
+where(a = 1) calculate(count) timeslice(1w)
+```
+
+### How to fix
+
+Write `timeslice(60)` or `timeslice(7d)`.
+
+## leql_type_mismatch
+
+A LEQL condition compares a text key with `>` or `<`, or `IP()` with a key that is not an address.
+
+Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+The key's type does not take the operator.
+
+### Example
+
+```leql
+from(event_type = asset_auth) where(user > 5)
+from(event_type = asset_auth) where(user = IP(10.0.0.0/8))
+```
+
+### How to fix
+
+Compare a number key, or test an address key with `IP()`.
+
+## leql_unknown_event_type
+
+A LEQL `from(event_type = …)` names no event type of the synced Rapid7 catalogue.
+
+Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in profile `rule`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+The synced catalogue has no event type of that name. The finding suggests the nearest one.
+
+### Example
+
+```leql
+from(event_type = asset_authentication) where(user = admin)
+```
+
+### How to fix
+
+Use the event type's name, or sync the catalogue again: it may be older than the type.
+
+## leql_unknown_key
+
+A LEQL key is not listed by the schema of the query's event type.
+
+Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+The event type's schema does not list the key. Keys under `source_json` and `custom_data` are not checked. A search checks the keys of all the event types of its log sets.
+
+### Example
+
+```leql
+from(event_type = asset_auth) where(usr = admin)
+```
+
+### How to fix
+
+Use the key the schema lists, or sync the catalogue again.
+
+## leql_unknown_value
+
+A LEQL value is outside the closed list of its key, or a prefix or substring that matches none of it.
+
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in every profile. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+The event type's schema lists the values the key takes. The condition matches none of them, so it matches nothing.
+
+### Example
+
+```leql
+from(event_type = asset_auth) where(result = OK)
+```
+
+### How to fix
+
+Write one of the listed values. Rapid7's schema for the event type lists them.
 
 ## lookback_long
 

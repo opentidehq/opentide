@@ -1,5 +1,7 @@
 //! The keywords and punctuation of LEQL (`opentide-leql`). `AND`, `OR` and `NOT` are the
 //! TextMate grammar's shared logical rule.
+//!
+//! Verus: out of scope (rule 3): a fixed table, each row held by the engine's test
 
 use super::{Capture, Keywords};
 

@@ -1,0 +1,17 @@
+# leql_having
+
+A LEQL `having` names a function the query does not calculate.
+
+Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profile `search`. No opentide command reports it yet: the command line and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+`having` filters groups by a value the query's `calculate` produces.
+
+## Example
+
+```leql
+where(a = 1) groupby(a) calculate(count) having(sum:b > 5)
+```
+
+## How to fix
+
+Calculate the function: `calculate(sum:b) having(sum:b > 5)`.

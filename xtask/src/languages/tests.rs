@@ -15,7 +15,7 @@ const PIECES: &[Piece] = &[
     (
         "crates/opentide-core/src/lib.rs",
         None,
-        "pub enum LanguageId {\n    #[serde(rename = \"demo\")]\n    Demo,\n    /// Tide.\n    TideYaml,\n    Config,\n}\n",
+        "pub enum LanguageId {\n    #[serde(rename = \"demo\")]\n    Demo,\n    /// Tide.\n    TideYaml,\n    Config,\n    Leql,\n}\n",
     ),
     ("crates/opentide-demo/Cargo.toml", Some(Artefact::Crate), "[package]\n"),
     ("crates/opentide-demo/Cargo.toml", Some(Artefact::CrateReadme), "readme = \"../COMPONENT.md\"\n"),

@@ -55,9 +55,9 @@ pub fn fixtures() -> Vec<(String, String, bool, String)> {
     out
 }
 
-/// Rapid7's published examples, and queries shaped like SigmaHQ's InsightIDR backend writes.
+/// Queries in the forms of Rapid7's published LEQL reference, one a line.
 pub fn published() -> Vec<String> {
-    std::fs::read_to_string(format!("{CORPUS}/published.txt"))
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/published.txt"))
         .expect("published.txt")
         .lines()
         .map(str::to_owned)
