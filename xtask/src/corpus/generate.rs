@@ -115,10 +115,8 @@ pub struct Options {
     /// list's length and order.
     pub platforms: &'static [&'static str],
     /// Whether the rules pass lint's hygiene checks: each rule's queries leave
-    /// out a host of its own, so no two run the same query (`query_copied`),
-    /// and a block that can name its false alarms does
-    /// (`false_positives_empty`). The benchmarks' workspace alone goes
-    /// without, to keep the bytes its baselines were measured on.
+    /// out a host of its own, so no two run the same query (`query_copied`).
+    /// The benchmarks' workspace alone goes without, to keep the bytes its baselines were measured on.
     pub tidy: bool,
 }
 
@@ -650,7 +648,6 @@ fn rule(rng: &mut Rng, index: usize, options: &Options, ids: &Ids) -> File {
         if options.tidy {
             let host = format!("lab-{:04}", index + 1);
             leave_out(platform, &mut block, &host);
-            name_false_alarms(platform, &mut block, &host);
         }
         tags.extend(block_tags);
         configurations.push((platform.to_string(), block));
@@ -835,29 +832,6 @@ fn platform_block(
         _ => {}
     }
     (Yaml::Map(pairs), tags)
-}
-
-/// Writes the block's false alarms, where its platform has the field.
-fn name_false_alarms(platform: &str, block: &mut Yaml, host: &str) {
-    let Yaml::Map(pairs) = block else { return };
-    let named = (
-        "false_positives".to_string(),
-        Yaml::Seq(vec![Yaml::s(format!(
-            "An administrator's script, as on {host}"
-        ))]),
-    );
-    match platform {
-        "elastic" => pairs.push(named),
-        "harfanglab" => {
-            for (key, value) in pairs {
-                if let ("sigma", Yaml::Map(sigma)) = (key.as_str(), value) {
-                    sigma.push(named);
-                    return;
-                }
-            }
-        }
-        _ => {}
-    }
 }
 
 /// Leaves `host` out of every query of a block, in the platform's language.

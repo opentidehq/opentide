@@ -2056,7 +2056,7 @@ mod tests {
     /// Tide objects, the configuration files and the platform blocks, errors and warnings, which
     /// other checks report. A prefix a query language's findings use is never here: it goes in
     /// [`ENGINE_REFERENCES`].
-    const NOT_LINTS: [&str; 31] = [
+    const NOT_LINTS: [&str; 30] = [
         // Tide objects.
         "schema_validation",
         "vocab_unknown",
@@ -2072,7 +2072,6 @@ mod tests {
         "deprecated_field",
         // `opentide lint`'s `rules` check, on the object and not its query.
         "technique_removed",
-        "false_positives_empty",
         // `validate`'s exclusion findings.
         "exclusion_",
         // Configuration files, macros and budgets.

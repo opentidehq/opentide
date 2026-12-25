@@ -228,7 +228,6 @@ validation = [
     "yaral_section_missing",
 ]
 lint = [
-    "false_positives_empty",
     "filename_mismatch",
     "filename_pattern",
     "metadata_recommended",

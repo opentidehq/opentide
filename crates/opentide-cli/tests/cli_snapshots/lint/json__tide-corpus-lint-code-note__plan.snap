@@ -69,14 +69,6 @@ exit: 0
         {
           "allow": true,
           "check": "rules",
-          "code": "false_positives_empty",
-          "from": "default",
-          "group": "triage",
-          "level": "info"
-        },
-        {
-          "allow": true,
-          "check": "rules",
           "code": "technique_removed",
           "from": "default",
           "group": "hygiene",

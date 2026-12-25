@@ -139,7 +139,6 @@ fn validate_and_the_language_server_report_the_same_codes_on_the_same_lines() {
                         | "metadata_recommended"
                         | "reviewed_before_modified"
                         | "technique_removed"
-                        | "false_positives_empty"
                 )
             })
             .collect();

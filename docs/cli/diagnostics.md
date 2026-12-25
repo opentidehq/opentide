@@ -328,7 +328,6 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`falco_unknown_source`](#falco_unknown_source) | Reserved: an event source the engine had no field catalogue for. No longer reported, since every source a Sysdig custom rule may name has one; an unknown source is `sysdig_source_unknown`. |
 | [`falco_unsafe_na_check`](#falco_unsafe_na_check) | A `ka.` or `jevt.` field compared with `<NA>`, which Falco warns about: the field may hold that text. |
 | [`falco_value_type`](#falco_value_type) | The value cannot be parsed as the field's type (a number, `true` or `false`, an IP address or network, a hex string for `bcontains`); Falco refuses to load the rule. |
-| [`false_positives_empty`](#false_positives_empty) | A rule does not say what harmless activity sets it off. Whoever wrote the rule usually knows one harmless cause. The analyst who gets the alert does not. |
 | [`file_not_found`](#file_not_found) | A `--file` path names a file that does not exist, so it was not validated. |
 | [`filename_mismatch`](#filename_mismatch) | An object file's name is not the stem `lint.toml` `[filenames].style` (or its kind's `[filenames.<kind>].style`) asks for: `slugify(name)` by default. |
 | [`filename_pattern`](#filename_pattern) | An object file's name does not match the regular expression `lint.toml` sets for it. |
@@ -6809,38 +6808,6 @@ opentide validate query
 ### How to fix
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Falco condition reference](https://falco.org/docs/concepts/rules/conditions/) describes the syntax and the commands the engine checks against.
-
-## false_positives_empty
-
-A rule does not say what harmless activity sets it off. Whoever wrote the rule usually knows one harmless cause. The analyst who gets the alert does not.
-
-Severity: info, a note. Reported by `opentide lint` (its `rules` check) and by the editor (`opentide lsp start`, `opentide tui`), at the field, or at the platform's block when the field is missing.
-
-It reads `configurations.elastic.false_positives` and `configurations.harfanglab.sigma.false_positives`, the fields a rule has for this. A rule with neither block gets no finding, because it has nowhere to write the answer. One cause in either field is enough for the rule.
-
-The field counts as empty when it holds nothing but one of these, in any letter case and with or without a full stop: `unknown`, `none`, `none known`, `unlikely`, `n/a`, `na`, `tbd`, `todo`, `-`.
-
-### Example
-
-```yaml
-configurations:
-  elastic:
-    false_positives:
-      - Unknown
-```
-
-### How to fix
-
-Name one harmless cause, and how to recognise it:
-
-```yaml
-configurations:
-  elastic:
-    false_positives:
-      - Backup agents that read the registry hive each night, started by svc_backup
-```
-
-If the behaviour has no harmless cause, say that in a sentence of your own.
 
 ## file_not_found
 

@@ -622,7 +622,7 @@ mod lint {
                 .collect::<Vec<_>>()
         };
         assert!(unused("query_copied").is_empty());
-        assert_eq!(unused("false_positives_empty"), ["allow_unused"]);
+        assert_eq!(unused("technique_removed"), ["allow_unused"]);
     }
 
     /// Two files with an edit at the same place: each finding is told its own.
@@ -652,33 +652,6 @@ mod lint {
         );
     }
 
-    #[test]
-    fn a_rule_without_a_word_on_false_alarms_gets_a_note() {
-        let fs = workspace();
-        let path = "/ws/objects/rules/a.yaml";
-        let text = rule(U1, "A").replace(
-            "configurations: {}",
-            "configurations:\n  elastic:\n    false_positives: [Unknown]",
-        );
-        fs.write(path, text);
-        let report = run(&fs, &LintConfig::default(), &options());
-        assert_eq!(
-            codes(&report),
-            [("false_positives_empty", "objects/rules/a.yaml")]
-        );
-        assert_eq!(report.findings[0].check, LintCheck::Rules);
-        assert_eq!(report.findings[0].severity(), "info");
-        assert!(report.next_actions.is_empty(), "nothing to write for them");
-        // One the run is not asked about is not read for it.
-        fs.write("/ws/objects/rules/b.yaml", rule(U2, "B"));
-        let other = LintOptions {
-            files: vec!["objects/rules/b.yaml".to_owned()],
-            ..options()
-        };
-        let report = run(&fs, &LintConfig::default(), &other);
-        assert!(report.findings.is_empty(), "{:?}", codes(&report));
-    }
-
     /// A finding on the object takes the level of an override that one of its
     /// blocks meets, whichever block it is shown at.
     #[test]
@@ -688,15 +661,16 @@ mod lint {
             let blocks = format!(
                 "configurations:\n  elastic:\n    status: {elastic}\n  harfanglab:\n    status: {harfanglab}\n    sigma: {{}}"
             );
-            let text = rule(U1, "A").replace("configurations: {}", &blocks);
+            let text =
+                rule(U1, "A").replace("configurations: {}", &blocks) + "techniques: [T1562.001]\n";
             fs.write("/ws/objects/rules/a.yaml", text);
             let config = config(
-                "[[overrides]]\nname = \"live\"\nconditions = { status = [\"PRODUCTION\"] }\ncodes = { false_positives_empty = \"warning\" }\n",
+                "[[overrides]]\nname = \"live\"\nconditions = { status = [\"PRODUCTION\"] }\ncodes = { technique_removed = \"warning\" }\n",
             );
             let report = run(&fs, &config, &options());
             assert_eq!(
                 codes(&report),
-                [("false_positives_empty", "objects/rules/a.yaml")]
+                [("technique_removed", "objects/rules/a.yaml")]
             );
             entry(&report.findings[0])["severity"]
                 .as_str()
@@ -705,7 +679,7 @@ mod lint {
         };
         assert_eq!(level("DEVELOPMENT", "PRODUCTION"), "warning");
         assert_eq!(level("PRODUCTION", "DEVELOPMENT"), "warning");
-        assert_eq!(level("DEVELOPMENT", "DEVELOPMENT"), "info");
+        assert_eq!(level("DEVELOPMENT", "DEVELOPMENT"), "advisory");
     }
 
     #[test]
@@ -1771,7 +1745,6 @@ mod lint {
             (codes::RECOMMENDED, LintCheck::Recommended),
             (codes::PLACEHOLDER, LintCheck::Placeholders),
             (codes::TECHNIQUE_REMOVED, LintCheck::Rules),
-            (codes::FALSE_POSITIVES_EMPTY, LintCheck::Rules),
             (codes::ALLOW_REASON_MISSING, LintCheck::Rules),
             (codes::ALLOW_CODE_UNKNOWN, LintCheck::Rules),
             (codes::ALLOW_UNUSED, LintCheck::Rules),

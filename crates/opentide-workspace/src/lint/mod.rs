@@ -7,8 +7,7 @@
 //! (`metadata_recommended`), a field the templates ask for and validation
 //! does not require (`recommended_field_missing`), a value `opentide new`
 //! marked as a placeholder
-//! (`placeholder`), a technique ATT&CK removed (`technique_removed`), a rule
-//! that says nothing of its false alarms (`false_positives_empty`), and a YAML
+//! (`placeholder`), a technique ATT&CK removed (`technique_removed`), and a YAML
 //! file in a subfolder of an object folder
 //! (`nested_object_file`). The queries check's findings come from the host
 //! ([`LintQueryCheck`], UC-2.5). The comments that allow a finding
@@ -199,8 +198,6 @@ pub mod codes {
     pub const NESTED: &str = "nested_object_file";
     /// A technique that ATT&CK removed.
     pub const TECHNIQUE_REMOVED: &str = opentide_core::codes::TECHNIQUE_REMOVED;
-    /// A rule that says nothing of its false alarms.
-    pub const FALSE_POSITIVES_EMPTY: &str = opentide_core::codes::FALSE_POSITIVES_EMPTY;
     /// Two rules that run the same query.
     pub const QUERY_COPIED: &str = opentide_core::codes::QUERY_COPIED;
     pub use opentide_schema::configuration::codes::{
@@ -209,7 +206,7 @@ pub mod codes {
 }
 
 /// Every code a lint rule reports (`LINT_CODES.values()`).
-pub const LINT_CODES: [&str; 14] = [
+pub const LINT_CODES: [&str; 13] = [
     codes::PARSE,
     codes::NAME,
     codes::FILENAME,
@@ -223,17 +220,15 @@ pub const LINT_CODES: [&str; 14] = [
     codes::ALLOW_CODE_UNKNOWN,
     codes::ALLOW_UNUSED,
     codes::TECHNIQUE_REMOVED,
-    codes::FALSE_POSITIVES_EMPTY,
 ];
 
 /// The codes of [`LINT_CODES`] that the editor shows ([`lint_file`]).
-pub const EDITOR_CODES: [&str; 6] = [
+pub const EDITOR_CODES: [&str; 5] = [
     codes::FILENAME,
     codes::METADATA,
     codes::REVIEWED_BEFORE_MODIFIED,
     codes::RECOMMENDED,
     codes::TECHNIQUE_REMOVED,
-    codes::FALSE_POSITIVES_EMPTY,
 ];
 
 /// The step a placeholder finding suggests.

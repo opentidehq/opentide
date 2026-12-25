@@ -17,7 +17,7 @@ findings: 43
   invalid_ref | error | <WS>/objects/objectives/rapid-tunnel-objective-0003.yaml | 77 | 7
   yaml_parse | error | <WS>/objects/rules/covert-implant-rule-0021.yaml | 58 | 1
   schema_validation | error | <WS>/objects/rules/covert-spray-rule-0009.yaml | 16 | 3
-  yaml_parse | error | <WS>/objects/rules/covert-tunnel-rule-0022.yaml | 75 | 1
+  yaml_parse | error | <WS>/objects/rules/covert-tunnel-rule-0022.yaml | 73 | 1
   schema_validation | error | <WS>/objects/rules/elevated-exfiltration-rule-0135.yaml | 52 | 3
   config_enum_unknown | error | <WS>/objects/rules/elevated-injection-rule-0029.yaml | 48 | 13
   vocab_unknown | error | <WS>/objects/rules/elevated-spray-rule-0011.yaml | 9 | 8

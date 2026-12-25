@@ -37,8 +37,7 @@ cargo xtask corpus clean --repo /tmp/heavy                          # validate a
   and YARA, SentinelOne single-event and correlation, Sysdig lists and macros, Splunk notables,
   Defender process and network queries); `visibility.toml` log sources for every queried table.
   Every rule's queries leave out a host of its own, so no two rules run the same query
-  (`query_copied`), and Elastic and Sigma blocks name their false alarms (`false_positives_empty`);
-  the benchmarks' workspace alone goes without both.
+  (`query_copied`); the benchmarks' workspace alone goes without.
 - **Configuration.** All nine platforms enabled; Sentinel, Defender, Splunk, Elastic and Sysdig
   have tenants (Sentinel and Elastic two, PREVIEW and RELEASE), which rules list in `tenants`. Every
   credential is a `$VARIABLE` reference and every host is on a reserved example domain: the

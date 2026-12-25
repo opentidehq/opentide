@@ -1273,10 +1273,6 @@ exit: 0
       "meaning": "The value cannot be parsed as the field's type (a number, `true` or `false`, an IP address or network, a hex string for `bcontains`); Falco refuses to load the rule."
     },
     {
-      "code": "false_positives_empty",
-      "meaning": "A rule does not say what harmless activity sets it off. Whoever wrote the rule usually knows one harmless cause. The analyst who gets the alert does not."
-    },
-    {
       "code": "file_not_found",
       "meaning": "A `--file` path names a file that does not exist, so it was not validated."
     },
@@ -3305,13 +3301,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "823 diagnostic codes",
+  "message": "822 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 823
+    "codes": 822
   }
 }
 

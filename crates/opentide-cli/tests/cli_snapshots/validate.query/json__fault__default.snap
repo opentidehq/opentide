@@ -29,7 +29,7 @@ findings: 50
   spl_command_arguments | error | objects/rules/persistent-downgrade-rule-0185.yaml | 52 | 38
   kql_unknown_function | error | objects/rules/persistent-dropper-rule-0127.yaml | 46 | 20
   kql_rule_union_star | error | objects/rules/persistent-loader-rule-0211.yaml | 60 | 13
-  falco_unknown_field | error | objects/rules/persistent-spray-rule-0400.yaml | 103 | 27
+  falco_unknown_field | error | objects/rules/persistent-spray-rule-0400.yaml | 101 | 27
   eql_parse_error | error | objects/rules/persistent-tunnel-rule-0232.yaml | 42 | 37
   spl_command_without_pipe | error | objects/rules/rapid-loader-rule-0045.yaml | 34 | 7
   spl_empty_command | error | objects/rules/rapid-tunnel-rule-0059.yaml | 58 | 17

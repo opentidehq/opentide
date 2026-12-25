@@ -49,7 +49,7 @@ All six run by default, unless [`lint.toml`](#configuration) turns one off.
 | `recommended` | A missing recommended field: a rule's `configurations` and `response` (note) | |
 | `placeholders` | A value [`opentide new`](./new.md) filled in and you have not replaced | |
 | `queries` | Slow or deprecated query styles, a KQL name nothing reads, two rules that [run the same query](./diagnostics.md#query_copied), and risky Elastic settings | |
-| `rules` | A [technique ATT&CK removed](#techniques-attck-removed) (advisory), a rule that [names no false positive](./diagnostics.md#false_positives_empty) (note), or an [allow comment](#allow-one-finding) that gives no reason, names an unknown code, or covers nothing | techniques |
+| `rules` | A [technique ATT&CK removed](#techniques-attck-removed) (advisory) or an [allow comment](#allow-one-finding) that gives no reason, names an unknown code, or covers nothing | techniques |
 
 The editor reports the same `recommended_field_missing` finding. `reviewed_before_modified` applies to `rule::1.1` only.
 
@@ -171,7 +171,6 @@ A filename mismatch adds `expected`, the path the file should have. Under `--fix
 | Query or Elastic block warning, `query_copied` included | `warning` |
 | Query note, `name_unused` included | `info` |
 | `technique_removed` | `advisory` |
-| `false_positives_empty` | `info` |
 | `allow_reason_missing`, `allow_code_unknown` | `warning` |
 | `allow_unused` | `info` |
 

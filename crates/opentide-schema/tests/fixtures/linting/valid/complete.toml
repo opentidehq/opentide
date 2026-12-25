@@ -1,7 +1,7 @@
 # The complete file of specs/linting.md, "The complete file".
 [codes]
 performance = "advisory"
-false_positives_empty = "off"
+recommended_field_missing = "off"
 
 [queries]
 max_runtime = "60s"
@@ -19,5 +19,5 @@ codes = { performance = "off", tests = "off" }
 [[overrides]]
 name = "severe-in-production"
 conditions = { severity = ["High", "Critical"], status = ["PRODUCTION"] }
-codes = { rule_tests_missing = "error", evasion = "warning", false_positives_empty = "warning" }
+codes = { rule_tests_missing = "error", evasion = "warning", recommended_field_missing = "warning" }
 allow = false

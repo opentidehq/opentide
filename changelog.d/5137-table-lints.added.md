@@ -1,5 +1,4 @@
-- **Four new lints** ([#5137](https://github.com/opentidehq/opentide/issues/5137)), in `opentide lint`. The editor shows all but `query_copied`, which needs every rule. The last two are in a new check, `rules`, which `[rules] enabled = false` in `lint.toml` turns off.
+- **Three new lints** ([#5137](https://github.com/opentidehq/opentide/issues/5137)), in `opentide lint`. The editor shows all but `query_copied`, which needs every rule. The last one is in a new check, `rules`, which `[rules] enabled = false` in `lint.toml` turns off.
   - `name_unused` (a note): a KQL `let` that nothing reads, such as a threshold whose line was commented out.
   - `query_copied` (a warning): two enabled rules on one platform and tenant run the same query. The alerts come twice, or a copy was never changed. Comments, spacing, schedule and suppression do not count.
   - `technique_removed` (an advisory): a rule, threat or objective names a technique that ATT&CK removed. `opentide lint --fix` and a quick fix in the editor write the replacement when ATT&CK gives exactly one.
-  - `false_positives_empty` (a note): a rule for Elastic, or a HarfangLab Sigma rule, whose `false_positives` is missing or says only `unknown`, `none` or the like.

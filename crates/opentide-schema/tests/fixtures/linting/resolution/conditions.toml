@@ -50,7 +50,7 @@ expect = { level = "advisory", from = "default", allow = true }
 [[case]]
 name = "Splunk is in development and production is Sentinel: no one block meets both"
 rule = "severe"
-code = "false_positives_empty"
+code = "recommended_field_missing"
 expect = { level = "info", from = "default", allow = true }
 [[case]]
 name = "a priority and a path"

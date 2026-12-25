@@ -25,16 +25,16 @@ fn small(seed: u64, layout: Layout) -> Options {
 #[test]
 fn recorded_digests() {
     let cases = [
-        (small(1, Layout::Explicit), "d8cb0db80eab0cf0"),
-        (small(1, Layout::Standard), "99cd8b6e7d392fa0"),
-        (Options::new(20_261_107), "b6885dc231514125"),
+        (small(1, Layout::Explicit), "fe5e7649645568a6"),
+        (small(1, Layout::Standard), "9e806f336d3b68f6"),
+        (Options::new(20_261_107), "911e91eabae3c8c8"),
         (
             Options {
                 counts: Counts::scaled(0.1).unwrap(),
                 layout: Layout::Custom,
                 ..Options::new(20_261_107)
             },
-            "a5b24c6f8005e24f",
+            "70c94e78c4395fc3",
         ),
         // The benchmarks' workspace: the platforms their 0.23.0 oracle knows,
         // the corpus their baselines were measured on (tests/bench/budgets.toml).
