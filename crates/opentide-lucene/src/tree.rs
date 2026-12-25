@@ -4,6 +4,7 @@
 //! token that is not whitespace, and accessors for the grammar's fields
 //! (`field:query`, a term query's term, a range's bounds).
 
+use crate::Dialect;
 use crate::parser;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 use opentide_core::ByteSpan;
@@ -256,8 +257,14 @@ pub(crate) struct Tree {
 }
 
 impl Tree {
+    /// The tree of `source` as Elasticsearch reads it.
     pub(crate) fn parse(source: &str) -> Self {
-        let (root, parse) = parser::parse(source);
+        Self::parse_in(source, Dialect::Elastic)
+    }
+
+    /// The tree of `source` as `dialect` reads it.
+    pub(crate) fn parse_in(source: &str, dialect: Dialect) -> Self {
+        let (root, parse) = parser::parse_in(source, dialect);
         Self {
             root,
             errors: parse.errors,
