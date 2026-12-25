@@ -1,3 +1,5 @@
+[![opentide: Detection at machine speed. People above the loop.](https://raw.githubusercontent.com/opentidehq/.github/main/assets/readme/opentide.svg)](https://opentide.org)
+
 # @opentide/opentide
 
 [opentide](https://opentide.org) for Node.js: spec-driven development for agentic detection

@@ -73,7 +73,8 @@ Completions after `| where `, `| project `, `| extend `, `| summarize … by `,
 `join` is the primary option schema:
 
 ```
-join kind=Kind [hint.strategy=Strategy] RightTable on Predicate
+join kind=Kind [hint.strategy=Strategy] RightTable on Keys
+join kind=Kind [hint.strategy=Strategy] RightTable where Predicate
 ```
 
 `Kind` ∈ `inner` `innerunique` `leftouter` `rightouter` `fullouter`

@@ -20,6 +20,9 @@ pub mod catalog;
 mod catalog_model;
 pub mod check;
 mod cps;
+#[cfg(verus_keep_ghost)]
+#[doc(hidden)]
+pub mod grammar;
 mod highlight;
 // The parser's pieces and the typed AST of `cql.ungram` (written by `cargo xtask codegen`):
 // public but hidden, as KQL's and SPL's, for the crate's corpus, tree and conformance tests
