@@ -39,7 +39,8 @@
 //! and the connector sends it again where it may.
 //!
 //! **How many.** A pull request plays the same few histories each time
-//! ([`HISTORIES`] for each platform and layout). The nightly plays others:
+//! ([`FEW`] for each platform and layout), and a push to a base branch
+//! [`HISTORIES`]. The nightly plays others:
 //! `OPENTIDE_DEPLOY_MODEL_HISTORIES` is their number, and
 //! `OPENTIDE_DEPLOY_MODEL_SEED` the seed of the first. A seed plays another
 //! history on each platform and layout, and a run plays every kind of step
@@ -107,6 +108,11 @@ use world::World;
 /// Histories played for each platform and layout, unless the environment
 /// says otherwise.
 const HISTORIES: u64 = 12;
+/// Of them, those a test of its own plays: short enough for a pull request
+/// (`scripts/ci/slow_tests.py`).
+const FEW: u64 = 3;
+/// How many tests share [`FIXED`]: each stays short enough for a pull request.
+const FIXED_PARTS: usize = 8;
 /// Steps of a random history.
 const STEPS: usize = 8;
 /// How often a run of [`HISTORIES`] or more plays each kind of step at
@@ -248,6 +254,11 @@ fn number(variable: &str, otherwise: u64) -> u64 {
 fn random_histories_keep_the_laws(platform: &'static Platform) {
     let first = number("OPENTIDE_DEPLOY_MODEL_SEED", 0);
     let count = number("OPENTIDE_DEPLOY_MODEL_HISTORIES", HISTORIES);
+    histories_keep_the_laws(platform, first, count);
+}
+
+/// Plays the *count* histories of *platform* from the seed *first* on.
+fn histories_keep_the_laws(platform: &'static Platform, first: u64, count: u64) {
     let mut applied = Applied::new();
     for layout in platform.layouts() {
         for seed in first..first + count {
@@ -288,74 +299,38 @@ fn random_histories_keep_the_laws(platform: &'static Platform) {
     }
 }
 
-#[test]
-fn random_histories_of_bitdefender() {
-    random_histories_keep_the_laws(&BITDEFENDER);
+/// Two tests for each platform: its first [`FEW`] histories, and all of them.
+macro_rules! platforms {
+    ($($few:ident, $all:ident = $platform:ident),+ $(,)?) => {
+        $(
+            #[test]
+            fn $few() {
+                histories_keep_the_laws(&$platform, 0, FEW);
+            }
+
+            #[test]
+            fn $all() {
+                random_histories_keep_the_laws(&$platform);
+            }
+        )+
+    };
 }
 
-#[test]
-fn random_histories_of_carbon_black_cloud() {
-    random_histories_keep_the_laws(&CARBON_BLACK_CLOUD);
-}
-
-#[test]
-fn random_histories_of_crowdstrike() {
-    random_histories_keep_the_laws(&CROWDSTRIKE);
-}
-
-#[test]
-fn random_histories_of_datadog() {
-    random_histories_keep_the_laws(&DATADOG);
-}
-
-#[test]
-fn random_histories_of_sentinel() {
-    random_histories_keep_the_laws(&SENTINEL);
-}
-
-#[test]
-fn random_histories_of_sentinel_one() {
-    random_histories_keep_the_laws(&SENTINEL_ONE);
-}
-
-#[test]
-fn random_histories_of_elastic() {
-    random_histories_keep_the_laws(&ELASTIC);
-}
-
-#[test]
-fn random_histories_of_exabeam() {
-    random_histories_keep_the_laws(&EXABEAM);
-}
-
-#[test]
-fn random_histories_of_google_secops() {
-    random_histories_keep_the_laws(&GOOGLE_SECOPS);
-}
-
-#[test]
-fn random_histories_of_microsoft_defender() {
-    random_histories_keep_the_laws(&MICROSOFT_DEFENDER);
-}
-
-#[test]
-fn random_histories_of_harfanglab() {
-    random_histories_keep_the_laws(&HARFANGLAB);
-}
-
-#[test]
-fn random_histories_of_splunk() {
-    random_histories_keep_the_laws(&SPLUNK);
-}
-
-#[test]
-fn random_histories_of_graylog() {
-    random_histories_keep_the_laws(&GRAYLOG);
-}
-
-#[test]
-fn random_histories_of_sysdig() {
-    random_histories_keep_the_laws(&SYSDIG);
+platforms! {
+    a_few_histories_of_bitdefender, random_histories_of_bitdefender = BITDEFENDER,
+    a_few_histories_of_carbon_black_cloud, random_histories_of_carbon_black_cloud = CARBON_BLACK_CLOUD,
+    a_few_histories_of_crowdstrike, random_histories_of_crowdstrike = CROWDSTRIKE,
+    a_few_histories_of_datadog, random_histories_of_datadog = DATADOG,
+    a_few_histories_of_sentinel, random_histories_of_sentinel = SENTINEL,
+    a_few_histories_of_sentinel_one, random_histories_of_sentinel_one = SENTINEL_ONE,
+    a_few_histories_of_elastic, random_histories_of_elastic = ELASTIC,
+    a_few_histories_of_exabeam, random_histories_of_exabeam = EXABEAM,
+    a_few_histories_of_google_secops, random_histories_of_google_secops = GOOGLE_SECOPS,
+    a_few_histories_of_microsoft_defender, random_histories_of_microsoft_defender = MICROSOFT_DEFENDER,
+    a_few_histories_of_harfanglab, random_histories_of_harfanglab = HARFANGLAB,
+    a_few_histories_of_splunk, random_histories_of_splunk = SPLUNK,
+    a_few_histories_of_graylog, random_histories_of_graylog = GRAYLOG,
+    a_few_histories_of_sysdig, random_histories_of_sysdig = SYSDIG,
 }
 
 /// Sysdig finds a rule by its name: a copy left under an old name when the state
@@ -460,21 +435,56 @@ fn known_failures_still_fail() {
     }
 }
 
-#[test]
-fn fixed_bugs_stay_fixed() {
-    for fixed in &FIXED {
-        let history = ops::history(fixed.history);
-        for platform in fixed.platforms {
-            if let Some(broken) = broken(platform, fixed.layout, &history) {
-                panic!(
-                    "{}, {:?}: back again: {}\n\n{}\n{broken}\nplay it again: cargo test \
-                     --locked -p opentide-cli --test deploy_model fixed_bugs_stay_fixed",
-                    platform.id,
-                    fixed.layout,
-                    fixed.bug,
-                    text(&history)
-                );
+/// One test for each part of [`FIXED`].
+macro_rules! fixed {
+    ($($name:ident = $part:literal),+ $(,)?) => {
+        $(
+            #[test]
+            fn $name() {
+                fixed_bugs_stay_fixed($part);
             }
+        )+
+
+        /// Every fixed bug is in a part that a test plays.
+        #[test]
+        fn the_parts_are_every_fixed_bug() {
+            let parts: Vec<usize> = vec![$($part),+];
+            assert_eq!(parts, (0..FIXED_PARTS).collect::<Vec<_>>());
+        }
+    };
+}
+
+fixed! {
+    fixed_bugs_stay_fixed_part_0 = 0,
+    fixed_bugs_stay_fixed_part_1 = 1,
+    fixed_bugs_stay_fixed_part_2 = 2,
+    fixed_bugs_stay_fixed_part_3 = 3,
+    fixed_bugs_stay_fixed_part_4 = 4,
+    fixed_bugs_stay_fixed_part_5 = 5,
+    fixed_bugs_stay_fixed_part_6 = 6,
+    fixed_bugs_stay_fixed_part_7 = 7,
+}
+
+/// Plays each history of [`FIXED`], on each of its platforms, whose place in
+/// the list is *part* modulo [`FIXED_PARTS`].
+fn fixed_bugs_stay_fixed(part: usize) {
+    let all = FIXED.iter().flat_map(|fixed| {
+        fixed
+            .platforms
+            .iter()
+            .map(move |platform| (fixed, platform))
+    });
+    for (fixed, platform) in all.skip(part).step_by(FIXED_PARTS) {
+        let history = ops::history(fixed.history);
+        if let Some(broken) = broken(platform, fixed.layout, &history) {
+            panic!(
+                "{}, {:?}: back again: {}\n\n{}\n{broken}\nplay it again: cargo test \
+                 --locked -p opentide-cli --test deploy_model fixed_bugs_stay_fixed_part_{part}",
+                platform.id,
+                fixed.layout,
+                fixed.bug,
+                text(&history)
+            );
         }
     }
 }

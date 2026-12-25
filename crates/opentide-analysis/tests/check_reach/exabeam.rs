@@ -78,7 +78,7 @@ fn rows() -> Vec<Row> {
         ),
         row(
             "exabeam_pipe_limit",
-            "FROM logs-* METADATA _id | WHERE a == 1 | EVAL b = a + 1 | DISSECT m \"%{x}\" | GROK m \"%{IP:ip}\" | ENRICH p ON h | RENAME b AS c | DROP a | KEEP _id, @timestamp, c",
+            "SELECT user FROM logs | WHERE a == 1 | LIMIT 9 | LIMIT 8 | LIMIT 7 | LIMIT 6 | LIMIT 5",
             "",
         ),
     ]

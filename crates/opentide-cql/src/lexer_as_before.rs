@@ -622,7 +622,8 @@ impl Driver<'_> {
                 assign: true,
                 ..Flags::default()
             },
-            Mode::Value | Mode::PName => Flags {
+            // `ArgName` since #5216.
+            Mode::Value | Mode::PName | Mode::ArgName => Flags {
                 value: true,
                 ..Flags::default()
             },
@@ -631,7 +632,7 @@ impl Driver<'_> {
                 assign: elem,
                 ..Flags::default()
             },
-            Mode::Cmp | Mode::Link | Mode::After | Mode::ArgName => Flags::default(),
+            Mode::Cmp | Mode::Link | Mode::After => Flags::default(),
         }
     }
 

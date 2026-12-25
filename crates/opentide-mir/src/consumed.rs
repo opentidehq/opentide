@@ -51,6 +51,7 @@ use crate::value::Value;
 use crate::value::values_of;
 #[cfg(verus_keep_ghost)]
 use crate::view::{module_of, terms_of};
+use crate::work::compare_each;
 
 verus! {
 
@@ -568,6 +569,7 @@ pub(crate) fn unconsumed<'a>(
         }
     }
     let keys = keys?;
+    compare_each(w.budget, &keys, past.known.len())?;
     let last = if some {
         proof_with! { Ghost(terms) }
         let last = all_last(w, &keys, &past.known);

@@ -33,7 +33,7 @@ pub(super) fn aggregate_title(name: &str, first: Option<String>) -> Option<Strin
     let first = first.unwrap_or_default();
     Some(match name {
         "count" | "countif" => format!("{name}_{first}"),
-        "make_bag" | "make_bag_if" => "bag_".to_owned(),
+        "make_bag" | "make_bag_if" => format!("bag_{first}"),
         "make_set" | "make_set_if" | "makeset" => format!("set_{first}"),
         "make_list" | "make_list_if" | "makelist" => format!("list_{first}"),
         "take_any" | "take_anyif" | "arg_max" | "arg_min" => {

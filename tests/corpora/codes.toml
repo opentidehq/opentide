@@ -473,6 +473,7 @@ query = [
     "recommended_field_missing",
     "risk_band",
     "schema_validation",
+    "spl_command_arguments",
     "spl_command_without_pipe",
     "spl_dataset_not_declared",
     "spl_empty_command",

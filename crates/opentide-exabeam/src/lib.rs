@@ -23,11 +23,16 @@ pub mod assist;
 pub mod catalog;
 mod catalog_model;
 pub mod check;
+#[cfg(verus_keep_ghost)]
+#[doc(hidden)]
+pub mod grammar;
 mod highlight;
 mod lexer;
 mod parser;
+mod scan;
 mod syntax;
 mod tiling;
+mod tree;
 
 /// The typed AST `cargo xtask codegen` writes from `exabeam.ungram`: what the
 /// analysis reads the tree through. Public but hidden, for the crate's
@@ -188,7 +193,7 @@ pub fn debug_roundtrip(source: &str) -> (String, Vec<opentide_parse::SyntaxError
     )
 }
 
-/// The nesting limit of groups, `NOT`s and `FOREACH`s (`parser.rs`): what
+/// The nesting limit of groups and `NOT`s (`parser.rs`): what
 /// `tests/parser_depth.rs` holds the parser to. Not part of the API.
 #[doc(hidden)]
 pub const MAX_DEPTH: usize = parser::MAX_DEPTH;

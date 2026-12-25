@@ -689,13 +689,11 @@ fn escu_forms_splunk_parses_the_rest() {
         // at '\"y' is invalid", "The expression is malformed").
         r#"| where a=x\"y"#,
         r#"| eval z=a\"b"#,
-        // "The number . is invalid", "The number 0.25.5 is invalid", `head`'s own
-        // argument rule.
+        // "The number . is invalid", "The number 0.25.5 is invalid".
         "| eval x=.",
         "| eval x=.a",
         "| eval x=.25.5",
         "| eval x=..5",
-        "| head .5",
         // `stats` takes no option before its by fields ("The argument 'span=1h' is
         // invalid"), and tstats's `span` wants a field after it.
         "| stats count by span=1h _time",

@@ -1,3 +1,5 @@
+[![opentide: Detection at machine speed. People above the loop.](https://raw.githubusercontent.com/opentidehq/.github/main/assets/readme/opentide.svg)](https://opentide.org)
+
 # opentide
 
 An alias of [`@opentide/opentide`](https://www.npmjs.com/package/@opentide/opentide), the

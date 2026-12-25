@@ -1479,3 +1479,80 @@ fn an_assignment_after_a_filter_needs_a_plain_field() {
         assert_eq!(assigns(query), assignment, "{query}");
     }
 }
+
+/// CrowdStrike's grammar takes an unquoted pattern as the name of a saved query's argument and of
+/// a parameter, and any field name before the `=` of a function's (#5216).
+#[test]
+fn an_argument_is_named_by_any_name_the_published_grammar_takes() {
+    for query in [
+        "$enrich(user-name=x, a:b=y, #host=z, 5=1, a/b=c)",
+        "eval(#host = 1, 404 = 2)",
+        "ComputerName=?{#host=*}",
+    ] {
+        assert_eq!(codes_of(query), Vec::<String>::new(), "{query}");
+    }
+    let (root, _) = crate::parser::parse("$q(user-name=x) | eval(#host = 1)");
+    let names: Vec<String> = root
+        .descendants()
+        .filter(|node| node.kind() == syntax::SyntaxKind::ARGUMENT_NAME)
+        .map(|node| node.text().to_string())
+        .collect();
+    assert_eq!(names, ["user-name", "#host"]);
+    // `-5` and `5e+3` are numbers and name no field; `and` is reserved; a pattern starts with no
+    // `/` and ends in no `//`.
+    for query in [
+        "eval(-5 = 1)",
+        "eval(5e+3 = 1)",
+        "eval(user-name = 1)",
+        "$q(and=1)",
+        "$q(/a=1)",
+        "$q(a//=1)",
+    ] {
+        assert!(!crate::parses(query), "{query}");
+    }
+}
+
+/// Each binary operator's place: `*`, `/` and `%` before `+` and `-`, and those before the
+/// comparisons.
+#[test]
+fn each_operator_binds_at_its_level() {
+    /// The text of the query's innermost binary expression.
+    fn innermost(query: &str) -> String {
+        let (root, parse) = parser::parse(query);
+        assert!(parse.errors.is_empty(), "{query}: {:?}", parse.errors);
+        root.descendants()
+            .filter(|node| node.kind() == syntax::SyntaxKind::BINARY_EXPRESSION)
+            .last()
+            .map(|node| node.text().to_string())
+            .unwrap_or_default()
+    }
+    for tight in ["*", "/", "%"] {
+        for loose in ["+", "-"] {
+            let query = format!("x := a {loose} b {tight} c");
+            assert_eq!(innermost(&query), format!("b {tight} c"), "{query}");
+        }
+    }
+    for add in ["+", "-"] {
+        for compare in ["==", "!=", "<", "<=", ">", ">=", "<=>"] {
+            let query = format!("x := a {compare} b {add} c");
+            assert_eq!(innermost(&query), format!("b {add} c"), "{query}");
+        }
+    }
+}
+
+/// Verdicts that a change to the grammar and the parser together could turn with no proof
+/// failing: the proof only says that the two agree.
+#[test]
+fn verdicts_the_grammar_alone_decides() {
+    for (query, parses) in [
+        ("x := (a b: c)", true),
+        ("x match { !f() => * }", true),
+        ("$a(x=/r/)", false),
+        ("a=?{and=1}", false),
+        ("true <=> a", false),
+    ] {
+        assert_eq!(crate::parses(query), parses, "{query}");
+    }
+    // A `$` alone lacks its name and its `(`, which is all there is to say.
+    assert_eq!(parser::parse("$").1.errors.len(), 2);
+}

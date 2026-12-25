@@ -1369,55 +1369,36 @@ fn a_platform_s_profile_decides_which_tables_a_query_file_may_read() {
     assert_eq!(codes, ["kql_unknown_table"], "{document}");
 }
 
-/// A near miss of a Sentinel table fails `validate query` (exit 1) under its
-/// own code; an unknown name that is no near miss still passes with a warning.
+/// A near miss of a Sentinel table passes `validate query`, which reports
+/// errors only, while the workspace declares no table, and fails it (exit 1)
+/// once it does (#5200); an unknown name that is no near miss always passes.
 #[test]
-fn a_misspelt_sentinel_table_fails_a_query_file() {
+fn a_misspelt_sentinel_table_fails_a_query_file_once_tables_are_declared() {
     let (_scratch, ws) = corpus();
-    std::fs::write(ws.join("c.kql"), "SecurityEvnt | take 1\n").unwrap();
-    let run = opentide(
-        &ws,
-        &[
-            "--json",
-            "validate",
-            "query",
-            "--platform",
-            "sentinel",
-            "--file",
-            "c.kql",
-        ],
-        &[],
-    );
-    let document = run.json();
+    let check = |query: &str| {
+        std::fs::write(ws.join("c.kql"), query).unwrap();
+        let words = "--json validate query --platform sentinel --file c.kql";
+        opentide(&ws, &words.split(' ').collect::<Vec<_>>(), &[])
+    };
+    let run = check("SecurityEvnt | take 1\n");
+    assert_eq!(run.code, 0, "{}", run.stdout);
+
+    std::fs::write(
+        ws.join(".opentide/configurations/visibility.toml"),
+        "[[logsources]]\nname = \"SecurityEvent\"\ndescription = \"d\"\nsystem = \"sentinel\"\n",
+    )
+    .unwrap();
+    let run = check("SecurityEvnt | take 1\n");
     assert_eq!(run.code, 1, "{}", run.stdout);
-    assert_eq!(document["status"], "failed");
-    assert_eq!(failure_code(&document), "issues_found");
-    let codes: Vec<&str> = document["diagnostics"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|item| item["code"].as_str().unwrap())
-        .collect();
-    assert_eq!(codes, ["kql_table_misspelt"], "{document}");
+    assert_eq!(run.json()["status"], "failed");
+    assert_eq!(failure_code(&run.json()), "issues_found");
+    let document = run.json();
+    let found = document["diagnostics"].as_array().unwrap();
+    assert_eq!(found.len(), 1, "{document}");
+    assert_eq!(found[0]["code"], "kql_table_misspelt");
     // The near miss is a replacement name (#1950).
-    assert_eq!(
-        document["diagnostics"][0]["help"], "did you mean \"SecurityEvent\"?",
-        "{document}"
-    );
-    std::fs::write(ws.join("c.kql"), "VendorFirewallEvents | take 1\n").unwrap();
-    let run = opentide(
-        &ws,
-        &[
-            "--json",
-            "validate",
-            "query",
-            "--platform",
-            "sentinel",
-            "--file",
-            "c.kql",
-        ],
-        &[],
-    );
+    assert_eq!(found[0]["help"], "did you mean \"SecurityEvent\"?");
+    let run = check("VendorFirewallEvents | take 1\n");
     assert_eq!(run.code, 0, "{}", run.stdout);
 }
 

@@ -28,4 +28,4 @@ source_file@0..44
       ERROR@36..44
         string@36..44 "\"failed\""
 errors:
-36: expected a name
+36: expected a name: letters, digits and `_`

@@ -688,70 +688,24 @@ pub fn lint(
     options: &LintOptions<'_>,
 ) -> LintReport {
     let tree = Tree::unconfigured(fs, root);
-    lint_with(fs, writer, &tree, config, options, &Parses::new(), None)
+    lint_with(fs, writer, &tree, config, options, Parses::new(), None)
 }
 
-/// Object files already parsed, by path: what a [`crate::Workspace`]'s
-/// index holds. Lint reads such a file from its parse, not the disk; the
-/// parse is the same (`load::parse` reads a file as lint does).
-///
-/// The first few files are looked for one by one, then a table of every
-/// file is made once: an editor's run reports on the file it edits, and
-/// made a table of every object file for it on each keystroke (#2122).
-#[derive(Default)]
-struct Parses<'a> {
-    sources: &'a [crate::index::Source],
-    looked_up: std::sync::atomic::AtomicUsize,
-    table: std::sync::OnceLock<
-        std::collections::HashMap<&'a Path, &'a std::sync::Arc<node::Document>>,
-    >,
-}
+/// The object files a [`crate::Workspace`] parsed. Lint reads such a file from
+/// its parse, not the disk; the parse is the same (`load::parse` reads a file
+/// as lint does).
+#[derive(Default, Clone, Copy)]
+struct Parses<'a>(Option<&'a crate::Workspace>);
 
 impl<'a> Parses<'a> {
-    /// How many files are looked for one by one before the table is made.
-    const LOOKED_UP_ONE_BY_ONE: usize = 8;
-
     /// None: every file is read from the disk.
     fn new() -> Self {
         Self::default()
     }
 
-    /// The documents of `sources`, the last one where several name a file.
-    fn of(sources: &'a [crate::index::Source]) -> Self {
-        Self {
-            sources,
-            ..Self::default()
-        }
-    }
-
     /// The parse of `path`, if there is one.
-    fn get(&self, path: &Path) -> Option<&'a std::sync::Arc<node::Document>> {
-        if self.sources.is_empty() {
-            return None;
-        }
-        if self.table.get().is_none()
-            && self
-                .looked_up
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                < Self::LOOKED_UP_ONE_BY_ONE
-        {
-            let wanted = crate::paths::Needle::new(path);
-            return self
-                .sources
-                .iter()
-                .rev()
-                .find(|source| wanted.is(&source.path))
-                .map(|source| &source.document);
-        }
-        self.table
-            .get_or_init(|| {
-                self.sources
-                    .iter()
-                    .map(|source| (source.path.as_path(), &source.document))
-                    .collect()
-            })
-            .get(path)
-            .copied()
+    fn get(self, path: &Path) -> Option<&'a std::sync::Arc<node::Document>> {
+        self.0?.document(path)
     }
 }
 
@@ -812,7 +766,7 @@ impl RecordCache {
     }
 
     /// Forgets the files `parses` does not hold any more.
-    fn retain(&self, parses: &Parses<'_>) {
+    fn retain(&self, parses: Parses<'_>) {
         if let Ok(mut cache) = self.records.lock() {
             cache.retain(|path, _| parses.get(path).is_some());
         }
@@ -879,15 +833,15 @@ fn lint_with(
     tree: &Tree<'_>,
     config: &LintConfig,
     options: &LintOptions<'_>,
-    parses: &Parses<'_>,
+    parses: Parses<'_>,
     cache: Option<&RecordCache>,
 ) -> LintReport {
     let folders = tree.folders.as_slice();
     let target = fs.resolve(tree.root);
     let selected = selected_checks(config, options);
     let listed = listed(fs, folders, cache);
-    let (object_files, nested) = (&listed.0, listed.1.clone());
-    let candidates: Vec<PathBuf> = object_files.iter().chain(&nested).cloned().collect();
+    let (object_files, nested) = (&listed.0, &listed.1);
+    let candidates: Vec<&PathBuf> = object_files.iter().chain(nested).collect();
     let scope = match narrow_selected(&target, folders, &candidates, options)
         .unwrap_or_else(|| narrow(fs, &target, folders, &candidates, options))
     {
@@ -901,21 +855,22 @@ fn lint_with(
             .as_deref()
             .is_none_or(|files| crate::paths::any_is(files, path))
     };
-    let nested: Vec<PathBuf> = nested.into_iter().filter(|p| in_scope(p)).collect();
+    let nested: Vec<&PathBuf> = nested.iter().filter(|p| in_scope(p)).collect();
     let every = reported.is_none() || selected.contains(&LintCheck::Filenames);
     let recommended = selected.contains(&LintCheck::Recommended);
     let query_check = options
         .query_check
         .filter(|_| selected.contains(&LintCheck::Queries));
+    let reported_files: Vec<&PathBuf> = object_files.iter().filter(|p| in_scope(p)).collect();
     let kept_stems = usable_stems(
         cache.filter(|_| reported.is_some() && selected.contains(&LintCheck::Filenames)),
-        object_files,
-        &in_scope,
+        &reported_files,
     );
-    let candidates: Vec<&PathBuf> = object_files
-        .iter()
-        .filter(|path| (every && kept_stems.is_none()) || in_scope(path))
-        .collect();
+    let candidates = if every && kept_stems.is_none() {
+        object_files.iter().collect()
+    } else {
+        reported_files
+    };
     let loading = Loading {
         fs,
         target: &target,
@@ -981,8 +936,7 @@ fn lint_with(
     let engine_at = apply_severities(config, &mut findings, &mut engine, engine_at);
     // A run that renames files may have put one at the path of another: what
     // is there now is read.
-    let moved = Parses::new();
-    let held = if writer.is_some() { &moved } else { parses };
+    let held = writer.map_or(parses, |_| Parses::new());
     let all = finish_findings(fs, held, &target, findings, engine, engine_at);
     let files = shown.len() + queried;
     let mut result = report(fs, &target, selected, all, scope, files, options);
@@ -1117,15 +1071,11 @@ fn refused_with_warnings(
 /// report on, if they hold every file it does.
 fn usable_stems(
     cache: Option<&RecordCache>,
-    object_files: &[PathBuf],
-    in_scope: &dyn Fn(&Path) -> bool,
+    reported_files: &[&PathBuf],
 ) -> Option<std::sync::Arc<Stems>> {
-    cache.and_then(RecordCache::kept_stems).filter(|stems| {
-        object_files
-            .iter()
-            .filter(|path| in_scope(path))
-            .all(|path| stems.holds(path))
-    })
+    cache
+        .and_then(RecordCache::kept_stems)
+        .filter(|stems| reported_files.iter().all(|path| stems.holds(path)))
 }
 
 /// What [`lint_with`] loads the object files with.
@@ -1133,7 +1083,7 @@ struct Loading<'a, 'p, F> {
     fs: &'a dyn FileSystem,
     target: &'a Path,
     folders: &'a [ObjectFolder],
-    parses: &'a Parses<'p>,
+    parses: Parses<'p>,
     cache: Option<&'a RecordCache>,
     query_check: Option<&'a dyn LintQueryCheck>,
     recommended: bool,
@@ -1308,7 +1258,7 @@ fn apply_severities(
 /// file's.
 fn finish_findings(
     fs: &dyn FileSystem,
-    parses: &Parses<'_>,
+    parses: Parses<'_>,
     target: &Path,
     findings: Vec<Draft>,
     engine: Vec<LintFinding>,
@@ -1351,7 +1301,7 @@ pub fn lint_file(
         config,
         Some(vec![file.to_path_buf()]),
         false,
-        &Parses::new(),
+        Parses::new(),
         None,
     )
 }
@@ -1366,7 +1316,7 @@ fn editor_findings(
     config: &LintConfig,
     files: Option<Vec<PathBuf>>,
     named: bool,
-    parses: &Parses<'_>,
+    parses: Parses<'_>,
     cache: Option<&RecordCache>,
 ) -> Vec<LintFinding> {
     let checks: Vec<LintCheck> = enabled_checks(config)
@@ -1475,17 +1425,20 @@ struct Narrowed {
 fn narrow_selected(
     target: &Path,
     folders: &[ObjectFolder],
-    candidates: &[PathBuf],
+    candidates: &[&PathBuf],
     options: &LintOptions<'_>,
 ) -> Option<Result<Option<Narrowed>, Box<LintReport>>> {
     let selected = options.selected.as_ref()?;
     // An editor selects the file it edits: a few files are looked for in the
     // listing one by one, not by hashing every file it lists (#2122).
     let known: Option<std::collections::HashSet<&PathBuf>> =
-        (selected.len() > 16).then(|| candidates.iter().collect());
+        (selected.len() > 16).then(|| candidates.iter().copied().collect());
     let listed = |path: &PathBuf| match &known {
         Some(known) => known.contains(path),
-        None => candidates.contains(path),
+        None => {
+            let wanted = crate::paths::Needle::new(path);
+            candidates.iter().any(|candidate| wanted.is(candidate))
+        }
     };
     let unmatched: Vec<String> = selected
         .iter()
@@ -1518,7 +1471,7 @@ fn narrow(
     fs: &dyn FileSystem,
     target: &Path,
     folders: &[ObjectFolder],
-    candidates: &[PathBuf],
+    candidates: &[&PathBuf],
     options: &LintOptions<'_>,
 ) -> Result<Option<Narrowed>, Box<LintReport>> {
     let named = !options.files.is_empty() || !options.query_files.is_empty();
@@ -1561,7 +1514,7 @@ fn narrow(
         let objects: Vec<&Path> = candidates
             .iter()
             .filter(|path| folder_of(folders, path).is_some())
-            .map(PathBuf::as_path)
+            .map(|path| path.as_path())
             .collect();
         let unmatched = scope.unmatched_file_targets(fs, &objects);
         if !unmatched.is_empty() {
@@ -1581,7 +1534,7 @@ fn narrow(
         let files = candidates
             .iter()
             .filter(|path| scope.matches_file(fs, path))
-            .cloned()
+            .map(|path| (*path).clone())
             .collect();
         return Ok(Some(Narrowed {
             label: "selected",
@@ -1602,8 +1555,8 @@ fn narrow(
             label: "changed",
             files: candidates
                 .iter()
-                .filter(|path| files.contains(path))
-                .cloned()
+                .filter(|path| files.contains(**path))
+                .map(|path| (*path).clone())
                 .collect(),
             flags: vec!["--changed".to_owned()],
             warning: warning.clone(),
@@ -2687,7 +2640,6 @@ impl crate::Workspace {
         ) else {
             return Vec::new();
         };
-        let parses = Parses::of(&self.index().sources);
         // The files as the index names them: a symbolic link is named by its
         // link, and a file asked for by what it resolves to.
         let selected = files.map(|files| {
@@ -2695,23 +2647,19 @@ impl crate::Workspace {
             for file in files {
                 // The file's own name before a link's: the findings are the
                 // file's once (#2315).
-                let sources = &self.index().sources;
-                let wanted = crate::paths::Needle::new(file);
-                let found = sources
-                    .iter()
-                    .find(|source| wanted.is(&source.path))
-                    .or_else(|| {
-                        // No link, no file named by one.
-                        if self.links().is_empty() {
-                            return None;
-                        }
-                        sources
-                            .iter()
-                            .find(|source| self.links().get(&source.path) == Some(file))
-                    });
+                let found = self.parse_of(file).map(|(name, _)| name).or_else(|| {
+                    // No link, no file named by one.
+                    if self.links().is_empty() {
+                        return None;
+                    }
+                    let sources = self.index().sources.iter();
+                    sources
+                        .map(|source| &source.path)
+                        .find(|path| self.links().get(*path) == Some(file))
+                });
                 // A file the workspace holds no object of (an unsaved buffer)
                 // is left as asked: the run refuses it, as before.
-                named.push(found.map_or_else(|| file.clone(), |source| source.path.clone()));
+                named.push(found.unwrap_or(file).clone());
             }
             named
         });
@@ -2731,7 +2679,7 @@ impl crate::Workspace {
             &config,
             selected.clone(),
             true,
-            &parses,
+            Parses(Some(self)),
             Some(&self.lint_records),
         );
         // A link and the file it names are one file: when the run lints the
@@ -2759,7 +2707,7 @@ impl crate::Workspace {
             config,
             Some(vec![file.to_path_buf()]),
             false,
-            &Parses::new(),
+            Parses::new(),
             None,
         )
     }
@@ -2774,7 +2722,7 @@ impl crate::Workspace {
     /// file as it is on the disk now. A `lint.toml` opentide cannot use
     /// refuses the run (exit 2) with the key it names.
     pub fn lint(&self, writer: Option<&dyn WriteFs>, options: &LintOptions<'_>) -> LintReport {
-        self.lint_reading(writer, options, &Parses::new())
+        self.lint_reading(writer, options, Parses::new())
     }
 
     /// [`Workspace::lint`](Self::lint) for a caller that has just opened this
@@ -2784,14 +2732,14 @@ impl crate::Workspace {
         writer: Option<&dyn WriteFs>,
         options: &LintOptions<'_>,
     ) -> LintReport {
-        self.lint_reading(writer, options, &Parses::of(&self.index().sources))
+        self.lint_reading(writer, options, Parses(Some(self)))
     }
 
     fn lint_reading(
         &self,
         writer: Option<&dyn WriteFs>,
         options: &LintOptions<'_>,
-        parses: &Parses<'_>,
+        parses: Parses<'_>,
     ) -> LintReport {
         let root = self.root().to_path_buf();
         match opentide_schema::configuration::lint::parse_lint_config(

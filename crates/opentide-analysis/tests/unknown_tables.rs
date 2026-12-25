@@ -69,7 +69,7 @@ fn raw_kql_file_warns_on_tables_the_catalog_does_not_list() {
 }
 
 #[test]
-fn tide_query_block_warns_and_errors_on_a_near_miss_of_a_known_table() {
+fn tide_query_block_warns_of_unknown_tables_and_a_near_miss_of_a_known_one() {
     let source = read("unknown-tables.rule.yaml");
     let found = diagnostics(
         LanguageId::TideYaml,
@@ -78,7 +78,7 @@ fn tide_query_block_warns_and_errors_on_a_near_miss_of_a_known_table() {
     );
     // The fixture's detection model is not in the workspace; only the query matters here.
     // The unknown tables stay warnings; `SigninLog`, one edit from `SigninLogs`,
-    // is a typo: its own code, an error.
+    // has a code of its own, a warning too while the workspace declares nothing.
     assert_eq!(
         unknown_tables(&found, &source),
         vec![
@@ -86,16 +86,17 @@ fn tide_query_block_warns_and_errors_on_a_near_miss_of_a_known_table() {
             ("VendorFirewallEvents".into(), Severity::Warning),
         ]
     );
-    let errors: Vec<_> = found
+    let near: Vec<_> = found
         .iter()
-        .filter(|d| d.code.starts_with("kql_") && d.severity == Severity::Error)
+        .filter(|d| d.code == codes::KQL_TABLE_MISSPELT)
         .collect();
-    assert_eq!(errors.len(), 1, "{found:?}");
-    let misspelt = errors[0];
-    assert_eq!(misspelt.code, codes::KQL_TABLE_MISSPELT);
+    assert_eq!(near.len(), 1, "{found:?}");
+    let misspelt = near[0];
+    assert_eq!(misspelt.severity, Severity::Warning);
     assert_eq!(misspelt.suggestion.as_deref(), Some("SigninLogs"));
     assert_eq!(
         misspelt.message,
-        "'SigninLog' is not a table opentide knows; did you mean 'SigninLogs'?"
+        "'SigninLog' is not a table opentide knows; did you mean 'SigninLogs'? If the workspace \
+         holds a table or a function of that name, declare it in visibility.toml"
     );
 }

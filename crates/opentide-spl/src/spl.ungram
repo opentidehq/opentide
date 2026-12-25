@@ -174,17 +174,17 @@ RenameOld = Identifier | Glob | Str | FunctionCall
 
 FieldsCommand = 'fields' ('-' | '+')? (FieldName | ',')*
 
-DedupCommand = 'dedup' Number? (DedupOption | FieldName | ',')* ('sortby' (SortItem | ',')*)?
+DedupCommand = 'dedup' Number? (DedupOption | FieldName | ',')* ('sortby' (SortItem | DedupOption | ',')*)?
 
-DedupOption = ('keepevents' | 'keepempty' | 'consecutive') '=' (Boolean | Identifier)
+DedupOption = ('keepevents' | 'keepempty' | 'consecutive') '=' (Boolean | Identifier | Number | Str)
 
 SortCommand = 'sort' Number? (CommandOption | SortItem | ',')* ('desc' | 'd')?
 
 SortItem = ('+' | '-')? (Identifier | Str | FunctionCall)
 
-HeadCommand = 'head' Number? (CommandOption | ',')*
+HeadCommand = 'head' (Expr | CommandOption | ',')*
 
-TailCommand = 'tail' Number?
+TailCommand = 'tail' (Number | CommandOption)?
 
 JoinCommand = 'join' (CommandOption | Identifier | Str | ',')* Subsearch
 

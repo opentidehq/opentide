@@ -128,7 +128,7 @@ fn command_words_glue_like_tree_sitter() {
     same_verdict(&[
         ("| fiel-ds", true),
         ("| st*ats", true),
-        ("| head-x", false),
+        ("| head-x", true),
         ("| table-a b", true),
         ("| a.b c", true),
         ("| a:b", true),
@@ -225,9 +225,9 @@ fn second_review_comparisons_do_not_chain_after_and_or() {
 }
 
 #[test]
-fn second_review_a_dedup_option_takes_a_name_or_a_boolean() {
+fn second_review_a_dedup_option_takes_a_name_a_number_or_a_text() {
     same_verdict(&[
-        ("| dedup keepevents=1 a", false),
+        ("| dedup keepevents=1 a", true),
         ("| dedup keepevents=a-b a", false),
         ("| dedup keepevents=true() a", false),
         ("| dedup keepevents=true a", true),

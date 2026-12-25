@@ -22,7 +22,7 @@ expression: "serde_json::to_string_pretty(&literals).expect(\"json\")"
   },
   {
     "comment": "capture:number",
-    "match": "\\b(?:0[xX][0-9A-Fa-f]*|[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)\\b",
+    "match": "\\b(?:0[xX][0-9A-Fa-f]+|[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)\\b",
     "name": "constant.numeric.opentide"
   }
 ]
