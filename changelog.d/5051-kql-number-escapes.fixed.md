@@ -1,0 +1,1 @@
+- **A KQL string is read with all of its escapes** ([#5051](https://github.com/opentidehq/opentide/issues/5051)). `"\x41"`, `"\u0041"` and `"\101"` are all `A` to Kusto, but the analysis read them as `x41`, `u0041` and `101`, so a table or column named that way was looked up under the wrong name. `opentide explain query` had the last one wrong.

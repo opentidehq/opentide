@@ -4,86 +4,12 @@
 //! hold them to what Kusto gave
 
 use opentide_kql::ast::{DynamicLiteral, JsonValue, Literal};
-use opentide_kql::{SyntaxKind, SyntaxToken};
+use opentide_kql::{SyntaxKind, SyntaxToken, string_token_value};
 use opentide_mir::Kind as Is;
 use opentide_parse::ast::AstNode as _;
 
 use super::types::Type;
 use crate::form::{Constant, Duration, Json, boolean, int, list, object, text};
-
-/// The value of one string token, its quotes and prefixes removed and its
-/// escapes read.
-pub(super) fn string(token: &str) -> String {
-    let token = token.strip_prefix(['h', 'H']).unwrap_or(token);
-    for fence in ["```", "~~~"] {
-        if let Some(inner) = token
-            .strip_prefix(fence)
-            .and_then(|t| t.strip_suffix(fence))
-        {
-            return inner.to_owned();
-        }
-    }
-    let (verbatim, quoted) = match token.strip_prefix('@') {
-        Some(rest) => (true, rest),
-        None => (false, token),
-    };
-    let Some(quote) = quoted.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
-        return token.to_owned();
-    };
-    let inner = quoted
-        .strip_prefix(quote)
-        .and_then(|t| t.strip_suffix(quote))
-        .unwrap_or(quoted);
-    if verbatim {
-        return inner.replace(&format!("{quote}{quote}"), &quote.to_string());
-    }
-    escaped(inner)
-}
-
-fn escaped(inner: &str) -> String {
-    let mut out = String::with_capacity(inner.len());
-    let mut rest = inner.chars();
-    while let Some(c) = rest.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        let Some(escape) = rest.next() else {
-            out.push('\\');
-            break;
-        };
-        let digits = match escape {
-            'x' => 2,
-            'u' => 4,
-            'U' => 8,
-            _ => 0,
-        };
-        if digits > 0 {
-            let hex: String = rest.clone().take(digits).collect();
-            let code = (hex.len() == digits && hex.chars().all(|c| c.is_ascii_hexdigit()))
-                .then(|| u32::from_str_radix(&hex, 16).ok())
-                .flatten()
-                .and_then(char::from_u32);
-            if let Some(code) = code {
-                out.push(code);
-                rest.nth(digits - 1);
-                continue;
-            }
-        }
-        out.push(match escape {
-            'n' => '\n',
-            't' => '\t',
-            'r' => '\r',
-            'a' => '\u{7}',
-            'b' => '\u{8}',
-            'f' => '\u{c}',
-            'v' => '\u{b}',
-            '0' => '\0',
-            other => other,
-        });
-    }
-    out
-}
 
 /// A run of strings, `"a" 'b'`, as one.
 pub(super) fn strings(of: &Literal) -> String {
@@ -91,7 +17,7 @@ pub(super) fn strings(of: &Literal) -> String {
         .children_with_tokens()
         .filter_map(rowan::NodeOrToken::into_token)
         .filter(|t| t.kind() == SyntaxKind::STRING)
-        .map(|t| string(t.text()))
+        .map(|t| string_token_value(t.text()))
         .collect()
 }
 
@@ -129,13 +55,34 @@ fn number(written: &str) -> Option<(Constant, Type)> {
     Some((Constant::Real(real), Type::Real))
 }
 
+/// The number that a search of every column reads a text as, `None` where it is
+/// none. Measured on Kusto's engine: `4625`, `+4625`, `04625` and `0x1211` find a
+/// whole number, `0.5`, `.5` and `5e-1` one with a fraction. `4625.0` and `4625e0`
+/// find a `real` and no whole number, which one test of the row can't tell apart,
+/// so they are none.
+pub(super) fn searched(text: &str) -> Option<Constant> {
+    let text = text.trim_matches(|c: char| c.is_ascii_whitespace());
+    if text.starts_with("0x") || text.starts_with("0X") {
+        return Some(number(text)?.0);
+    }
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    if !digits.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    if let Ok(whole) = text.parse::<i64>() {
+        return Some(Constant::Int(whole));
+    }
+    let real = text.parse::<f64>().ok()?;
+    (real.is_finite() && real.fract() != 0.0).then_some(Constant::Real(real))
+}
+
 /// `datetime(2024-01-01)`, `long(null)`, `guid(…)`.
 fn typed(written: &str) -> Option<(Constant, Type)> {
     let (name, rest) = written.split_once('(')?;
     let ty = Type::named(name.trim());
     let inner = rest.strip_suffix(')')?.trim();
     let inner = if inner.starts_with(['"', '\'', '@']) {
-        string(inner)
+        string_token_value(inner)
     } else {
         inner.to_owned()
     };
@@ -298,7 +245,7 @@ fn json(of: &JsonValue) -> Option<Json> {
         JsonValue::JsonObject(all) => {
             let mut members: Vec<(String, Json)> = Vec::new();
             for one in all.json_properties() {
-                let name = string(one.key()?.text());
+                let name = string_token_value(one.key()?.text());
                 let value = json(&one.value()?)?;
                 match members.iter_mut().find(|(n, _)| *n == name) {
                     Some(member) => member.1 = value,
@@ -316,7 +263,7 @@ fn json(of: &JsonValue) -> Option<Json> {
             let value: SyntaxToken = one.value()?;
             let minus = one.minus_token().is_some();
             match value.kind() {
-                SyntaxKind::STRING => text(&string(value.text())),
+                SyntaxKind::STRING => text(&string_token_value(value.text())),
                 SyntaxKind::NUMBER => match number(value.text())?.0 {
                     Constant::Int(n) => int(if minus { n.checked_neg()? } else { n }),
                     Constant::Real(x) => Json {
@@ -346,11 +293,13 @@ mod tests {
             (r#"@"C:\x""y""#, "C:\\x\"y"),
             (r"'it\'s'", "it's"),
             (r#""\u212Ax\x41""#, "\u{212a}xA"),
+            (r#""\101\1012\501""#, "AA2A"),
+            (r#""\ud83d\ude00""#, "\u{1f600}"),
             (r#"h"secret""#, "secret"),
             ("```a\nb```", "a\nb"),
             (r#""\\d+""#, "\\d+"),
         ] {
-            assert_eq!(string(written), value, "{written}");
+            assert_eq!(string_token_value(written), value, "{written}");
         }
     }
 
