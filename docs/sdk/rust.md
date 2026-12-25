@@ -106,7 +106,7 @@ Without `queries` (with `default-features = false`), a queries check is never sk
 `info`, `catalog` and `coverage` return the data of `opentide info`, `info catalog` and `info coverage`. Each serialises with `serde` to the command line's JSON.
 
 ```bash
-cargo run -p opentide --example catalog -- path/to/workspace T1059
+cargo run -p opentide --example catalog -- path/to/workspace T1555.006
 ```
 
 ```rust no_run
@@ -118,7 +118,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("{} rules, {} load errors", info.counts.rules, info.load_errors);
     let catalogue = ws.catalog();
     println!("{}", serde_json::to_string(&catalogue)?);
-    let coverage = ws.coverage("T1059");
+    let coverage = ws.coverage("T1555.006");
     println!("{} rules cover {}", coverage.count, coverage.technique);
     Ok(())
 }

@@ -119,7 +119,7 @@ info = ws.info()
 print(f"{info['counts']['rules']} rules, {info['load_errors']} load errors")
 catalogue = ws.catalog()
 print(len(catalogue["objects"]), "objects,", len(catalogue["edges"]), "edges")
-coverage = ws.coverage("T1059")
+coverage = ws.coverage("T1555.006")
 print(f"{coverage['count']} rules cover {coverage['technique']}")
 ```
 

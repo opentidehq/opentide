@@ -5,7 +5,7 @@ description: Understand why a rule can partly cover objectives it does not name,
 
 # Indirect coverage
 
-A rule names one objective, or one signal, in `detection_model`. Since a signal can be [reused](object-model.md#reusing-a-signal-objective11) by other objectives, the rule partly covers those too.
+A rule names one objective, or one signal, in `detection_model`. Since a signal can be [reused](reusing-signals.md) by other objectives, the rule partly covers those too.
 
 ## An example
 

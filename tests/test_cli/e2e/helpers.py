@@ -113,20 +113,25 @@ ROOT = Path(__file__).resolve().parents[3]
 TUTORIAL = ROOT / "docs" / "usage" / "tutorial.md"
 
 TUTORIAL_FILES = (
-    ("objects/threats/simulated-actor.yaml", "Create `objects/threats/simulated-actor.yaml`:"),
     (
-        "objects/objectives/credential-access-objective.yaml",
-        "Create `objects/objectives/credential-access-objective.yaml`:",
+        "objects/threats/secrets-read-with-a-stolen-cloud-key.yaml",
+        "Create `objects/threats/secrets-read-with-a-stolen-cloud-key.yaml`:",
     ),
-    ("objects/rules/sentinel-kql-rule.yaml", "Create `objects/rules/sentinel-kql-rule.yaml`:"),
+    (
+        "objects/objectives/stolen-ci-key-in-use.yaml",
+        "Create `objects/objectives/stolen-ci-key-in-use.yaml`:",
+    ),
+    (
+        "objects/rules/ci-key-used-outside-ci.yaml",
+        "Create `objects/rules/ci-key-used-outside-ci.yaml`:",
+    ),
 )
 
 
 def yaml_fence_after(markdown: str, heading: str) -> str:
     idx = markdown.index(heading)
-    start = markdown.index("```yaml", idx)
-    end = markdown.index("```", start + 7)
-    return markdown[start + 7 : end].lstrip("\n")
+    start = markdown.index("\n", markdown.index("```yaml", idx)) + 1
+    return markdown[start : markdown.index("```", start)]
 
 
 def write_tutorial_objects(repo: Path, *, markdown: str | None = None) -> None:

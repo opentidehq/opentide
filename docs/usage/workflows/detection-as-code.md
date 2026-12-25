@@ -124,7 +124,7 @@ Status names come from your `deployment.toml`, so yours may differ. opentide onl
 ## See your coverage
 
 ```bash
-opentide info coverage --technique T1059
+opentide info coverage --technique T1555.006
 opentide generate docs
 opentide generate exports navigator
 ```

@@ -186,9 +186,9 @@ its Sigma rules; a YARA rule is left out and said so.
 
 - Every platform's block is also checked by its model: `opentide validate`'s `schema` check, and the
   language server in the editor.
-- To change this table, change the registry, the user docs (`docs/cli/validate.md`,
+- To change this table, change the registry, the user docs (`docs/cli/validate-query.md`,
   `docs/usage/concepts/platforms.md`, `docs/cli/new.md`, `docs/cli/query.md`, `docs/cli/setup.md`,
-  `docs/usage/installation.md`) and opentidehq/skills ("Definition of done", item 5).
+  the platform's own page in `docs/usage/platforms/`) and opentidehq/skills ("Definition of done", item 5).
   `xtask/tests/platform_docs.rs` fails when this table, its counts or those pages disagree with the
   registry.
 

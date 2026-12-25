@@ -47,7 +47,7 @@ error: The opentide analysis engine does not load: No module named 'opentide._na
 
 Your install is damaged or incomplete, so query checks cannot run. Reinstall opentide.
 
-On a system with no prebuilt wheel, such as Alpine Linux, pip compiles opentide. That needs a Rust toolchain and a C compiler ([Installation](./installation.md#the-analysis-engine-and-the-language-server)).
+On a system with no prebuilt wheel, such as Alpine Linux, pip compiles opentide. That needs a Rust toolchain and a C compiler ([Installation](./installation.md#alpine-and-other-systems-without-a-wheel)).
 
 ### `Could not fetch skills catalogue from opentidehq/skills@main`
 
@@ -271,7 +271,7 @@ The cause is the credentials, the network or the proxy. Run `opentide doctor --l
 
 ### `supported: false` for a platform
 
-CrowdStrike, Sysdig and Bitdefender have no tenant check, and neither do HarfangLab YARA rules. Drop `--live` to check them offline ([query checks by platform](./concepts/platforms.md#query-validation-policy)).
+CrowdStrike, Sysdig and Bitdefender have no tenant check, and neither do HarfangLab YARA rules. Drop `--live` to check them offline ([query checks by platform](./concepts/platforms.md#capability-matrix)).
 
 ### Splunk `answered with an HTML page`
 

@@ -103,14 +103,14 @@ The extensions are those of [`validate query --file`](./validate-query.md#check-
 Each finding shows `severity[code]: message`, the file, and the line. An `info` finding prints as `note`. This sample is illustrative:
 
 ```text illustrative
-warning[filename_mismatch]: Filename 'Simulated Actor.yaml' does not match slugify(name)='simulated-actor'
-  ╭─▶ objects/threats/Simulated Actor.yaml
-  ╰─ help: rename it to objects/threats/simulated-actor.yaml
+warning[filename_mismatch]: Filename 'Secrets read with a stolen cloud key.yaml' does not match slugify(name)='secrets-read-with-a-stolen-cloud-key'
+  ╭─▶ objects/threats/Secrets read with a stolen cloud key.yaml
+  ╰─ help: rename it to objects/threats/secrets-read-with-a-stolen-cloud-key.yaml
 
 note[metadata_recommended]: Recommended metadata missing: author, organisation
-  ╭─▶ objects/threats/Simulated Actor.yaml:2:1
+  ╭─▶ objects/threats/Secrets read with a stolen cloud key.yaml:2:1
   │
-1 │ name: Simulated Actor
+1 │ name: Secrets read with a stolen cloud key
 2 │ metadata:
   │ ━━━━━━━━
   │
@@ -250,10 +250,10 @@ A code's value wins over the check's `severity`. Put each code under the check t
 
 `style` chooses the file name (without `.yaml` or `.yml`) that `lint` expects from the object's `name`:
 
-| `style` | Expected for `Simulated Actor` | On a mismatch |
+| `style` | Expected for `Secrets read with a stolen cloud key` | On a mismatch |
 |---------|--------------------------------|---------------|
-| `slug` (default) | `simulated-actor` | `filename_mismatch`, fixed by `--fix` |
-| `name` | `Simulated Actor` | `filename_mismatch`, fixed by `--fix` |
+| `slug` (default) | `secrets-read-with-a-stolen-cloud-key` | `filename_mismatch`, fixed by `--fix` |
+| `name` | `Secrets read with a stolen cloud key` | `filename_mismatch`, fixed by `--fix` |
 | `none` | Anything | Nothing |
 
 `pattern` is an optional regular expression the whole name must match (Python's `re.fullmatch`). It combines with `style`:
@@ -334,7 +334,7 @@ The `queries` check reports query styles that would deploy but work badly: slow 
 
 ```text illustrative
 warning[kql_where_not_first]: `where` is not the first operator after the table reference; filter before later operators
-   ╭─▶ objects/rules/sentinel-kql-rule.yaml:33:9
+   ╭─▶ objects/rules/example.yaml:33:9
    │
 32 │       | summarize count() by Account
 33 │       | where Account != ""

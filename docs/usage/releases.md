@@ -2465,7 +2465,7 @@ opentide validate --strict
 **Breaking**
 
 - **`validate query` checks syntax offline by default.** It checks KQL, SPL, S1QL and Lucene with no SDK, credentials or network; the tenant round-trip is `validate query --live` ([#239](https://github.com/opentidehq/opentide/issues/239)).
-- **Splunk and Carbon Black rules need a non-blank `query`.** A missing or blank `query` fails validation instead of deploying nothing ([#233](https://github.com/opentidehq/opentide/issues/233), [Upgrading to 0.4.0](./concepts/platforms.md#upgrading-to-040)).
+- **Splunk and Carbon Black rules need a non-blank `query`.** A missing or blank `query` fails validation instead of deploying nothing ([#233](https://github.com/opentidehq/opentide/issues/233), [Upgrading to 0.4.0](./concepts/platforms.md)).
 
 **Changed**
 

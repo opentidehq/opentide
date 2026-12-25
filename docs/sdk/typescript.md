@@ -38,7 +38,7 @@ The package's `opentide` command takes the same commands, flags, `--json` docume
 
 ```bash
 npx @opentide/opentide --json validate
-npx @opentide/opentide info coverage --technique T1059
+npx @opentide/opentide info coverage --technique T1555.006
 npx @opentide/opentide deploy --dry-run --all --strategy PREVIEW
 ```
 
@@ -105,7 +105,7 @@ Workspace.open('.').then((ws) => {
   console.log(`${info.counts.rules} rules, ${info.load_errors} load errors`)
   const catalogue = ws.catalog()
   console.log(catalogue.objects.length, 'objects,', catalogue.edges.length, 'edges')
-  const coverage = ws.coverage('T1059')
+  const coverage = ws.coverage('T1555.006')
   console.log(`${coverage.count} rules cover ${coverage.technique}`)
   for (const rule of ws.rules()) console.log(rule.uuid, rule.name)
   console.log(ws.objectives().length, 'objectives,', ws.threats().length, 'threats')

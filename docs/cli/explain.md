@@ -111,26 +111,34 @@ opentide --json explain query --rule 00000000-0000-4000-8003-000000000001
 For a rule:
 
 ```bash
-opentide explain query --file objects/rules/sentinel-kql-rule.yaml
+opentide explain query --file objects/rules/ci-key-used-outside-ci.yaml
 ```
 
-```text output-of="opentide explain query --file objects/rules/sentinel-kql-rule.yaml"
-Sentinel KQL Rule
+```text output-of="opentide explain query --file objects/rules/ci-key-used-outside-ci.yaml"
+CI key used outside CI
 
 sentinel · kql
 
 Limits that the query does not write
   schedule delay: "5m", the engine's, which cannot be changed
+  cap n: 149, the engine's, which cannot be changed
 
 What it does
-  rows of SecurityEvent
+  rows of AWSCloudTrail
   where
-    EventID = 4688
-  keep the first 1, which the engine picks
+    EventName = "GetSecretValue"
+  where
+    UserIdentityUserName starts with "ci-" (any case of a to z)
+  group by UserIdentityUserName, SourceIpAddress
+    Reads = count()
+  where
+    Reads > 3
   alert
-    schedule: {every: 1h, lookback: 2h, delay: 5m by engine}
-    unit: run
+    schedule: {every: 15m, lookback: 1h, delay: 5m by engine}
+    unit: row
 ```
+
+The sample is shortened: the full answer also shows how empty columns and the address filter are read.
 
 ### Read the answer
 

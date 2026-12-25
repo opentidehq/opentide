@@ -1,33 +1,22 @@
 ---
 title: Why opentide
-description: The problem detection-as-code teams hit at scale, and the design goals that shape opentide.
+description: The problems opentide solves for a detection team, and when you do not need it.
 ---
 
 # Why opentide
 
-Detection engineering breaks down in predictable ways as a team grows. opentide exists to remove those failure modes. This page explains the problem it solves and the principles behind its design — read it before deciding whether opentide fits your team.
+A few rules on one platform are easy to look after in its console. Hundreds of rules on several platforms are not.
 
-## The problem
-
-A modern SOC writes detections for several platforms at once — Sentinel, Splunk, Defender, an EDR — and manages hundreds to thousands of rules. Teams that manage this by hand, or with a pile of scripts, run into the same walls:
-
-- **Content drift.** Rules live as raw platform exports or copied YAML. There is no shared schema, so two engineers describe the same rule two different ways. Reviews catch style, not correctness.
-- **No link between threat and detection.** A rule exists, but *why*? Which threat does it address, which objective does it satisfy, what is the coverage gap if you delete it? That knowledge lives in people's heads.
-- **Multi-platform sprawl.** The same detection idea is re-implemented per platform with no common source of truth. Coverage reporting across platforms is guesswork.
-- **Submodule and copy-paste reuse.** Sharing content across repos via git submodules couples repositories, makes upgrades painful, and spreads breaking changes silently.
-- **Unsafe automation.** Agents and scripts edit detection YAML with no schema to validate against and no honest signal about which platforms can actually be tested.
-
-## What opentide does about it
-
-opentide treats detection content as **typed, versioned objects in a git repository** and gives you an engine to work with them.
-
-- **A normative object model.** Every threat, objective, and rule conforms to a published [specification](/docs/specifications/). Validation is schema-driven, not opinion-driven.
-- **Explicit chaining.** Rules reference the objectives they satisfy; objectives reference the threats they cover. Coverage and gaps become queryable facts, not tribal knowledge. See the [object model](./concepts/object-model.md).
-- **One source, many platforms.** A rule carries per-platform configuration blocks. opentide deploys to each platform and, where the platform allows it, validates query syntax — [honestly reporting](./concepts/platforms.md) where it cannot.
-- **Generated, not hand-maintained, scaffolding.** JSON Schemas, templates, IDE routing, and documentation are generated from the specs and your objects with `opentide generate` and `opentide generate docs`.
-- **Package, not submodule.** opentide ships as a PyPI package. You depend on a version, not on someone else's repository layout.
-- **A budget for the alerts a rule raises.** A rule can be valid and still flood a SOC. `backtest.toml` sets how many alerts a rule may raise a day, and `opentide backtest` replays a changed rule over a past window and counts them, as alerts and not rows, before the pull request merges. See [alert budgets and backtesting](./concepts/alert-budgets.md).
-- **Automation as a first-class citizen.** The same engine is exposed as a [CLI](../cli/index.md), a Python [SDK](../sdk/index.md), and an [MCP server](../mcp/index.md) for agents — with capability reporting that never fakes a result.
+| What goes wrong | What opentide does |
+|-----------------|--------------------|
+| Nobody knows why a rule exists | A rule names its [objective, and the objective its threats](./concepts/object-model.md) |
+| Nobody knows what is missing | [`opentide info`](../cli/info.md) shows the rules behind each ATT&CK technique, and the gaps |
+| The same idea is written again for each platform | One file holds the rule, with a block for each platform |
+| A broken query is found in production | [`opentide validate`](../cli/validate.md) reads the query before the merge |
+| A new rule floods the SOC | [`opentide backtest`](./concepts/alert-budgets.md) counts its alerts over past data first |
+| Someone edits a rule in the console | [`opentide drift`](../cli/drift.md) can report it every night |
+| An exception stays for ever | An [exclusion](./concepts/exclusions.md) has a reason, an owner and an end date |
+| An agent writes rules nobody can trust | An agent gets the same checks as a person, through the [CLI](../cli/index.md) or [MCP](../mcp/index.md) |
 
 ## Where people stand
 
@@ -47,30 +36,21 @@ Attackers automate, so detection has to move at machine speed. It cannot when ev
 
 **What waits for a person today** is the merge. Your repository's branch protection and environments decide who approves it.
 
-**What has to come first.** A person can step out of a decision only when a check can make it. Two proposals work on that, and neither has shipped yet: [query contracts](https://opentide.org/docs/specifications/rfcs/0040-query-contracts/) prove what a rule's query catches, and [exclusions](https://opentide.org/docs/specifications/rfcs/0025-exclusions-on-every-platform/) carry an owner and an expiry date. Until then opentide never merges a change by itself.
+**What has to come first.** A person can step out of a decision only when a check can make it. [Exclusions](./concepts/exclusions.md) carry an owner and an end date, so a tuning expires instead of staying for ever. [Query contracts](/docs/specifications/rfcs/0040-query-contracts/), which prove what a rule's query catches, have not shipped yet. Until then opentide never merges a change by itself.
 
-## Design principles
+## What you can count on
 
-These principles explain *why* opentide behaves the way it does, and where its boundaries are.
+- **The format is public.** The [specifications](/docs/specifications/) say what each field means. opentide implements them.
+- **A check that does not exist says so.** When a platform cannot check a query, you read `supported: false`, never a pass.
+- **The same input gives the same files.** `opentide generate` is safe to run again, and its output is safe to commit.
+- **Git holds the history.** opentide needs no server and no database.
 
-| Principle | What it means in practice |
-|-----------|---------------------------|
-| **Specs are the contract** | The [specifications](/docs/specifications/) are canonical. The Python models implement them; generated JSON Schema is a build artifact, never the source of truth. |
-| **Honest capability reporting** | If a platform cannot validate query syntax, the CLI and MCP say `supported: false` rather than returning a fake pass. See [Platforms](./concepts/platforms.md). |
-| **Deterministic generation** | `generate` is reproducible: the same specs and objects always produce the same schemas and templates. Generated files are safe to commit and diff. |
-| **Git is the history** | Instance content versions (`metadata.version`) track meaning; git tracks the actual change history. See [Schema revision](./concepts/schema-revision.md). |
-| **Fail loud in CI, safe by default locally** | Validation errors exit `1` everywhere, and `validate --strict` turns warnings into failures for pipelines. Deploys default to staging and dry-run friendly flows. |
+## When you do not need it
 
-## When opentide is *not* the right fit
+- You have a handful of rules on one platform, and its console works for you.
+- You want a hosted product with ready-made detections. opentide is a tool you run on your own content.
 
-Being honest about scope:
+## Next steps
 
-- You manage a handful of rules on a single platform and are happy in that platform's native UI — the object model overhead may not pay off yet.
-- You need a turnkey SaaS detection catalog — opentide is an engine and a content model you run yourself, not a hosted product.
-- You want live query execution against every platform today — some platforms are deploy-only, and a couple of MCP query tools are still [stubs](./workflows/agentic-setup.md). Check the [platform matrix](./concepts/platforms.md) before committing.
-
-## Next
-
-- [How opentide works](./how-it-works.md) — the end-to-end lifecycle.
-- [Object model](./concepts/object-model.md) — the three object families and chaining.
-- [Installation](./installation.md) — get the CLI on your machine. Latest release: [1.5.1](./releases.md).
+- [Quickstart](./quickstart.md): try it in five minutes.
+- [How opentide works](./how-it-works.md): the steps from a file to an alert.

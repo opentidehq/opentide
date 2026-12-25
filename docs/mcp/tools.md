@@ -89,11 +89,11 @@ Start here when you do not know a UUID.
 
 ```jsonc
 // call
-{ "query": "credential access", "type": "objective", "technique": "T1059" }
+{ "query": "key", "type": "objective", "technique": "T1555.006" }
 
 // answer
 [
-  { "uuid": "00000000-0000-4000-8002-000000000001", "type": "objective", "title": "Credential Access Objective", "status": null }
+  { "uuid": "00000000-0000-4000-8002-000000000001", "type": "objective", "title": "Stolen CI key in use", "status": null }
 ]
 ```
 
@@ -148,7 +148,7 @@ Shows what belongs together before you edit: threat → objective → rule, plus
 
 ## coverage
 
-Answers "what do we detect for T1059?" and "where are our gaps?".
+Answers "what do we detect for T1555?" and "where are our gaps?".
 
 | Parameter | Type | Default | What it does |
 |-----------|------|---------|--------------|
@@ -157,13 +157,13 @@ Answers "what do we detect for T1059?" and "where are our gaps?".
 
 ```jsonc
 // call
-{ "technique": "T1059" }
+{ "technique": "T1555" }
 
 // answer
 {
-  "technique": "T1059",
+  "technique": "T1555",
   "covered": true,
-  "matched_techniques": ["T1059", "T1059.001"],
+  "matched_techniques": ["T1555", "T1555.006"],
   "rules": ["00000000-0000-4000-8003-000000000001", "00000000-0000-4000-8003-000000000002"],
   "own_rules": ["00000000-0000-4000-8003-000000000001"],
   "inherited_rules": ["00000000-0000-4000-8003-000000000002"],
@@ -173,15 +173,15 @@ Answers "what do we detect for T1059?" and "where are our gaps?".
 
 A rule covers the techniques in its own `techniques` (`own_rules`). It also covers those it inherits from its objective, or from the objective's threats when the objective lists none (`inherited_rules`). This is how `opentide info coverage` counts too.
 
-A parent technique includes its sub-techniques. `T1059.001` does not match a rule tagged only `T1059`.
+A parent technique includes its sub-techniques. `T1555.006` does not match a rule tagged only `T1555`.
 
 Without `technique`, you get the matrix:
 
 ```jsonc
 {
   "technique_count": 12,
-  "matrix": { "T1059": ["…01", "…02"], "T1003": ["…02"] },
-  "own_matrix": { "T1059": ["…01"] },
+  "matrix": { "T1555.006": ["…01", "…02"], "T1003": ["…02"] },
+  "own_matrix": { "T1555.006": ["…01"] },
   "rule_coverage": [],
   "tactic_filter": null
 }
@@ -307,7 +307,7 @@ The answer has `ok`, `issues`, `warnings`, `stats` (with `queries_checked`) and 
 
 ```jsonc
 // call
-{ "file": "objects/rules/sentinel-kql-rule.yaml" }
+{ "file": "objects/rules/ci-key-used-outside-ci.yaml" }
 
 // answer, one issue shown
 {
@@ -318,13 +318,13 @@ The answer has `ok`, `issues`, `warnings`, `stats` (with `queries_checked`) and 
       "severity": "error",
       "object_uuid": "00000000-0000-4000-8003-000000000001",
       "object_type": "rule",
-      "file_path": "/work/detections/objects/rules/sentinel-kql-rule.yaml",
+      "file_path": "/work/detections/objects/rules/ci-key-used-outside-ci.yaml",
       "yaml_line": 7,
       "field_path": ["metadata", "tlp"],
       "message": "Value \"clearr\" is not a valid \"tlp::1.0\" vocabulary entry",
       "suggestion": "clear",
       "context": { "vocab": "tlp::1.0", "value": "clearr" },
-      "path": "objects/rules/sentinel-kql-rule.yaml",
+      "path": "objects/rules/ci-key-used-outside-ci.yaml",
       "line": 8, "column": 8, "end_line": 8, "end_column": 14,
       "help": "did you mean \"clear\"?",
       "fix": { "safe": false, "edits": [{ "line": 8, "column": 8, "end_line": 8, "end_column": 14, "replacement": "clear" }] },
@@ -568,7 +568,7 @@ Previews a rule's deployment. A real deploy needs `dry_run: false` and credentia
   "platform": "sentinel",
   "message": "Plan: 0 to create, 0 to update, 1 to create or update, 0 to disable, 0 to delete",
   "plan": { "sentinel": ["00000000-0000-4000-8003-000000000001"] },
-  "changes": [{ "platform": "sentinel", "tenant": null, "name": "Sentinel KQL Rule", "action": "upsert" }],
+  "changes": [{ "platform": "sentinel", "tenant": null, "name": "CI key used outside CI", "action": "upsert" }],
   "payloads": { "sentinel": [{ "api_request": { "kind": "Scheduled", "properties": {} } }] }
 }
 ```
@@ -592,7 +592,7 @@ A refused or failed deploy answers like this, and `message` gives the cause:
   "status": "failed",
   "dry_run": false,
   "platform": "sentinel",
-  "message": "Deployment to sentinel failed on Sentinel KQL Rule: sentinel tenant 'lab' setup: azure_client_secret names the environment variable AZURE_CLIENT_SECRET, which is unset",
+  "message": "Deployment to sentinel failed on CI key used outside CI: sentinel tenant 'lab' setup: azure_client_secret names the environment variable AZURE_CLIENT_SECRET, which is unset",
   "error": "deployment_failed"
 }
 ```
@@ -651,7 +651,7 @@ The answer is `{uuid, rule, tenant, platforms}`. A platform whose entries cannot
 ### Add a detection for a technique
 
 ```python
-search(query="T1059")                     # find the objective
+search(query="T1555.006")                   # find the objective
 get_chaining(uuid=<objective>)            # its threats and rules
 # write objects/rules/<name>.yaml from opentide://templates/rule, with detection_model=<objective>
 validation_report(file=<new rule file>)   # apply fixes, explain(code) the rest, repeat until ok
@@ -664,7 +664,7 @@ deploy_rule(uuid=<new rule>, platform="sentinel", dry_run=true)
 ```python
 graph()                                   # gaps across the catalogue
 coverage()                                # technique → rules matrix
-coverage(technique="T1059")               # one technique
+coverage(technique="T1555.006")             # one technique
 search(technique=<gap>)                   # confirm nothing exists, then propose a rule
 ```
 

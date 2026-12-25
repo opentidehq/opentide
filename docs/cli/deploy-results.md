@@ -21,7 +21,7 @@ opentide deploy --platform sentinel --dry-run --strategy PREVIEW --all
 Deploy plan · strategy PREVIEW · 1 platform, 0 tenants · dry run, nothing is sent
 
 sentinel · 0 tenants
-  + create or update  Sentinel KQL Rule  …000000000001  status STAGING
+  + create or update  CI key used outside CI  …000000000001  status STAGING
 
 Plan: 0 to create, 0 to update, 1 to create or update, 0 to disable, 0 to delete
   help: add (or uncomment) a [[tenants]] entry in .opentide/configurations/platforms/sentinel.toml
@@ -56,7 +56,7 @@ Deploy plan · strategy PREVIEW · 1 platform, 1 tenant
 Plan: 0 to create, 0 to update, 14 to create or update, 0 to disable, 0 to delete
 
 Deploying to sentinel / contoso · 14 rules
-  [ 1/14] ✓ created   Sentinel KQL Rule                           0.4s
+  [ 1/14] ✓ created   CI key used outside CI                      0.4s
   [ 2/14] ✓ unchanged Staging Promote Rule                        0.3s
   [ 3/14] ✗ failed    Password spray from a single source IP      HTTP 400: Failed to parse query: syntax error near '|'
   [ 4/14] · skipped   New service installed on domain controller  not attempted after a failure
@@ -151,7 +151,7 @@ opentide --json deploy --platform sentinel --dry-run --strategy PREVIEW --all
     "sentinel": [
       {
         "uuid": "00000000-0000-4000-8003-000000000001",
-        "name": "Sentinel KQL Rule",
+        "name": "CI key used outside CI",
         "api_request": "..."
       }
     ]
@@ -289,7 +289,7 @@ A rule that cannot compile for any tenant fails the dry run, which exits `1`. Th
 
 ```text
 error[compile_empty_block]: 'response' is empty, so Sentinel cannot read 'alert_severity'
-  ╭─▶ objects/rules/sentinel-kql-rule.yaml
+  ╭─▶ objects/rules/ci-key-used-outside-ci.yaml
   ╰─ help: set response.alert_severity, or configurations.sentinel.alert.severity
 
 Plan: 0 to create, 0 to update, 0 to disable, 0 to delete, 1 would fail

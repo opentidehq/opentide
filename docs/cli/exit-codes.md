@@ -63,7 +63,7 @@ else
 fi
 ```
 
-For example, take the [tutorial](../usage/tutorial.md) repository with the broken reference of [step 7](../usage/tutorial.md#7-break-it-on-purpose). This run exits `1`, shown here trimmed to its outcome:
+For example, take the [tutorial](../usage/tutorial.md) repository with the broken reference of [step 6](../usage/tutorial.md#6-break-a-link-on-purpose). This run exits `1`, shown here trimmed to its outcome:
 
 ```bash
 opentide --json validate

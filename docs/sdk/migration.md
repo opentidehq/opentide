@@ -15,7 +15,7 @@ The old calls are removed, with no shims.
 |---------|-----|
 | `from opentide import Opentide`, `Opentide.initialise()` | `ws = Workspace.open(".")` |
 | `Opentide.Rules`, `Opentide.Objectives`, `Opentide.Threats` | `ws.rules()`, `ws.objectives()`, `ws.threats()` |
-| `Opentide.Index` and the catalogue helpers | `ws.info()`, `ws.catalog()`, `ws.coverage("T1059")` |
+| `Opentide.Index` and the catalogue helpers | `ws.info()`, `ws.catalog()`, `ws.coverage("T1555.006")` |
 | `Opentide.Platforms` | `ws.tenants(platform)`, then `Connection.open(tenant).capabilities` |
 
 ### Validation

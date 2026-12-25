@@ -378,18 +378,6 @@ fn new_s_platform_choices_are_every_platform() {
 }
 
 #[test]
-fn installation_s_platform_identifiers_are_every_platform() {
-    let page = read("docs/usage/installation.md");
-    let table = rows(section(&page, "### Platform identifiers"));
-    let mut wrong = Vec::new();
-    one_row_each("docs/usage/installation.md", &table, &mut wrong);
-    for row in &table {
-        wrong.extend(backtest_wrong("docs/usage/installation.md", row, 2));
-    }
-    check(&wrong);
-}
-
-#[test]
 fn query_md_s_platform_choices_are_the_query_runners() {
     let page = read("docs/cli/query.md");
     let row = page

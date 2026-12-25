@@ -615,8 +615,7 @@ def test_the_nightlys_features_are_a_full_runs() -> None:
         ("docs/cli/new.md", {"wiring", "website"}),
         ("docs/cli/query.md", {"wiring", "website"}),
         ("docs/cli/setup.md", {"wiring", "website"}),
-        ("docs/cli/validate.md", {"wiring", "website"}),
-        ("docs/usage/installation.md", {"wiring", "website"}),
+        ("docs/cli/validate-query.md", {"wiring", "website"}),
         ("docs/usage/concepts/platforms.md", {"wiring", "website"}),
         ("crates/testdata/corpus/kql/take.kql", {"wiring"}),
         # What opentidehq/website syncs and publishes: docs/ (the website guard).

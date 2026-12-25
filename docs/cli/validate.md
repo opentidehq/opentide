@@ -34,7 +34,7 @@ A passing run prints one line, such as `✓ 3 objects valid · 0.9s`. A failing 
 
 ```text illustrative
 error[vocab_unknown]: "clearr" is not a TLP value
-  ╭─▶ objects/rules/sentinel-kql-rule.yaml:8:8
+  ╭─▶ objects/rules/ci-key-used-outside-ci.yaml:8:8
   │
 7 │   modified: 2026-01-02
 8 │   tlp: clearr
@@ -272,8 +272,8 @@ opentide validate --fix
 The preview prints the edits as a diff and writes nothing. It exits `1` while errors remain:
 
 ```text output-of="opentide validate --fix --dry-run" exit=1 state=vocabulary-case
---- a/objects/rules/sentinel-kql-rule.yaml
-+++ b/objects/rules/sentinel-kql-rule.yaml
+--- a/objects/rules/ci-key-used-outside-ci.yaml
++++ b/objects/rules/ci-key-used-outside-ci.yaml
 @@ -5,7 +5,7 @@
    version: 1
    created: 2026-01-01
@@ -289,7 +289,7 @@ The preview prints the edits as a diff and writes nothing. It exits `1` while er
 A real run prints a `fixed:` line per value, then the findings that are left:
 
 ```text illustrative
-fixed: objects/rules/sentinel-kql-rule.yaml:8:8 "Clear" → "clear"
+fixed: objects/rules/ci-key-used-outside-ci.yaml:8:8 "Clear" → "clear"
 
 ✓ Fixed 1 value in 1 file · 3 objects valid · 1.8s
 ```
@@ -315,7 +315,7 @@ opentide --json validate --fix
 {
   "fixed": [
     {
-      "path": "objects/rules/sentinel-kql-rule.yaml",
+      "path": "objects/rules/ci-key-used-outside-ci.yaml",
       "line": 8,
       "code": "vocab_unknown",
       "before": "Clear",

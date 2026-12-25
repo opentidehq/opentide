@@ -1,174 +1,45 @@
 ---
 title: Object model
-description: Threat vectors, detection objectives, and MDR rules — what each is for, how they chain, and how to author them.
+description: What a threat, an objective and a rule hold, and how they point at each other.
+moved:
+  reusing-a-signal-objective11: /docs/usage/concepts/reusing-signals/
+  typed-python-access: /docs/sdk/workspace/
+  generated-artifacts: /docs/cli/generate/
 ---
 
 # Object model
 
-opentide organises detection content into three object families under `objects/`. Together they answer three questions: **what do we defend against?** (threat), **what are we trying to detect?** (objective), and **how do we detect it?** (rule).
+Your detections are three kinds of YAML file, called objects. Each one answers a question.
 
-| Object | Answers | Directory | Schema | Acronym |
-|--------|---------|-----------|--------|---------|
-| **Threat** | What do we defend against? | `objects/threats/` | `threat::1.1` | TVM — Threat Vector Model |
-| **Objective** | What are we trying to detect? | `objects/objectives/` | `objective::1.0`, `objective::1.1` | DOM — Detection Objective Model |
-| **Rule** | How do we detect it, on which platform? | `objects/rules/` | `rule::1.0` | MDR — Managed Detection Rule |
+| Object | The question | Folder |
+|--------|--------------|--------|
+| **Threat** | What do we defend against? | `objects/threats/` |
+| **Objective** | What do we want to see? | `objects/objectives/` |
+| **Rule** | How do we see it, on which platform? | `objects/rules/` |
 
-Every object is a YAML file with a top-level `name` and a shared `metadata` block. The normative field lists live in the [specifications](/docs/specifications/); this page is the working author's tour.
+## How they connect
 
-## The shared metadata block
+Objects point at each other by UUID. A rule names its objective, and an objective names its threats.
 
-```yaml
-metadata:
-  uuid: 00000000-0000-4000-8003-000000000001  # stable identity — references use this
-  schema: rule::1.0                            # structural revision (selects the model)
-  version: 1                                   # instance content version (semver-ish)
-  created: 2026-01-01
-  modified: 2026-01-02
-  tlp: clear                                   # sharing sensitivity
+```mermaid
+flowchart LR
+  Rule -->|detection_model| Objective
+  Objective -->|objective.threats| Threat
 ```
 
-`uuid` is the identity that never changes — cross-object links use it, so you can rename or move files freely. `schema` vs `version` trips people up; see [Schema revision](./schema-revision.md).
+Follow the arrows back and you get coverage: which rules answer this threat, and which threats have none.
 
-## A worked example: one chain
-
-The clearest way to understand the model is to read one full chain — a threat, an objective that covers it, and a rule that implements that objective. These mirror the conformance [fixtures](https://github.com/opentidehq/specifications/blob/main/fixtures/valid).
-
-### 1. Threat — what we defend against
-
-```yaml
-name: Simulated Actor
-criticality: High
-metadata:
-  uuid: 00000000-0000-4000-8001-000000000001
-  schema: threat::1.1
-  version: 1
-  created: 2026-01-01
-  modified: 2026-01-02
-  tlp: clear
-threat:
-  description: Simulated threat actor for credential access
-  severity: Substantial incident
-  impact:
-    - Data Breach
-  leverage:
-    - Information Gathering
-  viability: Likely
-  terrain: Endpoint workstations and user devices.
-  surface:
-    - OS::Windows::Desktop
-  mitre_attack:
-    - T1059
-  actors:
-    - name: att&ck::G0006
-  # cve:                    # optional; CIRCL Vulnerability-Lookup (CVE, GHSA, GCVE)
-  #   - CVE-2024-3094
+```bash
+opentide info
+opentide info --technique T1555.006 coverage
 ```
 
-`threat.impact` and `threat.leverage` are non-empty lists of vocabulary names, one name per item. A scalar string or a `;`-joined string is invalid.
+A rule works without an objective, so you can start with rules and add the rest later. What you lose is the reason the rule exists.
 
-Optional `threat.actors` entries are objects. `name` is a scoped key from the bundled actors vocabulary (`att&ck::G0006`, or a MISP cluster ID). Optional `sighting` and `references` sit on the same object — not a bare string list.
-
-Optional `threat.chaining` entries link this threat to another with a `vector` (its UUID), a `relation` and an optional `description`. A relation is written `<stage>::<relation>`, as every staged vocabulary is: `sequence::precedes` (the other threat follows this one) or `sequence::succeeds` (it comes before), `atomicity::implemented` / `atomicity::implements`, `support::enabled` / `support::enabling`, `support::synergize`. The bare relation (`precedes`) is accepted as a shorthand, and `validate` suggests the scoped one. A link written at either end is one link in the [Chains view](../../cli/tui.md#chains) and in the diagrams.
+## What every object has
 
 ```yaml
-threat:
-  chaining:
-    - vector: 00000000-0000-4000-8001-000000000002
-      relation: sequence::precedes
-      description: Credential access comes before lateral movement
-```
-
-`preceeds`, the spelling of `sequence::precedes` that `threat::1.0` writes, was a misspelling. `threat::1.0` still accepts it, with a [deprecation warning](../../cli/diagnostics.md#chaining_relation_deprecated); `threat::1.1` does not ([`chaining_relation_unknown`](../../cli/diagnostics.md#chaining_relation_unknown)). See [Schema revision](./schema-revision.md).
-
-### 2. Objective — what we want to detect
-
-The objective references the threat by UUID under `objective.threats`, and declares the **signals** that satisfy the goal.
-
-```yaml
-name: Credential Access Objective
-metadata:
-  uuid: 00000000-0000-4000-8002-000000000001
-  schema: objective::1.0
-  version: 1
-  created: 2026-01-01
-  modified: 2026-01-02
-  tlp: clear
-objective:
-  priority: High
-  type: Threat
-  description: Detect credential access techniques
-  composition:
-    strategy: Combined
-    description: Compose signals for credential access detection
-  threats:
-    - 00000000-0000-4000-8001-000000000001   # ← the threat above
-  signals:
-    - name: Suspicious logon signal
-      uuid: 00000000-0000-4000-8099-000000000001
-      description: Suspicious authentication activity
-      severity: Medium
-      methodology: Statistical
-      entities: [Host::Hostname]
-      data:
-        availability: Complete
-        requirements: Security event logs
-```
-
-#### Reusing a signal: `objective::1.1`
-
-`objective::1.1` is `objective::1.0` plus one shape of signal entry. Each entry of `objective.signals` is either a **definition** (the signal above, unchanged) or a **binding**, which reuses a signal that another objective defines:
-
-```yaml
-name: Lateral Movement Objective
-metadata:
-  uuid: 00000000-0000-4000-8002-000000000002
-  schema: objective::1.1
-  version: 1
-  created: 2026-01-01
-  modified: 2026-01-02
-  tlp: amber
-objective:
-  priority: High
-  type: Threat
-  description: Detect lateral movement that reuses credential-access evidence
-  composition:
-    strategy: Combined
-    description: Compose movement signals with the shared logon signal
-  signals:
-    - reuse: 00000000-0000-4000-8099-000000000001   # defined on the objective above
-    - name: Remote service logon
-      uuid: 00000000-0000-4000-8099-000000000002
-      description: A new service logon on a second host
-      severity: High
-      methodology: Statistical
-      entities: [Host::Hostname]
-      data:
-        availability: Complete
-        requirements: Security event logs
-```
-
-- A binding is `reuse` alone: the UUID of a signal definition (a UUID v4). It has no name, description, severity or data of its own; they are the definition's.
-- An entry is one or the other. `reuse` together with any definition field (`name`, `uuid`, `description`, `severity`, `methodology`, `entities`, `data`, `effort`, `detectors`, `examples`, `parent`) is [`signal_entry_mixed`](../../cli/diagnostics.md), and so is an entry with neither `reuse` nor a definition field. A `reuse` that is not a UUID v4 is [`invalid_uuid`](../../cli/diagnostics.md).
-- A binding is valid only on `objective::1.1`. On an `objective::1.0` document it is [`binding_requires_1_1`](../../cli/diagnostics.md); set `metadata.schema` to `objective::1.1`, or write the signal out as a definition.
-- Definitions and bindings may interleave, and the list order is the composition order. A list of bindings alone is valid.
-- Moving a definition-only objective to `objective::1.1` changes `metadata.schema` and nothing else. A definition whose `uuid` is not a UUID v4, which `objective::1.0` never checked, is then [`invalid_uuid`](../../cli/diagnostics.md). `objective::1.0` is not deprecated.
-
-`opentide validate` resolves a binding against every signal definition in the workspace, in every scope: a run narrowed with `--file`, `--uuid` or `--type` still sees the whole workspace, and the codes are reported on the objective that binds. The signal library is the first definition of each UUID, in the order threats, objectives, rules, then file paths. Every UUID compares without regard to case (RFC 0011; ASCII letters, so `x-É` and `x-é` are two UUIDs) and none is ever trimmed, so a quoted value with blanks around a UUID names nothing: a `reuse` finds its definition, and a `detection_model`, an `objective.threats` entry or a `threat.chaining[].vector` finds its object, in any case; reports, links and the documentation use the object's own UUID, and the UUIDs a finding reports are lower case. A binding gets at most one code, the first that applies:
-
-- [`binding_requires_1_1`](../../cli/diagnostics.md), [`signal_entry_mixed`](../../cli/diagnostics.md) and [`invalid_uuid`](../../cli/diagnostics.md), above.
-- [`invalid_ref`](../../cli/diagnostics.md): the UUID is not a signal definition in the workspace. It is found nowhere, or its first use is an objective, a rule, a threat or an earlier definition. A definition's `parent` on `objective::1.1` must be a definition too.
-- [`self_signal`](../../cli/diagnostics.md): the objective defines the UUID itself.
-- [`duplicate_signal`](../../cli/diagnostics.md): an earlier binding of the objective names it.
-- [`signal_tlp`](../../cli/diagnostics.md): the objective's `metadata.tlp` is less restrictive than the owner's (`clear < green < amber < amber+strict < red`). A binding may not widen distribution.
-
-A signal definition's `uuid` is an identifier like `metadata.uuid`: a second use of it is [`duplicate_id`](../../cli/diagnostics.md) on the later one, and only the first is in the library. A binding that resolves counts toward the one-signal minimum and toward the objective's effective signals, whatever code it gets. One that does not resolve does not count and is still an error. Raising an owner's TLP, or deleting a definition, can make an objective that binds it invalid without touching that objective: a full `opentide validate` reports it there. Coverage, the generated pages and the explorer read bindings too: a rule that implements a reused signal also covers the objectives that include it ([Indirect coverage](indirect-coverage.md)).
-
-### 3. Rule — how we detect it
-
-The rule references what it implements by UUID via `detection_model`: the whole objective, or one signal defined under it. It carries one configuration block per platform it deploys to.
-
-```yaml
-name: Sentinel KQL Rule
+name: CI key used outside CI
 metadata:
   uuid: 00000000-0000-4000-8003-000000000001
   schema: rule::1.0
@@ -176,104 +47,144 @@ metadata:
   created: 2026-01-01
   modified: 2026-01-02
   tlp: clear
-description: Detects credential access via suspicious process creation
+```
+
+| Field | What it means |
+|-------|---------------|
+| `uuid` | The object's identity. It never changes, so you can rename or move the file |
+| `schema` | The format the file follows. It decides which fields are allowed |
+| `version` | The version of your content. Raise it when the meaning changes |
+| `tlp` | Who you may share it with: `clear`, `green`, `amber`, `amber+strict` or `red` |
+
+`schema` and `version` are easy to mix up: [Schema revision](./schema-revision.md) explains the difference.
+
+## Threat
+
+```yaml title="objects/threats/secrets-read-with-a-stolen-cloud-key.yaml"
+name: Secrets read with a stolen cloud key
+criticality: High
+metadata:
+  # as above, with schema: threat::1.1
+threat:
+  description: |
+    Someone holding a leaked access key asks AWS Secrets Manager
+    for every secret that key can read.
+  severity: Significant incident
+  impact:
+    - Data Breach
+  leverage:
+    - Information Disclosure
+  viability: Very Likely
+  terrain: A long-lived key that can read secrets
+  surface:
+    - Cloud::AWS::Security::Secrets Manager
+  mitre_attack:
+    - T1555.006
+```
+
+- `impact`, `leverage`, `surface` and `mitre_attack` are lists: one value a line.
+- `terrain` is what the attacker needs to find in place.
+- `actors` is optional. Each entry has a `name` such as `att&ck::G0006`, and can have a `sighting` and `references`.
+- `cve` is optional: a list of vulnerability ids.
+
+### Link one threat to the next
+
+Attacks come in steps. `chaining` links a threat to another one:
+
+```yaml
+threat:
+  chaining:
+    - vector: 00000000-0000-4000-8001-000000000002
+      relation: sequence::precedes
+      description: The stolen secrets open the database
+```
+
+| Relation | Meaning |
+|----------|---------|
+| `sequence::precedes`, `sequence::succeeds` | The other threat comes after this one, or before it |
+| `atomicity::implemented`, `atomicity::implements` | One is a concrete form of the other |
+| `support::enabled`, `support::enabling` | One makes the other possible |
+| `support::synergize` | They are stronger together |
+
+Write the link in one of the two files. The [Chains view](../../cli/tui.md#chains) and the diagrams show it from both ends.
+
+`threat::1.0` spelled the first relation `preceeds`. Use `threat::1.1` and `precedes`.
+
+## Objective
+
+```yaml title="objects/objectives/stolen-ci-key-in-use.yaml"
+name: Stolen CI key in use
+metadata:
+  # as above, with schema: objective::1.0
+objective:
+  priority: High
+  type: Threat
+  description: See a build key used by someone who is not the build.
+  composition:
+    strategy: Independent
+    description: One signal is enough. Build keys are only used from the build network.
+  threats:
+    - 00000000-0000-4000-8001-000000000001
+  signals:
+    - name: Secrets read from outside CI
+      uuid: 00000000-0000-4000-8099-000000000001
+      description: A build key reads secrets from an address the build never uses.
+      severity: High
+      methodology: Behavioural
+      entities:
+        - Cloud::Account
+        - Network::IP Address
+      data:
+        availability: Complete
+        requirements: CloudTrail management events
+```
+
+A **signal** is one piece of evidence. `composition` says how the signals work together. Each signal has its own UUID, so a rule can point at one signal instead of the whole objective.
+
+Two objectives can share a signal: see [Reusing signals](./reusing-signals.md).
+
+## Rule
+
+```yaml title="objects/rules/ci-key-used-outside-ci.yaml"
+name: CI key used outside CI
+metadata:
+  # as above, with schema: rule::1.0
+description: A key that belongs to the build reads secrets from outside the build network.
 status: STAGING
 severity: High
-techniques: [T1059]
-detection_model: 00000000-0000-4000-8002-000000000001   # ← the objective above
+techniques: [T1555.006]
+detection_model: 00000000-0000-4000-8002-000000000001
 response:
   alert_severity: High
 configurations:
   sentinel:
     enabled: true
-    name: Sentinel KQL Rule
     status: STAGING
     query: |
-      SecurityEvent
-      | where EventID == 4688
-      | take 1
-    scheduling:
-      frequency: PT1H
-      lookback: PT2H
-    alert:
-      title: Sentinel KQL Rule
-      suppression: false
-    grouping:
-      event: SingleAlert
-      alert:
-        enabled: false
+      AWSCloudTrail
+      | where EventName == "GetSecretValue"
+      # the rest of the query, and the Sentinel settings
 ```
 
-## Chaining
+- `detection_model` is the UUID of the objective, or of one of its signals.
+- `configurations` has one block for each platform the rule deploys to. Each [platform's page](./platforms.md) shows its fields.
+- `status` in a block decides which run deploys it, and where: see [Statuses, strategies and tenants](./statuses-and-strategies.md).
 
-Objects reference each other by UUID. References point **rule → objective → threat**; detection **coverage** flows the other way.
+The [tutorial](../tutorial.md) has all three files in full.
 
-```mermaid
-flowchart LR
-  subgraph refs [References point this way]
-    direction LR
-    Rule -->|detection_model| Objective
-    Objective -->|objective.threats| Threat
-  end
-  Threat -. "is covered by" .-> Objective
-  Objective -. "is implemented by" .-> Rule
-```
+## Anti-patterns to avoid
 
-Inspect the graph without reading YAML by hand:
+| Mistake | What happens |
+|---------|--------------|
+| A UUID copied from another file | `duplicate_id`. Let [`opentide new`](../../cli/new.md) write it |
+| A reference to an object that was deleted or mistyped | `invalid_ref` |
+| A threat chained to itself | `validate` refuses it |
+| A rule with no objective | It deploys, but nobody can say which threat it answers |
+| A threat that no objective names | It is valid, and a gap in your coverage |
 
-```bash
-opentide info                      # summary of objects and their links
-opentide --json info --technique T1059 coverage   # coverage for one ATT&CK technique
-```
+## Related
 
-```python
-# MCP equivalent
-get_chaining(uuid="00000000-0000-4000-8002-000000000001")
-```
-
-Cross-object reference and chaining checks run as part of full [validation](../../cli/validate.md).
-
-### Anti-patterns to avoid
-
-<Callout type="warn">
-The validator catches these, but designing against them keeps your graph healthy.
-</Callout>
-
-- **Orphan rule** — a rule whose `detection_model` points at no existing objective (or omits it when your policy requires one). It deploys, but nobody can say what threat it addresses.
-- **Dangling reference** — an `objective.threats` UUID that no threat file defines. Usually a typo or a deleted object.
-- **Duplicate UUID** — two objects sharing a UUID. Uniqueness is enforced; regenerate UUIDs, never hand-copy them.
-- **Circular chain** — a threat whose `chaining` links to itself, which `validate` refuses. A link holds `vector`, `relation` and an optional `description`: `validate` refuses a key one or two letters away from `vector` or `relation` (`vectr`) and suggests the right one, and warns about a link missing `vector` or `relation` and about any other key, which opentide does not read. Keep the references a DAG: threat ← objective ← rule.
-- **Coverage island** — a threat that no objective covers. Valid, but it is a visible gap in your coverage report — often intentional, sometimes a to-do.
-
-## Typed Python access
-
-The same objects are available programmatically through a [`Workspace`](../../sdk/workspace.md), each as its row of the catalogue (UUID, name, path, techniques, platforms):
-
-```python
-from opentide import Workspace
-
-ws = Workspace.open(".")
-rules = {row["uuid"]: row for row in ws.rules()}
-rule = rules["00000000-0000-4000-8003-000000000001"]
-objectives = ws.objectives()
-threats = ws.threats()
-```
-
-Rules loaded through the registry expose delegation methods: `validate()`, `validate_query(platform)`, `deploy()`, and `document()`. See [SDK models](../../sdk/models.md).
-
-## Generated artifacts
-
-After `opentide generate`:
-
-| Artifact | Location |
-|----------|----------|
-| JSON Schema | `.opentide/schemas/{family}.{major}.{minor}.schema.json` |
-| Template | `.opentide/templates/{family}.{major}.{minor}.template.yaml` |
-| IDE router | `.opentide/schemas/opentide.schema.json` |
-
-## Further reading
-
-- [Schema revision](./schema-revision.md) — `metadata.schema` vs `metadata.version`.
-- [Platform block schemas](./platforms.md#platform-block-schemas) — links to the field specs, which list every required and optional key.
-- [Tutorial](../tutorial.md) — author this exact chain yourself, end to end.
-- Normative specs: [Threat](/docs/specifications/specs/objects/threat-1.0/) · [Objective](/docs/specifications/specs/objects/objective-1.0/) · [Rule](/docs/specifications/specs/objects/rule-1.0/) · [Metadata](/docs/specifications/specs/metadata/).
+- [Your first detection](../tutorial.md)
+- [Schema revision](./schema-revision.md)
+- [Glossary](./glossary.md)
+- The full field lists: [threat](/docs/specifications/specs/objects/threat-1.0/), [objective](/docs/specifications/specs/objects/objective-1.0/), [rule](/docs/specifications/specs/objects/rule-1.0/), [metadata](/docs/specifications/specs/metadata/)

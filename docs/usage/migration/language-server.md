@@ -24,7 +24,7 @@ It is the same server, with the same languages, language ids, diagnostics, setti
 
 The `opentide-lsp` binary ships for Linux and macOS, not Windows. On Windows, use `opentide lsp start`.
 
-There is no musl build. On Alpine, run `cargo install opentide-lsp`, or install opentide from source ([Installation](../installation.md#the-analysis-engine-and-the-language-server)).
+There is no musl build. On Alpine, run `cargo install opentide-lsp`, or install opentide from source ([Installation](../installation.md#alpine-and-other-systems-without-a-wheel)).
 
 ## Update your editor
 

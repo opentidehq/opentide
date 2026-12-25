@@ -30,7 +30,7 @@ If some object files fail to load, the last line starts with `!`. Run [`opentide
 
 ```bash
 opentide info rules
-opentide info --technique T1059 coverage
+opentide info --technique T1555.006 coverage
 opentide info catalog
 opentide info vocab surface
 ```
@@ -57,18 +57,18 @@ opentide info vocab surface
 You need both the `coverage` word and `--technique`, in any order. `--technique` alone shows no coverage.
 
 ```bash
-opentide --json info --technique T1059 coverage
+opentide --json info --technique T1555.006 coverage
 ```
 
-```json output-of="opentide --json info --technique T1059 coverage"
+```json output-of="opentide --json info --technique T1555.006 coverage"
 {
   "coverage": {
-    "technique": "T1059",
+    "technique": "T1555.006",
     "rules": ["..."],
     "count": 1,
     "own": ["..."],
     "inherited": [],
-    "matched_techniques": ["T1059"],
+    "matched_techniques": ["T1555.006"],
     "rule_coverage": ["..."]
   }
 }
@@ -79,7 +79,7 @@ A rule covers a technique in one of two ways:
 - **Own:** the rule lists it in `techniques`. This is the stronger claim.
 - **Inherited:** it comes from the objective or signal in `detection_model`. If that objective lists none, it comes from the objective's threats.
 
-`T1059` also matches its sub-techniques, such as `T1059.001`. A sub-technique does not match its parent. Case does not matter.
+A technique also matches its sub-techniques: `T1555` finds rules on `T1555.006`. A sub-technique does not match its parent. Case does not matter.
 
 The MCP [`coverage`](../mcp/tools.md#coverage) tool, the [TUI](./tui.md), generated docs and exports count the same way.
 

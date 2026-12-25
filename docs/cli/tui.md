@@ -61,13 +61,13 @@ The UI checks each file as your editor's [`opentide lsp start`](./lsp.md#lsp-sta
 
 ```text illustrative
 Language server
-✗ 1  on line 61  · n next finding, p previous
+✗ 1  on line 31  · n next finding, p previous
 
 Last validate run
 Not validated yet: press v to run opentide validate.
 
- 60      query: |
- 61 ✗      SecurityEvent | wher EventID == 4688
+ 30        | summarize Reads = count() by UserIdentityUserName, SourceIpAddress
+ 31 ✗      | wher Reads > 3
          ╰─ error[kql_unknown_operator]: unknown tabular operator 'wher' · help: did you mean 'where'?
 ```
 
@@ -86,7 +86,7 @@ If the query engine does not load, the status line says how to reinstall it, and
 
 A rule covers a technique it lists in `techniques`, or one it inherits from its objective or that objective's threats. A technique also counts the rules on its sub-techniques.
 
-A row with `0` rules is a gap. `Enter` opens the first rule. The counts match `opentide info coverage --technique T1059`.
+A row with `0` rules is a gap. `Enter` opens the first rule. The counts match `opentide info coverage --technique T1555.006`.
 
 ## Visibility
 

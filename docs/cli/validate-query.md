@@ -85,13 +85,13 @@ A rejected query shows where the problem is. This sample is illustrative:
 
 ```text illustrative
 error[kql_unknown_operator]: unknown tabular operator 'wher'
-   ╭─▶ objects/rules/sentinel-kql-rule.yaml:31:23
+   ╭─▶ objects/rules/ci-key-used-outside-ci.yaml:31:9
    │
-30 │     query: |
-31 │       SecurityEvent | wher EventID == 4688
-   │                       ━━━━━━━━━━━━━━━━━━━━
+30 │       | summarize Reads = count() by UserIdentityUserName, SourceIpAddress
+31 │       | wher Reads > 3
+   │         ━━━━━━━━━━━━━━
    │
-   ╰─ help: did you mean 'where'?
+   ╰─ help: did you mean "where"?
 
 ✗ 1 error in 1 file · 3 queries checked
 → opentide explain kql_unknown_operator · how to fix it

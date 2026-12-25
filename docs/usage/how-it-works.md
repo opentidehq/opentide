@@ -1,103 +1,63 @@
 ---
 title: How opentide works
-description: The end-to-end opentide lifecycle — from authoring objects to deploying and documenting detections in CI.
+description: From a file in your repository to an alert on your platform, step by step.
 ---
 
 # How opentide works
 
-This page is the mental model. Everything else in the docs is a detail of one of these steps. Read it once and the CLI, SDK, and MCP surfaces will make sense.
-
-## The lifecycle
-
-opentide turns a repository of detection **objects** into validated, deployed, and documented detections. The engine sits between your YAML and your platforms.
+Your detections are YAML files in a Git repository. opentide checks them, sends them to your security platforms, and tells you when a platform no longer holds what the repository says.
 
 ```mermaid
-flowchart TD
-  author["Author objects<br/>threats · objectives · rules (YAML)"] --> generate
-  generate["opentide generate<br/>schemas · templates · router · indexes"] --> validate
-  validate["opentide validate<br/>schema · UUID · uniqueness · chaining · query syntax"] --> deploy
-  deploy["opentide deploy<br/>per-platform, staging → production"] --> document
-  document["opentide generate docs<br/>wiki pages + Mermaid coverage"]
-  validate -.->|blocks merge| ci["CI/CD gate"]
-  ci --> deploy
+flowchart LR
+  write["Write"] --> check["Check"]
+  check --> review["Review"]
+  review --> deploy["Deploy"]
+  deploy --> watch["Watch"]
+  watch --> write
 ```
 
-## The pieces
+## Three kinds of file
 
-| Concept | What it is | Where it lives |
-|---------|-----------|----------------|
-| **Objects** | Threats, objectives, and rules — the detection content you author | `objects/{threats,objectives,rules}/*.yaml` |
-| **Specifications** | The normative contract every object must satisfy | [opentide.org/docs/specifications](/docs/specifications/) |
-| **Generated artifacts** | JSON Schemas, templates, IDE router, indexes derived from specs + objects | `.opentide/schemas/`, `.opentide/templates/` |
-| **Configuration** | Client overrides: enabled platforms, credentials, tenant strategies, promotion | `.opentide/configurations/` |
-| **Platforms** | The SIEM/EDR targets you deploy to and (sometimes) validate against | plugin registry, see [Platforms](./concepts/platforms.md) |
+| File | The question it answers | Example |
+|------|-------------------------|---------|
+| **Threat** | What do we defend against? | Secrets read with a stolen cloud key |
+| **Objective** | What do we want to see? | A build key used by someone who is not the build |
+| **Rule** | How do we see it, on which platform? | A KQL query for Microsoft Sentinel |
+
+A rule names its objective, and an objective names its threats. That is how opentide can tell you which threats have no rule, and why a rule exists. You can start with rules alone and add the rest later. See the [object model](./concepts/object-model.md).
 
 ## The steps
 
-<Steps>
+### Write
 
-<Step>
+[`opentide new`](../cli/new.md) starts a file for you. Your editor completes field names and shows mistakes as you type, in the YAML and in the query inside it. An agent can write the file too: it gets the same checks through the [CLI or the MCP server](./workflows/agentic-setup.md).
 
-### Author
+### Check
 
-You write **objects** as YAML in `objects/`. A [threat](./concepts/object-model.md) describes what you defend against, an [objective](./concepts/object-model.md) describes a detection goal and its signals, and a [rule](./concepts/object-model.md) is the deployable detection with per-platform queries. Objects reference each other by UUID to form a coverage graph.
+[`opentide validate`](../cli/validate.md) reads every file, the links between them and every query. It understands each platform's query language, so a typo in a KQL or SPL query fails on your machine, before a tenant sees it. With credentials, it can also ask the tenant itself.
 
-</Step>
+[`opentide backtest`](../cli/backtest.md) goes further: it runs a rule over past data and counts the alerts it would have raised.
 
-<Step>
+### Review
 
-### Generate
-
-`opentide generate` compiles the specs and your objects into the scaffolding your repo needs: JSON Schemas per object family, authoring templates from the Tide models' fields, an IDE schema router that validates YAML in your editor, and lookup indexes. Generated files are deterministic and safe to commit. See [`generate`](../cli/generate.md).
-
-</Step>
-
-<Step>
-
-### Validate
-
-`opentide validate` checks every object against its declared schema, verifies UUID format and uniqueness, resolves cross-object references (no orphans, no dangling links), and — for [supported platforms](./concepts/platforms.md) — checks query syntax. Errors exit `1`. Warnings alone exit `0` unless you pass `--strict` (exit `1`). See [`validate`](../cli/validate.md) and [Exit codes](../cli/exit-codes.md).
-
-</Step>
-
-<Step>
+A change is a pull request. The [pipeline](./workflows/ci-cd.md) that `opentide setup ci` writes runs the checks, and deploys the rule to a staging tenant. A person reads the result and merges.
 
 ### Deploy
 
-`opentide deploy --strategy PREVIEW` or `--strategy RELEASE` pushes the changed rules whose status maps to that strategy to the tenants that accept it. Rules are typically previewed from a pull request first, then released and **promoted** on merge. See [Statuses, strategies and tenants](./concepts/statuses-and-strategies.md). Use `--dry-run` to preview. See [`deploy`](../cli/deploy.md) and [Configuration](./configuration.md).
+After the merge, the pipeline runs [`opentide deploy`](../cli/deploy.md) for production. A rule's **status** decides where it goes: with the default settings, a `STAGING` rule deploys from pull requests, and a merge promotes it to `PRODUCTION`. See [statuses, strategies and tenants](./concepts/statuses-and-strategies.md).
 
-</Step>
+### Watch
 
-<Step>
+[`opentide drift`](../cli/drift.md) compares each tenant with the repository, every night if you want. It reports a rule that someone edited or deleted in the console.
 
-### Document
+## What opentide does not do
 
-`opentide generate docs` renders human-readable wiki pages for every object, with Mermaid diagrams for chaining and ATT&CK coverage. This is how the rest of the org sees what your detections do. See [`generate docs`](../cli/generate.md).
+- It does not store or search your logs. Your platforms do.
+- It does not need a server. It runs on your machine and in your CI.
+- It never merges a change.
 
-</Step>
+## Next steps
 
-</Steps>
-
-## Three interfaces, one engine
-
-The same operations are available three ways. Pick per task — see [Choosing an interface](./choosing-an-interface.md).
-
-| Interface | Best for | Reference |
-|-----------|----------|-----------|
-| **CLI** (`opentide`) | Humans, CI pipelines, scripts | [CLI](../cli/index.md) |
-| **SDK** (`from opentide import Workspace`) | Embedding in Python tools and tests | [SDK](../sdk/index.md) |
-| **MCP** (`opentide mcp start`) | AI agents in editors | [MCP](../mcp/index.md) |
-
-## Where generation and deployment differ
-
-A common point of confusion:
-
-- **`generate`** produces *framework scaffolding* (schemas, templates, router) inside `.opentide/`. Run it after upgrading opentide or changing schema revisions.
-- **`generate docs`** produces *human wiki pages* from your loaded objects. Run it after content changes.
-- **`deploy`** pushes *rules to platforms*. It reads objects; it does not regenerate scaffolding.
-
-## Next
-
-- [Object model](./concepts/object-model.md) — a close look at threats, objectives, and rules.
-- [Installation](./installation.md) then [Repository setup](./repository-setup.md) — get a repo on disk.
-- [Tutorial](./tutorial.md) — do the whole lifecycle once, end to end.
+- [Quickstart](./quickstart.md): try it in five minutes.
+- [Your first detection](./tutorial.md): write all three files for one attack.
+- [Why opentide](./why-opentide.md): the problems it is made for.

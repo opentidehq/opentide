@@ -86,7 +86,7 @@ A fix edit replaces the text from (`line`, `column`) up to (`end_line`, `end_col
 
 ### The loop for an agent
 
-1. Search what exists: `opentide --json info coverage --technique T1059`.
+1. Search what exists: `opentide --json info coverage --technique T1555.006`.
 2. Draft from `.opentide/templates/`.
 3. Run `opentide --json validate --file <file>` until `ok` is `true`.
 4. Preview: `opentide --json deploy --dry-run --strategy PREVIEW --all`.
