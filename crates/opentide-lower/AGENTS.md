@@ -20,6 +20,7 @@ schemas and definitions are given to it, never fetched.
 | `clock` | ghost only: a time or a duration that a module writes is read back as the same |
 | `indexed` | ghost only: what Elasticsearch finds for a literal beside a field, for Kibana KQL, Lucene and EQL |
 | `pattern` | a pattern with `*` as a test of a whole value, proved |
+| `glob` | the same with `*` and `?`, in any letter case, proved |
 | `words` | the text of every option's word; the words are `opentide-semantics`'s own types |
 | `profile` | a language's profile, read from TOML: the ten answers, the open values, and a row for each operator and function, whose expression is JSON with holes |
 | `session` | one lowering at work: named plans, places, expansions, and what the query's tree says must be kept |
