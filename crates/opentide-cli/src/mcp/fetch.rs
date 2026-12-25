@@ -692,4 +692,44 @@ mod tests {
         bridge.begin(None);
         assert!(bridge.state().current.is_none());
     }
+
+    #[test]
+    fn a_line_that_is_not_json_reaches_the_server_and_cancels_nothing() {
+        let bridge = Bridge::new(
+            std::io::Cursor::new(b"cancel 7 please\n".to_vec()),
+            Written::default(),
+        );
+        bridge.begin(Some(NumberOrString::Number(7)));
+        assert!(bridge.pump());
+        assert!(!bridge.state().cancelled);
+        assert_eq!(bridge.next_line(), Some(b"cancel 7 please\n".to_vec()));
+    }
+
+    /// A client that stopped reading.
+    struct Closed;
+
+    impl Write for Closed {
+        fn write(&mut self, _data: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_request_that_cannot_be_written_ends_the_session() {
+        let ping = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n".to_vec();
+        let bridge = Bridge::new(std::io::Cursor::new(ping), Closed);
+        let fetcher = bridge.fetcher();
+        let _request = fetcher.ask(params());
+        assert_eq!(bridge.next_line(), None);
+    }
+
+    #[test]
+    fn a_bridge_is_named_without_what_it_carries() {
+        let bridge = Bridge::new(std::io::empty(), Written::default());
+        assert_eq!(format!("{bridge:?}"), "Bridge { .. }");
+    }
 }

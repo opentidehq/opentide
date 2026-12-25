@@ -454,4 +454,34 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), KEEP_CRASH_LOGS);
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn an_errors_causes_are_its_trace() {
+        #[derive(Debug)]
+        struct Step(&'static str, Option<Box<Step>>);
+        impl std::fmt::Display for Step {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(self.0)
+            }
+        }
+        impl std::error::Error for Step {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                self.1
+                    .as_deref()
+                    .map(|step| step as &(dyn std::error::Error + 'static))
+            }
+        }
+        let root = Step("disk full", None);
+        let error = Step(
+            "cannot save",
+            Some(Box::new(Step("cannot write", Some(Box::new(root))))),
+        );
+        let internal = Internal::from_error(&error);
+        assert_eq!(internal.kind, "Step");
+        assert_eq!(internal.message, "cannot save");
+        assert_eq!(
+            internal.trace,
+            "caused by: cannot write\ncaused by: disk full\n"
+        );
+    }
 }

@@ -90,3 +90,36 @@ fn framework_binary_colours_a_pipe_as_the_environment_asks() {
         (false, false)
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_version_line_that_cannot_be_written_exits_1_and_says_why_unless_the_reader_left() {
+    let run = |stdout: std::process::Stdio| {
+        Command::new(env!("CARGO_BIN_EXE_opentide-cli"))
+            .arg("--version")
+            .env_clear()
+            .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|path| ("LLVM_PROFILE_FILE", path)))
+            .stdout(stdout)
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+            .wait_with_output()
+            .unwrap()
+    };
+    let full = std::fs::File::options()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let out = run(full.into());
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "error: the version could not be written: No space left on device (os error 28)\n"
+    );
+
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let out = run(writer.into());
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(String::from_utf8(out.stderr).unwrap(), "");
+}

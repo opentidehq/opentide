@@ -283,4 +283,33 @@ mod tests {
             "staging(Some(false))"
         );
     }
+
+    #[test]
+    fn toggles_are_equal_when_they_say_the_same() {
+        assert_eq!(Toggle::<Staging>::new(Some(true)), Toggle::new(Some(true)));
+        assert_ne!(Toggle::<Staging>::new(Some(true)), Toggle::new(Some(false)));
+    }
+
+    #[test]
+    fn a_flag_that_is_not_a_switch_is_an_error_naming_it() {
+        let matches = clap::Command::new("x")
+            .arg(clap::Arg::new(Staging::ON).long("on"))
+            .get_matches_from(["x", "--on", "yes"]);
+        let error = Toggle::<Staging>::from_arg_matches(&matches).unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
+        let message = error.to_string();
+        assert!(
+            message.starts_with(&format!("error: {}: ", Staging::ON)),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn an_update_takes_what_the_new_line_says() {
+        let command = Toggle::<Staging>::augment_args_for_update(clap::Command::new("x"));
+        let matches = command.get_matches_from(["x".to_owned(), format!("--{}", Staging::ON_LONG)]);
+        let mut toggle = Toggle::<Staging>::new(Some(false));
+        toggle.update_from_arg_matches(&matches).unwrap();
+        assert_eq!(toggle.get(), Some(true));
+    }
 }

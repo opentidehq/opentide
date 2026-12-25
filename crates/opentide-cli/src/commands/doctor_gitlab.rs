@@ -536,4 +536,31 @@ pub(crate) mod tests {
         let error = fetch(url, "glpat-secret", &environment, None).unwrap_err();
         assert!(!error.contains("glpat-secret"), "{error}");
     }
+
+    /// `-`, `_` and `.` are written as they are; every other byte that is not
+    /// a letter or a digit is percent-encoded, a multi-byte character byte by
+    /// byte.
+    #[test]
+    fn a_project_path_is_percent_encoded_as_the_api_reads_it() {
+        let project = project_of(Some("git@host.example:g/p.git"), Some("a-b_c.d/é x?"));
+        assert_eq!(project.unwrap().id, "a-b_c.d%2F%C3%A9%20x%3F");
+    }
+
+    /// A GitLab on another host is asked through `--proxy`: the stand-in
+    /// proxy is sent the tunnel request, never the token.
+    #[test]
+    fn a_gitlab_on_another_host_is_asked_through_the_proxy() {
+        let (port, asked) = serve("403 Forbidden", "");
+        let proxy = format!("http://127.0.0.1:{port}");
+        let url = "https://gitlab.invalid/api/v4/projects/7/resource_groups/opentide-production";
+        let environment = Environment::default();
+        let error = fetch(url, "glpat-secret", &environment, Some(&proxy)).unwrap_err();
+        assert!(!error.contains("glpat-secret"), "{error}");
+        let request = asked.join().unwrap();
+        assert!(
+            request.starts_with("CONNECT gitlab.invalid:443 HTTP/1.1\r\n"),
+            "{request}"
+        );
+        assert!(!request.contains("glpat-secret"), "{request}");
+    }
 }

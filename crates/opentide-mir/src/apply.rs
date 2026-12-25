@@ -21,6 +21,7 @@ use opentide_semantics::nodes::{self, merged as formal_merged};
 use opentide_semantics::reading::each_row_same;
 use opentide_semantics::words::PastApply;
 
+use crate::budget::Budget;
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
 #[cfg(verus_keep_ghost)]
@@ -44,11 +45,10 @@ use crate::rows::{lemma_no_rows, rows_give, to_table};
 use crate::scope::bound_of;
 use crate::scope::{Bound, Here, Scope};
 use crate::size::{hold_line, hold_lines};
-use crate::some_groups::add_ids;
 use crate::stirred::row_set;
 #[cfg(verus_keep_ghost)]
 use crate::stirred::to_row;
-use crate::table::{Line, same_ids, same_line};
+use crate::table::{Line, same_line};
 #[cfg(verus_keep_ghost)]
 use crate::table::{line_of, lines_of};
 #[cfg(verus_keep_ghost)]
@@ -220,9 +220,12 @@ proof fn lemma_apply(f: World, p: Plan, table: Table, s: Sees)
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     ensures
-        lines_of(r@) == joined_to(line_of(*line), lines_of(found@)),
+        match r {
+            Ok(r) => lines_of(r@) == joined_to(line_of(*line), lines_of(found@)),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
 )]
-fn all_joined(line: &Line, found: &Vec<Line>) -> Vec<Line> {
+fn all_joined(line: &Line, found: &Vec<Line>, budget: &Budget) -> Result<Vec<Line>, Ended> {
     let mut out: Vec<Line> = Vec::with_capacity(found.len());
     let mut i: usize = 0;
     proof_decl! { let ghost all = joined_to(line_of(*line), lines_of(found@)); }
@@ -236,8 +239,7 @@ fn all_joined(line: &Line, found: &Vec<Line>) -> Vec<Line> {
     ))]
     while i < found.len() {
         proof! { assert(lines_of(found@)[i as int] == line_of(found@[i as int])); }
-        let mut behind = same_ids(&line.behind);
-        add_ids(&mut behind, &found[i].behind);
+        let behind = line.behind.with(&found[i].behind, budget)?;
         out.push(Line {
             row: merged(&line.row, &found[i].row),
             behind,
@@ -245,7 +247,7 @@ fn all_joined(line: &Line, found: &Vec<Line>) -> Vec<Line> {
         i += 1;
     }
     proof! { assert(lines_of(out@) =~= all); }
-    out
+    Ok(out)
 }
 
 /// What the inner plan makes of a row.
@@ -336,7 +338,7 @@ fn apply_row(w: &Here<'_>, p: &Plan, line: &Line, at: Scope<'_>) -> Result<Vec<L
     }
     hold_line(w.budget, line, found.len())?;
     hold_lines(w.budget, &found)?;
-    Ok(all_joined(line, &found))
+    all_joined(line, &found, w.budget)
 }
 
 /// What the inner plan makes of the rows with these numbers.
