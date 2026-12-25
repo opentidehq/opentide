@@ -24,7 +24,9 @@ schemas and definitions are given to it, never fetched.
 | `glob` | the same with `*` and `?`, in any letter case, proved |
 | `words` | the text of every option's word; the words are `opentide-semantics`'s own types |
 | `profile` | a language's profile, read from TOML: the ten answers, the open values, and a row for each operator and function, whose expression is JSON with holes |
+| `fill` | the holes of a row's expression, filled, proved: each argument stands where the row asks for it (`filling`), or a large one is written once (`once`) |
 | `session` | one lowering at work: named plans, places, expansions, and what the query's tree says must be kept |
+| `unread` | a part whose regular expression a module does not read becomes a box, and nothing else changes, proved |
 | `seal` | the last step, proved: no module leaves the crate unless it keeps the query |
 
 A language is a module of its own on these (`kql` is the first, #4518; `spl`, #4519), with its data
@@ -88,6 +90,13 @@ read the modules in them.
 - A plan node says which members it writes (`made::nodes::is_node`), and `made::nodes` has a lemma for
   each kind that turns them into the plan the definition reads (`lemma_group_says`, …). Its conditions
   are the names of keys, so the proof that calls it takes them letter by letter (`letters!`).
+- A lowering writes a query's regular expression as it is and ends with `Session::finish_boxing`, which
+  makes a box of the part where the pattern is not read (`specs/mir.md`, "Regular expressions") and
+  names the pattern in `Lowered::unread`. A theorem about the whole module holds as it stands where
+  that is empty, and else of the plans with those parts as boxes (`unread::boxed_all`).
+- A row's lowering has the contract of `Row::fill`: its expression with the arguments in its holes, or
+  one large argument written once, as the element of a list of one (`fill::once`). A language's proof
+  that uses a row states what the row means of any argument, and so covers both.
 - A language's proof (#5237) says that its predicate is true exactly when the query's meaning holds
   (`told::true_when`), of every row and environment. The meaning is `spec` functions over the
   language's plain tree, in a file of its own. It is written from the profile's answers and never from

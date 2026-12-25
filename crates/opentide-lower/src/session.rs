@@ -24,6 +24,9 @@ use crate::made::{lemma_json, lemma_module, lemma_there, members_of, module_says
 use crate::mend::mended;
 use crate::profile::Profile;
 use crate::seal::{Broken, Connective, Guide, Outline, Shape, seal};
+use crate::unread::boxing;
+#[cfg(verus_keep_ghost)]
+use crate::unread::{boxed, boxed_all};
 use crate::words::BoxRows;
 
 /// How deep a plan may nest before the rest of it gets a plan of its own. A
@@ -57,6 +60,9 @@ pub struct Lowered {
     /// Whether the module is the draft that the lowering made, as it made it:
     /// what is proved of a lowering is said of such a module.
     pub as_drafted: bool,
+    /// Regular expressions of the query that a module does not read: the first of
+    /// each part that has one, which is a box.
+    pub unread: Vec<String>,
 }
 
 impl Lowered {
@@ -359,7 +365,66 @@ pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
 }
 
 } // verus!
-    /// The module, checked against the query.
+    /// The module of a language whose queries hold regular expressions, checked
+    /// against the query: a part with a pattern that a module does not read is a
+    /// box.
+    ///
+    /// # Errors
+    ///
+    /// When the text is too long to say places in.
+    #[verus_spec(r =>
+        ensures
+            r matches Ok(it) ==> it.as_drafted ==> module_says(
+                it.module@,
+                boxed_all(self.named().push(("main"@, main.formal()))),
+            ),
+            r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> module_says(
+                it.module@,
+                self.named().push(("main"@, main.formal())),
+            ),
+            r matches Ok(it) ==> it.as_drafted ==> it.left_out@ == self.set_aside(),
+    )]
+    pub fn finish_boxing(self, main: Plan) -> Result<Lowered, Refused> {
+        let mut unread = Vec::new();
+        let mut of = self;
+        proof_decl! { let ghost before = of.named(); }
+        proof_decl! { let ghost last = ("main"@, main.formal()); }
+        let plans = of.plans;
+        let mut all: Vec<(String, Json)> = Vec::with_capacity(plans.len());
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                iter.seq() == plans@,
+                before == members_of(plans@),
+                all@.len() == iter.index(),
+                forall|k: int| 0 <= k < all@.len() ==> (#[trigger] all@[k]).0@ == before[k].0
+                    && json(all@[k].1) == boxed(before[k].1),
+                unread@.len() == 0 ==>
+                    forall|k: int| 0 <= k < all@.len() ==> json((#[trigger] all@[k]).1) == before[k].1,
+        ))]
+        for (name, plan) in plans {
+            proof! {
+                assert(before[iter.index() as int].0 == name@);
+                assert(before[iter.index() as int].1 == json(plan));
+            }
+            let plan = boxing(plan, &mut unread);
+            all.push((name, plan));
+        }
+        let main = Plan::from_json(boxing(main.json(), &mut unread));
+        proof! {
+            let after = members_of(all@).push(("main"@, main.formal()));
+            assert(after =~= boxed_all(before.push(last)));
+            assert(unread@.len() == 0 ==> after =~= before.push(last));
+        }
+        of.plans = all;
+        match of.finish(main) {
+            Ok(it) => Ok(Lowered { unread, ..it }),
+            Err(why) => Err(why),
+        }
+    }
+
+    /// The module, checked against the query. It is for a language whose regular
+    /// expressions are all its lowering's own; the others call
+    /// [`Self::finish_boxing`].
     ///
     /// # Errors
     ///
@@ -403,6 +468,7 @@ pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
                     gave_up: None,
                     mended: Vec::new(),
                     as_drafted: true,
+                    unread: Vec::new(),
                 })
             }
             Err(broken) => match redrawn(&broken, &kept, self.profile, self.text, &self.outline) {
@@ -412,6 +478,7 @@ pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
                     gave_up: None,
                     mended,
                     as_drafted: false,
+                    unread: Vec::new(),
                 }),
                 None => whole(self.profile, self.text, said(&broken, self.text)),
             },
@@ -589,6 +656,7 @@ pub fn whole(profile: &'static Profile, query: &str, because: String) -> Result<
             gave_up: Some(because),
             mended: Vec::new(),
             as_drafted: false,
+            unread: Vec::new(),
         }),
         None => Err(Refused::Long),
     }

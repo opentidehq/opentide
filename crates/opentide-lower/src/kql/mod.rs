@@ -157,7 +157,7 @@ pub fn lower_for(source: &str, dialect: Dialect, reads: &[&str]) -> Result<Lower
     let table = kql.tabular(&body, &env);
     let table = Kql::unordered(table);
     kql.unused();
-    kql.s.finish(table.plan)
+    kql.s.finish_boxing(table.plan)
 }
 
 /// How deep the tree of a query may be. The parser counts brackets, and not the

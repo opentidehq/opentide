@@ -1890,3 +1890,107 @@ fn generate_docs_writes_the_pages_of_very_long_names() {
         );
     }
 }
+
+/// On a merge request the change set is the request's diff, so a file only
+/// changed in the work tree gets no shard.
+#[test]
+fn inflight_on_a_merge_request_reads_the_requests_diff() {
+    if !has_git() {
+        return;
+    }
+    let scratch = folders_root();
+    let ws = std::fs::canonicalize(scratch.path()).unwrap().join("ws");
+    let rules = feature_branch(&ws);
+    let head = || {
+        let run = std::process::Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&ws)
+            .env_remove("GIT_DIR")
+            .output()
+            .unwrap();
+        String::from_utf8(run.stdout).unwrap().trim().to_owned()
+    };
+    let base = head();
+    let change = |path: &Path| {
+        let text = std::fs::read_to_string(path).unwrap();
+        std::fs::write(path, format!("{text}\n# changed\n")).unwrap();
+    };
+    change(&rules[0]);
+    std::fs::write(ws.join("notes.yaml"), "a: 1\n").unwrap();
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "change"]);
+    let request = head();
+    change(&rules[1]);
+    let (code, stdout) = run_json_with(
+        &ws,
+        &["generate", "inflight"],
+        &[
+            ("CI", "true"),
+            ("CI_PIPELINE_SOURCE", "merge_request_event"),
+            ("CI_MERGE_REQUEST_DIFF_BASE_SHA", &base),
+            ("CI_COMMIT_SHA", &request),
+        ],
+    );
+    assert_eq!(code, 0, "{stdout}");
+    let shards: Vec<serde_json::Value> = std::fs::read_dir(ws.join(".opentide/inflight"))
+        .unwrap()
+        .map(|entry| {
+            serde_json::from_slice(&std::fs::read(entry.unwrap().path()).unwrap()).unwrap()
+        })
+        .collect();
+    assert_eq!(shards.len(), 1, "{stdout}");
+    assert_eq!(
+        shards[0]["object"]["metadata"]["uuid"],
+        object_json(&rules[0])["metadata"]["uuid"]
+    );
+}
+
+/// A CVE the instance has no EPSS score for has an empty cell and no note that
+/// the lookup failed.
+#[test]
+fn docs_show_a_cve_without_an_epss_score() {
+    use wiremock::matchers::path;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(MockServer::start());
+    let answers = [
+        (
+            "/api/vulnerability/CVE-2020-0001",
+            serde_json::json!({"dataType": "CVE_RECORD", "cveMetadata": {
+                "cveId": "CVE-2020-0001", "state": "PUBLISHED", "datePublished": "2020-01-02"}}),
+        ),
+        ("/api/epss/CVE-2020-0001", serde_json::json!({"data": []})),
+    ];
+    for (route, body) in answers {
+        runtime.block_on(
+            Mock::given(path(route))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .expect(1)
+                .mount(&server),
+        );
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = std::fs::canonicalize(scratch.path()).unwrap().join("ws");
+    fixture("tide-corpus", &ws);
+    let threat = ws.join("objects/threats/threat-0001-simulated-actor.yaml");
+    let mut text = std::fs::read_to_string(&threat).unwrap();
+    text.push_str("  cve:\n    - CVE-2020-0001\n");
+    std::fs::write(&threat, text).unwrap();
+    std::fs::write(
+        ws.join(".opentide/configurations/documentation.toml"),
+        format!("[cve]\nbase_url = \"{}\"\n", server.uri()),
+    )
+    .unwrap();
+    let (code, stdout) = run_at(&ws, &["--json", "generate", "docs", "threats"]);
+    assert_eq!(code, 0, "{stdout}");
+    let page = std::fs::read_to_string(ws.join("docs/threats/simulated-actor.md")).unwrap();
+    assert!(
+        page.contains(&format!(
+            "| [CVE-2020-0001]({CVE_PAGES}CVE-2020-0001) | PUBLISHED | - | - | - | 2020-01-02 |\n"
+        )),
+        "{page}"
+    );
+    assert!(!page.contains("returned no EPSS score"), "{page}");
+    runtime.block_on(server.verify());
+}

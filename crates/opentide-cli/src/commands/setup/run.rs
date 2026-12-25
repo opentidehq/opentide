@@ -1937,4 +1937,926 @@ mod tests {
             .collect();
         assert!(!actions.iter().any(|a| a == "create"), "{actions:?}");
     }
+
+    use super::super::wizard::tests::{Reply, Script};
+    use super::super::wizard::{Answer, Prompter, Screen, Stop};
+    use crate::commands::skills::tests::Catalogue;
+
+    fn words(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    fn failure_code(report: &Report) -> &str {
+        &report.outcome.failure.as_ref().unwrap().code
+    }
+
+    #[test]
+    fn a_target_the_command_cannot_take_is_refused_under_its_name() {
+        let env = crate::env::Env::default();
+        let cx = context(&env, Path::new("/w"));
+        let cases = [
+            (
+                Paths {
+                    both: true,
+                    ..Paths::default()
+                },
+                "Pass the repository path once: use --path/-C or the positional PATH, not both.",
+            ),
+            (
+                Paths {
+                    group_only: words(&["--ai", "--mcp"]),
+                    ..Paths::default()
+                },
+                "--ai, --mcp configure `opentide setup` itself and would be ignored by `opentide setup env`.",
+            ),
+            (
+                Paths {
+                    group: Some("a".into()),
+                    own: Some("b".into()),
+                    ..Paths::default()
+                },
+                "Pass the repository path once: a and b name different targets.",
+            ),
+        ];
+        for (paths, message) in cases {
+            let report = subcommand(&Step::Env, &paths, true, false, &cx);
+            assert_eq!(report.outcome.message, message);
+            assert_eq!(report.outcome.command, "setup env");
+            assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+            let skills = skills(&SkillsArgs::default(), &paths, &cx);
+            assert_eq!(skills.outcome.command, "setup skills", "{message}");
+        }
+    }
+
+    #[test]
+    fn a_step_with_nothing_chosen_is_a_usage_error() {
+        let env = crate::env::Env::default();
+        let cx = context(&env, Path::new("/w"));
+        let platforms = subcommand(
+            &Step::Platforms(Vec::new()),
+            &Paths::default(),
+            true,
+            false,
+            &cx,
+        );
+        assert_eq!(
+            platforms.outcome.message,
+            "Choose at least one platform flag (e.g. --sentinel --splunk)"
+        );
+        assert_eq!(platforms.outcome.command, "setup platforms");
+        for (yes, plan) in [(true, false), (false, true)] {
+            let mcp = subcommand(&Step::Mcp(Vec::new()), &Paths::default(), yes, plan, &cx);
+            assert_eq!(
+                mcp.outcome.message,
+                "Choose at least one MCP host (--vscode, --cursor, --claude-code, --claude-desktop, --generic)"
+            );
+            assert_eq!(failure_code(&mcp), code::USAGE_MISSING_OPTION);
+            assert_eq!(mcp.outcome.exit_code, ExitCode::Usage);
+        }
+    }
+
+    /// Where no question can be asked, the flags that answer are named.
+    #[test]
+    fn a_wizard_nobody_can_answer_names_the_flags_instead() {
+        let repo = || Step::Repo(files::RepoOptions::default());
+        let cases = [
+            (
+                Mode::Json,
+                Vec::new(),
+                repo(),
+                "--json cannot drive the interactive wizard. Run 'opentide setup repo' with --yes and explicit flags (--name, --platform). Or drop --json to use the wizard.",
+            ),
+            (
+                Mode::Json,
+                Vec::new(),
+                Step::Mcp(Vec::new()),
+                "--json cannot drive the interactive wizard. Run 'opentide setup mcp' with --yes and explicit flags (--vscode, --cursor, --claude-code, --claude-desktop). Or drop --json to use the wizard.",
+            ),
+            (
+                Mode::Agent,
+                vec![("CLAUDECODE", "1")],
+                repo(),
+                "Interactive setup does not prompt in a coding agent (claudecode). Run 'opentide setup repo' with --yes and explicit flags (--name, --platform).",
+            ),
+            (
+                Mode::Agent,
+                Vec::new(),
+                Step::Mcp(Vec::new()),
+                "Interactive setup does not prompt in agent output mode. Run 'opentide setup mcp' with --yes and explicit flags (--vscode, --cursor, --claude-code, --claude-desktop).",
+            ),
+        ];
+        for (mode, vars, step, message) in cases {
+            let env = crate::env::Env::from_pairs(vars);
+            let mut cx = context(&env, Path::new("/w"));
+            cx.mode = mode;
+            let report = subcommand(&step, &Paths::default(), false, false, &cx);
+            assert_eq!(report.outcome.message, message);
+            assert_eq!(failure_code(&report), super::super::USAGE_NEEDS_INPUT);
+        }
+    }
+
+    #[test]
+    fn a_planned_step_lists_its_files_or_says_why_it_cannot() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = crate::env::Env::default();
+        let cx = context(&env, dir.path());
+        let planned = subcommand(&Step::Env, &Paths::default(), false, true, &cx);
+        assert_eq!(
+            files_of(&planned),
+            [
+                ("env".into(), ".env.example".into(), "create".into()),
+                ("env".into(), ".gitignore".into(), "create".into()),
+            ]
+        );
+        assert!(!dir.path().join(".env.example").exists());
+
+        std::fs::write(dir.path().join(".gitignore"), b"\xff").unwrap();
+        let refused = subcommand(&Step::Env, &Paths::default(), false, true, &cx);
+        assert_eq!(refused.outcome.command, "setup env");
+        assert_eq!(refused.outcome.exit_code, ExitCode::Failure);
+        assert!(
+            refused.outcome.message.contains(".gitignore"),
+            "{}",
+            refused.outcome.message
+        );
+        // The whole setup stops at the same file.
+        let group = group(
+            &GroupArgs {
+                env: true,
+                yes: true,
+                ..GroupArgs::default()
+            },
+            &cx,
+        );
+        assert_eq!(group.outcome.command, "setup");
+        assert_eq!(group.outcome.message, refused.outcome.message);
+        assert_eq!(group.outcome.exit_code, ExitCode::Failure);
+    }
+
+    /// A terminal that stops working at the first question.
+    struct Broken;
+
+    impl Prompter for Broken {
+        fn text(&mut self, _: &str, _: &str, _: Option<&str>) -> Answer<String> {
+            Err(Stop::Failed("no terminal".into()))
+        }
+        fn confirm(&mut self, _: &str, _: bool) -> Answer<bool> {
+            Err(Stop::Failed("no terminal".into()))
+        }
+        fn select(&mut self, _: &str, _: &[&str], _: usize) -> Answer<usize> {
+            Err(Stop::Failed("no terminal".into()))
+        }
+        fn checkbox(&mut self, _: &str, _: &[&str], _: &[usize], _: bool) -> Answer<Vec<usize>> {
+            Err(Stop::Failed("no terminal".into()))
+        }
+    }
+
+    /// `run` with a screen whose text is returned beside its report.
+    fn on_screen(run: impl FnOnce(&mut Screen<'_>) -> Report) -> (Report, String) {
+        let mut out = Vec::new();
+        let mut screen = Screen {
+            out: &mut out,
+            console: crate::commands::Terminal::plain(Mode::Plain).stdout,
+            mode: Mode::Plain,
+            version: "9.9.9",
+        };
+        let report = run(&mut screen);
+        (report, String::from_utf8(out).unwrap())
+    }
+
+    /// The `repo` or `mcp` wizard over `root`, answered by `prompter`: the
+    /// report and whether the run was interrupted.
+    fn ask(kind: Wizard, prompter: &mut dyn Prompter, root: &Path) -> (Report, bool) {
+        let env = crate::env::Env::default();
+        let mut cx = context(&env, root);
+        cx.mode = Mode::Plain;
+        let (report, _) =
+            on_screen(|screen| interactive("setup x", kind, prompter, screen, Path::new("."), &cx));
+        (report, cx.interrupt.requested())
+    }
+
+    #[test]
+    fn a_wizard_stopped_declined_or_broken_writes_nothing_and_says_which() {
+        let name = || Reply::Text(None);
+        let repo_declined = vec![
+            name(),
+            name(),
+            name(),
+            Reply::Checkbox(Some(vec![0])),
+            Reply::Confirm(Some(false)),
+        ];
+        let mcp_declined = vec![Reply::Checkbox(Some(vec![1])), Reply::Confirm(Some(false))];
+        let cases = [
+            (
+                Wizard::Repo,
+                repo_declined,
+                "Repository setup cancelled",
+                false,
+            ),
+            (Wizard::Mcp, mcp_declined, "MCP setup cancelled", false),
+            (Wizard::Repo, vec![Reply::CtrlC], "interrupted", true),
+            (Wizard::Mcp, vec![Reply::CtrlC], "interrupted", true),
+        ];
+        for (kind, answers, message, interrupted) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let (report, was) = ask(kind, &mut Script::new(answers), dir.path());
+            assert_eq!(report.outcome.message, message, "{kind:?}");
+            assert_eq!(report.outcome.status, Status::Skipped, "{kind:?}");
+            assert_eq!(was, interrupted, "{kind:?} {message}");
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        }
+        for kind in [Wizard::Setup, Wizard::Repo, Wizard::Mcp] {
+            let dir = tempfile::tempdir().unwrap();
+            let (report, was) = ask(kind, &mut Broken, dir.path());
+            assert_eq!(report.outcome.message, "no terminal", "{kind:?}");
+            assert_eq!(report.outcome.command, "setup x");
+            assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{kind:?}");
+            assert!(!was);
+        }
+    }
+
+    #[test]
+    fn a_wizard_that_is_confirmed_runs_its_step() {
+        let name = || Reply::Text(None);
+        let cases = [
+            (
+                Wizard::Repo,
+                vec![
+                    Reply::Text(Some("Mine")),
+                    name(),
+                    name(),
+                    Reply::Checkbox(Some(vec![0])),
+                    Reply::Confirm(None),
+                ],
+                "README.md",
+            ),
+            (
+                Wizard::Mcp,
+                vec![Reply::Checkbox(Some(vec![1])), Reply::Confirm(None)],
+                ".cursor/mcp.json",
+            ),
+        ];
+        for (kind, answers, written) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let (report, _) = ask(kind, &mut Script::new(answers), dir.path());
+            assert_eq!(report.outcome.exit_code, ExitCode::Success, "{kind:?}");
+            assert!(dir.path().join(written).is_file(), "{kind:?}");
+        }
+    }
+
+    /// A skills catalogue listing `fancy-skill`, none of whose files are
+    /// there; the starter skills come with the package.
+    fn skills_catalogue() -> Catalogue {
+        Catalogue::serving(&[(
+            "/opentidehq/skills/main/manifest.json",
+            200,
+            r#"{"skills": [{"slug": "fancy-skill", "name": "Fancy", "description": "Remote"}]}"#,
+        )])
+    }
+
+    /// The `setup skills` wizard over a new folder under `dir`: the report,
+    /// what it printed, whether it was interrupted and whether it wrote.
+    fn ask_skills(
+        given: &install::Options,
+        answers: Vec<Reply>,
+        dir: &Path,
+        env: &crate::env::Env,
+    ) -> (Report, String, bool, bool) {
+        let root = dir.join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut cx = context(env, &root);
+        cx.mode = Mode::Plain;
+        let mut script = Script::new(answers);
+        let (report, printed) = on_screen(|screen| {
+            with_catalogue(&cx, |catalogue| {
+                interactive_skills(given, &root, &mut script, screen, &cx, catalogue)
+            })
+        });
+        let wrote = std::fs::read_dir(&root).unwrap().count() > 0;
+        (report, printed, cx.interrupt.requested(), wrote)
+    }
+
+    /// The generic agent environment, the third offered.
+    fn generic() -> Reply {
+        Reply::Checkbox(Some(vec![2]))
+    }
+
+    #[test]
+    fn the_skills_wizard_writes_only_once_confirmed() {
+        let dir = tempfile::tempdir().unwrap();
+        let served = skills_catalogue();
+        let given = install::Options::default();
+        let (declined, printed, interrupted, wrote) = ask_skills(
+            &given,
+            vec![generic(), Reply::Confirm(Some(false))],
+            dir.path(),
+            &served.env,
+        );
+        assert_eq!(declined.outcome.message, "Agent skills setup cancelled");
+        assert!(
+            printed.contains("Agent environments: generic\n"),
+            "{printed}"
+        );
+        assert!(!interrupted && !wrote);
+        for answers in [vec![Reply::CtrlC], vec![generic(), Reply::CtrlC]] {
+            let (stopped, _, interrupted, wrote) =
+                ask_skills(&given, answers, dir.path(), &served.env);
+            assert_eq!(stopped.outcome.message, "interrupted");
+            assert!(interrupted && !wrote);
+        }
+        let (installed, _, _, wrote) = ask_skills(
+            &given,
+            vec![generic(), Reply::Confirm(None)],
+            dir.path(),
+            &served.env,
+        );
+        assert_eq!(installed.outcome.exit_code, ExitCode::Success);
+        assert!(wrote && dir.path().join("repo/AGENTS.md").is_file());
+    }
+
+    #[test]
+    fn the_skills_wizard_stops_before_asking_to_install_what_it_cannot_fetch() {
+        let dir = tempfile::tempdir().unwrap();
+        let served = skills_catalogue();
+        let given = install::Options {
+            slugs: words(&["fancy-skill"]),
+            ..install::Options::default()
+        };
+        let (report, printed, _, wrote) =
+            ask_skills(&given, vec![generic()], dir.path(), &served.env);
+        assert_eq!(
+            report.outcome.message,
+            "Agent skills unavailable: fancy-skill"
+        );
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        assert!(printed.is_empty() && !wrote, "{printed}");
+
+        let gone = Catalogue::serving(&[]);
+        let (report, _, _, wrote) = ask_skills(&given, vec![generic()], dir.path(), &gone.env);
+        assert!(
+            report
+                .outcome
+                .message
+                .starts_with("Could not fetch skills catalogue"),
+            "{}",
+            report.outcome.message
+        );
+        assert!(!wrote);
+    }
+
+    /// The whole-setup wizard checks the skills can be fetched before it
+    /// shows the plan.
+    #[test]
+    fn the_setup_wizard_installs_the_skills_it_found_it_can_fetch() {
+        let dir = tempfile::tempdir().unwrap();
+        let served = skills_catalogue();
+        let root = dir.path();
+        let mut cx = context(&served.env, root);
+        cx.mode = Mode::Plain;
+        let name = || Reply::Text(None);
+        let mut script = Script::new(vec![
+            name(),
+            name(),
+            name(),
+            Reply::Checkbox(Some(vec![0])),
+            Reply::Select(None),
+            Reply::Confirm(None),
+            Reply::Confirm(Some(true)),
+            generic(),
+            Reply::Confirm(None),
+        ]);
+        let (report, _) = on_screen(|screen| {
+            interactive(
+                "setup",
+                Wizard::Setup,
+                &mut script,
+                screen,
+                Path::new("."),
+                &cx,
+            )
+        });
+        assert_eq!(report.outcome.exit_code, ExitCode::Success);
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        assert!(
+            root.join(".agents/skills/detection-engineering/SKILL.md")
+                .is_file()
+        );
+    }
+
+    /// `setup vscode --no-generate` over a repository without templates
+    /// keeps the rest it wrote and fails, planned or not.
+    #[test]
+    fn snippets_without_templates_fail_the_vscode_step() {
+        for plan in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let env = crate::env::Env::default();
+            let cx = context(&env, dir.path());
+            let options = super::super::vscode::Options {
+                settings: true,
+                snippets: true,
+                generate: false,
+                merge: true,
+                mcp: false,
+            };
+            let report = subcommand(&Step::Vscode(options), &Paths::default(), false, plan, &cx);
+            assert_eq!(report.outcome.exit_code, ExitCode::Failure, "plan {plan}");
+            assert_eq!(report.outcome.status, Status::Failed, "plan {plan}");
+            assert_eq!(
+                report.outcome.message,
+                "VS Code snippets were not generated (no templates in .opentide/templates)"
+            );
+            assert_eq!(dir.path().join(".vscode/extensions.json").is_file(), !plan);
+        }
+    }
+
+    #[test]
+    fn the_wizard_offers_promotion_as_the_repository_has_it() {
+        let env = crate::env::Env::default();
+        for (table, promoting) in [
+            (None, true),
+            (Some("[promotion]\nenabled = false\n"), false),
+            (Some("[promotion]\nenabled = \"no\"\n"), true),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            if let Some(table) = table {
+                let config = dir.path().join(".opentide/configurations");
+                std::fs::create_dir_all(&config).unwrap();
+                std::fs::write(config.join("deployment.toml"), table).unwrap();
+            }
+            let cx = context(&env, dir.path());
+            assert_eq!(promotion_enabled(dir.path(), &cx), promoting, "{table:?}");
+        }
+    }
+
+    #[test]
+    fn every_ci_flag_given_without_a_pipeline_is_named() {
+        let args = GroupArgs {
+            default_branch: Some("main".into()),
+            staging: false,
+            inflight: false,
+            sharing: true,
+            lint_changed: true,
+            explorer_pages: true,
+            variable_group: words(&["g"]),
+            app_token: Some(true),
+            prune: Some(false),
+            exclusions: Some(true),
+            python_version: "3.13".into(),
+            ..GroupArgs::default()
+        };
+        assert_eq!(
+            ignored_ci_flags(&args),
+            [
+                "CI flags --default-branch, --no-staging, --no-inflight, --sharing, --lint-changed, --explorer-pages, --variable-group, --app-token, --no-prune, --exclusions, --python-version were ignored because no CI platform was selected. Re-run with --ci github, --ci gitlab, or --ci azure."
+            ]
+        );
+    }
+
+    /// `setup` in `cwd` with `args`, offline.
+    fn set_up(cwd: &Path, args: GroupArgs) -> Report {
+        let env = crate::env::Env::from_pairs([
+            ("HTTPS_PROXY", "http://[proxy"),
+            ("HTTP_PROXY", "http://[proxy"),
+        ]);
+        let cx = context(&env, cwd);
+        group(
+            &GroupArgs {
+                path: ".".into(),
+                python_version: "3.12".into(),
+                ..args
+            },
+            &cx,
+        )
+    }
+
+    #[test]
+    fn a_promotion_flag_without_a_pipeline_is_written_on_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = ".opentide/configurations/deployment.toml";
+        for plan in [true, false] {
+            let report = set_up(
+                dir.path(),
+                GroupArgs {
+                    promotion: Some(false),
+                    plan,
+                    yes: true,
+                    env: true,
+                    ..GroupArgs::default()
+                },
+            );
+            assert_eq!(report.outcome.exit_code, ExitCode::Success);
+            let listed = files_of(&report);
+            assert_eq!(listed[0].0, "promotion", "{listed:?}");
+            assert_eq!(dir.path().join(file).is_file(), !plan);
+            if !plan {
+                let Some(Json::Array(steps)) = report.outcome.data.get("steps") else {
+                    panic!("{:?}", report.outcome.data);
+                };
+                assert_eq!(
+                    steps[0].get("path"),
+                    Some(&Json::str(files::shown(&resolved(
+                        dir.path(),
+                        Path::new(".")
+                    ))))
+                );
+            }
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(file)).unwrap(),
+            "[promotion]\nenabled = false\n"
+        );
+    }
+
+    /// The catalogue out of reach costs only the skills.
+    #[test]
+    fn skills_that_cannot_be_fetched_are_a_warning_and_the_rest_is_set_up() {
+        let dir = tempfile::tempdir().unwrap();
+        for plan in [true, false] {
+            let report = set_up(
+                dir.path(),
+                GroupArgs {
+                    skills: words(&["generic"]),
+                    env: true,
+                    plan,
+                    yes: true,
+                    ..GroupArgs::default()
+                },
+            );
+            assert_eq!(report.outcome.exit_code, ExitCode::Success);
+            assert!(
+                report.warnings.iter().any(|warning| warning
+                    .starts_with("Agent skills skipped: Could not fetch skills catalogue")),
+                "{:?}",
+                report.warnings
+            );
+            assert_eq!(dir.path().join(".env.example").is_file(), !plan);
+            if plan {
+                let Some(Json::Array(steps)) = report.outcome.data.get("steps") else {
+                    panic!("{:?}", report.outcome.data);
+                };
+                let names: Vec<Option<&Json>> = steps.iter().map(|step| step.get("step")).collect();
+                assert_eq!(names, [Some(&Json::str("env")), Some(&Json::str("skills"))]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_generator_that_fails_fails_setup_and_vscode_setup_alike() {
+        for plan in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let config = dir.path().join(".opentide/configurations");
+            std::fs::create_dir_all(&config).unwrap();
+            std::fs::write(config.join("lint.toml"), "nonsense = 1\n").unwrap();
+            let report = set_up(
+                dir.path(),
+                GroupArgs {
+                    vscode_setup: true,
+                    env: true,
+                    plan,
+                    yes: true,
+                    ..GroupArgs::default()
+                },
+            );
+            assert_eq!(report.outcome.exit_code, ExitCode::Failure, "plan {plan}");
+            assert_eq!(report.outcome.status, Status::Failed, "plan {plan}");
+            assert!(
+                report.outcome.message.contains("unknown check(s)"),
+                "{}",
+                report.outcome.message
+            );
+            assert_eq!(dir.path().join(".env.example").is_file(), !plan);
+            let env = crate::env::Env::default();
+            let alone = subcommand(
+                &Step::Vscode(super::super::vscode::Options::all()),
+                &Paths::default(),
+                false,
+                plan,
+                &context(&env, dir.path()),
+            );
+            assert_eq!(alone.outcome.command, "setup vscode");
+            assert_eq!(alone.outcome.message, report.outcome.message);
+        }
+    }
+
+    /// Claude Desktop's file is the user's own: not writing it is a warning,
+    /// and nothing asks for a restart of the app.
+    #[test]
+    fn a_claude_desktop_file_that_cannot_be_written_is_skipped_with_a_warning() {
+        let generic = "Copy opentide.mcp.json into your editor MCP settings or run opentide setup mcp with a specific host flag.";
+        for (other, written, advice) in [
+            ("cursor", ".cursor/mcp.json", None),
+            ("generic", "opentide.mcp.json", Some(Json::str(generic))),
+        ] {
+            skips_claude_desktop(other, written, advice.as_ref());
+        }
+    }
+
+    fn skips_claude_desktop(other: &str, written: &str, advice: Option<&Json>) {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::write(&home, "a file, not a folder").unwrap();
+        let env = crate::env::Env::from_pairs([
+            ("HOME", home.to_string_lossy().into_owned()),
+            ("USERPROFILE", home.to_string_lossy().into_owned()),
+            (
+                "APPDATA",
+                home.join("roaming").to_string_lossy().into_owned(),
+            ),
+        ]);
+        let root = dir.path().join("repo");
+        std::fs::create_dir(&root).unwrap();
+        let cx = context(&env, &root);
+        let report = subcommand(
+            &Step::Mcp(words(&["claude-desktop", other])),
+            &Paths::default(),
+            true,
+            false,
+            &cx,
+        );
+        assert_eq!(report.outcome.exit_code, ExitCode::Success);
+        let Some(Json::Array(skipped)) = report.outcome.data.get("skipped") else {
+            panic!("{:?}", report.outcome.data);
+        };
+        let [Json::Str(skipped)] = skipped.as_slice() else {
+            panic!("{skipped:?}");
+        };
+        assert!(skipped.ends_with("claude_desktop_config.json"), "{skipped}");
+        assert_eq!(
+            report.outcome.data.get("files"),
+            Some(&Json::Array(vec![Json::str(written)]))
+        );
+        assert_eq!(report.outcome.data.get("claude_desktop_config"), None);
+        assert_eq!(report.outcome.data.get("advice"), advice);
+        let prefix = format!("Could not write {skipped} (");
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|warning| warning.starts_with(&prefix)
+                    && warning.ends_with("); add the opentide server to it by hand.")),
+            "{:?}",
+            report.warnings
+        );
+    }
+
+    /// The text of the report's body, one line a row.
+    fn body(report: &Report) -> Vec<String> {
+        let mut rows = Vec::new();
+        for block in &report.body {
+            let crate::commands::Block::Lines(lines) = block else {
+                panic!("{block:?}");
+            };
+            rows.extend(lines.iter().map(Text::as_plain));
+        }
+        rows
+    }
+
+    #[test]
+    fn a_write_an_agent_cannot_confirm_asks_for_yes() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = crate::env::Env::default();
+        let mut cx = context(&env, dir.path());
+        cx.mode = Mode::Agent;
+        let args = SkillsArgs {
+            options: install::Options {
+                targets: vec![install::Target::Generic],
+                ..install::Options::default()
+            },
+            ..SkillsArgs::default()
+        };
+        for report in [
+            subcommand(&Step::Env, &Paths::default(), false, false, &cx),
+            skills(&args, &Paths::default(), &cx),
+        ] {
+            assert_eq!(
+                report.outcome.message,
+                "Interactive setup does not prompt in agent output mode. Add --yes to confirm this write."
+            );
+            assert_eq!(failure_code(&report), super::super::USAGE_NEEDS_INPUT);
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn the_skills_wizard_is_refused_where_nobody_can_answer_it() {
+        let env = crate::env::Env::default();
+        let mut cx = context(&env, Path::new("/w"));
+        let json = skills(&SkillsArgs::default(), &Paths::default(), &cx);
+        assert_eq!(
+            json.outcome.message,
+            "--json cannot drive the interactive wizard. Run 'opentide setup skills' with --yes and explicit flags (--claude-code, --cursor, --generic, --github-copilot, --install, --all). Or drop --json to use the wizard."
+        );
+        cx.mode = Mode::Agent;
+        let agent = skills(&SkillsArgs::default(), &Paths::default(), &cx);
+        assert_eq!(failure_code(&agent), super::super::USAGE_NEEDS_INPUT);
+        assert!(
+            agent
+                .outcome
+                .message
+                .starts_with("Interactive setup does not prompt in agent output mode."),
+            "{}",
+            agent.outcome.message
+        );
+    }
+
+    #[test]
+    fn a_broken_terminal_fails_the_skills_wizard() {
+        let env = crate::env::Env::default();
+        let cx = context(&env, Path::new("/w"));
+        let (report, _) = on_screen(|screen| {
+            with_catalogue(&cx, |catalogue| {
+                let given = install::Options::default();
+                interactive_skills(&given, cx.cwd, &mut Broken, screen, &cx, catalogue)
+            })
+        });
+        assert_eq!(report.outcome.message, "no terminal");
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+    }
+
+    /// `setup skills --generic` in `root`, planned or not.
+    fn install_generic(root: &Path, env: &crate::env::Env, plan: bool) -> Report {
+        let args = SkillsArgs {
+            options: install::Options {
+                targets: vec![install::Target::Generic],
+                ..install::Options::default()
+            },
+            yes: true,
+            plan,
+        };
+        skills(&args, &Paths::default(), &context(env, root))
+    }
+
+    #[test]
+    fn a_skills_install_or_plan_that_cannot_go_through_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        // No catalogue: the plan says so.
+        let gone = Catalogue::serving(&[]);
+        let planned = install_generic(dir.path(), &gone.env, true);
+        assert_eq!(planned.outcome.command, "setup skills");
+        assert_eq!(planned.outcome.exit_code, ExitCode::Failure);
+        assert!(
+            planned
+                .outcome
+                .message
+                .starts_with("Could not fetch skills catalogue"),
+            "{}",
+            planned.outcome.message
+        );
+        // A file where the skills' folder goes: they cannot be written.
+        std::fs::write(dir.path().join(".agents"), "a file").unwrap();
+        let served = skills_catalogue();
+        let written = install_generic(dir.path(), &served.env, false);
+        assert_eq!(written.outcome.command, "setup skills");
+        assert_eq!(written.outcome.exit_code, ExitCode::Failure);
+        assert!(
+            written.outcome.message.contains(".agents"),
+            "{}",
+            written.outcome.message
+        );
+    }
+
+    /// A step that cannot read or write a file fails naming it.
+    #[test]
+    fn a_step_that_cannot_read_or_write_fails_naming_the_file() {
+        type Obstruct = fn(&Path);
+        let env = crate::env::Env::default();
+        let cases: [(Obstruct, &str); 2] = [
+            (
+                |root| std::fs::write(root.join(".gitignore"), b"\xff").unwrap(),
+                ".gitignore",
+            ),
+            (
+                |root| std::fs::create_dir(root.join(".env.example")).unwrap(),
+                ".env.example",
+            ),
+        ];
+        for (obstruct, named) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            obstruct(dir.path());
+            let cx = context(&env, dir.path());
+            let report = subcommand(&Step::Env, &Paths::default(), true, false, &cx);
+            assert_eq!(report.outcome.command, "setup env");
+            assert_eq!(report.outcome.exit_code, ExitCode::Failure, "{named}");
+            assert!(
+                report.outcome.message.contains(named),
+                "{}",
+                report.outcome.message
+            );
+        }
+        // `setup vscode` writes its settings into `.vscode/`.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".vscode"), "a file").unwrap();
+        let options = super::super::vscode::Options {
+            settings: true,
+            snippets: false,
+            generate: false,
+            merge: true,
+            mcp: false,
+        };
+        let cx = context(&env, dir.path());
+        let report = subcommand(&Step::Vscode(options), &Paths::default(), true, false, &cx);
+        assert_eq!(report.outcome.command, "setup vscode");
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        assert!(
+            report.outcome.message.contains(".vscode"),
+            "{}",
+            report.outcome.message
+        );
+    }
+
+    /// A plan lists Claude Desktop's file by its own path, written or left.
+    #[test]
+    fn a_plan_lists_a_file_outside_the_repository_by_its_absolute_path() {
+        for (existing, action) in [(None, "create"), (Some(&b"\xff"[..]), "skip")] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = dir.path().join("home");
+            let env = crate::env::Env::from_pairs([
+                ("HOME", home.to_string_lossy().into_owned()),
+                ("USERPROFILE", home.to_string_lossy().into_owned()),
+                ("APPDATA", home.to_string_lossy().into_owned()),
+            ]);
+            let os = super::super::desktop::Os::current();
+            let config =
+                super::super::desktop::config_path(os, &env, Some(home.as_path())).unwrap();
+            if let Some(bytes) = existing {
+                std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+                std::fs::write(&config, bytes).unwrap();
+            }
+            let root = dir.path().join("repo");
+            std::fs::create_dir(&root).unwrap();
+            let report = subcommand(
+                &Step::Mcp(words(&["claude-desktop"])),
+                &Paths::default(),
+                false,
+                true,
+                &context(&env, &root),
+            );
+            assert_eq!(
+                files_of(&report),
+                [("mcp".into(), files::shown(&config), action.into())]
+            );
+        }
+    }
+
+    #[test]
+    fn a_step_with_nothing_to_write_says_so_in_the_plan() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = crate::env::Env::from_pairs([("HTTPS_PROXY", "http://[proxy")]);
+        let mut cx = context(&env, dir.path());
+        cx.mode = Mode::Plain;
+        let report = group(
+            &GroupArgs {
+                path: ".".into(),
+                skills: words(&["generic"]),
+                plan: true,
+                ..GroupArgs::default()
+            },
+            &cx,
+        );
+        assert_eq!(body(&report), ["skills", "  nothing to write", ""]);
+    }
+
+    /// A second run finds everything there and lists no file.
+    #[test]
+    fn a_run_that_writes_nothing_prints_no_file_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = crate::env::Env::default();
+        let mut cx = context(&env, dir.path());
+        cx.mode = Mode::Plain;
+        let run = || subcommand(&Step::Env, &Paths::default(), true, false, &cx);
+        assert!(!body(&run()).is_empty());
+        let again = run();
+        assert_eq!(again.outcome.exit_code, ExitCode::Success);
+        assert_eq!(body(&again), Vec::<String>::new());
+    }
+
+    /// A repository made away from where the command ran is named by its
+    /// full path, and the next step goes there.
+    #[test]
+    fn a_repository_outside_the_working_folder_is_named_in_full() {
+        let here = tempfile::tempdir().unwrap();
+        let there = tempfile::tempdir().unwrap();
+        let root = resolved(there.path(), Path::new("repo"));
+        let env = crate::env::Env::default();
+        let cx = context(&env, here.path());
+        let report = subcommand(
+            &Step::Repo(files::RepoOptions {
+                name: Some("Mine".into()),
+                ..files::RepoOptions::default()
+            }),
+            &Paths {
+                own: Some(root.to_string_lossy().into_owned()),
+                ..Paths::default()
+            },
+            true,
+            false,
+            &cx,
+        );
+        let shown = root.to_string_lossy().replace('\\', "/");
+        assert_eq!(report.outcome.message, format!("Created Mine in {shown}"));
+        assert_eq!(
+            report.outcome.next_actions[0].command,
+            format!("cd {}", opentide_core::text::shell_word(&shown))
+        );
+    }
 }

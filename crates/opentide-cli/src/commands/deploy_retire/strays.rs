@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use opentide_compile::git::CheckoutFolder;
 use opentide_schema::tree::Value;
 use opentide_workspace::discover::{
     DEBUG_SUFFIXES, MAX_DEPTH, OBJECT_SUFFIXES, is_object_file_name,
@@ -48,7 +49,7 @@ const MAX_ENTRIES: usize = 20_000;
 
 /// Whether *path*, from the git top level, names a file under the rules folder
 /// *folder* that deploy does not read ([`strays`]).
-pub(super) fn is_stray(path: &str, folder: &str) -> bool {
+pub(super) fn is_stray(path: &str, folder: &CheckoutFolder) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     if !named_yaml(name) {
         return false;
@@ -58,6 +59,28 @@ pub(super) fn is_stray(path: &str, folder: &str) -> bool {
     let (top, nested) =
         opentide_compile::git::split_rule_paths(&[format!("{beside}x.yaml")], folder);
     !nested.is_empty() || (!top.is_empty() && !is_object_file_name(name))
+}
+
+/// Whether *path*, from the git top level, names a YAML file that another
+/// workspace of the repository may read as a rule: it is outside this one's
+/// folder (*root*, *own* in the checkout), below a folder in it that is a
+/// workspace too, or in a rules folder spelled as this one's (*spelled*).
+/// Another workspace may name its rules folder as it likes. A rule moved to
+/// another folder of this workspace alone, such as `archive/`, has no file.
+pub(super) fn in_another_workspace(
+    path: &str,
+    (root, own): (&Path, &CheckoutFolder),
+    spelled: &str,
+) -> bool {
+    if !named_yaml(path) {
+        return false;
+    }
+    let Some(below) = own.below(path) else {
+        return true;
+    };
+    let folder = format!("/{}/", spelled.trim_matches('/'));
+    let nested = |at: &Path| !at.as_os_str().is_empty() && root.join(at).join(".opentide").is_dir();
+    format!("/{below}").contains(&folder) || Path::new(below).ancestors().skip(1).any(nested)
 }
 
 /// The strays of *workspace*. A file that names no UUID holds no rule; one

@@ -1470,4 +1470,45 @@ mod tests {
         let sent = sent_with(&cx, &others, &fixes, &staged).unwrap();
         assert!(sent.0.is_empty());
     }
+
+    #[test]
+    fn a_refused_write_back_says_what_the_gate_could_not_do_and_why_nothing_is_blamed() {
+        let verdict = Verdict {
+            error: Some("the copy could not be opened".to_owned()),
+            baseline_failed: true,
+            blame_note: Some("only the first 32 were tried".to_owned()),
+            broke: Vec::new(),
+            ..failed_with(Vec::new())
+        };
+        assert_eq!(
+            invalid_message(&verdict, &[], &[], &[]),
+            "The write-back would fail `opentide validate`. Nothing was written to the \
+             workspace, and no deploy started. the copy could not be opened. The workspace \
+             already fails `opentide validate`, so no finding is blamed. only the first 32 \
+             were tried"
+        );
+    }
+
+    #[test]
+    fn a_refusal_that_names_no_field_says_what_its_code_says() {
+        let rule = finding(drift::RULE, "datadog", "eu", RULE_A, "drifted");
+        let refused = |code: &'static str| write_back::NotExpressible {
+            finding: 0,
+            field: None,
+            code,
+            reason: "/srv/secret/path".to_owned(),
+        };
+        let (code, words) = write_back::CODES[0];
+        let known = refused(code);
+        assert_eq!(
+            refusal_sentence(&rule, &[&known]),
+            format!("not written back: {words}")
+        );
+        // A code with no words of its own is shown as it is.
+        let unknown = refused("something_new");
+        assert_eq!(
+            refusal_sentence(&rule, &[&unknown]),
+            "not written back: something_new"
+        );
+    }
 }

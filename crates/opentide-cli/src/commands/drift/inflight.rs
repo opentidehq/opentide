@@ -337,3 +337,22 @@ pub fn read(
     }
     found
 }
+
+#[cfg(test)]
+mod age_tests {
+    use super::age_days;
+
+    #[test]
+    fn a_time_with_no_offset_or_a_date_alone_is_read_as_utc() {
+        let now: jiff::Timestamp = "2026-01-03T12:00:00Z".parse().unwrap();
+        for (written, days) in [
+            ("2026-01-01T12:00:00Z", Some(2)),
+            ("2026-01-01T12:00:00", Some(2)),
+            ("2026-01-01T13:00:00", Some(1)),
+            ("2026-01-01", Some(2)),
+            ("yesterday", None),
+        ] {
+            assert_eq!(age_days(written, now), days, "{written}");
+        }
+    }
+}

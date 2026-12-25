@@ -378,7 +378,7 @@ pub fn census<'a>(
                 }
             }
             Lowers::Term(template) | Lowers::Test(template) => {
-                if let Some(id) = unnamed_open(profile, template) {
+                if let Some(id) = unnamed_open(profile, template.as_json()) {
                     wrong.push(format!("{of} `{name}`: no open value is `{id}`"));
                 }
                 if let Err(why) = holds(profile, &row.lowers) {

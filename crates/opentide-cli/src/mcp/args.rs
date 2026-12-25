@@ -234,4 +234,18 @@ mod tests {
         assert!(args.integer("f", 0).is_err());
         assert_eq!(args.integer("g", 100).unwrap(), 100);
     }
+
+    #[test]
+    fn every_kind_of_value_has_its_words() {
+        for (value, words) in [
+            (json!(null), "null"),
+            (json!(true), "a boolean"),
+            (json!(1), "a number"),
+            (json!("x"), "a string"),
+            (json!([]), "an array"),
+            (json!({}), "an object"),
+        ] {
+            assert_eq!(kind(&value), words);
+        }
+    }
 }

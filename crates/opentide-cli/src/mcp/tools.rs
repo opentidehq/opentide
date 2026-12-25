@@ -822,6 +822,19 @@ mod tests {
     }
 
     #[test]
+    fn a_diagnostic_without_a_severity_or_a_code_names_no_next_step() {
+        let again = Json::str("again");
+        for diagnostic in [r#"{"code": "x"}"#, r#"{"severity": "error", "code": 7}"#] {
+            let diagnostics = [Json::parse(diagnostic).unwrap()];
+            assert_eq!(
+                validation_next_actions(&diagnostics, again.clone()),
+                Vec::<Json>::new(),
+                "{diagnostic}"
+            );
+        }
+    }
+
+    #[test]
     fn next_actions_explain_the_first_error_then_validate_again() {
         let warning_first = [
             issue("w", "warning", Json::Null),

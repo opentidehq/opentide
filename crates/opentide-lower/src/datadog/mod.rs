@@ -75,7 +75,7 @@ pub fn lower(query: &str, surface: Surface) -> Result<Lowered, Refused> {
     let main = Plan::source(&["events".to_owned()])
         .filter(meets)
         .at(at, &[]);
-    lowering.session.finish(main)
+    lowering.session.finish_boxing(main)
 }
 
 struct Lowering<'q> {

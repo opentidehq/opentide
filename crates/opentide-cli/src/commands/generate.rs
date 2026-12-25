@@ -2294,4 +2294,207 @@ mod tests {
             .filter(|entry| !entry.is_dir())
             .count()
     }
+
+    /// A run over `root`, with the variables `set` alone.
+    fn run_in<T>(root: &Path, set: &[(&str, &str)], with: impl FnOnce(&Context<'_>) -> T) -> T {
+        let env = Env::from_pairs(set.iter().copied());
+        with(&Context {
+            repo: None,
+            env: &env,
+            cwd: root,
+            proxy: None,
+            version: "0.0.0",
+        })
+    }
+
+    fn put(root: &Path, path: &str, text: &str) {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn corpus(path: &str) -> String {
+        let corpus =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/tide_corpus/current");
+        std::fs::read_to_string(corpus.join(path)).unwrap()
+    }
+
+    fn empty_workspace() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("objects")).unwrap();
+        dir
+    }
+
+    const SENTINEL_RULE: &str = "objects/rules/rule-0001-sentinel-kql.yaml";
+
+    /// Only a file that does not parse is `malformed_object_yaml`.
+    #[test]
+    fn an_object_without_a_uuid_is_logged_by_its_own_code() {
+        let dir = empty_workspace();
+        put(dir.path(), "objects/rules/anonymous.yaml", "name: a\n");
+        let report = run_in(dir.path(), &[], |cx| {
+            phases(&["schemas".to_owned()], cx, "0.0.0")
+        });
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        let message = &report.outcome.message;
+        assert!(
+            message.starts_with(
+                "schemas: logged an error: missing_uuid (path=objects/rules/anonymous.yaml, error="
+            ),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_phase_the_engine_does_not_run_fails_by_name() {
+        let dir = empty_workspace();
+        let workspace = run_in(dir.path(), &[], |cx| workspace("generate", cx)).unwrap();
+        let named = ["nope".to_owned(), "vocabs".to_owned()];
+        let run = run_phases(&named, &workspace, dir.path(), "0.0.0", false);
+        assert_eq!(
+            run.failed,
+            Some((
+                "nope".to_owned(),
+                "Unknown generation phase: nope".to_owned()
+            ))
+        );
+        assert_eq!(run.steps.len(), 1, "the phases after it do not run");
+    }
+
+    /// `generate` alone stops at the first phase that cannot run, and says
+    /// which.
+    #[test]
+    fn the_whole_pipeline_names_the_phase_that_stopped_it() {
+        // A configuration no reader of the tenants takes.
+        let dir = empty_workspace();
+        put(
+            dir.path(),
+            ".opentide/configurations/deployment.toml",
+            "[deploymnt]\n",
+        );
+        let report = run_in(dir.path(), &[], |cx| phases(&[], cx, "0.0.0"));
+        assert_eq!(report.outcome.failure.unwrap().code, "unknown_key");
+        assert_eq!(report.outcome.data.get("phase"), Some(&Json::str("docs")));
+        assert!(!dir.path().join("docs").exists());
+
+        // A file where the exports' folder should be.
+        let dir = empty_workspace();
+        put(dir.path(), ".opentide/exports", "");
+        let report = run_in(dir.path(), &[], |cx| phases(&[], cx, "0.0.0"));
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        assert_eq!(
+            report.outcome.data.get("phase"),
+            Some(&Json::str("exports"))
+        );
+        let ran: Vec<&str> = report.steps.iter().map(|step| step.name.as_str()).collect();
+        assert_eq!(ran, ["docs", "exports"]);
+
+        // A file where the schemas' folder should be.
+        let dir = empty_workspace();
+        put(dir.path(), ".opentide/schemas", "");
+        let report = run_in(dir.path(), &[], |cx| phases(&[], cx, "0.0.0"));
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        assert_eq!(
+            report.outcome.data.get("phase"),
+            Some(&Json::str("schemas"))
+        );
+        assert!(
+            report.outcome.message.starts_with("schemas: "),
+            "{}",
+            report.outcome.message
+        );
+    }
+
+    #[test]
+    fn inflight_leaves_out_files_that_are_not_objects_with_an_identifier() {
+        let dir = empty_workspace();
+        put(dir.path(), "objects/rules/list.yaml", "- a\n");
+        put(dir.path(), "objects/rules/anonymous.yaml", "name: a\n");
+        put(dir.path(), SENTINEL_RULE, &corpus(SENTINEL_RULE));
+        let paths = format!("objects/rules/list.yaml,objects/rules/anonymous.yaml,{SENTINEL_RULE}");
+        let report = run_in(dir.path(), &[("INFLIGHT_PATHS", &paths)], inflight_shards);
+        assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+        let shards: Vec<_> = std::fs::read_dir(dir.path().join(".opentide/inflight"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(shards, ["00000000-0000-4000-8003-000000000001.json"]);
+    }
+
+    #[test]
+    fn inflight_counts_every_object_that_does_not_validate() {
+        let dir = empty_workspace();
+        for (name, id) in [("a", 1), ("b", 2)] {
+            put(
+                dir.path(),
+                &format!("objects/rules/{name}.yaml"),
+                &format!(
+                    "name: {name}\nmetadata:\n  uuid: 00000000-0000-4000-8000-00000000000{id}\n  \
+                     schema: rule::1.0\n"
+                ),
+            );
+        }
+        let paths = "objects/rules/a.yaml,objects/rules/b.yaml";
+        let report = run_in(dir.path(), &[("INFLIGHT_PATHS", paths)], inflight_shards);
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        let message = &report.outcome.message;
+        assert!(
+            message.starts_with(
+                "inflight: no shard written: 2 object files do not validate, first: \
+                 objects/rules/a.yaml (00000000-0000-4000-8000-000000000001): "
+            ),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn inflight_of_a_workspace_without_objects_writes_no_shard() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".opentide/configurations")).unwrap();
+        let report = run_in(dir.path(), &[], inflight_shards);
+        assert_eq!(report.outcome.exit_code, ExitCode::Success, "{report:?}");
+        assert!(report.outcome.message.starts_with("Generated 0 files in "));
+    }
+
+    /// A `visibility.toml` that declares nothing is still a declaration: what
+    /// a rule reads is listed as undeclared, and the report says one is there.
+    #[test]
+    fn an_empty_visibility_file_is_present_and_declares_nothing() {
+        let dir = empty_workspace();
+        let report_of = |root: &Path| {
+            let workspace = run_in(root, &[], |cx| workspace("generate", cx)).unwrap();
+            visibility_report(&workspace, workspace.index(), workspace.root())
+        };
+        assert_eq!(
+            report_of(dir.path()).get("present"),
+            Some(&Json::Bool(false))
+        );
+        put(dir.path(), crate::queries::VISIBILITY_CONFIGURATION, "");
+        let report = report_of(dir.path());
+        assert_eq!(report.get("present"), Some(&Json::Bool(true)));
+        assert_eq!(report.get("logsources"), Some(&Json::Array(Vec::new())));
+        assert_eq!(report.get("problem"), Some(&Json::Null));
+    }
+
+    /// The reads are of the rule files as they are now: a rule the workspace
+    /// has no file for reports none.
+    #[test]
+    fn a_rule_without_a_file_to_read_reports_no_dataset() {
+        let dir = empty_workspace();
+        let rule = corpus(SENTINEL_RULE).replace("SecurityEvent", "Nowhere_CL");
+        put(dir.path(), SENTINEL_RULE, &rule);
+        let open = |root: &Path| run_in(root, &[], |cx| workspace("generate", cx)).unwrap();
+        let reads = |workspace: &Workspace, index: &opentide_workspace::Index| {
+            let report = visibility_report(workspace, index, workspace.root());
+            report.get("reads").unwrap().to_compact()
+        };
+        let held = open(dir.path());
+        assert!(reads(&held, held.index()).contains("\"name\":\"Nowhere_CL\""));
+        // An index holding a rule the other workspace has no file of.
+        let other = empty_workspace();
+        assert_eq!(reads(&open(other.path()), held.index()), "[]");
+        // The file went between the index and the report.
+        std::fs::remove_file(dir.path().join(SENTINEL_RULE)).unwrap();
+        assert_eq!(reads(&held, held.index()), "[]");
+    }
 }

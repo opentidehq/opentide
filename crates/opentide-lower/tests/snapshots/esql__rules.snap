@@ -40,3 +40,4 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  box TOP (unsupported)
      1  box _ignored (closed)
      1  box _score (closed)
+     1  box regex (unsupported)

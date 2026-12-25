@@ -252,6 +252,99 @@ mod tests {
         assert!(matches!(other, Err(Error::Language(name)) if name == "yara"));
     }
 
+    /// A pattern that no module reads is a box where it stands, in every
+    /// language whose queries hold one, and the rest of the query stays.
+    #[test]
+    fn an_unread_pattern_is_a_box() {
+        const UNREAD: &str = r"\p{Greek}+";
+        for (language, query, name) in [
+            (
+                "kql",
+                "T | where a == 'k' and b matches regex @'PATTERN'",
+                "regex",
+            ),
+            (
+                "kql",
+                "T | where a == 'k' | extend c = extract(@'PATTERN', 0, b)",
+                "capture",
+            ),
+            (
+                "kql",
+                "T | where a == 'k' | extend c = replace_regex(b, @'PATTERN', 'x')",
+                "replace",
+            ),
+            ("cql", "a=k b=/PATTERN/", "regex"),
+            (
+                "s1ql",
+                "a = 'k' and src.process.name matches '\\\\p{Greek}+'",
+                "regex",
+            ),
+            ("powerquery", "a = 'k' b matches '\\\\p{Greek}+'", "regex"),
+            ("exabeam", "a:\"k\" AND user:RGX(\"PATTERN\")", "regex"),
+            (
+                "yaral",
+                "rule r { meta: a = \"b\" events: $e.metadata.event_type = \"k\" $e.target.hostname = /PATTERN/ condition: $e }",
+                "regex",
+            ),
+            ("spl", "index=main a=k | regex b=\"PATTERN\"", "regex"),
+            (
+                "sigma",
+                "title: a\nlogsource:\n  product: windows\ndetection:\n  s:\n    a: k\n    b|re: 'PATTERN'\n  condition: s\n",
+                "regex",
+            ),
+            (
+                "esql",
+                "FROM logs | WHERE a == \"k\" | EVAL c = REPLACE(b, \"\"\"PATTERN\"\"\", \"x\")",
+                "replace",
+            ),
+            (
+                "esql",
+                "FROM logs | WHERE a == \"k\" AND b RLIKE \"x{2000}y*\"",
+                "regex",
+            ),
+            (
+                "eql",
+                "any where a == \"k\" and b regex \"x{2000}y*\"",
+                "regex",
+            ),
+            ("lucene", "a:k AND b:/x{2000}y*/", "regex"),
+        ] {
+            let query = query.replace("PATTERN", UNREAD);
+            let lowered = lower(language, &query, &Given::default())
+                .unwrap_or_else(|e| panic!("{language}: {e}"));
+            let module = lowered.module.write();
+            assert_eq!(lowered.gave_up, None, "{language}");
+            assert_eq!(lowered.unread.len(), 1, "{language}: {module}");
+            let own = format!("{{\"box\":\"{name}\",\"args\":[");
+            assert!(module.contains(&own), "{language}: {module}");
+            assert!(!module.contains("\"dialect\":"), "{language}: {module}");
+            assert!(module.contains("{\"const\":\"k\""), "{language}: {module}");
+        }
+        let read = lower("kql", "T | where b matches regex 'a+'", &Given::default());
+        assert!(read.is_ok_and(|of| of.unread.is_empty() && of.module.write().contains("re2")));
+        // Two groups of one pattern are two questions.
+        let two = lower(
+            "spl",
+            r#"index=main | rex "(?<a>\p{Greek}+) (?<b>\d+)""#,
+            &Given::default(),
+        );
+        let two = two.map(|of| of.module.write()).unwrap_or_default();
+        for group in ["a", "b"] {
+            let own = format!("[\"group\",{{\"const\":\"{group}\"}}]");
+            assert!(two.contains(&own), "{group}: {two}");
+        }
+        // A constant that looks like a part of a module is a constant.
+        let part = r#"{"call":"capture","pattern":"\\p{Greek}","dialect":"re2","case":"exact"}"#;
+        let value = lower(
+            "kql",
+            &format!("print x = dynamic({part})"),
+            &Given::default(),
+        );
+        assert!(value.is_ok_and(|of| of.unread.is_empty()
+            && of.gave_up.is_none()
+            && of.module.write().contains("\"call\":\"capture\"")));
+    }
+
     #[test]
     fn an_alert_level_is_put_around_a_query() {
         let given = Given {
