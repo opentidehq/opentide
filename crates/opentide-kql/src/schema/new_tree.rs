@@ -22,6 +22,9 @@ use super::{
     merge_union, mismatch_message, primary_type, reshaped, resolve_column, source_schema,
     type_mismatch, unknown_asim_parameter, unknown_column, unknown_value, unquote_name,
 };
+mod removed;
+pub use removed::removing_operator;
+
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken, name_text};
 use crate::syntax_util::{
     legacy_kind, literal_kind, name, simple_call, simple_ident, simple_primary, span, string_value,

@@ -3,7 +3,8 @@
 //!
 //! Datadog compares attribute values with case and has no flag, so a string
 //! that has a letter is refused: `raw` says it, with the case its author
-//! wrote.
+//! wrote. A `-` that starts a value excludes it, so a negative number's is
+//! escaped (`\-1`).
 //!
 //! Verus: out of scope (rule 5): writes each value as Datadog's search syntax reads it, held by the spec's goldens
 
@@ -55,7 +56,11 @@ pub(super) fn predicate(condition: &Condition) -> Result<String, Refusal> {
                         caseless(text)?;
                         Ok(format!("{field}:\"{}\"", escape::write(&QUOTED, text)))
                     }
-                    other => Ok(format!("{field}:{}", super::scalar(other))),
+                    other => {
+                        let number = super::scalar(other);
+                        let sign = if number.starts_with('-') { "\\" } else { "" };
+                        Ok(format!("{field}:{sign}{number}"))
+                    }
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(super::any_of(&parts, " OR "))

@@ -937,4 +937,222 @@ fn an_exabeam_raw_is_one_filter_expression() {
         assert_eq!(fault(raw).map(|(code, _)| code), Some(code), "{raw}");
     }
     assert_eq!(fault("user:\"a\" OR NOT host:null"), None);
+/// Kusto rejects an unknown column in `where`, also on a table whose other
+/// columns opentide does not know (#5016).
+#[test]
+fn kql_refuses_a_column_the_query_removed() {
+    let kql = |base: &str, condition: &str| one_entry(PlatformId::Sentinel, "", base, condition);
+    let account = "{field: Account, is: a}";
+    let found = kql("Custom_CL | summarize c = count() by Computer", account).unwrap_err();
+    assert_eq!(codes_of(Err(found.clone())), ["exclusion_field"]);
+    assert_eq!(
+        found[0].message,
+        "exclusion `a`: `Account` is no column after the query's `summarize`, so KQL would fail \
+         with an unknown column: exclude on a column the query still has, or filter `Account` \
+         in the query before `summarize`"
+    );
+    let listed = kql("SecurityEvent | project Computer, EventID", account).unwrap_err();
+    assert!(
+        listed[0].message.contains("one of `Computer`, `EventID`"),
+        "{}",
+        listed[0].message
+    );
+    for (base, stage) in [
+        ("Custom_CL | project Computer", "`project`"),
+        ("Custom_CL | project Account = Computer, x = Account", ""),
+        ("Custom_CL | project x = Account | take 5", "`project`"),
+        (
+            "Custom_CL | project-away Acc* | where x == 1",
+            "`project-away`",
+        ),
+        ("Custom_CL | project-keep Comp*, x", "`project-keep`"),
+        (
+            "Custom_CL | project-rename User = Account",
+            "`project-rename`",
+        ),
+        (
+            "Custom_CL | summarize dcount(Computer) by bin(TimeGenerated, 1h)",
+            "`summarize`",
+        ),
+        (
+            "Custom_CL | summarize n = dcount(Account) by Computer",
+            "`summarize`",
+        ),
+        ("Custom_CL | distinct Computer", "`distinct`"),
+        ("Custom_CL | count", "`count`"),
+        (
+            "Custom_CL | summarize count() by Computer | extend y = 1",
+            "`summarize`",
+        ),
+        (
+            "let t = Custom_CL | project x; t | where x == 1",
+            "`project`",
+        ),
+        ("(Custom_CL | project x) | where x == 1", "`project`"),
+    ] {
+        let found = kql(base, account);
+        if stage.is_empty() {
+            assert!(found.is_ok(), "{base}: {found:?}");
+            continue;
+        }
+        let found = found.unwrap_err();
+        assert_eq!(found[0].code, "exclusion_field", "{base}");
+        assert!(
+            found[0].message.contains(stage),
+            "{base}: {}",
+            found[0].message
+        );
+    }
+}
+
+/// A column the query still has, or may have, is taken.
+#[test]
+fn kql_takes_a_column_the_query_may_still_return() {
+    for (base, field) in [
+        ("Custom_CL", "Account"),
+        ("Custom_CL | where x == 1 | project-reorder y", "Account"),
+        ("Custom_CL | project Computer, Account", "Account"),
+        ("Custom_CL | project tostring(Account)", "Account"),
+        ("Custom_CL | project d.a", "d_a"),
+        ("Custom_CL | project-away x*", "Account"),
+        ("Custom_CL | project-keep Acc*", "Account"),
+        ("Custom_CL | project-rename Account = User", "Account"),
+        ("Custom_CL | summarize count() by Account", "Account"),
+        ("Custom_CL | summarize count() by Computer", "count_"),
+        ("Custom_CL | summarize make_set(x) by Computer", "set_x"),
+        (
+            "Custom_CL | summarize arg_max(TimeGenerated, *) by Computer",
+            "Account",
+        ),
+        (
+            "Custom_CL | summarize t = arg_max(TimeGenerated, Account) by Computer",
+            "Account",
+        ),
+        (
+            "Custom_CL | summarize take_any(Account) by Computer",
+            "Account",
+        ),
+        (
+            "Custom_CL | summarize count() by Computer | extend Account = Computer",
+            "Account",
+        ),
+        ("Custom_CL | project x | join (Other_CL) on x", "Account"),
+        ("Custom_CL | project x | union Other_CL", "Account"),
+        ("Custom_CL | distinct *", "Account"),
+        ("Custom_CL | count", "Count"),
+        ("let t = Custom_CL | project x; Custom_CL", "Account"),
+        ("Custom_CL | project x, d", "d.a"),
+    ] {
+        let found = one_entry(
+            PlatformId::Sentinel,
+            "",
+            base,
+            &format!("{{field: {field}, is: a}}"),
+        );
+        assert!(found.is_ok(), "{base}, {field}: {found:?}");
+    }
+}
+
+#[test]
+fn esql_refuses_what_the_ecs_type_cannot_run() {
+    let esql =
+        |base: &str, condition: &str| one_entry(PlatformId::Elastic, "esql", base, condition);
+    for (condition, why) in [
+        (
+            "{field: host.name, cidr: 10.0.0.0/8}",
+            "`CIDR_MATCH` takes an `ip` field only",
+        ),
+        ("{field: event.code, is: 4688}", "a string in quotes"),
+        ("{field: source.ip, is: 1}", "a string in quotes"),
+        ("{field: destination.port, is: true}", "a string in quotes"),
+        ("{field: source.ip, is: build-01}", "would exclude nothing"),
+        ("{field: destination.port, is: [443, https]}", "`is: https`"),
+    ] {
+        let found = esql("FROM logs-*", condition).unwrap_err();
+        assert_eq!(found.len(), 1, "{condition}: {found:?}");
+        assert_eq!(
+            found[0].code, "exclusion_operator_unsupported",
+            "{condition}"
+        );
+        assert!(
+            found[0].message.contains(why),
+            "{condition}: {}",
+            found[0].message
+        );
+    }
+    for (base, condition) in [
+        ("FROM logs-*", "{field: source.ip, cidr: 10.0.0.0/8}"),
+        ("FROM logs-*", "{field: source.ip, is: 10.0.0.1}"),
+        (
+            "FROM logs-*",
+            "{field: destination.port, is: [443, '80', 1.5]}",
+        ),
+        ("FROM logs-*", "{field: event.code, is: '4688'}"),
+        ("FROM logs-*", "{field: custom.address, cidr: 10.0.0.0/8}"),
+        ("FROM logs-*", "{field: custom.id, is: 4688}"),
+        // The query's own value has the query's type.
+        (
+            "FROM logs-* | EVAL host.name = TO_IP(x)",
+            "{field: host.name, cidr: 10.0.0.0/8}",
+        ),
+        (
+            "FROM logs-* | RENAME a AS event.code",
+            "{field: event.code, is: 4688}",
+        ),
+    ] {
+        let found = esql(base, condition);
+        assert!(found.is_ok(), "{base}, {condition}: {found:?}");
+    }
+}
+
+#[test]
+fn esql_refuses_a_raw_stage_on_a_removed_column() {
+    let block = Json::object([("type", Json::str("esql"))]);
+    let target = Target::of(PlatformId::Elastic, Some(&block), "rule");
+    let run = |base: &str, raw: &str| {
+        let yaml = format!("- {{name: a, reason: r, owner: o, raw: '{raw}'}}");
+        compile_written(base, Some(&list(&yaml)), &target, "lab", DAY)
+    };
+    let stats = "FROM logs-* | STATS c = COUNT(*) BY source.ip";
+    let found = run(stats, r#"| WHERE c > 1 AND TO_LOWER(user.name) != "a""#).unwrap_err();
+    assert_eq!(codes_of(Err(found.clone())), ["exclusion_field"]);
+    assert!(
+        found[0]
+            .message
+            .contains("`user.name` is no column after the query's `STATS`"),
+        "{}",
+        found[0].message
+    );
+    for raw in [
+        "| WHERE c > 1",
+        r#"| WHERE source.ip::STRING != "user.name""#,
+    ] {
+        let found = run(stats, raw);
+        assert!(found.is_ok(), "{raw}: {found:?}");
+    }
+}
+
+/// A value that starts with `-` excludes it in Datadog search syntax (#5016).
+#[test]
+fn a_negative_number_is_escaped_in_datadog() {
+    use opentide_datadog::{Context, analyze_with};
+    for (condition, written) in [
+        ("{field: '@exit', is: -1}", r"@exit:\-1"),
+        (
+            "{field: '@exit', is: [-1.5, 2]}",
+            r"(@exit:\-1.5 OR @exit:2)",
+        ),
+    ] {
+        let block = list("{type: threshold, queries: [{name: a}], cases: [{condition: a > 1}]}");
+        let target = Target::of(PlatformId::Datadog, Some(&block), "rule");
+        let entry = format!("- {{name: a, reason: r, owner: o, match: [{condition}]}}");
+        let query = compile_written("source:a", Some(&list(&entry)), &target, "lab", DAY).unwrap();
+        assert_eq!(query, format!("(source:a) -(({written}))"));
+        let errors: Vec<_> = analyze_with(&query, &Context::RULE)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.severity == opentide_core::Severity::Error)
+            .collect();
+        assert!(errors.is_empty(), "{query}: {errors:?}");
+    }
 }
