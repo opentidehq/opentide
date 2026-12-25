@@ -365,6 +365,15 @@ pub trait LintQueryCheck: Sync {
         self.check(file, relative, uuid, text)
     }
 
+    /// Whether the engine finds an error in the object in `file`, whose text is
+    /// `text`: `validate` reports it, and most lints do not judge a query that
+    /// has one, so an allow comment there is not called unused. The default
+    /// says that it finds none.
+    fn rejects(&self, file: &Path, text: &str) -> bool {
+        let _ = (file, text);
+        false
+    }
+
     /// The findings of a query file `--file` named ([`LintOptions::query_files`]:
     /// a `.datadog` search, #3416), its text `text`, its path as shown
     /// `relative`: the query's warnings and notes, as lint findings of the
@@ -1081,7 +1090,7 @@ fn lint_with(
         .map(|&at| &records[at])
         .chain(&nested)
         .collect();
-    let all = allow::settle(fs, &target, all, &commented, &selected, &judge);
+    let all = allow::settle(fs, &target, all, &commented, &selected, &judge, query_check);
     let files = shown.len() + queried;
     let mut result = report(fs, &target, selected, all, scope, files, options);
     result.skipped = unjudged(config);

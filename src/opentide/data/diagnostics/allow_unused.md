@@ -2,7 +2,7 @@
 
 A `# opentide:allow` comment covers no finding of a code it names.
 
-Severity: info. Reported by `opentide lint` (rules check), at the comment, and shown with `--verbose`. The finding is gone, or the comment is on another line than the finding. It is not reported when the lint did not run there: it is `off`, or `--check` left it out.
+Severity: info. Reported by `opentide lint` (rules check), at the comment, and shown with `--verbose`. The finding is gone, or the comment is on another line than the finding. It is not reported when the lint did not run there: it is `off`, `--check` left it out, or the query has an error, which `opentide validate` reports.
 
 ## Example
 

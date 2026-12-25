@@ -183,6 +183,35 @@ fn a_comment_does_the_same_in_the_report_and_in_the_editor() {
     }
 }
 
+/// Most lints do not judge a query that does not parse: its comments are kept
+/// while the author is at work. Those on the rest of the rule are judged.
+#[test]
+fn a_query_with_an_error_leaves_the_comments_on_it_alone() {
+    let scratch = workspace(QUIET, "");
+    let ws = scratch.path();
+    let comment = " # opentide:allow kql_join_summarize_before_project -- the next hunt needs it";
+    let sound = rule(comment);
+    let broken = sound.replacen("ago(1h)", "ago(1h) and and (", 1);
+    let on_name = broken.replacen(
+        "name: Encoded PowerShell",
+        "name: Encoded PowerShell # opentide:allow filename_mismatch -- why",
+        1,
+    );
+    for (text, expected) in [
+        (sound, vec![("allow_unused", 15)]),
+        (broken, vec![]),
+        (on_name, vec![("allow_unused", 1)]),
+    ] {
+        write(ws, RULE, &text);
+        let mut found = places(&lint(ws, &[]).1["findings"]);
+        found.retain(|(code, _)| code != CODE);
+        assert_eq!(found, own(&expected), "{text}");
+        let mut shown = in_editor(ws);
+        shown.retain(|(code, _)| code != CODE);
+        assert_eq!(shown, own(&expected), "{text}");
+    }
+}
+
 #[test]
 fn an_allowed_finding_is_listed_with_its_reason_and_fails_nothing() {
     let scratch = workspace(
