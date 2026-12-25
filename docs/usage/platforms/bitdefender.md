@@ -169,7 +169,9 @@ opentide validate query --platform bitdefender --file loader.yar
 - **The marker.** Each rule is tagged `opentide:<uuid>`, plus `opentide`, its ATT&CK ids and the tenant's tags. A rule with no id is found by that tag.
 - **Names.** `<`, `>`, `'` and `"` are replaced by look-alike characters. A name is cut at 128 characters and a description at 1,024.
 - **Change of kind.** GravityZone cannot turn a YARA rule into a Basic one (`bitdefender_kind_changed`). Deploy it with `DELETION` first.
-- **Limits.** A company holds 50 YARA rules (`bitdefender_yara_rule_limit`). Creates and deletes run at most five a minute.
+- **YARA limit.** A company holds 50 YARA rules (`bitdefender_yara_rule_limit`). opentide counts only the rules in deployment state, so rules made in GravityZone add to the total.
+- **Make room first.** A deletion frees no place in the same run. Retire old YARA rules, then deploy the new ones.
+- **Pace.** Creates and deletes run at most five a minute.
 - **Exclusion rules** in GravityZone are never created, changed or deleted.
 
 ## Good to know

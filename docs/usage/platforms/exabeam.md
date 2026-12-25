@@ -116,7 +116,8 @@ So make `correlation.within` longer than all sequence windows together, plus a m
 - A sequence that looks up a context table (`IN "…"`) cannot have a `threshold`.
 - The rule name holds at most 128 characters, and two enabled blocks cannot share it.
 - Durations are whole numbers with `m`, `h` or `d`; `suppression.for` also takes `w`. `delay` is 7 to 180 minutes.
-- Warnings: `correlation.within` too short, or `outcome: none` with no `email`.
+- A shared rule name is `exabeam_name_duplicate`.
+- Warnings: `correlation.within` too short (`exabeam_correlation_window`), or `outcome: none` with no `email` (`exabeam_outcome_silent`).
 
 ### On your tenant
 
@@ -134,7 +135,7 @@ Each sequence's filter runs as a search over the last 15 minutes. Only the filte
 | `DISABLEMENT` | Disabled |
 | `DELETION` | Deleted |
 
-To keep previews quiet, set `test_mode = true` on a staging tenant.
+To keep previews quiet, set `test_mode = true` on a staging tenant. `opentide deploy --dry-run` shows the create request.
 
 <Callout type="warn" title="Console edits are overwritten">
 Every update replaces the whole rule, so deploy discards changes made in the Exabeam console.
@@ -142,9 +143,9 @@ Every update replaces the whole rule, so deploy discards changes made in the Exa
 
 - **Name clashes.** A create fails with `exabeam_name_conflict` when a rule of that name already exists. Rename one, or delete the old rule.
 - **Rule ids.** Commit the [deployment state](../concepts/deployment-state.md).
-- **The marker.** The description ends with the ATT&CK ids and a line `opentide: <uuid>`. A rule with no id is found by that line, so keep it.
+- **The marker.** The description ends with the ATT&CK ids and a line `opentide: <uuid>`. A rule with no id is found by that line and taken over (`exabeam_rule_adopted`), so keep it.
 - **Removed schedules.** Exabeam may keep a schedule you removed (`exabeam_schedule_retained`). Clear it in the console.
-- **Auto-disabled rules.** Exabeam stops a rule that matches over 500 times or triggers over 50 times in five minutes (`exabeam_rule_auto_disabled`).
+- **Auto-disabled rules.** Exabeam stops a rule that matches over 500 times or triggers over 50 times in five minutes (`exabeam_rule_auto_disabled`). [`opentide drift`](../../cli/drift.md) reports it as `drifted`.
 
 ## Backtest
 

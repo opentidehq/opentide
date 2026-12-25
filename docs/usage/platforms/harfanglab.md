@@ -25,7 +25,7 @@ A `harfanglab` block becomes a Sigma rule or a YARA file on your HarfangLab mana
 opentide setup platforms --harfanglab --yes
 ```
 
-This writes `.opentide/configurations/platforms/harfanglab.toml` with a commented example. Add one tenant for each HarfangLab manager:
+This writes `.opentide/configurations/platforms/harfanglab.toml` with a commented example. Add one tenant for each HarfangLab manager. It takes both kinds. Do not add a second tenant to split them: each would deploy every rule, and post each YARA file twice.
 
 ```toml title=".opentide/configurations/platforms/harfanglab.toml"
 [[tenants]]
@@ -101,7 +101,7 @@ configurations:
 </Tab>
 </Tabs>
 
-Then run `opentide validate`.
+Then run `opentide validate`. A block with both `sigma` and `yara` fails (`harfanglab_rule_kind`).
 
 ### Choose what the agent does
 
@@ -141,7 +141,11 @@ Entries with the same `name` are combined with AND. To combine them with OR, giv
 
 A `service` with no `category` takes Windows event fields. Fields that start with `event_data.` or `user_data.` belong only there.
 
-HarfangLab refuses these standard Sigma modifiers: `neq`, the regular expression flags `i`, `m` and `s`, the time modifiers, `exists`, `cased`, `windash`, `wide`, `utf16` and `expand`. Its own `version` modifier works with `lt`, `lte`, `gt` or `gte`.
+HarfangLab refuses these standard Sigma modifiers: `neq`, the regular expression flags `i`, `m` and `s`, the time modifiers, `exists`, `cased`, `windash`, `wide`, `utf16` and `expand`. Its own `version` modifier works with `lt`, `lte`, `gt` or `gte`; alone it is `sigma_modifier_combination`.
+
+With a `service` and no `category`, `Computer`, `Keywords`, `Level`, `Message`, `Opcode`, `Provider` and `Task` are unknown fields.
+
+An empty `service` is `harfanglab_sigma_empty`. A block with no `category` and no `service` fails validation.
 
 </details>
 
@@ -255,6 +259,13 @@ Run `opentide deploy --dry-run --strategy PREVIEW` to see each request first. Wh
 - **YARA ids.** HarfangLab assigns them. opentide keeps them in [deployment state](../concepts/deployment-state.md): commit those files.
 - **Techniques.** No ATT&CK techniques are sent.
 
+### Drift
+
+In [`opentide drift`](../../cli/drift.md):
+
+- A Sigma rule sent as `Testing` that HarfangLab has promoted to stable reads `in_sync`.
+- After a change from Sigma to YARA, a finding can note that the old rule is still live (`harfanglab_rule_leftover`).
+
 ### When a YARA file already exists on the tenant
 
 With no recorded id, deploy looks for the `id` meta in the files of your YARA source.
@@ -288,7 +299,7 @@ Not available: HarfangLab keeps no history of rule matches to query.
 
 - [Exclusions](../concepts/exclusions.md) apply to Sigma rules only. An entry on a YARA rule fails it (`exclusion_unsupported`).
 - `source_id` is deprecated. While set, it is used for both kinds where a kind has no source of its own, and `validate` warns `harfanglab_source_id_deprecated`.
-- A tenant has no `type` key. Delete it if you have one.
+- A tenant has no `type` key. `validate` refuses a leftover one and deploy fails the tenant, so delete it.
 
 ## Related
 

@@ -140,8 +140,15 @@ Run `opentide deploy --dry-run --strategy PREVIEW` to see each request first. Wh
 - **Rule ids.** Falcon assigns them. opentide keeps them in [deployment state](../concepts/deployment-state.md): commit those files.
 - **Unchanged rules.** opentide reads a rule before an update, and writes only when something differs.
 - **Removed values.** Deleting `tactic` or `technique` from the block clears it on the tenant.
+- **Schedule end.** Falcon cannot clear `schedule.end`. If you remove it, deploy deletes the rule and creates it with a new id (`crowdstrike_rule_recreated`). If that create fails, deploy again.
+- **End in pull requests.** A pull request run on production's rule keeps the end time and warns `deployment_state_shard_kept`.
+- **Schedule start.** Removing `schedule.start` changes nothing.
 - **Techniques.** The rule's `techniques` and the objective's are never sent.
 - **Contributors.** The block's `contributors`, else the rule's author, go into the rule's comment.
+
+### Drift
+
+A removed `schedule.end` that Falcon still holds reads `drifted` until a deploy recreates the rule. A removed `start` is not drift.
 
 ### When a rule already exists on the tenant
 

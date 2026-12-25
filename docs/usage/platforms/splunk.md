@@ -120,6 +120,8 @@ A rule triggers the actions of `actions_enabled` that it configures, or else the
 
 - A value that does not divide its hour or day, such as `45m` or `5h`, runs unevenly. It warns `splunk_frequency_uneven`.
 - A value over the limit is an error, `splunk_frequency`.
+- With `random`, the minute comes from the rule's UUID, so it stays the same between deploys.
+- With `current`, every deploy rewrites the rule at the current minute.
 - Use `cron` for any other schedule, such as weekly.
 - With `frequency_scheduling = "custom"`, set `scheduling.schedule.custom_time`, such as `09h15`.
 - A `cron_schedule` in [`advanced`](#splunks-advanced-table) is sent instead. Then only a `frequency` that is not `Nm`, `Nh` or `Nd` is reported.
@@ -142,7 +144,7 @@ To get Splunk's own level, set `trigger.severity`.
 
 Set `scheduling.type: Real Time`. The search keeps running and each matching event raises an alert. It holds one search slot while enabled.
 
-`timerange.lookback` is the window it watches, and `schedule` only says when Splunk starts it. Leave `earliest` and `latest` out: a time that does not start with `rt` stops the rule from ever running (`splunk_real_time_bounds`).
+`timerange.lookback` is the window it watches, and `schedule` only says when Splunk starts it (every minute if unset). Leave `earliest` and `latest` out: a time that does not start with `rt` stops the rule from ever running (`splunk_real_time_bounds`).
 
 ### Splunk's `advanced` table
 
@@ -255,7 +257,12 @@ A disabling status sets `disabled = true`. A deleting status deletes the saved s
 - Its `description` is the rule's, plus a last line `opentide rule <uuid>`.
 - `alert.managedBy` is empty unless you set it in `advanced`.
 
-An update writes only the settings opentide sends, so others keep their value. A saved search someone disabled by hand is enabled again.
+On update:
+
+- A setting you remove from the block, such as `scheduling.expires`, goes back to Splunk's default.
+- With `notable`, `risk` or `email` on, most parameters you leave out go back to the tenant's `alert_actions` default.
+- Settings opentide never sends keep their value.
+- A saved search someone disabled by hand is enabled again.
 
 <Callout type="warn" title="Keep the marker line">
 The last line `opentide rule <uuid>` is how opentide recognises its saved search. Without it, deploy treats the search as yours and refuses to touch it.
@@ -301,6 +308,15 @@ A saved search deployed by 0.28.1 or earlier has no marker. So has one whose fir
 Deploy refuses them. Add the line to each one you want to keep, or delete it and let deploy create it again.
 
 </details>
+
+### Drift
+
+In [`opentide drift`](../../cli/drift.md):
+
+- A saved search without the rule's marker line reads `missing`.
+- A setting set by hand that the next deploy would reset reads `drifted`.
+- Search macros are compared too. A macro with no recorded entry is `not_deployed`.
+- A macro you removed from the file is `in_sync`, with the note `splunk_macro_retirable`.
 
 ### Splunk search macros
 

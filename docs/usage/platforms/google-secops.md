@@ -47,7 +47,7 @@ credentials = "$GOOGLE_SECOPS_CREDENTIALS"
 | `instance` | The SecOps customer id, a UUID |
 | `credentials` | A `$NAME` variable holding a service-account key (JSON) or the path to one |
 | `endpoint` | Optional. Default: `https://<location>-chronicle.googleapis.com` |
-| `data_access_scope` | Optional. A Data RBAC scope, by id or full resource name. Without it, rules are global |
+| `data_access_scope` | Optional. A Data RBAC scope, by id or full resource name. Without it, rules are global. A change applies to every rule |
 | `deletion` | Optional. `archive` (default) or `delete` |
 
 Without `credentials`, opentide uses Application Default Credentials: workload identity, or `gcloud auth application-default login`. A literal `credentials` value, an unknown key or another `deletion` value makes the configuration fail to load.
@@ -89,7 +89,7 @@ There is no `query` key: the rule is written section by section.
 | `options` | `allow_zero_values`, `suppression_window` |
 | `severity`, `priority` | `Info` to `Critical`. Default severity comes from `response.alert_severity`, else `Medium` |
 | `alerting` | Whether detections raise alerts. Default: `false` for `PREVIEW`, `true` for `RELEASE` and `UNIVERSAL` |
-| `run_frequency` | `LIVE`, `LIVE_CUSTOMIZABLE`, `HOURLY_CUSTOMIZABLE` or `DAILY`. Left out, Google decides |
+| `run_frequency` | `LIVE`, `LIVE_CUSTOMIZABLE`, `HOURLY_CUSTOMIZABLE` or `DAILY`. Left out, a rule keeps its frequency; a new one gets Google's default |
 | `meta` | Extra `meta` entries |
 
 The [Google SecOps specification](/docs/specifications/specs/platforms/google-secops-1.0/) lists every key, including `setup`, `export` and `schedule`.
@@ -150,6 +150,11 @@ An error is `google_secops_compile_error` and a warning `google_secops_compile_w
 - **Deletion.** `archive` disables and archives the rule; deploying it again unarchives it. `delete` removes it, or archives it with `google_secops_delete_refused` when Google refuses. opentide never deletes detections.
 - **Rule ids.** Commit the [deployment state](../concepts/deployment-state.md). A rule with no id is found by its `opentide_uuid` meta before anything is created.
 - **What opentide leaves alone.** Curated rules, rule exclusions, reference lists, data tables and retrohunts.
+- **Preview.** `opentide deploy --dry-run` shows the assembled rule.
+
+### Drift
+
+In [`opentide drift`](../../cli/drift.md), a deleted rule that is only archived reads `in_sync`. `run_frequency` is compared only when the block sets it.
 
 ## Backtest
 

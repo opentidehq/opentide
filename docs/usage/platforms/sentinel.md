@@ -168,6 +168,10 @@ opentide deploy --strategy PREVIEW --platform sentinel --dry-run
 - A pull request and production address the same rule on a tenant that both reach.
 - When a pull request closes unmerged, [`opentide deploy retire-staging`](../../cli/deploy-cleanup.md#deploy-retire-staging) removes its staging copy.
 
+### Drift
+
+A disabled rule that the workspace does not hold reads `missing` in [`opentide drift`](../../cli/drift.md). Disabling writes the rule with `enabled: false`, which creates it.
+
 ### Sentinel techniques
 
 Deploy sends the block's `alert.techniques`. When the block sets none, or an empty list, it sends the techniques of the rule's objective. The two are never merged, and the rule's own `techniques` field is not sent.

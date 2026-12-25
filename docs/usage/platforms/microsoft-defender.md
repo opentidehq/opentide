@@ -182,7 +182,20 @@ The Defender rule id is `opentide-` followed by the rule's `metadata.uuid` in lo
 
 An update replaces the rule. Entity mappings, actions or a scope added in the portal are removed. The `microsoft_defender_rule_updated` log event lists what differed, in `changed`.
 
+Removing a key from the block resets it on the next update:
+
+- `alert.grouping` goes back to `alert_per_event`.
+- `incident.exclude_from_correlation` is switched off.
+- Custom details, device groups, entities and actions are emptied.
+- `schedule.lookback` goes back to the fixed value Defender applies to the frequency.
+
+No lookback is sent for `NRT`, for a frequency other than `1H`, `3H`, `12H` or `24H`, or for a query on Sentinel data only. The tenant then keeps the old one.
+
 `--prune` only deletes rules opentide deployed. When a pull request closes unmerged, [`deploy retire-staging`](../../cli/deploy-cleanup.md#deploy-retire-staging) removes its staging copy.
+
+#### Drift
+
+A rule that Defender switched off after repeated failures (`autoDisabled`) reads `drifted` in [`opentide drift`](../../cli/drift.md). The next deploy enables it again.
 
 #### When a rule fails
 

@@ -187,6 +187,10 @@ Datadog cannot run a rule without creating signals, and its notification rules m
 - **Default rules.** Datadog's built-in rules are never changed or deleted (`datadog_rule_default`).
 - **Learning restarts.** Promoting a `new_value` or `impossible_travel` rule from `PREVIEW` may restart its learning period.
 
+### Drift
+
+[`opentide drift`](../../cli/drift.md) compares only what opentide writes. For a disabled rule, that is only whether it is disabled. A rule named in `rules` with no recorded id counts as a difference.
+
 ### Take over an existing rule
 
 Write the rule's block, then either add the tag `opentide_uuid:<uuid>` to it in Datadog or record its id in the deployment state. Do this before the first deploy.
@@ -195,7 +199,7 @@ If Terraform also manages the rule, remove it from Terraform's state first. Othe
 
 ## Backtest
 
-The backtest is an estimate from Datadog's log aggregation. A tenant can opt into a Datadog historical job for a native replay. See [the limits of each platform](../concepts/alert-budgets.md#platforms).
+The backtest is an estimate from Datadog's log aggregation. A tenant can opt into a Datadog historical job for a native replay, with `native_jobs = true` under `[tenants.backtest]`. See [the limits of each platform](../concepts/alert-budgets.md#platforms).
 
 ## Good to know
 

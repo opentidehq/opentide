@@ -106,8 +106,8 @@ policies:
 
 Without `policies`, it joins the tenant's listed policies of the type that matches its source. `syscall` joins `falco` policies. Every other source joins the type of its own name.
 
-- Policies are named by id. A name or quoted number is refused (`sysdig_policy_id`).
-- A rule that would join no policy is refused before anything is written (`sysdig_policy_required`).
+- Policies are named by id. A name, a quoted number or a repeated id is refused (`sysdig_policy_id`).
+- A rule with an empty list, or that would join no policy, is refused before anything is written (`sysdig_policy_required`).
 - Offline, opentide knows policy types only from a [snapshot](#copy-the-tenants-macros-lists-and-policies).
 
 ### Pick an event source
@@ -115,6 +115,8 @@ Without `policies`, it joins the tenant's listed policies of the type that match
 `source` is one of `syscall`, `awscloudtrail`, `azure_platformlogs`, `azure_entra`, `gcp_auditlog`, `k8s_audit`, `okta`, `github`, `guardduty` or `windows`.
 
 Any other name is `sysdig_source_unknown`. Write `awscloudtrail`, not the Falco plugin's `aws_cloudtrail`: `opentide validate --fix` rewrites it. `observation` is reserved for Sysdig's own policies (`sysdig_source_managed_only`).
+
+`k8s_audit`, `okta` and `github` rules take only the fields Sysdig serves. These can be fewer than the Falco plugin has.
 
 ### Tune an existing rule
 
@@ -267,9 +269,20 @@ A failed check writes nothing. `opentide doctor --live` runs the policy checks t
 
 A dry run shows a replacement as `replace (rename)`, `replace (becomes a tuning)` or `replace (no longer a tuning)`. `--json` adds `replaces` and `replaces_name`.
 
+A dry run also shows policy moves, such as `joins 102, 103 · leaves 101`. `by type at deploy` lists policies whose type a dry run cannot tell without a [snapshot](#copy-the-tenants-macros-lists-and-policies). `--json` has them in `policies`: `join`, `leave`, `unrecorded` and `unresolved`.
+
+In a pull request run on a `RELEASE` tenant, a rename creates the new rule and keeps the old one. The production run retires it after merge. Such a run does not create a renamed rule that is disabled.
+
 A replacement that stops partway leaves the old rule running (`sysdig_deploy_partial`), and the next deploy finishes it. A policy that held the old rule by hand does not get the new one.
 
 A delete fails with `sysdig_rule_name_taken` when another rule shares the name, and with `sysdig_rule_in_use` when a policy joined meanwhile.
+
+### Drift
+
+In [`opentide drift`](../../cli/drift.md):
+
+- A disabled rule is in sync only when none of its recorded policies holds it.
+- A `sysdig.toml` or macro state file that deploy refuses gives one `unreadable` finding per tenant.
 
 ### When a rule already exists on the tenant
 
@@ -301,6 +314,8 @@ Tunings are never adopted: an unrecorded custom tuning of the same name gives `s
 ## Good to know
 
 - Two tenants of one Sysdig organization should use the same `api_token`, or they fail on each other's definitions. See [Two tenants of one backend](../concepts/platforms.md#two-tenants-of-one-backend).
+- `sysdig_rule_shared` means another open pull request holds the rule, so your rename or removal waits. Merge or close that change, then deploy again.
+- A policy that a pull request adds to production's rule is recorded. The next production run keeps it or takes the rule out.
 - A `platforms/sysdig-falco.toml` file is refused (`sysdig_falco_file_moved`). Move its entries into `sysdig.toml` and delete it.
 - A pull request run that cannot save state never replaces or deletes production's rule. It warns `deployment_state_shard_kept`, and the production run does it.
 - In a dry run or `--json`, macro and list rows have no `uuid`. Their `id` is a key such as `list/ci_runners`.

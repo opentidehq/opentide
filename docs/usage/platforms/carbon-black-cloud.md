@@ -41,6 +41,8 @@ token = "$CBC_TOKEN"
 watchlist = "opentide"
 ```
 
+Every rule needs a watchlist, from its block or from the tenant. Without one, the dry run fails.
+
 The API token needs access to:
 
 | To | Access |
@@ -85,7 +87,7 @@ The report takes the rule's `name` as its title and the rule's description. Its 
 |---------------|-----|--------|------|----------|
 | 1 | 3 | 6 | 8 | 10 |
 
-A rule with no `response` gets 3. The report is also tagged with the block's `status`, the `detection_model` id and its ATT&CK techniques.
+A rule with no `response` gets 3. The report is also tagged with the block's `status`, the `detection_model` id and that objective's ATT&CK techniques.
 
 Every key is in the [Carbon Black Cloud block specification](/docs/specifications/specs/platforms/carbon-black-cloud-1.0/).
 
@@ -128,6 +130,15 @@ Each rule has its own report. A report belongs to a rule when it has both the ru
 - An update replaces the report's IOC, description, tags and severity. Changes made in the console are lost.
 - A report with the same title but without the rule's IOC is never changed or deleted. Deploy creates the rule's own report beside it and warns `carbon_black_report_name_shared`. Both alert until you delete the other one.
 - A dry run shows only the rule's own report.
+- `deploy --prune` cannot remove reports. Before you delete a rule file, deploy it with a `DELETION` status, or remove the report from the watchlist by hand.
+
+### Drift
+
+[`opentide drift`](../../cli/drift.md) can report states you do not expect:
+
+- A report with the rule's title but not its query reads `missing`.
+- A disabled rule whose report still exists reads `lingering`.
+- A `watchlist` set from a `$NAME` variable makes the rule `unreadable`. Write the name in the file.
 
 ### When a deploy fails
 

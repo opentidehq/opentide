@@ -245,7 +245,7 @@ opentide deploy --strategy PREVIEW --platform elastic --dry-run
 - A disabling status sets `enabled: false`. A deleting status deletes the rule.
 - ATT&CK techniques come from the rule's `techniques` and its objective's. Enterprise ones only.
 - Every rule is tagged `opentide`, then the tenant's `tags` and the block's.
-- When a pull request closes unmerged, [`deploy retire-staging`](../../cli/deploy-cleanup.md#deploy-retire-staging) removes its staging copy.
+- When a pull request closes unmerged, [`deploy retire-staging`](../../cli/deploy-cleanup.md#deploy-retire-staging) removes its staging copy. It needs the rule's `opentide` tag, so keep it.
 
 ### What an update keeps
 
@@ -255,6 +255,10 @@ Kibana's settings for these are kept when the block has no `actions` or `excepti
 
 - notification and response actions, and the Timeline template (`actions`)
 - attached exception lists (`exceptions`)
+
+When your block has one of these tables, it owns those settings. What you remove from the table is removed from Kibana.
+
+[`opentide drift`](../../cli/drift.md) does not report the settings an update keeps.
 
 ### Changing a rule's type
 
