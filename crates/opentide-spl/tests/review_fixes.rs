@@ -64,10 +64,20 @@ fn in_is_a_keyword_after_a_field() {
         ("a IN", false),
         ("IN IN", false),
         ("a IN 1", false),
-        ("IN", true),
-        ("IN (1)", true),
+        ("IN", false),
+        ("IN (1)", false),
+        ("NOT IN", false),
+        ("x=IN", false),
+        ("x>IN", false),
+        ("x* IN a", false),
+        ("x* IN (a)", true),
+        ("5 IN (a)", true),
+        ("x=in", true),
+        ("in", true),
+        ("\"IN\"", true),
+        ("x=\"IN\"", true),
         ("a IN (1)", true),
-        ("x=1 IN (2)", true),
+        ("x=1 IN (2)", false),
     ]);
 }
 
@@ -385,6 +395,80 @@ fn a_backslash_takes_punctuation_into_its_word() {
         "index=a | eval b=a\\|c",
     ] {
         assert!(refused(query), "{query:?}");
+    }
+}
+
+/// A comma between two terms is skipped, unless it is part of a word (#5106). Each verdict but
+/// those of `in_a_word`'s forms is Splunk 10.6's.
+#[test]
+fn a_comma_between_terms_is_skipped() {
+    for query in [
+        "index=a, sourcetype=b",
+        "index=a , b",
+        "index=a ,b",
+        "a,, b",
+        "a, | stats count",
+        "a, NOT b",
+        "a, OR b",
+        "a,(b)",
+        "a,\"b\"",
+        "a, [search b]",
+        "x=\"a\", y=\"b\"",
+        "| search a=b, c=d",
+        "| tstats count where index=a, b=c by x",
+        "| stats , count by a",
+        "| chart ,, count by a",
+    ] {
+        assert!(!refused(query), "{query:?}");
+    }
+    for query in ["a=x,b=y", "a=x,b", "a=\"x\",b=\"y\"", "a,b*", "a=1,2"] {
+        assert!(refused(query), "{query:?}");
+    }
+}
+
+/// The field of a comparison may hold a wildcard (#5106).
+#[test]
+fn a_comparison_takes_a_wildcard_field() {
+    for query in [
+        "x*=a",
+        "x* = \"a b\"",
+        "*=a",
+        "*x* != 1",
+        "a OR x*>=1",
+        "NOT x*<3",
+        "5 = a",
+        "1.5>=2",
+        "| search x*=a",
+    ] {
+        assert!(!refused(query), "{query:?}");
+        assert!(render(query).contains("FIELD_VALUE@"), "{query:?}");
+    }
+}
+
+/// A query that ends in a backslash no pair took is refused, blanks after it or not: what is
+/// deployed is the query trimmed (#5106).
+#[test]
+fn a_backslash_that_ends_the_query_is_refused() {
+    for query in [
+        "path=C:\\dir\\",
+        "path=C:\\dir\\ \n",
+        "path=C:\\dir\\\\\\",
+        "index=a | table x\\",
+        "index=a | rename a as b\\",
+        "index=a x*\\",
+    ] {
+        assert!(refused(query), "{query:?}");
+    }
+    for query in [
+        "path=C:\\dir\\\\",
+        "path=C:\\dir\\ OR a=1",
+        "path=C:\\dir\\ | stats count",
+        "path=\"C:\\dir\\\\\"",
+        "index=a ```c\\```",
+        "index=a | regex x=\"\\\\\"",
+        "",
+    ] {
+        assert!(!refused(query) || query.is_empty(), "{query:?}");
     }
 }
 

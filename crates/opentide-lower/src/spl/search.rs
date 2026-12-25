@@ -263,9 +263,13 @@ impl Lowering<'_> {
         )
     }
 
-    /// The field of a comparison, as a term that a search compares.
+    /// The field of a comparison, as a term that a search compares. `None` for a name with a
+    /// wildcard, which is any field it matches.
     fn compared_field(&self, of: &Node, table: &Table) -> Option<Term> {
         let name = tree::name(&child(of, K::FIELD_REF)?);
+        if name.contains('*') {
+            return None;
+        }
         Some(self.field(&name, table).plain())
     }
 
