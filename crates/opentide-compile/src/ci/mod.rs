@@ -1298,10 +1298,30 @@ pub fn backtest_secret_names(options: &Options, platform: &str) -> Vec<String> {
     }
 }
 
+/// The variables the exclusions job maps: the deploy's, and with
+/// `--exclusions-unused` every platform's backtest credentials.
+fn exclusions_secret_names(options: &Options) -> Vec<String> {
+    let mut names = secret_names(options);
+    if options.exclusions_options.unused.is_some() {
+        for platform in options.backtest_credentials.keys() {
+            names.extend(backtest_secret_names(options, platform));
+        }
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// Every variable the pipeline's header lists: [`secret_names`] and the
 /// backtest steps' ([`backtest_secret_names`]) of the platforms that get one.
+///
+/// GitLab's exclusions job is in this pipeline, so its variables are too.
 pub fn header_secret_names(options: &Options) -> Vec<String> {
-    let mut names = secret_names(options);
+    let mut names = if options.exclusions && options.provider == Provider::GitLab {
+        exclusions_secret_names(options)
+    } else {
+        secret_names(options)
+    };
     for platform in backtest_steps(options) {
         names.extend(backtest_secret_names(options, platform));
     }
@@ -2179,9 +2199,11 @@ fn values(options: &Options) -> Value {
         "opentide generate docs --output {}",
         shell_word(&options.docs_output)
     )];
-    let exclusions_header = exclusions_header(options, &deploy_names);
+    let exclusions_names = exclusions_secret_names(options);
+    let exclusions_header = exclusions_header(options, &exclusions_names);
     context! {
         exclusions_header => exclusions_header,
+        exclusions_credentials => exclusions_names,
         ex => exclusions::values(options),
         identity => "git config user.name \"github-actions[bot]\"\ngit config user.email \"github-actions[bot]@users.noreply.github.com\"",
         header => header,

@@ -559,6 +559,8 @@ async fn one(
     }
     let exclusions = if measured && shared.args.exclusions {
         effects(shared, entry, candidate, connection, &mut measurement).await
+    } else if shared.args.exclusions {
+        unmeasured(shared, entry, candidate, &context, cause.as_deref())
     } else {
         None
     };
@@ -650,6 +652,37 @@ async fn effects(
         with.notes.push(Note::JobMayRemain);
     }
     Some(effects)
+}
+
+/// Each exclusion that applies to a rule that was not measured, as `unknown`:
+/// a reader of every result then knows which exclusions were not judged.
+/// `None` for a rule the change retires or leaves as it is, and when the
+/// tenant's block cannot be made.
+fn unmeasured(
+    shared: &Shared<'_>,
+    entry: &Entry,
+    candidate: &Candidate,
+    context: &GateContext,
+    cause: Option<&str>,
+) -> Option<Vec<Effect>> {
+    let why = match context.skip {
+        Some(SkipReason::Retired | SkipReason::Unchanged) => return None,
+        Some(SkipReason::NotCounted) => "the rule raises nothing that a backtest counts",
+        None => cause.unwrap_or("no count was made"),
+    };
+    let applied = applied(
+        shared,
+        &shared.owned.config,
+        entry,
+        candidate.head.as_ref()?,
+    )
+    .ok()?;
+    Some(
+        applied
+            .into_iter()
+            .map(|entry| Effect::unknown(entry, format!("the rule was not measured: {why}")))
+            .collect(),
+    )
 }
 
 /// The exclusions that apply to `rule` as the tenant is sent it under `config`.

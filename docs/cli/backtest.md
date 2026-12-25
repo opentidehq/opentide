@@ -113,10 +113,10 @@ In the JSON, each result has `exclusions`: a list with the `name`, `source` (`ru
 | `unknown` | The counts do not tell, and `cause` says why. `alerts_removed` is `null` |
 
 - **`removes_nothing` needs evidence.** Both counts must be whole, over at least 3 days, of data known to be there: the rule raised an alert, or its source had events. A sampled count, a query that reads the clock, or a platform that did not say how far back it keeps its data (unless the rule raised an alert on the window's first day) is `unknown` instead.
-- **It says what happened in this window.** An exclusion for a yearly task removes nothing in most weeks. Use a longer `--window`, and ask the owner before you remove one.
+- **It says what happened in this window.** An exclusion for a yearly task removes nothing in most weeks. Use a longer `--window`, and ask the owner before you remove one. [`opentide exclusions hygiene --unused 30d`](./exclusions.md#exclusions-that-removed-nothing) lists the candidates of every rule, by owner.
 - **It costs one more measurement for each exclusion**, and one more when several removed nothing. They share the cache and `[backtest] timeout`, and `queries_sent` does not count them.
 - **It never changes the verdict.** The status, the level and the exit code are those of the rule with its exclusions. An exclusion that could not be measured is `unknown`.
-- A rule that was not measured has no `exclusions`. SARIF does not carry them, `--plan` does not measure them, and `--calibrate` refuses the option.
+- When the rule itself was not measured, each of its exclusions is `unknown`. A retired or unchanged rule has no `exclusions`. SARIF does not carry them, `--plan` does not measure them, and `--calibrate` refuses the option.
 
 ## The cache
 

@@ -3038,3 +3038,145 @@ fn exclusions_are_measured_only_when_asked_and_where_they_apply() {
     let report = run(ws.path(), &scripted, &exclusions_args());
     assert_eq!(effects(&report), []);
 }
+
+/// A rule that could not be measured names the exclusions that apply to it,
+/// each `unknown`, so a reader of the whole run knows they were not judged.
+#[test]
+fn the_exclusions_of_a_rule_that_was_not_measured_are_unknown() {
+    let ws = excluded_workspace(&["busy"], &["shared"]);
+    let scripted = Scripted::new(&[(4688, 2)]);
+    scripted.refusing.lock().unwrap().push("prod".into());
+    let report = run(ws.path(), &scripted, &exclusions_args());
+    assert_eq!(
+        effects(&report),
+        [
+            effect("busy", "unknown", None),
+            effect("shared", "unknown", None),
+        ]
+    );
+    let found = results(&report)[0].get("exclusions").unwrap();
+    let cause = text(&found.as_array().unwrap()[0], "cause");
+    assert!(
+        cause.starts_with("the rule was not measured: "),
+        "{cause:?}"
+    );
+}
+
+// ---- `exclusions hygiene --unused` ----------------------------------------
+
+fn hygiene(ws: &Path, scripted: &Scripted, unused: Option<&str>) -> opentide_cli::commands::Report {
+    use opentide_cli::commands::exclusions_hygiene as hygiene;
+    let env = Env::from_pairs([("AZURE_CLIENT_SECRET", SECRET)]);
+    let never = || false;
+    let repo = ws.to_string_lossy().into_owned();
+    hygiene::run_with(
+        &hygiene::Args {
+            unused: unused.map(str::to_owned),
+            ..hygiene::Args::default()
+        },
+        &hygiene::Context {
+            repo: Some(&repo),
+            env: &env,
+            cwd: ws,
+            proxy: None,
+            version: "9.9.9",
+            interrupted: &never,
+            now: NOW.parse().unwrap(),
+            lines: opentide_cli::commands::deploy_send::Lines {
+                sink: Arc::new(Mutex::new(std::io::sink())),
+                console: opentide_cli::render::outcome::Console {
+                    colour: opentide_cli::render::text::Colour::None,
+                    width: None,
+                },
+                silent: true,
+                quiet: true,
+                progress: false,
+                terminal: false,
+                live: None,
+            },
+            debug: false,
+        },
+        &scripted.registry(),
+    )
+}
+
+/// `(owner, names)` of the entries listed, and how many were not judged.
+fn unused(report: &opentide_cli::commands::Report) -> (Vec<(String, Vec<String>)>, Json) {
+    let unused = &report.outcome.data["unused"];
+    let owners = unused.get("owners").and_then(Json::as_array).unwrap();
+    (
+        owners
+            .iter()
+            .map(|owner| {
+                let entries = owner.get("entries").and_then(Json::as_array).unwrap();
+                (
+                    text(owner, "owner").to_owned(),
+                    entries.iter().map(|e| text(e, "name").to_owned()).collect(),
+                )
+            })
+            .collect(),
+        unused.get("not_judged").unwrap().clone(),
+    )
+}
+
+/// Issue 4467: the hygiene report lists, by owner, each exclusion that removed
+/// nothing on every tenant it reaches, of the rules and of the file.
+#[test]
+fn hygiene_lists_the_exclusions_that_removed_nothing() {
+    let ws = excluded_workspace(&["busy", "idle"], &["shared"]);
+    let mut scripted = Scripted::new(&[(4688, 2)]);
+    scripted.covered = vec![(vec!["\"busy\""], 3)];
+    let report = hygiene(ws.path(), &scripted, Some("14d"));
+    assert_eq!(
+        unused(&report),
+        (
+            vec![
+                ("infra".to_owned(), vec!["shared".to_owned()]),
+                ("soc".to_owned(), vec!["idle".to_owned()]),
+            ],
+            Json::Int(0)
+        ),
+        "{:?}",
+        report.warnings
+    );
+    // One tenant that cannot be asked, and no entry is listed.
+    scripted.refusing.lock().unwrap().push("prod".into());
+    std::fs::remove_dir_all(ws.path().join(".opentide/cache")).unwrap();
+    let report = hygiene(ws.path(), &scripted, Some("14d"));
+    assert_eq!(unused(&report).0, []);
+    assert_ne!(unused(&report).1, Json::Int(0));
+}
+
+/// Without the option no tenant is asked; a backtest that cannot start is a
+/// warning, and the rest of the report is what it is without the option.
+#[test]
+fn hygiene_measures_only_when_asked_and_goes_on_without_a_backtest() {
+    let ws = excluded_workspace(&["idle"], &[]);
+    let scripted = Scripted::new(&[(4688, 2)]);
+    let plain = hygiene(ws.path(), &scripted, None);
+    assert_eq!(scripted.total(), 0);
+    assert!(!plain.outcome.data.contains_key("unused"));
+    write(
+        ws.path(),
+        ".opentide/configurations/backtest.toml",
+        "[budget]\nno_such_key = 1\n",
+    );
+    let report = hygiene(ws.path(), &scripted, Some("14d"));
+    assert!(!report.outcome.data.contains_key("unused"));
+    assert_eq!(report.outcome.exit_code, plain.outcome.exit_code);
+    assert_eq!(
+        report.outcome.data["targets"],
+        plain.outcome.data["targets"]
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.starts_with("--unused: ")),
+        "{:?}",
+        report.warnings
+    );
+    let report = hygiene(ws.path(), &scripted, Some("400d"));
+    assert_eq!(report.outcome.exit_code, ExitCode::Usage);
+    assert_eq!(scripted.total(), 0);
+}
