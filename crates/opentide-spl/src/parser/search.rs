@@ -11,7 +11,9 @@ use opentide_parse::{CompletedMarker, Parser, TokenSet};
 /// A word that can name a field in a search comparison.
 const FIELD_WORDS: TokenSet = K::set(&[
     K::IDENT,
+    K::NUMBER_TOKEN,
     K::STRING_TOKEN,
+    K::GLOB_TOKEN,
     K::FIELD_WORD,
     K::SEARCH_WORD_TOKEN,
     K::CALL_WORD,
@@ -130,10 +132,9 @@ pub(super) fn bare_search(p: &mut Parser<'_>) {
 /// `NOT`s and terms, `AND` and `OR` between them, as the children of one
 /// node of `kind`.
 ///
-/// With `commas` (the terms of a parenthesised group), a comma after a term
-/// is a separator that Splunk skips: ESCU's `(a="x" b="y", c="z")` (#4030).
-/// Outside a group Splunk's tokenizer makes `a=x,b=y` one word and refuses it,
-/// so a bare comma stays an error there.
+/// A comma after a term is a separator that Splunk skips: ESCU's
+/// `(a="x" b="y", c="z")` (#4030), `index=a, b=c` (#5106). Outside a group
+/// (`commas` is false) only one that is no part of a word ([`in_a_word`]).
 fn search_expression(p: &mut Parser<'_>, kind: K, stop_by: bool, commas: bool) {
     let m = p.start();
     let mut first = true;
@@ -179,7 +180,7 @@ fn search_expression(p: &mut Parser<'_>, kind: K, stop_by: bool, commas: bool) {
         }
         first = false;
         after_operator = false;
-        while commas && p.current() == K::COMMA.raw() {
+        while p.current() == K::COMMA.raw() && (commas || !in_a_word(p)) {
             p.bump();
         }
         if !(starts_term(p) || boolean(p).is_some()) || (stop_by && at_by(p)) {
@@ -187,6 +188,24 @@ fn search_expression(p: &mut Parser<'_>, kind: K, stop_by: bool, commas: bool) {
         }
     }
     m.complete(p, kind.raw());
+}
+
+/// Whether the comma at the current token is part of the word around it: Splunk's tokenizer makes
+/// `a=x,b=y` one word and refuses it, compares `a=x,b` with `x,b`, and reads `a="x",b="y"` as a
+/// field `,b`. None is what its author meant, so it is an error.
+fn in_a_word(p: &Parser<'_>) -> bool {
+    p.touches_previous()
+        && glued(p, 0, 1)
+        && [
+            K::IDENT,
+            K::NUMBER_TOKEN,
+            K::GLOB_TOKEN,
+            K::FIELD_WORD,
+            K::SEARCH_WORD_TOKEN,
+            K::CALL_WORD,
+        ]
+        .iter()
+        .any(|k| k.raw() == p.nth(1))
 }
 
 /// `by`, which ends the `where` of a `tstats` (any case).
@@ -220,6 +239,11 @@ fn term(p: &mut Parser<'_>, stop_by: bool) -> bool {
         p.bump_as(keyword.raw());
         raw_arguments(p);
         m.complete(p, node.raw());
+        return true;
+    }
+    if at_name(p, "IN") {
+        p.error_with_advice("expected a field");
+        value_atom(p);
         return true;
     }
     match p.current() {
@@ -326,7 +350,7 @@ fn after_field(p: &mut Parser<'_>, field: CompletedMarker, stop_by: bool) {
         let field = wrap_field(p, field);
         let m = field.precede(p);
         p.bump();
-        if VALUE.contains(p.current()) && boolean(p).is_none() {
+        if VALUE.contains(p.current()) && boolean(p).is_none() && !at_name(p, "IN") {
             let rhs = p.start();
             value_atom(p);
             rhs.complete(p, K::FIELD_VALUE_RHS.raw());

@@ -2938,7 +2938,9 @@ impl FieldRef {
             self.field_target(),
             &[
                 SyntaxKind::STR as u16,
+                SyntaxKind::GLOB as u16,
                 SyntaxKind::IDENTIFIER as u16,
+                SyntaxKind::NUMBER as u16,
                 SyntaxKind::SEARCH_WORD as u16,
             ],
         );
@@ -3222,7 +3224,7 @@ impl FieldValueRhs {
     }
 }
 
-/// `FieldTarget = Identifier | Str | SearchWord`
+/// `FieldTarget = Identifier | Str | SearchWord | Glob | Number`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum FieldTarget {
     /// A `Identifier`.
@@ -3231,18 +3233,28 @@ pub enum FieldTarget {
     Str(Str),
     /// A `SearchWord`.
     SearchWord(SearchWord),
+    /// A `Glob`.
+    Glob(Glob),
+    /// A `Number`.
+    Number(Number),
 }
 
 impl AstNode for FieldTarget {
     type Language = Lang;
     fn can_cast(kind: SyntaxKind) -> bool {
-        Identifier::can_cast(kind) || Str::can_cast(kind) || SearchWord::can_cast(kind)
+        Identifier::can_cast(kind)
+            || Str::can_cast(kind)
+            || SearchWord::can_cast(kind)
+            || Glob::can_cast(kind)
+            || Number::can_cast(kind)
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         let node = match syntax.kind() {
             SyntaxKind::IDENTIFIER => Self::Identifier(Identifier { syntax }),
             SyntaxKind::STR => Self::Str(Str { syntax }),
             SyntaxKind::SEARCH_WORD => Self::SearchWord(SearchWord { syntax }),
+            SyntaxKind::GLOB => Self::Glob(Glob { syntax }),
+            SyntaxKind::NUMBER => Self::Number(Number { syntax }),
             _ => return None,
         };
         Some(node)
@@ -3252,6 +3264,8 @@ impl AstNode for FieldTarget {
             Self::Identifier(it) => it.syntax(),
             Self::Str(it) => it.syntax(),
             Self::SearchWord(it) => it.syntax(),
+            Self::Glob(it) => it.syntax(),
+            Self::Number(it) => it.syntax(),
         }
     }
 }
@@ -3271,6 +3285,18 @@ impl From<Str> for FieldTarget {
 impl From<SearchWord> for FieldTarget {
     fn from(node: SearchWord) -> Self {
         Self::SearchWord(node)
+    }
+}
+
+impl From<Glob> for FieldTarget {
+    fn from(node: Glob) -> Self {
+        Self::Glob(node)
+    }
+}
+
+impl From<Number> for FieldTarget {
+    fn from(node: Number) -> Self {
+        Self::Number(node)
     }
 }
 
@@ -6845,6 +6871,8 @@ pub static RULES: &[NodeRule] = &[
             Rule::Kind(SyntaxKind::IDENTIFIER as u16),
             Rule::Kind(SyntaxKind::STR as u16),
             Rule::Kind(SyntaxKind::SEARCH_WORD as u16),
+            Rule::Kind(SyntaxKind::GLOB as u16),
+            Rule::Kind(SyntaxKind::NUMBER as u16),
         ]),
     },
     NodeRule {
