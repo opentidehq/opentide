@@ -181,6 +181,20 @@ const WORD_OPERATORS: TokenSet = K::set(&[
     K::ENDS_WITH_KW,
 ]);
 
+/// The operators that take a list: the words, and those of S1QL 1.0.
+#[verus_spec(ensures LIST_OPERATORS@ =~= g::words().insert(K::LEGACY_OPERATOR.code()))]
+const LIST_OPERATORS: TokenSet = WORD_OPERATORS.union(K::set(&[K::LEGACY_OPERATOR]));
+
+/// Every token that is a comparison operator by itself: all but the `not` of `not in`.
+#[verus_spec(ensures
+    COMPARISON_OPERATORS@ =~= g::symbols().union(g::words()).insert(K::LEGACY_OPERATOR.code()).insert(
+        K::BAD_MODIFIER.code(),
+    ),
+)]
+const COMPARISON_OPERATORS: TokenSet = SYMBOL_OPERATORS
+    .union(LIST_OPERATORS)
+    .union(K::set(&[K::BAD_MODIFIER]));
+
 /// What ends the error of a pipe in a rule body: nothing but the end of the text.
 #[verus_spec(ensures NOTHING@ =~= ISet::empty())]
 const NOTHING: TokenSet = K::set(&[]);
@@ -614,7 +628,21 @@ fn ternary(p: &mut Parser<'_>, stack: &mut Stack, cond: CompletedMarker) -> Comp
         !ctx.search ==> p@.cut() || r == g::level(p@.toks, p@.pos),
 )]
 fn level(p: &Parser<'_>, ctx: Ctx) -> u8 {
-    match kind(p, 0) {
+    let at = kind(p, 0);
+    proof! {
+        // Which operator token stands here, as the grammar asks it.
+        let (t, i) = (p@.toks, p@.pos);
+        assert(p@.cut() || g::on(t, i, K::OR_KW) == (at == K::OR_KW));
+        assert(p@.cut() || g::on(t, i, K::PIPE_PIPE) == (at == K::PIPE_PIPE));
+        assert(p@.cut() || g::on(t, i, K::AND_KW) == (at == K::AND_KW));
+        assert(p@.cut() || g::on(t, i, K::AMP_AMP) == (at == K::AMP_AMP));
+        assert(p@.cut() || g::on(t, i, K::PLUS) == (at == K::PLUS));
+        assert(p@.cut() || g::on(t, i, K::MINUS) == (at == K::MINUS));
+        assert(p@.cut() || g::on(t, i, K::STAR) == (at == K::STAR));
+        assert(p@.cut() || g::on(t, i, K::SLASH) == (at == K::SLASH));
+        assert(p@.cut() || g::on(t, i, K::PERCENT) == (at == K::PERCENT));
+    }
+    match at {
         K::OR_KW | K::PIPE_PIPE => OR,
         K::AND_KW | K::AMP_AMP => AND,
         K::PLUS | K::MINUS => ADD,
@@ -845,7 +873,9 @@ fn returned(p: &mut Parser<'_>, stack: &mut Stack) -> Next {
             }
         }
     }
-    let Some(mut top) = stack.levels.pop() else {
+    // In place: a level popped and pushed again is moved field by field, twice a step.
+    let last = stack.levels.len() - 1;
+    let Some(top) = stack.levels.get_mut(last) else {
         return Next::Operators;
     };
     let next = match top.pending.take() {
@@ -865,7 +895,6 @@ fn returned(p: &mut Parser<'_>, stack: &mut Stack) -> Next {
         }
         None => Next::Operators,
     };
-    stack.levels.push(top);
     proof! {
         assert(stack.levels@.drop_last() =~= old(stack).levels@.drop_last());
         lemma_run_ends(*old(stack), *stack, base);
@@ -920,12 +949,18 @@ fn operators(p: &mut Parser<'_>, stack: &mut Stack) -> Next {
             g::lemma_idle(p@.toks, p@.pos, below - 1, min - 1, min);
         }
     }
-    let Some(mut top) = stack.levels.pop() else {
+    let last = stack.levels.len() - 1;
+    let Some(top) = stack.levels.get_mut(last) else {
         return Next::Return(None);
     };
     if at == 0 || at < top.min || at >= top.below {
-        proof! { lemma_run_ends(*old(stack), *stack, base); }
-        return Next::Return(Some(top.lhs));
+        let lhs = top.lhs;
+        stack.levels.pop();
+        proof! {
+            assert(stack.levels@ =~= old(stack).levels@.drop_last());
+            lemma_run_ends(*old(stack), *stack, base);
+        }
+        return Next::Return(Some(lhs));
     }
     let m = top.lhs.precede(p);
     let next = if at == CMP {
@@ -955,7 +990,6 @@ fn operators(p: &mut Parser<'_>, stack: &mut Stack) -> Next {
         top.lhs = m.complete(p, chain_node(at).raw());
         Next::Operators
     };
-    stack.levels.push(top);
     proof! {
         assert(stack.levels@.drop_last() =~= old(stack).levels@.drop_last());
         lemma_run_ends(*old(stack), *stack, base);
@@ -1030,11 +1064,7 @@ fn chain_head(p: &mut Parser<'_>, ctx: Ctx, at: u8) -> bool {
 )]
 fn comparison_operator(p: &Parser<'_>) -> bool {
     proof! { reveal(g::compares); }
-    on_any(p, 0, SYMBOL_OPERATORS)
-        || on_any(p, 0, WORD_OPERATORS)
-        || on(p, 0, K::LEGACY_OPERATOR)
-        || on(p, 0, K::BAD_MODIFIER)
-        || (on(p, 0, K::NOT_KW) && on_any(p, 1, WORD_OPERATORS))
+    on_any(p, 0, COMPARISON_OPERATORS) || (on(p, 0, K::NOT_KW) && on_any(p, 1, WORD_OPERATORS))
 }
 
 /// What [`comparison_head`] leaves to parse of a comparison's right side.
@@ -1068,7 +1098,7 @@ fn operator(p: &mut Parser<'_>) -> bool {
     if on(p, 0, K::BAD_MODIFIER) {
         p.error(BAD_MODIFIER);
     }
-    let list = on_any(p, 0, WORD_OPERATORS) || on(p, 0, K::LEGACY_OPERATOR);
+    let list = on_any(p, 0, LIST_OPERATORS);
     p.bump();
     list
 }
