@@ -14,12 +14,15 @@
 //! Verus: out of scope (rule 4): it reads a `rowan` tree, and a wrong rule is a wrong belief about
 //! Splunk, which `scripts/engine/oracles/short.py` finds
 
-use opentide_core::{Diagnostic, LineIndex, Range, codes, suggest};
-use opentide_parse::rowan::{NodeOrToken, TextRange};
+use std::borrow::Cow;
 
+use opentide_core::{Diagnostic, LineIndex, Range, codes, suggest};
+use opentide_parse::rowan::{GreenNodeData, Language as _, NodeOrToken, TextRange};
+
+use crate::arguments::is_aggregate_eval;
 use crate::catalog::one_typo;
 use crate::check::{quoted, shown};
-use crate::syntax::{SyntaxKind as K, SyntaxNode};
+use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
 
 /// What Splunk knows of a value before the search runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -245,9 +248,9 @@ const AGGREGATES: &[&str] = &[
 ];
 
 fn signature(name: &str) -> Option<&'static Signature> {
-    let lower = name.to_ascii_lowercase();
+    let lower = || name.bytes().map(|b| b.to_ascii_lowercase());
     SIGNATURES
-        .binary_search_by(|(known, ..)| (*known).cmp(&lower))
+        .binary_search_by(|(known, ..)| known.bytes().cmp(lower()))
         .ok()
         .and_then(|at| SIGNATURES.get(at))
 }
@@ -393,7 +396,11 @@ pub(crate) fn collect(nodes: &[SyntaxNode], lines: &LineIndex<'_>, out: &mut Vec
     for node in nodes {
         let range = node.text_range();
         let covered = until.is_some_and(|end| range.end() <= end);
-        if !covered && matches!(node.kind(), K::WHERE_COMMAND | K::EVAL_COMMAND) {
+        let checked = matches!(
+            node.kind(),
+            K::WHERE_COMMAND | K::EVAL_COMMAND | K::HEAD_COMMAND
+        ) || is_aggregate_eval(node);
+        if !covered && checked {
             until = Some(range.end());
         } else if !covered {
             continue;
@@ -408,10 +415,12 @@ pub(crate) fn collect(nodes: &[SyntaxNode], lines: &LineIndex<'_>, out: &mut Vec
         done: Vec::new(),
         found: Vec::new(),
     };
+    // One buffer for the parts of every node.
+    let mut parts = Vec::new();
     for node in inside.into_iter().rev() {
         let start = node.text_range().start();
         let end = node.text_range().end();
-        let mut parts = Vec::new();
+        parts.clear();
         while let Some(made) = walk.done.pop_if(|made| {
             made.node.text_range().start() >= start && made.node.text_range().end() <= end
         }) {
@@ -504,6 +513,26 @@ impl Walk<'_, '_> {
                 }
                 Kind::Unknown
             }
+            // `head 5` has a number, and `head (x>5)` a condition.
+            K::HEAD_COMMAND => {
+                if let Some(argument) = parts
+                    .iter()
+                    .find(|p| !matches!(p.node.kind(), K::NUMBER | K::COMMAND_OPTION))
+                    && !unread
+                    && !matches!(argument.kind, Kind::Condition | Kind::Unknown)
+                {
+                    let message = format!(
+                        "`head` needs a number of results from 1 or a condition, and {}: Splunk refuses the search",
+                        argument.is()
+                    );
+                    self.report(
+                        codes::SPL_TYPE_MISMATCH,
+                        message,
+                        argument.node.text_range(),
+                    );
+                }
+                Kind::Unknown
+            }
             K::ASSIGNMENT => {
                 if let [target, value] = parts
                     && value.kind == Kind::Condition
@@ -523,6 +552,8 @@ impl Walk<'_, '_> {
             },
             K::UNARY_EXPR if !unread => self.unary(node, parts),
             K::BIN_EXPR if !unread => self.binary(node, parts),
+            // `count(eval(...))`: what the aggregate is over may be of any type.
+            K::FUNCTION_CALL if is_aggregate_eval(node) => Kind::Unknown,
             K::FUNCTION_CALL => self.joined_call(node, parts, unread),
             _ => Kind::Unknown,
         }
@@ -579,7 +610,7 @@ impl Walk<'_, '_> {
 
     /// Reports a side of `AND`, `OR`, `XOR` or `NOT` that is no condition.
     fn condition(&mut self, operator: &str, of: &Made<'_>) {
-        if matches!(of.kind, Kind::Value | Kind::Number | Kind::Text) {
+        if no_condition(of) {
             let message = format!(
                 "`{operator}` takes conditions, and {}: Splunk refuses the search",
                 of.is()
@@ -589,10 +620,14 @@ impl Walk<'_, '_> {
     }
 
     fn binary(&mut self, node: &SyntaxNode, parts: &[Made<'_>]) -> Kind {
-        let operators: Vec<_> = node
-            .children_with_tokens()
-            .filter_map(NodeOrToken::into_token)
-            .filter(|t| OPERATORS.contains(&t.kind()))
+        // From the green tree, which makes no cursor for a token: the token itself is only needed
+        // for a message.
+        let green = node.green();
+        let operators: Vec<K> = green
+            .children()
+            .filter_map(|part| part.into_token())
+            .map(|token| Lang::kind_from_raw(token.kind()))
+            .filter(|kind| OPERATORS.contains(kind))
             .collect();
         let Some((first, rest)) = parts.split_first() else {
             return Kind::Unknown;
@@ -600,7 +635,7 @@ impl Walk<'_, '_> {
         if operators.len() != rest.len() {
             return Kind::Unknown;
         }
-        let Some(level) = operators.first().map(|t| t.kind()) else {
+        let Some(level) = operators.first().copied() else {
             return Kind::Unknown;
         };
         if matches!(
@@ -609,7 +644,9 @@ impl Walk<'_, '_> {
         ) {
             // The operator a side is named with: the one after the first, the one before the rest.
             for (at, side) in parts.iter().enumerate() {
-                if let Some(operator) = operators.get(at.saturating_sub(1)) {
+                if no_condition(side)
+                    && let Some(operator) = operator_at(node, at.saturating_sub(1))
+                {
                     self.condition(operator.text(), side);
                 }
             }
@@ -633,16 +670,17 @@ impl Walk<'_, '_> {
             made: first,
             alone: true,
         };
-        for (operator, right) in operators.iter().zip(rest) {
+        for (at, (operator, right)) in operators.iter().copied().zip(rest).enumerate() {
             // `1 - a.b` is `(1 - a) . b`.
             let made = match right.lead {
-                Some(lead) if matches!(operator.kind(), K::PLUS | K::MINUS) => {
-                    operate(operator.kind(), left.kind, lead)
+                Some(lead) if matches!(operator, K::PLUS | K::MINUS) => {
+                    operate(operator, left.kind, lead)
                         .and_then(|joined| operate(K::DOT, joined, right.kind))
                 }
-                _ => operate(operator.kind(), left.kind, part(right)),
+                _ => operate(operator, left.kind, part(right)),
             };
             let Some(kind) = made else {
+                let token = operator_at(node, at);
                 let hint = [left.alone.then_some(left.made), Some(right)]
                     .into_iter()
                     .flatten()
@@ -655,13 +693,13 @@ impl Walk<'_, '_> {
                 };
                 let message = format!(
                     "{}, but {left_is} and {}: Splunk refuses the search{hint}",
-                    rule(operator.kind(), operator.text()),
+                    rule(operator, token.as_ref().map_or("", |t| t.text())),
                     right.is()
                 );
                 let from = if left.alone {
                     left.made.node.text_range()
                 } else {
-                    operator.text_range()
+                    token.map_or_else(|| right.node.text_range(), |t| t.text_range())
                 };
                 self.report(
                     codes::SPL_TYPE_MISMATCH,
@@ -669,7 +707,7 @@ impl Walk<'_, '_> {
                     from.cover(right.node.text_range()),
                 );
                 // A comparison is a condition whatever it compares.
-                return match operate(operator.kind(), Kind::Unknown, Kind::Unknown) {
+                return match operate(operator, Kind::Unknown, Kind::Unknown) {
                     Some(Kind::Condition) => Kind::Condition,
                     _ => Kind::Unknown,
                 };
@@ -692,7 +730,8 @@ impl Walk<'_, '_> {
         let Some((callee, arguments)) = parts.split_first() else {
             return Kind::Unknown;
         };
-        let written = callee.node.text().to_string();
+        let green = callee.node.green();
+        let written = written(green);
         if callee.kind != Kind::Text {
             return self.call(node, callee.node, &written, arguments, unread);
         }
@@ -815,6 +854,28 @@ struct Side<'a> {
     alone: bool,
 }
 
+/// Whether it is a value that `AND`, `OR`, `XOR` and `NOT` refuse.
+fn no_condition(of: &Made<'_>) -> bool {
+    matches!(of.kind, Kind::Value | Kind::Number | Kind::Text)
+}
+
+/// An expression's operator, by its place among them.
+fn operator_at(node: &SyntaxNode, at: usize) -> Option<SyntaxToken> {
+    node.children_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+        .filter(|t| OPERATORS.contains(&t.kind()))
+        .nth(at)
+}
+
+/// A node's text: of a node with one token, as a name is, that token's own.
+fn written(node: &GreenNodeData) -> Cow<'_, str> {
+    let mut parts = node.children();
+    match (parts.next(), parts.next()) {
+        (Some(NodeOrToken::Token(only)), None) => Cow::Borrowed(only.text()),
+        _ => Cow::Owned(node.to_string()),
+    }
+}
+
 /// Whether a unary expression is a negation, and no sign.
 fn negates(node: &SyntaxNode) -> bool {
     node.first_token()
@@ -823,7 +884,8 @@ fn negates(node: &SyntaxNode) -> bool {
 
 /// A name's type. Outside quotes a point joins two values, so `a.b` is a text.
 fn name(node: &SyntaxNode) -> Kind {
-    let text = node.text().to_string();
+    let green = node.green();
+    let text = written(green);
     if text.contains(['$', '<', '{', '@', ':', '\'', '#']) {
         Kind::Unknown
     } else if text.contains('.') {

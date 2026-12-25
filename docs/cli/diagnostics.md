@@ -571,7 +571,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`s1ql_indexed_array`](#s1ql_indexed_array) | An indexed array field (`resources[0].name`, or the name quoted) in an S1QL query, which SentinelOne refuses (HTTP 400): use the `[*]` wildcard accessor. |
 | [`s1ql_legacy_operator`](#s1ql_legacy_operator) | An S1QL 1.0 operator (`ContainsCIS`, `StartsWithCIS`, `EndsWithCIS`, `RegExp`, `In Contains`, `In AnyCase`) in a 2.0 rule body, which SentinelOne accepts and never matches; `In (` is the 1.0 spelling of `in (` (warning). |
 | [`s1ql_literal_backslash`](#s1ql_literal_backslash) | A single backslash in an S1QL string literal that is not a `matches` pattern: the engine reads a backslash as an escape and drops it, so the value is not the path written. Double it, or use a raw string `r'…'`. |
-| [`s1ql_named_subquery`](#s1ql_named_subquery) | A `let` or a `columns` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support. |
+| [`s1ql_named_subquery`](#s1ql_named_subquery) | A `let`, a `columns` or a `group` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support. |
 | [`s1ql_nolimit_subquery`](#s1ql_nolimit_subquery) | A SentinelOne hunt has a `nolimit` and a membership subquery (`field in (filter | ...)`), which SentinelOne refuses together. |
 | [`s1ql_not_star`](#s1ql_not_star) | `field != *` in an S1QL query, which SentinelOne refuses (HTTP 400): absence is `!(field = *)`. |
 | [`s1ql_null_comparison`](#s1ql_null_comparison) | `field = null` or `field == null` in an S1QL query, which SentinelOne refuses in a rule body and in a hunt's filters before its first `limit`, `group` or `lookup` (HTTP 500 `Illegal value [null]`): absence is `!(field = *)`. |
@@ -629,6 +629,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`sigma_unused_identifier`](#sigma_unused_identifier) | A Sigma search identifier is defined but no condition reaches it: not named, not covered by `them` or a pattern, and not prefixed with an underscore. |
 | [`signal_entry_mixed`](#signal_entry_mixed) | An entry of `objective.signals` on an `objective::1.1` document is not exactly one of a binding and a definition: it has `reuse` and a definition field, or it has neither. |
 | [`signal_tlp`](#signal_tlp) | An `objective::1.1` binds a signal whose owning objective has a more restrictive `metadata.tlp` than its own. A binding may not widen the signal's distribution. |
+| [`spl_command_arguments`](#spl_command_arguments) | An argument of a command that Splunk refuses, such as a field listed twice. |
 | [`spl_command_without_pipe`](#spl_command_without_pipe) | The query starts with a command name but no |, so Splunk searches for the word instead of running the command. |
 | [`spl_datamodel_value`](#spl_datamodel_value) | The value is not one the CIM data model lists for the field (a hint: add-ons emit others). |
 | [`spl_dataset_not_declared`](#spl_dataset_not_declared) | The sourcetype is not one the workspace declares in visibility.toml. |
@@ -11250,7 +11251,7 @@ Change the query where the frame points, then run `opentide validate query` (`--
 
 ## s1ql_named_subquery
 
-A `let` or a `columns` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support.
+A `let`, a `columns` or a `group` of a SentinelOne hunt gives a name to a query in parentheses, which SentinelOne does not support.
 
 Severity: error. Reported by the analysis engine on a SentinelOne hunt (`response.procedure.searches[].query` with `system: sentinel_one`), which is S1QL 2.0's `search` profile, a PowerQuery pipeline, in `opentide validate` and the editor.
 
@@ -12287,6 +12288,31 @@ objective:
 ### How to fix
 
 Raise the consumer's `metadata.tlp` to the owner's or above, lower the owner's if it may be shared as widely, or define the signal on this objective instead of reusing it. Note that raising an owner's TLP can make an objective that binds its signals invalid without touching that objective: a full `opentide validate` reports it on the consumer.
+
+## spl_command_arguments
+
+An argument of a command that Splunk refuses, such as a field listed twice.
+
+Reported by the analysis engine in an SPL query (`splunk`), at the argument. It is an error, a query the platform would reject: `opentide validate` (its `queries` check) and `opentide validate query` fail on it, and an editor running `opentide lsp start` shows it. Splunk checks these arguments before a search runs, and refuses the whole search.
+
+These commands are checked:
+
+- `stats`, `eventstats`, `streamstats`, `chart`, `timechart`, `tstats`, `geostats` and the summary-index forms (`sistats` and others): an aggregate that does not exist or has no field, two results with one name, a result named as a field of `by`, a field given twice in `by`, an `eval(...)` with no name after `as`, wildcards that do not match between a field and its new name, and an option the command does not take.
+- `dedup`, `rename` and `sort`: a field twice, wildcards that do not match, two numbers of results, an option value that is no boolean.
+- `head` and `tail`: a number of results below 1, a condition split by a space outside parentheses.
+- `accum`, `delta`, `autoregress` and `reverse`: more arguments than they take.
+
+Nothing is reported about an argument that comes from a macro or a `$token$`.
+
+#### Example
+
+```spl
+index=main | stats count(eval(action="failure")) by user
+```
+
+#### How to fix
+
+The message says what Splunk refuses and, where there is one way to write it, how. Here the aggregate needs a name: `stats count(eval(action="failure")) as failures by user`. Remove a field or an option given twice, and give each result a name of its own (`stats count as events, dc(host) as hosts by user`).
 
 ## spl_command_without_pipe
 

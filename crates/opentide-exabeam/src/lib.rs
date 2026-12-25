@@ -188,7 +188,7 @@ pub fn debug_roundtrip(source: &str) -> (String, Vec<opentide_parse::SyntaxError
     )
 }
 
-/// The nesting limit of groups, `NOT`s and `FOREACH`s (`parser.rs`): what
+/// The nesting limit of groups and `NOT`s (`parser.rs`): what
 /// `tests/parser_depth.rs` holds the parser to. Not part of the API.
 #[doc(hidden)]
 pub const MAX_DEPTH: usize = parser::MAX_DEPTH;
