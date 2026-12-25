@@ -967,8 +967,25 @@ struct Frame {
     after_by: bool,
     /// The token just before was the keyword `where` of a tstats.
     after_where: bool,
+    /// The class is that of the `where` of a `tstats` or an `inputlookup`.
+    clause: bool,
+    /// The stage is a `transaction`, and how far its `startswith=(` was read.
+    transaction: bool,
+    filter: Filter,
     /// Significant tokens since the command word (`by` is an aggregate first).
     stage_tokens: u32,
+}
+
+/// How far the `startswith=(` or `endswith=(` of a `transaction` was read: what it holds is a search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Filter {
+    None,
+    /// `startswith`.
+    Named,
+    /// `startswith=`.
+    Due,
+    /// `startswith=(`, to its `)`.
+    Open,
 }
 
 impl Frame {
@@ -984,6 +1001,9 @@ impl Frame {
             tstats: false,
             after_by: false,
             after_where: false,
+            clause: false,
+            transaction: false,
+            filter: Filter::None,
             stage_tokens: 0,
             prev: None,
             prev_word: "",
@@ -1210,6 +1230,21 @@ impl Modes<'_> {
         &mut self.frames[last]
     }
 
+    /// Whether the name at `start..end` is the `TERM` or `CASE` of a `,TERM(`: a word like another, and
+    /// a group after it. Splunk reads a directive after a comma only in parentheses, and in the
+    /// `where` of a command that is in no subsearch.
+    // unproved(pending #5394)
+    fn after_comma(&mut self, start: usize, end: usize) -> bool {
+        let nested = self.frames.len() > 1;
+        let f = self.frame();
+        if f.prev != Some((K::COMMA, start)) || f.class != Class::Search {
+            return false;
+        }
+        let top = f.parens.is_empty() && (nested || !f.clause);
+        top && matches!(self.source.get(start..end), Some("TERM" | "CASE"))
+            && tail(self.source, end).starts_with('(')
+    }
+
     /// Updates the stage tracker after a significant token.
     // unproved(pending #5394)
     fn observe(&mut self, kind: K, start: usize, end: usize) {
@@ -1230,6 +1265,9 @@ impl Modes<'_> {
                 f.directive = false;
                 f.class = Class::Search;
                 f.spelling = Spelling::default();
+                f.clause = false;
+                f.transaction = false;
+                f.filter = Filter::None;
             }
             K::L_BRACKET => {
                 let mut frame = Frame::new(false);
@@ -1248,6 +1286,11 @@ impl Modes<'_> {
                 self.raw = self.frame().directive;
                 return;
             }
+            K::L_PAREN if f.filter == Filter::Due => {
+                f.filter = Filter::Open;
+                f.class = Class::Search;
+                f.parens.push(Paren::Search);
+            }
             // A directive's text goes on to its `)`, past blanks and macros, and a `(` alone is of it.
             K::TERM_TEXT_TOKEN | K::MACRO_TOKEN | K::L_PAREN if f.directive => raw = true,
             K::L_PAREN => raw = f.open_paren(start),
@@ -1259,6 +1302,23 @@ impl Modes<'_> {
                 }
             }
             _ => f.directive = false,
+        }
+        if f.transaction {
+            f.filter = match (f.filter, kind) {
+                (Filter::Open, _) if f.parens.is_empty() => {
+                    f.class = Class::Generic;
+                    Filter::None
+                }
+                (Filter::Open, _) => Filter::Open,
+                (Filter::Named, K::EQ) => Filter::Due,
+                (_, K::IDENT)
+                    if text.eq_ignore_ascii_case("startswith")
+                        || text.eq_ignore_ascii_case("endswith") =>
+                {
+                    Filter::Named
+                }
+                _ => Filter::None,
+            };
         }
         f.after_where = false;
         // A macro stands for anything: it does not make `by` a clause.
@@ -1370,6 +1430,7 @@ impl Frame {
             f.spelling = spelling;
             f.agg = class == Class::Agg;
             f.tstats = f.agg && spelling.search_where;
+            f.transaction = f.class == Class::Generic && text.eq_ignore_ascii_case("transaction");
             f.stage_tokens = 0;
             f.after_where = false;
         } else if kind == K::IDENT
@@ -1398,6 +1459,7 @@ impl Frame {
             f.class = Class::Search;
             f.spelling = Spelling::default();
             f.after_where = true;
+            f.clause = true;
             f.stage_tokens += 1;
             f.prev = Some((kind, end));
             f.prev_word = "where";
@@ -1623,12 +1685,19 @@ fn context(modes: &mut Modes<'_>) -> (bool, Ctx) {
 }
 
 /// Lets the stage tracker see the token `pos..end` of `kind`, when it is not
-/// trivia.
+/// trivia, and gives the kind it has there.
 #[verus_verify(external_body)]
-fn follow(modes: &mut Modes<'_>, kind: K, pos: usize, end: usize) {
-    if !matches!(kind, K::WHITESPACE | K::COMMENT) {
-        modes.observe(kind, pos, end);
+fn follow(modes: &mut Modes<'_>, kind: K, pos: usize, end: usize) -> K {
+    if matches!(kind, K::WHITESPACE | K::COMMENT) {
+        return kind;
     }
+    let kind = if kind == K::IDENT && modes.after_comma(pos, end) {
+        K::SEARCH_WORD_TOKEN
+    } else {
+        kind
+    };
+    modes.observe(kind, pos, end);
+    kind
 }
 
 /// The kind of the search token `token`, whose text is `start..end`. Claims
@@ -2102,7 +2171,7 @@ fn lex_reading(source: &str) -> Vec<Lexeme> {
     while pos < n {
         let (kind, len) = next_token(source, pos, &mut modes, &mut scans, &mut names);
         let end = pos + len;
-        follow(&mut modes, kind, pos, end);
+        let kind = follow(&mut modes, kind, pos, end);
         proof_decl! { let ghost before = out@; }
         emit(&mut out, kind, pos, end);
         proof! {

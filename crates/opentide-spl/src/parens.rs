@@ -46,6 +46,8 @@ fn unbalanced(source: &str) -> Option<(ByteSpan, &'static str)> {
     // Each open `(` with the subsearch depth it was opened at.
     let mut open: Vec<(usize, usize)> = Vec::new();
     let mut depth = 0usize;
+    // Where the stage starts, outside any subsearch.
+    let mut stage = 0usize;
     // The string scans' memo, over the whole text.
     let mut memo = NoClose::new(bytes, bytes.len());
     let mut i = 0;
@@ -66,6 +68,9 @@ fn unbalanced(source: &str) -> Option<(ByteSpan, &'static str)> {
                     return Some(unclosed(at));
                 }
                 i += 1;
+                if depth == 0 {
+                    stage = i;
+                }
             }
             // A comment or a macro, by the lexer's rule (the shared scan); a backtick that is
             // neither is a stray character and hides nothing (#2840).
@@ -73,7 +78,9 @@ fn unbalanced(source: &str) -> Option<(ByteSpan, &'static str)> {
             b'"' => i = string_end(bytes, i, &mut memo),
             b'\'' if at_token_start(bytes, i) => i = string_end(bytes, i, &mut memo),
             b'(' => {
-                if directive_before(source, i) {
+                let grouped = open.last().is_some_and(|(_, d)| *d == depth);
+                let commas = grouped || depth == 0 && searches_where(source, stage);
+                if directive_before(source, i, commas) {
                     i = end_of_directive(bytes, i, &mut memo);
                 } else {
                     open.push((i, depth));
@@ -129,13 +136,26 @@ fn at_token_start(bytes: &[u8], i: usize) -> bool {
         )
 }
 
-/// `TERM(`, `CASE(` or `PREFIX(` right before the `(` at `paren`.
-fn directive_before(source: &str, paren: usize) -> bool {
+/// Whether the stage at `from` is of a command whose `where` takes a search.
+fn searches_where(source: &str, from: usize) -> bool {
+    let word = source.get(from..).unwrap_or_default().trim_start();
+    ["tstats", "mstats", "inputlookup"].iter().any(|name| {
+        word.get(..name.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(name))
+    })
+}
+
+/// `TERM(`, `CASE(` or `PREFIX(` right before the `(` at `paren`. After a comma it is one only where
+/// `commas` says so, as in the lexer (`Modes::after_comma`).
+// unproved(pending #5394)
+fn directive_before(source: &str, paren: usize, commas: bool) -> bool {
     let head = &source.as_bytes()[..paren];
     ["TERM", "CASE", "PREFIX"].iter().any(|name| {
         head.ends_with(name.as_bytes()) && {
             let before = head.len() - name.len();
-            before == 0 || !is_word_byte(source.as_bytes()[before - 1])
+            before == 0
+                || !is_word_byte(source.as_bytes()[before - 1])
+                    && (commas || source.as_bytes()[before - 1] != b',')
         }
     })
 }

@@ -1070,3 +1070,145 @@ fn an_escaped_parenthesis_closes_nothing() {
     assert!(error.message.contains("never closed"), "{error:?}");
     assert_eq!(error.range.start.character, 8, "{error:?}");
 }
+
+/// The errors the analysis gives for the syntax of a query.
+fn syntax_errors(query: &str) -> Vec<String> {
+    analyze(query)
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.code == codes::SPL_PARSE_ERROR)
+        .map(|d| d.message)
+        .collect()
+}
+
+/// In the `where` of a command a comma is a blank to Splunk 10.6.1, but not in a subsearch.
+#[test]
+fn a_comma_in_the_where_of_a_command() {
+    for query in [
+        "| tstats count where index=a,sourcetype=b by c",
+        "| tstats count where a=1,x IN (b) by c",
+        "| tstats count where a=1,by c",
+        "| tstats count where a=1,,b=2 by c",
+        "| tstats count where a=1,TERM(=b) by c",
+        "| tstats count where a='x',b='y' by c",
+        "| mstats avg(x) where index=a,b=c by d",
+        "| inputlookup x where a=1,b=2",
+        "| inputlookup x where a='1',b=2",
+        "index=i [| tstats count where a=1,b by c]",
+        "index=i [| tstats count where a=1, b=2 by c]",
+        "index=i [| tstats count where a=\"1\",b=\"2\" by c]",
+        "index=i [| tstats count where (a=1,b=2) by c]",
+        "index=i [| tstats count where a=f(),b=2 by c]",
+    ] {
+        assert_eq!(syntax_errors(query), [""; 0], "{query}");
+    }
+    for query in [
+        "index=i [| tstats count where a=1,b=2 by c]",
+        "index=i [| tstats count where a=1,x IN (b) by c]",
+        "index=i [| tstats count where a=1,,b=2 by c]",
+        "index=i [| tstats count where a='1',b=2 by c]",
+        "index=i [| inputlookup x where a=1,b=2]",
+        "index=i a='x',,b='y'",
+    ] {
+        let errors = syntax_errors(query);
+        assert!(
+            matches!(errors.as_slice(), [m] if m.contains("a comma makes no list")),
+            "{query}: {errors:?}"
+        );
+    }
+}
+
+/// Splunk 10.6.1 reads `,TERM(` as a word and a group, but in parentheses and in the `where` of a
+/// command.
+#[test]
+fn a_directive_after_a_comma() {
+    for query in [
+        "index=i TERM(a),TERM(=b)",
+        "index=i a ,TERM(=b)",
+        "index=i ,TERM(=b)",
+        "index=i a,CASE(a OR)",
+        "index=i a,CASE(IN)",
+        "index=i a,TERM(b",
+        "index=i [search a,TERM(=b)]",
+        "index=i [| tstats count where index=i,TERM(=b) by c]",
+    ] {
+        assert!(!syntax_errors(query).is_empty(), "{query}");
+    }
+    for query in [
+        "index=i a,CASE(a (b))",
+        "index=i a, TERM(=b)",
+        "index=i (a,TERM(=b))",
+        "index=i x IN (a,TERM(=c))",
+        "index=i a,TERM(b),CASE(c)",
+        "index=i a,TERM()",
+        "index=i a,TERM=5",
+        "| tstats count where a,TERM(=b) by c",
+    ] {
+        assert_eq!(syntax_errors(query), [""; 0], "{query}");
+    }
+    let (root, _) = parse("index=i TERM(a),TERM(b=c)");
+    let count = |kind| root.descendants().filter(|n| n.kind() == kind).count();
+    assert_eq!((count(K::TERM_CLAUSE), count(K::SEARCH_GROUP)), (1, 1));
+}
+
+/// The parenthesis a message names is the one Splunk means, where a directive hides it or not.
+#[test]
+fn a_parenthesis_after_a_comma_is_told() {
+    let at = |query: &str| {
+        analyze(query)
+            .diagnostics
+            .iter()
+            .find(|d| d.message.contains("unbalanced"))
+            .map(|d| d.range.start.character)
+    };
+    assert_eq!(at("index=i a,TERM(b"), Some(14));
+    assert_eq!(at("index=i (a,TERM(b (c))) d)"), Some(22));
+    assert_eq!(at("| tstats count where a,TERM(b (c)) d"), Some(33));
+    assert_eq!(at("index=a TERM(a\\)b) (c"), Some(19));
+}
+
+/// `transaction` takes a search in parentheses, with all a search has.
+#[test]
+fn the_filter_of_a_transaction_is_a_search() {
+    for query in [
+        "index=i | transaction x startswith=(TERM(a.b))",
+        "index=i | transaction x startswith=(a=TERM(b))",
+        "index=i | transaction x startswith=(TERM(=b)) maxspan=5m",
+        "index=i | transaction x endswith=(CASE(a b)) maxspan=5m",
+        "index=i | transaction x STARTSWITH = (a OR TERM(=b))",
+        "index=i | transaction x startswith=(x IN (a,b)) endswith=(\"c\")",
+        "index=i | transaction x startswith=(a (b)) y | stats count by y",
+    ] {
+        assert_eq!(syntax_errors(query), [""; 0], "{query}");
+    }
+}
+
+/// Nothing is said of a directive or a quoted list in a query that has a syntax error already.
+#[test]
+fn a_broken_query_has_its_own_error_alone() {
+    for query in [
+        "index=i TERM([search b IN (c)]) d=",
+        "index=i a='x',b='y' d=",
+    ] {
+        let errors = syntax_errors(query);
+        assert!(
+            !errors
+                .iter()
+                .any(|m| m.contains("single quotes") || m.contains("the first `)`")),
+            "{query}: {errors:?}"
+        );
+    }
+}
+
+/// Nested directives are read once, not once for each level, and a parenthesis is told once.
+#[test]
+fn nested_directives_are_told_once() {
+    let query = format!(
+        "index=i {}b IN (c){}",
+        "TERM([search ".repeat(20),
+        "])".repeat(20)
+    );
+    let errors = syntax_errors(&query);
+    let early = errors.iter().filter(|m| m.contains("the first `)`"));
+    assert_eq!(early.count(), 1, "{errors:?}");
+}

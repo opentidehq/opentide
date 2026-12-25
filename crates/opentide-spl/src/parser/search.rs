@@ -312,17 +312,31 @@ pub(super) fn search_expression_plain(p: &mut Parser<'_>) {
     search_expression(p, K::SEARCH_EXPRESSION, false, false);
 }
 
-/// A search expression that stops at `by` (tstats's `where`).
+/// The `where` of an `inputlookup`, where a comma ends a value. In a subsearch it does not, and
+/// `check` says so.
 #[verus_spec(
     requires
         ready(*old(p)),
     ensures
         ready(*final(p)),
-        final(p)@.reads(old(p)@, g::search(old(p)@.toks, old(p)@.pos, true, false)),
+        final(p)@.reads(old(p)@, g::search(old(p)@.toks, old(p)@.pos, false, true)),
+    decreases old(p)@.left(), 8nat,
+)]
+pub(super) fn search_expression_of_lookup(p: &mut Parser<'_>) {
+    search_expression(p, K::SEARCH_EXPRESSION, false, true);
+}
+
+/// The `where` of a `tstats`, which stops at `by`; its commas are an `inputlookup`'s.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, g::search(old(p)@.toks, old(p)@.pos, true, true)),
     decreases old(p)@.left(), 8nat,
 )]
 pub(super) fn search_expression_before_by(p: &mut Parser<'_>) {
-    search_expression(p, K::SEARCH_EXPRESSION, true, false);
+    search_expression(p, K::SEARCH_EXPRESSION, true, true);
 }
 
 /// `NOT`s and terms, `AND` and `OR` between them, as the children of one

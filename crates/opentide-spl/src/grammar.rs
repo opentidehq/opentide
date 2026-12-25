@@ -495,8 +495,8 @@ pub open spec fn starts_search(t: Seq<Tok>, i: int) -> bool {
 
 /// `search: terms?`: a token no term starts with ends it there.
 ///
-/// With `stop`, a `by` after a term ends it (the `where` of a `tstats`). With `free`, in a group, a
-/// comma may touch what it separates.
+/// With `stop`, a `by` after a term ends it (the `where` of a `tstats`). With `free`, in a group and
+/// in the `where` of a command, a comma may touch what it separates.
 pub open spec fn search(t: Seq<Tok>, i: int, stop: bool, free: bool) -> Option<int> {
     if starts_search(t, i) {
         terms(t, i, stop, free)

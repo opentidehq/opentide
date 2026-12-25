@@ -28,6 +28,16 @@ fn breaks(c: char) -> bool {
     c.is_whitespace() || r#"[]<>(){}|!;,'"&+"#.contains(c)
 }
 
+/// Whether a word is a string and what is glued to it, `"f"()`: Splunk takes it, and what it finds is
+/// not known here.
+// unproved(pending #5237)
+fn joined(word: &Node) -> bool {
+    word.kind() == K::SEARCH_WORD
+        && word
+            .children_with_tokens()
+            .any(|e| e.kind() == K::STRING_TOKEN)
+}
+
 /// A value of a search, as Splunk reads it.
 enum Value {
     /// A number without quotes: compared as one with what reads as one.
@@ -195,6 +205,7 @@ impl Lowering<'_> {
             )),
             K::SUBSEARCH => self.subsearch(of, table),
             K::TERM_CLAUSE | K::CASE_CLAUSE => self.directive(of, table),
+            _ if joined(of) => self.unread(of),
             _ => {
                 let written = text(of);
                 if matches!(written.as_str(), "TERM()" | "CASE()") {
@@ -336,6 +347,7 @@ impl Lowering<'_> {
         match inner.as_ref().map(Node::kind) {
             Some(K::TERM_CLAUSE | K::CASE_CLAUSE | K::SUBSEARCH) => return self.unread(of),
             Some(K::MACRO_CALL | K::VALUE_LIST) | None => return refused(self),
+            Some(_) if inner.as_ref().is_some_and(joined) => return self.unread(of),
             _ => {}
         }
         let value = value(&text(&written));
@@ -391,7 +403,8 @@ impl Lowering<'_> {
                 )));
                 continue;
             }
-            if matches!(one.kind(), K::TERM_CLAUSE | K::CASE_CLAUSE | K::SUBSEARCH) {
+            if matches!(one.kind(), K::TERM_CLAUSE | K::CASE_CLAUSE | K::SUBSEARCH) || joined(&one)
+            {
                 rest.push(self.unread(&one));
                 continue;
             }

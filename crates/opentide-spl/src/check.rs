@@ -23,7 +23,7 @@ use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, codes};
 use opentide_highlight::{HighlightSpec, tokens_in};
 use opentide_parse::SyntaxError;
 use opentide_parse::ast::AstNode;
-use rowan::{NodeOrToken, TextRange};
+use rowan::{NodeOrToken, TextRange, TextSize};
 
 /// A badly broken query reports this many error regions, not one per token.
 const MAX_PARSE_ERRORS: usize = 5;
@@ -827,11 +827,40 @@ fn subsearch_without_command(
 
 // ---------------------------------------------------------------- rejects
 
+/// Whether a node compares a field.
+fn is_compared(node: &SyntaxNode) -> bool {
+    matches!(node.kind(), K::FIELD_VALUE | K::IN_CLAUSE)
+}
+
+/// The comma that glues another comparison to the value of `comparison`, `a=x,b=y`.
+// unproved(pending #5394)
+fn glued_comparison(comparison: &SyntaxNode) -> Option<SyntaxToken> {
+    let comma = comparison
+        .next_sibling_or_token()?
+        .into_token()
+        .filter(|t| t.kind() == K::COMMA)?;
+    let mut next = comma.next_sibling_or_token();
+    while next.as_ref().is_some_and(|n| n.kind() == K::COMMA) {
+        next = next?.next_sibling_or_token();
+    }
+    is_compared(next?.as_node()?).then_some(comma)
+}
+
+/// Whether `expression` is the `where` of a command, which has a comma for a blank unless the command
+/// is in a subsearch.
+fn is_clause(expression: &SyntaxNode) -> bool {
+    let command = expression.parent();
+    command.is_some_and(|n| matches!(n.kind(), K::TSTATS_COMMAND | K::INPUTLOOKUP_COMMAND))
+}
+
+fn is_nested(node: &SyntaxNode) -> bool {
+    node.ancestors().any(|n| n.kind() == K::SUBSEARCH)
+}
+
 /// `a='x',b='y'`: a single quote is a character like another to Splunk's search, so that the comma is
 /// in the value, as in `a=x,b=y`.
 // unproved(pending #5394)
 fn quoted_list(value: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
-    let compared = |node: &SyntaxNode| matches!(node.kind(), K::FIELD_VALUE | K::IN_CLAUSE);
     // Read off the green tree: a cursor allocates, and most strings have double quotes.
     let green = value.green();
     let quote = green.children().next().and_then(NodeOrToken::into_token);
@@ -842,22 +871,19 @@ fn quoted_list(value: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagnost
         .parent()
         .filter(|rhs| rhs.kind() == K::FIELD_VALUE_RHS)
         .and_then(|rhs| rhs.parent())
-        .filter(compared)
+        .filter(is_compared)
     else {
         return;
     };
-    let grouped = comparison
-        .ancestors()
-        .nth(2)
-        .is_some_and(|n| n.kind() == K::SEARCH_GROUP);
-    let comma = comparison
-        .next_sibling_or_token()
-        .and_then(NodeOrToken::into_token)
-        .filter(|t| !grouped && t.kind() == K::COMMA);
-    if let Some(comma) = comma
-        && let Some(NodeOrToken::Node(next)) = comma.next_sibling_or_token()
-        && compared(&next)
-    {
+    let Some(comma) = glued_comparison(&comparison) else {
+        return;
+    };
+    // A comma is a blank in a group, and in a `where` that is in no subsearch.
+    let free = comparison.parent().is_some_and(|terms| {
+        terms.parent().is_some_and(|n| n.kind() == K::SEARCH_GROUP)
+            || is_clause(&terms) && !is_nested(&terms)
+    });
+    if !free {
         out.push(Diagnostic::error(
             codes::SPL_PARSE_ERROR,
             "SPL syntax error: a comma makes no list (write `field IN (a, b)`), and single quotes do not end a value: expected a space",
@@ -866,21 +892,77 @@ fn quoted_list(value: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagnost
     }
 }
 
-/// `TERM([ search b IN (c) ])`: Splunk ends a directive at the first `)`, one of a nested search too,
-/// and what is after it is unbalanced.
+/// `[| tstats count where a=x,b=y]`: in a subsearch a comma is in the value again, where the same
+/// command outside takes it for a blank.
 // unproved(pending #5394)
-fn closed_early(directive: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
-    let nested = directive.children().filter(|n| n.kind() == K::SUBSEARCH);
-    let closing = nested
-        .flat_map(|search| search.descendants_with_tokens())
-        .filter_map(NodeOrToken::into_token)
-        .find(|t| t.kind() == K::R_PAREN || t.kind() == K::CALL_WORD);
-    if let Some(token) = closing {
-        out.push(Diagnostic::error(
-            codes::SPL_PARSE_ERROR,
-            "SPL syntax error: unbalanced parentheses: the first `)` ends `TERM(...)` and `CASE(...)`, also inside a subsearch",
-            lines.range(shown(token.text_range())),
-        ));
+fn nested_clause(command: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
+    let Some(terms) = command
+        .children()
+        .find(|n| n.kind() == K::SEARCH_EXPRESSION && is_clause(n))
+        .filter(is_nested)
+    else {
+        return;
+    };
+    for term in terms.children().filter(|n| n.kind() == K::FIELD_VALUE) {
+        let value = term
+            .children()
+            .find(|n| n.kind() == K::FIELD_VALUE_RHS)
+            .and_then(|rhs| rhs.first_child());
+        // These end by themselves; a string is `quoted_list`'s.
+        let open = value.is_some_and(|v| {
+            !matches!(
+                v.kind(),
+                K::STR | K::TERM_CLAUSE | K::CASE_CLAUSE | K::SUBSEARCH
+            ) && !v.text().to_string().ends_with(')')
+        });
+        if open && let Some(comma) = glued_comparison(&term) {
+            out.push(Diagnostic::error(
+                codes::SPL_PARSE_ERROR,
+                "SPL syntax error: in a subsearch a comma makes no list (write `field IN (a, b)`): expected a space",
+                lines.range(shown(comma.text_range())),
+            ));
+        }
+    }
+}
+
+/// `TERM([ search b IN (c) ])`: Splunk ends a directive at the first `)`, one of a nested search too,
+/// and what is after it is unbalanced. One error a parenthesis: directives nest.
+///
+/// The closing tokens are listed once, so that a directive costs a binary search, however deep.
+// unproved(pending #5394)
+fn closed_early(index: &TreeIndex, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
+    let mut nested = index
+        .nodes
+        .iter()
+        .filter(|n| matches!(n.kind(), K::TERM_CLAUSE | K::CASE_CLAUSE))
+        .flat_map(SyntaxNode::children)
+        .filter(|n| n.kind() == K::SUBSEARCH)
+        .map(|n| n.text_range())
+        .peekable();
+    if nested.peek().is_none() {
+        return;
+    }
+    let mut closing: Vec<(TextSize, TextSize)> = index
+        .nodes
+        .iter()
+        .flat_map(SyntaxNode::children_with_tokens)
+        .filter(|e| matches!(e.kind(), K::R_PAREN | K::CALL_WORD))
+        .map(|e| (e.text_range().start(), e.text_range().end()))
+        .collect();
+    closing.sort_unstable();
+    let mut told = std::collections::BTreeSet::new();
+    for search in nested {
+        let first = closing.partition_point(|(start, _)| *start < search.start());
+        if let Some(&(start, end)) = closing.get(first)
+            && end <= search.end()
+            && told.insert(start)
+        {
+            out.push(Diagnostic::error(
+                codes::SPL_PARSE_ERROR,
+                "SPL syntax error: unbalanced parentheses: the first `)` ends `TERM(...)` and `CASE(...)`, also inside a subsearch",
+                lines.range(shown(TextRange::new(start, end))),
+            ));
+        }
     }
 }
 
@@ -889,6 +971,9 @@ fn closed_early(directive: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Dia
 /// aggregate.
 // unproved(pending #5394)
 fn rejects(index: &TreeIndex, sound: bool, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
+    if sound {
+        closed_early(index, lines, out);
+    }
     for node in &index.nodes {
         if node.kind() == K::TSTATS_COMMAND
             && let Some(clause) =
@@ -896,8 +981,8 @@ fn rejects(index: &TreeIndex, sound: bool, lines: &LineIndex<'_>, out: &mut Vec<
         {
             loose_operators(&clause, lines, out);
         }
-        if sound && matches!(node.kind(), K::TERM_CLAUSE | K::CASE_CLAUSE) {
-            closed_early(node, lines, out);
+        if sound && matches!(node.kind(), K::TSTATS_COMMAND | K::INPUTLOOKUP_COMMAND) {
+            nested_clause(node, lines, out);
         }
         if sound && node.kind() == K::STR {
             quoted_list(node, lines, out);
