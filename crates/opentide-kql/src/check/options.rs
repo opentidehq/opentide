@@ -327,7 +327,7 @@ fn expected(values: &[String]) -> String {
 }
 
 /// `render`'s chart type: the words after `render`, as written
-/// (`3Dchart` is two tokens and one word).
+/// (`3Dchart` is one name).
 fn chart(node: &SyntaxNode, query: &Query<'_>, out: &mut Vec<Diagnostic>) {
     let mut at = node.text_range().start();
     let mut range: Option<TextRange> = None;

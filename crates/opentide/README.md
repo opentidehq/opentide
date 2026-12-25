@@ -1,3 +1,5 @@
+[![opentide: Detection at machine speed. People above the loop.](https://raw.githubusercontent.com/opentidehq/.github/main/assets/readme/opentide.svg)](https://opentide.org)
+
 # opentide
 
 The Rust SDK of [opentide](https://opentide.org), spec-driven development for agentic detection engineering. Open a Tide workspace (threat vectors, detection objectives and detection rules as YAML, with their configuration), validate and lint it, read its catalogue and ATT&CK coverage, plan a deploy to the fourteen platforms opentide deploys to, and run the `opentide` command line.

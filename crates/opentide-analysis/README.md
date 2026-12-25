@@ -1,3 +1,5 @@
+<a href="https://opentide.org"><img src="https://raw.githubusercontent.com/opentidehq/.github/main/assets/svg/logo-normal.svg" alt="opentide" width="180"></a>
+
 # opentide-analysis
 
 The query and Tide YAML analysis of the [opentide](https://opentide.org) language server: KQL, SPL, ES|QL, EQL, Kibana KQL, Lucene, and Tide YAML objects, analyzed without I/O.

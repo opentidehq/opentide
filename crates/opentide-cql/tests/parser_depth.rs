@@ -201,6 +201,15 @@ fn long_flat_runs_of_other_shapes() {
             "case branches",
             format!("case {{ {} }}", vec!["a=1"; CHAIN].join(" ; ")),
         ),
+        (
+            "match branches",
+            format!("x match {{ {} }}", vec!["a => b"; CHAIN].join(" ; ")),
+        ),
+        (
+            "attributes",
+            format!("f(a {})", vec!["b: c"; CHAIN].join(" ")),
+        ),
+        ("steps with no pipe", vec!["f()"; CHAIN].join(" ")),
         ("assignments", vec!["x := 1"; CHAIN].join(" | ")),
         (
             "saved query arguments",

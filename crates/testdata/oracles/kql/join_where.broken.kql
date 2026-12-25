@@ -1,0 +1,3 @@
+let mapping = datatable(Ports: int)[1];
+SecurityEvent
+| lookup kind=leftouter mapping where Ports == EventID
