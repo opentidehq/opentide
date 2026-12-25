@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 WRAPPER = ROOT / "scripts/ci/rustc-wrapper/sccache"
@@ -101,9 +102,44 @@ def test_the_check_leaves_out_the_crates_the_plan_does_not_count() -> None:
     workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     left_out = set(re.findall(r"--not-measured (\S+)", workflow))
     source = (ROOT / "scripts/ci/changes.py").read_text(encoding="utf-8")
-    planned = re.search(r"^NOT_COUNTED = (\{.*\})$", source, re.MULTILINE)
+    planned = re.search(r"^BINDINGS = (\{.*\})$", source, re.MULTILINE)
     assert planned is not None
     assert left_out == ast.literal_eval(planned[1])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the job runs on Linux")
+@pytest.mark.parametrize(
+    ("counts", "code", "said"),
+    [
+        (["", "SF:a", ""], 0, "coverage new --lcov counts/1/counts.lcov --base HEAD^1"),
+        (["", ""], 1, "::error::no test shard ran a line of the changed crates: a b"),
+    ],
+)
+def test_the_job_reads_the_shards_that_counted_something(
+    tmp_path: Path, counts: list[str], code: int, said: str
+) -> None:
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]
+    script = jobs["coverage"]["steps"][-1]["run"]
+    for index, text in enumerate(counts):
+        folder = tmp_path / "counts" / str(index)
+        folder.mkdir(parents=True)
+        (folder / "counts.lcov").write_text(text, encoding="utf-8")
+    (tmp_path / "xtask").mkdir()
+    program(tmp_path / "xtask/xtask", b'#!/bin/sh\necho "$@"\n')
+    ran = subprocess.run(
+        ["bash", "-e", "-c", script],
+        env={
+            "PATH": os.environ["PATH"],
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+            "COUNTED_CRATES": "a b",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ran.returncode == code, ran.stderr
+    assert said in ran.stdout.replace(f"{tmp_path}/", "")
 
 
 def test_each_program_has_its_own_profiles() -> None:

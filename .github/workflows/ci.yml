@@ -780,6 +780,7 @@ jobs:
     env:
       # xtask reads the workspace's members with the runner's cargo: no toolchain install.
       RUSTUP_TOOLCHAIN: stable
+      COUNTED_CRATES: ${{ needs.changes.outputs.counted }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -800,7 +801,15 @@ jobs:
           set -o pipefail
           chmod +x "${RUNNER_TEMP}/xtask/xtask"
           reports=()
-          for counts in "${RUNNER_TEMP}"/counts/*/counts.lcov; do reports+=(--lcov "${counts}"); done
+          # A shard whose tests ran none of the changed crates wrote an empty file. A changed crate
+          # that no shard counted is an error of `coverage new`.
+          for counts in "${RUNNER_TEMP}"/counts/*/counts.lcov; do
+            if [ -s "${counts}" ]; then reports+=(--lcov "${counts}"); fi
+          done
+          if [ "${#reports[@]}" -eq 0 ]; then
+            echo "::error::no test shard ran a line of the changed crates: ${COUNTED_CRATES}"
+            exit 1
+          fi
           "${RUNNER_TEMP}/xtask/xtask" coverage new "${reports[@]}" --base HEAD^1 \
             --not-measured opentide-native --not-measured opentide-node | tee -a "$GITHUB_STEP_SUMMARY"
 

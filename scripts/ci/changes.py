@@ -545,7 +545,12 @@ THROUGHPUT_PATHS = (
 
 #: The crates whose lines the `coverage` job does not judge: the Python and the Node suite run them,
 #: in jobs that build them without counters. The nightly's floors hold them (xtask/coverage.toml).
-NOT_COUNTED = {"opentide-native", "opentide-node"}
+BINDINGS = {"opentide-native", "opentide-node"}
+#: Them, and the crates with no line to count: only Verus ghost code, or none.
+NOT_COUNTED = BINDINGS | {
+    ghost["crate"]
+    for ghost in tomllib.loads((ROOT / "xtask/coverage.toml").read_text(encoding="utf-8"))["ghost"]
+}
 
 
 @dataclass

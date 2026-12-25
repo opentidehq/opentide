@@ -554,6 +554,14 @@ def test_the_crates_with_a_changed_rust_file_are_counted_whatever_else_changes(
     assert outputs["instrumented"].split() == sorted(above)
 
 
+def test_a_crate_with_no_line_to_count_starts_no_coverage() -> None:
+    assert {"opentide-spec", "opentide-native", "opentide-node"} <= changes.NOT_COUNTED
+    dirs, rdeps = {"opentide-spec": "crates/opentide-spec"}, {"opentide-spec": set[str]()}
+    planned = changes.plan_for_paths(["crates/opentide-spec/src/lib.rs"], dirs, rdeps)
+    assert planned.outputs(dirs)["counted"] == ""
+    assert planned.outputs(dirs)["instrumented"] == ""
+
+
 def test_the_wheel_roots_are_the_real_workspace_packages() -> None:
     # A renamed root would silently stop the Python job for the command line.
     root = Path(__file__).resolve().parents[2]
