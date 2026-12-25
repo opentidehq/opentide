@@ -251,3 +251,29 @@ fn a_description_marked_for_another_rule_gets_its_own_marker_last() {
         )
     );
 }
+
+/// The search a tenant gets holds the block's exclusions; a rule to delete is
+/// not sent, so its query stays as written.
+#[test]
+fn the_sent_search_holds_the_exclusions_unless_the_rule_is_removed() {
+    let excluded = format!(
+        "{}    exclusions:\n      - name: a\n        reason: r\n        owner: o\n        \
+         match: [{{field: aid, is: a}}]\n",
+        minimal()
+    );
+    let filter = |status: &str| {
+        let text = rule("", &excluded).replace("status: STAGING", &format!("status: {status}"));
+        let body = compiled(&text).unwrap();
+        let search = body.get("search").unwrap();
+        search
+            .get("filter")
+            .and_then(Json::as_str)
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(
+        filter("STAGING"),
+        "#event_simpleName=ProcessRollup2\n| !((aid=/^a$/i))"
+    );
+    assert_eq!(filter("REMOVED"), "#event_simpleName=ProcessRollup2");
+}

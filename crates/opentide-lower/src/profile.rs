@@ -30,6 +30,7 @@ use std::fmt;
 
 use opentide_mir::{Kind as Is, read_text};
 use serde::Deserialize;
+use vstd::prelude::*;
 
 use crate::form::{
     Argument, Boxed, Json, Predicate, Term, Unknown, Value as _, Why, copy, object, under,
@@ -138,6 +139,7 @@ pub struct Answer {
 }
 
 /// A profile.
+#[verus_verify(external_body)]
 pub struct Profile {
     /// Its name, as a module gives it: `kql/1`.
     pub name: String,
@@ -226,6 +228,23 @@ impl WrittenRow {
                 self.names
             ))),
         }
+    }
+}
+
+#[verus_verify]
+impl Profile {
+    /// Its name, as a module gives it.
+    #[must_use]
+    #[verus_verify(external_body)]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The name of its language.
+    #[must_use]
+    #[verus_verify(external_body)]
+    pub fn language(&self) -> &str {
+        &self.language
     }
 }
 

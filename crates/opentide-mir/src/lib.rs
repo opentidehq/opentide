@@ -4,7 +4,8 @@
 //! The crate is proved in full. Every function is checked by Verus against
 //! `opentide-semantics`, the formal definition; nothing here is assumed or
 //! left out; and what a proof must take as given of the standard library is
-//! in `opentide-spec` and `opentide-real`.
+//! in `opentide-spec`, `opentide-real`, `opentide-unicode` and
+//! `opentide-zones`.
 //!
 //! So far it reads, checks and writes a module: [`read`] gives the one a text
 //! writes when it is well formed, or what is wrong and where; [`Checked::write`]
@@ -89,9 +90,13 @@ mod columns;
 mod compared;
 mod constant;
 mod consumed;
+mod converted;
+mod dated;
 mod dates;
+mod decoded;
 mod demand;
 mod deviation;
+mod digest;
 mod double;
 mod entered;
 mod evaluate;
@@ -101,6 +106,7 @@ mod family;
 mod fill;
 mod fits;
 mod form;
+mod found;
 mod framed;
 mod free;
 mod fresh;
@@ -150,6 +156,7 @@ mod plans;
 mod position;
 mod printed;
 mod provenance;
+mod quick;
 mod raising;
 mod ranked;
 mod ratio;
@@ -191,6 +198,7 @@ mod tested;
 mod texts;
 mod told;
 mod turns;
+mod unicode;
 mod units;
 mod value;
 mod view;
@@ -200,10 +208,12 @@ mod well;
 mod whole;
 mod window;
 mod windowed;
+mod worded;
 mod wording;
 mod words;
 mod work;
 mod write;
+mod zone;
 
 pub use address::{Network, network};
 pub use arithmetic::{Operation, arithmetic, divide};
@@ -211,9 +221,14 @@ pub use as_text::as_text;
 pub use asked::Asked;
 pub use cast::cast;
 pub use check::{Fault, Where, check};
+#[cfg(verus_keep_ghost)]
+pub use checked::is_form;
 pub use checked::{Checked, read};
 pub use compared::{Comparison, Operator, compare};
+pub use dated::{format_time, is_format, is_read_format, parse_time};
 pub use dates::{date_diff, date_part, fixed_zone};
+pub use decoded::{base64_decoded, hex_decoded, url_decoded};
+pub use digest::hash;
 
 pub use budget::{DEFAULT_BUDGET, MOST_NESTED};
 pub use called::call;
@@ -246,8 +261,10 @@ pub use sums::list_sum;
 pub use tested::{Testing, test};
 pub use value::Value;
 pub use walk::{Found, all_parts};
+pub use worded::{Tokenizer, all_words};
 pub use wording::{
     change_case, join_texts, position_in_text, replace_text, reverse, split_text, substring,
     text_length, trim, truncate,
 };
 pub use words::Worded;
+pub use zone::{Clocks, clock_of};

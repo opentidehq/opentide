@@ -208,12 +208,41 @@ ours = "rejects"
 short = ['scan ([^(]* )?order by a = 1']
 
 [[kql]]
+id = "kql-short-path-of-no-table"
+reason = "Kept on purpose. Kusto.Language parses any path where a table goes, and then finds no table: a member of a table (`database('d').T.a`), of a function's result (`f().a`), or of a cluster with no database (`cluster('c').T`)."
+ours = "rejects"
+short = [
+  "join (\\( )?cluster\\('c'\\) \\.(T|g|\\['T'\\])",
+  "join (\\( )?(arg|database|cluster\\('c'\\) \\.database)\\('\\w?'\\) \\.\\S+ \\.",
+  "join (\\( )?cluster\\('c'\\) \\.database\\('d'\\)( \\))? on",
+  "join (\\( )?T \\( \\) \\.",
+]
+
+[[kql]]
 id = "kql-short-words-after-where"
 reason = "Kept on purpose. Kusto.Language parses `where project a` and `where where a` in a graph's operators, and `find (project a)`, as a name before the operand, or a query of a value."
 ours = "rejects"
 short = ['where where ', 'where project a', '^find \( project a \)$', '\| find \( project a \)$']
 
 # Names: data/catalogs/kql/core against Kusto.Language GlobalState.Default.
+
+[[kql]]
+id = "kql-short-sort-by-name"
+reason = "Kept on purpose. Kusto.Language parses a name before a sort key (`sort by a = b`) and the natural orders of `project-reorder` after one (`sort by a granny-asc`). Learn documents neither for `sort`, and Kusto.Language gives the name no use."
+ours = "rejects"
+short = ['sort by (- )?\S+ granny-asc$', 'sort by a = ']
+
+[[kql]]
+id = "kql-short-top-nested-name"
+reason = "Kept on purpose. Kusto.Language takes `top-nested`, alone of the operators' names with a hyphen, as the name before a `=` (`project top-nested = a`), and then refuses to read the column back unbracketed."
+ours = "rejects"
+short = ['(project|sort by|f\() ?top-nested = ']
+
+[[kql]]
+id = "kql-short-project-away-nothing"
+reason = "Kept on purpose. Kusto.Language parses `project-away` with no column, which removes none, and `(project-away)` as a value, which its semantic check refuses."
+ours = "rejects"
+short = ['T \| project-away$', '\( ?project-away ?\)']
 
 [[kql]]
 id = "kql-log-analytics-functions"

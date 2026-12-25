@@ -696,10 +696,9 @@ impl RootChecks {
                 Some(workspace) => workspace.invalidate(&changes).map(|invalidation| {
                     // What the kept findings of every object need: the files
                     // that changed, and whether the others' checks read
-                    // something that did.
-                    let stale = invalidation.full
-                        || invalidation.configuration
-                        || invalidation.crossed == Crossed::Everything
+                    // something that did. (A configuration change and a
+                    // load from scratch cross everything.)
+                    let stale = invalidation.crossed == Crossed::Everything
                         || (invalidation.identity_changed && invalidation.renamed.is_none());
                     let now = match &invalidation.renamed {
                         _ if stale => Others::Stale,
@@ -3705,6 +3704,67 @@ mod tests {
         let options = open_options(root);
         assert_eq!(options.roots.repo.as_deref(), Some(root));
         assert_eq!(options.roots.cwd, root);
+    }
+
+    /// Open files are read from the findings of every object when those are kept, and a file
+    /// whose load failed is checked by itself.
+    #[test]
+    fn open_files_are_read_from_the_findings_of_every_object_unless_their_load_failed() {
+        let (workspace, root, first, second) = two_rule_workspace("kept-open");
+        drop(workspace);
+        std::fs::write(&second, "name: [").unwrap();
+        let mut checks = RootChecks::default();
+        let mut all = checks.all_findings(&root, Buffers::default(), 0, 0);
+        let mut marker = all[&first][0].clone();
+        marker.message = "kept é😀".to_owned();
+        for file in [&first, &second] {
+            Arc::make_mut(&mut all).insert(file.clone(), vec![marker.clone()]);
+        }
+        checks.all.as_mut().expect("kept").found = all;
+        let mut open = |file: &PathBuf, generation| {
+            let found =
+                checks.findings(&root, Buffers::default(), vec![file.clone()], generation, 0);
+            found.get(file).cloned().unwrap_or_default()
+        };
+        assert_eq!(
+            open(&first, 1),
+            std::slice::from_ref(&marker),
+            "the kept ones"
+        );
+        let checked = open(&second, 2);
+        assert!(
+            !checked.is_empty() && !checked.contains(&marker),
+            "{checked:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An edit has the files it changed checked again by themselves, up to a quarter of the
+    /// workspace's files (and 16 in a small one); past that every object is checked.
+    #[test]
+    fn an_edit_of_more_than_a_quarter_of_the_files_checks_every_object() {
+        let (workspace, root, first, second) = two_rule_workspace("quarter");
+        drop(workspace);
+        let text = std::fs::read_to_string(&first).unwrap();
+        let mut files = vec![first, second];
+        for n in 3..=80 {
+            let file = files[0].with_file_name(format!("rule-{n}.0.yaml"));
+            let text = text
+                .replace("8003-000000000001", &format!("8003-{n:012}"))
+                .replace("name: Sentinel KQL Rule", &format!("name: Rule {n}"));
+            std::fs::write(&file, text).unwrap();
+            files.push(file);
+        }
+        let mut checks = RootChecks::default();
+        checks.all_findings(&root, Buffers::default(), 0, 0);
+        assert_eq!(checks.validations, (1, 0));
+        checks.changed(files[..20].to_vec());
+        checks.all_findings(&root, Buffers::default(), 1, 0);
+        assert_eq!(checks.validations, (1, 1), "20 of 80 files");
+        checks.changed(files[..21].to_vec());
+        checks.all_findings(&root, Buffers::default(), 2, 0);
+        assert_eq!(checks.validations, (2, 1), "21 of 80 files");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

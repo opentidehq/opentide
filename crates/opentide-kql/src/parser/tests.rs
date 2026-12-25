@@ -308,17 +308,57 @@ fn a_hyphen_keyword_after_with_is_an_operator_only_in_facet() {
     assert!(errors("T | facet by a with project-away b").is_empty());
 }
 
-/// Found by the switch's full differential (seed 2, scale 2): after the `(`
-/// of a call or a parenthesised expression, a hyphen keyword is a
-/// subtraction of names, as tree-sitter read it; the lexer takes it for an
-/// operator after any `(`, so the parser has it lexed again.
+/// Kusto reads an operator's name with a hyphen as one word, and as no name
+/// (#5314): opentide read a subtraction there.
 #[test]
-fn a_hyphen_keyword_that_starts_an_expression_is_a_subtraction() {
+fn a_hyphen_keyword_is_no_name_and_no_subtraction() {
+    for word in [
+        "top-nested",
+        "top-hitters",
+        "mv-expand",
+        "mv-apply",
+        "make-series",
+        "make-graph",
+        "parse-kv",
+        "parse-where",
+        "project-away",
+        "graph-match",
+        "graph-mark-components",
+        "graph-shortest-paths",
+        "granny-asc",
+    ] {
+        for source in [
+            format!("T | where {word} == 1"),
+            format!("T | where a-{word} == 1"),
+            format!("T | where a.{word} == 1"),
+            format!("T | where {word}-a == 1"),
+            format!("T | where {word}(1)"),
+            format!("T | extend a = f(b, {word})"),
+            format!("T | extend a = ({word})"),
+            format!("T | summarize count({word} ) by a"),
+            format!("T | summarize by {word}"),
+            format!("T | sort by {word}"),
+            format!("T | mv-expand a, {word}"),
+            format!("print {word}"),
+        ] {
+            assert!(!errors(&source).is_empty(), "{source} parses");
+        }
+        assert_eq!(
+            errors(&format!("T | where {word} == 1")),
+            [format!(
+                "`{word}` is a keyword; to use it as a name, bracket it as ['{word}']"
+            )]
+        );
+        let bracketed = format!("T | where ['{word}'] == 1");
+        assert!(errors(&bracketed).is_empty(), "{bracketed}");
+    }
+    // The word goes on, or has blanks in it: a subtraction.
     for source in [
-        "SecurityEvent | summarize count(make-series ) by bin(TimeGenerated, 1h), Computer",
-        "T | extend z = strlen(mv-expand)",
-        "T | extend a = (make-series)",
-        "T | extend a = f(b, mv-apply)",
+        "T | where top-nestedb == 1",
+        "T | where mv-expand1 == 1",
+        "T | project mv-expand_",
+        "T | where top - nested == 1",
+        "T | where amv-expand == 1",
     ] {
         assert!(errors(source).is_empty(), "{source}: {:?}", errors(source));
         let tree = SyntaxNode::new_root(parse(source).green);
@@ -326,14 +366,6 @@ fn a_hyphen_keyword_that_starts_an_expression_is_a_subtraction() {
             tree.descendants().any(|n| n.kind() == K::ADDITIVE_EXPR),
             "{source}"
         );
-    }
-    // A subtraction of a word Kusto keeps is an error (#1650): `project`
-    // and `where` are no names.
-    for source in [
-        "SecurityEvent | summarize count(project-away ) by Computer",
-        "T | extend a = f(b, parse-where)",
-    ] {
-        assert!(!errors(source).is_empty(), "{source} parses");
     }
     // Where a sub-pipeline starts, it is still an operator.
     for source in [
@@ -1591,4 +1623,98 @@ fn view_without_a_body_is_an_error() {
             "let f = view() + 1;\nf",
         ],
     );
+}
+
+/// `arg("")` and `adx("…")` name another service's tables (#5288).
+#[test]
+fn a_table_of_another_service_is_a_table() {
+    verdicts(
+        &[
+            "arg(\"\").Resources | where type == \"x\" | project id",
+            "arg(\"\").['Resources'] | take 1",
+            "adx(\"https://a.b/c\").T | count",
+            "union arg(\"\").R, T",
+            "T | join (arg(\"\").R | take 1) on a",
+            "search in (arg(\"\").R) \"x\"",
+            "let x = arg(\"\").R; x",
+            "let x = cluster(\"c\").database(\"d\").f(1) | take 1; x",
+            "let x = database(\"d\").T + 1; x",
+            "let x = database(\"d\").T.a; x",
+            "let x = cluster(\"c\").T; x",
+            "arg | take 1",
+        ],
+        &["arg(\"\"). | take 1", "let x = arg(\"\").; x"],
+    );
+    for query in ["let x = arg(\"\").R; x", "arg(\"\").R | take 1"] {
+        let tree = SyntaxNode::new_root(parse(query).green);
+        assert!(
+            tree.descendants().any(|n| n.kind() == K::QUALIFIED_TABLE),
+            "{query}"
+        );
+    }
+}
+
+/// A `dynamic(...)` holds typed literals and other `dynamic`s, but no `int`
+/// (#5288).
+#[test]
+fn a_dynamic_holds_typed_values() {
+    verdicts(
+        &[
+            "print dynamic({\"a\": datetime(2024-01-01)})",
+            "print dynamic([1d, long(1), -long(1), -real(1.5), - double(1)])",
+            "print dynamic([bool(true), date(null), decimal(1), int64(1), -int64(1)])",
+            "print dynamic([time(1d), timespan(1d), real(nan)])",
+            "print dynamic(guid(00000000-0000-0000-0000-000000000000))",
+            "print dynamic([dynamic({\"a\": 1}), dynamic(null)])",
+        ],
+        &[
+            "print dynamic(int(1))",
+            "print dynamic(int32(1))",
+            "print dynamic(-int(1))",
+            "print dynamic(-decimal(1))",
+            "print dynamic(-datetime(2024-01-01))",
+            "print dynamic(-1d)",
+            "print dynamic(-dynamic(1))",
+            "print dynamic(dynamic())",
+            "print dynamic('a' long(1))",
+        ],
+    );
+}
+
+/// `f((T | take 1))`: a table in parentheses of its own is an argument, and
+/// one without them is not (#5288).
+#[test]
+fn a_function_takes_a_piped_table_in_parentheses() {
+    verdicts(
+        &[
+            "f((T | where a == 1))",
+            "f((T | take 1), (U | take 1), 1)",
+            "f(a = (T | take 1), b = 1)",
+            "f((f(1) | take 1))",
+            "f((database(\"d\").T | take 1))",
+            "f(((T | take 1)))",
+            "f((print 1))",
+            "f((datatable(a: int)[1]))",
+        ],
+        &[
+            "f(T | take 1)",
+            "f((T | take 1)",
+            "f((T | take 1) | take 1)",
+            "f((a, 1))",
+        ],
+    );
+    for (query, table) in [
+        ("f((T | take 1))", true),
+        ("f((print 1))", true),
+        ("f((a))", false),
+        ("f((g(1)))", false),
+        ("f((a + 1))", false),
+    ] {
+        let tree = SyntaxNode::new_root(parse(query).green);
+        assert_eq!(
+            tree.descendants().any(|n| n.kind() == K::PAREN_TABULAR),
+            table,
+            "{query}"
+        );
+    }
 }

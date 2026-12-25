@@ -23,10 +23,10 @@ use opentide_falco::{debug_refusal, tree_has_error};
 /// Whether `check.rs` reads `text` as a tuning's fragment (`leading_bool_op`):
 /// `and` or `or` first, then a blank or a `(`.
 fn is_fragment(text: &str) -> bool {
-    let head = text.trim_start();
+    let head = text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{8}');
     ["and", "or"].iter().any(|kw| {
         head.strip_prefix(kw)
-            .is_some_and(|rest| rest.starts_with([' ', '\t', '\n', '\r', '(']))
+            .is_some_and(|rest| rest.starts_with([' ', '\t', '\u{8}', '\n', '\r', '(']))
     })
 }
 
@@ -110,6 +110,7 @@ fn the_depth_limit_is_libsinsps() {
         "proc.name = anyof (a)",
         "proc.name in tolower(fd.name)",
         "b64(proc.name) exists",
+        "proc.name in ()",
     ];
     let mut texts = Vec::new();
     for (open, close) in opens {

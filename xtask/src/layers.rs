@@ -976,10 +976,23 @@ mod tests {
         // The Verus proofs' shared ghost specs (#2588): no workspace dependency.
         ("opentide-semantics", &[("vstd", None)]),
         ("opentide-spec", &[("vstd", None)]),
-        // The detection MIR (#4515), and what its proofs take as given of doubles.
+        // The detection MIR (#4515), and what its proofs take as given of doubles
+        // and of characters (#5234).
         (
             "opentide-real",
             &[("opentide-semantics", None), ("vstd", None)],
+        ),
+        (
+            "opentide-unicode",
+            &[("opentide-semantics", None), ("vstd", None)],
+        ),
+        (
+            "opentide-zones",
+            &[
+                ("jiff-tzdb", None),
+                ("opentide-semantics", None),
+                ("vstd", None),
+            ],
         ),
         (
             "opentide-mir",
@@ -987,6 +1000,8 @@ mod tests {
                 ("opentide-real", None),
                 ("opentide-semantics", None),
                 ("opentide-spec", None),
+                ("opentide-unicode", None),
+                ("opentide-zones", None),
                 ("vstd", None),
             ],
         ),
@@ -1292,7 +1307,7 @@ mod tests {
     fn the_repository_table_places_todays_workspace() {
         let report = check(&table(REPOSITORY_TABLE), &metadata(WORKSPACE));
         assert_eq!(report.violations, []);
-        assert_eq!(report.crates, 43);
+        assert_eq!(report.crates, 45);
     }
 
     #[test]

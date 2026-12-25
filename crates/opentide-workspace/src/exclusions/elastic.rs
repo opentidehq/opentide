@@ -240,7 +240,7 @@ mod tests {
     use opentide_core::json::Json;
     use opentide_schema::objects::platform::exclusion::{Condition, Literal, Operator};
 
-    use super::clause;
+    use super::{clause, entry};
 
     fn written(field: &str, operator: Operator) -> Result<String, String> {
         clause(&Condition {
@@ -253,6 +253,14 @@ mod tests {
 
     fn is(value: &str) -> Operator {
         Operator::Is(vec![Literal::Str(value.to_owned())])
+    }
+
+    #[test]
+    fn the_clauses_of_an_entry_all_hold() {
+        assert_eq!(
+            entry(vec![Json::Int(1), Json::Int(2)]).to_compact(),
+            r#"{"bool":{"filter":[1,2]}}"#
+        );
     }
 
     #[test]

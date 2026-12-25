@@ -1,9 +1,14 @@
 //! The functions of the core table (specs/mir.md, "Functions").
-
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::aggregate::total;
+#[cfg(verus_keep_ghost)]
+use crate::coded::{Coding, decoded};
+#[cfg(verus_keep_ghost)]
+use crate::dated::{format_time, parse_time};
+#[cfg(verus_keep_ghost)]
+use crate::digest::hash;
 use crate::env::*;
 #[cfg(verus_keep_ghost)]
 use crate::grammar::read_json;
@@ -13,6 +18,8 @@ use crate::number::*;
 #[cfg(verus_keep_ghost)]
 use crate::test::has_key;
 use crate::text::*;
+#[cfg(verus_keep_ghost)]
+use crate::unicode::{unicode_lower, unicode_space, unicode_upper};
 use crate::value::*;
 use crate::words::*;
 
@@ -397,29 +404,6 @@ pub open spec fn date_part(at: int, part: DatePart, zone: Text) -> int {
         DatePart::Yearday => day - day_number(c.year, 1, 1) + 1,
     }
 }
-
-/// A date in a format's letters.
-pub uninterp spec fn format_time(format: Text, zone: Text, at: int) -> Text;
-
-/// The time a text in a format writes.
-pub uninterp spec fn parse_time(format: Text, zone: Text, s: Text) -> Option<int>;
-
-/// The digest of a text's UTF-8 bytes, "in lower-case hexadecimal".
-pub uninterp spec fn hash(algorithm: Algorithm, s: Text) -> Text;
-
-/// The three ways a text holds bytes.
-pub ghost enum Coding {
-    /// `%xx`.
-    Url,
-    /// Base64.
-    Base64,
-    /// Hexadecimal.
-    Hex,
-}
-
-/// The text a coded one holds, its bytes read as `charset`, which is UTF-8
-/// when none is named.
-pub uninterp spec fn decoded(coding: Coding, charset: Option<Text>, s: Text) -> Option<Text>;
 
 /// A number's digits in a base from 2 to 16.
 pub open spec fn in_base(n: nat, base: nat) -> Text

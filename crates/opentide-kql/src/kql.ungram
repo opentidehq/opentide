@@ -439,9 +439,9 @@ IndexExpr = object:Expr '.'? '[' index:Expr ']'
 FunctionCall = name:('ident' | 'quoted_ident') '(' (Argument (',' Argument)*)? ')'
 // `f(datatable(a: long)[1])`: a tabular literal is an argument of its own.
 // A `TableColumn` is one of `typeof(a: string)`.
-Argument = NamedArgument | StarArg | TableColumn | DatatableExpression | ExternaldataExpression | Expr
+Argument = NamedArgument | StarArg | TableColumn | DatatableExpression | ExternaldataExpression | ParenTabular | Expr
 // `_Im_NetworkSession(starttime = ago(1d))`.
-NamedArgument = name:('ident' | 'quoted_ident') '=' value:Expr
+NamedArgument = name:('ident' | 'quoted_ident') '=' (ParenTabular | value:Expr)
 StarArg = '*'
 StarExpr = '*'
 
@@ -454,8 +454,8 @@ Literal = value:('string' | 'number' | 'boolean' | 'null' | 'timespan' | 'typed_
 
 // `dynamic([1, "a"])`, `dynamic({"k": null})`, `dynamic(null)`.
 DynamicLiteral = 'dynamic' '(' JsonValue? ')'
-JsonValue = JsonArray | JsonObject | JsonScalar
-JsonArray = '[' (JsonValue (',' JsonValue)* ','?)? ']'
-JsonObject = '{' (JsonProperty (',' JsonProperty)* ','?)? '}'
+JsonValue = JsonArray | JsonObject | JsonScalar | DynamicLiteral
+JsonArray = '[' (JsonValue (',' JsonValue)*)? ']'
+JsonObject = '{' (JsonProperty (',' JsonProperty)*)? '}'
 JsonProperty = key:'string' ':' value:JsonValue
-JsonScalar = '-'? value:('string' | 'number' | 'boolean' | 'null') more:'string'*
+JsonScalar = '-'? value:('string' | 'number' | 'timespan' | 'typed_literal' | 'boolean' | 'null') more:'string'*

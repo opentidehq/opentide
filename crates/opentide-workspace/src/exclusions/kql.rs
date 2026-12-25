@@ -158,7 +158,82 @@ pub(super) fn errors(query: &str, platform: PlatformId) -> Vec<(String, String)>
 
 #[cfg(test)]
 mod tests {
-    use super::field;
+    use opentide_schema::objects::platform::exclusion::{Condition, Literal, Operator};
+    use opentide_schema::platforms::PlatformId;
+
+    use super::{field, predicate, removed_column};
+
+    fn written(operator: Operator) -> String {
+        predicate(&Condition {
+            field: "f".to_owned(),
+            operator,
+        })
+    }
+
+    #[test]
+    fn each_value_is_written_as_its_kql_literal() {
+        let values = vec![
+            Literal::Str("a".into()),
+            Literal::Bool(true),
+            Literal::Int(-2),
+            Literal::Float(1.5),
+        ];
+        assert_eq!(
+            written(Operator::Is(values)),
+            r#"(f =~ "a" or coalesce(f in (true, -2, 1.5), false))"#
+        );
+    }
+
+    #[test]
+    fn a_network_is_searched_by_the_function_of_each_family_it_has() {
+        let cidr = |ranges: &[&str]| {
+            written(Operator::Cidr(
+                ranges.iter().map(|range| (*range).to_owned()).collect(),
+            ))
+        };
+        assert_eq!(
+            cidr(&["10.0.0.0/8"]),
+            r#"coalesce(ipv4_is_in_any_range(f, "10.0.0.0/8"), false)"#
+        );
+        assert_eq!(
+            cidr(&["fd00::/8"]),
+            r#"coalesce(ipv6_is_in_any_range(f, "fd00::/8"), false)"#
+        );
+    }
+
+    #[test]
+    fn the_columns_the_query_still_has_are_named_only_where_all_are_known() {
+        let on = |base: &str, column: &str| {
+            let conditions = [Condition {
+                field: column.to_owned(),
+                operator: Operator::Contains("x".into()),
+            }];
+            removed_column(base, &conditions, PlatformId::Sentinel).map(|(at, why)| {
+                (
+                    at,
+                    why.split_once(": exclude on ")
+                        .map(|(_, hint)| hint.to_owned()),
+                )
+            })
+        };
+        let hint = |kept: &str| {
+            Some((
+                0,
+                Some(format!(
+                    "a column the query still has{kept}, or filter `a` in the query before \
+                     `project-away`"
+                )),
+            ))
+        };
+        assert_eq!(
+            on("print a = 1, b = 2 | project-away a", "a"),
+            hint(", one of `b`")
+        );
+        assert_eq!(
+            on("SigninLogs | extend a = 1 | project-away a", "a"),
+            hint("")
+        );
+    }
 
     #[test]
     fn a_field_is_its_column_then_each_property_read_of_it() {

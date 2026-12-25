@@ -1,0 +1,83 @@
+{
+  "about": "the digests of the standards' own examples, of no text, one block and two",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["md5_none", {"call": "hash", "args": [{"const": ""}], "algorithm": "md5"}],
+          ["md5_abc", {"call": "hash", "args": [{"const": "abc"}], "algorithm": "md5"}],
+          [
+            "md5_two",
+            {
+              "call": "hash",
+              "args": [{"const": "12345678901234567890123456789012345678901234567890123456789012345678901234567890"}],
+              "algorithm": "md5"
+            }
+          ],
+          ["sha1_none", {"call": "hash", "args": [{"const": ""}], "algorithm": "sha1"}],
+          ["sha1_abc", {"call": "hash", "args": [{"const": "abc"}], "algorithm": "sha1"}],
+          [
+            "sha1_two",
+            {"call": "hash", "args": [{"const": "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"}], "algorithm": "sha1"}
+          ],
+          ["sha256_none", {"call": "hash", "args": [{"const": ""}], "algorithm": "sha256"}],
+          ["sha256_abc", {"call": "hash", "args": [{"const": "abc"}], "algorithm": "sha256"}],
+          [
+            "sha256_two",
+            {"call": "hash", "args": [{"const": "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"}], "algorithm": "sha256"}
+          ],
+          ["sha512_none", {"call": "hash", "args": [{"const": ""}], "algorithm": "sha512"}],
+          ["sha512_abc", {"call": "hash", "args": [{"const": "abc"}], "algorithm": "sha512"}],
+          [
+            "sha512_two",
+            {
+              "call": "hash",
+              "args": [
+                {
+                  "const": "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"
+                }
+              ],
+              "algorithm": "sha512"
+            }
+          ],
+          ["of_utf8", {"call": "hash", "args": [{"const": "é"}], "algorithm": "md5"}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": ["a"],
+          "columns": {
+            "md5_none": "d41d8cd98f00b204e9800998ecf8427e",
+            "md5_abc": "900150983cd24fb0d6963f7d28e17f72",
+            "md5_two": "57edf4a22be3c955ac49da2e2107b67a",
+            "sha1_none": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+            "sha1_abc": "a9993e364706816aba3e25717850c26c9cd0d89d",
+            "sha1_two": "84983e441c3bd26ebaae4aa1f95129e5e54670f1",
+            "sha256_none": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "sha256_abc": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            "sha256_two": "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+            "sha512_none": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+            "sha512_abc": "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f",
+            "sha512_two": "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909",
+            "of_utf8": "66ddcd97cfdeabb2f6fb8a999b4bc76f"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -19,10 +19,17 @@ use opentide_schema::vocab::Vocabularies;
 use opentide_workspace::{Configuration, Workspace};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+static SCHEMAS: OnceLock<ConfigurationSchemas> = OnceLock::new();
+
+/// Whether [`configuration_schemas`] has been built.
+#[cfg(test)]
+pub(crate) fn configuration_schemas_built() -> bool {
+    SCHEMAS.get().is_some()
+}
+
 /// The configuration schemas `opentide-schema` generates, built once per
 /// process.
 pub(crate) fn configuration_schemas() -> &'static ConfigurationSchemas {
-    static SCHEMAS: OnceLock<ConfigurationSchemas> = OnceLock::new();
     SCHEMAS.get_or_init(|| {
         use opentide_schema::generate::configuration::{
             ROUTER_NAME, configuration_router, configuration_schemas,
@@ -71,19 +78,13 @@ fn bundled_configuration() -> &'static NodeRef {
     })
 }
 
-/// The catalogs compiled into the engine, as a root's: installed, they put
-/// the engine back on its own, which it holds in a form that parses nothing.
-/// The models generate the same ones for the bundled configuration (a test
-/// holds it), so nothing generates those: a document outside every root, a
-/// root whose configuration is the bundled one, and one whose own
-/// configuration changes no row all use these.
-pub(crate) fn compiled_in() -> Arc<Catalog> {
-    static COMPILED_IN: OnceLock<Arc<Catalog>> = OnceLock::new();
-    Arc::clone(COMPILED_IN.get_or_init(|| Arc::new(Catalog::default())))
-}
-
-/// Whether `catalog` is [`compiled_in`]: installed first, it changes no
-/// analysis made before (#2169).
+/// Whether `catalog` is the one that stands for the catalogs compiled into the
+/// engine, `Catalog::default()`: installed, it puts the engine back on its
+/// own, which it holds in a form that parses nothing. The models generate the
+/// same ones for the bundled configuration (a test holds it), so nothing
+/// generates those: a document outside every root, a root whose configuration
+/// is the bundled one, and one whose own configuration changes no row all use
+/// these. Installed first, it changes no analysis made before (#2169).
 pub(crate) fn is_compiled_in(catalog: &Catalog) -> bool {
     catalog.fields.is_none() && catalog.visibility.is_none()
 }
@@ -164,7 +165,7 @@ fn fill(slot: &Slot, config: &NodeRef) -> Arc<Catalog> {
     Arc::clone(slot.get_or_init(|| {
         let mut catalog = Arc::new(build(&sources(config)));
         if holds_compiled_in(&catalog) {
-            catalog = compiled_in();
+            catalog = Arc::default();
         }
         #[cfg(all(debug_assertions, not(fuzzing)))]
         test_hooks::BUILT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -200,7 +201,7 @@ impl FieldCatalog {
             return Some(Arc::clone(catalog));
         }
         if config.resolved.tree == *bundled_configuration() {
-            let catalog = compiled_in();
+            let catalog = Arc::<Catalog>::default();
             self.built = Some((Arc::clone(config), Arc::clone(&catalog)));
             return Some(catalog);
         }

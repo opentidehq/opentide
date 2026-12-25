@@ -132,6 +132,86 @@ fn a_parse_with_the_flags_u_or_m_is_a_box() {
     }
 }
 
+#[test]
+fn a_query_that_does_not_parse_is_refused_with_what_the_parser_says() {
+    let refused = lower("T | where (").map(|_| ()).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "the query does not parse: KQL syntax error: expected an expression"
+    );
+}
+
+/// What the module does not have of the query, each with its text.
+fn left_out(query: &str) -> Vec<String> {
+    let lowered = lower(query).unwrap_or_else(|e| panic!("{query}: {e}"));
+    let each = lowered.left_out.iter();
+    each.map(|of| {
+        let text = query.get(of.at.start..of.at.end).unwrap_or_default();
+        format!("{text}: {}", of.because)
+    })
+    .collect()
+}
+
+#[test]
+fn only_what_no_alert_reads_is_left_out() {
+    assert_eq!(
+        left_out("T | where a == 1; U"),
+        ["T | where a == 1: a rule's rows are those of its last query"]
+    );
+    assert_eq!(left_out("let c = 5; T | where t > c"), Vec::<String>::new());
+    assert_eq!(
+        left_out("let c = 5; T"),
+        ["let c = 5;: nothing uses this `let`"]
+    );
+    // Nothing here reads the order of the rows.
+    assert_eq!(
+        left_out("T | sort by a | where b == 1"),
+        ["sort by a: the order of the rows changes no alert, and nothing after it reads it"]
+    );
+}
+
+/// The grammar reads a call as a table, also one in brackets.
+#[test]
+fn a_let_of_a_value_reads_as_the_value_written_in_place() {
+    let module = |query: &str| {
+        let lowered = lower(query).unwrap();
+        opentide_lower::explain::text(lowered.module.json())
+    };
+    for (bound, inline) in [
+        ("let c = ago(1d); T | where t > c", "T | where t > ago(1d)"),
+        (
+            "let c = (ago(1d)); T | where t > c",
+            "T | where t > ago(1d)",
+        ),
+    ] {
+        assert_eq!(module(bound), module(inline), "{bound}");
+    }
+    // A call that gives a table stays one, made once for all that read it.
+    let table = module("let f = () { T }; let c = f(); union c, c");
+    assert_eq!(
+        table.matches("rows of the plan let::c").count(),
+        2,
+        "{table}"
+    );
+}
+
+/// The number of boxes in the module of a query.
+fn boxes(query: &str) -> usize {
+    let lowered = lower(query).unwrap_or_else(|e| panic!("{query}: {e}"));
+    assert_eq!(lowered.gave_up, None);
+    lowered.module.write().matches(r#""why":"#).count()
+}
+
+#[test]
+fn the_two_thousandth_use_of_a_let_is_a_box() {
+    let uses = |n: usize| {
+        let columns: Vec<String> = (0..n).map(|i| format!("x{i} = c")).collect();
+        format!("let c = 1; T | extend {}", columns.join(", "))
+    };
+    assert_eq!(boxes(&uses(1999)), 0);
+    assert_eq!(boxes(&uses(2000)), 1);
+}
+
 /// An operator that makes the several columns of one function is a box, whose
 /// columns a later filter may read (#5200). In parentheses the function makes
 /// one column, which has a place.
@@ -157,4 +237,23 @@ fn a_function_of_several_columns_is_a_box() {
     assert!(!module.contains(r#""box":"extend""#), "{module}");
     let module = written("T | summarize make_bag(p) by k");
     assert!(module.contains(r#"["bag_p","#), "{module}");
+}
+
+/// `dynamic([datetime(…)])` holds a value JSON has none for: it is a box, and
+/// never a null. A `dynamic` within a `dynamic` is its value (#5288).
+#[test]
+fn a_typed_value_in_a_dynamic_is_no_null() {
+    let written = |value: &str| {
+        lower(&format!("print x = dynamic({value})"))
+            .unwrap()
+            .module
+            .write()
+    };
+    for typed in ["datetime(2024-01-01)", "1d", "long(1)"] {
+        let module = written(&format!("[{typed}, 'a']"));
+        assert_ne!(module, written("[null, 'a']"), "{typed}");
+        assert!(module.contains("\"box\""), "{typed}: {module}");
+    }
+    let nested = written("[dynamic({'a': 1})]");
+    assert!(nested.contains(r#""const":[{"a":1}]"#), "{nested}");
 }

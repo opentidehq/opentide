@@ -263,6 +263,30 @@ tokens = ["[", "]", "{", "}", "'a'", ":", ",", "1", "-", "null", "a"]
 length = 4
 
 [[kql]]
+name = "typed values in dynamic"
+frames = ["print dynamic({})", "print dynamic([{}])", "print dynamic({'a': {}})"]
+tokens = [
+  "datetime(null)", "long(1)", "int(1)", "real(1)", "decimal(1)", "1d", "dynamic(1)", "-", "1",
+  "'a'", ",",
+]
+length = 3
+
+[[kql]]
+name = "tables as arguments"
+frames = ["f({})", "f(x = {})"]
+tokens = ["(", ")", "T", "| take 1", "print 1", "1", ",", "g(1)"]
+length = 5
+
+[[kql]]
+name = "tables elsewhere"
+frames = ["let x = {}; x", "T | join {} on a"]
+tokens = [
+  "arg('')", "database('d')", "cluster('c')", ".T", ".['T']", ".database('d')", ".g(1)", "T",
+  "(", ")", "| take 1",
+]
+length = 4
+
+[[kql]]
 name = "strings side by side"
 frames = ["print {}", "print dynamic([{}])"]
 tokens = ["'a'", "@'b'", "h'c'", "+", "(", ")", ",", "a"]
@@ -498,6 +522,20 @@ frames = ["{}", "range x {}", "range x from 1 {}", "let y = {}; y"]
 tokens = [
   "T", "(", ")", "|", "take 1", "range", "x", "from", "1", "to", "step", "print",
   "database('d').T",
+]
+length = 3
+
+# An operator's name with a hyphen is one word wherever it stands, unless more
+# of a name follows it.
+[[kql]]
+name = "names with a hyphen"
+frames = [
+  "T | where {} == 1", "T | extend a = f({})", "T | project {}", "T | sort by {}", "T | {}",
+  "T | mv-apply a on ({})",
+]
+tokens = [
+  "top-nested", "mv-expand", "project-away", "graph-to-table", "granny-asc", "top-nestedb",
+  "mv-expand_", "b-make-series", "bmake-series", "a.parse-kv", "a", "-", "(", ")", ",", "=",
 ]
 length = 3
 

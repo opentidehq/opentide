@@ -961,6 +961,19 @@ mod tests {
     }
 
     #[test]
+    fn only_a_number_all_or_any_quantifies_an_of_expression() {
+        let of = |condition: &str| {
+            shape(&format!("detection:\n  condition: {condition}\n")).contains("OF_EXPR")
+        };
+        for condition in ["12 of them", "all of them", "any of sel*"] {
+            assert!(of(condition), "{condition}");
+        }
+        for condition in ["abc of them", "1a of them"] {
+            assert!(!of(condition), "{condition}");
+        }
+    }
+
+    #[test]
     fn a_byte_order_mark_takes_no_column() {
         assert_eq!(errors("\u{feff}a: 1\nb: 2\n"), Vec::<String>::new());
         assert_eq!(

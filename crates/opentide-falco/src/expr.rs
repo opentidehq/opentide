@@ -951,8 +951,24 @@ pub proof fn lemma_round_trip(t: Escapes, s: Seq<char>)
 } // verus!
 
 /// libsinsp's `unescape_str`: *quoted* still carries its delimiters.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(v) => unescape_spec(quoted@) == Some(v@),
+            Err(_) => unescape_spec(quoted@) is None,
+        },
+)]
 pub fn unescape_str(quoted: &[u8]) -> Result<Vec<u8>, String> {
-    unescape(quoted).map_err(|refusal| match refusal {
+    match unescape(quoted) {
+        Ok(text) => Ok(text),
+        Err(refusal) => Err(refused(quoted, refusal)),
+    }
+}
+
+/// libsinsp's message for a `refusal`. Claims nothing: no proof reads a message.
+#[verus_verify(external_body)]
+fn refused(quoted: &[u8], refusal: Refusal) -> String {
+    match refusal {
         Refusal::Quote(b'"') => "invalid \\\" escape in '-quoted string".into(),
         Refusal::Quote(_) => "invalid \\' escape in \"-quoted string".into(),
         Refusal::Truncated => "truncated hex char escape sequence".into(),
@@ -963,7 +979,7 @@ pub fn unescape_str(quoted: &[u8]) -> Result<Vec<u8>, String> {
         Refusal::Unsupported(c) => {
             format!("unsupported string escape sequence: \\{}", c as char)
         }
-    })
+    }
 }
 
 /// libsinsp's refusal of a text: its message and the cursor where it

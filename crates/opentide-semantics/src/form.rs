@@ -4,7 +4,6 @@
 //!
 //! Each `…_form` gives what an object writes, and `None` when it is not one
 //! of the schema's: a key too many, a key too few, or a value of another kind.
-
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -2954,6 +2953,23 @@ pub open spec fn date_part_form(r: Readers, j: Json) -> Option<Function> {
     }
 }
 
+/// A format that `format_time` takes. "A module whose format has another letter
+/// after a `%`, or ends in a single `%`, is refused."
+pub open spec fn a_format(j: Json) -> Option<Text> {
+    match a_name(j) {
+        Some(format) if crate::dated::is_format(format) => Some(format),
+        _ => None,
+    }
+}
+
+/// "And so is a `parse_time` with a letter that only `format_time` takes."
+pub open spec fn a_read_format(j: Json) -> Option<Text> {
+    match a_name(j) {
+        Some(format) if crate::dated::is_read_format(format) => Some(format),
+        _ => None,
+    }
+}
+
 /// `format_time` and its options.
 #[verifier::opaque]
 pub open spec fn format_time_form(r: Readers, j: Json) -> Option<Function> {
@@ -2961,7 +2977,7 @@ pub open spec fn format_time_form(r: Readers, j: Json) -> Option<Function> {
         None
     } else {
         match (
-            need(j, "format"@, |j: Json| a_name(j)),
+            need(j, "format"@, |j: Json| a_format(j)),
             unless(j, "zone"@, |j: Json| name_option(j), Choice::Set("UTC"@)),
         ) {
             (Some(format), Some(zone)) => Some(Function::FormatTime { format, zone }),
@@ -2977,7 +2993,7 @@ pub open spec fn parse_time_form(r: Readers, j: Json) -> Option<Function> {
         None
     } else {
         match (
-            need(j, "format"@, |j: Json| a_name(j)),
+            need(j, "format"@, |j: Json| a_read_format(j)),
             unless(j, "zone"@, |j: Json| name_option(j), Choice::Set("UTC"@)),
             unless(j, "on_fail"@, |j: Json| option::<OnFail>(j), Choice::Set(OnFail::Missing)),
         ) {
@@ -3075,6 +3091,22 @@ pub open spec fn list_filter_form(r: Readers, j: Json) -> Option<Function> {
     }
 }
 
+/// A character set: "`UTF-8` (default), `UTF-16LE`, `UTF-16BE`, `ISO-8859-1`".
+#[verifier::opaque]
+pub open spec fn a_charset(j: Json) -> Option<Charset> {
+    if j == Json::Str("UTF-8"@) {
+        Some(Charset::Utf8)
+    } else if j == Json::Str("UTF-16LE"@) {
+        Some(Charset::Utf16Le)
+    } else if j == Json::Str("UTF-16BE"@) {
+        Some(Charset::Utf16Be)
+    } else if j == Json::Str("ISO-8859-1"@) {
+        Some(Charset::Latin1)
+    } else {
+        None
+    }
+}
+
 /// `url_decode` and its options.
 #[verifier::opaque]
 pub open spec fn url_decode_form(r: Readers, j: Json) -> Option<Function> {
@@ -3089,7 +3121,7 @@ pub open spec fn url_decode_form(r: Readers, j: Json) -> Option<Function> {
                 |j: Json| option::<OnUrlFail>(j),
                 Choice::Set(OnUrlFail::Missing),
             ),
-            maybe(j, "charset"@, |j: Json| a_name(j)),
+            maybe(j, "charset"@, |j: Json| a_charset(j)),
         ) {
             (Some(plus), Some(on_fail), Some(charset)) => Some(
                 Function::UrlDecode { plus, on_fail, charset },
@@ -3106,7 +3138,7 @@ pub open spec fn base64_decode_form(r: Readers, j: Json) -> Option<Function> {
     } else {
         match (
             unless(j, "on_fail"@, |j: Json| option::<OnFail>(j), Choice::Set(OnFail::Missing)),
-            maybe(j, "charset"@, |j: Json| a_name(j)),
+            maybe(j, "charset"@, |j: Json| a_charset(j)),
         ) {
             (Some(on_fail), Some(charset)) => Some(Function::Base64Decode { on_fail, charset }),
             _ => None,
@@ -3122,7 +3154,7 @@ pub open spec fn hex_decode_form(r: Readers, j: Json) -> Option<Function> {
     } else {
         match (
             unless(j, "on_fail"@, |j: Json| option::<OnFail>(j), Choice::Set(OnFail::Missing)),
-            maybe(j, "charset"@, |j: Json| a_name(j)),
+            maybe(j, "charset"@, |j: Json| a_charset(j)),
         ) {
             (Some(on_fail), Some(charset)) => Some(Function::HexDecode { on_fail, charset }),
             _ => None,

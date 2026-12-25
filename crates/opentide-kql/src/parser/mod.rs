@@ -39,10 +39,7 @@ pub(crate) const GRAMMAR: Grammar = Grammar {
 /// with an index there and parsed again (rare: a keyword used as a column and
 /// indexed), as the old grammar read it. After a value it reads an index, and
 /// where the parser wants a name there (`mv-expand kind=array ['x']`) the text
-/// is lexed again with a name. A hyphen keyword where an
-/// expression starts is lexed again the same way: the lexer takes
-/// `project-away` after a `(` for an operator, which it is in
-/// `fork (project-away x)` and is not in `count(project-away)`.
+/// is lexed again with a name.
 pub(crate) fn parse(source: &str) -> Parse {
     PARSES.with(|n| n.set(n.get() + 1));
     let mut index_at = Vec::new();
@@ -106,9 +103,8 @@ pub(crate) struct P<'i>(Parser<'i>, Flood);
 pub(crate) struct Flood {
     consumed: u64,
     last_error: Option<u64>,
-    /// Where a quoted name stands right after an expression, an index where a
-    /// name is wanted, or a hyphen keyword starts an expression ([`parse`]):
-    /// the places the lexer reads again.
+    /// Where a quoted name stands right after an expression, or an index where
+    /// a name is wanted ([`parse`]): the places the lexer reads again.
     pub(crate) index_at: Vec<rowan::TextSize>,
 }
 
@@ -132,7 +128,7 @@ impl<'i> P<'i> {
         let flooding = self
             .1
             .last_error
-            .is_some_and(|at| self.1.consumed <= at + 2);
+            .is_some_and(|at| self.1.consumed <= at.saturating_add(2));
         self.1.last_error = Some(self.1.consumed);
         flooding
     }
@@ -153,13 +149,10 @@ impl<'i> P<'i> {
         self.0.current_range()
     }
 
-    /// Whether the significant tokens `a` and `b` ahead touch: no blank or
+    /// Whether the token `n` ahead and the one after it touch: no blank or
     /// comment between them.
-    pub(crate) fn tokens_touch(&self, a: usize, b: usize) -> bool {
-        matches!(
-            (self.0.nth_range(a), self.0.nth_range(b)),
-            (Some(a), Some(b)) if a.end() == b.start()
-        )
+    pub(crate) fn touches(&self, n: usize) -> bool {
+        self.0.touches(n)
     }
 
     /// Notes a quoted name right after an expression: the old grammar read
@@ -172,18 +165,10 @@ impl<'i> P<'i> {
         }
     }
 
-    /// Notes a hyphen keyword where an expression starts (`count(project-away)`,
-    /// after a `(` the lexer took for a sub-pipeline's): the old grammar read
-    /// names and a minus there ([`parse`]).
-    pub(crate) fn hyphen_keyword_in_expression(&mut self) {
-        // `granny-asc` and `granny-desc` the lexer never splits.
-        if self.current().is_word()
-            && !matches!(self.current(), K::GRANNY_ASC_KW | K::GRANNY_DESC_KW)
-            && self.0.current_text().contains('-')
-            && let Some(range) = self.current_range()
-        {
-            self.1.index_at.push(range.start());
-        }
+    /// Whether an operator's name with a hyphen (`top-nested`) is here, which
+    /// Kusto reads as one word and as no name (#5314).
+    pub(crate) fn at_hyphen_keyword(&self) -> bool {
+        self.current().is_word() && self.0.current_text().contains('-')
     }
 
     pub(crate) fn at_eof(&self) -> bool {
@@ -508,6 +493,25 @@ impl<'i> P<'i> {
             }
             return self.tabular_item(n + k + 1, close);
         }
+    }
+
+    /// Whether the group that opens at `n` (a `(`) is a table and can be no
+    /// value: it holds a pipe or a source operator, where `(b)` and `(f(1))`
+    /// may be either.
+    pub(crate) fn paren_is_query(&self, n: usize) -> bool {
+        if !self.paren_is_tabular(n) {
+            return false;
+        }
+        let mut from = n + 1;
+        while self.nth(from) == K::L_PAREN {
+            from += 1;
+        }
+        let after = if self.nth(from + 1) == K::L_PAREN {
+            self.after_group(from + 1)
+        } else {
+            from + 1
+        };
+        !self.any_name_at(from) || self.nth(after) != K::R_PAREN
     }
 
     /// Whether the group content that starts at `from` reads as a list of

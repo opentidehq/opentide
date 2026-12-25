@@ -9,7 +9,7 @@ The Falco language engine (`crates/opentide-falco`) checks a Sysdig Secure / Fal
 
 | Layer | Source of truth | Engine |
 |-------|-----------------|--------|
-| Syntax | falcosecurity/libs `userspace/libsinsp/filter/parser.{h,cpp}`, `escaping.cpp` | `cst.rs`, a grammar that follows `parser.cpp` to its verdict, message and cursor; `lower.rs` reads libsinsp's AST (`expr.rs`) off its tree. Until #1612, `parser.rs` was a step-for-step port, the tree held to it on over 800,000 texts before it was deleted |
+| Syntax | falcosecurity/libs `userspace/libsinsp/filter/parser.{h,cpp}`, `escaping.cpp` | `cst.rs`, a grammar that follows `parser.cpp` to its verdict, message and cursor, and is proved to refuse exactly the conditions that `grammar.rs`, `parser.cpp`'s rules as a specification, refuses, but for a nesting limit, which the refusal names (#4821); `lower.rs` reads libsinsp's AST (`expr.rs`) off its tree. Until #1612, `parser.rs` was a step-for-step port, the tree held to it on over 800,000 texts before it was deleted |
 | Compile checks | libs `filter.cpp`, `filter_compare.cpp`, `value_parser.cpp`, `sinsp_filtercheck*.cpp`, `plugin_filtercheck.cpp`, `sinsp_filter_transformers/`, `sinsp_filtercheck_multivalue_transformer.cpp`, `filter/ppm_codes.cpp` | `compile.rs` |
 | Rule loading | falcosecurity/falco `userspace/engine/rule_loader_{reader,collector,compiler}.cpp`, `filter_warning_resolver.cpp`, `falco_load_result.cpp`, `falco_common.cpp` | `loader.rs`, `check.rs`, `event_types.rs`, `exceptions.rs` |
 | Fields, events | libs field tables, `driver/event_table.c`, `driver/ppm_events_public.h`; plugin READMEs | `data/catalogs/falco/` (`scripts/engine/sync_falco_catalog.py`) |

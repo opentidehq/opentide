@@ -14,19 +14,29 @@ readme = "../COMPONENT.md"
 workspace = true
 
 [dependencies]
-# Only Verus's library, the formal definition, and the two crates that hold
+# Only Verus's library, the formal definition, and the crates that hold
 # what the proofs take as given (specs/mir.md, "In full" and "What is trusted"):
-# the standard library's functions in opentide-spec, doubles in opentide-real.
+# the standard library's functions in opentide-spec, doubles in opentide-real,
+# the time zone database in opentide-zones.
 opentide-real.workspace = true
 opentide-semantics.workspace = true
 opentide-spec.workspace = true
+opentide-unicode.workspace = true
+opentide-zones.workspace = true
 vstd.workspace = true
 
 [dev-dependencies]
+# Other digests and decoders, to compare with.
+base64.workspace = true
 insta.workspace = true
+# Another reader of time zones, to compare with.
+jiff.workspace = true
+jiff-tzdb.workspace = true
+percent-encoding.workspace = true
 proptest.workspace = true
 # Another reader of JSON, to compare with.
 serde_json.workspace = true
+sha2.workspace = true
 
 # `cargo xtask verify` proves this crate (xtask/verus.toml).
 [package.metadata.verus]

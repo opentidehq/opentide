@@ -28,6 +28,8 @@ members = [
     "crates/opentide-mir",
     "crates/opentide-ocsf",
     "crates/opentide-real",
+    "crates/opentide-unicode",
+    "crates/opentide-zones",
     "crates/opentide-yara",
     "crates/opentide-yaral",
     "crates/opentide-datadog",
@@ -83,6 +85,8 @@ opentide-ecs = { path = "crates/opentide-ecs", version = "=1.5.2" }
 opentide-lower = { path = "crates/opentide-lower", version = "=1.5.2" }
 opentide-mir = { path = "crates/opentide-mir", version = "=1.5.2" }
 opentide-real = { path = "crates/opentide-real", version = "=1.5.2" }
+opentide-unicode = { path = "crates/opentide-unicode", version = "=1.5.2" }
+opentide-zones = { path = "crates/opentide-zones", version = "=1.5.2" }
 opentide-ocsf = { path = "crates/opentide-ocsf", version = "=1.5.2" }
 opentide-yara = { path = "crates/opentide-yara", version = "=1.5.2" }
 opentide-yaral = { path = "crates/opentide-yaral", version = "=1.5.2" }
