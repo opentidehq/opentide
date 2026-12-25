@@ -28,6 +28,9 @@ const PREFIX: &str = "opentide_";
 /// `PathMatchSpec`, which reads `[bB]` as four characters.
 const WINDOWS: &str = "windows";
 
+/// The field whose values are the names of events.
+const EVENT_TYPE: &str = "evt.type";
+
 /// What `"…"` escapes in a Falco value.
 const QUOTED: Escapes = Escapes {
     escape: '\\',
@@ -167,6 +170,9 @@ impl Rule {
     fn compared(&self, condition: &Condition) -> Result<(Compared, String), Refusal> {
         let field = condition.field.as_str();
         let typed = self.typed(field)?;
+        if field == EVENT_TYPE && typed.source == opentide_falco::DEFAULT_SOURCE {
+            return Ok((event_type(&condition.operator)?, typed.source));
+        }
         let compared = match &condition.operator {
             Operator::Cidr(ranges) if NETWORKS.contains(&typed.ty.as_str()) => Compared {
                 comp: "=",
@@ -223,6 +229,11 @@ impl Rule {
         }
         if ADDRESSES.contains(&ty) {
             let address = |value: &Literal| match value {
+                Literal::Str(text) if mapped(text).is_some() => Err(Refusal::operator(format!(
+                    "{text:?} on `{field}`, an IPv4 address written as IPv6, which Falco does \
+                         not read: write `{}`",
+                    mapped(text).unwrap_or(std::net::Ipv4Addr::UNSPECIFIED)
+                ))),
                 Literal::Str(text) if text.parse::<std::net::IpAddr>().is_ok() => Ok(text.clone()),
                 other => Err(Refusal::operator(format!(
                     "{} on `{field}`, which is an IP address",
@@ -245,9 +256,20 @@ impl Rule {
             let numbers = values.iter().map(|value| number(field, ty, value));
             return Ok(exact(numbers.collect::<Result<_, _>>()?));
         }
+        // The file's `1.10` reads as 1.1: a version tag would match another.
+        if let Some(float) = values
+            .iter()
+            .find(|value| matches!(value, Literal::Float(_)))
+        {
+            return Err(Refusal::operator(format!(
+                "the number {} on `{field}`, which is a text: write it in quotes, as the event \
+                 has it",
+                super::scalar(float)
+            )));
+        }
         let texts: Vec<String> = values.iter().map(super::scalar).collect();
         if texts.iter().all(|text| !has_case(text)) {
-            return Ok(exact(texts.iter().map(|text| value(text)).collect()));
+            return Ok(exact(texts.iter().map(|text| quoted(text)).collect()));
         }
         Ok(Compared {
             comp: "glob",
@@ -275,7 +297,9 @@ impl Rule {
                 only_ascii_case(text)?;
                 return Ok(Compared {
                     comp: "icontains",
-                    values: vec![value(text)],
+                    // Capitals: a list Falco knows and opentide does not would be replaced
+                    // where a word of the text is its name.
+                    values: vec![quoted(&text.to_ascii_uppercase())],
                 });
             }
             "contains" => ("*", "*"),
@@ -406,17 +430,18 @@ fn network_of(field: &str) -> Option<String> {
 
 /// The numbers a field of type `ty` can hold. Falco keeps only the bits that
 /// fit, so `fd.sport = 65979` would match port 443.
-fn bounds(ty: &str) -> (i64, i64) {
-    match ty {
+fn bounds(ty: &str) -> Option<(i64, i64)> {
+    Some(match ty {
         "INT8" => (i64::from(i8::MIN), i64::from(i8::MAX)),
         "INT16" => (i64::from(i16::MIN), i64::from(i16::MAX)),
-        "INT32" => (i64::from(i32::MIN), i64::from(i32::MAX)),
+        "INT32" | "PID32" => (i64::from(i32::MIN), i64::from(i32::MAX)),
         "UINT8" | "FLAGS8" | "ENUMFLAGS8" | "SIGTYPE" => (0, i64::from(u8::MAX)),
         "UINT16" | "FLAGS16" | "ENUMFLAGS16" | "PORT" | "SYSCALLID" => (0, i64::from(u16::MAX)),
-        "UINT32" | "FLAGS32" | "ENUMFLAGS32" | "MODE" => (0, i64::from(u32::MAX)),
+        "UINT32" | "UID" | "GID" | "FLAGS32" | "ENUMFLAGS32" | "MODE" => (0, i64::from(u32::MAX)),
         "UINT64" | "RELTIME" | "ABSTIME" => (0, i64::MAX),
-        _ => (i64::MIN, i64::MAX),
-    }
+        "INT64" | "PID" | "FD" | "ERRNO" => (i64::MIN, i64::MAX),
+        _ => return None,
+    })
 }
 
 /// A value of a number field.
@@ -428,16 +453,18 @@ fn number(field: &str, ty: &str, value: &Literal) -> Result<String, Refusal> {
         )))
     };
     match value {
-        Literal::Float(_) if ty == "DOUBLE" => Ok(super::scalar(value)),
         Literal::Int(number) => {
-            let (low, high) = bounds(ty);
+            let Some((low, high)) = bounds(ty) else {
+                return refused("no text and no number".to_owned());
+            };
             if (low..=high).contains(number) {
                 Ok(number.to_string())
             } else {
                 refused(format!("a number from {low} to {high}"))
             }
         }
-        _ => refused("a number".to_owned()),
+        _ if bounds(ty).is_none() => refused("no text and no number".to_owned()),
+        _ => refused("a whole number".to_owned()),
     }
 }
 
@@ -447,6 +474,34 @@ fn shown(value: &Literal) -> String {
         Literal::Str(text) => format!("{text:?}"),
         other => super::scalar(other),
     }
+}
+
+/// The IPv4 address `text` writes as IPv6 (`::ffff:10.0.0.1`).
+fn mapped(text: &str) -> Option<std::net::Ipv4Addr> {
+    text.parse::<std::net::Ipv6Addr>().ok()?.to_ipv4_mapped()
+}
+
+/// `evt.type`, whose every value Falco looks up in its table of events,
+/// whatever the operator: a pattern is an event it does not know, and the
+/// rule does not load.
+fn event_type(operator: &Operator) -> Result<Compared, Refusal> {
+    let refused = |what: String| Err(Refusal::operator(format!("{what} on `{EVENT_TYPE}`")));
+    let Operator::Is(values) = operator else {
+        return refused("a part of an event's name, which Falco does not take: write `is`,".into());
+    };
+    let catalog = Catalog::cached();
+    let mut names = Vec::new();
+    for value in values {
+        let name = super::scalar(value).to_ascii_lowercase();
+        if catalog.event(&name).is_none() && !catalog.syscalls.contains(&name) {
+            return refused(format!("{}, which is no event Falco knows,", shown(value)));
+        }
+        names.push(name);
+    }
+    Ok(Compared {
+        comp: "=",
+        values: names,
+    })
 }
 
 fn has_case(text: &str) -> bool {
@@ -466,6 +521,12 @@ fn only_ascii_case(text: &str) -> Result<(), Refusal> {
     }
 }
 
+/// `text` in quotes, which are no delimiter: a text that is one word can
+/// never read as a list's name.
+fn quoted(text: &str) -> String {
+    format!("\"{}\"", escape::write(&QUOTED, text))
+}
+
 /// `text` as an exception's value: as it is where Falco's bare text can hold
 /// it, else in quotes, which Falco's loader keeps.
 fn value(text: &str) -> String {
@@ -474,11 +535,7 @@ fn value(text: &str) -> String {
             c.is_ascii_alphanumeric()
                 || matches!(c, '_' | '-' | '.' | '/' | ':' | '*' | '[' | ']' | '\\')
         });
-    if bare {
-        text.to_owned()
-    } else {
-        format!("\"{}\"", escape::write(&QUOTED, text))
-    }
+    if bare { text.to_owned() } else { quoted(text) }
 }
 
 /// The exceptions, as JSON: the compile adds them to the block's own.

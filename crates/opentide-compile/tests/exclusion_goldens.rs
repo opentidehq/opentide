@@ -121,7 +121,7 @@ fn sysdig_goldens() {
     let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
     assert_eq!(text(&goldens, "platform"), Some("sysdig"));
     let cases = goldens["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 41);
+    assert_eq!(cases.len(), 49);
     let sysdig = PlatformId::Sysdig;
     let found: Vec<String> = cases
         .iter()

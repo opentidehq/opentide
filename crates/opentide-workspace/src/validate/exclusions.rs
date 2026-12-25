@@ -348,6 +348,9 @@ pub(super) struct Unsent {
     pub file: Option<std::path::PathBuf>,
     /// The field path: from the root of that file, else below the block.
     pub path: Vec<String>,
+    /// `exclusion_adds_alerts`, or the code of what the platform cannot
+    /// compile on the block as sent.
+    pub code: &'static str,
     pub message: String,
 }
 
@@ -377,9 +380,15 @@ pub(super) fn modified_adds_alerts(
             .iter()
             .any(|tenant| compiler::applies(entry, tenant, context.today))
     };
+    let judge = |target: &compiler::Target, entry: &Exclusion, file: bool| {
+        target
+            .adds_alerts(entry, file)
+            .map(|message| (codes::EXCLUSION_ADDS_ALERTS, message))
+            .or_else(|| target.cannot_compile(entry))
+    };
     let judged = |entry: &Exclusion, file: bool| {
-        (reaches(entry) && before.adds_alerts(entry, file).is_none())
-            .then(|| after.adds_alerts(entry, file))
+        (reaches(entry) && judge(&before, entry, file).is_none())
+            .then(|| judge(&after, entry, file))
             .flatten()
     };
     let mut found = Vec::new();
@@ -388,19 +397,20 @@ pub(super) fn modified_adds_alerts(
         .get("exclusions")
         .filter(|written| !written.is_null());
     for (index, entry) in compiler::read(own, id).iter().flatten().enumerate() {
-        if let Some(message) = judged(entry, false) {
+        if let Some((code, message)) = judged(entry, false) {
             let key = if entry.raw.is_some() { "raw" } else { "match" };
             let path = ["exclusions".to_owned(), index.to_string(), key.to_owned()];
             found.push(Unsent {
                 file: None,
                 path: path.to_vec(),
+                code,
                 message,
             });
         }
     }
     let shared = compiler::targeting(&context.file, uuid, Some(&sent), platform);
     for entry in shared.iter().flatten() {
-        let Some(message) = judged(&entry.exclusion, true) else {
+        let Some((code, message)) = judged(&entry.exclusion, true) else {
             continue;
         };
         // On the entry of its file, as `file_issues` places one: the block
@@ -414,6 +424,7 @@ pub(super) fn modified_adds_alerts(
         found.push(Unsent {
             file: context.file.files.get(layer).map(|path| shown_file(path)),
             path: path.map(str::to_owned).to_vec(),
+            code,
             message,
         });
     }

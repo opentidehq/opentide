@@ -452,7 +452,7 @@ cases:
     comps:
     - '='
     values:
-    - - 10-2
+    - - '"10-2"'
     - - '"7 7"'
 - name: is-a-number-on-a-text
   exclusions:
@@ -474,7 +474,7 @@ cases:
     comps:
     - '='
     values:
-    - - '443'
+    - - '"443"'
 - name: is-boolean
   exclusions:
   - name: privileged
@@ -659,7 +659,7 @@ cases:
     comps:
     - icontains
     values:
-    - - '"Program Files\\Sysmon"'
+    - - '"PROGRAM FILES\\SYSMON"'
 - name: windows-contains-a-path
   part: windows
   exclusions:
@@ -681,7 +681,7 @@ cases:
     comps:
     - icontains
     values:
-    - - Windows\Sysmon
+    - - '"WINDOWS\\SYSMON"'
 - name: windows-is
   part: windows
   exclusions:
@@ -697,7 +697,21 @@ cases:
     match:
     - field: proc.cmdline
       contains: run shell_binaries now
-  refused: exclusion_operator_unsupported
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_x
+    fields:
+    - proc.cmdline
+    comps:
+    - icontains
+    values:
+    - - '"RUN SHELL_BINARIES NOW"'
 - name: tuning-of-an-unknown-rule-contains
   part: tuning
   exclusions:
@@ -719,7 +733,7 @@ cases:
     comps:
     - icontains
     values:
-    - - Qualys
+    - - '"QUALYS"'
 - name: tuning-of-an-unknown-rule-is
   part: tuning
   exclusions:
@@ -750,3 +764,104 @@ cases:
     - glob
     values:
     - - '*-[dD][eE][pP][lL][oO][yY]'
+- name: event-type
+  exclusions:
+  - name: x
+    match:
+    - field: evt.type
+      is:
+      - execve
+      - OpenAt
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_x
+    fields:
+    - evt.type
+    comps:
+    - '='
+    values:
+    - - execve
+    - - openat
+- name: event-type-contains
+  exclusions:
+  - name: x
+    match:
+    - field: evt.type
+      contains: exec
+  refused: exclusion_operator_unsupported
+- name: event-type-unknown
+  exclusions:
+  - name: x
+    match:
+    - field: evt.type
+      is: opne
+  refused: exclusion_operator_unsupported
+- name: fraction-on-a-text
+  exclusions:
+  - name: x
+    match:
+    - field: container.image.tag
+      is: 1.1
+  refused: exclusion_operator_unsupported
+- name: version-in-quotes
+  exclusions:
+  - name: x
+    match:
+    - field: container.image.tag
+      is: '1.10'
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_x
+    fields:
+    - container.image.tag
+    comps:
+    - '='
+    values:
+    - - '"1.10"'
+- name: byte-buffer
+  exclusions:
+  - name: x
+    match:
+    - field: evt.buffer
+      is: 5
+  refused: exclusion_operator_unsupported
+- name: negative-number
+  exclusions:
+  - name: x
+    match:
+    - field: proc.pid
+      is: -1
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_x
+    fields:
+    - proc.pid
+    comps:
+    - '='
+    values:
+    - - '-1'
+- name: mapped-address
+  exclusions:
+  - name: x
+    match:
+    - field: fd.sip
+      is: ::ffff:10.20.0.7
+  refused: exclusion_operator_unsupported

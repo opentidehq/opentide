@@ -5803,6 +5803,8 @@ queries:
 
 Two exclusions have the same `name`, so a finding or a deployment record could not say which one it means: twice in one block's `exclusions`, twice in one `exclusions.toml`, or in a block and in an entry of the file that targets it.
 
+On Sysdig it is also a block's own exception whose name starts with `opentide_`, beside an entry: that is how opentide names the exceptions it writes.
+
 Severity: error. Reported by `opentide validate` (check `schema`).
 
 ### Example
@@ -5821,7 +5823,7 @@ exclusions:
 
 ### How to fix
 
-Rename one, or merge them: `is` takes a list.
+Rename one, or merge them: `is` takes a list. Rename a Sysdig exception that starts with `opentide_`.
 
 ## exclusion_expired
 
@@ -6056,6 +6058,7 @@ opentide never compiles a filter that excludes more or less than the entry says.
 | Datadog | a string that has a letter: attributes compare case-sensitively |
 | Elastic | `raw` on a rule that is not `esql`; on such a rule, a field ECS types as `text` |
 | Google SecOps | `is: 0` and `is: false`, which a missing field equals |
+| Sysdig | `raw`; `cidr` on a field that is no network field (write `fd.snet`, not `fd.sip`); a number the field cannot hold, or an unquoted `1.10` on a text; on `evt.type`, all but `is` with the name of an event; on a `windows` rule, and on a tuning of a rule that is no Falco default rule, a text with a letter except through `contains` |
 
 ### Example
 

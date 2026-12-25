@@ -156,6 +156,13 @@ impl Target {
         }
     }
 
+    /// The code and the message of what the platform cannot compile of
+    /// `entry` on this block; `None` when it compiles.
+    pub(crate) fn cannot_compile(&self, entry: &Exclusion) -> Option<(&'static str, String)> {
+        let (_, refused) = Language::of(self)?.term(entry).err()?;
+        Some((refused.code, refused.message(self.platform, entry)))
+    }
+
     /// The platform.
     pub const fn platform(&self) -> PlatformId {
         self.platform
@@ -511,12 +518,7 @@ fn assembled(
                     finding: Finding {
                         code: refused.code,
                         index,
-                        message: format!(
-                            "exclusion `{}`: {} cannot compile {}",
-                            entry.name,
-                            platform.as_str(),
-                            refused.why
-                        ),
+                        message: refused.message(platform, entry),
                     },
                     culprit: culprit(index, entry),
                     condition: Some(condition),
@@ -583,6 +585,15 @@ struct Refusal {
 }
 
 impl Refusal {
+    fn message(&self, platform: PlatformId, entry: &Exclusion) -> String {
+        format!(
+            "exclusion `{}`: {} cannot compile {}",
+            entry.name,
+            platform.as_str(),
+            self.why
+        )
+    }
+
     fn operator(why: String) -> Self {
         Self {
             code: codes::EXCLUSION_OPERATOR_UNSUPPORTED,

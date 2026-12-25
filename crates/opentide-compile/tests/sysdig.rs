@@ -924,14 +924,16 @@ fn exclusions_are_exceptions_after_the_blocks_own() {
     assert_eq!(sent_details(&expired), sent_details(&without));
 }
 
-/// A tuning takes entries as a rule does, also with no exception of its own.
+/// A tuning takes entries as a rule does, also one with no condition.
 /// The source of a Falco default rule is known, so its text compares by
 /// `glob`; another rule's is not, so it takes `contains` alone.
 #[test]
 fn a_tuning_takes_exclusions() {
     let tuning = |tuned: &str, filter: &str| {
         body(&format!(
-            "    status: STAGING\n    append_to_rule: {tuned}\n    exclusions:\n{}",
+            "    status: STAGING\n    append_to_rule: {tuned}\n    \
+             exceptions:\n    - name: e\n      fields: [proc.name]\n      values: [[x]]\n    \
+             exclusions:\n{}",
             exclusion("a", "", filter)
         ))
     };
@@ -939,7 +941,7 @@ fn a_tuning_takes_exclusions() {
     let sent = tuning("Terminal shell in container", is).unwrap();
     assert!(
         sent.contains(
-            "\"append\":true,\"exceptions\":[{\"name\":\"opentide_a\",\"fields\":[\"proc.name\"],\
+            "\"values\":[[\"x\"]]},{\"name\":\"opentide_a\",\"fields\":[\"proc.name\"],\
              \"comps\":[\"glob\"],\"values\":[[\"[nN][cC]\"]]}]"
         ),
         "{sent}"
@@ -951,19 +953,28 @@ fn a_tuning_takes_exclusions() {
     assert!(why.contains("`contains` compiles"), "{why}");
 }
 
-/// A Falco list's name in a value would become its items, inside quotes too.
+/// A Falco list's name in a value would become its items, inside quotes too:
+/// `glob` spells no name, and `icontains` is in capitals and quotes, which
+/// leaves only a list of the block named in capitals.
 #[test]
-fn an_exclusion_that_names_a_list_is_refused_only_where_falco_reads_it() {
-    let on = |source: &str, filter: &str| {
+fn an_exclusion_that_names_a_list_keeps_its_text() {
+    let on = |source: &str, list: &str, filter: &str| {
         body(&format!(
             "    status: STAGING\n    source: {source}\n    condition: evt.type = open\n    \
-             lists:\n    - name: mine\n      items: [a]\n    exclusions:\n{}",
+             lists:\n    - name: {list}\n      items: [a]\n    exclusions:\n{}",
             exclusion("a", "", filter)
         ))
     };
     let named = "{field: proc.cmdline, contains: run mine now}";
-    let (_, why) = on("windows", named).unwrap_err();
-    assert!(why.contains("list name `mine`"), "{why}");
-    let sent = on("syscall", named).unwrap();
+    let (_, why) = on("windows", "MINE", named).unwrap_err();
+    assert!(why.contains("list name `MINE`"), "{why}");
+    let sent = on("windows", "mine", named).unwrap();
+    assert!(
+        sent.contains(r#""values":[["\"RUN MINE NOW\""]]"#),
+        "{sent}"
+    );
+    let whole = on("windows", "MINE", "{field: proc.cmdline, contains: mine}").unwrap();
+    assert!(whole.contains(r#""values":[["\"MINE\""]]"#), "{whole}");
+    let sent = on("syscall", "MINE", named).unwrap();
     assert!(sent.contains("[mM][iI][nN][eE]"), "{sent}");
 }

@@ -14,6 +14,7 @@ opentide never compiles a filter that excludes more or less than the entry says.
 | Datadog | a string that has a letter: attributes compare case-sensitively |
 | Elastic | `raw` on a rule that is not `esql`; on such a rule, a field ECS types as `text` |
 | Google SecOps | `is: 0` and `is: false`, which a missing field equals |
+| Sysdig | `raw`; `cidr` on a field that is no network field (write `fd.snet`, not `fd.sip`); a number the field cannot hold, or an unquoted `1.10` on a text; on `evt.type`, all but `is` with the name of an event; on a `windows` rule, and on a tuning of a rule that is no Falco default rule, a text with a letter except through `contains` |
 
 ## Example
 
