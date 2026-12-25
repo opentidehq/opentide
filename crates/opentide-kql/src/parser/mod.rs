@@ -139,6 +139,7 @@ fn hit_limit(errors: &[SyntaxError]) -> bool {
 
 /// Counts a parse of this thread, or a `pass` of one. Claims nothing: tests
 /// read the counts.
+// unproved(library): the counts are thread-local, which Verus does not read
 #[verus_verify(external_body)]
 fn count(pass: bool) {
     let counter = if pass { &PASSES } else { &PARSES };

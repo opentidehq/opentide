@@ -141,6 +141,7 @@ pub fn pass_count() -> u64 {
 
 /// Whether each of the two passes over `source` found no error: the first, and
 /// the second where the first noted places. A test holds them equal.
+// unproved(no-decision): it hands on what `passes` proves
 #[must_use]
 pub fn pass_verdicts(source: &str) -> (bool, Option<bool>) {
     let (first, second) = crate::parser::passes(source);

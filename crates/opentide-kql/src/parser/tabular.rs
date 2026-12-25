@@ -422,6 +422,8 @@ pub(super) fn is_scope(name: &str) -> bool {
 }
 
 /// Whether `name`, bracketed or not, is `cluster`. Trusted, as [`is_scope`].
+// unproved(library): `unquote_name` cuts a `&str` with library calls; stated in
+// full, and held by `the_trusted_reads_of_a_text_are_as_stated`
 #[verus_verify(external_body)]
 #[verus_spec(r => ensures r == g::cluster_name(name@))]
 pub(super) fn is_cluster(name: &str) -> bool {
