@@ -62,7 +62,7 @@ spec fn written(how: Written, of: Seq<Letter>) -> Text {
     match how {
         Written::Text => meaning::text_of(of),
         Written::Glob => glob_of(of),
-        Written::Special => meaning::expression(of, ".*"@, r"[\W_]"@),
+        Written::Special => meaning::expression(of, ".*"@, r"(?-i:[^\p{L}\p{M}\p{N}])"@),
     }
 }
 
@@ -115,7 +115,7 @@ fn write(of: &[Vec<Letter>], how: Written) -> Vec<String> {
         out.push(match how {
             Written::Text => scan::text(one),
             Written::Glob => scan::glob(one),
-            Written::Special => scan::expression(one, ".*", r"[\W_]"),
+            Written::Special => scan::expression(one, ".*", r"(?-i:[^\p{L}\p{M}\p{N}])"),
         });
         i += 1;
     }

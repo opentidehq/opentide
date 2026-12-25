@@ -541,8 +541,8 @@ impl Lower<'_, '_> {
     )]
     fn between_words(&self, of: Searched, term: &[Letter], any: &str, case: Letters, at: ByteSpan) -> Predicate {
         let read = self.reads(of, at);
-        let own = scan::expression(term, any, r"[\W_]");
-        let patterns = vec![between(r"(?:^|\W)", &own, r"(?:\W|$)")];
+        let own = scan::expression(term, any, r"(?-i:[^\p{L}\p{M}\p{N}])");
+        let patterns = vec![between(r"(?:^|(?-i:[^\p{L}\p{M}\p{N}_]))", &own, r"(?:(?-i:[^\p{L}\p{M}\p{N}_])|$)")];
         let r = self.takes(read, Asking::Regex(false), case, &patterns, at);
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::between_words(q, of, term@, any@, case.case(q))) by {
@@ -551,7 +551,7 @@ impl Lower<'_, '_> {
                 let k = case.case(q);
                 assert(patterns@.len() == 1);
                 lemma_one_pattern(q, Asking::Regex(false), k, patterns@, v);
-                lemma_same(v, |t: Text| Asking::Regex(false).takes(q, k, t, patterns@[0]@), |t: Text| meaning::matches(r"(?:^|\W)"@ + meaning::expression(term@, any@, r"[\W_]"@) + r"(?:\W|$)"@, k, false, t));
+                lemma_same(v, |t: Text| Asking::Regex(false).takes(q, k, t, patterns@[0]@), |t: Text| meaning::matches(r"(?:^|(?-i:[^\p{L}\p{M}\p{N}_]))"@ + meaning::expression(term@, any@, r"(?-i:[^\p{L}\p{M}\p{N}])"@) + r"(?:(?-i:[^\p{L}\p{M}\p{N}_])|$)"@, k, false, t));
             }
         }
         r
@@ -576,7 +576,7 @@ impl Lower<'_, '_> {
             return any_character;
         }
         // `?` for a letter or a digit is not said.
-        let special = self.between_words(of, term, r"\w*", case, at);
+        let special = self.between_words(of, term, r"(?-i:[\p{L}\p{M}\p{N}_])*", case, at);
         self.either("question_mark", any_character, special, at)
     }
 

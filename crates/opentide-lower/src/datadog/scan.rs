@@ -376,11 +376,8 @@ pub fn around_bang(of: &[Letter]) -> Option<(Vec<Letter>, Vec<Letter>)> {
     ))]
     while i < of.len() {
         if is(of[i], '!') {
-            if let Some(first) = at {
-                proof! {
-                    let first: usize = first;
-                    assert(of@[first as int] == of@[i as int]);
-                }
+            if at.is_some() {
+                proof! { assert(of@[at->0 as int] == of@[i as int]); }
                 return None;
             }
             at = Some(i);

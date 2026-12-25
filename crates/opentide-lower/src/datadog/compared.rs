@@ -351,14 +351,14 @@ impl Asking {
 
 #[verus_verify]
 impl Lower<'_, '_> {
-    /// Some texts as terms.
+    /// Some texts as terms, each at its place of `places`, or `at` without one.
     #[verus_spec(r =>
         ensures
             r.len() == values.len(),
             forall|w: World, s: Scope, i: int| #![trigger worth(w, r[i], s, Value::Str(values[i]@))]
                 0 <= i < values.len() ==> worth(w, r[i], s, Value::Str(values[i]@)),
     )]
-    pub fn texts(&self, values: &[String], at: ByteSpan) -> Vec<Term> {
+    pub fn texts(&self, values: &[String], places: &[ByteSpan], at: ByteSpan) -> Vec<Term> {
         let mut out: Vec<Term> = Vec::new();
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -370,7 +370,8 @@ impl Lower<'_, '_> {
             decreases values.len() - i
         ))]
         while i < values.len() {
-            let one = self.term_at(Term::text(&values[i]), at);
+            let place = if i < places.len() { places[i] } else { at };
+            let one = self.term_at(Term::text(&values[i]), place);
             proof! {
                 assert forall|w: World, s: Scope| #[trigger] worth(w, one, s, Value::Str(values[i as int]@)) by {
                     lemma_text_worth(w, one, s, values[i as int]@);
@@ -401,7 +402,7 @@ impl Lower<'_, '_> {
                 self.fits(q, w, s) && worth(w, of, s, v) ==> true_when(w, r, s, some_text(v, |t: Text| one_takes(q, asks, case.case(q), values@, t))),
     )]
     pub fn takes(&self, of: Term, asks: Asking, case: Letters, values: &[String], at: ByteSpan) -> Predicate {
-        let terms = self.texts(values, at);
+        let terms = self.texts(values, &[], at);
         let op = asks.op(case);
         let how = How {
             all: false,

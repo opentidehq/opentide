@@ -460,3 +460,24 @@ impl Lower<'_, '_> {
         r
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reason_is_the_profiles() {
+        let of = super::super::profile().unwrap();
+        assert_eq!(because("double_star"), of.unknown("double_star").reason);
+        assert!(because("double_star").contains("`**`"));
+    }
+
+    #[test]
+    fn the_text_of_a_place_is_the_querys() {
+        assert_eq!(source("@a:é b", ByteSpan::new(3, 5)), "é");
+        assert_eq!(source("@a:é b", ByteSpan::new(0, 7)), "@a:é b");
+        // A place that no parser gives: past the end, or inside a character.
+        assert_eq!(source("@a:é b", ByteSpan::new(3, 9)), "");
+        assert_eq!(source("@a:é b", ByteSpan::new(4, 5)), "");
+    }
+}

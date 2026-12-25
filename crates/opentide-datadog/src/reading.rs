@@ -42,8 +42,8 @@ pub enum Says {
     Plus,
     /// `*:*`.
     All,
-    /// `CIDR(field,block,…)`: the field, and the text of each block.
-    Cidr(Field, Vec<String>),
+    /// `CIDR(field,block,…)`: the field, the text of each block, and where each is.
+    Cidr(Field, Vec<String>, Vec<ByteSpan>),
     /// `field:value`.
     Clause(Field, Value),
     /// A term without a field, as the query writes it.
@@ -224,7 +224,8 @@ fn clause(of: Expr, source: &str, depth: usize) -> Part {
         Expr::MatchAll(_) => Says::All,
         Expr::CidrCall(call) => call.field().map_or(Says::Broken, |of| {
             let blocks = call.cidr_blocks().map(|block| text(&block, source));
-            Says::Cidr(field(&of, source), blocks.collect())
+            let places = call.cidr_blocks().map(|block| span(&block));
+            Says::Cidr(field(&of, source), blocks.collect(), places.collect())
         }),
         Expr::FieldClause(clause) => match (clause.field(), clause.value()) {
             (Some(of), Some(value)) => {
@@ -381,7 +382,7 @@ mod tests {
             Says::Or(of) => all(of, " or ", line),
             Says::And(of) => all(of, " and ", line),
             Says::Not(of) => format!("not {}", line(of)),
-            Says::Cidr(field, blocks) => format!("cidr {} {blocks:?}", field.text),
+            Says::Cidr(field, blocks, _) => format!("cidr {} {blocks:?}", field.text),
             Says::Clause(field, of) => {
                 let kind = match field.kind {
                     Kind::Name => "",

@@ -161,9 +161,9 @@ impl Lower<'_, '_> {
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, in_networks(value_of(q, name@), blocks@)),
     )]
-    fn networks(&self, name: &str, blocks: &[String], at: ByteSpan) -> Predicate {
+    fn networks(&self, name: &str, blocks: &[String], places: &[ByteSpan], at: ByteSpan) -> Predicate {
         let field = self.field(name, at);
-        let values = self.texts(blocks, at);
+        let values = self.texts(blocks, places, at);
         let op = Op::Cidr;
         let how = How {
             all: false,
@@ -200,7 +200,7 @@ impl Lower<'_, '_> {
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::cidr_holds(q, *field, blocks@, at)),
     )]
-    fn cidr(&self, field: &Field, blocks: &[String], at: ByteSpan) -> Predicate {
+    fn cidr(&self, field: &Field, blocks: &[String], places: &[ByteSpan], at: ByteSpan) -> Predicate {
         let Some(name) = target(field) else {
             return self.boxed("CIDR", Why::Closed, at);
         };
@@ -217,7 +217,7 @@ impl Lower<'_, '_> {
             texts.push(scan::text(&scan::read(&blocks[i])));
             i += 1;
         }
-        let as_written = self.networks(&name, &texts, at);
+        let as_written = self.networks(&name, &texts, places, at);
         proof! {
             assert forall|q: Asked| #[trigger] meaning::cidr_holds(q, *field, blocks@, at) == in_networks(value_of(q, key_of(q, name@)), texts@) by {
                 lemma_blocks(value_of(q, key_of(q, name@)), blocks@, texts@);
@@ -226,7 +226,7 @@ impl Lower<'_, '_> {
         let Some(lower) = other_key(&name) else {
             return as_written;
         };
-        let other = self.networks(&lower, &texts, at);
+        let other = self.networks(&lower, &texts, places, at);
         self.either("tag_key_case", as_written, other, at)
     }
 
@@ -458,7 +458,7 @@ impl Lower<'_, '_> {
             // No page says what `+` does.
             Says::Plus => self.boxed("+", Why::Closed, at),
             Says::All => self.literal(true, at),
-            Says::Cidr(field, blocks) => self.cidr(field, blocks, at),
+            Says::Cidr(field, blocks, places) => self.cidr(field, blocks, places, at),
             Says::Clause(field, value) => self.field_clause(field, value, depth, at),
             Says::Term(source) | Says::Phrase(source) => self.free(&scan::read(source), at),
             // Without a field there is nothing to compare.

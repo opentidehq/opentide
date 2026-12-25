@@ -321,7 +321,7 @@ pub fn operand(text: &str) -> Operand {
 }
 
 /// A number of one unit in another, as a double.
-// unproved(floating-point): Verus has no arithmetic of doubles
+// unproved(library): Verus has no arithmetic of doubles
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -401,4 +401,26 @@ pub fn in_measure(of: Num, unit: i64, nth: usize) -> Num {
         }
     }
     quotient(of, unit, measure)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_double_is_its_bits() {
+        assert_eq!(double(0x3ff8_0000_0000_0000).to_bits(), 1.5_f64.to_bits());
+        assert_eq!(double(1 << 63).to_bits(), (-0.0_f64).to_bits());
+    }
+
+    #[test]
+    fn a_measure_that_is_not_whole_is_a_double() {
+        let bits = |of: Num, unit: i64, measure: i64| match quotient(of, unit, measure) {
+            Num::Real(n) => n.to_bits(),
+            Num::Int(n) => panic!("{n}"),
+        };
+        assert_eq!(bits(Num::Int(3), 1_000, 2_000), 1.5_f64.to_bits());
+        assert_eq!(bits(Num::Real(-0.5), 60, 1), (-30.0_f64).to_bits());
+        assert_eq!(bits(Num::Int(1), 1, 4), 0.25_f64.to_bits());
+    }
 }

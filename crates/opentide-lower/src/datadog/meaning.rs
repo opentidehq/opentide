@@ -403,7 +403,7 @@ pub open spec fn is_value(
     s: Text,
 ) -> bool {
     if special {
-        matches(expression(of, ".*"@, r"[\W_]"@), case, true, s)
+        matches(expression(of, ".*"@, r"(?-i:[^\p{L}\p{M}\p{N}])"@), case, true, s)
     } else if patterns {
         glob(fold(case, s), pattern(of, case))
     } else {
@@ -663,7 +663,7 @@ pub open spec fn between_words(
         searched(q, of),
         |s: Text|
             matches(
-                r"(?:^|\W)"@ + expression(term, any, r"[\W_]"@) + r"(?:\W|$)"@,
+                r"(?:^|(?-i:[^\p{L}\p{M}\p{N}_]))"@ + expression(term, any, r"(?-i:[^\p{L}\p{M}\p{N}])"@) + r"(?:(?-i:[^\p{L}\p{M}\p{N}_])|$)"@,
                 case,
                 false,
                 s,
@@ -683,7 +683,7 @@ pub open spec fn has_pattern(q: Asked, of: Searched, term: Seq<Letter>) -> bool 
             anywhere(q, of, term, case)
         }
     } else if has(term, '?') && other(q, "question_mark"@) {
-        between_words(q, of, term, r"\w*"@, case)
+        between_words(q, of, term, r"(?-i:[\p{L}\p{M}\p{N}_])*"@, case)
     } else {
         let parts = segments(term, term.len());
         if parts.len() == 0 {
@@ -1213,7 +1213,7 @@ pub open spec fn clause(q: Asked, of: Part, depth: nat) -> bool
         // No page says what `+` does.
         Says::Plus => unsaid(q, "+"@, of.at),
         Says::All => true,
-        Says::Cidr(field, blocks) => cidr_holds(q, field, blocks@, of.at),
+        Says::Cidr(field, blocks, _) => cidr_holds(q, field, blocks@, of.at),
         Says::Clause(field, value) => clause_holds(q, field, value, depth),
         Says::Term(source) | Says::Phrase(source) => free(q, source@, of.at),
         // Without a field there is nothing to compare.

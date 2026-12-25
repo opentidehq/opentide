@@ -36,3 +36,25 @@ pub fn is_lower(c: char) -> bool {
 pub fn lower(of: &str) -> String {
     of.to_lowercase()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letter_case_is_unicodes() {
+        for (c, up, low) in [
+            ('A', true, false),
+            ('a', false, true),
+            ('É', true, false),
+            ('é', false, true),
+            ('1', false, false),
+            ('ǅ', false, false),
+            ('漢', false, false),
+        ] {
+            assert_eq!((is_upper(c), is_lower(c)), (up, low), "{c}");
+        }
+        assert_eq!(lower("Env-É_1"), "env-é_1");
+        assert_eq!(lower(""), "");
+    }
+}
