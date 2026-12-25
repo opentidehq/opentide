@@ -204,15 +204,54 @@ fn run_part<'a>(cases: impl Iterator<Item = &'a (&'a Case, Value)>) -> Vec<Strin
     lines
 }
 
-/// Every case gives its rows, and `tests/snapshots/` holds its module. The rows
-/// of the profile without a case are in the snapshot too: that list only
-/// shrinks.
+/// Every case gives its rows, and `tests/snapshots/` holds its module.
 pub fn cases(profile: &Profile, lower: impl Fn(&Case) -> Result<Lowered, Refused>) {
     let cases = read_cases(&profile.language);
+    let lowered = lower_all(&cases, lower);
+    let wrong = run(&lowered);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    record(profile, &lowered);
+}
+
+/// [`cases`] without the rows, for a language whose rows are several tests ([`rows_of_part`]).
+pub fn modules(profile: &Profile, lower: impl Fn(&Case) -> Result<Lowered, Refused>) {
+    record(profile, &lower_all(&read_cases(&profile.language), lower));
+}
+
+/// Every `parts`th case, from `part` on, gives its rows.
+pub fn rows_of_part(
+    profile: &Profile,
+    part: usize,
+    parts: usize,
+    lower: impl Fn(&Case) -> Result<Lowered, Refused>,
+) {
+    let cases = read_cases(&profile.language);
+    let lowered = lower_all(cases.iter().skip(part).step_by(parts), lower);
+    assert!(!lowered.is_empty(), "part {part} has no case");
+    let wrong = run_part(lowered.iter());
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+fn lower_all<'a>(
+    cases: impl IntoIterator<Item = &'a Case>,
+    lower: impl Fn(&Case) -> Result<Lowered, Refused>,
+) -> Vec<(&'a Case, Value)> {
+    cases
+        .into_iter()
+        .map(|case| {
+            let lowered = lower(case).unwrap_or_else(|e| panic!("{}: {e}", case.name));
+            assert_eq!(lowered.gave_up, None, "{}: {}", case.name, case.query);
+            (case, value(&lowered.module))
+        })
+        .collect()
+}
+
+/// Compares every case's module with its snapshot. The rows of the profile without a case are in one
+/// too: that list only shrinks.
+fn record(profile: &Profile, lowered: &[(&Case, Value)]) {
     let mut covered = BTreeSet::new();
-    let mut run_on = Vec::new();
     let mut modules = String::new();
-    for case in &cases {
+    for (case, module) in lowered {
         for name in &case.covers {
             let known = name
                 .split_once("::")
@@ -220,16 +259,10 @@ pub fn cases(profile: &Profile, lower: impl Fn(&Case) -> Result<Lowered, Refused
             assert!(known, "{}: the profile has no row `{name}`", case.name);
             covered.insert(name.clone());
         }
-        let lowered = lower(case).unwrap_or_else(|e| panic!("{}: {e}", case.name));
-        assert_eq!(lowered.gave_up, None, "{}: {}", case.name, case.query);
-        let module = value(&lowered.module);
         if !case.quiet {
             writeln!(modules, "## {}\n{}\n{module}\n", case.name, case.query).unwrap();
         }
-        run_on.push((case, module));
     }
-    let wrong = run(&run_on);
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     let without: BTreeSet<String> = profile
         .rows()
         .filter(|(_, _, row)| !matches!(row.lowers, Lowers::Nothing(_) | Lowers::Box(_)))

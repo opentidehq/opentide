@@ -1156,53 +1156,69 @@ fn the_commit_hook_validates_a_root_and_a_nested_workspace() {
 /// `docs/cli/new.md`: "The new file validates as soon as it is written", for
 /// every platform. CrowdStrike's `details.trigger` and `details.outcome` take
 /// a closed set the schema cannot list, and `new` wrote `...` (#1728, E2E-1).
-fn a_new_rule_validates_and_generates(id: &str) {
+#[test]
+fn a_new_rule_validates_and_generates_on_every_platform() {
+    for platform in opentide_schema::platforms::PLATFORMS {
+        let id = platform.id;
+        let (_guard, root) = scratch();
+        let workspace = root.join("w");
+        let path = workspace.to_str().unwrap();
+        let setup = ["setup", "--yes", "--name", "W", "--platform", id];
+        opentide(&root, &[&setup[..], &["--path", path]].concat(), &[]).ok();
+
+        let created = in_workspace(
+            &workspace,
+            &["new", "rule", "--name", "R", "--platform", id],
+        );
+        assert_eq!(created.code, Some(0), "{id}: {created:?}");
+        if id == "crowdstrike" {
+            let text = std::fs::read_to_string(workspace.join("objects/rules/r.yaml")).unwrap();
+            assert!(text.contains("trigger: verbose"), "{text}");
+            assert!(text.contains("outcome: detection"), "{text}");
+        }
+        let validated = in_workspace(&workspace, &["validate"]);
+        assert_eq!(validated.code, Some(0), "{id}: validate: {validated:?}");
+        let generated = in_workspace(&workspace, &["generate"]);
+        assert_eq!(generated.code, Some(0), "{id}: generate: {generated:?}");
+    }
+}
+
+/// The same with every platform in one workspace. Most of the time goes into the schemas, which `new`
+/// writes here once; `generate` runs the phases that read the rules, not the schemas again. The test
+/// above, the whole pipeline in a workspace a platform, is too slow for a pull request (#5329).
+#[test]
+fn a_new_rule_of_each_platform_validates_and_generates_in_one_workspace() {
+    let platforms = opentide_schema::platforms::PLATFORMS;
     let (_guard, root) = scratch();
     let workspace = root.join("w");
     let path = workspace.to_str().unwrap();
-    let setup = ["setup", "--yes", "--name", "W", "--platform", id];
-    opentide(&root, &[&setup[..], &["--path", path]].concat(), &[]).ok();
-
-    let created = in_workspace(
-        &workspace,
-        &["new", "rule", "--name", "R", "--platform", id],
-    );
-    assert_eq!(created.code, Some(0), "{created:?}");
-    if id == "crowdstrike" {
-        let text = std::fs::read_to_string(workspace.join("objects/rules/r.yaml")).unwrap();
-        assert!(text.contains("trigger: verbose"), "{text}");
-        assert!(text.contains("outcome: detection"), "{text}");
+    let mut setup = vec!["setup", "--yes", "--name", "W", "--path", path];
+    for platform in platforms {
+        setup.extend(["--platform", platform.id]);
     }
+    opentide(&root, &setup, &[]).ok();
+    for platform in platforms {
+        let id = platform.id;
+        let created = in_workspace(&workspace, &["new", "rule", "--name", id, "--platform", id]);
+        assert_eq!(created.code, Some(0), "{id}: {created:?}");
+    }
+    let rules = std::fs::read_dir(workspace.join("objects/rules"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "yaml")
+        });
+    assert_eq!(rules.count(), platforms.len());
+    let text = std::fs::read_to_string(workspace.join("objects/rules/crowdstrike.yaml")).unwrap();
+    assert!(text.contains("trigger: verbose"), "{text}");
+    assert!(text.contains("outcome: detection"), "{text}");
     let validated = in_workspace(&workspace, &["validate"]);
     assert_eq!(validated.code, Some(0), "validate: {validated:?}");
-    let generated = in_workspace(&workspace, &["generate"]);
-    assert_eq!(generated.code, Some(0), "generate: {generated:?}");
-}
-
-/// One test a platform: together they are too slow for a pull request (#5329).
-macro_rules! a_new_rule_on_each_platform {
-    ($($platform:ident)*) => {
-        mod a_new_rule_validates_and_generates_on {
-            $(
-                #[test]
-                fn $platform() {
-                    super::a_new_rule_validates_and_generates(stringify!($platform));
-                }
-            )*
-        }
-
-        #[test]
-        fn a_new_rule_is_tested_on_every_platform() {
-            let tested = std::collections::BTreeSet::from([$(stringify!($platform)),*]);
-            let platforms = opentide_schema::platforms::PLATFORMS;
-            assert_eq!(tested, platforms.iter().map(|platform| platform.id).collect());
-        }
-    };
-}
-
-a_new_rule_on_each_platform! {
-    sentinel microsoft_defender splunk sentinel_one crowdstrike harfanglab carbon_black_cloud
-    elastic sysdig bitdefender graylog exabeam google_secops datadog
+    for phase in ["docs", "exports"] {
+        let generated = in_workspace(&workspace, &["generate", phase]);
+        assert_eq!(generated.code, Some(0), "generate {phase}: {generated:?}");
+    }
 }
 
 /// `deploy replay-state` reads the commit's deployment-state delta with gix,
