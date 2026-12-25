@@ -406,7 +406,7 @@ fn measured_repository(name: &str) -> PathBuf {
         "[package]\nname = \"measured\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
     );
     write(&repo.join("crates/measured/src/lib.rs"), "");
-    write(&repo.join("src/opentide/a.py"), "x = 1\n");
+    write(&repo.join("src/opentide/__init__.py"), "x = 1\n");
     write(
         &repo.join("xtask/coverage.toml"),
         "[floor]\nmeasured = 80\n\n[reasons]\nmeasured = 1\n",
@@ -521,6 +521,16 @@ fn coverage_new_fails_on_an_added_line_no_test_runs() {
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     assert!(text(&output).contains("0 added lines"), "{}", text(&output));
 
+    // A file git does not track yet is new in whole.
+    write(&repo.join("crates/measured/src/é more.rs"), "fn f() {}\n");
+    let output = new("HEAD");
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(
+        text(&output).contains("note: no line of crates/measured/src/é more.rs was measured"),
+        "{}",
+        text(&output)
+    );
+
     let output = new("no-such-revision");
     assert_eq!(output.status.code(), Some(2), "{}", text(&output));
     assert!(
@@ -528,6 +538,24 @@ fn coverage_new_fails_on_an_added_line_no_test_runs() {
         "{}",
         text(&output)
     );
+}
+
+#[test]
+fn coverage_new_and_reasons_judge_nothing_by_a_policy_with_a_mistake() {
+    let repo = measured_repository("policy");
+    write(&repo.join("xtask/coverage.toml"), "[floor]\ngone = 81\n");
+    let mut new = xtask(&repo, &["coverage", "new", "--base", "HEAD"]);
+    new.args(COUNTS);
+    for mut command in [new, xtask(&repo, &["coverage", "reasons"])] {
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+        assert!(output.stdout.is_empty(), "{}", text(&output));
+        assert!(
+            text(&output).contains("coverage: 1 error(s) in the policy"),
+            "{}",
+            text(&output)
+        );
+    }
 }
 
 #[test]

@@ -3,23 +3,24 @@
 # answer a line no test runs.
 #
 # Every member is held; there is no exclude list, and a member none of whose lines a run measured
-# fails. Python keeps the same rule with coverage.py (`fail_under` in pyproject.toml).
+# fails. The Python package keeps the same rule with `fail_under` in pyproject.toml.
 
 # What each crate that is not at 100% yet is held to, in percent of its lines, as `cargo xtask
 # coverage gate` measures them in the `coverage` workflow. A crate with no entry is held to 100, a
-# new one too. A floor only rises: `cargo xtask fuzz-floors` compares it with the base branch's on
+# new one too. A floor stays 0.2 points or more under the measure, because a few lines run on some
+# nights and not on others. A floor only rises: `cargo xtask fuzz-floors` compares it with the base branch's on
 # each pull request, and the gate's report names the floors that can rise.
 [floor]
 opentide = 94
 opentide-analysis = 96
-opentide-cassette = 96
+opentide-cassette = 95
 opentide-cli = 93
-opentide-compile = 97
+opentide-compile = 96
 opentide-connectors = 96
 opentide-core = 97
 opentide-cql = 94
 opentide-datadog = 96
-opentide-ecs = 99
+opentide-ecs = 98
 opentide-eql = 95
 opentide-esql = 95
 opentide-exabeam = 95
@@ -33,20 +34,20 @@ opentide-lower = 91
 opentide-lsp = 96
 opentide-lucene = 97
 opentide-mir = 90
-opentide-native = 90
+opentide-native = 89
 opentide-node = 97
 opentide-ocsf = 98
 opentide-parse = 98
 opentide-s1ql = 97
 opentide-schema = 96
-opentide-schema-derive = 98
+opentide-schema-derive = 97
 opentide-sigma = 96
-opentide-spl = 96
+opentide-spl = 95
 opentide-wasm = 75
 opentide-workspace = 97
 opentide-yara = 97
 opentide-yaral = 95
-xtask = 88
+xtask = 87
 xtask-verus = 94
 
 # How many reasons why a line cannot run each crate has, and `python` for src/opentide: exactly.

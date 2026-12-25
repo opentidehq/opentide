@@ -93,7 +93,9 @@ a line, its reason goes.
 | Python | `fail_under = 100` in `pyproject.toml`, in ci.yml's `python` job. `pragma: no cover` excuses nothing |
 
 **Floors.** `[floor]` in `xtask/coverage.toml` holds each crate that is not at 100% to what it measured,
-in whole percent. A crate without an entry is held to 100, and so is a new one. The gate's report names
+in whole percent, with 0.2 points or more left under the measure. A few lines run on some nights and not on
+others (a test that draws at random, or races a clock), up to 0.1% of a large crate in five nightlies. At 100
+there is no slack: a line that only some runs reach needs a test that always reaches it. A crate without an entry is held to 100, and so is a new one. The gate's report names
 the floors that can rise: raise them in the change that adds the tests.
 
 No pull request measures Rust coverage yet: `coverage new` waits for the test shards to write counts

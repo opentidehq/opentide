@@ -16,27 +16,69 @@ use std::process::Command;
 ///
 /// git cannot run, or knows no `base`.
 pub fn added_since(root: &Path, base: &str) -> Result<BTreeMap<PathBuf, BTreeSet<u32>>> {
+    let output = git(
+        root,
+        // Settings of the machine that change what a diff looks like are overridden.
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "--find-renames",
+            "--ignore-all-space",
+            "--unified=0",
+            "--end-of-options",
+            base,
+            "--",
+            "*.rs",
+        ],
+    )
+    .with_context(|| format!("git diff {base}"))?;
+    let mut added: BTreeMap<PathBuf, BTreeSet<u32>> = parse_diff(&output)
+        .into_iter()
+        .map(|(path, lines)| (root.join(path), lines))
+        .collect();
+    // A file not added to git yet is in no diff, and all of it is new.
+    let untracked = git(
+        root,
+        &[
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            "*.rs",
+        ],
+    )
+    .context("list the files git does not track")?;
+    for name in untracked.split_terminator('\0') {
+        let path = root.join(name);
+        let text =
+            std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+        added.insert(
+            path,
+            (1..).zip(text.lines()).map(|(line, _)| line).collect(),
+        );
+    }
+    Ok(added)
+}
+
+/// What git prints for `arguments` in the working tree at `root`.
+fn git(root: &Path, arguments: &[&str]) -> Result<String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(root)
-        // Settings of the machine that change what a diff looks like.
-        .args(["-c", "core.quotePath=false", "diff"])
-        .args(["--no-ext-diff", "--no-textconv", "--no-color"])
-        .args(["--src-prefix=a/", "--dst-prefix=b/", "--find-renames"])
-        .args(["--ignore-all-space", "--unified=0", "--end-of-options"])
-        .args([base, "--", "*.rs"])
+        // A setting of the machine that changes how a path looks.
+        .args(["-c", "core.quotePath=false"])
+        .args(arguments)
         .output()
-        .context("run git diff")?;
+        .context("run git")?;
     if !output.status.success() {
-        bail!(
-            "git diff {base}: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
+        bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
     }
-    Ok(parse_diff(&String::from_utf8_lossy(&output.stdout))
-        .into_iter()
-        .map(|(path, lines)| (root.join(path), lines))
-        .collect())
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// The added lines of a diff without context lines, by path.

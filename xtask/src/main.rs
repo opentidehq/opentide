@@ -224,7 +224,7 @@ enum CoverageCmd {
         #[arg(long, value_name = "DIR")]
         measured_in: Option<PathBuf>,
     },
-    /// Check every reason why a line cannot run, Python's too, and each crate's number of them
+    /// Check every reason why a line cannot run, in Rust and in Python, and each crate's number of them
     /// against `[reasons]`; runs no test
     Reasons {
         /// Lower the numbers that are too high

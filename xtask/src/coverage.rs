@@ -274,6 +274,11 @@ pub struct Row {
     pub missed: u64,
 }
 
+/// How far under a measure its floor stays, in tenths of a percent. Tests that draw at random or
+/// race a clock run a few lines on some nights and not on others: up to 0.1% of a large crate
+/// between nightlies of the same code, and 0.8% of opentide-fuzz-engine (#5255).
+const SLACK: u64 = 2;
+
 impl Row {
     fn lines(&self) -> u64 {
         self.ran + self.excused + self.missed
@@ -310,9 +315,17 @@ impl Row {
         }
     }
 
-    /// The whole percentage the crate reached, when its floor is lower.
+    /// The floor that fits what the crate reached, when its own is lower: whole percent, with
+    /// [`SLACK`] left under the measure, or 100 when nothing is missed.
     fn may_rise_to(&self) -> Option<u8> {
-        let reached = (self.held() * 100).checked_div(self.lines())?;
+        let reached = if self.missed == 0 {
+            100
+        } else {
+            (self.held() * 1000)
+                .checked_div(self.lines())?
+                .saturating_sub(SLACK)
+                / 10
+        };
         u8::try_from(reached)
             .ok()
             .filter(|&reached| !self.ghost && reached > self.floor)

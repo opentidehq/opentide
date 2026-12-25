@@ -318,6 +318,14 @@ fn f() -> R {
     }
 
     #[test]
+    fn a_hash_that_starts_no_attribute_is_code_and_an_attribute_may_stand_alone() {
+        let got =
+            shape("#![allow(x)]\nmacro_rules! m {\n    ($a:ident) => {\n        #$a\n    };\n}\n");
+        assert_eq!(got.code.into_iter().collect::<Vec<_>>(), [2, 3, 4]);
+        assert_eq!(shape("#![cfg(test)]\n"), Shape::default());
+    }
+
+    #[test]
     fn the_message_of_an_assertion_is_no_code_and_what_it_checks_is() {
         let text = "\
 fn f() {

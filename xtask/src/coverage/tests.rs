@@ -149,7 +149,7 @@ fn the_report_lists_every_crate_each_failure_and_the_floors_that_can_rise() {
         "[floor]\ncore = 80\nschema = 50",
         [
             file("/w/crates/core/src/lib.rs", 79, 0, 21),
-            file("/w/crates/schema/src/lib.rs", 59, 1, 40),
+            file("/w/crates/schema/src/lib.rs", 60, 1, 39),
             outside,
         ],
     );
@@ -159,14 +159,36 @@ fn the_report_lists_every_crate_each_failure_and_the_floors_that_can_rise() {
          | Crate | Lines | Run | Cannot run | Not run | Coverage | Floor | Result |\n\
          |-------|------:|----:|-----------:|--------:|---------:|------:|--------|\n\
          | `core` | 100 | 79 | 0 | 21 | 79.00% | 80% | **fail** |\n\
-         | `schema` | 100 | 59 | 1 | 40 | 60.00% | 50% | pass |\n\
-         | **workspace** | 200 | 138 | 1 | 61 | 69.50% | | |\n\n\
+         | `schema` | 100 | 60 | 1 | 39 | 61.00% | 50% | pass |\n\
+         | **workspace** | 200 | 139 | 1 | 60 | 70.00% | | |\n\n\
          Floors that can rise (`[floor]` of xtask/coverage.toml; at 100 the entry goes): `schema` = 60\n\n\
          error: `/elsewhere/lib.rs` is under no workspace member's directory\n\n\
          error: crates/core/src/lib.rs:7: wrong\n\n\
          error: `core` is below its floor of 80%: 21 of its lines neither run in a test nor say \
          why they cannot\n"
     );
+}
+
+#[test]
+fn a_floor_rises_to_a_whole_percent_that_run_to_run_noise_does_not_reach() {
+    let row = |held: u64, missed: u64, floor: u8| Row {
+        ran: held,
+        missed,
+        floor,
+        ..Row::default()
+    };
+    assert_eq!(row(9620, 380, 95).may_rise_to(), Some(96));
+    assert_eq!(row(9619, 381, 95).may_rise_to(), None, "0.19 above 96");
+    assert_eq!(row(9619, 381, 94).may_rise_to(), Some(95));
+    assert_eq!(row(9999, 1, 98).may_rise_to(), Some(99));
+    assert_eq!(row(5, 0, 99).may_rise_to(), Some(100));
+    assert_eq!(row(5, 0, 100).may_rise_to(), None);
+    assert_eq!(row(0, 5, 0).may_rise_to(), None);
+    let ghost = Row {
+        ghost: true,
+        ..Row::default()
+    };
+    assert_eq!(ghost.may_rise_to(), None);
 }
 
 #[test]
@@ -477,7 +499,7 @@ fn reasons_are_counted_per_crate_and_held_to_the_budget_exactly() {
         ),
         ("crates/schema/notes.txt", good),
         (
-            "src/opentide/a.py",
+            "src/opentide/__init__.py",
             "# uncovered(machine): the disk is full here\nx = 1\n",
         ),
     ]);
