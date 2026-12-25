@@ -14,6 +14,7 @@ use super::field::{Cannot, Many, Operand, Ty};
 use super::{Text, Work, pattern};
 use crate::form::{Argument, Constant, Op, Predicate, Term, Why};
 use crate::words::{As, Case, Dialect, Elements, Quantor, Span as Over, Truth, Wildcards};
+use vstd::prelude::*;
 
 /// How many items one comparison may take from its lists.
 const MAX_ITEMS: usize = 20_000;
@@ -53,8 +54,10 @@ impl Test {
 }
 
 /// How the values of a comparison are put together.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Join {
+pub enum Join {
     /// One of them, or more: `in`, and `anyof`.
     Any,
     All,
@@ -89,6 +92,41 @@ impl How {
         }
         made
     }
+}
+
+/// An operator without its modifier.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sign {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    /// `contains`, or `icontains`, which takes `A` to `Z` in either case.
+    Contains(bool),
+    Starts,
+    Ends,
+    HexContains,
+    HexStarts,
+    /// `glob`, or `iglob`.
+    Glob(bool),
+    Regex,
+    /// `pmatch`.
+    Under,
+    In,
+    Intersects,
+}
+
+/// An operator with its modifier.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Operator {
+    pub sign: Sign,
+    pub modifier: Option<Join>,
 }
 
 const NAMES: [&str; 4] = ["fd.cip.name", "fd.sip.name", "fd.lip.name", "fd.rip.name"];

@@ -11,6 +11,8 @@
 
 mod compare;
 mod field;
+#[cfg(verus_keep_ghost)]
+pub mod meaning;
 mod pattern;
 
 use std::collections::BTreeMap;
@@ -26,6 +28,7 @@ use crate::profile::{Profile, Wrong};
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
 use crate::words::{Depends, Truth};
+use vstd::prelude::*;
 
 /// How many levels of predicates a condition and the macros in it may make before
 /// the rest is a box. A module may nest 64 deep, terms within these included, and
@@ -37,6 +40,8 @@ const MAX_NEST: usize = 20;
 const MAX_EXPANSIONS: usize = 2_000;
 
 /// What a rule gives beside its condition.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone)]
 pub struct Definitions {
     /// The event source: `syscall`, or a plugin's.

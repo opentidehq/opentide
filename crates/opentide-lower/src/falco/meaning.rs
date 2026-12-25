@@ -15,9 +15,9 @@ use opentide_falco::exceptions::{Exception, Item, Strs};
 #[cfg(verus_keep_ghost)]
 use opentide_falco::expr::{Expr, Span};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Ask, Env, Stop, Table};
+use opentide_semantics::address::read_network;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::form::read_network;
+use opentide_semantics::env::{Ask, Env, Stop, Table};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::length;
 #[cfg(verus_keep_ghost)]
@@ -75,7 +75,6 @@ pub ghost struct Page {
 
 // What a rule defines, and what Falco's own rules do. Each is looked up by a
 // function that is trusted to, and tested.
-
 /// The event source of a rule.
 pub uninterp spec fn source_of(d: Definitions) -> Text;
 
@@ -90,8 +89,9 @@ pub uninterp spec fn macro_text(d: Definitions, name: Text) -> Option<Text>;
 pub uninterp spec fn list_items(d: Definitions, name: Text) -> Option<Seq<Text>>;
 
 /// The condition a text is, as libsinsp's parser reads it; `None` where that
-/// refuses it. The parser is `opentide_falco::condition`.
-pub uninterp spec fn condition_in(text: Text) -> Option<Expr>;
+/// refuses it. The number is how far on its places are: more than 0 for a text
+/// that starts with `and` or `or`. The parser is `opentide_falco::condition`.
+pub uninterp spec fn condition_in(text: Text) -> Option<(Expr, nat)>;
 
 /// What a page has at a place, without the blanks around it.
 pub uninterp spec fn wording(page: Page, at: Span) -> Text;
@@ -106,7 +106,6 @@ pub open spec fn is_quoted(item: Text) -> bool {
 }
 
 // Fields.
-
 /// What Falco's table of fields says of a field with its argument.
 pub ghost enum Found {
     /// Nobody listed the fields of the source.
@@ -152,9 +151,11 @@ pub open spec fn type_of(name: Text) -> Ty {
         Ty::Number { signed: true, bits: 64 }
     } else if name == "UINT8"@ || name == "FLAGS8"@ || name == "ENUMFLAGS8"@ || name == "SIGTYPE"@ {
         Ty::Number { signed: false, bits: 8 }
-    } else if name == "UINT16"@ || name == "FLAGS16"@ || name == "ENUMFLAGS16"@ || name == "SYSCALLID"@ {
+    } else if name == "UINT16"@ || name == "FLAGS16"@ || name == "ENUMFLAGS16"@ || name
+        == "SYSCALLID"@ {
         Ty::Number { signed: false, bits: 16 }
-    } else if name == "UINT32"@ || name == "FLAGS32"@ || name == "ENUMFLAGS32"@ || name == "MODE"@ || name == "UID"@ || name == "GID"@ {
+    } else if name == "UINT32"@ || name == "FLAGS32"@ || name == "ENUMFLAGS32"@ || name == "MODE"@
+        || name == "UID"@ || name == "GID"@ {
         Ty::Number { signed: false, bits: 32 }
     } else if name == "UINT64"@ || name == "RELTIME"@ || name == "ABSTIME"@ {
         Ty::Number { signed: false, bits: 64 }
@@ -225,8 +226,8 @@ pub open spec fn written_field(name: Text, arg: Option<Text>) -> Text {
 /// The fields of a process's ancestors: "`proc.aname` and the other ancestor
 /// fields without an index ask of any ancestor".
 pub open spec fn is_ancestor(base: Text) -> bool {
-    base == "proc.aname"@ || base == "proc.apid"@ || base == "proc.aexe"@ || base == "proc.aexepath"@
-        || base == "proc.acmdline"@ || base == "proc.aenv"@
+    base == "proc.aname"@ || base == "proc.apid"@ || base == "proc.aexe"@ || base
+        == "proc.aexepath"@ || base == "proc.acmdline"@ || base == "proc.aenv"@
 }
 
 /// A field of the event.
@@ -260,7 +261,8 @@ pub open spec fn field_side(d: Definitions, name: Text, arg: Option<Text>) -> Si
                 Sort {
                     ty: type_of(row.declared),
                     declared: row.declared,
-                    many: if row.base == "fd.ip"@ || row.base == "fd.port"@ || row.base == "fd.proto"@ {
+                    many: if row.base == "fd.ip"@ || row.base == "fd.port"@ || row.base
+                        == "fd.proto"@ {
                         Many::Ends
                     } else if row.base == "fd.net"@ {
                         Many::Nets
@@ -316,7 +318,8 @@ pub open spec fn argument(of: Side) -> Side {
 /// type of the field.
 pub open spec fn changed(of: Side) -> Side {
     match argument(of) {
-        Side::Known(sort) => if (sort.ty is Text || sort.ty is Unknown) && (sort.many is One || sort.many is List) {
+        Side::Known(sort) => if (sort.ty is Text || sort.ty is Unknown) && (sort.many is One
+            || sort.many is List) {
             Side::Known(
                 Sort {
                     ty: Ty::Text,
@@ -387,7 +390,8 @@ pub open spec fn side(d: Definitions, e: Expr) -> Side
                 Side::Beyond(by_event("b64"@))
             } else if name == "val"@ && of.len() == 1 && of[0] is Field {
                 side(d, of[0])
-            } else if (name == "tolower"@ || name == "toupper"@ || name == "basename"@) && of.len() == 1 {
+            } else if (name == "tolower"@ || name == "toupper"@ || name == "basename"@) && of.len()
+                == 1 {
                 changed(side(d, of[0]))
             } else if name == "len"@ && of.len() == 1 {
                 match of[0] {
@@ -399,9 +403,11 @@ pub open spec fn side(d: Definitions, e: Expr) -> Side
                     _ => counted(side(d, of[0])),
                 }
             } else if name == "concat"@ && of.len() >= 2 {
-                if exists|i: int| 0 <= i < of.len() && part(name, side(d, #[trigger] of[i])) is Refused {
+                if exists|i: int|
+                    0 <= i < of.len() && part(name, side(d, #[trigger] of[i])) is Refused {
                     Side::Refused
-                } else if exists|i: int| 0 <= i < of.len() && part(name, side(d, #[trigger] of[i])) is Beyond {
+                } else if exists|i: int|
+                    0 <= i < of.len() && part(name, side(d, #[trigger] of[i])) is Beyond {
                     Side::Beyond(by_anything(name))
                 } else {
                     a_text()
@@ -410,10 +416,18 @@ pub open spec fn side(d: Definitions, e: Expr) -> Side
                 let by = part("concat"@, side(d, of[0]));
                 match of[1] {
                     Expr::TransformerList(items, _) => if by is Refused || exists|i: int|
-                        0 <= i < items@.len() && part(name, side(d, #[trigger] items@[i])) is Refused {
+                        0 <= i < items@.len() && part(
+                            name,
+                            side(d, #[trigger] items@[i]),
+                        ) is Refused {
                         Side::Refused
-                    } else if by is Beyond || (items@.len() <= 1 && !(of[0] is Value)) || exists|i: int|
-                        0 <= i < items@.len() && part(name, side(d, #[trigger] items@[i])) is Beyond {
+                    } else if by is Beyond || (items@.len() <= 1 && !(of[0] is Value)) || exists|
+                        i: int,
+                    |
+                        0 <= i < items@.len() && part(
+                            name,
+                            side(d, #[trigger] items@[i]),
+                        ) is Beyond {
                         // Whether a separator that nothing needs has to be there
                         // is not said.
                         Side::Beyond(by_anything(name))
@@ -488,25 +502,44 @@ pub open spec fn value(d: Definitions, row: Record, e: Expr) -> Value
                     _ => if side(d, of[0]) matches Side::Known(sort) && sort.many is List {
                         how_many(value(d, row, of[0]))
                     } else {
-                        per_text(value(d, row, of[0]), |s: Text| int_value(length(s, TextUnit::Byte) as int))
+                        per_text(
+                            value(d, row, of[0]),
+                            |s: Text| int_value(length(s, TextUnit::Byte) as int),
+                        )
                     },
                 }
             } else if name == "concat"@ {
-                together(Seq::new(of.len(), |i: int|
-                    if 0 <= i < of.len() {
-                        value(d, row, of[i])
-                    } else {
-                        Value::Missing
-                    }), Seq::empty())
+                together(
+                    Seq::new(
+                        of.len(),
+                        |i: int|
+                            if 0 <= i < of.len() {
+                                value(d, row, of[i])
+                            } else {
+                                Value::Missing
+                            },
+                    ),
+                    Seq::empty(),
+                )
             } else if name == "join"@ && of.len() == 2 {
                 let by = value(d, row, of[0]);
                 match of[1] {
-                    Expr::TransformerList(items, _) => per_text(by, |by: Text| together(Seq::new(items@.len(), |i: int|
-                            if 0 <= i < items@.len() {
-                                value(d, row, items@[i])
-                            } else {
-                                Value::Missing
-                            }), by)),
+                    Expr::TransformerList(items, _) => per_text(
+                        by,
+                        |by: Text|
+                            together(
+                                Seq::new(
+                                    items@.len(),
+                                    |i: int|
+                                        if 0 <= i < items@.len() {
+                                            value(d, row, items@[i])
+                                        } else {
+                                            Value::Missing
+                                        },
+                                ),
+                                by,
+                            ),
+                    ),
                     _ => per_text(by, |by: Text| together(listed(value(d, row, of[1])), by)),
                 }
             } else {
@@ -518,7 +551,6 @@ pub open spec fn value(d: Definitions, row: Record, e: Expr) -> Value
 }
 
 // Constants.
-
 /// The value of some decimal digits; `None` where one of them is no digit.
 pub open spec fn decimal(s: Text) -> Option<nat>
     decreases s.len(),
@@ -527,7 +559,9 @@ pub open spec fn decimal(s: Text) -> Option<nat>
         Some(0)
     } else {
         match decimal(s.drop_last()) {
-            Some(n) if '0' <= s.last() <= '9' => Some(n * 10 + (s.last() as nat - '0' as nat) as nat),
+            Some(n) if '0' <= s.last() <= '9' => Some(
+                n * 10 + (s.last() as nat - '0' as nat) as nat,
+            ),
             _ => None,
         }
     }
@@ -627,7 +661,8 @@ pub open spec fn is_letter(c: char) -> bool {
 pub open spec fn is_name(s: Text) -> bool {
     &&& s.len() > 0
     &&& !('0' <= s[0] <= '9')
-    &&& forall|i: int| 0 <= i < s.len() ==> is_letter(#[trigger] s[i]) || s[i] == '_' || '0' <= s[i] <= '9'
+    &&& forall|i: int|
+        0 <= i < s.len() ==> is_letter(#[trigger] s[i]) || s[i] == '_' || '0' <= s[i] <= '9'
 }
 
 /// Whether a text could be the name of a service: visible characters, a letter
@@ -708,13 +743,16 @@ pub open spec fn may_be_a_list(d: Definitions, ty: Ty, s: Text) -> bool {
 pub open spec fn reading(e: Env, d: Definitions, ty: Ty, s: Text) -> Reading {
     match typed(e, ty, s) {
         Reading::Refused if may_be_a_list(d, ty, s) => Reading::AList,
-        Reading::Is(v) if ty is Port && decimal(s) is None && may_be_a_list(d, ty, s) => Reading::AList,
+        Reading::Is(v) if ty is Port && decimal(s) is None && may_be_a_list(
+            d,
+            ty,
+            s,
+        ) => Reading::AList,
         other => other,
     }
 }
 
 // What stands on the right.
-
 /// The right side of a comparison.
 pub ghost enum Right {
     Refused,
@@ -728,7 +766,9 @@ pub ghost enum Right {
 
 /// The items of a list, those of the lists it names among them; an item that
 /// names a list it is in stands for itself. `left` bounds how deep lists nest.
-pub open spec fn items_of(d: Definitions, name: Text, within: Seq<Text>, left: nat) -> Option<Seq<Text>>
+pub open spec fn items_of(d: Definitions, name: Text, within: Seq<Text>, left: nat) -> Option<
+    Seq<Text>,
+>
     decreases left, 1nat, 0nat,
 {
     match list_items(d, name) {
@@ -742,7 +782,9 @@ pub open spec fn items_of(d: Definitions, name: Text, within: Seq<Text>, left: n
 }
 
 /// Some items, each a text or the items of a list.
-pub open spec fn spelled(d: Definitions, items: Seq<Text>, within: Seq<Text>, left: nat) -> Seq<Text>
+pub open spec fn spelled(d: Definitions, items: Seq<Text>, within: Seq<Text>, left: nat) -> Seq<
+    Text,
+>
     decreases left, 2nat, items.len(),
 {
     if items.len() == 0 {
@@ -778,7 +820,9 @@ pub open spec fn one_value(d: Definitions, page: Page, of: (String, Span), left:
 }
 
 /// The constants of a value list.
-pub open spec fn values_of(d: Definitions, page: Page, of: Seq<(String, Span)>, left: nat) -> Seq<Text>
+pub open spec fn values_of(d: Definitions, page: Page, of: Seq<(String, Span)>, left: nat) -> Seq<
+    Text,
+>
     decreases of.len(),
 {
     if of.len() == 0 {
@@ -814,7 +858,6 @@ pub open spec fn right_of(d: Definitions, page: Page, e: Expr, listed: bool, lef
 }
 
 // Operators.
-
 /// An operator and its modifier, as they are written: `startswith anyof`.
 pub open spec fn operator_in(op: Text) -> Option<Operator> {
     let (base, modifier) = match find(op, " "@, 0) {
@@ -903,23 +946,28 @@ pub open spec fn comparable(of: Sign, ty: Ty) -> bool {
         Ty::Text | Ty::Unknown => !(of is HexContains || of is HexStarts),
         Ty::Number { .. } | Ty::Port => is_equality(of) || is_order(of),
         Ty::Bool | Ty::Address | Ty::Network => is_equality(of),
-        Ty::Bytes => is_equality(of) || of is Contains && !of->Contains_0 || of is Starts || of is Ends || of is HexContains || of is HexStarts,
+        Ty::Bytes => is_equality(of) || of == Sign::Contains(false) || of is Starts || of is Ends
+            || of is HexContains || of is HexStarts,
     }
 }
 
 /// Whether Falco compares a side with constants so.
 pub open spec fn allowed(op: Operator, sort: Sort) -> bool {
-    &&& comparable(op.sign, sort.ty)
+    &&& comparable(
+        op.sign,
+        sort.ty,
+    )
     // "A list field takes `exists`, `in` and `intersects`."
     &&& sort.many is List ==> op.sign is In || op.sign is Intersects
-    &&& sort.many is Ends ==> op.sign is Eq || op.sign is Ne || op.sign is In || is_order(op.sign) && sort.ty is Port
+    &&& sort.many is Ends ==> op.sign is Eq || op.sign is Ne || op.sign is In || is_order(op.sign)
+        && sort.ty is Port
     // Only an operator of numbers or of lists takes no modifier.
-    &&& op.modifier is Some ==> !(op.sign is In || op.sign is Intersects || op.sign is Under || is_order(op.sign))
+    &&& op.modifier is Some ==> !(op.sign is In || op.sign is Intersects || op.sign is Under
+        || is_order(op.sign))
 }
 
 // Patterns. Each is what its operator matches, written for the regular
 // expressions or the globs of a module by functions that are trusted to.
-
 /// Whether a glob has a part that a module's globs do not: a bracket, or a `?`,
 /// which is one byte for Falco.
 pub uninterp spec fn beyond_glob(pattern: Text) -> bool;
@@ -988,7 +1036,7 @@ pub open spec fn how(of: Sign, ty: Ty, texts: Seq<Text>) -> How {
             // "On networks cidr."
             How::Test(means::Op::Cidr, Case::Exact, texts)
         } else {
-            How::Test(means::Op::Eq(means::Choice::Set(false)), Case::Exact, texts)
+            How::Test(means::Op::Eq, Case::Exact, texts)
         },
         Sign::Lt => How::Test(means::Op::Lt, Case::Exact, texts),
         Sign::Le => How::Test(means::Op::Le, Case::Exact, texts),
@@ -1005,21 +1053,28 @@ pub open spec fn how(of: Sign, ty: Ty, texts: Seq<Text>) -> How {
             };
             if exists|i: int| 0 <= i < texts.len() && bytes_in(#[trigger] texts[i]) is Refused {
                 How::Refused
-            } else if exists|i: int| 0 <= i < texts.len() && bytes_in(#[trigger] texts[i]) is NoText {
+            } else if exists|i: int|
+                0 <= i < texts.len() && bytes_in(#[trigger] texts[i]) is NoText {
                 How::Beyond
             } else {
                 How::Test(op, Case::Exact, texts.map_values(|s: Text| bytes_in(s)->Text_0))
             }
         },
-        Sign::Glob(folds) => if forall|i: int| 0 <= i < texts.len() ==> !beyond_glob(#[trigger] texts[i]) {
-            How::Test(means::Op::Glob(means::Choice::Set(Wildcards::StarMark)), case_of(folds), texts)
+        Sign::Glob(folds) => if forall|i: int|
+            0 <= i < texts.len() ==> !beyond_glob(#[trigger] texts[i]) {
+            How::Test(
+                means::Op::Glob(means::Choice::Set(Wildcards::StarMark)),
+                case_of(folds),
+                texts,
+            )
         } else if exists|i: int| 0 <= i < texts.len() && glob_regex(#[trigger] texts[i]) is None {
             How::Beyond
         } else {
             How::Test(regex("s"@), case_of(folds), each(|s: Text| glob_regex(s)))
         },
         // "^ and $ also match at line breaks."
-        Sign::Regex => if exists|i: int| 0 <= i < texts.len() && posix_regex(#[trigger] texts[i]) is None {
+        Sign::Regex => if exists|i: int|
+            0 <= i < texts.len() && posix_regex(#[trigger] texts[i]) is None {
             How::Refused
         } else {
             How::Test(regex("m"@), Case::Exact, each(|s: Text| posix_regex(s)))
@@ -1042,7 +1097,8 @@ pub open spec fn read_as(ty: Ty, op: means::Op) -> Option<As> {
         Ty::Number { .. } | Ty::Port => Some(As::Number),
         Ty::Bool => Some(As::Bool),
         Ty::Address => Some(As::Ip),
-        Ty::Unknown => if op is Contains || op is Prefix || op is Suffix || op is Glob || op is Regex {
+        Ty::Unknown => if op is Contains || op is Prefix || op is Suffix || op is Glob
+            || op is Regex {
             Some(As::Str)
         } else {
             None
@@ -1052,7 +1108,6 @@ pub open spec fn read_as(ty: Ty, op: means::Op) -> Option<As> {
 }
 
 // Comparisons.
-
 /// Whether something is said of every one of some values, or of one of them.
 pub open spec fn of_them(values: Seq<Value>, every: bool, is: spec_fn(Value) -> bool) -> bool {
     if every {
@@ -1070,10 +1125,22 @@ pub open spec fn holds_beside(q: Asked, t: Test, not: bool, a: Value, c: Value) 
 /// Whether the values of a side stand so beside those of the other: every one or
 /// one of the side's, each beside every one or one of the others. "A comparison
 /// on a field the event does not have is false, also for `!=`."
-pub open spec fn stands(q: Asked, t: Test, not: bool, v: Value, every: bool, others: Seq<Value>, each: bool) -> bool {
+pub open spec fn stands(
+    q: Asked,
+    t: Test,
+    not: bool,
+    v: Value,
+    every: bool,
+    others: Seq<Value>,
+    each: bool,
+) -> bool {
     let of = listed(one(v));
     &&& of.len() > 0
-    &&& of_them(of, every, |a: Value| of_them(others, each, |c: Value| holds_beside(q, t, not, a, c)))
+    &&& of_them(
+        of,
+        every,
+        |a: Value| of_them(others, each, |c: Value| holds_beside(q, t, not, a, c)),
+    )
 }
 
 /// Whether an operator asks every value of a side, and not one of them: `in` of
@@ -1090,13 +1157,30 @@ pub open spec fn asks_every(sort: Sort, sign: Sign) -> bool {
 
 /// Whether a side stands so beside the constants: the modifier says beside how
 /// many of them. Without one it is one of them, and for `!=` every one.
-pub open spec fn compared(q: Asked, sort: Sort, op: Operator, t: Test, v: Value, cs: Seq<Value>) -> bool {
+pub open spec fn compared(
+    q: Asked,
+    sort: Sort,
+    op: Operator,
+    t: Test,
+    v: Value,
+    cs: Seq<Value>,
+) -> bool {
     let (not, every) = (op.sign is Ne, asks_every(sort, op.sign));
-    let beside = |cs: Seq<Value>, each: bool| if sort.may_be_empty && every {
-        !(v is Missing) && forall|i: int| 0 <= i < listed(v).len() ==> stands(q, t, not, #[trigger] listed(v)[i], every, cs, each)
-    } else {
-        stands(q, t, not, v, every, cs, each)
-    };
+    let beside = |cs: Seq<Value>, each: bool|
+        if sort.may_be_empty && every {
+            !(v is Missing) && forall|i: int|
+                0 <= i < listed(v).len() ==> stands(
+                    q,
+                    t,
+                    not,
+                    #[trigger] listed(v)[i],
+                    every,
+                    cs,
+                    each,
+                )
+        } else {
+            stands(q, t, not, v, every, cs, each)
+        };
     match op.modifier {
         None => beside(against(cs), not),
         Some(Join::Any) => beside(against(cs), false),
@@ -1111,21 +1195,11 @@ pub open spec fn just_one(values: Seq<Value>, is: spec_fn(Value) -> bool) -> boo
     crate::called::holding(values, is) == 1
 }
 
-/// What a condition comes to that says so.
-pub open spec fn exactly(holds: bool, b: bool) -> bool {
-    holds == b
-}
-
-/// What a condition may come to that only the host can answer: of the event, or
-/// of a value of it, and the text of the condition.
+/// What a test may come to that only the host can answer: of these values, and
+/// at one place of the condition or another.
 pub open spec fn host_says(q: Asked, of: Beyond, args: Seq<Value>, b: bool) -> bool {
-    exists|ask: Ask| #[trigger] asked_so(ask, of, args) && answered(q.env, ask) == Ok::<Truth, Stop>(
-        if answered(q.env, ask) == Ok::<Truth, Stop>(Truth::True) {
-            Truth::True
-        } else {
-            answered(q.env, ask)->Ok_0
-        },
-    ) && b == (answered(q.env, ask) == Ok::<Truth, Stop>(Truth::True))
+    exists|ask: Ask| #[trigger]
+        asked_so(ask, of, args) && (answered(q.env, ask) matches Ok(t) && b == (t is True))
 }
 
 /// Whether the host is asked this.
@@ -1145,7 +1219,8 @@ pub open spec fn event(q: Asked) -> Value {
 
 /// The fields whose value is a name in DNS.
 pub open spec fn is_dns(sort: Sort) -> bool {
-    sort.field matches Some(name) && (name == "fd.cip.name"@ || name == "fd.sip.name"@ || name == "fd.lip.name"@ || name == "fd.rip.name"@)
+    sort.field matches Some(name) && (name == "fd.cip.name"@ || name == "fd.sip.name"@ || name
+        == "fd.lip.name"@ || name == "fd.rip.name"@)
 }
 
 /// The constants of a comparison, read by the type of the field.
@@ -1227,11 +1302,343 @@ pub open spec fn never_in(sort: Sort, sign: Sign) -> bool {
     ||| sort.many is Ancestors && sort.ty is Number && (sign is In || sign is Intersects)
 }
 
-/// A comparison of a side that is known with constants.
-pub open spec fn with_constants(q: Asked, page: Page, e: Expr, sort: Sort, op: Operator, texts: Seq<Text>, b: bool) -> bool {
-    let v = value(q.rule, q.row, e->Binary_left.deref_());
-    let ask = |of: Beyond| host_says(q, of, seq![v, Value::Str(wording(page, e->Binary_span))], b);
-    true
+/// What a test of the event says.
+pub ghost enum Says {
+    /// Falco refuses the rule, so nothing is said of it.
+    Refused,
+    /// What the host answers for these values.
+    Host(Beyond, Seq<Value>),
+    Is(bool),
+}
+
+/// An operator without its modifier, as it is written.
+pub open spec fn base_of(op: Text) -> Text {
+    match find(op, " "@, 0) {
+        Some(at) => op.take(at as int),
+        None => op,
+    }
+}
+
+/// "These read only the first value after a modifier, and `fd.net in` reads only
+/// the first too."
+pub open spec fn reads_the_first(sort: Sort, op: Operator) -> bool {
+    sort.many is Nets || (sort.many is Ends || sort.many is Ancestors) && op.modifier is Some
+}
+
+/// Whether a side of a sort, with this value, stands so beside these constants.
+pub open spec fn beside_constants(
+    q: Asked,
+    sort: Sort,
+    op: Operator,
+    t: Test,
+    v: Value,
+    cs: Seq<Value>,
+) -> bool {
+    if reads_the_first(sort, op) && cs.len() > 0 {
+        compared(q, sort, Operator { modifier: None, ..op }, t, v, seq![cs[0]])
+    } else {
+        compared(q, sort, op, t, v, cs)
+    }
+}
+
+/// A comparison of a side that is known with constants. `v` is its value, and
+/// `whole` the text of the comparison.
+pub open spec fn with_constants(
+    q: Asked,
+    sort: Sort,
+    name: Text,
+    op: Operator,
+    v: Value,
+    texts: Seq<Text>,
+    whole: Text,
+) -> Says {
+    let host = |of: Text| Says::Host(by_anything(of), seq![v, Value::Str(whole)]);
+    if !allowed(op, sort) || !takes_list(op) && texts.len() != 1 {
+        Says::Refused
+    } else if op.modifier is Some && texts.len() == 0 {
+        // "No values is false", also after `allof`.
+        Says::Is(false)
+    } else if is_dns(sort) {
+        // Without the name in the event, the addresses the constant has in DNS
+        // are asked.
+        host("fd.sip.name"@)
+    } else if sort.many is Nets && op.sign is Intersects {
+        // It is asked of a listening socket, and of no other.
+        host(name)
+    } else {
+        match how(op.sign, sort.ty, texts) {
+            How::Refused => Says::Refused,
+            How::Beyond => host(name),
+            How::Always => Says::Is(there(v)),
+            How::Test(asks, case, texts) => match constants(q.env, q.rule, sort.ty, texts) {
+                Constants::Refused => Says::Refused,
+                Constants::TooGreat => host(name),
+                Constants::AList(list) => host(list),
+                Constants::Are(cs) => {
+                    let t = Test { op: asks, case, to: read_as(sort.ty, asks) };
+                    let other = as_written(q.env, t, texts);
+                    let (t2, cs2) = other->0;
+                    Says::Is(
+                        if sort.ty is Unknown && other is Some && second(
+                            q.env,
+                            type_open(sort.field),
+                        ) {
+                            beside_constants(q, sort, op, t2, v, cs2)
+                        } else if never_in(sort, op.sign) && second(q.env, "falco:in_of_numbers"@) {
+                            false
+                        } else {
+                            beside_constants(q, sort, op, t, v, cs)
+                        },
+                    )
+                },
+            },
+        }
+    }
+}
+
+/// Whether Falco compares two fields so.
+pub open spec fn allowed_beside(op: Operator, left: Sort, right: Sort) -> bool {
+    &&& op.modifier is None
+    &&& !left.no_rhs && !right.no_rhs
+    &&& !(op.sign is Under || op.sign is Regex)
+    &&& !(left.ty is Network)
+    &&& left.ty is Unknown || right.ty is Unknown || left.declared == right.declared && left.many
+        == right.many
+    &&& comparable(op.sign, left.ty)
+    &&& op.sign is In || op.sign is Intersects || left.many is One && right.many is One
+}
+
+/// A comparison of two sides that are known, with these values: "false when
+/// either side is missing".
+pub open spec fn with_a_field(
+    q: Asked,
+    left: Sort,
+    right: Sort,
+    name: Text,
+    op: Operator,
+    v: Value,
+    other: Value,
+    whole: Text,
+) -> Says {
+    if !allowed_beside(op, left, right) {
+        Says::Refused
+    } else {
+        match how(op.sign, left.ty, Seq::empty()) {
+            // A pattern, or digits, that only the event has.
+            _ if op.sign is Glob || op.sign is HexContains || op.sign is HexStarts => Says::Host(
+                by_anything(name),
+                seq![v, other, Value::Str(whole)],
+            ),
+            How::Test(asks, case, _) => {
+                let t = Test { op: asks, case, to: read_as(left.ty, asks) };
+                let not = op.sign is Ne;
+                Says::Is(stands(q, t, not, v, asks_every(left, op.sign), against(seq![other]), not))
+            },
+            _ => Says::Refused,
+        }
+    }
+}
+
+/// `field op value`, or `field op val(field)`.
+pub open spec fn comparison(
+    q: Asked,
+    page: Page,
+    left: Expr,
+    op: Text,
+    right: Expr,
+    at: Span,
+    lists: nat,
+) -> Says {
+    let whole = wording(page, at);
+    let of_event = |of: Beyond| Says::Host(of, seq![event(q), Value::Str(whole)]);
+    match (side(q.rule, left), operator_in(op)) {
+        (Side::Refused, _) | (_, None) => Says::Refused,
+        (Side::Beyond(of), Some(_)) => of_event(of),
+        (Side::Known(sort), Some(operator)) => {
+            let v = value(q.rule, q.row, left);
+            match right_of(q.rule, page, right, takes_list(operator), lists) {
+                Right::Refused => Says::Refused,
+                Right::Unresolved(name) => Says::Host(
+                    by_anything(name),
+                    seq![v, Value::Str(whole)],
+                ),
+                Right::Texts(texts) => with_constants(
+                    q,
+                    sort,
+                    base_of(op),
+                    operator,
+                    v,
+                    texts,
+                    whole,
+                ),
+                Right::Of(right) => match side(q.rule, right) {
+                    Side::Refused => Says::Refused,
+                    Side::Beyond(of) => of_event(of),
+                    Side::Known(other) => with_a_field(
+                        q,
+                        sort,
+                        other,
+                        base_of(op),
+                        operator,
+                        v,
+                        value(q.rule, q.row, right),
+                        whole,
+                    ),
+                },
+            }
+        },
+    }
+}
+
+/// `field exists`.
+pub open spec fn existence(q: Asked, page: Page, left: Expr, at: Span) -> Says {
+    match side(q.rule, left) {
+        Side::Refused => Says::Refused,
+        Side::Beyond(of) => Says::Host(of, seq![event(q), Value::Str(wording(page, at))]),
+        Side::Known(sort) => Says::Is(
+            if sort.many is Ends || sort.many is Nets || is_dns(sort) {
+                // "That the event has a file descriptor."
+                there(one(column(Value::Map(q.row), "fd.type"@)))
+            } else if sort.may_be_empty {
+                !(value(q.rule, q.row, left) is Missing)
+            } else {
+                there(value(q.rule, q.row, left))
+            },
+        ),
+    }
+}
+
+/// What a test may come to.
+pub open spec fn may_say(q: Asked, says: Says, b: bool) -> bool {
+    match says {
+        Says::Refused => true,
+        Says::Host(of, args) => host_says(q, of, args, b),
+        Says::Is(holds) => holds == b,
+    }
+}
+
+/// How deep the macros and the lists of a rule may nest. What needs more has no
+/// meaning here, so nothing that is proved holds of it by accident.
+pub ghost struct Room {
+    pub macros: nat,
+    pub lists: nat,
+}
+
+/// What a condition may come to for an event. "`not` is two-valued."
+///
+/// `within` has the macros it is in: "Falco refuses a macro that calls itself".
+pub open spec fn may(q: Asked, page: Page, e: Expr, b: bool, within: Seq<Text>, room: Room) -> bool
+    decreases room.macros, e,
+{
+    match e {
+        Expr::And(of, _) => if b {
+            forall|i: int|
+                0 <= i < of@.len() ==> may(q, page, #[trigger] of@[i], true, within, room)
+        } else {
+            exists|i: int|
+                0 <= i < of@.len() && may(q, page, #[trigger] of@[i], false, within, room)
+        },
+        Expr::Or(of, _) => if b {
+            exists|i: int| 0 <= i < of@.len() && may(q, page, #[trigger] of@[i], true, within, room)
+        } else {
+            forall|i: int|
+                0 <= i < of@.len() ==> may(q, page, #[trigger] of@[i], false, within, room)
+        },
+        Expr::Not(of, _) => may(q, page, *of, !b, within, room),
+        Expr::Identifier(name, _) => match macro_text(q.rule, name@) {
+            None => host_says(q, by_anything(name@), seq![event(q)], b),
+            Some(text) => if within.contains(name@) {
+                true
+            } else {
+                match condition_in(text) {
+                    // A fragment (`and ..`) is no condition.
+                    Some((of, shift)) if shift == 0 => room.macros > 0 && may(
+                        q,
+                        Page { text, shift: 0 },
+                        of,
+                        b,
+                        within.push(name@),
+                        Room { macros: (room.macros - 1) as nat, ..room },
+                    ),
+                    _ => true,
+                }
+            },
+        },
+        Expr::Unary { left, op, span, .. } => op@ != "exists"@ || may_say(
+            q,
+            existence(q, page, *left, span),
+            b,
+        ),
+        Expr::Binary { left, op, right, span, .. } => may_say(
+            q,
+            comparison(q, page, *left, op@, *right, span, room.lists),
+            b,
+        ),
+        // The parser makes a condition of nothing else.
+        _ => true,
+    }
+}
+
+/// What Falco writes for an exception of a rule.
+pub ghost enum Wrote {
+    /// It says nothing, and adds nothing to the condition.
+    Nothing,
+    /// "An exception that Falco refuses" refuses the rule.
+    Refused,
+    /// It adds values to an exception that nobody gave.
+    NotGiven,
+    Text(Text),
+}
+
+/// The text of an exception (`build_rule_exception_infos`).
+pub uninterp spec fn exception_text(of: Exception) -> Wrote;
+
+/// Whether an exception may hold of an event.
+pub open spec fn may_except(q: Asked, of: Exception, b: bool, room: Room) -> bool {
+    match exception_text(of) {
+        Wrote::Nothing => !b,
+        Wrote::Refused => true,
+        Wrote::NotGiven => host_says(q, by_anything("exceptions"@), seq![event(q)], b),
+        Wrote::Text(text) => match condition_in(text) {
+            Some((of, shift)) if shift == 0 => may(
+                q,
+                Page { text, shift: 0 },
+                of,
+                b,
+                Seq::empty(),
+                room,
+            ),
+            _ => true,
+        },
+    }
+}
+
+/// Whether the condition that a text is appended to stays one part of it: "Falco
+/// joins the texts".
+pub uninterp spec fn stays_whole(d: Definitions, fragment: Text) -> bool;
+
+/// Whether a rule may alert on an event, or may not: "the condition and not (the
+/// exception as Falco writes it), one for each exception".
+pub open spec fn may_alert(q: Asked, text: Text, b: bool, room: Room) -> bool {
+    let condition = |b: bool|
+        match condition_in(text) {
+            Some((_, shift)) if shift > 0 && !stays_whole(q.rule, text) => host_says(
+                q,
+                by_anything("tuned_rule_condition"@),
+                seq![event(q)],
+                b,
+            ),
+            Some((of, shift)) => may(q, Page { text, shift }, of, b, Seq::empty(), room),
+            None => true,
+        };
+    let except = |i: int, b: bool| may_except(q, q.rule.exceptions@[i], b, room);
+    if b {
+        condition(true) && forall|i: int|
+            0 <= i < q.rule.exceptions@.len() ==> #[trigger] except(i, false)
+    } else {
+        condition(false) || exists|i: int|
+            0 <= i < q.rule.exceptions@.len() && #[trigger] except(i, true)
+    }
 }
 
 } // verus!

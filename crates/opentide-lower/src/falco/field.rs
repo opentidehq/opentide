@@ -10,10 +10,13 @@ use opentide_falco::expr::Expr;
 use super::Work;
 use crate::form::{Boxed, Term, Why};
 use crate::profile::Lowers;
+use vstd::prelude::*;
 
 /// The type of a value, as libsinsp declares it.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Ty {
+pub enum Ty {
     Text,
     /// A whole number, with whether it is signed and how many bits it has.
     Number {
@@ -31,8 +34,10 @@ pub(super) enum Ty {
 }
 
 /// How many values a field gives, and how a comparison reads them.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Many {
+pub enum Many {
     One,
     /// A list field: `in` asks every value, `intersects` one.
     List,
