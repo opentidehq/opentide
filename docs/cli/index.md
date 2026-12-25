@@ -1,115 +1,111 @@
 ---
 title: CLI reference
-description: Complete opentide command-line interface — commands, flags, exit codes, and JSON output.
+description: Find the opentide command for the job, and see how scripts and coding agents drive the command line.
 icon: Terminal
 ---
 
 # CLI reference
 
-The `opentide` command is opentide's Rust core, compiled into the package and run in process by its console script:
+`opentide` is the command line you run in your detection repository. Each command has its own page, and `opentide --help` lists them.
 
 ```bash
-pip install opentide              # the latest release
-pip install 'opentide==1.5.1'     # or pin it
+pip install 'opentide==1.5.1'
+opentide --help
 ```
 
-See [Installation](../usage/installation.md) for uv, pipx, crates.io, npm and the binaries.
+[Installation](../usage/installation.md) covers uv, pipx, crates.io, npm and the binaries.
 
-Run `opentide --help` for the live command tree.
+## Write
 
-## Command overview
+| Command | Use it to |
+|---------|-----------|
+| [`new`](./new.md) | Start a threat, objective or rule from a template |
+| [`generate`](./generate.md) | Build schemas, templates, docs and exports, or import a platform's rules |
+| [`info`](./info.md) | See what your repository holds, and its ATT&CK coverage |
+| [`tui`](./tui.md) | Browse the catalogue and its findings in the terminal |
 
-| Command | Purpose |
-|---------|---------|
-| [`setup`](./setup.md) | Onboard detection repositories (repo, platforms, CI, MCP, skills) |
-| [`migrate`](./migrate.md) | Rewrite objects authored for an earlier opentide model |
-| [`generate`](./generate.md) | Documentation, exports, framework artifacts, optional platform import |
-| [`validate`](./validate.md) | Validate objects and queries: offline with the analysis engine, or on the tenants (`--live`) |
-| [`query`](./query.md) | Run a read-only query on platform tenants and show the rows |
-| [`lint`](./lint.md) | Catalogue hygiene (filename slugs, recommended metadata) |
-| [`rules`](./rules.md) | Review staleness for detection rules |
-| [`deploy`](./deploy.md) | Platform rule deployment |
-| [`drift`](./drift.md) | Compare each tenant's rules with the repository and report drift |
-| [`exclusions`](./exclusions.md) | List and explain exclusions, deploy again what an expiry changed, and remove expired ones |
-| [`share`](./share.md) | Publish objects to a MISP destination |
-| [`info`](./info.md) | Repository and platform statistics |
-| [`tui`](./tui.md) | Terminal UI: catalogue tree, YAML and diagnostics, ATT&CK coverage, validate / generate / deploy dry run |
-| [`new`](./new.md) | Scaffold a threat, objective or rule from the generated template |
-| [`doctor`](./doctor.md) | Check the installation, the workspace and its integrations |
-| [`explain`](./explain.md) | What a diagnostic code means, an example, and how to fix it ([every code](./diagnostics.md)); what a query or a rule does ([`explain query`](./explain.md#a-query-or-a-rule)) |
-| [`commands`](./commands.md) | Every command with its options, defaults and an example; `--json` for the tree |
-| [`mcp`](./mcp.md) | Stdio MCP server (`mcp start`); the editor owns the process. Tools and resources: [MCP](../mcp/index.md) |
-| [`lsp`](./lsp.md) | Language server for editors (`lsp start`) |
-| [`serve`](./serve.md) | CLI commands in one warm process, for editors: JSON-RPC on stdio |
+## Check
 
-<Callout type="info">
+| Command | Use it to |
+|---------|-----------|
+| [`validate`](./validate.md) | Check objects and their queries, offline |
+| [`validate query`](./validate-query.md) | Check queries only, offline or on the tenants with `--live` |
+| [`lint`](./lint.md) | Check file names and recommended metadata |
+| [`explain`](./explain.md) | Understand a [diagnostic code](./diagnostics.md), or what a query does |
+| [`rules`](./rules.md) | Find rules that nobody has reviewed lately |
+| [`query`](./query.md) | Run a read-only query on your tenants |
+| [`backtest`](./backtest.md) | Count the alerts a rule would have raised |
 
-Top-level `document`, `export`, and `extract` remain as **hidden deprecation shims** for one release. They log a warning and delegate to `opentide generate docs`, `generate exports`, and `generate extract`. `mutate` was removed — use `opentide deploy` for promotion.
+## Ship
 
-</Callout>
+A tenant is one instance of a platform.
 
-## Global options
+| Command | Use it to |
+|---------|-----------|
+| [`deploy`](./deploy.md) | Send rules to your tenants. Preview with `--dry-run` |
+| [`drift`](./drift.md) | Find where a tenant's rules differ from your repository |
+| [`exclusions`](./exclusions.md) | List and explain exclusions, and clean up expired ones |
+| [`share`](./share.md) | Publish objects to a MISP instance |
 
-All commands inherit [global options](./global-options.md):
+## Workspace
 
-| Flag | Env var | Purpose |
-|------|---------|---------|
-| `--repo` | `OPENTIDE_REPO_ROOT` | Detection repository root |
-| `--data` | `OPENTIDE_DATA_ROOT` | Changes only `--technique` completion (the data the commands read is compiled in) |
-| `--debug` | `OPENTIDE_DEBUG` | Debug logging |
-| `--quiet` | — | Only the outcome line and errors |
-| `--no-color` | `NO_COLOR` | Disable colour |
-| `--json` | `OPENTIDE_OUTPUT=json` | One [JSON document](./json-output.md) on stdout |
-| `--version`, `-V` | — | Print the installed version and exit |
+| Command | Use it to |
+|---------|-----------|
+| [`setup`](./setup.md) | Create a repository, and set up platforms, CI, editors and agents |
+| [`doctor`](./doctor.md) | Find what is wrong with your installation or repository |
+| [`migrate`](./migrate.md) | Rewrite objects written for an earlier opentide |
+| [`sync`](./sync.md) | Copy a tenant's catalogue into the repository |
 
-## Typical CI sequence
+## Agents and editors
 
-```bash
-opentide generate
-opentide --json validate --strict
-opentide validate query --platform sentinel --live
-opentide lint --strict
-opentide deploy --platform sentinel --dry-run --strategy PREVIEW --all
-```
+| Command | Use it to |
+|---------|-----------|
+| [`commands`](./commands.md) | List every command and option, as JSON with `--json` |
+| [`mcp`](./mcp.md) | Run the [MCP server](../mcp/index.md) for agents |
+| [`lsp`](./lsp.md) | Run the language server for editors |
+| [`serve`](./serve.md) | Keep one process warm for an editor |
 
-Generated pipelines use `opentide generate docs --output docs` for documentation jobs. Status promotion runs inside `opentide deploy` — there is no separate `mutate promote` step.
+`document`, `export` and `extract` are deprecated aliases of `generate docs`, `generate exports` and `generate extract`.
 
-## JSON output
+## Options and results
 
-With `--json`, every command writes exactly one JSON document to stdout. Successes include `"ok": true`; failures include `"ok": false`, a status, message, and non-zero exit code. Diagnostics use stderr and never prefix the stdout document. (`opentide info` emits the info object through the same contract.)
-
-## Exit codes
-
-Commands set a process exit code so CI can gate without parsing output: `0` success, `1` error, `2` usage error. Full reference: [Exit codes](./exit-codes.md).
+- [Global options](./global-options.md), such as `--repo`, `--json` and `--quiet`, work with every command.
+- [Exit codes](./exit-codes.md): `0` success, `1` error, `2` usage error.
+- [JSON output](./json-output.md): with `--json`, a command writes one document to stdout.
 
 ## Coding agents
 
-An agent in a shell drives the same commands as a person. Four rules cover it, and `opentide setup skills` writes them into `AGENTS.md`, `CLAUDE.md` and `.github/copilot-instructions.md`:
+An agent in a shell uses the same commands as you. Four rules cover it, and `opentide setup skills` writes them into `AGENTS.md`, `CLAUDE.md` and `.github/copilot-instructions.md`:
 
-1. Run `opentide --json <command>`. stdout is one [JSON document](./json-output.md) and nothing else.
-2. Branch on the exit code first, then read `failure.code` for the detail, for example `issues_found`, `usage_invalid_choice` or `no_tenant_reached`. A usage error carries the closest valid value in `failure.suggestion`.
-3. Apply each finding's `fix`: every edit replaces the text from (`line`, `column`) up to (`end_line`, `end_column`), 1-based, with `replacement`. `safe: true` edits only respell the same word and can be applied as they are; check the others against `help`. For a finding with no fix, `opentide explain <code>` says what it means and how to fix it.
+1. Run `opentide --json <command>`. stdout is one JSON document and nothing else.
+2. Check the exit code first, then read `failure.code`, such as `issues_found` or `no_tenant_reached`. A usage error puts the closest valid value in `failure.suggestion`.
+3. Apply each finding's `fix`. A `safe: true` edit only respells a word. Check others against `help`, or run `opentide explain <code>`.
 4. Follow `next_actions`, each a `{command, reason}`.
 
-The loop: search what exists (`opentide --json info coverage --technique T1059`), draft from `.opentide/templates/`, run `opentide --json validate --file <file>` until `ok` is `true`, then preview with `opentide --json deploy --dry-run --strategy PREVIEW --all`. People review and merge the change and run real deployments. An agent never gets a prompt: a command that needs input exits `2` with `usage_needs_input` and names the flags to pass.
+A fix edit replaces the text from (`line`, `column`) up to (`end_line`, `end_column`), counting from 1, with `replacement`.
 
-### Command tree for agents
+### The loop for an agent
 
-`opentide --json commands` prints every visible command with its arguments, options, types, choices, defaults, environment variables, an example and the JSON Schema of its `--json` document, read from the CLI itself so it never drifts. See [`opentide commands`](./commands.md).
+1. Search what exists: `opentide --json info coverage --technique T1059`.
+2. Draft from `.opentide/templates/`.
+3. Run `opentide --json validate --file <file>` until `ok` is `true`.
+4. Preview: `opentide --json deploy --dry-run --strategy PREVIEW --all`.
 
-## Choosing between CLI, SDK, and MCP
-
-The CLI is one of three interfaces to the same engine. For humans and pipelines, use the CLI; to embed in Python, use the [SDK](../sdk/index.md); for AI agents, use [MCP](../mcp/index.md). See [Choosing an interface](../usage/choosing-an-interface.md).
+People review and merge the change, and run real deployments. An agent is never prompted: a command that needs input exits `2` with `usage_needs_input` and names the flags to pass.
 
 ## Shell completion
 
 ```bash
-opentide --install-completion        # the current shell
-opentide --show-completion zsh       # print the script for zsh
+# the current shell
+opentide --install-completion
+# print the script for zsh
+opentide --show-completion zsh
 ```
 
-Completion also fills in object UUIDs, object files, ATT&CK techniques, platforms and strategies from the workspace; see [Global options → Shell completion](./global-options.md#shell-completion).
+Completion also fills in object UUIDs and files, ATT&CK techniques, platforms and strategies from your repository. See [shell completion](./global-options.md#shell-completion).
 
-## Source
+## Related
 
-Command definitions: `crates/opentide-cli/src/tree.rs` (the command tree and the global options, in clap), `crates/opentide-cli/src/app.rs` and `crates/opentide-cli/src/app/` (the dispatch) and `crates/opentide-cli/src/commands/`.
+- [Tutorial](../usage/tutorial.md)
+- [Choosing an interface](../usage/choosing-an-interface.md)
+- [Python SDK](../sdk/index.md)

@@ -1,15 +1,15 @@
 ---
 title: Workspace
-description: opentide.Workspace — open a Tide workspace once, then validate and lint it, list its objects, read its catalogue and coverage, plan a deploy, run any command for its JSON document, and query, check and deploy on its tenants with async methods.
+description: "Read, check and deploy your detection repository from Python with opentide.Workspace."
 ---
 
 # Workspace
 
-`opentide.Workspace` is a Tide workspace: its configuration, resolved once, and every object file, read and parsed once into one index. Opening is the expensive step; each method then reads the index, so keep the `Workspace` and call as many methods on it as you need. Every `Workspace` method runs synchronously and releases the GIL while it runs, so threads can share one `Workspace`. The operations on a tenant, which wait on the network, are `async` methods of a [`Connection`](#tenant-operations).
+A `Workspace` is your detection repository, opened once. Keep it and call as many methods on it as you need.
 
 ## Open a workspace
 
-`Workspace.open` takes the repository's folder (the one with `.opentide/` and `objects/`), or a folder inside it. A path that is not a folder raises `usage_invalid_value`, as the command line's `--repo` refuses it. `cwd` is the folder paths in findings are shown from; by default, the workspace's own.
+Pass the repository folder (the one with `.opentide/` and `objects/`), or a folder inside it:
 
 ```python
 from opentide import Workspace
@@ -18,7 +18,14 @@ ws = Workspace.open(".")
 print(ws.root, ws.info()["counts"])
 ```
 
-`Workspace.from_files` opens a workspace held in memory, for an editor's buffers or a test: each key is a path relative to the root, each value the file's text. Nothing is read from or written to the disk.
+Opening reads every object file once, so it is the slow step. The methods after it are synchronous, and release the GIL, so threads can share one `Workspace`.
+
+- A path that is not a folder raises `usage_invalid_value`.
+- `cwd` sets the folder that paths in findings are shown from. The default is the workspace.
+
+### Open one held in memory
+
+Use `from_files` for an editor's unsaved files or a test. Keys are paths relative to the root, values are file text. It reads and writes nothing on disk.
 
 ```python
 from opentide import Workspace
@@ -37,9 +44,7 @@ names  # ["Example"]
 
 ## Validate
 
-`validate` runs every check of `opentide validate` and returns a `Validation`: `checks`, `report` and `summary` as `validate --json` writes them, with `failed`, `warned` and the command's `exit_code`. Each finding of `report["issues"]` and `report["warnings"]` has its `code`, `severity`, `path`, 1-based `line` and `column`, `field_path`, `suggestion` and `fix`.
-
-The options are the command's flags: `check` (one check), `files`, `uuids`, `types`, `strict` and `queries` (`"error"`, `"warn"` or `"off"`).
+`validate` runs every check of `opentide validate`:
 
 ```python
 from opentide import Workspace
@@ -54,9 +59,18 @@ uuids = ws.validate(check="uuid-format")
 list(uuids.checks)  # ["uuid-format"]
 ```
 
+The options are the command's flags: `check` (one check), `files`, `uuids`, `types`, `strict` and `queries` (`"error"`, `"warn"` or `"off"`).
+
+The result has:
+
+- `checks`, `report` and `summary`, as `validate --json` writes them,
+- `failed`, `warned` and `exit_code`.
+
+Each finding in `report["issues"]` and `report["warnings"]` has a `code`, `severity`, `path`, `line`, `column`, `field_path`, `suggestion` and `fix`. Lines and columns start at 1.
+
 ## Lint
 
-`lint` runs `opentide lint` (the checks `lint.toml` enables, or those you name in `checks`) without `--fix`: its `findings` and `summary` are those of `lint --json`, with the `status` (`completed`, `issues` or `failed`), the `message` and the `exit_code`. `files` narrows it to those object files (`--file`), and `strict=True` fails it on a warning too (`--strict`).
+`lint` runs `opentide lint`, without `--fix`:
 
 ```python
 from opentide import Workspace
@@ -68,9 +82,17 @@ for finding in report.findings:
 print(report.status, report.exit_code)
 ```
 
+| Option | What it does |
+|--------|--------------|
+| `checks` | The checks to run. Without it, the ones `lint.toml` enables |
+| `files` | Lint only these object files |
+| `strict` | Fail on a warning too |
+
+The report has `findings` and `summary` as `lint --json` writes them, plus `status` (`completed`, `issues` or `failed`), `message` and `exit_code`.
+
 ## List the objects
 
-`rules`, `objectives` and `threats` return their rows of the catalogue, in the order the index met them: `uuid`, `type`, `schema`, `name`, `path`, `techniques` (own and inherited), `tactics`, `actors`, `platforms`, and the metadata (`tlp`, `author`, `created`, `modified`).
+`rules`, `objectives` and `threats` return one row per object:
 
 ```python
 from opentide import Workspace
@@ -81,11 +103,13 @@ for rule in ws.rules():
 print(len(ws.objectives()), "objectives,", len(ws.threats()), "threats")
 ```
 
-For a rule's full YAML as a typed object, read it with the [models](./models.md): `DetectionRule.model_validate(...)`.
+A row has `uuid`, `type`, `schema`, `name`, `path`, `techniques` (own and inherited), `tactics`, `actors` and `platforms`. It also has `tlp`, `author`, `created` and `modified`.
+
+For a rule's full content as a typed object, use the [models](./models.md).
 
 ## Read the catalogue and coverage
 
-`info`, `catalog` and `coverage` return the data of `opentide info`, `info catalog` and `info coverage`.
+`info`, `catalog` and `coverage` return the data of `opentide info`, `info catalog` and `info coverage`:
 
 ```python
 from opentide import Workspace
@@ -99,11 +123,11 @@ coverage = ws.coverage("T1059")
 print(f"{coverage['count']} rules cover {coverage['technique']}")
 ```
 
-A tenant in `info()["platforms"]` names the environment variables it reads and whether each is set in this process, never their values; `info(environment={...})` looks them up in that environment instead, as `Connection.open` takes one.
+`info()["platforms"]` names the environment variables each tenant reads and whether each is set. It never shows their values. Pass `environment={...}` to look them up there instead.
 
 ## Read a Sysdig tenant's snapshot
 
-`sysdig_tenants` lists the tenants that [`opentide sync sysdig`](../cli/sync.md) wrote a snapshot of (the folders that hold a `meta.json`), and `sysdig_snapshot` returns one, as the sync wrote it (sysdig-1.1): `meta` (`tenant`, `url`, `taken`; `url` without a user, password, query or fragment, even in a `meta.json` that has them), `policies` (`id`, `name`, `type`, `managed`, `enabled`), `rules` (per name: `ids`, `tunings`, `source`), `macros` (`name`, `condition`) and `lists` (`name`, `items`). It is `None` for a tenant without one. A file that is not what a sync writes raises `OpentideError` `sysdig_snapshot_invalid`.
+[`opentide sync sysdig`](../cli/sync.md) saves what a Sysdig tenant holds. Read it back like this:
 
 ```python
 from opentide import Workspace
@@ -111,15 +135,31 @@ from opentide import Workspace
 ws = Workspace.open(".")
 for tenant in ws.sysdig_tenants():
     snapshot = ws.sysdig_snapshot(tenant)
-    if snapshot is None:  # removed since sysdig_tenants() listed it
+    # removed since sysdig_tenants() listed it
+    if snapshot is None:
         continue
     custom = [policy for policy in snapshot["policies"] if not policy["managed"]]
     print(f"{tenant}: {len(custom)} custom policies, {len(snapshot['rules'])} rule names")
 ```
 
+`sysdig_snapshot` returns `None` for a tenant without one. A file that the sync did not write raises `sysdig_snapshot_invalid`.
+
+<details>
+<summary>What a snapshot holds</summary>
+
+| Key | Content |
+|-----|---------|
+| `meta` | `tenant`, `url`, `taken`. The `url` never carries a user, password, query or fragment |
+| `policies` | `id`, `name`, `type`, `managed`, `enabled` |
+| `rules` | Per rule name: `ids`, `tunings`, `source` |
+| `macros` | `name`, `condition` |
+| `lists` | `name`, `items` |
+
+</details>
+
 ## Plan a deploy
 
-`deploy_plan` is `opentide deploy --dry-run`: the rules the strategies select (`RELEASE` when you name none), the tenants each reaches and the requests a real run would send (each rule's `api_request`, as [`deploy --dry-run`](../cli/deploy-results.md#payloads) shows it). Nothing is sent and nothing is written. Without `uuids` or `files` it plans every rule file (`--all`); `platform` plans for one platform (a name that is neither a built-in platform nor a loaded plugin's raises `usage_invalid_choice`), and `keep_deprecated` is `--keep-deprecated` (`True`) or `--drop-deprecated` (`False`). `environment` is where the tenants' `$NAME` credentials are looked up to say which are unset, as `Connection.open` takes one; without it, the process's.
+`deploy_plan` is `opentide deploy --dry-run`. Nothing is sent or written.
 
 ```python
 from opentide import Workspace
@@ -130,11 +170,21 @@ print(plan.ok, plan.document["strategies"], list(plan.document["plan"]))
 print(plan.summary)
 ```
 
-`document` is the `result` of `deploy --dry-run --json`; `summary` its counts; `ok` whether the dry run completed. What would stop a real run (a platform without tenants, an unset variable) is in `document["warnings"]`.
+| Option | What it does |
+|--------|--------------|
+| `strategies` | `PREVIEW`, `RELEASE` or both. Default: `RELEASE` |
+| `uuids`, `files` | Plan these rules only. Without them, every rule file |
+| `platform` | One platform. An unknown name raises `usage_invalid_choice` |
+| `keep_deprecated` | `True` includes rules to disable or delete, `False` leaves them out |
+| `environment` | Where tenants' `$NAME` credentials are looked up. Default: the process's |
+
+- `document` is the `result` of `deploy --dry-run --json`. Each rule's `api_request` is [what a real run would send](../cli/deploy-results.md#payloads).
+- `summary` holds the counts, and `ok` says whether the dry run completed.
+- `document["warnings"]` lists what would stop a real run, such as an unset variable.
 
 ## Run a command
 
-`run_json(argv)` runs one `opentide` command in this process and returns its `--json` document: the envelope (`ok`, `command`, `failure`, and the result's keys) or, for `commands`, the command tree. A command that fails still returns its document, with `ok` false and `failure["code"]`. It reads the process's environment and working directory as the command line does, and writes nothing to the process's streams. `Workspace.run_json` runs it on the workspace (`--repo <root>`).
+`run_json(argv)` runs any `opentide` command in your process and returns its `--json` document:
 
 ```python
 from opentide import Workspace, run_json
@@ -147,29 +197,21 @@ docs = ws.run_json(["generate", "docs"])
 print(docs["ok"], docs["command"])
 ```
 
-Every command is reachable this way, the deploy itself included (`["deploy", "--strategy", "RELEASE", "--all"]`). The [CLI reference](../cli/index.md) lists them, and [JSON output](../cli/json-output.md) their documents.
+- A command that fails still returns its document, with `ok` false and `failure["code"]`.
+- It reads the process's environment and working directory, and writes nothing to its output streams.
+- `ws.run_json` adds `--repo` for the workspace.
 
-## Errors
-
-A call that cannot run raises `opentide.OpentideError`, whose `code` is stable: `configuration_invalid` or the configuration check's own code (`config_parse`, ...), `io_error`, `usage_invalid_choice` for an option the command line would refuse, `usage_invalid_value` for a value it would refuse, `no_json_document` when `run_json`'s command writes no document (`--version`), and the [tenant operations](#tenant-operations)' codes. Match on the code, not the message; `detail` holds the vendor's own words when a tenant gave a reason. A failed deploy always raises, never returns an outcome, and its error also says what it stops: `scope` is `"rule"` (the tenant refused or could not take this rule; its other rules can deploy) or `"tenant"` (the tenant cannot take any rule: unreachable, refused credentials), `status` is the HTTP status the tenant answered with when it gave one, and `fields` locates the failure (`platform`, `tenant`, `address`, `detail`, in order). `partial` is what the deploy did before failing, when you must keep it: a `DeployOutcome` whose `remote_id` is the id the tenant gave the rule (a rule created, then refused; record it), with the warnings and events raised first, or `None` (only Sysdig's, Exabeam's, Bitdefender's and Google SecOps's for now). SentinelOne's refusals have codes of their own: `sentinel_one_rule_invalid` (400), `sentinel_one_unauthorized` (401, the tenant's), `sentinel_one_rule_not_found` (404), `sentinel_one_request_failed` (any other status), and `deployment_id_invalid` for a stored id that is not a number. `more_failures` lists the rule's further failures, in order, each an `OpentideError` of the same scope, when the deploy failed more than once (a Google SecOps rule whose text and then its deployment could not be written). Any other error's `scope`, `status` and `partial` are `None` and its `fields` and `more_failures` empty. An `OpentideError` pickles and copies with every field, so a process pool hands it back to its caller whole. A failed backtest that left a Datadog historical job on the tenant names it: `jobs` lists the job names and `job_may_remain` is true (delete them on the tenant, or they run on); any other error's `jobs` is empty. Findings about the workspace are not errors: they are in the report.
-
-```python
-from opentide import OpentideError, run_json
-
-try:
-    run_json(["--version"])
-except OpentideError as error:
-    print(error.code)  # no_json_document
-```
-
-When the compiled core does not load (a damaged install), the first call raises `opentide.analysis.EngineUnavailableError`; reinstall with `pip install --force-reinstall opentide`.
+A real deploy goes this way too: `["deploy", "--strategy", "RELEASE", "--all"]`. The [CLI reference](../cli/index.md) lists every command.
 
 ## Tenant operations
 
-A `Connection` is one tenant's client: it runs a query (`opentide query`), checks a query live (`opentide validate query --live`) and deploys one compiled rule, through the same platform connectors as the command line. `Workspace.tenants(platform)` returns the tenants the workspace configures, in file order, each a `TenantConfig` (none for a platform it configures no tenant for; a name that is neither a built-in platform nor a loaded plugin's raises `usage_invalid_choice`):
+A `Connection` talks to one tenant (one instance of a platform). It runs queries, checks them live, [backtests rules](./backtest.md) and deploys one rule.
 
-```toml
-# .opentide/configurations/platforms/sentinel_one.toml
+### Configure a tenant
+
+`ws.tenants(platform)` returns the tenants your workspace configures, in file order:
+
+```toml title=".opentide/configurations/platforms/sentinel_one.toml"
 [[tenants]]
 name = "soc"
 [tenants.setup]
@@ -178,9 +220,15 @@ api_token = "$S1_API_TOKEN"
 account_id = 42
 ```
 
-`Connection.open(tenant)` resolves the tenant's `$NAME` credentials (an unset one raises `credential_unset`, naming the variable) and builds its client from that tenant's own settings: TLS, CA bundle, proxy, timeout. It sends nothing. TLS roots are the system's store, which the process's `SSL_CERT_FILE` and `SSL_CERT_DIR` replace (read once per process, whatever `environment` says), plus the CA bundles `environment` names (`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`). `environment` replaces the process's environment for the credentials (Google SecOps's Application Default Credentials too: `GOOGLE_APPLICATION_CREDENTIALS`, gcloud's well-known file (`CLOUDSDK_CONFIG`, else under `HOME`), `GCE_METADATA_HOST`; an `environment` that names none of them leaves Google SecOps the metadata server), CA bundles and proxies, `proxy` comes before the environment's, and `timeout` is how long, in seconds, the tenant may take to answer a read in a query or a live check (a deploy waits as long as `opentide deploy` does). `capabilities` says what the platform's connector can do. A tenant can also be configured in code: `TenantConfig("sentinel_one", "soc", {"url": ..., "api_token": "$S1_API_TOKEN"})`.
+A platform with no tenants gives an empty list. A platform name that is neither built in nor a plugin's raises `usage_invalid_choice`.
 
-`query`, `validate_query` and `deploy` are `async`. Each runs on the Rust core's tokio runtime, started on the first operation, without the GIL while the `asyncio` event loop awaits it, so one connection serves many operations at once:
+You can also write one in code: `TenantConfig("sentinel_one", "soc", {"url": ..., "api_token": "$S1_API_TOKEN"})`.
+
+### Connect and run a query
+
+`Connection.open(tenant)` reads the tenant's credentials and settings. It sends nothing. An unset `$NAME` raises `credential_unset`, naming the variable.
+
+`query` and `validate_query` are `async`, and one connection serves many at once:
 
 ```python
 import asyncio
@@ -207,18 +255,40 @@ rows = asyncio.run(hunt())
 len(rows)  # 2
 ```
 
-`query` searches the 24 hours before now unless given `start` and `end` (datetimes, a naive one taken as UTC, or RFC 3339 strings such as `"2026-11-12T09:00:00Z"`; anything else raises `usage_invalid_value`), returns at most `limit` rows (100 by default, 1 to 5000 as `opentide query --limit` takes it) as a `QueryResult` (`columns`, `rows`, `truncated`, `partial`, `warnings`, `vendor_query_id`, `sent`, `language`) and saves nothing on the tenant. `language` is the query's (`kql`, `esql`, `s1ql`; empty takes the platform's first), `index` the Elastic indices, the HarfangLab telemetry source or the CrowdStrike repository, and `timeout` how long, in seconds, an asynchronous search may run. `validate_query` takes the same options and searches for one row over the minute before now; it returns a `LiveCheck` for a query the tenant accepts, whose `errors` are why validation still fails it (Defender's required columns).
+`query` returns a `QueryResult`: `columns`, `rows`, `truncated`, `partial`, `warnings`, `vendor_query_id`, `sent` and `language`. It saves nothing on the tenant.
 
-`deploy(rule_id, operation, body)` creates, updates, disables or deletes one rule on the tenant, sending `body` (the request `opentide deploy` compiles for this tenant) as its bytes, and returns a `DeployOutcome` with the platform's identifier of the rule and the deploy's `warnings`. `rule_id` is the rule's identifier on the platform, which a deploy keeps in its deployment state (on Microsoft Defender, which keeps none, the rule's uuid or `opentide-<uuid>`: either addresses `opentide-<uuid>`); a deletion takes no body (`deploy(rule_id, "delete")`), and the other operations raise `usage_invalid_value` without one (`None`; an empty body is sent as it is). Sysdig adds a rule to its runtime policies, and takes a disabled or deleted rule out of them: `deploy(..., policies=...)`, Sysdig policy ids as integers or decimal text (pass the plan entry's `policies`, which a block that names its own carries), else the tenant setup's `[tenants.setup.policies]` for the policy type of the rule's source, as `opentide deploy` chooses them. A policy name, the sysdig-1.0 form, fails the rule with `sysdig_policy_id` before any write. A Google SecOps payload from `deploy_plan` carries, beside the rule's `text`, the `run_state` of its status strategy (a PREVIEW rule deploys without alerting), its `run_frequency` and its `sections`, which the deploy sends; a body with the text alone deploys under RELEASE's run state, and a `disable` always disables. Graylog bodies from `deploy_plan` are compiled for Graylog 7.2, and every one carries `tags` (opentide always tags its definitions), which only 7.2 takes. The tenant's version is read first: below 6.3 it is refused; below 7.2, a create, update or disable is refused before any write with the code `graylog_field_unsupported_version`, so through the SDK such a tenant takes deletions only, and `opentide deploy`, which compiles for the tenant's version, deploys the rest. A body that fits is sent in the shape the version takes. A HarfangLab body names the rule's kind, `{"kind": "Sigma" or "YARA", "rule": <the compiled rule>}`, and a delete's names the kind alone (`{"kind": "YARA"}`; an empty one fails): a tenant takes both kinds, and the kind, the rule block's `sigma` or `yara` key, picks the endpoint. A body that names no kind fails the rule with `harfanglab_request_invalid` before any call. `deploy_plan` shows a rule on Microsoft Defender, SentinelOne, CrowdStrike, HarfangLab, Splunk or Carbon Black Cloud as the requests a deploy sends to the plan entry's `tenant`, each `{"method", "url", "body"}`, with placeholders for values known only at send time ([deploy](../cli/deploy-results.md#payloads)): for Microsoft Defender, SentinelOne and CrowdStrike, the body `deploy` takes is the first request's `body`, and for HarfangLab it is `{"kind": ..., "rule": <the first request's body>}`. Splunk's body is the saved search's settings and `search`, under `rule_id`, its name, and Carbon Black's the report's fields (`uuid`, `name`, `description`, `query`, `tags`, `severity`, `watchlist`, `report`): for these two the plan shows what the tenant receives, which `deploy` builds from that body. When a Splunk body's `description` ends with the line `opentide rule <uuid>`, as the one `opentide deploy` compiles does, the write is followed by one listing of the tenant app's saved searches and a delete of each other one that `nobody`, or the user the token signs in as, owns, and whose description ends with the same line, the copies an earlier name of the rule left, each reported by the warning `splunk_renamed_search_deleted` (not raised; its message the old name). A delete does the same after it when its body is `{"description": ...}`, and leaves the named saved search, with the warning `splunk_saved_search_not_the_rules`, when that one's description names another rule or none; a write whose `description` names the rule fails with `splunk_saved_search_name_taken` when the named saved search's description names no rule, since a person made it; it deletes the named saved search alone without a body. A listing or delete that fails fails the rule with `splunk_renamed_search_not_deleted`; neither the listing nor those deletes are in the plan, since only the tenant knows its saved searches. An Elastic body is `{"payload": <the Kibana rule>, "block": <the rule's elastic block>}`, as `opentide deploy` sends it and `deploy_plan` holds it, compiled for the entry's `tenant` (the first Elastic tenant the plan reaches) as `opentide deploy` compiles it, with that tenant's modifiers and `setup`, so another tenant with other modifiers, `tags`, `index` or `suppression` gets another Kibana rule: the rule is checked against Elasticsearch (the block's sources, else the tenant's `index`), then created, replaced or, when its type changes, created again, so `create` and `update` do the same, and `disable` writes it disabled; the Kibana rule's `rule_id` must be the request's, else the rule fails and nothing is sent; a bare Kibana rule deploys without those checks, which read the block, and says so with the warning `elastic_checks_skipped` (not raised). A tenant whose Graylog version does not revoke access tokens reliably adds the outcome's `graylog_version_vulnerable` warning: `DeployOutcome.warnings` lists what a deploy raised without failing, each a `DeployWarning` with the `code` `opentide deploy` logs and a `message`, such as a rule created again because the tenant lost it, and `raised`, whether it raises the run's warnings (`False` for Splunk's `splunk_alert_deleted`, which only says what was done). `DeployOutcome.events` lists what the deploy did, each a `DeployEvent` with its `name` and `fields`, as `opentide deploy` logs them at info level; it is empty for now on every platform but Bitdefender (`bitdefender_rule_created`, with the new `rule_id`, and `bitdefender_rule_deleted`), Sysdig (`sysdig_rule_created`, with the new `rule_id`), Exabeam (`exabeam_rule_created`, `_updated`, `_disabled`, `_deleted`, with the `rule_id`), Graylog (`graylog_definition_created`, `_updated`, `_deleted`, with the `definition_id`) Google SecOps (`google_secops_rule_created`, with the new `rule_id`) and Elastic (`elastic_rule_created`, `_updated`, `_recreated`, `_deleted`, with the `rule_id`). A whole deploy run, with its plan, deployment state and retirements, is `ws.run_json(["deploy", ...])`.
+| Option | What it does |
+|--------|--------------|
+| `start`, `end` | The window. Default: the 24 hours before now |
+| `limit` | Most rows returned: 1 to 5000, default 100 |
+| `language` | Such as `kql`, `esql` or `s1ql`. Empty takes the platform's first |
+| `index` | Elastic indices, a HarfangLab telemetry source or a CrowdStrike repository |
+| `timeout` | Seconds a long-running (asynchronous) search may run. Default 120 |
+
+`start` and `end` take datetimes (one without a time zone is UTC) or strings such as `"2026-11-12T09:00:00Z"`. Anything else raises `usage_invalid_value`.
+
+`validate_query` takes the same options. It searches for one row over the last minute and returns a `LiveCheck`. Its `errors` say why an accepted query still fails validation, such as a column Defender requires.
+
+### Deploy one rule
+
+`deploy(rule_id, operation, body)` creates, updates, disables or deletes one rule:
 
 ```python
 outcome = asyncio.run(connection.deploy("1900000000000000001", "delete"))
 outcome.operation  # "delete"
 ```
 
-Cancelling the task that awaits an operation stops it, and a search it stops waiting for is stopped on the tenant where the API allows it (CrowdStrike). `connection.canceller()` returns a `Canceller` that stops the connection's operations from elsewhere, a signal handler or another thread: the running one, and every later one, raises `interrupted`.
+- `body` is the request that `opentide deploy` compiles for this tenant, sent as its bytes.
+- A delete takes no body. The other operations raise `usage_invalid_value` without one. An empty body is sent as it is.
+- The `DeployOutcome` has the platform's rule identifier, `warnings` and `events`.
 
-A platform that cannot do an operation raises `operation_unsupported`, never a faked result: CrowdStrike, Sysdig and Bitdefender cannot check a query live, and Sysdig runs no queries. A tenant that refuses a query raises `tenant_refused`, with the vendor's words in `detail`:
+`rule_id` and `body` differ per platform. Read [deploy one rule, per platform](./platforms.md#deploy-one-rule-per-platform) before you use it. For a whole deploy run, use `ws.run_json(["deploy", ...])`.
+
+### When a tenant cannot or will not
+
+A platform that cannot do an operation raises `operation_unsupported`. CrowdStrike, Sysdig and Bitdefender cannot check a query live, and Sysdig runs no queries.
+
+A tenant that refuses a query raises `tenant_refused`, with the vendor's words in `detail`:
 
 ```python
 from opentide import OpentideError
@@ -229,12 +299,115 @@ except OpentideError as error:
     print(error.code, error.detail)  # tenant_refused Syntax error at 3
 ```
 
-The other codes are `tenant_unreachable`, `tenant_timeout`, `query_timed_out`, `query_inconclusive`, `authentication_failed`, `tenant_gateway`, `tenant_answer_invalid`, `tenant_setup_invalid`, `credential_unset`, `connector_crashed`, `interrupted` and `runtime_unavailable`; [the Rust SDK](./rust.md#query-check-and-deploy-on-tenants) has the same operations.
+### Stop an operation
+
+- Cancel the `asyncio` task that awaits it. A search is also stopped on the tenant where the API allows it (CrowdStrike).
+- Or call `connection.canceller().cancel()` from a signal handler or another thread. The running operation and every later one raise `interrupted`.
+
+### TLS, proxies and timeouts
+
+Each connection uses its tenant's own TLS, CA bundle, proxy and timeout settings. `Connection.open` takes these options:
+
+| Option | What it does |
+|--------|--------------|
+| `environment` | Replaces the process's environment for credentials, CA bundles and proxies |
+| `proxy` | A proxy URL, used before the environment's |
+| `timeout` | Seconds the tenant may take to answer a read, in a query or live check. Default 120 |
+
+A deploy waits as long as `opentide deploy` does.
+
+<details>
+<summary>Certificates and Google SecOps credentials</summary>
+
+TLS trusts the system's certificate store. The process's `SSL_CERT_FILE` and `SSL_CERT_DIR` replace it, read once per process whatever `environment` says. CA bundles that `environment` names (`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`) are added.
+
+With `environment`, Google SecOps's Application Default Credentials are read from it too: `GOOGLE_APPLICATION_CREDENTIALS`, gcloud's well-known file (`CLOUDSDK_CONFIG`, else under `HOME`) and `GCE_METADATA_HOST`. An `environment` that names none of them leaves only the metadata server.
+
+</details>
+
+## Errors
+
+A call that cannot run raises `OpentideError`. Match on `error.code`, which is stable, not on the message.
+
+```python
+from opentide import OpentideError, run_json
+
+try:
+    run_json(["--version"])
+except OpentideError as error:
+    print(error.code)  # no_json_document
+```
+
+Findings about your workspace are not errors. They are in the report.
+
+### Codes
+
+| Code | When |
+|------|------|
+| `configuration_invalid`, `config_parse` and the like | A configuration file fails its check |
+| `io_error` | A file cannot be read or written |
+| `usage_invalid_choice`, `usage_invalid_value` | An option or value the command line would refuse |
+| `no_json_document` | The command `run_json` ran writes no document, such as `--version` |
+
+Tenant operations add these:
+
+| Group | Codes |
+|-------|-------|
+| Cannot reach or log in | `tenant_unreachable`, `tenant_timeout`, `tenant_gateway`, `authentication_failed` |
+| Bad setup | `tenant_setup_invalid`, `credential_unset` |
+| The query or answer | `tenant_refused`, `tenant_answer_invalid`, `query_timed_out`, `query_inconclusive` |
+| Not run | `operation_unsupported`, `interrupted`, `connector_crashed`, `runtime_unavailable` |
+
+`query_inconclusive` means a 5xx, or a 408 or 429 that the retries did not clear.
+
+If the compiled core does not load, the first call raises `opentide.analysis.EngineUnavailableError`. Fix it with `pip install --force-reinstall opentide`.
+
+### When a deploy fails
+
+A failed deploy always raises. The error says what it stops:
+
+| Field | Content |
+|-------|---------|
+| `scope` | `"rule"`: only this rule failed. `"tenant"`: the tenant cannot take any rule |
+| `status` | The HTTP status, when the tenant gave one |
+| `detail` | The vendor's own words, when the tenant gave a reason |
+| `fields` | `platform`, `tenant`, `address` and `detail`, in that order |
+| `partial` | What was done before the failure, or `None` |
+| `more_failures` | Further failures of the same rule, each an `OpentideError` |
+
+<Callout type="warn" title="Record the id in partial">
+`partial.remote_id` is the id of a rule the tenant created and then refused. Record it, or the next run creates a second rule. Only Sysdig, Exabeam, Bitdefender and Google SecOps report it for now.
+</Callout>
+
+For any other error, `scope`, `status` and `partial` are `None`, and `fields` and `more_failures` are empty. Errors pickle and copy with every field, so a process pool can pass them back.
+
+<details>
+<summary>SentinelOne deploy codes and left-over backtest jobs</summary>
+
+| Code | When |
+|------|------|
+| `sentinel_one_rule_invalid` | The tenant answered 400 |
+| `sentinel_one_unauthorized` | The tenant answered 401 |
+| `sentinel_one_rule_not_found` | The tenant answered 404 |
+| `sentinel_one_request_failed` | Any other status |
+| `deployment_id_invalid` | A stored id is not a number |
+
+A failed backtest can leave a Datadog historical job on the tenant. The error then has `job_may_remain` true and names the jobs in `jobs`. Delete them on the tenant, or they keep running.
+
+</details>
 
 ## Asynchronous use
 
-The tenant operations are `async`; every other method is synchronous and releases the GIL while it runs. An `asyncio` application that validates a large workspace without blocking its event loop runs the call in a thread, which the released GIL makes cheap: `await asyncio.to_thread(ws.validate)`.
+Tenant operations are `async`. Everything else is synchronous.
+
+To validate a large workspace without blocking your event loop, run it in a thread: `await asyncio.to_thread(ws.validate)`.
 
 ## Stability
 
-The SDK follows the [Rust SDK](./rust.md#stability)'s promise: the documents follow the command line's JSON contract ([JSON output](../cli/json-output.md)), which only grows.
+The SDK follows the [Rust SDK's promise](./rust.md#stability). The documents follow the [JSON output](../cli/json-output.md) contract, which only grows.
+
+## Related
+
+- [Deploy one rule, per platform](./platforms.md#deploy-one-rule-per-platform)
+- [Backtest a rule](./backtest.md)
+- [Query checks](./validation.md)

@@ -1,109 +1,147 @@
 ---
 title: opentide migrate
-description: Rewrite objects authored for an earlier opentide model so they validate under the current one.
+description: Rewrite objects written for an earlier opentide so that they validate again.
 ---
 
 # opentide migrate
 
-Rewrites objects that an earlier opentide release accepted into the form the current one validates. Without a subcommand it rewrites [the old exclusion entries](#old-sentinel-and-defender-exclusions). Every form is a dry run unless you pass `--apply`.
+`opentide migrate` rewrites old forms that validation no longer accepts. Every form is a dry run until you pass `--apply`.
+
+## Pick the migration
+
+| You see | Run |
+|---------|-----|
+| `exclusion_invalid` on a Sentinel or Defender entry with `query` or `tenant` | [`opentide migrate`](#old-sentinel-and-defender-exclusions) |
+| Vocabulary values without a stage, such as `Process` | [`opentide migrate vocab-scope`](#migrate-vocab-scope) |
+| `carbon_black_report_removed` | [`opentide migrate carbon-black-report`](#migrate-carbon-black-report) |
+| Vendor rule ids written on rules | [`opentide deploy migrate-state`](./deploy-state.md#deploy-migrate-state) |
+
+A new [schema revision](../usage/concepts/schema-revision.md), such as `threat::1.1`, needs no command. Change `metadata.schema` when you are ready.
 
 ```bash
-opentide migrate --exclusions-owner soc --exclusions-expire-in 90d          # report what would change
-opentide migrate --exclusions-owner soc --exclusions-expire-in 90d --apply  # rewrite the rules
-opentide migrate vocab-scope                   # report what would change (default)
-opentide migrate vocab-scope --apply           # rewrite the objects
-opentide migrate carbon-black-report --apply   # drop the Carbon Black Cloud block's report key
+# report what would change
+opentide migrate --exclusions-owner soc --exclusions-expire-in 90d
+# rewrite the rules
+opentide migrate --exclusions-owner soc --exclusions-expire-in 90d --apply
+opentide migrate vocab-scope --apply
+opentide migrate carbon-black-report --apply
 ```
-
-A schema revision (`objective::1.1`, `threat::1.1`) is not a subcommand: a document on the earlier revision keeps validating against the contracts that revision pins. To move a threat to `threat::1.1`, change `metadata.schema` and write `sequence::precedes` where it says `preceeds` (`opentide validate` warns `chaining_relation_deprecated` on `threat::1.0` and names the replacement). The Rust SDK does the same in memory (`TideObject::step`). See [schema revisions](../usage/concepts/schema-revision.md).
-
-For vendor rule ids that 0.14 and earlier kept on rules, see [`deploy migrate-state`](./deploy-state.md#deploy-migrate-state).
 
 ## Old Sentinel and Defender exclusions
 
-A Sentinel or Microsoft Defender `exclusions` entry written with `query` or `tenant` is not read: `opentide validate` fails it with [`exclusion_invalid`](./diagnostics.md#exclusion_invalid) and the rule does not deploy. `opentide migrate` rewrites every such entry of the rules in the workspace's rule folder (`paths.toml`'s, else `objects/rules`):
+A Sentinel or Microsoft Defender `exclusions` entry written with `query` or `tenant` is not read. `opentide validate` fails it with [`exclusion_invalid`](./diagnostics.md#exclusion_invalid), and the rule does not deploy.
+
+`opentide migrate` rewrites those entries in every rule in your rules folder (from `paths.toml`, else `objects/rules`):
 
 | Before | After |
 |--------|-------|
-| `query` | `raw`, the same text |
-| `tenant: a` | `tenants: [a]`; an empty or `null` tenant stays every tenant |
+| `query` | `raw`, with the same text |
+| `tenant: a` | `tenants: [a]`. An empty or `null` tenant stays every tenant |
 | `let` | `let`, unchanged |
-| no `name` | `name: legacy-<n>`, `<n>` the entry's position in the list from 1, zero-padded to the width of the count (`legacy-01` to `legacy-12`) so that name order, the order entries compile in, is the list's order, with `-2`, `-3` when the list or `exclusions.toml` has that name |
-| no `owner` | `owner`, from `--exclusions-owner` |
-| no `expires`, with a tenant | `expires`, today (UTC) plus `--exclusions-expire-in` |
+| No `name` | `name: legacy-<n>`, see below |
+| No `owner` | `owner`, from `--exclusions-owner` |
+| No `expires`, with a tenant | `expires`: today (UTC) plus `--exclusions-expire-in` |
 
-An owner and an end are never invented. While an entry needs an option you did not give, nothing is written, in any file, and the command exits `2`. An entry with no tenant gets no `expires`. What an entry already holds is kept.
+`<n>` is the entry's position in its list, from 1, zero-padded (`legacy-01` to `legacy-12`). Name order then matches list order. A taken name gets `-2` or `-3`.
 
-The new keys go in before the entry's first key and the renamed ones are replaced where they stand, so comments, key order and line endings survive. A file with no old entry is not touched. Every rewritten file is read again, and is left unchanged and reported when it does not read back as planned or an entry still cannot be read: no `reason`, both `query` and `raw`, a `tenant` that is not a name, or an entry written through a merge key (`<<`).
+opentide never invents an owner or an end date. If an entry needs an option you did not give, nothing is written in any file, and it exits `2`.
 
-After the rewrite, run `opentide validate`. It reports what only you can fix: a tenant that the platform does not have (`exclusion_unknown_tenant`), a `let` value that is a list or a mapping (`exclusion_let`), and a `query` that was more than a filter (`exclusion_not_a_filter`: move it into the rule's `query`).
+Values an entry already has are kept. Comments, key order and line endings survive, and files with no old entry are not touched.
+
+### After you apply
+
+Run `opentide validate`. It reports what only you can fix:
+
+| Code | Fix |
+|------|-----|
+| `exclusion_unknown_tenant` | Name a tenant the platform has |
+| `exclusion_let` | A `let` value is a list or a mapping |
+| `exclusion_not_a_filter` | `query` did more than filter. Move it into the rule's `query` |
 
 ### Flags
 
-| Flag | Purpose |
-|------|---------|
-| `--exclusions-owner <team>` | The `owner` of each old entry that has none |
-| `--exclusions-expire-in <n>d` | The last day of each old entry of a tenant: `<n>` days from today. No more than `max_lifetime` of [`exclusions.toml`](../usage/configuration.md#exclusions) (`365d` by default) |
-| `--apply` | Rewrite the rules (default: dry run) |
+| Flag | What it does |
+|------|--------------|
+| `--exclusions-owner <team>` | `owner` for each old entry that has none |
+| `--exclusions-expire-in <n>d` | Last day of each tenant entry: `<n>` days from today |
+| `--apply` | Rewrite the rules |
 
-These flags belong to `opentide migrate` alone: given before a subcommand, they are refused.
+`--exclusions-expire-in` cannot exceed `max_lifetime` in [`exclusions.toml`](../usage/configuration.md#exclusions) (default `365d`). These flags belong to `opentide migrate` itself: before a subcommand, they are refused.
 
 ### Exit codes
 
 | Code | When |
 |------|------|
-| `0` | Nothing left to do, or every file was rewritten (or would be, in a dry run) |
-| `1` | A file could not be rewritten safely and was left unchanged (`failure.code` `issues_found`), or there is no workspace (`failure.code` `workspace_not_found`) |
-| `2` | An entry needs `--exclusions-owner` or `--exclusions-expire-in` (`failure.code` `needs_human_decision`, `missing_options` names them), or `--exclusions-expire-in` is past `max_lifetime` |
+| `0` | Nothing to do, or every file was rewritten (or would be) |
+| `1` | A file could not be rewritten safely (`issues_found`), or there is no workspace (`workspace_not_found`) |
+| `2` | A missing or too long option (`needs_human_decision`, `missing_options`) |
+
+<details>
+<summary>Files left unchanged</summary>
+
+opentide reads each rewritten file again. It leaves it unchanged, and reports it, if the result is not as planned or an entry still cannot be read:
+
+- no `reason`,
+- both `query` and `raw`,
+- a `tenant` that is not a name,
+- an entry written through a merge key (`<<`).
+
+</details>
 
 ## migrate vocab-scope
 
-Re-prefixes the values of stage-scoped vocabulary fields: `Process` becomes `Host::Process`. Since 0.14.0, `threat.surface` and `objective.signals[].entities` author `<stage>::<key>`, so an object written before then stops validating until its values carry the stage.
+Values in `threat.surface` and `objective.signals[].entities` are written `<stage>::<key>`. This adds the stage: `Process` becomes `Host::Process`.
 
-It applies only mechanical outcomes:
+```bash
+opentide migrate vocab-scope
+opentide migrate vocab-scope --apply
+```
 
-- a key defined under exactly one stage takes that stage;
-- a stage whose casing drifted (`host::Process`) takes the vocabulary's casing.
+It applies only changes that need no choice:
 
-A key defined under several stages (`Account` is both `Host::Account` and `Cloud::Account`) is reported with its candidates and left untouched: choose the stage by hand, then run the command again.
+- A key defined under exactly one stage takes that stage.
+- A stage with the wrong casing (`host::Process`) takes the vocabulary's casing.
 
-Values are found by their path through the document, never by key name, so a Sentinel block's own `entities` key is never touched. Each value is replaced over the exact characters its scalar occupies, so comments, quoting, key order and line endings survive. Of a block scalar (`|`, `>`), only the text is replaced: its header, a comment there and the line breaks around the text stay. Every rewritten file is parsed again and compared with the intended result; a file that does not match is left unchanged and reported.
+A key under several stages, such as `Account` (`Host::Account` or `Cloud::Account`), is reported and left alone. Choose by hand, then run again.
 
-### Flags
+| Flag | What it does |
+|------|--------------|
+| `--apply` | Rewrite the objects |
+| `--field <name>` | Only `surface` or `entities`. Repeatable |
+| `--force` | Exit `0` even when values need your decision |
 
-| Flag | Purpose |
-|------|---------|
-| `--apply` | Rewrite the objects (default: dry run) |
-| `--field <name>` | Limit to one scoped field (`surface`, `entities`); repeatable. Default: every scoped field |
-| `--force` | Exit `0` even when values need a human decision |
-
-### Exit codes
+Comments, quoting, key order and line endings survive. A Sentinel block's own `entities` key is never touched. A file that does not read back as intended is left unchanged and reported.
 
 | Code | When |
 |------|------|
 | `0` | Nothing left to do, or `--force` |
-| `1` | A file could not be rewritten safely and was left unchanged, `--field` names no scoped field, or there is no workspace: neither `.opentide/` nor `objects/` is in the folder or above it (`failure.code` `workspace_not_found`) |
-| `2` | Values are defined under several stages and need a person to choose (`failure.code` `needs_human_decision`) |
+| `1` | A file could not be rewritten safely, `--field` names no scoped field, or there is no workspace (`workspace_not_found`) |
+| `2` | Some values need you to choose (`needs_human_decision`) |
 
 ## migrate carbon-black-report
 
-Removes the `report` key from every rule's `carbon_black_cloud` block, in the workspace's rule folder (`paths.toml`'s, else `objects/rules`), and from every `[[modifiers]]` entry of `.opentide/configurations/platforms/carbon_black_cloud.toml` that writes it (an operation table left empty goes too). Since 1.4 each rule deploys as its own report, titled with its `name` and holding its IOC alone, so the block has no `report`; a block that still sets one fails `opentide validate` with [`carbon_black_report_removed`](./diagnostics.md#carbon_black_report_removed) ([Carbon Black Cloud reports](../usage/platforms/carbon-black-cloud.md#carbon-black-cloud-reports)).
+Removes the `report` key from every rule's `carbon_black_cloud` block, and from the `[[modifiers]]` in `carbon_black_cloud.toml`. Each rule now deploys as its own [report](../usage/platforms/carbon-black-cloud.md#carbon-black-cloud-reports), titled with its `name`, so the key is refused.
 
-In a rule, the key's lines, and every line of its value, are deleted; nothing else is rewritten, so comments, key order and line endings survive. In the platform file, the key is removed from its table and the rest of the file is kept as written. Every edited file is parsed again and must read back as the file without the key (a rule as the rule without it, the platform file as the file without it in any modifier); a file that does not match (a block written in flow style, `{query: …, report: …}`, or a CRLF platform file with a string that breaks a line with a lone LF) is left unchanged and reported. A `report` key of another platform's block is left alone.
+```bash
+opentide migrate carbon-black-report
+opentide migrate carbon-black-report --apply
+```
 
-### Flags
+- Only the key and its value are deleted. Comments, key order and line endings survive.
+- A modifier table left empty is removed too.
+- A `report` key in another platform's block is left alone.
 
-| Flag | Purpose |
-|------|---------|
-| `--apply` | Rewrite the rules and the platform file (default: dry run) |
+`--apply` rewrites the files. It exits `0` when done, and `1` when a file cannot be edited safely (`issues_found`) or there is no workspace (`workspace_not_found`).
 
-### Exit codes
+<details>
+<summary>Files that cannot be edited safely</summary>
 
-| Code | When |
-|------|------|
-| `0` | Nothing left to do, or every file was rewritten (or would be, in a dry run) |
-| `1` | A file could not be rewritten safely and was left unchanged (`failure.code` `issues_found`), or there is no workspace (`failure.code` `workspace_not_found`) |
+A block written in flow style (`{query: …, report: …}`) is left unchanged and reported. So is a CRLF platform file that has a string broken by a lone LF.
 
-## Source
+</details>
 
-`crates/opentide-cli/src/commands/migrate.rs`, `crates/opentide-cli/src/commands/migrate_carbon_black.rs`, `crates/opentide-cli/src/commands/migrate_exclusions.rs`
+## Related
+
+- [Exclusions](../usage/concepts/exclusions.md)
+- [`opentide validate`](./validate.md)
+- [Schema revision](../usage/concepts/schema-revision.md)

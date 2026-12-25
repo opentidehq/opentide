@@ -1,147 +1,149 @@
 ---
 title: Detection-as-code
-description: The day-to-day loop for authoring, reviewing, promoting, and deploying detection objects.
+description: The everyday loop for writing, checking, reviewing and shipping a detection rule.
 ---
 
 # Detection-as-code
 
-This is the workflow you live in after onboarding: author objects, validate, review, promote, deploy. If you have not built a chain yet, do the [Tutorial](../tutorial.md) first — this page assumes you understand the [object model](../concepts/object-model.md).
+This is what you do each time you add or change a detection. If you have never built a rule, do the [tutorial](../tutorial.md) first.
 
-## The daily loop
+## The loop
 
 ```mermaid
 flowchart LR
-  edit["Edit YAML"] --> gen["generate<br/>(if schemas changed)"]
-  gen --> val["validate --strict"]
-  val --> lint["lint --strict"]
-  lint --> q["validate query"]
-  q --> pr["Open PR → CI gate"]
-  pr --> deploy["deploy staging"]
-  deploy --> promote["promote → production"]
+  edit["Write"] --> check["Check"]
+  check --> preview["Preview"]
+  preview --> pr["Pull request"]
+  pr --> merge["Merge and release"]
 ```
 
-```bash
-opentide generate                          # only when schemas/templates changed
-opentide validate --strict                 # schema, UUID, uniqueness, chaining
-opentide lint --strict                     # filename slugs and recommended metadata
-opentide validate query --platform sentinel --live
-opentide deploy --platform sentinel --dry-run --strategy PREVIEW --all
-opentide generate docs                          # refresh wiki pages
-```
+<Steps>
 
-While iterating on a single file, keep the loop tight:
-
-```bash
-opentide validate --file objects/rules/my-rule.yaml
-```
-
-For large repos, narrow with `--uuid` or `--type` so you validate only what you touched.
-
-## Authoring a good object
-
-Beyond passing validation, good objects are *reviewable* and *chained*.
+<Step>
 
 ### Start from a template
 
-New objects should start from the generated templates so required fields and structure are correct:
-
 ```bash
-cp .opentide/templates/rule.1.0.template.yaml objects/rules/my-rule.yaml
+opentide new rule --name "CI key used outside CI" --platform sentinel --objective <objective-uuid>
 ```
 
-### Fill fields with meaning, not placeholders
+This writes `objects/rules/ci-key-used-outside-ci.yaml` with a fresh UUID. Never copy a UUID from another object.
 
-- **`metadata.schema`** — the correct revision (`rule::1.0`). See [Schema revision](../concepts/schema-revision.md).
-- **`metadata.uuid`** — a freshly generated UUID, never copied.
-- **`description`** — what the detection catches and why, in a sentence a reviewer can judge.
-- **`severity` / `response.alert_severity`** — drawn from the severity [vocabulary](/docs/specifications/specs/vocabularies/catalog/).
-- **`techniques` / `att&ck`** — the ATT&CK techniques this addresses; these power coverage reporting.
+The new rule's status is `DESIGN`, which a pull request run does not deploy. Change it to `STAGING` when you want it previewed.
 
-### Chain it
+</Step>
 
-A rule that references no objective is an [orphan](../concepts/object-model.md#anti-patterns-to-avoid). Point `detection_model` at the objective it implements, and make sure that objective references the threat it covers under `objective.threats`. Verify:
+<Step>
+
+### Fill it in
+
+Replace each line marked `# opentide:placeholder`. `opentide lint` lists the ones you miss.
+
+- **`description`:** what the rule catches and why, so a reviewer can judge it.
+- **`response.alert_severity`** and **`techniques`:** values from the [vocabularies](/docs/specifications/specs/vocabularies/catalog/). Techniques drive coverage reports.
+- **`detection_model`:** the objective, or signal, this rule implements. A rule without one is an [orphan](../concepts/object-model.md#anti-patterns-to-avoid).
+
+The objective should list the threat it covers under `objective.threats`.
+
+</Step>
+
+<Step>
+
+### Check it
+
+While you edit one file, check only that file:
 
 ```bash
-opentide info
-opentide --json info --technique T1059 coverage
+opentide validate --file objects/rules/ci-key-used-outside-ci.yaml
 ```
 
-### Map fields to vocabularies
-
-Fields like `severity`, `impact`, `surface`, `methodology`, and `att&ck` draw their allowed values from published [vocabularies](/docs/specifications/specs/vocabularies/catalog/). (`terrain` is free-form prose, not a vocabulary.) Using a value outside the vocabulary fails validation — check the catalog when unsure.
-
-## Status and deployment strategy
-
-Every rule has a `status`, and each status maps to a **strategy** that drives whether and how the rule deploys. Statuses are configurable; the table below is the bundled set:
-
-| Intent | Bundled statuses | Deploys? |
-|--------|------------------|----------|
-| Design | `DESIGN` | No (`INERT`) |
-| Build & refine | `DEVELOPMENT`, `IMPROVING`, `STAGING`, `ACCEPTANCE` | From pull requests (`PREVIEW`) |
-| Live | `PRODUCTION` | From the default branch (`RELEASE`) |
-| Retire | `DISABLED`, `REMOVED` | Disable / delete |
-
-The pull request job runs `opentide deploy --strategy PREVIEW` and deploys the changed `PREVIEW` rules; the default-branch job runs `--strategy RELEASE` and deploys the changed `RELEASE` rules, disabling or deleting retired ones. Each goes to the tenants whose `strategies` accept it. Runs select by strategy, so they work whatever your statuses are called. See [Statuses, strategies and tenants](../concepts/statuses-and-strategies.md).
-
-opentide validates only that a rule's `status` exists in your merged `deployment.toml` — it does not enforce any ordering between statuses, so you can set any configured status directly. If you override `deployment.toml`, these names may not exist at all in your repo. See [Configuration → deployment statuses](../configuration.md#deployment-statuses-and-strategies).
-
-## Promotion
-
-Edit the rule's `status` in YAML (and commit it) for deliberate changes, then deploy. When `[promotion]` is enabled in `deployment.toml`, the default-branch `opentide deploy --strategy RELEASE` rewrites the promotable statuses of the changed rules **directly** to the configured `promotion_target` — it does not walk them one step at a time. Statuses whose strategy is `RELEASE`, `DISABLEMENT`, or `DELETION` are left untouched. There is no separate `mutate promote` command.
+Before you push, check everything:
 
 ```bash
-# after committing the status change: deploy what the last commit changed
-opentide deploy --platform sentinel --dry-run --strategy RELEASE
-opentide deploy --platform sentinel --strategy RELEASE
+opentide validate --strict
+opentide lint --strict
 ```
 
-See [`deploy`](../../cli/deploy.md) and [Configuration → promotion](../configuration.md#promotion).
-
-## Platform queries
-
-Each rule carries per-platform query blocks under `configurations`. These platforms are checked on the tenant with `--live`, or not:
-
-| Platform | Query language | Query validate |
-|----------|----------------|:--------------:|
-| Sentinel | KQL | yes |
-| Microsoft Defender | KQL | yes |
-| Elastic | Kuery / Lucene / EQL / ES\|QL | yes |
-| Splunk | SPL | yes |
-| SentinelOne | S1QL | yes |
-| Carbon Black Cloud | Lucene | yes |
-| CrowdStrike | CQL | no (offline only) |
-| HarfangLab | Sigma, YARA | Sigma rules only |
-
-Always run `opentide validate query --platform <name> --live` for supporting platforms before deploy. A bare command refuses. opentide reports `supported: false` for CrowdStrike rather than faking a pass — see [Platforms](../concepts/platforms.md).
-
-## Review checklist
-
-Use this in pull-request reviews:
-
-1. Does `validate --strict` pass? (CI enforces it — see [CI/CD](./ci-cd.md).)
-2. Is the rule chained to an objective, and the objective to a threat?
-3. Are `severity`, `att&ck`, and vocabulary fields meaningful and valid?
-4. Is `status` appropriate for the change (not accidentally `PRODUCTION`)?
-5. For supported platforms, does query validation pass?
-6. Is `metadata.version` bumped if the detection logic changed?
-
-## Exports and coverage
+`validate` also checks your queries offline. To run them against your tenant (one instance of a platform), add:
 
 ```bash
+opentide validate query --platform sentinel --live
+```
+
+This needs [credentials](../configuration.md#credentials). Some platforms have no live check: see [Platforms](../concepts/platforms.md). `--uuid` and `--type` also narrow a check.
+
+</Step>
+
+<Step>
+
+### Preview the deploy
+
+```bash
+opentide deploy --platform sentinel --dry-run --strategy PREVIEW --all
+```
+
+A dry run sends nothing.
+
+</Step>
+
+<Step>
+
+### Open a pull request
+
+Bump `metadata.version` if the detection logic changed. The pull request job then deploys your changed preview rules to the tenants that accept them ([CI/CD](./ci-cd.md)).
+
+</Step>
+
+<Step>
+
+### Merge and release
+
+After the merge, the default-branch job deploys your release rules. [Promotion](../concepts/statuses-and-strategies.md#promotion-on-merge) is on by default: that job first sets changed, unreleased rules to `PRODUCTION`.
+
+<Callout type="warn">
+With promotion on, merging a `DESIGN` or `STAGING` rule releases it. Turn promotion off, or keep the change out of the default branch, if it is not ready.
+</Callout>
+
+With promotion off, set `status: PRODUCTION` yourself. To retire a rule, set it to `DISABLED` or `REMOVED`.
+
+</Step>
+
+</Steps>
+
+Status names come from your `deployment.toml`, so yours may differ. opentide only checks that a status exists, in any order. See [Statuses, strategies and tenants](../concepts/statuses-and-strategies.md).
+
+## Review a pull request
+
+1. Does `validate --strict` pass? CI enforces it.
+2. Does the rule point to an objective, and the objective to a threat?
+3. Do the severity and techniques make sense?
+4. Is the `status` intended, and not `PRODUCTION` by accident?
+5. Does the query pass the live check, where the platform has one?
+6. Was `metadata.version` bumped for a logic change?
+
+## See your coverage
+
+```bash
+opentide info coverage --technique T1059
+opentide generate docs
 opentide generate exports navigator
-opentide generate exports revisions
-opentide --json info --technique T1059 coverage
 ```
 
-See [`generate exports`](../../cli/generate.md).
+`generate docs` refreshes the wiki pages, and `navigator` writes an ATT&CK Navigator layer. After you upgrade opentide, run `opentide generate` to refresh schemas and templates.
 
-## Agent-assisted authoring
+## Work with an agent
 
-Agents can run the same loop through MCP. Configure once:
+An agent can run the same loop. Set it up once:
 
 ```bash
 opentide setup mcp --cursor --yes
 opentide setup skills --yes --generic
 ```
 
-Then see [Agentic setup](./agentic-setup.md) for a safe agent workflow and its limits.
+See [Agentic setup](./agentic-setup.md) for what it may do on its own.
+
+## Related
+
+- [CI/CD](./ci-cd.md)
+- [Object model](../concepts/object-model.md)
+- [`opentide deploy`](../../cli/deploy.md)

@@ -1,30 +1,35 @@
 ---
 title: MCP installation
-description: Install opentide and start the stdio server with opentide mcp start.
+description: Install opentide, check the MCP server starts, and write your editor's config.
 ---
 
 # MCP installation
 
-## PyPI
+The MCP server is part of the `opentide` package. There is nothing else to install.
 
-The server ships in the base package:
+## Install
 
 ```bash
-pip install opentide              # the latest release
-pip install 'opentide==1.5.1'     # or pin it
+# the latest release
+pip install opentide
+# or pin it
+pip install 'opentide==1.5.1'
 ```
 
-Command: **`opentide mcp start`**. The server is the command line's own, in Rust (rmcp, the official Rust MCP SDK): it needs no Python package of its own.
+## Write your editor config
 
-<Callout>
-Until 0.23.0 the server was Python, on the `mcp` package, which opentide declared as a base dependency (`mcp>=2.3,<3`). The Rust server replaced it, and opentide no longer depends on `mcp`.
-</Callout>
+```bash
+opentide setup mcp --cursor --yes
+opentide setup mcp --vscode --claude-code --generic --yes
+# Claude Desktop's own config file, outside the repository
+opentide setup mcp --claude-desktop --yes
+```
 
-All fourteen platform adapters ship in the same wheel — enable them in the repo with `opentide setup platforms`.
+Your editor starts the server from that file, so you rarely run it yourself. See [Configuration](./configuration.md).
 
-## Verify
+`setup mcp` warns when `opentide` is not on your `PATH`, for instance when a virtual environment is not activated. The written config runs a bare `opentide`, so fix this first.
 
-`opentide mcp` with no subcommand does not start the server: it names `start` and exits `2` ([`opentide mcp`](../cli/mcp.md#mcp)); `opentide mcp --help` prints the help. `opentide mcp start` blocks until the host closes stdin. That is what an editor expects. Stop is the host closing stdin. Reload is the host spawning the command again. There is no `reload` or `stop` subcommand.
+## Check that it starts
 
 ```bash
 which opentide
@@ -33,28 +38,22 @@ opentide mcp --help
 opentide mcp start
 ```
 
-MCP hosts spawn the process automatically; you rarely run it manually.
-`opentide setup mcp` warns when it writes a config for a server you cannot yet start: every config runs a bare `opentide`, so it warns when `opentide` is not on the `PATH` it runs with (a virtual environment that is not activated, for instance).
+`opentide mcp start` waits for messages until its input closes, so it looks idle. Press Ctrl-C to stop it.
 
-Logging on `opentide mcp start` goes to stderr. stdout is JSON-RPC only.
+- Logs go to stderr. stdout carries only the protocol.
+- Editors stop the server by closing stdin, and reload it by starting it again. There is no `reload` or `stop` command.
+- `opentide mcp` without `start` exits `2` ([`opentide mcp`](../cli/mcp.md#mcp)).
 
-## Scaffold editor config
+## Run it from a checkout
 
-```bash
-opentide setup mcp --cursor --yes
-opentide setup mcp --vscode --claude-code --generic --yes
-opentide setup mcp --claude-desktop --yes   # Claude Desktop's own config, outside the repository
-```
-
-See [Configuration](./configuration.md).
-
-## Development
-
-From this repository:
+To work on opentide itself:
 
 ```bash
 uv sync --group dev
 uv run opentide mcp start
 ```
 
-Logging initialises as JSON/plain structlog on the MCP process (no Rich banner).
+## Related
+
+- [Configuration](./configuration.md)
+- [Tools](./tools.md)

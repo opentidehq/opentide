@@ -1,33 +1,46 @@
 ---
 title: SDK installation
-description: Install opentide as a library dependency with PEP 561 typing support.
+description: Install opentide as a library dependency of your Python project.
 ---
 
 # SDK installation
 
-## Base package
+The library and the command line are one package. Install it with pip:
+
+```bash
+# the latest release
+pip install opentide
+# or pin it
+pip install 'opentide==1.5.1'
+```
+
+Pin the version in CI:
 
 ```python
-# pyproject.toml — pin the current release in CI
+# pyproject.toml
 dependencies = ["opentide==1.5.1"]
 ```
 
+For uv, pipx, crates.io, npm and the binaries, see [Installation](../usage/installation.md).
+
+## What you get
+
+The package has no Python dependency. It includes:
+
+- the command line,
+- the platform connectors (live deploys, queries and query checks, with no vendor SDK),
+- the [MCP server](../mcp/installation.md), started with `opentide mcp start`,
+- the Python SDK and its type hints.
+
+To write a [platform plugin](./platforms.md#platform-plugins), add the `plugins` extra. It installs `pydantic`:
+
 ```bash
-pip install opentide              # the latest release
-pip install 'opentide==1.5.1'     # or pin it
+pip install 'opentide[plugins]'
 ```
 
-This SDK (`opentide.Workspace` and the rest of these pages) is new in 1.0: the 0.x releases have none of it ([Migrating to Workspace](./migration.md)). See [Installation](../usage/installation.md) for uv, pipx, crates.io, npm and the binaries.
+## Point it at your workspace
 
-Includes the CLI, the fourteen platform connectors, the MCP server and the SDK, all compiled into one Rust core inside the wheel; it has no Python dependency. The `plugins` extra installs `pydantic`, which the [plugin API](./platforms.md#platform-plugins) needs: `pip install 'opentide[plugins]'`; nothing else asks for an extra. Start the MCP server with `opentide mcp start`; see [MCP installation](../mcp/installation.md).
-
-## Platforms
-
-Live deploy, queries and query checks work for every platform on the base install: each platform's connector speaks its vendor's REST API itself, with no vendor SDK.
-
-## Environment
-
-`Workspace.open` takes the workspace's folder. `run_json` reads the same environment variables as the CLI:
+`Workspace.open` takes your repository's folder. `run_json` reads the same environment variables as the command line:
 
 ```python
 import os
@@ -37,16 +50,18 @@ from opentide import run_json
 info = run_json(["info"])
 ```
 
-## Typing
-
-The wheel includes `opentide/py.typed` and the stubs of the compiled core (`opentide/_native/*.pyi`). `Workspace`'s options are typed with the choices the command line accepts. Import typed models directly:
+## Import typed models
 
 ```python
 from opentide.models.rule import DetectionRule
 from opentide.models import ValidationError
 ```
 
-## Editable install (development)
+See [Models](./models.md).
+
+## Work on opentide itself
+
+Clone the repository and sync the development dependencies:
 
 ```bash
 git clone https://github.com/opentidehq/opentide.git
@@ -54,4 +69,10 @@ cd opentide
 uv sync --group dev
 ```
 
-Run tests against your detection repo by setting `OPENTIDE_REPO_ROOT` in pytest or application code.
+To run against your detection repository, set `OPENTIDE_REPO_ROOT`.
+
+## Related
+
+- [Python SDK](./index.md)
+- [Workspace](./workspace.md)
+- [Migrating to Workspace](./migration.md)

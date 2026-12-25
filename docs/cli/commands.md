@@ -1,20 +1,40 @@
 ---
 title: opentide commands
-description: Every command and option, read from the CLI itself, for agents and editors.
+description: List every command and option as data, for agents and editor tools.
 ---
 
 # opentide commands
 
-`opentide --json commands` prints every visible command, read from the CLI itself, so it never drifts from what the CLI accepts. A hidden command is not listed:
+`opentide commands` lists what your installed version accepts. Use `--json` when a script or agent needs each command's options.
+
+## Read the list
+
+```bash
+opentide commands
+```
+
+```text output-of="opentide commands"
+validate               Validate objects and queries
+  query                Check rule queries offline, or on the tenants (--live)
+query                  Run a read-only query on platform tenants and show rows
+```
+
+Each line is a command and its summary, with subcommands indented. The list ends with the count. Hidden commands are not listed.
+
+The command takes no options of its own, only the [global options](./global-options.md), and exits `0`.
+
+## Get the tree as JSON
 
 ```bash
 opentide --json commands
 ```
 
+The document holds the whole tree. This sample is illustrative, not captured output:
+
 ```json illustrative
 {
   "program": "opentide",
-  "version": "0.18.0",
+  "version": "1.5.1",
   "global_options": [
     {
       "name": "repo",
@@ -47,11 +67,11 @@ opentide --json commands
           "flags": ["--platform"],
           "type": "choice",
           "choices": ["sentinel", "microsoft_defender", "splunk", "…"],
-          "required": true,
+          "required": false,
           "…": "…"
         }
       ],
-      "example": "opentide validate query --platform sentinel --live",
+      "example": "opentide validate query",
       "output_schema": {
         "anyOf": [
           { "$ref": "#/$defs/QueryValidationResult" },
@@ -63,41 +83,48 @@ opentide --json commands
   "$defs": { "QueryValidationResult": { "…": "…" }, "CommandError": { "…": "…" } },
   "ok": true,
   "status": "completed",
-  "message": "58 commands",
-  "summary": { "commands": 58, "groups": 15 },
+  "message": "73 commands",
+  "summary": { "commands": 73, "groups": 19 },
   "…": "envelope keys"
 }
 ```
 
-| Key | Meaning |
-|-----|---------|
-| `version` | The installed opentide version: key a cached copy of the tree on it. |
-| `global_options` | The root options (`--repo`, `--json`, …). `--json`, `--no-color`, `--debug` and `--quiet` may also follow the command. |
-| `environment` | `[{name, meaning}]`: every `OPENTIDE_*` variable opentide reads, those behind `--repo`, `--data` and `--proxy` included, plus `NO_COLOR` and the agent-detection variables (`AI_AGENT`, `CLAUDECODE`, …). [Global options](./global-options.md#environment-variables) lists them. |
-| `commands` | Flat and depth-first, in `--help` order. `path` is the words to type; a group's `subcommands` are the entries whose path extends it. Hidden commands and options are left out. |
-| `runs_alone` | `false` for a group that only prints its help (`opentide mcp`): run one of its subcommands. |
-| `options[].type` | `string`, `integer`, `number`, `boolean`, `choice` (with `choices`), `path`, … A `string` the command checks itself lists its values in `choices` too: `validate --type`, `deploy --strategy`, `info`'s section. `share --target` takes the configured targets, so it has none. |
-| `options[].envvars` | Environment variables that set the option. |
-| `example` | The first example in the command's `--help`. A command whose help has none yet gets a placeholder: the command with its required arguments and options filled in. A placeholder names the command but may not run as it is (`opentide deploy` still needs `--strategy`). |
-| `output_schema` | The JSON Schema of the document the command prints with `--json`: its own result, or `CommandError` for a run that stopped before it had one, such as a usage error. A group that only prints its help prints a document only for a usage error, such as an unknown subcommand, so its schema is `CommandError`. `null` for `mcp start`, `lsp start` and `serve`, which print JSON-RPC. See [JSON output](./json-output.md#output-schemas). |
-| `$defs` | The schemas each `output_schema` refers to. |
+### Top-level keys
 
-Without `--json`, `opentide commands` prints the tree, one command per line with its summary, a subcommand indented under its group, and ends with `✓ 58 commands`. Listing the tree imports every command's module once; it never loads the detection registry.
+| Key | What it holds |
+|-----|---------------|
+| `version` | The installed version. Key a cached copy of the tree on it |
+| `global_options` | Options such as `--repo` and `--json` |
+| `environment` | `[{name, meaning}]` for every environment variable opentide reads |
+| `commands` | A flat list, depth first, in `--help` order |
+| `$defs` | The schemas that `output_schema` refers to |
 
-```bash
-opentide commands
-```
+`--json`, `--no-color`, `--debug` and `--quiet` may also follow the command. The [global options](./global-options.md#environment-variables) page lists the variables, including `NO_COLOR` and the agent-detection ones.
 
-```text output-of="opentide commands"
-validate               Validate objects and queries
-  query                Check rule queries offline, or on the tenants (--live)
-query                  Run a read-only query on platform tenants and show rows
-```
+### Keys of a command
 
-## Exit codes
+| Key | What it holds |
+|-----|---------------|
+| `path` | The words to type. A group's subcommands extend its path |
+| `runs_alone` | `false` for a group that only prints help, such as `opentide mcp` |
+| `example` | The first example in the command's `--help` |
+| `output_schema` | The [JSON Schema](./json-output.md#output-schemas) of the command's `--json` document |
 
-`opentide commands` exits `0`. It takes no options and no arguments of its own; the root options (`--json`, `--repo`, …) apply.
+A command with no example in `--help` gets a placeholder. It may not run as is: `opentide deploy` still needs `--strategy`.
 
-## Source
+`output_schema` also allows `CommandError`, for a run that stops early, such as a usage error. It is `null` for `mcp start`, `lsp start` and `serve`, which speak JSON-RPC.
 
-`crates/opentide-cli/src/catalog.rs`.
+### Keys of an option
+
+| Key | What it holds |
+|-----|---------------|
+| `type` | `string`, `integer`, `number`, `boolean`, `choice`, `path` and so on |
+| `choices` | The allowed values, also for some `string` options |
+| `envvars` | Environment variables that set the option |
+
+Some `string` options that the command checks itself list values in `choices`, such as `validate --type` and `deploy --strategy`. `share --target` takes your configured targets, so it lists none.
+
+## Related
+
+- [JSON output](./json-output.md)
+- [CLI reference](./index.md#coding-agents)
