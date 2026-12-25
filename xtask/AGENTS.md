@@ -71,7 +71,9 @@ The last column says who runs a command: `rust-tests`, `lint`, … are jobs of `
 
 | Command | What it does | Run by |
 |---|---|---|
+| `coverage reasons` | Holds the reasons why a line cannot run to their form and to each crate's number ([the rule](../docs/internal/test-strength.md#coverage)) | `rust-tests`, quick |
 | `coverage gate` | Holds each crate's line coverage, or its fuzz reach (`--fuzz`), to [`coverage.toml`](coverage.toml) | nightly, `engine-fuzz.yml` |
+| `coverage new` | Fails on a line the change adds that no test runs and that gives no reason | by hand, until pull requests measure coverage (#5271) |
 | `coverage fuzz`, `coverage gaps` | Measures the fuzz reach; lists what the tests reach and the fuzzing does not ([`test-strength.md`](../docs/internal/test-strength.md)) | `engine-fuzz.yml`; by hand |
 | `fuzz` | The coverage-guided engine, Linux only: `build`, `run`, `replay`, `cmin`, `triage`, `list`, `smoke` ([ADR 0020](../docs/internal/adr/0020-fuzzing-engine.md)) | `engine-fuzz.yml`; `smoke` in full |
 | `throughput` | Counts instructions and allocations against `tests/bench/instructions.toml` ([`THROUGHPUT.md`](../docs/engine/THROUGHPUT.md)) | `throughput`; the nightly reads its results |

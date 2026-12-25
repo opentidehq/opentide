@@ -1,5 +1,2 @@
-default_lines = 80
-
-[[gate]]
-crate = "core"
-lines = 70
+[floor]
+core = 100

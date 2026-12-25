@@ -138,7 +138,7 @@ pub fn parse_lcov(text: &str) -> Result<BTreeMap<PathBuf, LcovFile>> {
 
 /// A file's path relative to the workspace root, with `/` separators; the
 /// path itself when it is not under the root.
-fn relative(root: &Path, path: &Path) -> String {
+pub(super) fn relative(root: &Path, path: &Path) -> String {
     let path = path.strip_prefix(root).unwrap_or(path);
     path.components()
         .map(|c| c.as_os_str().to_string_lossy())

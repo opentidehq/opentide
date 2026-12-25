@@ -1,60 +1,61 @@
-# Line-coverage gates per workspace crate: plan §5.4 "Strength" (UC-X.2, #844),
-# as `cargo xtask coverage gate` enforces them in the `coverage` workflow
-# (.github/workflows/coverage.yml), nightly and on Run workflow.
+# The coverage rule's numbers (#5255, epic #5254): every line of the workspace's Rust is run by a
+# test, or says beside it why it cannot be. docs/internal/test-strength.md has the rule and how to
+# answer a line no test runs.
 #
-# One cargo-llvm-cov build (`show-env`) runs the workspace's Rust tests
-# (`cargo nextest run --workspace --profile ci`), the Python suite, which
-# drives the PyO3 binding, and the Node package's tests, which drive the
-# napi-rs binding, then exports one summary per source file. The gate
-# sums the lines of each member's directory and compares the sum with that
-# member's gate: the entry below, else
-# `default_lines`. Every member is gated; there is no exclude list, and a member
-# none of whose lines the run measured fails.
-#
-# One declaration is not an exclusion: a `[[ghost]]` entry (`crate`, `reason`)
-# names a crate with no code to run (only Verus ghost code, which a normal build
-# erases, or none), so no run can measure a line of it. It passes only while the run measures no
-# line of code for it, and fails the moment one is measured: a crate that grew
-# executable code loses its entry and takes a gate. A ghost entry that also has
-# a `[[gate]]`, is repeated, or names a non-member is an error.
-#
-# The gate never loosens: an entry below `default_lines` is an error, and so is
-# an entry for a crate that is neither a member nor names the work item that
-# creates it. Python keeps its own gate (85%, `fail_under` in pyproject.toml).
-#
-# Each gate below applies on its own as soon as the work item that creates the
-# crate adds it to the workspace (opentide-schema is one now): that change
-# must meet 90% (the `item` note can then go, in the same change or later).
-default_lines = 80
+# Every member is held; there is no exclude list, and a member none of whose lines a run measured
+# fails. Python keeps the same rule with coverage.py (`fail_under` in pyproject.toml).
 
-[[gate]]
-crate = "opentide-schema"
-lines = 90
-item = "UC-1.1 (#807)"
+# What each crate that is not at 100% yet is held to, in percent of its lines, as `cargo xtask
+# coverage gate` measures them in the `coverage` workflow. A crate with no entry is held to 100, a
+# new one too. A floor only rises: `cargo xtask fuzz-floors` compares it with the base branch's on
+# each pull request, and the gate's report names the floors that can rise.
+[floor]
+opentide = 94
+opentide-analysis = 96
+opentide-cassette = 96
+opentide-cli = 93
+opentide-compile = 97
+opentide-connectors = 96
+opentide-core = 97
+opentide-cql = 94
+opentide-datadog = 96
+opentide-ecs = 99
+opentide-eql = 95
+opentide-esql = 95
+opentide-exabeam = 95
+opentide-falco = 95
+opentide-fuzz = 96
+opentide-fuzz-engine = 96
+opentide-highlight = 96
+opentide-kql = 97
+opentide-kuery = 98
+opentide-lower = 91
+opentide-lsp = 96
+opentide-lucene = 97
+opentide-mir = 90
+opentide-native = 90
+opentide-node = 97
+opentide-ocsf = 98
+opentide-parse = 98
+opentide-s1ql = 97
+opentide-schema = 96
+opentide-schema-derive = 98
+opentide-sigma = 96
+opentide-spl = 96
+opentide-wasm = 75
+opentide-workspace = 97
+opentide-yara = 97
+opentide-yaral = 95
+xtask = 88
+xtask-verus = 94
 
-[[gate]]
-crate = "opentide-workspace"
-lines = 90
-item = "UC-2.1 (#816)"
+# How many reasons why a line cannot run each crate has, and `python` for src/opentide: exactly.
+# No entry is 0. Raise a number by hand in the change that adds the reason, and say why in the pull
+# request; `cargo xtask coverage reasons --lower` lowers those that are too high.
+[reasons]
 
-[[gate]]
-crate = "opentide-compile"
-lines = 90
-item = "UC-3.1 (#823)"
-
-# 90 again: the Python replays were #[ignore]d (#1121) and drove much of the
-# command line's code; the Rust-owned snapshot and end-to-end tests (#1139)
-# restored it (90.84% at Coverage run 43739348896).
-[[gate]]
-crate = "opentide-cli"
-lines = 90
-item = "UC-3.3 (#825)"
-
-# 88: the connectors' error paths are tested against stand-in tenants (#1139).
-[[gate]]
-crate = "opentide-connectors"
-lines = 88
-
+# Crates with no code to run: only Verus ghost code, which a normal build erases, or none. An entry
+# passes only while the run measures no line of the crate.
 # opentide-spec is `verus!` spec and proof functions only (its lib.rs: a normal
 # build erases the whole crate), so llvm-cov measures no line of it (#2584).
 [[ghost]]

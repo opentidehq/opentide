@@ -195,7 +195,8 @@ its Sigma rules; a YARA rule is left out and said so.
 ## Definition of done
 
 1. **Tested.** Each fix has a regression test that fails without it. Each feature has tests at the
-   level it is used: unit, command line, MCP. Unit and end-to-end tests hold behaviour. Snapshots hold
+   level it is used: unit, command line, MCP. Every line you add is run by a test, or says beside it why
+   it cannot run ([the coverage rule](docs/internal/test-strength.md#coverage)). Unit and end-to-end tests hold behaviour. Snapshots hold
    the `--json` contract, the files a command writes, exit codes and a small rendering set
    ([`tests/golden/README.md`](tests/golden/README.md)); a new snapshot case runs in json mode. Write
    tests that kill mutants ([`mutants`](.agents/skills/mutants/SKILL.md) section 6). A pull request
