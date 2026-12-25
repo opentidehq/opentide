@@ -21,6 +21,7 @@ mod field;
 mod like;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
+pub mod modifier;
 mod search;
 mod value;
 
