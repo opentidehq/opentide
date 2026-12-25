@@ -14,6 +14,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::sequence::{self as formal, Entry, Found, Shared, Waiting, last_of};
 
+#[cfg(verus_keep_ghost)]
 use crate::every::{all_whole, founds_of, lemma_extending, to_founds};
 use crate::every::{copied, with_one};
 #[cfg(verus_keep_ghost)]
@@ -29,7 +30,6 @@ use crate::module::Plan;
 #[cfg(verus_keep_ghost)]
 use crate::scope::suits;
 use crate::scope::{Here, Scope};
-#[cfg(verus_keep_ghost)]
 #[cfg(verus_keep_ghost)]
 use crate::view::plan_of;
 

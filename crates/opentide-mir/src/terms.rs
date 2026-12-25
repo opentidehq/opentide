@@ -2,11 +2,14 @@
 //! "Predicates").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, held_parts, lemma_opened};
+use crate::held::{
+    all_held, lemma_both, lemma_each_argument, lemma_each_case, lemma_each_predicate,
+    lemma_each_term, lemma_predicate, lemma_term,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::{
-    call_parts, each_argument, each_case, function_parts, one_predicate, one_term, predicate_parts,
-    some_predicates, some_terms, term_parts,
+    call_parts, each_argument, each_case, function_parts, one_predicate, one_term, some_predicates,
+    some_terms,
 };
 use vstd::prelude::*;
 
@@ -70,8 +73,9 @@ use crate::value::Value;
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
 use crate::view::{
-    argument_of, arguments_of, cases_of, columns_of, function_of, opaque_of, open_predicate_of,
-    open_term_of, plan_of, predicate_of, predicates_of, term_of, terms_of, test_of,
+    argument_of, arguments_of, cases_of, columns_of, function_of, module_of, opaque_of,
+    open_predicate_of, open_term_of, plan_of, predicate_of, predicates_of, term_of, terms_of,
+    test_of,
 };
 use crate::work::find_column;
 
@@ -189,6 +193,7 @@ pub(crate) fn term(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended
 )]
 fn term_here(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
     proof! {
+        lemma_term(module_of(*w.module), *x);
         broadcast use {lemma_field, lemma_const, lemma_choose, lemma_bool, lemma_param, lemma_element, lemma_run};
     }
     match x {
@@ -236,6 +241,7 @@ fn scalar(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
     let Term::Scalar(plan, name, params) = x else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_term(module_of(*w.module), *x); }
     proof_decl! {
         let ghost of = columns_of(*params);
         let ghost given = |values: Seq<Means>| over(Seq::empty(), paired(heads(of), values));
@@ -356,7 +362,7 @@ fn field(w: &Here<'_>, at: Scope<'_>, name: &str, of: Option<&String>) -> Result
 /// The value of an open one.
 #[verus_spec(r =>
     requires
-        all_held(*w, term_parts(means::Term::Open(open_term_of(*open)))),
+        open.candidates matches Some(of) ==> all_held(*w, some_terms(terms_of(of))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> is_fate(
             *w.env,
@@ -366,7 +372,7 @@ fn field(w: &Here<'_>, at: Scope<'_>, name: &str, of: Option<&String>) -> Result
     decreases w.left, *open,
 )]
 fn open_term(w: &Here<'_>, open: &Open<Term>, at: Scope<'_>) -> Result<Value, Ended> {
-    proof! { broadcast use lemma_open_term; }
+    proof! { broadcast use {lemma_open_term, lemma_each_term}; }
     match &open.candidates {
         None => w.env.valued(&open.id),
         Some(of) => {
@@ -390,6 +396,11 @@ fn open_term(w: &Here<'_>, open: &Open<Term>, at: Scope<'_>) -> Result<Value, En
 )]
 fn answer(w: &Here<'_>, ask: &Opaque, at: Scope<'_>) -> Result<Value, Ended> {
     proof! {
+        lemma_both(
+            module_of(*w.module),
+            each_argument(arguments_of(ask.args)).flatten(),
+            match opaque_of(*ask).holds { Some(p) => one_predicate(*p), None => Seq::empty() },
+        );
         assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies match each(
             ask.args@.len(),
             of_arguments(arguments_of(ask.args))(f, s),
@@ -458,6 +469,7 @@ pub(crate) fn terms(w: &Here<'_>, xs: &Vec<Term>, at: Scope<'_>) -> Result<Vec<V
         decreases xs@.len() - i,
     ))]
     while i < xs.len() {
+        proof! { broadcast use lemma_each_term; }
         let made = term(w, &xs[i], at);
         proof! {
             assert(terms_of(*xs)[i as int] == term_of(xs@[i as int]));
@@ -518,6 +530,7 @@ fn preds(w: &Here<'_>, xs: &Vec<Predicate>, at: Scope<'_>) -> Result<Vec<Truth>,
         decreases xs@.len() - i,
     ))]
     while i < xs.len() {
+        proof! { broadcast use lemma_each_predicate; }
         let made = pred(w, &xs[i], at);
         proof! {
             assert(predicates_of(*xs)[i as int] == predicate_of(xs@[i as int]));
@@ -583,6 +596,7 @@ pub(crate) fn arguments(
         decreases xs@.len() - i,
     ))]
     while i < xs.len() {
+        proof! { broadcast use lemma_each_argument; }
         let made = match &xs[i] {
             Argument::Row => Ok(Value::Map(columns(at.row, true))),
             Argument::Term(_, x) => term(w, x, at),
@@ -638,6 +652,7 @@ fn call_of(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
     };
     let each_element = *each_element;
     proof! {
+        lemma_term(module_of(*w.module), *x);
         assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies #[trigger] formal::term(
             f,
             term_of(*x),
@@ -961,6 +976,7 @@ fn first_case(
     ))]
     while i < cases.len() {
         proof! {
+            broadcast use lemma_each_case;
             assert(cases_of(*cases)[i as int] == (
                 predicate_of(cases@[i as int].0),
                 term_of(cases@[i as int].1),
@@ -1037,6 +1053,7 @@ pub(crate) fn pred(w: &Here<'_>, p: &Predicate, at: Scope<'_>) -> Result<Truth, 
 )]
 fn pred_here(w: &Here<'_>, p: &Predicate, at: Scope<'_>) -> Result<Truth, Ended> {
     proof! {
+        lemma_predicate(module_of(*w.module), *p);
         assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies #[trigger] formal::pred(
             f,
             predicate_of(*p),
@@ -1098,7 +1115,8 @@ fn pred_here(w: &Here<'_>, p: &Predicate, at: Scope<'_>) -> Result<Truth, Ended>
 /// What a test says.
 #[verus_spec(r =>
     requires
-        all_held(*w, predicate_parts(means::Predicate::Test(test_of(*p)))),
+        all_held(*w, one_term(term_of(p.test))),
+        all_held(*w, some_terms(terms_of(p.values))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -1132,7 +1150,7 @@ fn tested(w: &Here<'_>, p: &Test, at: Scope<'_>) -> Result<Truth, Ended> {
 /// What an open one says.
 #[verus_spec(r =>
     requires
-        all_held(*w, predicate_parts(means::Predicate::Open(open_predicate_of(*open)))),
+        open.candidates matches Some(of) ==> all_held(*w, some_predicates(predicates_of(of))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -1142,7 +1160,7 @@ fn tested(w: &Here<'_>, p: &Test, at: Scope<'_>) -> Result<Truth, Ended> {
     decreases w.left, *open,
 )]
 fn open_pred(w: &Here<'_>, open: &Open<Predicate>, at: Scope<'_>) -> Result<Truth, Ended> {
-    proof! { broadcast use lemma_open_pred; }
+    proof! { broadcast use {lemma_open_pred, lemma_each_predicate}; }
     match &open.candidates {
         None => Ok(match w.env.valued(&open.id)? {
             Value::Bool(true) => Truth::True,

@@ -3,17 +3,19 @@
 use vstd::prelude::*;
 
 use opentide_semantics::formed::{
-    alert_parts, holds_part, part_holds, plan_well, predicate_well, term_well, well_formed,
+    aggregate_well, aggregates_well, alert_parts, alert_well, cap_terms, dedup_terms, holds_part,
+    maybe_terms, part_holds, plan_well, predicate_well, suppression_terms, term_well, well_formed,
 };
 use opentide_semantics::module as means;
 use opentide_semantics::part::{
     At, Part, Parts, Role, Way, aggregate_own, aggregate_parts, call_parts, each_argument,
-    each_case, each_pair, each_row, each_update, frame_terms, function_parts, key_terms, left_role,
-    maybe_predicate, one_predicate, one_term, order_terms, part_at, parts, plan, plan_parts,
-    plan_under, plans_under, predicate_parts, reach_terms, right_role, set_terms, some_predicates,
-    some_steps, some_terms, term_parts, until_parts,
+    each_case, each_order, each_pair, each_row, each_update, frame_terms, function_parts,
+    key_terms, left_role, maybe_predicate, one_predicate, one_term, order_terms, part_at, parts,
+    plan, plan_parts, plan_under, plans_under, predicate_parts, reach_terms, right_role, set_terms,
+    some_predicates, some_steps, some_terms, term_parts, until_parts,
 };
 use opentide_semantics::provenance::lemma_part_at;
+use opentide_semantics::value::Text;
 
 use crate::module::*;
 use crate::scope::Here;
@@ -49,9 +51,8 @@ proof fn lemma_deeper(m: means::Module, of: Part, i: int)
     } else {
         let rule = m.alert->0;
         let (k, way) = choose|k: int, way: Way|
-            0 <= k < alert_parts(rule).len() && #[trigger] part_at(alert_parts(rule)[k].0, way) == Some(
-                of,
-            );
+            0 <= k < alert_parts(rule).len() && #[trigger] part_at(alert_parts(rule)[k].0, way)
+                == Some(of);
         lemma_part_at(alert_parts(rule)[k].0, way, i as nat);
         assert(part_at(alert_parts(rule)[k].0, way.push(i as nat)) == Some(parts(of)[i].0));
     }
@@ -171,13 +172,7 @@ pub broadcast proof fn lemma_each_plan(m: means::Module, xs: Vec<Plan>, roles: S
     ensures
         are_parts(m, plan(plan_of(#[trigger] xs@[i]))),
 {
-    lemma_one(
-        m,
-        plans_under(plans_of(xs), roles),
-        i,
-        Part::Plan(plan_of(xs@[i])),
-        Seq::empty(),
-    );
+    lemma_one(m, plans_under(plans_of(xs), roles), i, Part::Plan(plan_of(xs@[i])), Seq::empty());
 }
 
 /// The term of each column.
@@ -442,7 +437,14 @@ proof fn lemma_group(m: means::Module, p: Plan)
         plan_opened(m, p),
 {
     if let Plan::Group { input: in_plan, keys, aggs, on_empty, .. } = p {
-        let input = if keyed_of(keys).terms.len() == 0 && (match on_empty { Some(v) => Some(chosen(v)), None => None }) != Some(means::Choice::Set(opentide_semantics::words::OnEmpty::None)) { plan_under(plan_of(*in_plan), Role::Optional) } else { plan(plan_of(*in_plan)) };
+        let input = if keyed_of(keys).terms.len() == 0 && (match on_empty {
+            Some(v) => Some(chosen(v)),
+            None => None,
+        }) != Some(means::Choice::Set(opentide_semantics::words::OnEmpty::None)) {
+            plan_under(plan_of(*in_plan), Role::Optional)
+        } else {
+            plan(plan_of(*in_plan))
+        };
         let p0 = input;
         let p1 = some_terms(keyed_of(keys).terms);
         let p2 = aggregate_parts(aggregates_of(aggs));
@@ -467,8 +469,18 @@ proof fn lemma_window(m: means::Module, p: Plan)
         let p1 = some_terms(keyed_of(partition).terms);
         let p2 = order_terms(ordering_of(order));
         let p3 = frame_terms(frame_of(frame));
-        let p4 = maybe_predicate(match before { Some(v) => Some(predicate_of(v)), None => None });
-        let p5 = maybe_predicate(match after { Some(v) => Some(predicate_of(v)), None => None });
+        let p4 = maybe_predicate(
+            match before {
+                Some(v) => Some(predicate_of(v)),
+                None => None,
+            },
+        );
+        let p5 = maybe_predicate(
+            match after {
+                Some(v) => Some(predicate_of(v)),
+                None => None,
+            },
+        );
         let p6 = aggregate_parts(aggregates_of(aggs));
         lemma_both(m, p0 + p1 + p2 + p3 + p4 + p5, p6);
         lemma_both(m, p0 + p1 + p2 + p3 + p4, p5);
@@ -494,8 +506,18 @@ proof fn lemma_session(m: means::Module, p: Plan)
         let p1 = some_terms(keyed_of(partition).terms);
         let p2 = order_terms(ordering_of(order));
         let p3 = one_term(term_of(time));
-        let p4 = maybe_predicate(match starts { Some(v) => Some(predicate_of(v)), None => None });
-        let p5 = maybe_predicate(match ends { Some(v) => Some(predicate_of(v)), None => None });
+        let p4 = maybe_predicate(
+            match starts {
+                Some(v) => Some(predicate_of(v)),
+                None => None,
+            },
+        );
+        let p5 = maybe_predicate(
+            match ends {
+                Some(v) => Some(predicate_of(v)),
+                None => None,
+            },
+        );
         lemma_both(m, p0 + p1 + p2 + p3 + p4, p5);
         lemma_both(m, p0 + p1 + p2 + p3, p4);
         lemma_both(m, p0 + p1 + p2, p3);
@@ -566,7 +588,10 @@ proof fn lemma_sequence(m: means::Module, p: Plan)
         plan_opened(m, p),
 {
     if let Plan::Sequence { steps, order, until, .. } = p {
-        let of = match until { Some(v) => Some(until_of(v)), None => None };
+        let of = match until {
+            Some(v) => Some(until_of(v)),
+            None => None,
+        };
         let (p0, p1, p2) = (
             some_steps(steps_of(steps)),
             order_terms(ordering_of(order)),
@@ -758,7 +783,10 @@ pub open spec fn term_opened(m: means::Module, x: Term) -> bool {
             &&& are_parts(m, set_terms(columns_of(params)))
         },
         Term::Opaque(call) => are_parts(m, call_parts(opaque_of(call))),
-        Term::Open(open) => are_parts(m, term_parts(means::Term::Open(open_term_of(open)))),
+        Term::Open(open) => open.candidates matches Some(of) ==> are_parts(
+            m,
+            some_terms(terms_of(of)),
+        ),
         _ => true,
     }
 }
@@ -775,6 +803,12 @@ pub proof fn lemma_term(m: means::Module, x: Term)
     broadcast use {lemma_both, lemma_plan_held};
 
     lemma_opened(m, Part::Term(term_of(x)), Seq::empty());
+    if let Term::Open(open) = x {
+        assert(term_parts(term_of(x)) == match open_term_of(open).candidates {
+            Some(of) => some_terms(of),
+            None => Seq::empty(),
+        });
+    }
 }
 
 /// What a predicate holds is held.
@@ -788,10 +822,13 @@ pub open spec fn predicate_opened(m: means::Module, p: Predicate) -> bool {
             &&& are_parts(m, one_term(term_of(x)))
             &&& are_parts(m, one_predicate(predicate_of(*p)))
         },
-        Predicate::Test(t) => are_parts(m, predicate_parts(means::Predicate::Test(test_of(t)))),
-        Predicate::Open(open) => are_parts(
+        Predicate::Test(t) => {
+            &&& are_parts(m, one_term(term_of(t.test)))
+            &&& are_parts(m, some_terms(terms_of(t.values)))
+        },
+        Predicate::Open(open) => open.candidates matches Some(of) ==> are_parts(
             m,
-            predicate_parts(means::Predicate::Open(open_predicate_of(open))),
+            some_predicates(predicates_of(of)),
         ),
     }
 }
@@ -808,6 +845,20 @@ pub proof fn lemma_predicate(m: means::Module, p: Predicate)
     broadcast use lemma_both;
 
     lemma_opened(m, Part::Predicate(predicate_of(p)), Seq::empty());
+    match p {
+        Predicate::Test(t) => {
+            let of = test_of(t);
+            assert(predicate_of(p) == means::Predicate::Test(of));
+            assert(of.test == term_of(t.test) && of.values == terms_of(t.values));
+        },
+        Predicate::Open(open) => {
+            assert(predicate_parts(predicate_of(p)) == match open_predicate_of(open).candidates {
+                Some(of) => some_predicates(of),
+                None => Seq::empty(),
+            });
+        },
+        _ => {},
+    }
 }
 
 /// What an aggregate reads is held.
@@ -836,6 +887,115 @@ pub proof fn lemma_aggregate(m: means::Module, a: Aggregate)
             Part::Predicate(predicate_of(p)),
             Seq::empty(),
         );
+    }
+}
+
+/// The terms of an order are held, whichever candidate it is.
+pub open spec fn order_opened(m: means::Module, order: Choice<Vec<OrderKey>>) -> bool {
+    match order {
+        Choice::Set(keys) => are_parts(m, key_terms(order_of(keys))),
+        Choice::Open(open) => open.candidates matches Some(all) ==> forall|i: int|
+            0 <= i < all@.len() ==> are_parts(m, key_terms(order_of(#[trigger] all@[i]))),
+    }
+}
+
+/// An order opened.
+#[verifier::spinoff_prover]
+pub proof fn lemma_order(m: means::Module, order: Choice<Vec<OrderKey>>)
+    requires
+        are_parts(m, order_terms(ordering_of(order))),
+    ensures
+        order_opened(m, order),
+{
+    if let Choice::Open(open) = order {
+        if let Some(all) = open.candidates {
+            let each = each_order(orders_of(all));
+            assert(open_ordering_of(open).candidates == Some(orders_of(all)));
+            assert(ordering_of(order) == means::Choice::Open(open_ordering_of(open)));
+            assert forall|i: int| 0 <= i < all@.len() implies are_parts(
+                m,
+                key_terms(order_of(#[trigger] all@[i])),
+            ) by {
+                lemma_flat(m, each, i);
+                assert(each[i] == key_terms(order_of(all@[i])));
+            }
+        }
+    }
+}
+
+/// Each of some aggregates has what it needs. One that a `group` takes, a
+/// `window` takes too.
+pub proof fn lemma_aggregate_well(of: Vec<Aggregate>, in_window: bool, i: int)
+    requires
+        aggregates_well(aggregates_of(of), in_window),
+        0 <= i < of@.len(),
+    ensures
+        aggregate_well(aggregate_of(of@[i]), true),
+{
+    reveal(aggregates_well);
+    assert(aggregates_of(of)[i] == aggregate_of(of@[i]));
+}
+
+/// A named plan is held.
+pub proof fn lemma_named(m: means::Module, name: Text)
+    requires
+        well_formed(m),
+        m.plans.contains_key(name),
+    ensures
+        are_parts(m, plan(m.plans[name])),
+{
+    reveal(are_parts);
+    let place = At { plan: name, way: Seq::empty() };
+    assert(opentide_semantics::part::at(m, place) == Some(Part::Plan(m.plans[name])));
+}
+
+/// What the alert level reads is held, each by its name.
+pub open spec fn alert_opened(m: means::Module, rule: Alert) -> bool {
+    &&& are_parts(m, some_terms(terms_of(rule.group_by)))
+    &&& rule.cap matches Some(cap) ==> (cap.order matches Some(order) ==> are_parts(
+        m,
+        order_terms(ordering_of(order)),
+    ))
+    &&& are_parts(m, dedup_terms(alert_of(rule).dedup))
+    &&& rule.consumes matches Some(of) ==> are_parts(m, some_terms(terms_of(of)))
+    &&& rule.suppression matches Some(of) ==> are_parts(m, some_terms(terms_of(of.1.terms)))
+    &&& are_parts(m, set_terms(columns_of(rule.payload)))
+}
+
+/// The alert level opened.
+#[verifier::spinoff_prover]
+pub proof fn lemma_alert(m: means::Module, rule: Alert)
+    requires
+        well_formed(m),
+        m.alert == Some(alert_of(rule)),
+    ensures
+        alert_opened(m, rule),
+        alert_well(m, alert_of(rule)),
+{
+    let of = alert_of(rule);
+    let all = alert_parts(of);
+    assert(are_parts(m, all)) by {
+        reveal(are_parts);
+        assert forall|i: int| 0 <= i < all.len() implies holds_part(m, (#[trigger] all[i]).0) by {
+            assert(part_at(all[i].0, Seq::empty()) == Some(all[i].0));
+        }
+    }
+    let p0 = some_terms(of.group_by);
+    let p1 = cap_terms(of.cap);
+    let p2 = dedup_terms(of.dedup);
+    let p3 = maybe_terms(of.consumes);
+    let p4 = suppression_terms(of.suppression);
+    assert(all == p0 + p1 + p2 + p3 + p4 + set_terms(of.payload));
+    lemma_both(m, p0 + p1 + p2 + p3 + p4, set_terms(of.payload));
+    lemma_both(m, p0 + p1 + p2 + p3, p4);
+    lemma_both(m, p0 + p1 + p2, p3);
+    lemma_both(m, p0 + p1, p2);
+    lemma_both(m, p0, p1);
+    if let Some(cap) = rule.cap {
+        assert(of.cap == Some(cap_of(cap)));
+    }
+    if let Some(by) = rule.suppression {
+        assert(of.suppression matches Some(o) && o.1 == keyed_of(by.1));
     }
 }
 
