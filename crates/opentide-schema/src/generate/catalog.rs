@@ -24,7 +24,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::json::{Json, Object};
-use super::schema::{Sources, revision_model_schema, unrecomposed_revision_schema};
+use super::schema::{Sources, root_required, unrecomposed_revision_schema};
 use super::workspace::{CORE_OBJECT_TYPES, identifiers_for_families};
 use crate::keys;
 use crate::objects::fields::model_schema;
@@ -200,40 +200,26 @@ pub fn fields_catalog(version: &str, sources: &Sources) -> Json {
 /// name the same fields (`lsp_catalog.recommended_fields`). Sorted; empty for
 /// an identifier that names no revision.
 ///
-/// The fields are read from the model schema with the family's root keys
-/// added (`RootExtras`), which is where the editor schema's `required`
-/// differs from the model's; the vocabularies play no part.
+/// The editor schema's `required` differs from the model's only at the root,
+/// by the keys the family adds (`root_required`), all of them fields of the
+/// model, so these are the added keys the model does not require. Read off
+/// the model as it is: an editor asks on every keystroke, and the first
+/// answer is part of a first diagnostic.
 pub fn recommended_fields(identifier: &str) -> Vec<String> {
-    // A pure function of a revision's model, and an editor asks for it on
-    // every keystroke: made once for each identifier.
-    static KNOWN: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>,
-    > = std::sync::OnceLock::new();
-    let known = KNOWN.get_or_init(Default::default);
-    if let Ok(known) = known.lock()
-        && let Some(found) = known.get(identifier)
-    {
-        return found.clone();
-    }
-    let found = recommended_fields_of(identifier);
-    if let Ok(mut known) = known.lock() {
-        known.insert(identifier.to_owned(), found.clone());
-    }
-    found
-}
-
-fn recommended_fields_of(identifier: &str) -> Vec<String> {
-    use schemars::transform::Transform as _;
-    let Some(mut schema) = revision_model_schema(identifier) else {
+    let Some(model) = model_schema(identifier) else {
         return Vec::new();
     };
-    let facts = Facts::of(schema.as_value());
     let family = identifier.split("::").next().unwrap_or_default();
-    super::schema::RootExtras { family }.transform(&mut schema);
-    let mut found: Vec<String> = flatten(schema.as_value(), identifier, &facts)
-        .into_iter()
-        .filter(|row| matches!(row.node.get("recommended"), Some(Json::Bool(true))))
-        .map(|row| row.path)
+    let requires = |key: &str| {
+        model
+            .get("required")
+            .and_then(Value::as_array)
+            .is_some_and(|keys| keys.iter().any(|required| required == key))
+    };
+    let mut found: Vec<String> = root_required(family)
+        .iter()
+        .filter(|&&key| !requires(key))
+        .map(|&key| key.to_owned())
         .collect();
     found.sort();
     found

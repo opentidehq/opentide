@@ -104,7 +104,6 @@ pub const NOT_DRIVEN: &[(&str, &str)] = &[
     ("Panic", "debug-only (`cfg(fuzzing)`)"),
     ("Stats", "debug-only (`cfg(fuzzing)`)"),
     ("Hold", "debug-only (`cfg(fuzzing)`)"),
-    ("Catalogs", "debug-only (`cfg(fuzzing)`)"),
     ("Sleep", "debug-only (`cfg(fuzzing)`)"),
 ];
 
