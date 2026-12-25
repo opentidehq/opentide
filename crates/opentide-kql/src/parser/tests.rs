@@ -1721,7 +1721,7 @@ fn a_function_takes_a_piped_table_in_parentheses() {
 }
 
 /// Kusto's three levels of comparisons, each used once, and the `*` of each
-/// (#5346). Verdicts of Kusto.Language 12.4.1.
+/// (#5346). Verdicts are Microsoft's own parser's.
 #[test]
 fn comparisons_have_three_levels() {
     for good in [
