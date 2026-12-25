@@ -623,7 +623,7 @@ impl Lowering<'_, '_> {
             "timestamp.as_unix_seconds" => {
                 let (of, zone) = match args.as_slice() {
                     [(_, of)] => (of, "UTC".to_owned()),
-                    [(_, of), (_, z)] => (of, string_of(z)?),
+                    [(_, of), (_, z)] => (of, zone_of(&string_of(z)?)?),
                     _ => return None,
                 };
                 let of = self.value(of, ctx, depth + 1);
@@ -662,7 +662,7 @@ impl Lowering<'_, '_> {
             None
         };
         let zone = match rest.next() {
-            Some(zone) => zone?,
+            Some(zone) => zone_of(&zone?)?,
             None => "UTC".to_owned(),
         };
         let of = self.value(&of.1, ctx, depth + 1);
@@ -702,9 +702,7 @@ impl Lowering<'_, '_> {
                 "MONTH" => written("%Y-%m"),
                 // The Sunday its week starts on, by the zone's own calendar.
                 "WEEK" => {
-                    if !matches!(zone.as_str(), "UTC" | "GMT") {
-                        return None;
-                    }
+                    crate::zone::ahead(&zone)?;
                     let day = Term::constant(Constant::Duration(Duration::seconds(86_400)));
                     let days =
                         call_of("modulo", vec![part("weekday"), int(7)]).with("result", "truncate");
@@ -739,7 +737,31 @@ impl crate::form::Value for Half {
     }
 }
 
+/// A time zone as the MIR writes it: a name of the IANA database, or an offset
+/// from UTC, `(+|-)H[H][:M[M]]`. Google says that `EST` and `PST` are none
+/// (<https://cloud.google.com/chronicle/docs/yara-l/functions>).
+fn zone_of(written: &str) -> Option<String> {
+    let named = crate::zone::is_name(written) && written != "EST";
+    crate::zone::offset(written).or_else(|| named.then(|| written.to_owned()))
+}
+
 /// A window's duration.
 pub(super) fn duration(seconds: i64) -> Duration {
     Duration::seconds(seconds)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::zone_of;
+
+    #[test]
+    fn a_zone_is_written_as_the_mir_has_it() {
+        assert_eq!(zone_of("-8").as_deref(), Some("-08:00"));
+        assert_eq!(zone_of("+5:30").as_deref(), Some("+05:30"));
+        assert_eq!(zone_of("GMT").as_deref(), Some("GMT"));
+        assert_eq!(zone_of("Europe/London").as_deref(), Some("Europe/London"));
+        for of in ["PST", "EST", "GMT-8", ""] {
+            assert_eq!(zone_of(of), None, "{of}");
+        }
+    }
 }

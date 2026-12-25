@@ -9,7 +9,9 @@ use opentide_s1ql::{SyntaxKind, SyntaxToken, ast};
 use crate::form::{
     Agg, Aggregate, Choice, From, Keys, Limit, Op, Order, Plan, Predicate, Term, Why,
 };
-use crate::words::{Case, Dir, JoinKind, ListKey, MissingKey, OnEmpty, Place, Truth, Wildcards};
+use crate::words::{
+    As, Case, Dir, JoinKind, ListKey, MissingKey, OnEmpty, Place, Truth, Wildcards,
+};
 
 use super::compare::{Cmp, Subject};
 use super::expr::{Kind, Lower, Scope, field_name, spanned, strip};
@@ -593,14 +595,16 @@ impl Lower<'_> {
             }
             Match::Anycase => {
                 let case = self.folding(false);
-                Predicate::test(held, Op::Eq(Some(case)), vec![value], Truth::False)
+                let test = Predicate::test(held, Op::Eq(Some(case)), vec![value], Truth::False);
+                return self.number_as_text(test, is_string, at);
             }
             Match::Wildcard => {
                 // The pattern is the table's: `%` and `_`.
                 let why = self.session.profile.unknown("wildcard-key-case");
                 let case = Choice::open(&why, Case::Exact, Case::Ascii);
                 let op = Op::Glob(case, Wildcards::Sql);
-                Predicate::test(value, op, vec![held], Truth::False)
+                let test = Predicate::test(value, op, vec![held], Truth::False);
+                return self.number_as_text(test, is_string, at);
             }
             Match::Cidr => Predicate::test(value, Op::Cidr, vec![held], Truth::False),
         };
@@ -611,6 +615,19 @@ impl Lower<'_> {
             test.both_missing(Truth::True)
         };
         self.pred_at(test, at)
+    }
+
+    /// A test of a key's text, where the event may have a number: whether that
+    /// is matched by its digits, or by nothing, no page says. Null matches null.
+    fn number_as_text(&mut self, test: Predicate, is_string: bool, at: ByteSpan) -> Predicate {
+        let strict = test.both_missing(Truth::True);
+        if is_string {
+            return self.pred_at(strict, at);
+        }
+        let why = self.session.profile.unknown("lookup-key-type");
+        let loose = self.pred_at(strict.again().converted(As::Str), at);
+        let strict = self.pred_at(strict, at);
+        self.pred_at(Predicate::open(&why, strict, loose), at)
     }
 
     /// The range with the longest prefix comes first.

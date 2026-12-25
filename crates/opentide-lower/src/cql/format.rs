@@ -292,10 +292,8 @@ impl Lowerer<'_> {
         if written.is_none() && call.get("timezone").is_some() {
             return None;
         }
-        let zone = match written.as_deref() {
-            None | Some("Z") => "UTC",
-            Some(zone) => zone,
-        };
+        let zone = super::values::zone_of(written.as_deref().unwrap_or("UTC"))?;
+        let zone = zone.as_str();
         let time = self.moment(call, cols)?;
         let mut parts = Vec::new();
         let mut layout = String::new();
