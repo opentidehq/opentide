@@ -96,13 +96,18 @@ fn any_case() -> Choice<Case> {
     Choice::of(Case::Ascii)
 }
 
+/// A field that matches a value with wildcards.
+fn glob(of: Term, value: Term) -> Predicate {
+    is(of, Op::Glob(any_case(), Wildcards::Star), value)
+}
+
 /// A field that equals a value of a search.
 fn equal(of: Term, value: &Value) -> Predicate {
     match value {
         Value::Number(n) => is(of, Op::Eq(Some(any_case())), n.again()).converted(As::Auto),
         Value::Text(t) => is(of, Op::Eq(Some(any_case())), Term::text(t)).converted(As::Str),
         Value::Glob(g) if g == "*" => Predicate::present(of),
-        Value::Glob(g) => is(of, Op::Glob(any_case(), Wildcards::Star), Term::text(g)),
+        Value::Glob(g) => glob(of, Term::text(g)),
         Value::Network(net) => Predicate::some_of(vec![
             is(of.again(), Op::Cidr, Term::text(net)),
             is(of, Op::Eq(Some(any_case())), Term::text(net)).converted(As::Str),
@@ -113,9 +118,7 @@ fn equal(of: Term, value: &Value) -> Predicate {
 /// A field no value of which equals one of a search, and which has one.
 fn unequal(of: Term, value: &Value) -> Predicate {
     match value {
-        Value::Glob(g) if g == "*" => {
-            is(of, Op::Glob(any_case(), Wildcards::Star), Term::text(g)).negated()
-        }
+        Value::Glob(g) if g == "*" => glob(of, Term::text(g)).negated(),
         Value::Network(_) => Predicate::all(vec![
             Predicate::present(of.again()),
             Predicate::not(Predicate::settle(equal(of, value))),
@@ -192,6 +195,10 @@ impl Lowering<'_> {
             K::CASE_CLAUSE => self.words(&Self::inside(of), table, false, Case::Exact),
             _ => {
                 let written = text(of);
+                if matches!(written.as_str(), "TERM()" | "CASE()") {
+                    // As `TERM( )` and `""`, it asks nothing (measured).
+                    return Predicate::literal(Truth::True);
+                }
                 let word = quoted(&written).map_or(written.as_str(), |(inside, _)| inside);
                 let word = word.replace("\\\"", "\"").replace("\\\\", "\\");
                 self.words(&word, table, false, Case::Ascii)
@@ -228,7 +235,8 @@ impl Lowering<'_> {
             name.same_answer = Some(crate::words::Repeats::Always);
             return self.unsure(name);
         }
-        if start && end {
+        // White space alone is no word, and is looked for as it is (measured).
+        if start && end || inner.chars().all(char::is_whitespace) {
             return is(
                 table.read("_raw"),
                 Op::Contains(Choice::of(case)),
@@ -422,7 +430,7 @@ impl Lowering<'_> {
             let value = || Term::param(&param);
             let hit = Predicate::some_of(vec![
                 Predicate::not(Predicate::present(here.again())),
-                is(value(), Op::Glob(any_case(), Wildcards::Star), safe),
+                glob(value(), safe),
                 Predicate::all(vec![
                     is(
                         here.again(),
