@@ -4799,9 +4799,19 @@ configurations:
         );
     }
 
+    /// An entry of `exclusions.toml` for rule `U1`, matching `is`.
+    fn shared(name: &str, expires: &str, is: &str) -> String {
+        format!(
+            "[[exclusions]]\nname = \"{name}\"\nreason = \"r\"\nowner = \"o\"\n\
+             expires = {expires}\n[exclusions.conditions]\nrules = [\"{U1}\"]\n\
+             [[exclusions.match.sentinel]]\nfield = \"A\"\nis = \"{is}\"\n"
+        )
+    }
+
     /// A base whose head commit is of 2020-01-01: the rule with `a` (expires
-    /// 2999-01-01) and `b` (2999-01-02), at a path the rule has moved from,
-    /// and no `exclusions.toml`.
+    /// 2999-01-01), `b` (2999-01-02) and `w` (2999-01-01), at a path the rule
+    /// has moved from, and an `exclusions.toml` with `shared` and `wide`
+    /// (both 2999-01-01).
     #[derive(Debug)]
     struct Old;
 
@@ -4810,14 +4820,24 @@ configurations:
             jiff::civil::date(2020, 1, 1)
         }
 
-        fn file(&self, _: &Path) -> Committed {
-            Committed::Absent
+        fn file(&self, path: &Path) -> Committed {
+            if !path.ends_with("exclusions.toml") {
+                return Committed::Absent;
+            }
+            // Laid out unlike the workspace's: only what it says is compared.
+            let text = [
+                shared("shared", "2999-01-01", "b"),
+                shared("wide", "2999-01-01", "b"),
+            ]
+            .join("\n# base\n\n");
+            Committed::Text(text)
         }
 
         fn holding(&self, _: &str) -> Vec<String> {
             let entries = [
                 entry("a", "        expires: 2999-01-01\n"),
                 entry("b", "        expires: 2999-01-02\n"),
+                entry("w", "        expires: 2999-01-01\n"),
             ]
             .concat();
             vec![format!(
@@ -4831,8 +4851,9 @@ configurations:
         Some(Box::new(Old))
     }
 
-    /// Only an `expires` that is added or changed against the base is checked,
-    /// against the head commit's date, as an error.
+    /// Only the `expires` of an entry that is added or changed against the base
+    /// is checked, against the head commit's date, as an error: a wider
+    /// `match` with the same `expires` is a change.
     #[test]
     fn only_an_added_or_changed_lifetime_is_checked_against_the_head_date() {
         let entries = [
@@ -4844,16 +4865,19 @@ configurations:
             entry("c", "        expires: 2021-01-01\n"),
             // Added, and within a year of the head commit.
             entry("d", "        expires: 2020-12-31\n"),
+            // Changed: the same `expires`, a wider `match`.
+            entry("w", "        expires: 2999-01-01\n").replace("is: b", "is: [b, c]"),
         ]
         .concat();
         let fs = excluding("sentinel", &entries);
         fs.write(
             "/ws/.opentide/configurations/exclusions.toml",
-            format!(
-                "[[exclusions]]\nname = \"shared\"\nreason = \"r\"\nowner = \"o\"\n\
-                 expires = 2999-01-01\n[exclusions.conditions]\nrules = [\"{U1}\"]\n\
-                 [[exclusions.match.sentinel]]\nfield = \"A\"\nis = \"b\"\n"
-            ),
+            [
+                shared("shared", "2999-01-01", "b"),
+                shared("wide", "2999-01-01", "c"),
+                shared("new", "2999-01-01", "d"),
+            ]
+            .concat(),
         );
         let mut workspace = open(&fs);
         workspace.set_read_base(Some(old_base));
@@ -4867,9 +4891,11 @@ configurations:
             .map(|d| (d.message.clone(), d.severity))
             .collect();
         let expected: Vec<(String, Severity)> = [
-            ("shared", "2999-01-01"),
+            ("wide", "2999-01-01"),
+            ("new", "2999-01-01"),
             ("b", "2999-01-03"),
             ("c", "2021-01-01"),
+            ("w", "2999-01-01"),
         ]
         .into_iter()
         .map(|(name, expires)| {

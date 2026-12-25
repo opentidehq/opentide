@@ -1,3 +1,5 @@
 - **`exclusion_lifetime` checks only the entries you add or change** ([#5015](https://github.com/opentidehq/opentide/issues/5015)). `opentide validate` and the language server compare each entry with the merge base with the default branch, so an `expires` already merged is no longer an error.
+  - Any change to an entry counts, a wider `match` included, not only a new `expires`.
+  - On a push to the default branch, entries are compared with the commit the branch held before the push.
   - With no base to compare with (no git checkout, no default branch, or a shallow clone without the merge base), every entry is compared with today's date, and the finding is a warning. In CI, check out the full history to get the error.
   - The standalone `opentide-lsp` now counts from the head commit's date, as `opentide lsp start` does.

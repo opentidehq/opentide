@@ -17,7 +17,11 @@
 //! This module and [`crate::plan::state_id`] are the crate's only reads: the
 //! repository's objects, through gix, and the CI event file.
 
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use gix_error::ErrorExt as _;
 use gix_error::bstr::{BStr, ByteSlice as _};
@@ -1507,15 +1511,21 @@ pub fn lifetime_base(workspace: &Path) -> Option<Box<dyn BaseRevision>> {
     base_revision(workspace, &|name| std::env::var(name).ok())
 }
 
-/// The merge base of HEAD with the default branch: the one the CI (or
-/// `OPENTIDE_DEFAULT_BRANCH`) names, else `origin/HEAD`'s, else the first of
-/// [`DEFAULT_BRANCH_NAMES`]; its copy on `origin` before the local one. `None`
-/// without a checkout or a commit, without such a branch, and where the
-/// history does not reach the merge base (a shallow clone).
+/// The commit `exclusion_lifetime` compares HEAD with: the merge base with the
+/// default branch, the one the CI (or `OPENTIDE_DEFAULT_BRANCH`) names, else
+/// `origin/HEAD`'s, else the first of [`DEFAULT_BRANCH_NAMES`], its copy on
+/// `origin` before the local one. Where that merge base is HEAD itself and the
+/// run is a push, it is the commit the branch held before the push, when the
+/// run names it (as [`changed_paths_noted`] reads it). `None` without a
+/// checkout or a commit, without such a branch, and where the history does not
+/// reach the merge base (a shallow clone).
+///
+/// The base of a commit is kept and shared: each call reads HEAD and the
+/// default branch again, and a new base is read when either moved.
 pub fn base_revision(workspace: &Path, env: Env<'_>) -> Option<Box<dyn BaseRevision>> {
     let os = os_env(env);
     let (top, git_dir) = discover_with(workspace, &os)?;
-    let repo = open_at(&top, git_dir.clone()).ok()?;
+    let repo = opened(&top, &git_dir)?;
     let head = head_commit(&repo)?;
     let names: Vec<String> = match default_branch(ci(env), env) {
         Some(name) => vec![name],
@@ -1529,18 +1539,87 @@ pub fn base_revision(workspace: &Path, env: Env<'_>) -> Option<Box<dyn BaseRevis
         .map(|name| format!("origin/{name}"))
         .chain(names.iter().cloned())
         .find_map(|name| commit_id(&repo, &name))?;
-    let base = merge_base(&repo, head, target)?;
-    let head_date = head_date(workspace, env)?;
-    let top = dunce::canonicalize(&top).unwrap_or(top);
+    let before = pushed_before(&repo, env);
+    let real_top = dunce::canonicalize(&top).unwrap_or_else(|_| top.clone());
     let root = dunce::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
-    let prefix = slashed(root.strip_prefix(&top).unwrap_or(Path::new("")));
-    Some(Box::new(DefaultBase {
-        git_dir,
-        top,
+    let prefix = slashed(root.strip_prefix(&real_top).unwrap_or(Path::new("")));
+    let key = BaseKey {
+        git_dir: git_dir.clone(),
         prefix,
+        head,
+        target,
+        before,
+    };
+    let mut kept = BASES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(base) = kept.iter().find(|base| base.key == key) {
+        return Some(Box::new(Kept(Arc::clone(base))));
+    }
+    let merged = merge_base(&repo, head, target)?;
+    let base = before.filter(|_| merged == head).unwrap_or(merged);
+    let seconds = repo.seconds(head);
+    let at = jiff::Timestamp::from_second(seconds).ok()?;
+    if seconds <= 0 {
+        return None;
+    }
+    let base = Arc::new(DefaultBase {
+        git_dir,
+        opened_at: top,
+        top: real_top,
         base,
-        head_date,
-    }))
+        head_date: crate::exclusions::day(at),
+        files: Mutex::default(),
+        rules: OnceLock::new(),
+        key,
+    });
+    // One per workspace: the commits before it are not asked for again.
+    kept.retain(|other| {
+        (&other.key.git_dir, &other.key.prefix) != (&base.key.git_dir, &base.key.prefix)
+    });
+    kept.push(Arc::clone(&base));
+    Some(Box::new(Kept(base)))
+}
+
+/// The commit a push's branch held before it, when the run is a push and
+/// names one the checkout holds.
+fn pushed_before(repo: &Repo, env: Env<'_>) -> Option<ObjectId> {
+    if diff_source(env) != DiffSource::Push {
+        return None;
+    }
+    // A wrong `OPENTIDE_PUSH_BASE` is the diff's error to report.
+    if let Ok(Some(base)) = push_base_override(repo, env) {
+        return Some(base);
+    }
+    let before = match ci(env) {
+        Ci::GitHub => github_push_before(repo, env),
+        Ci::GitLab => gitlab_push_before(repo, env),
+        Ci::Azure | Ci::Local => return None,
+    };
+    match before {
+        PushBefore::Commit(before) => commit_id(repo, &before),
+        PushBefore::Created | PushBefore::Unknown(_) => None,
+    }
+}
+
+thread_local! {
+    /// The repository this thread last read a base from. Its handles stay on
+    /// one thread, so each thread opens its own, once.
+    static OPENED: RefCell<Option<(PathBuf, Rc<Repo>)>> = const { RefCell::new(None) };
+}
+
+/// The repository at `top` whose git directory is `git_dir`, opened once.
+fn opened(top: &Path, git_dir: &Path) -> Option<Rc<Repo>> {
+    OPENED.with_borrow_mut(|kept| {
+        if let Some((at, repo)) = kept
+            && at == git_dir
+        {
+            return Some(Rc::clone(repo));
+        }
+        let repo = Rc::new(open_at(top, git_dir.to_path_buf()).ok()?);
+        *kept = Some((git_dir.to_path_buf(), Rc::clone(&repo)));
+        Some(repo)
+    })
 }
 
 /// A relative path as git names it.
@@ -1551,54 +1630,51 @@ fn slashed(path: &Path) -> String {
         .join("/")
 }
 
-/// [`base_revision`]'s base commit, read on demand.
-struct DefaultBase {
-    /// The checkout's git directory. The repository is opened for each read:
-    /// its handles stay on one thread.
+/// What a [`DefaultBase`] is the base of. A commit's content never changes, so
+/// two runs that read the same key share one.
+#[derive(Debug, PartialEq, Eq)]
+struct BaseKey {
     git_dir: PathBuf,
-    /// The checkout's top level, canonical.
-    top: PathBuf,
-    /// The workspace below it, as git names it; empty for the top level.
+    /// The workspace below the top level, as git names it; empty for the top.
     prefix: String,
-    base: ObjectId,
-    head_date: jiff::civil::Date,
+    head: ObjectId,
+    /// The default branch's commit.
+    target: ObjectId,
+    /// [`pushed_before`].
+    before: Option<ObjectId>,
 }
 
-impl std::fmt::Debug for DefaultBase {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DefaultBase")
-            .field("base", &self.base)
-            .finish_non_exhaustive()
-    }
+/// The bases read last, one per workspace.
+static BASES: Mutex<Vec<Arc<DefaultBase>>> = Mutex::new(Vec::new());
+
+/// The texts of the base's YAML files by each uuid they hold.
+type ByUuid = HashMap<String, Vec<Arc<str>>>;
+
+/// [`base_revision`]'s base commit, read on demand and kept.
+#[derive(Debug)]
+struct DefaultBase {
+    git_dir: PathBuf,
+    /// The checkout's top level, as discovered.
+    opened_at: PathBuf,
+    /// The checkout's top level, canonical.
+    top: PathBuf,
+    base: ObjectId,
+    head_date: jiff::civil::Date,
+    /// The files read so far, by their path from the top level.
+    files: Mutex<HashMap<String, Committed>>,
+    /// [`DefaultBase::scan`], read once.
+    rules: OnceLock<ByUuid>,
+    key: BaseKey,
 }
 
 impl DefaultBase {
-    fn open(&self) -> Result<Repo, GitError> {
-        open_at(&self.top, self.git_dir.clone())
-    }
-}
-
-impl BaseRevision for DefaultBase {
-    fn head_date(&self) -> jiff::civil::Date {
-        self.head_date
+    fn open(&self) -> Option<Rc<Repo>> {
+        opened(&self.opened_at, &self.git_dir)
     }
 
-    fn file(&self, path: &Path) -> Committed {
-        // The file may not be saved yet (an editor's new buffer): its folder
-        // is what is resolved then.
-        let real = dunce::canonicalize(path).ok().or_else(|| {
-            let folder = dunce::canonicalize(path.parent()?).ok()?;
-            Some(folder.join(path.file_name()?))
-        });
-        let Some(relative) = real
-            .as_deref()
-            .and_then(|real| real.strip_prefix(&self.top).ok())
-            .map(slashed)
-        else {
-            return Committed::Unknown;
-        };
-        let (folder, name) = relative.rsplit_once('/').unwrap_or(("", &relative));
-        let Ok(repo) = self.open() else {
+    fn read(&self, relative: &str) -> Committed {
+        let (folder, name) = relative.rsplit_once('/').unwrap_or(("", relative));
+        let Some(repo) = self.open() else {
             return Committed::Unknown;
         };
         let Ok(entries) = tree_entries(&repo, self.base, folder) else {
@@ -1613,37 +1689,105 @@ impl BaseRevision for DefaultBase {
         }
     }
 
-    fn holding(&self, needle: &str) -> Vec<String> {
-        let Ok(repo) = self.open() else {
-            return Vec::new();
-        };
-        let Ok(changes) = tree_changes(&repo, None, self.base) else {
-            return Vec::new();
-        };
-        let below = if self.prefix.is_empty() {
+    /// One pass over the YAML files of the workspace in the base; `None` when
+    /// the tree cannot be read, which is not kept.
+    fn scan(&self) -> Option<ByUuid> {
+        let repo = self.open()?;
+        let changes = tree_changes(&repo, None, self.base).ok()?;
+        let below = if self.key.prefix.is_empty() {
             String::new()
         } else {
-            format!("{}/", self.prefix)
+            format!("{}/", self.key.prefix)
         };
-        changes
-            .into_iter()
-            .filter_map(|change| match change {
-                gix_diff::tree::recorder::Change::Addition {
-                    entry_mode,
-                    path,
-                    oid,
-                    ..
-                } if entry_mode.is_blob() => {
-                    let path = String::from_utf8_lossy(&path).into_owned();
-                    let yaml = Path::new(&path)
-                        .extension()
-                        .is_some_and(|extension| extension == "yaml" || extension == "yml");
-                    (yaml && path.starts_with(&below)).then(|| blob_text(&repo, &oid).ok())?
-                }
-                _ => None,
-            })
-            .filter(|text| text.contains(needle))
-            .collect()
+        let mut found = ByUuid::new();
+        for change in changes {
+            let gix_diff::tree::recorder::Change::Addition {
+                entry_mode,
+                path,
+                oid,
+                ..
+            } = change
+            else {
+                continue;
+            };
+            let path = String::from_utf8_lossy(&path);
+            let yaml = Path::new(path.as_ref())
+                .extension()
+                .is_some_and(|extension| extension == "yaml" || extension == "yml");
+            if !(entry_mode.is_blob() && yaml && path.starts_with(&below)) {
+                continue;
+            }
+            let Ok(text) = blob_text(&repo, &oid) else {
+                continue;
+            };
+            let text: Arc<str> = text.into();
+            for uuid in uuids(&text) {
+                found.entry(uuid).or_default().push(Arc::clone(&text));
+            }
+        }
+        Some(found)
+    }
+}
+
+/// The uuids `text` writes, lower-cased, each once.
+fn uuids(text: &str) -> BTreeSet<String> {
+    text.split(|c: char| !(c.is_ascii_hexdigit() || c == '-'))
+        .filter(|word| word.len() == 36 && uuid::Uuid::try_parse(word).is_ok())
+        .map(str::to_ascii_lowercase)
+        .collect()
+}
+
+/// A kept [`DefaultBase`], as one run holds it.
+#[derive(Debug)]
+struct Kept(Arc<DefaultBase>);
+
+impl BaseRevision for Kept {
+    fn head_date(&self) -> jiff::civil::Date {
+        self.0.head_date
+    }
+
+    fn file(&self, path: &Path) -> Committed {
+        // The file may not be saved yet (an editor's new buffer): its folder
+        // is what is resolved then.
+        let real = dunce::canonicalize(path).ok().or_else(|| {
+            let folder = dunce::canonicalize(path.parent()?).ok()?;
+            Some(folder.join(path.file_name()?))
+        });
+        let Some(relative) = real
+            .as_deref()
+            .and_then(|real| real.strip_prefix(&self.0.top).ok())
+            .map(slashed)
+        else {
+            return Committed::Unknown;
+        };
+        let mut files = self
+            .0
+            .files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(read) = files.get(&relative) {
+            return read.clone();
+        }
+        let found = self.0.read(&relative);
+        // A read that failed is tried again.
+        if found != Committed::Unknown {
+            files.insert(relative, found.clone());
+        }
+        found
+    }
+
+    fn holding(&self, uuid: &str) -> Vec<String> {
+        let rules = match self.0.rules.get() {
+            Some(rules) => rules,
+            None => match self.0.scan() {
+                Some(rules) => self.0.rules.get_or_init(|| rules),
+                None => return Vec::new(),
+            },
+        };
+        rules
+            .get(&uuid.to_ascii_lowercase())
+            .map(|texts| texts.iter().map(|text| text.as_ref().to_owned()).collect())
+            .unwrap_or_default()
     }
 }
 

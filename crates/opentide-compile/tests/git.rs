@@ -3280,6 +3280,9 @@ fn the_lifetime_base_is_the_merge_base_with_the_default_branch() {
     assert!(git::base_revision(&root, &none).is_none(), "no commit");
     write(&root, "rules/a.yaml", "needle: one\n");
     write(&root, "rules/b.txt", "needle\n");
+    let named = format!("metadata:\n  uuid: \"{UUID}\"\n");
+    write(&root, "rules/named.yaml", &named);
+    write(&root, "rules/named.txt", &named);
     git_cmd(&root, &["add", "-A"]);
     git_cmd(&root, &["commit", "-q", "-m", "a"]);
     assert!(
@@ -3310,8 +3313,78 @@ fn the_lifetime_base_is_the_merge_base_with_the_default_branch() {
         base.file(root.parent().unwrap().join("e.yaml").as_path()),
         Committed::Unknown
     );
-    assert_eq!(base.holding("needle"), ["needle: one\n"]);
+    assert_eq!(base.holding(UUID), std::slice::from_ref(&named));
+    assert_eq!(base.holding(&UUID.to_uppercase()), [named]);
+    assert!(base.holding(&UUID.replace('a', "b")).is_empty());
     // A default branch the CI names, and the checkout does not hold.
     let named = |name: &str| (name == git::DEFAULT_BRANCH_ENV).then(|| "release".to_owned());
     assert!(git::base_revision(&root, &named).is_none());
+    // A kept base is not the next commit's: HEAD and the default branch are
+    // read on each call.
+    git_cmd(&root, &["switch", "-q", "main"]);
+    let base = git::base_revision(&root, &none).expect("main");
+    assert_eq!(
+        base.file(&root.join("rules/a.yaml")),
+        Committed::Text("needle: one\n".to_owned())
+    );
+    git_cmd(&root, &["merge", "-q", "--ff-only", "feature"]);
+    let base = git::base_revision(&root, &none).expect("main, moved");
+    assert_eq!(
+        base.file(&root.join("rules/a.yaml")),
+        Committed::Text("needle: two\n".to_owned())
+    );
+}
+
+const UUID: &str = "0a0a0a0a-1111-4222-8333-444444444444";
+
+/// On the default branch the merge base of a push is the pushed commit
+/// itself, so the base is the commit the branch held before the push.
+#[test]
+fn the_lifetime_base_of_a_push_to_the_default_branch_is_the_commit_before_it() {
+    use opentide_workspace::validate::Committed;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git_cmd(&root, &["init", "-q", "-b", "main"]);
+    write(&root, "a.yaml", "one\n");
+    let first = commit(&root, "one");
+    write(&root, "a.yaml", "two\n");
+    commit(&root, "two");
+    write(&root, "a.yaml", "three\n");
+    commit(&root, "three");
+
+    let event = root.join("event.json");
+    let held = |env: git::Env<'_>| {
+        git::base_revision(&root, env)
+            .expect("a base")
+            .file(&root.join("a.yaml"))
+    };
+    let github = |name: &str| match name {
+        "GITHUB_ACTIONS" => Some("true".to_owned()),
+        "GITHUB_EVENT_NAME" => Some("push".to_owned()),
+        "GITHUB_EVENT_PATH" => Some(event.display().to_string()),
+        _ => None,
+    };
+    let pushed = Committed::Text("three\n".to_owned());
+    let before = |sha: &str| {
+        std::fs::write(&event, format!("{{\"before\": \"{sha}\"}}")).unwrap();
+    };
+    before(&first);
+    assert_eq!(held(&github), Committed::Text("one\n".to_owned()));
+    // A new branch, or a commit the checkout does not hold: the merge base.
+    for unusable in ["0".repeat(40), "1".repeat(40)] {
+        before(&unusable);
+        assert_eq!(held(&github), pushed, "{unusable}");
+    }
+    let gitlab = |name: &str| match name {
+        "CI" => Some("true".to_owned()),
+        "CI_COMMIT_BEFORE_SHA" => Some(first.clone()),
+        _ => None,
+    };
+    assert_eq!(held(&gitlab), Committed::Text("one\n".to_owned()));
+    // A branch of its own keeps its merge base, whatever a push held before.
+    git_cmd(&root, &["switch", "-q", "-c", "feature"]);
+    write(&root, "a.yaml", "four\n");
+    commit(&root, "four");
+    before(&first);
+    assert_eq!(held(&github), pushed);
 }

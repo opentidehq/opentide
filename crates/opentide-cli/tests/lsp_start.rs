@@ -672,6 +672,14 @@ fn the_editor_counts_an_exclusions_lifetime_from_the_head_commit() {
     };
     let merged = entry("merged", "2999-01-01");
     std::fs::write(&rule, written(&merged)).unwrap();
+    std::fs::write(
+        root.join(".opentide/configurations/exclusions.toml"),
+        "[[exclusions]]\nname = \"shared\"\nreason = \"r\"\nowner = \"o\"\n\
+         expires = 2999-01-01\n[exclusions.conditions]\n\
+         rules = [\"00000000-0000-4000-8000-000000000000\"]\n\
+         [[exclusions.match.sentinel]]\nfield = \"Computer\"\nis = \"a\"\n",
+    )
+    .unwrap();
     for args in [
         &["init", "--quiet", "--initial-branch=main"][..],
         &["add", "."],
@@ -727,5 +735,6 @@ fn the_editor_counts_an_exclusions_lifetime_from_the_head_commit() {
     let stdout = String::from_utf8(validated.stdout).unwrap();
     assert!(stdout.contains(&message), "{stdout}");
     assert!(!stdout.contains("exclusion `merged` expires"), "{stdout}");
+    assert!(!stdout.contains("exclusion `shared` expires"), "{stdout}");
     drop(dir);
 }

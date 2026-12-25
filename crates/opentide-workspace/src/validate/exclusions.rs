@@ -236,7 +236,7 @@ impl Block<'_> {
     }
 
     /// What the dates say of `entry`, and a live entry nothing would compile.
-    fn dates(&mut self, entry: &Entry, context: &Context) {
+    fn dates(&mut self, entry: &Entry, written: &Json, context: &Context) {
         let Entry { index, exclusion } = entry;
         let (index, name) = (*index, &exclusion.name);
         let expires = exclusion.expires.as_deref().and_then(exclusion::date);
@@ -246,6 +246,7 @@ impl Block<'_> {
                 path: self.subject.path,
                 uuid: self.subject.uuid,
                 platform: self.platform,
+                entry: written,
             };
             let (today, days) = (context.today, settings.max_lifetime_days);
             let code = codes::EXCLUSION_LIFETIME;
@@ -560,7 +561,7 @@ pub(super) fn file_issues<'r>(
         );
         let expires = entry.expires.as_deref().and_then(exclusion::date);
         if let Some((expires, path)) = expires.zip(path.as_deref()) {
-            let at = Written::File { path };
+            let at = Written::File { path, entry };
             let (today, days) = (context.today, file.settings.max_lifetime_days);
             let code = codes::EXCLUSION_LIFETIME;
             match context.base.judge(at, name, expires, today, days) {
@@ -696,7 +697,12 @@ pub(super) fn issues(
                 );
             }
             found.tenants(entry, context);
-            found.dates(entry, context);
+            let written = json
+                .get("exclusions")
+                .and_then(Json::as_array)
+                .and_then(|entries| entries.get(entry.index))
+                .unwrap_or(&Json::Null);
+            found.dates(entry, written, context);
         }
         let enabled: Vec<(usize, &Exclusion)> = read
             .entries

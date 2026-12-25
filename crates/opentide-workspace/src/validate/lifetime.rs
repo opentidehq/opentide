@@ -1,5 +1,6 @@
-//! What `max_lifetime` bounds (exclusions, "Expiry"): an `expires` added or
-//! changed against the merge base with the default branch, compared with the
+//! What `max_lifetime` bounds (exclusions, "Expiry"): the `expires` of an entry
+//! added or changed against the base (the merge base with the default branch,
+//! or, for a push to it, the commit before the push), compared with the
 //! date of the head commit, as `exclusion_lifetime` (error). With no base to
 //! compare, every entry is held to it by the run's date, as a warning.
 //!
@@ -7,7 +8,7 @@
 //! ([`ReadBase`], `opentide-compile`'s `git::lifetime_base`). It is read only
 //! when an entry has an `expires` to judge.
 //!
-//! Verus: out of scope (rule 3): a comparison of dates and names, tested at its boundaries
+//! Verus: out of scope (rule 3): a comparison of dates and parsed values, tested at its boundaries
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -15,8 +16,7 @@ use std::sync::OnceLock;
 
 use jiff::civil::Date;
 use opentide_core::json::Json;
-use opentide_schema::configuration::exclusions::read_layers;
-use opentide_schema::objects::platform::exclusion;
+use opentide_schema::configuration::exclusions::{WorkspaceExclusion, read_layers};
 use opentide_schema::tree::Node;
 
 use crate::diagnostic::Severity;
@@ -34,7 +34,8 @@ pub enum Committed {
     Unknown,
 }
 
-/// The merge base of the checked-out commit with the default branch.
+/// The commit the checked-out one is compared with: its merge base with the
+/// default branch, or for a push to that branch the commit before the push.
 pub trait BaseRevision: fmt::Debug + Send + Sync {
     /// The date of the head commit (UTC), which a lifetime counts from.
     fn head_date(&self) -> Date;
@@ -42,9 +43,9 @@ pub trait BaseRevision: fmt::Debug + Send + Sync {
     /// The file at `path` as the base holds it.
     fn file(&self, path: &Path) -> Committed;
 
-    /// The text of each YAML file of the workspace in the base that contains
-    /// `needle`: where a rule was before its file moved.
-    fn holding(&self, needle: &str) -> Vec<String>;
+    /// The text of each YAML file of the workspace in the base that names
+    /// `uuid`: where a rule was before its file moved.
+    fn holding(&self, uuid: &str) -> Vec<String>;
 }
 
 /// The host's reader of the base of the checkout at a workspace's root; `None`
@@ -59,7 +60,7 @@ pub struct Base {
     opened: OnceLock<Option<Box<dyn BaseRevision>>>,
 }
 
-/// Where an entry is written, which names it in the base.
+/// Where an entry is written, which names it in the base, and what it says.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Written<'a> {
     /// In the `platform` block of rule `uuid`, in the file at `path`.
@@ -67,13 +68,14 @@ pub(super) enum Written<'a> {
         path: &'a Path,
         uuid: &'a str,
         platform: &'a str,
+        entry: &'a Json,
     },
     /// In the layer of `exclusions.toml` at `path`.
-    File { path: &'a Path },
+    File {
+        path: &'a Path,
+        entry: &'a WorkspaceExclusion,
+    },
 }
-
-/// The `name` and `expires` of each entry a base holds.
-type Entries = Vec<(String, Option<String>)>;
 
 impl Base {
     /// The base `read` gives of the workspace at `root`.
@@ -111,10 +113,7 @@ impl Base {
             if !beyond(head) {
                 return None;
             }
-            if let Some(entries) = entries(base, at) {
-                let unchanged = entries.iter().any(|(other, before)| {
-                    other == name && before.as_deref().and_then(exclusion::date) == Some(expires)
-                });
+            if let Some(unchanged) = unchanged(base, at) {
                 return (!unchanged).then(|| (Severity::Error, sentence(head)));
             }
         }
@@ -128,25 +127,30 @@ impl Base {
     }
 }
 
-/// The entries the base holds where `at` is written now; `None` when the base
-/// cannot say.
-fn entries(base: &dyn BaseRevision, at: Written<'_>) -> Option<Entries> {
+/// Whether the base holds the entry `at` as it is written now: its parsed
+/// value, whatever its formatting, so that any other change (a wider `match`,
+/// another name) is one. `None` when the base cannot say.
+fn unchanged(base: &dyn BaseRevision, at: Written<'_>) -> Option<bool> {
     match at {
-        Written::File { path } => match base.file(path) {
+        Written::File { path, entry } => match base.file(path) {
             Committed::Text(text) => Some(
                 read_layers([("exclusions.toml", text.as_str())])
                     .entries
                     .into_iter()
-                    .map(|entry| (entry.name, entry.expires))
-                    .collect(),
+                    .any(|before| {
+                        // Its place in the file is not part of what it says.
+                        let place = entry.place;
+                        WorkspaceExclusion { place, ..before } == *entry
+                    }),
             ),
-            Committed::Absent => Some(Vec::new()),
+            Committed::Absent => Some(false),
             Committed::Unknown => None,
         },
         Written::Rule {
             path,
             uuid,
             platform,
+            entry,
         } => {
             let here = base.file(path);
             if here == Committed::Unknown {
@@ -155,21 +159,21 @@ fn entries(base: &dyn BaseRevision, at: Written<'_>) -> Option<Entries> {
             if let Committed::Text(text) = &here
                 && let Some(entries) = of_rule(text, uuid, platform)
             {
-                return Some(entries);
+                return Some(entries.contains(entry));
             }
             // The file is new, or held another rule: the rule may have moved.
             Some(
                 base.holding(uuid)
                     .iter()
                     .find_map(|text| of_rule(text, uuid, platform))
-                    .unwrap_or_default(),
+                    .is_some_and(|entries| entries.contains(entry)),
             )
         }
     }
 }
 
 /// The entries of the `platform` block of `text`, when it is rule `uuid`'s.
-fn of_rule(text: &str, uuid: &str, platform: &str) -> Option<Entries> {
+fn of_rule(text: &str, uuid: &str, platform: &str) -> Option<Vec<Json>> {
     let Parsed::Document(document) = load::parse(text.as_bytes()) else {
         return None;
     };
@@ -184,14 +188,5 @@ fn of_rule(text: &str, uuid: &str, platform: &str) -> Option<Entries> {
         .and_then(|block| block.get("exclusions"))
         .and_then(Node::items)
         .unwrap_or_default();
-    Some(
-        items
-            .into_iter()
-            .filter_map(|item| {
-                let item = Json::from_node(item);
-                let text = |key: &str| item.get(key).and_then(Json::as_str).map(str::to_owned);
-                Some((text("name")?, text("expires")))
-            })
-            .collect(),
-    )
+    Some(items.into_iter().map(Json::from_node).collect())
 }

@@ -314,7 +314,7 @@ The `schema` check holds each block's [`exclusions`](../usage/concepts/exclusion
 | `exclusion_targets` | error | An entry of `exclusions.toml` has neither `rules` nor `flags` in its `conditions` |
 | `exclusion_unknown_tenant` | error | `tenants` names a tenant the enabled platform does not configure |
 | `exclusion_missing_expiry` | error | An entry with `tenants`, or any entry of `exclusions.toml`, has no `expires` |
-| `exclusion_lifetime` | error | An `expires` added or changed since the merge base with the default branch is more than `max_lifetime` (365 days by default) after the head commit's date. With no base, every entry is compared with today, as a warning |
+| `exclusion_lifetime` | error | The `expires` of an entry added or changed since the merge base with the default branch (on a push to that branch, since the commit before the push) is more than `max_lifetime` (365 days by default) after the head commit's date. With no base, every entry is compared with today, as a warning |
 | `exclusion_unsupported` | error | An enabled, unexpired entry is on a platform that compiles none |
 | `exclusion_adds_alerts` | error | An enabled, unexpired entry is on a rule whose form does not show that it can only remove alerts ([which rules take one](../usage/concepts/exclusions.md#which-rules-take-an-exclusion)) |
 | `exclusion_operator_unsupported` | error | An operator or a value the platform cannot compile, or not without case ([per platform](../usage/concepts/exclusions.md#what-each-platform-compiles)) |
