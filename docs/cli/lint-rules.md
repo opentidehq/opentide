@@ -44,7 +44,7 @@ The evasion lints build on the [Adversarial Detection Engineering framework](htt
 | [`datadog_curly_quote`](#datadog_curly_quote) | reliability | warning | Datadog Cloud SIEM | A Datadog search holds a curly quote, which is not a quote: the words around it are searched as separate terms. |
 | [`datadog_detached_operator`](#datadog_detached_operator) | reliability | warning | Datadog Cloud SIEM | A Datadog exclusion `-` is followed by a space. |
 | [`datadog_duration_in_rule`](#datadog_duration_in_rule) | reliability | warning | Datadog Cloud SIEM | A detection rule's comparison carries a duration unit (`@duration:>1s`): a rule never matches it; write the number in the attribute's own unit. |
-| [`datadog_lowercase_operator`](#datadog_lowercase_operator) | reliability | warning | Datadog Cloud SIEM | A lower-case `and`, `or` or `not` stands between field clauses or in a value group, where Datadog reads it as a search term, not an operator. |
+| [`datadog_lowercase_operator`](#datadog_lowercase_operator) | reliability | warning | Datadog Cloud SIEM | A lower-case `and`, `or` or `not` stands between field clauses or in a value group, or a `not` before the first of them, where Datadog reads it as a search term, not an operator. |
 | [`datadog_message_template`](#datadog_message_template) | triage | warning | Datadog Cloud SIEM | A Datadog signal message holds a tag that is a conditional or a helper by its form (`{{#is_mtach ...}}`, `{{evl "..."}}`) which Datadog's notification pages do not list. |
 | [`datadog_mixed_boolean`](#datadog_mixed_boolean) | reliability | warning | Datadog Cloud SIEM | A Datadog search puts OR beside an AND, written or implied, without parentheses: AND binds tighter, so the AND group is one operand of the OR. |
 | [`datadog_ocsf_attribute`](#datadog_ocsf_attribute) | reliability | warning | Datadog Cloud SIEM | An `@ocsf.*` attribute is not an attribute of the Open Cybersecurity Schema Framework: OCSF fixes its attribute names, so a misspelling never matches an event. |
@@ -1368,7 +1368,7 @@ datadog_duration_in_rule = "off"
 
 ## datadog_lowercase_operator
 
-A lower-case `and`, `or` or `not` stands between field clauses or in a value group, where Datadog reads it as a search term, not an operator.
+A lower-case `and`, `or` or `not` stands between field clauses or in a value group, or a `not` before the first of them, where Datadog reads it as a search term, not an operator.
 
 Severity: warning. Group: reliability. Platforms: Datadog Cloud SIEM.
 

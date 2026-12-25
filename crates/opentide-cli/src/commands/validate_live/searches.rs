@@ -474,7 +474,7 @@ mod tests {
                 &search,
                 "lab",
                 "https://h.invalid",
-                found,
+                found.map(|check| (check, None)),
                 5.0,
                 &mut streak,
                 &refusals,
