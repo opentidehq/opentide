@@ -18,7 +18,7 @@
 //!   item the text breaks on, refuses the rule.
 
 use crate::compile::{Compiler, Level};
-use crate::loader::{collect_listed_names, expand_lists};
+use crate::loader::{TOO_LONG, collect_listed_names, expand_lists};
 use crate::{Catalog, Context, expr};
 use opentide_core::codes;
 use vstd::prelude::*;
@@ -392,6 +392,15 @@ pub fn check(exceptions: &[Exception], ctx: &Context) -> Vec<ExceptionFinding> {
         };
         // Compile the exception's text as Falco does, inside the rule.
         let expanded = expand_lists(&icond, ctx);
+        if expanded.too_long {
+            push(
+                "values",
+                codes::FALCO_EXCEPTION,
+                Level::Error,
+                format!("the exception writes a condition that is too long: {TOO_LONG}"),
+            );
+            continue;
+        }
         match crate::lower::parse_plain(expanded.text()) {
             Err(e) => push(
                 "values",

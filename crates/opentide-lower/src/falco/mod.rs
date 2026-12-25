@@ -1,7 +1,8 @@
 //! Falco's rule condition, the language of Falco and Sysdig Secure rules, as a
 //! module of the detection MIR.
 //!
-//! The tree is libsinsp's own AST ([`opentide_falco::condition`]), so what is
+//! The tree is libsinsp's own AST of the condition with the items of its lists
+//! in the places of their names ([`opentide_falco::condition_with`]), so what is
 //! lowered is what Falco would compile. A condition asks something of one event:
 //! the module is a filter over the event source. [`Definitions`] holds what the
 //! rule gives beside its condition.
@@ -90,8 +91,6 @@ use limit::{
     within_limits, writes_not_twice,
 };
 #[cfg(verus_keep_ghost)]
-use list::MAX_LISTS;
-#[cfg(verus_keep_ghost)]
 use meaning::{
     Asked, Room, by_anything, comparison, condition_in, event, exception_text, existence,
     host_says, macro_text, may, may_alert, may_except, may_meet, may_pass, may_say, source_of,
@@ -127,8 +126,12 @@ pub struct Definitions {
     pub source: String,
     /// The macros by name: the text of each one's condition.
     pub macros: BTreeMap<String, String>,
-    /// The lists by name: their items, which may name other lists.
-    pub lists: BTreeMap<String, Vec<String>>,
+    /// The lists, in the order they are defined, with their items as they are
+    /// written, which may name other lists. A name that comes again replaces
+    /// the list's items and keeps its place, as Falco's loader reads it: an
+    /// appended list is given once more with all its items. The default rules'
+    /// lists are loaded before them.
+    pub lists: Vec<(String, Vec<String>)>,
     /// The rule's exceptions.
     pub exceptions: Vec<Exception>,
     /// The condition a fragment is appended to: a text that starts with `and`
@@ -148,7 +151,7 @@ impl Default for Definitions {
         Self {
             source: "syscall".to_owned(),
             macros: BTreeMap::new(),
-            lists: BTreeMap::new(),
+            lists: Vec::new(),
             exceptions: Vec::new(),
             appends_to: None,
             default_rules: true,
@@ -183,24 +186,26 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
     if query.trim().is_empty() {
         return Err(Refused::Empty);
     }
-    let (ast, shift) = opentide_falco::condition(query).map_err(|error| {
-        let at = query.floor_char_boundary(error.offset);
-        Refused::Syntax(Some(ByteSpan::new(at, at)), error.message)
-    })?;
+    let lists = listed(definitions);
+    let (ast, shift, read) =
+        opentide_falco::condition_and_lists(query, &lists.lists).map_err(|error| {
+            let at = query.floor_char_boundary(error.offset);
+            Refused::Syntax(Some(ByteSpan::new(at, at)), error.message)
+        })?;
     let session = Session::new(profile, query);
-    alerting(session, definitions, query, &ast, shift).map(|(made, ..)| made)
+    alerting(session, definitions, lists, query, (&ast, shift, read)).map(|(made, ..)| made)
 }
 
-/// The module of a rule whose condition is read, whether a part of the rule is
-/// past a limit of this lowering, and whether one of its lists is past a limit of
-/// `list.rs`, which goes with those.
+/// The module of a rule whose condition is read, and whether a part of the rule
+/// is past a limit of this lowering.
 #[verus_spec(r =>
     requires
-        condition_in(query@) == Some((*ast, shift as nat)),
+        lists_of(lists) == *definitions,
+        condition_in(*definitions, query@) == Some((*ast, shift as nat)),
         session.named().len() == 0,
     ensures
-        r matches Ok((it, cut, long)) ==> within_limits(*definitions, query@) && !long ==> !cut,
-        r matches Ok((it, cut, long)) ==> within_limits(*definitions, query@) && !long && it.gave_up is None && it.unread@.len() == 0 ==> {
+        r matches Ok((it, cut)) ==> within_limits(*definitions, query@) ==> !cut,
+        r matches Ok((it, cut)) ==> within_limits(*definitions, query@) && it.gave_up is None && it.unread@.len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& gives(it.module@.plans["main"@], *definitions, query@)
         },
@@ -208,18 +213,19 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
 fn alerting(
     session: Session<'_>,
     definitions: &Definitions,
+    lists: Listed,
     query: &str,
-    ast: &Expr,
-    shift: usize,
-) -> Result<(Lowered, bool, bool), Refused> {
-    let mut work = Work::new(session, definitions);
+    (ast, shift, read): (&Expr, usize, Vec<String>),
+) -> Result<(Lowered, bool), Refused> {
+    let whole = shift == 0 || stands_alone(definitions, &lists, query);
+    let mut work = Work::new(session, definitions, lists);
     proof_decl! { let ghost (new, d) = (work, *definitions); }
     let text = Text::new(query, shift);
     let all = ByteSpan {
         start: 0,
         end: query.len(),
     };
-    let condition = if shift > 0 && !stands_alone(definitions, query) {
+    let condition = if !whole {
         // Falco joins the texts, so an `or` of the first would take in what the
         // fragment joins with `and`.
         let why = if definitions.appends_to.is_some() {
@@ -250,11 +256,12 @@ fn alerting(
                 lemma_more(r, d, 0, had, 0, of_condition(query@));
             }
         }
+        work.read_lists(read);
         r
     };
     proof_decl! { let ghost first = condition; }
     proof! {
-        if within_limits(d, query@) && !work.long {
+        if within_limits(d, query@) {
             assert(!work.cut);
             assert(work.expansions <= condition_expands(d, query@));
         }
@@ -275,7 +282,7 @@ fn alerting(
     }
     let but = work.no_exception(all);
     proof_decl! { let ghost second = but; }
-    proof! { assert(within_limits(d, query@) && !work.long ==> !work.cut); }
+    proof! { assert(within_limits(d, query@) ==> !work.cut); }
     let main = match but {
         None => plan,
         Some(but) => {
@@ -290,7 +297,7 @@ fn alerting(
             r
         }
     };
-    let (cut, long) = (work.cut, work.long);
+    let cut = work.cut;
     proof_decl! { let ghost (named, it) = (work.session.named(), main.formal()); }
     match work.session.finish_boxing(main) {
         Ok(of) => {
@@ -304,7 +311,7 @@ fn alerting(
                     lemma_gives(p, first, second, d, query@);
                 }
             }
-            Ok((of, cut, long))
+            Ok((of, cut))
         }
         Err(why) => Err(why),
     }
@@ -327,11 +334,10 @@ pub(crate) fn excepted(
 }
 
 /// Each of some exceptions as a predicate, `None` for one that says nothing,
-/// whether a part of them is past a limit of this lowering, and whether one of
-/// their lists is past a limit of `list.rs`, which goes with those.
+/// and whether a part of them is past a limit of this lowering.
 #[verus_spec(r =>
     ensures
-        exceptions_within(*definitions, listed(exceptions@), 0) && !r.2 ==> !r.1,
+        exceptions_within(*definitions, all_of_them(exceptions@), 0) ==> !r.1,
         r.0@.len() == exceptions@.len(),
         forall|i: int| 0 <= i < r.0@.len() && (#[trigger] r.0@[i]) is None ==>
             exception_text(*exceptions@[i]) is Nothing,
@@ -342,8 +348,8 @@ fn each_excepted(
     session: Session<'_>,
     exceptions: &[&Exception],
     definitions: &Definitions,
-) -> (Vec<Option<Predicate>>, bool, bool) {
-    let mut work = Work::new(session, definitions);
+) -> (Vec<Option<Predicate>>, bool) {
+    let mut work = Work::new(session, definitions, listed(definitions));
     let nowhere = ByteSpan { start: 0, end: 0 };
     let mut made: Vec<Option<Predicate>> = Vec::with_capacity(exceptions.len());
     let mut i = 0;
@@ -353,8 +359,8 @@ fn each_excepted(
             made@.len() == i,
             *work.definitions == *definitions,
             views(work.expanding@).len() == 0,
-            work.cut ==> work.long || !exceptions_within(*definitions, listed(exceptions@), 0),
-            !work.cut ==> work.expansions <= all_expand(*definitions, listed(exceptions@).take(i as int)),
+            work.cut ==> !exceptions_within(*definitions, all_of_them(exceptions@), 0),
+            !work.cut ==> work.expansions <= all_expand(*definitions, all_of_them(exceptions@).take(i as int)),
             forall|k: int| 0 <= k < i && (#[trigger] made@[k]) is None ==>
                 exception_text(*exceptions@[k]) is Nothing,
             !work.cut ==> forall|k: int| 0 <= k < i && (#[trigger] made@[k]) is Some ==>
@@ -376,7 +382,7 @@ fn each_excepted(
             None => None,
         };
         proof! {
-            let of = listed(exceptions@);
+            let of = all_of_them(exceptions@);
             lemma_some_expand(*definitions, of, i + 1);
             assert(of.take(i + 1).drop_last() =~= of.take(i as int));
             assert(of.take(i + 1).last() == *exceptions@[i as int]);
@@ -385,7 +391,7 @@ fn each_excepted(
         made.push(one);
         i += 1;
     }
-    (made, work.cut, work.long)
+    (made, work.cut)
 }
 
 /// A text that spans are into, and how far on the spans are.
@@ -492,7 +498,7 @@ impl<'t> Text<'t> {
 verus! {
 
 /// The exceptions of some references to them.
-spec fn listed(of: Seq<&Exception>) -> Seq<Exception> {
+spec fn all_of_them(of: Seq<&Exception>) -> Seq<Exception> {
     of.map_values(|one: &Exception| *one)
 }
 
@@ -584,25 +590,29 @@ impl<'t> Text<'t> {
 struct Work<'q> {
     session: Session<'q>,
     definitions: &'q Definitions,
+    /// The lists of those definitions, loaded.
+    lists: Listed,
     /// The macros it is in.
     expanding: Vec<String>,
     expansions: usize,
     /// Whether a part is past a limit of this lowering, and says nothing.
     cut: bool,
-    /// Whether a list is past one of `list.rs`'s limits. It goes with them.
-    long: bool,
 }
 
 verus! {
+
+/// The definitions whose lists these are.
+#[cfg(verus_keep_ghost)]
+uninterp spec fn lists_of(lists: Listed) -> Definitions;
 
 /// What a part of a condition may come to: true, false, or either.
 #[cfg(verus_keep_ghost)]
 type Part = spec_fn(Asked, Room, bool) -> bool;
 
-/// How deep the macros and the lists of a rule may nest for this lowering, from
+/// How deep the macros of a rule may nest for this lowering, from
 /// a part that is this deep in the module on.
 spec fn fits(room: Room, depth: nat) -> bool {
-    room.macros + depth >= MAX_NEST && room.lists == MAX_LISTS
+    room.macros + depth >= MAX_NEST
 }
 
 /// Whether a predicate comes for every event to what a part of a rule's
@@ -638,14 +648,14 @@ spec fn of_name(name: Word, within: Seq<Word>) -> Part {
     |q: Asked, room: Room, b: bool|
         match macro_text(q.rule, name) {
             None => host_says(q, by_anything(name), seq![event(q)], b),
-            Some(text) => within.contains(name) || match condition_in(text) {
+            Some(text) => within.contains(name) || match condition_in(q.rule, text) {
                 Some((of, shift)) if shift == 0 => room.macros > 0 && may(
                     q,
                     meaning::Page { text, shift: 0 },
                     of,
                     b,
                     within.push(name),
-                    Room { macros: (room.macros - 1) as nat, ..room },
+                    Room { macros: (room.macros - 1) as nat },
                 ),
                 _ => true,
             },
@@ -1019,7 +1029,7 @@ proof fn lemma_expanded(
         part.is(e),
         on.shift == 0,
         macro_text(d, name) == Some(on.text),
-        condition_in(on.text) == Some((e, 0nat)),
+        condition_in(d, on.text) == Some((e, 0nat)),
         comes_so(r, d, depth + 1, of_tree(on, *part.of, part.nots@.len(), within.push(name))),
     ensures
         comes_so(r, d, depth, of_name(name, within)),
@@ -1036,7 +1046,7 @@ proof fn lemma_expanded(
         at,
         |b: bool| whole(q, room, b),
     ) by {
-        let less = Room { macros: (room.macros - 1) as nat, ..room };
+        let less = Room { macros: (room.macros - 1) as nat };
         assert(fits(less, depth + 1));
         assert forall|b: bool| #[trigger] inner(q, less, b) implies whole(q, room, b) by {
             lemma_may_part(q, on, part, e, b, within.push(name), less);
@@ -1118,9 +1128,9 @@ spec fn are_exceptions(of: Seq<Predicate>, which: Seq<int>, d: Definitions, n: n
         0 <= i < n && !which.contains(i) ==> exception_text(#[trigger] d.exceptions@[i]) is Nothing
 }
 
-/// How deep the macros and the lists of a rule may nest.
+/// How deep the macros of a rule may nest.
 spec fn enough() -> Room {
-    Room { macros: MAX_NEST as nat, lists: MAX_LISTS as nat }
+    Room { macros: MAX_NEST as nat }
 }
 
 /// Whether a rule may alert on an event of a run, or may not.
@@ -1261,6 +1271,17 @@ proof fn lemma_heard(w: World, of: Predicate, p: means::Predicate, d: Definition
     }
 }
 
+#[expect(
+    clippy::elidable_lifetime_names,
+    reason = "Verus wants the generics of a type invariant's impl to be named"
+)]
+impl<'q> Work<'q> {
+    #[verifier::type_invariant]
+    spec fn loaded(self) -> bool {
+        lists_of(self.lists) == *self.definitions
+    }
+}
+
 impl Work<'_> {
     /// Whether it is where another was, with more made.
     spec fn follows(self, before: Self) -> bool {
@@ -1268,7 +1289,6 @@ impl Work<'_> {
         &&& self.definitions == before.definitions
         &&& views(self.expanding@) == views(before.expanding@)
         &&& before.cut ==> self.cut
-        &&& before.long ==> self.long
     }
 }
 
@@ -1277,25 +1297,45 @@ impl Work<'_> {
 #[verus_verify]
 impl<'q> Work<'q> {
     #[verus_spec(r =>
+        requires
+            lists_of(lists) == *definitions,
         ensures
             r.session == session,
             *r.definitions == *definitions,
             views(r.expanding@) == Seq::<Word>::empty(),
             !r.cut,
-            !r.long,
             r.expansions == 0,
     )]
-    fn new(session: Session<'q>, definitions: &'q Definitions) -> Self {
+    fn new(session: Session<'q>, definitions: &'q Definitions, lists: Listed) -> Self {
         let r = Self {
             session,
             definitions,
+            lists,
             expanding: Vec::new(),
             expansions: 0,
             cut: false,
-            long: false,
         };
         proof! { assert(views(r.expanding@) =~= Seq::<Word>::empty()); }
         r
+    }
+
+    /// Says to the session which lists were read.
+    #[verus_spec(
+        ensures
+            final(self).follows(*old(self)),
+            final(self).cut == old(self).cut,
+            final(self).expansions == old(self).expansions,
+    )]
+    fn read_lists(&mut self, names: Vec<String>) {
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                self.follows(*old(self)),
+                self.cut == old(self).cut,
+                self.expansions == old(self).expansions,
+        ))]
+        for name in names {
+            self.session.used(as_used("list", &name));
+        }
     }
 
     /// Says to the session which connectives the query writes.
@@ -1303,7 +1343,6 @@ impl<'q> Work<'q> {
         ensures
             final(self).follows(*old(self)),
             final(self).cut == old(self).cut,
-            final(self).long == old(self).long,
             final(self).expansions == old(self).expansions,
     )]
     fn outline(&mut self, part: &Written<'_>, text: Text<'_>) {
@@ -1312,7 +1351,6 @@ impl<'q> Work<'q> {
             invariant
                 self.follows(*old(self)),
                 self.cut == old(self).cut,
-                self.long == old(self).long,
                 self.expansions == old(self).expansions,
         ))]
         for (at, what, of) in shapes {
@@ -1328,7 +1366,7 @@ impl<'q> Work<'q> {
             !(*part.of is Not),
         ensures
             final(self).follows(*old(self)),
-            final(self).cut ==> old(self).cut || final(self).long || past(*old(self).definitions, text.text@, *part.of, (depth + 2 * part.nots@.len()) as nat, old(self).expansions as nat, views(old(self).expanding@)),
+            final(self).cut ==> old(self).cut || past(*old(self).definitions, text.text@, *part.of, (depth + 2 * part.nots@.len()) as nat, old(self).expansions as nat, views(old(self).expanding@)),
             !final(self).cut ==> final(self).expansions <= old(self).expansions + expansions(*old(self).definitions, *part.of, views(old(self).expanding@)),
             !final(self).cut ==> comes_so(r, *old(self).definitions, depth as nat, of_tree(page(text), *part.of, part.nots@.len(), views(old(self).expanding@))),
         decreases MAX_NEST + 4 - depth, 2nat,
@@ -1362,7 +1400,7 @@ impl<'q> Work<'q> {
                 d == *old(self).definitions,
                 i <= n,
                 n == part.nots@.len(),
-                self.cut ==> old(self).cut || self.long || past(d, text.text@, e, (depth + 2 * n) as nat, old(self).expansions as nat, within),
+                self.cut ==> old(self).cut || past(d, text.text@, e, (depth + 2 * n) as nat, old(self).expansions as nat, within),
                 !self.cut ==> self.expansions <= old(self).expansions + expansions(d, e, within),
                 !self.cut ==> comes_so(made, d, depth as nat, of_tree(on, e, (n - i) as nat, within)),
             decreases i
@@ -1398,9 +1436,9 @@ impl<'q> Work<'q> {
         ensures
             final(self).follows(*old(self)),
             final(self).cut,
-            final(self).long == old(self).long,
     )]
     fn too_deep(&mut self, at: ByteSpan, text: Text<'_>) -> Predicate {
+        proof! { use_type_invariant(&*self); }
         self.cut = true;
         let args = vec![Argument::Of(Term::text(text.at(at)))];
         let of = Cannot::new("condition", Why::Unsupported, Kind::TooDeep);
@@ -1458,7 +1496,7 @@ impl<'q> Work<'q> {
             !(*part.of is Not),
         ensures
             final(self).follows(*old(self)),
-            final(self).cut ==> old(self).cut || final(self).long || past(*old(self).definitions, text.text@, *part.of, depth as nat, old(self).expansions as nat, views(old(self).expanding@)),
+            final(self).cut ==> old(self).cut || past(*old(self).definitions, text.text@, *part.of, depth as nat, old(self).expansions as nat, views(old(self).expanding@)),
             !final(self).cut ==> final(self).expansions <= old(self).expansions + expansions(*old(self).definitions, *part.of, views(old(self).expanding@)),
             !final(self).cut ==> comes_so(r, *old(self).definitions, depth as nat, of_tree(page(text), *part.of, 0, views(old(self).expanding@))),
         decreases MAX_NEST + 4 - depth, 1nat,
@@ -1482,7 +1520,7 @@ impl<'q> Work<'q> {
                 proof_decl! { let ghost of = made@; }
                 proof! {
                     assert(measured(d, within, e, parts@, writes_not_twice(text.text@)));
-                    if self.cut && !old(self).cut && !self.long {
+                    if self.cut && !old(self).cut {
                         lemma_past_joined(d, text.text@, e, parts@, depth as nat, old(self).expansions as nat, within);
                     }
                 }
@@ -1511,8 +1549,8 @@ impl<'q> Work<'q> {
             }
             Expr::Unary { left, span, .. } => {
                 let made = compare::unary(self.definitions, left, text, *span, self.here(at));
+                proof! { use_type_invariant(&*self); }
                 self.cut = self.cut || made.cut;
-                self.long = self.long || made.long;
                 proof! {
                     if !self.cut {
                         assert forall|q: Asked, w: World, here: Scope, room: Room|
@@ -1534,30 +1572,18 @@ impl<'q> Work<'q> {
                 span,
                 ..
             } => {
-                let mut used = Vec::new();
                 let sides = (&**left, op.as_str(), &**right);
                 let place = self.here(at);
-                let made = compare::binary(self.definitions, sides, text, *span, place, &mut used);
+                let made = compare::binary(self.definitions, sides, text, *span, place);
+                proof! { use_type_invariant(&*self); }
                 self.cut = self.cut || made.cut;
-                self.long = self.long || made.long;
-                proof_decl! { let ghost (cut, long, expanded) = (self.cut, self.long, self.expansions); }
-                #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
-                    invariant
-                        self.follows(*old(self)),
-                        self.cut == cut,
-                        self.long == long,
-                        self.expansions == expanded,
-                ))]
-                for name in used {
-                    self.session.used(as_used("list", &name));
-                }
                 proof! {
                     if !self.cut {
                         assert forall|q: Asked, w: World, here: Scope, room: Room|
                             #![trigger speaks_of(q, w, here), fits(room, depth as nat)]
                             speaks_of(q, w, here) && q.rule == d && fits(room, depth as nat) implies
                             comes(w, made.of, here, |b: bool| whole(q, room, b)) by {
-                            let says = comparison(q, on, **left, op@, **right, *span, MAX_LISTS as nat);
+                            let says = comparison(q, on, **left, op@, **right, *span);
                             assert(told(w, made.of, here, q, says));
                             lemma_comes_wider(w, made.of, here, |b: bool| may_say(q, says, b), |b: bool| whole(q, room, b));
                         }
@@ -1579,7 +1605,7 @@ impl<'q> Work<'q> {
         ensures
             final(self).follows(*old(self)),
             r@.len() == parts@.len(),
-            final(self).cut ==> old(self).cut || final(self).long || past_parts(*old(self).definitions, text.text@, parts@, depth as nat, old(self).expansions as nat, views(old(self).expanding@)),
+            final(self).cut ==> old(self).cut || past_parts(*old(self).definitions, text.text@, parts@, depth as nat, old(self).expansions as nat, views(old(self).expanding@)),
             !final(self).cut ==> final(self).expansions <= old(self).expansions + total(*old(self).definitions, parts@, views(old(self).expanding@)),
             !final(self).cut ==> forall|i: int| 0 <= i < r@.len() ==>
                 comes_so(#[trigger] r@[i], *old(self).definitions, depth as nat, of_tree(page(text), *parts@[i].of, parts@[i].nots@.len(), views(old(self).expanding@))),
@@ -1596,7 +1622,7 @@ impl<'q> Work<'q> {
                 views(old(self).expanding@).len() <= depth,
                 forall|k: int| 0 <= k < parts@.len() ==> !(*(#[trigger] parts@[k]).of is Not),
                 self.follows(*old(self)),
-                self.cut ==> old(self).cut || self.long || past_parts(*old(self).definitions, text.text@, parts@, depth as nat, old(self).expansions as nat, views(old(self).expanding@)),
+                self.cut ==> old(self).cut || past_parts(*old(self).definitions, text.text@, parts@, depth as nat, old(self).expansions as nat, views(old(self).expanding@)),
                 !self.cut ==> self.expansions <= old(self).expansions + total(*old(self).definitions, parts@.take(i as int), views(old(self).expanding@)),
                 !self.cut ==> forall|k: int| 0 <= k < i ==>
                     comes_so(#[trigger] made@[k], *old(self).definitions, depth as nat, of_tree(page(text), *parts@[k].of, parts@[k].nots@.len(), views(old(self).expanding@))),
@@ -1610,7 +1636,7 @@ impl<'q> Work<'q> {
                 lemma_some_total(d, parts@, i + 1, within);
                 assert(parts@.take(i + 1).drop_last() =~= parts@.take(i as int));
                 assert(parts@.take(i + 1).last() == parts@[i as int]);
-                if self.cut && !cut && !self.long && before + expansions(d, *parts@[i as int].of, within) <= MAX_EXPANSIONS {
+                if self.cut && !cut && before + expansions(d, *parts@[i as int].of, within) <= MAX_EXPANSIONS {
                     assert(past(d, text.text@, *parts@[i as int].of, (depth + 2 * parts@[i as int].nots@.len()) as nat, 0, within));
                 }
             }
@@ -1628,7 +1654,7 @@ impl<'q> Work<'q> {
             views(old(self).expanding@).len() <= depth,
         ensures
             final(self).follows(*old(self)),
-            final(self).cut ==> old(self).cut || final(self).long
+            final(self).cut ==> old(self).cut
                 || depth + name_height(*old(self).definitions, name@, views(old(self).expanding@)) >= MAX_NEST
                 || old(self).expansions + name_expands(*old(self).definitions, name@, views(old(self).expanding@)) > MAX_EXPANSIONS
                 || !name_lowerable(*old(self).definitions, name@, views(old(self).expanding@)),
@@ -1659,10 +1685,12 @@ impl<'q> Work<'q> {
             return r;
         }
         if self.expansions >= MAX_EXPANSIONS {
+            proof! { use_type_invariant(&*self); }
             self.cut = true;
             return self.of_row(name, Why::Unsupported, at);
         }
-        let Some(ast) = alone(condition) else {
+        proof! { use_type_invariant(&*self); }
+        let Some((ast, read)) = alone(&self.lists, condition) else {
             let r = self.of_row(name, Why::Closed, at);
             proof! {
                 assert(comes_so(r, d, depth as nat, of_any()));
@@ -1670,6 +1698,7 @@ impl<'q> Work<'q> {
             }
             return r;
         };
+        proof! { use_type_invariant(&*self); }
         self.expansions += 1;
         self.session.used(as_used("macro", name));
         self.session.enter(name, at, from);
@@ -1678,6 +1707,7 @@ impl<'q> Work<'q> {
         let text = Text::new(condition, 0);
         let part = Written::of(&ast, text, 0);
         let made = self.predicate(&part, text, depth + 1);
+        self.read_lists(read);
         proof! {
             lemma_bare(d, ast, within.push(name@));
         }
@@ -1704,7 +1734,7 @@ impl<'q> Work<'q> {
             views(old(self).expanding@).len() == 0,
         ensures
             final(self).follows(*old(self)),
-            final(self).cut ==> old(self).cut || final(self).long || !exceptions_within(*old(self).definitions, old(self).definitions.exceptions@, old(self).expansions as nat),
+            final(self).cut ==> old(self).cut || !exceptions_within(*old(self).definitions, old(self).definitions.exceptions@, old(self).expansions as nat),
             !final(self).cut ==> final(self).expansions <= old(self).expansions + all_expand(*old(self).definitions, old(self).definitions.exceptions@),
             !final(self).cut ==> match r {
                 Some(of) => comes_so(of, *old(self).definitions, 0, of_no_exception(old(self).definitions.exceptions@.len())),
@@ -1724,7 +1754,7 @@ impl<'q> Work<'q> {
                 d == *old(self).definitions,
                 views(old(self).expanding@).len() == 0,
                 self.follows(*old(self)),
-                self.cut ==> old(self).cut || self.long || !exceptions_within(d, d.exceptions@, old(self).expansions as nat),
+                self.cut ==> old(self).cut || !exceptions_within(d, d.exceptions@, old(self).expansions as nat),
                 !self.cut ==> self.expansions <= old(self).expansions + all_expand(d, d.exceptions@.take(i as int)),
                 !self.cut ==> are_exceptions(made@, which, d, i as nat),
             decreases definitions.exceptions@.len() - i
@@ -1780,7 +1810,7 @@ impl<'q> Work<'q> {
             views(old(self).expanding@).len() == 0,
         ensures
             final(self).follows(*old(self)),
-            final(self).cut ==> old(self).cut || final(self).long || exception_past(*old(self).definitions, *exception, old(self).expansions as nat),
+            final(self).cut ==> old(self).cut || exception_past(*old(self).definitions, *exception, old(self).expansions as nat),
             !final(self).cut ==> final(self).expansions <= old(self).expansions + exception_expands(*old(self).definitions, *exception),
             match r {
                 Some(of) => !final(self).cut ==> comes_so(of, *old(self).definitions, 0, of_exception(*exception, false)),
@@ -1806,7 +1836,8 @@ impl<'q> Work<'q> {
                 return Some(r);
             }
         };
-        let Some(ast) = alone(&text) else {
+        proof! { use_type_invariant(&*self); }
+        let Some((ast, read)) = alone(&self.lists, &text) else {
             // Falco refuses the rule.
             let r = self.closed(&text, all);
             proof! {
@@ -1832,6 +1863,7 @@ impl<'q> Work<'q> {
                 lemma_more(r, d, 3, had, 0, whole);
             }
         }
+        self.read_lists(read);
         Some(r)
     }
 
@@ -1925,19 +1957,38 @@ fn default_macro_of(source: &str, name: &str) -> Option<(&'static str, &'static 
         .map(|m| (m.condition.as_str(), m.origin.as_str()))
 }
 
-/// The tree of a condition that is one by itself, no fragment of another.
+/// The lists of a rule as Falco loads them, made once for its conditions.
+#[verus_verify(external_body)]
+struct Listed {
+    lists: opentide_falco::Lists,
+}
+
+// unproved(library): `opentide-falco` loads them
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        lists_of(r) == *d,
+)]
+fn listed(d: &Definitions) -> Listed {
+    Listed {
+        lists: opentide_falco::Lists::new(d.default_rules, &d.lists),
+    }
+}
+
+/// The tree of a condition that is one by itself, no fragment of another, and
+/// the names of the lists that were read for it.
 // unproved(library): `opentide-falco` reads it
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
-        match condition_in(text@) {
-            Some((of, shift)) if shift == 0 => r == Some(of),
+        match condition_in(lists_of(*lists), text@) {
+            Some((of, shift)) if shift == 0 => r matches Some((it, _)) && it == of,
             _ => r is None,
         },
 )]
-fn alone(text: &str) -> Option<Expr> {
-    match opentide_falco::condition(text) {
-        Ok((ast, 0)) => Some(ast),
+fn alone(lists: &Listed, text: &str) -> Option<(Expr, Vec<String>)> {
+    match opentide_falco::condition_and_lists(text, &lists.lists) {
+        Ok((ast, 0, read)) => Some((ast, read)),
         _ => None,
     }
 }
@@ -1945,16 +1996,18 @@ fn alone(text: &str) -> Option<Expr> {
 /// Whether the condition a fragment is appended to can be read as one
 /// part of it.
 #[verus_spec(r =>
+    requires
+        lists_of(*lists) == *d,
     ensures
         r == stays_whole(*d, fragment@),
 )]
-fn stands_alone(d: &Definitions, fragment: &str) -> bool {
+fn stands_alone(d: &Definitions, lists: &Listed, fragment: &str) -> bool {
     if joins_with_or(fragment) {
         return true;
     }
     match &d.appends_to {
-        Some(condition) => match alone(condition) {
-            Some(ast) => !matches!(ast, Expr::Or(..)),
+        Some(condition) => match alone(lists, condition) {
+            Some((ast, _)) => !matches!(ast, Expr::Or(..)),
             None => false,
         },
         None => false,

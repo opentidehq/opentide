@@ -29,11 +29,8 @@ use super::host::host;
 #[cfg(verus_keep_ghost)]
 use super::host::{all_argued, comes, lemma_comes_wider, lemma_true_comes};
 #[cfg(verus_keep_ghost)]
-#[cfg(verus_keep_ghost)]
 use super::limit::nesting;
-#[cfg(verus_keep_ghost)]
-use super::list::MAX_LISTS;
-use super::list::{MAX_ITEMS, Reader, Right};
+use super::list::{Right, right as right_side};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     self, Asked, Says, Sort, beside_constants, comparison, event, existence, host_says, may_say,
@@ -74,8 +71,6 @@ pub(super) struct Told {
     /// Whether a side is past a limit of this lowering, so that nothing is said
     /// of it.
     pub cut: bool,
-    /// Whether that limit is one of `list.rs`'s. It goes with `list.rs`.
-    pub long: bool,
 }
 
 /// What every part of a comparison is made with.
@@ -1063,10 +1058,9 @@ impl Around<'_> {
             self.name@ == meaning::base_of(op@),
             self.whole@ == meaning::wording(page(text), at),
         ensures
-            r.cut ==> nesting(*left) > MAX_NEST || nesting(*right) > MAX_NEST
-                || r.long, // goes with list.rs
+            r.cut ==> nesting(*left) > MAX_NEST || nesting(*right) > MAX_NEST,
             !r.cut ==> forall|q: Asked, w: World, here: Scope| #[trigger] speaks_of(q, w, here) && q.rule == *d ==>
-                told(w, r.of, here, q, comparison(q, page(text), *left, op@, *right, at, MAX_LISTS as nat)),
+                told(w, r.of, here, q, comparison(q, page(text), *left, op@, *right, at)),
     )]
     fn compared(
         self,
@@ -1075,7 +1069,6 @@ impl Around<'_> {
         op: &str,
         right: &Expr,
         text: Page<'_>,
-        used: &mut Vec<String>,
     ) -> Told {
         proof_decl! { let ghost e = *left; }
         let Some(operator) = Operator::read(op) else {
@@ -1085,33 +1078,15 @@ impl Around<'_> {
             Ok(left) => left,
             Err(cannot) => return self.no_side(&cannot),
         };
-        let mut reader = Reader {
-            definitions: d,
-            steps: MAX_ITEMS,
-            used: Vec::new(),
-        };
-        let of = reader.right(right, text, operator.listed());
-        *used = reader.used;
-        match of {
-            Err(Kind::Refused) => {
-                said(self.refused_for(&Cannot::new("list", Why::Closed, Kind::Refused)))
-            }
-            Err(_) => Told {
-                of: self.on_event(&Cannot::new("list", Why::Unsupported, Kind::TooDeep)),
-                cut: true,
-                long: true, // goes with list.rs
-            },
-            Ok(of) => {
-                let r = self.beside_right(d, &left, operator, of);
-                proof! {
-                    assert forall|q: Asked, w: World, here: Scope| #[trigger] speaks_of(q, w, here) && q.rule == *d && !r.cut implies
-                        told(w, r.of, here, q, comparison(q, page(text), e, op@, *right, at, MAX_LISTS as nat)) by {
-                        lemma_side_worth(left, *d, e, w, q.row);
-                    }
-                }
-                r
+        let of = right_side(d, right, text, operator.listed());
+        let r = self.beside_right(d, &left, operator, of);
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope| #[trigger] speaks_of(q, w, here) && q.rule == *d && !r.cut implies
+                told(w, r.of, here, q, comparison(q, page(text), e, op@, *right, at)) by {
+                lemma_side_worth(left, *d, e, w, q.row);
             }
         }
+        r
     }
 
     /// The same once what stands on the right is known.
@@ -1120,7 +1095,6 @@ impl Around<'_> {
             plainly(left.term.formal()),
             is_sized(left.ty),
         ensures
-            !r.long,
             r.cut ==> (right matches Right::Of(e) && nesting(*e) > MAX_NEST),
             !r.cut ==> forall|q: Asked, w: World, at: Scope, v: Value|
                 #![trigger speaks_of(q, w, at), is_worth(w, left.term, q.row, v)]
@@ -1156,7 +1130,6 @@ impl Around<'_> {
     #[verus_spec(r =>
         ensures
             r.cut == (of.kind is TooDeep),
-            !r.long,
             of.kind is Refused ==> forall|q: Asked, w: World, at: Scope| #[trigger] told(w, r.of, at, q, Says::Refused),
             !(of.kind is Refused) ==> forall|q: Asked, w: World, at: Scope| #[trigger] speaks_of(q, w, at) ==>
                 told(w, r.of, at, q, Says::Host(beyond(*of), seq![event(q), Value::Str(self.whole@)])),
@@ -1168,7 +1141,6 @@ impl Around<'_> {
         Told {
             of: self.on_event(of),
             cut: matches!(of.kind, Kind::TooDeep),
-            long: false,
         }
     }
 
@@ -1180,7 +1152,6 @@ impl Around<'_> {
         requires
             self.whole@ == meaning::wording(page(text), at),
         ensures
-            !r.long,
             r.cut ==> nesting(*left) > MAX_NEST,
             !r.cut ==> forall|q: Asked, w: World, here: Scope| #[trigger] speaks_of(q, w, here) && q.rule == *d ==>
                 told(w, r.of, here, q, existence(q, page(text), *left, at)),
@@ -1224,13 +1195,11 @@ impl Around<'_> {
     ensures
         r.of == of,
         !r.cut,
-        !r.long,
 )]
 fn said(of: Predicate) -> Told {
     Told {
         of,
         cut: false,
-        long: false,
     }
 }
 
@@ -1277,14 +1246,12 @@ fn same_many(a: Many, b: Many) -> bool {
     )
 }
 
-/// `field op value` in a text, at a place. `used` gets the names of the lists it
-/// reads.
+/// `field op value` in a text, at a place.
 #[verus_spec(r =>
     ensures
-        r.cut ==> nesting(*left) > MAX_NEST || nesting(*right) > MAX_NEST
-            || r.long, // goes with list.rs
+        r.cut ==> nesting(*left) > MAX_NEST || nesting(*right) > MAX_NEST,
         !r.cut ==> forall|q: Asked, w: World, here: Scope| #[trigger] speaks_of(q, w, here) && q.rule == *d ==>
-            told(w, r.of, here, q, comparison(q, page(text), *left, op@, *right, at, MAX_LISTS as nat)),
+            told(w, r.of, here, q, comparison(q, page(text), *left, op@, *right, at)),
 )]
 #[expect(clippy::let_and_return, reason = "a ghost argument needs a `let`")]
 pub(super) fn binary(
@@ -1293,7 +1260,6 @@ pub(super) fn binary(
     text: Page<'_>,
     at: Span,
     place: Place<'_>,
-    used: &mut Vec<String>,
 ) -> Told {
     let (name, _) = cut(op);
     let around = Around {
@@ -1302,14 +1268,13 @@ pub(super) fn binary(
         place,
     };
     proof_with! { Ghost(at) }
-    let r = around.compared(d, left, op, right, text, used);
+    let r = around.compared(d, left, op, right, text);
     r
 }
 
 /// `field exists` in a text, at a place.
 #[verus_spec(r =>
     ensures
-        !r.long,
         r.cut ==> nesting(*left) > MAX_NEST,
         !r.cut ==> forall|q: Asked, w: World, here: Scope| #[trigger] speaks_of(q, w, here) && q.rule == *d ==>
             told(w, r.of, here, q, existence(q, page(text), *left, at)),

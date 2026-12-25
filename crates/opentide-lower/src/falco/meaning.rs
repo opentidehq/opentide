@@ -116,22 +116,17 @@ pub open spec fn macro_text(d: Definitions, name: Text) -> Option<Text> {
     }
 }
 
-/// The items of a list, as they are written, from the same places.
-pub uninterp spec fn list_items(d: Definitions, name: Text) -> Option<Seq<Text>>;
-
-/// The condition a text is, as libsinsp's parser reads it; `None` where that
-/// refuses it. The number is how far on its places are: more than 0 for a text
-/// that starts with `and` or `or`. The parser is `opentide_falco::condition`.
-pub uninterp spec fn condition_in(text: Text) -> Option<(Expr, nat)>;
+/// The condition a text is once Falco has put the items of the rule's lists in
+/// the places of their names, as libsinsp's parser reads it; `None` where Falco
+/// refuses it. Places are in the text as written. The number is how far on they
+/// are: more than 0 for a text that starts with `and` or `or`. The loader and
+/// the parser are `opentide_falco::condition_with`.
+pub uninterp spec fn condition_in(d: Definitions, text: Text) -> Option<(Expr, nat)>;
 
 /// What a page has at a place, without the blanks around it.
 pub uninterp spec fn wording(page: Page, at: Span) -> Text;
 
-/// The text an item of a list is: one in quotes is what the quotes hold, with
-/// its escapes read.
-pub uninterp spec fn item_text(item: Text) -> Text;
-
-/// Whether an item is in quotes, which no name of a list is.
+/// Whether an item is in quotes.
 pub open spec fn is_quoted(item: Text) -> bool {
     item.len() > 0 && (item[0] == '"' || item[0] == '\'')
 }
@@ -879,104 +874,29 @@ pub open spec fn reading(e: Env, d: Definitions, ty: Ty, s: Text) -> Reading {
 // What stands on the right.
 /// The right side of a comparison.
 pub ghost enum Right {
-    Refused,
     /// A name that no list has, where there may be one that nobody gave.
     Unresolved(Text),
-    /// Constants, the items of the lists among them in the lists' place.
     Texts(Seq<Text>),
     /// A field.
     Of(Expr),
 }
 
-/// The items of a list, those of the lists it names among them; an item that
-/// names a list it is in stands for itself. `left` bounds how deep lists nest.
-pub open spec fn items_of(d: Definitions, name: Text, within: Seq<Text>, left: nat) -> Option<
-    Seq<Text>,
->
-    decreases left, 1nat, 0nat,
-{
-    match list_items(d, name) {
-        Some(items) => if left == 0 {
-            Some(Seq::empty())
-        } else {
-            Some(spelled(d, items, within.push(name), (left - 1) as nat))
-        },
-        None => None,
-    }
+/// The texts of the values of a list.
+pub open spec fn texts_in(of: Seq<(String, Span)>) -> Seq<Text> {
+    of.map_values(|one: (String, Span)| one.0@)
 }
 
-/// Some items, each a text or the items of a list.
-pub open spec fn spelled(d: Definitions, items: Seq<Text>, within: Seq<Text>, left: nat) -> Seq<
-    Text,
->
-    decreases left, 2nat, items.len(),
-{
-    if items.len() == 0 {
-        Seq::empty()
-    } else {
-        spelled(d, items.drop_last(), within, left) + one_item(d, items.last(), within, left)
-    }
-}
-
-/// One item.
-pub open spec fn one_item(d: Definitions, item: Text, within: Seq<Text>, left: nat) -> Seq<Text>
-    decreases left, 1nat, 1nat,
-{
-    if is_quoted(item) {
-        seq![item_text(item)]
-    } else if within.contains(item) {
-        seq![item]
-    } else {
-        match items_of(d, item, within, left) {
-            Some(of) => of,
-            None => seq![item],
-        }
-    }
-}
-
-/// A constant of a value list: "a list name in a value list stands for its
-/// items". A name is bare: "Falco replaces its text, not a quoted one".
-pub open spec fn one_value(d: Definitions, page: Page, of: (String, Span), left: nat) -> Seq<Text> {
-    match (wording(page, of.1) == of.0@, items_of(d, of.0@, Seq::empty(), left)) {
-        (true, Some(items)) => items,
-        _ => seq![of.0@],
-    }
-}
-
-/// The constants of a value list.
-pub open spec fn values_of(d: Definitions, page: Page, of: Seq<(String, Span)>, left: nat) -> Seq<
-    Text,
->
-    decreases of.len(),
-{
-    if of.len() == 0 {
-        Seq::empty()
-    } else {
-        values_of(d, page, of.drop_last(), left) + one_value(d, page, of.last(), left)
-    }
-}
-
-/// The right side of a comparison. `listed` says whether the operator takes a
-/// list there.
-pub open spec fn right_of(d: Definitions, page: Page, e: Expr, listed: bool, left: nat) -> Right {
+/// The right side of a comparison, in the condition that the lists' items
+/// already stand in. `listed` says whether the operator takes a list there: a
+/// bare word there may be a list that nobody gave.
+pub open spec fn right_of(d: Definitions, page: Page, e: Expr, listed: bool) -> Right {
     match e {
-        Expr::Value(text, at) => {
-            let bare = wording(page, at) == text@;
-            match (bare, items_of(d, text@, Seq::empty(), left)) {
-                // "Without parentheses it has to have one item."
-                (true, Some(items)) => if items.len() == 1 {
-                    Right::Texts(items)
-                } else {
-                    Right::Refused
-                },
-                _ => if bare && listed && !is_complete(d) {
-                    Right::Unresolved(text@)
-                } else {
-                    Right::Texts(seq![text@])
-                },
-            }
+        Expr::Value(text, at) => if wording(page, at) == text@ && listed && !is_complete(d) {
+            Right::Unresolved(text@)
+        } else {
+            Right::Texts(seq![text@])
         },
-        Expr::List(items, _) => Right::Texts(values_of(d, page, items@, left)),
+        Expr::List(items, _) => Right::Texts(texts_in(items@)),
         _ => Right::Of(e),
     }
 }
@@ -1673,7 +1593,6 @@ pub open spec fn comparison(
     op: Text,
     right: Expr,
     at: Span,
-    lists: nat,
 ) -> Says {
     let whole = wording(page, at);
     match (side(q.rule, left), operator_in(op)) {
@@ -1685,7 +1604,7 @@ pub open spec fn comparison(
             base_of(op),
             operator,
             value(q.rule, q.row, left),
-            right_of(q.rule, page, right, takes_list(operator), lists),
+            right_of(q.rule, page, right, takes_list(operator)),
             whole,
         ),
     }
@@ -1702,7 +1621,6 @@ pub open spec fn with_a_right(
     whole: Text,
 ) -> Says {
     match right {
-        Right::Refused => Says::Refused,
         Right::Unresolved(list) => Says::Host(by_anything(list), seq![v, Value::Str(whole)]),
         Right::Texts(texts) => with_constants(q, sort, name, op, v, texts, whole),
         Right::Of(right) => match side(q.rule, right) {
@@ -1749,11 +1667,10 @@ pub open spec fn may_say(q: Asked, says: Says, b: bool) -> bool {
     }
 }
 
-/// How deep the macros and the lists of a rule may nest. What needs more has no
+/// How deep the macros of a rule may nest. What needs more has no
 /// meaning here, so nothing that is proved holds of it by accident.
 pub ghost struct Room {
     pub macros: nat,
-    pub lists: nat,
 }
 
 /// What a condition may come to for an event. `not` is two-valued.
@@ -1782,7 +1699,7 @@ pub open spec fn may(q: Asked, page: Page, e: Expr, b: bool, within: Seq<Text>, 
             Some(text) => if within.contains(name@) {
                 true
             } else {
-                match condition_in(text) {
+                match condition_in(q.rule, text) {
                     // A fragment (`and ..`) is no condition.
                     Some((of, shift)) if shift == 0 => room.macros > 0 && may(
                         q,
@@ -1790,7 +1707,7 @@ pub open spec fn may(q: Asked, page: Page, e: Expr, b: bool, within: Seq<Text>, 
                         of,
                         b,
                         within.push(name@),
-                        Room { macros: (room.macros - 1) as nat, ..room },
+                        Room { macros: (room.macros - 1) as nat },
                     ),
                     _ => true,
                 }
@@ -1803,7 +1720,7 @@ pub open spec fn may(q: Asked, page: Page, e: Expr, b: bool, within: Seq<Text>, 
         ),
         Expr::Binary { left, op, right, span, .. } => may_say(
             q,
-            comparison(q, page, *left, op@, *right, span, room.lists),
+            comparison(q, page, *left, op@, *right, span),
             b,
         ),
         // The parser makes a condition of nothing else.
@@ -2111,7 +2028,7 @@ pub open spec fn may_except(q: Asked, of: Exception, b: bool, room: Room) -> boo
         Wrote::Nothing => !b,
         Wrote::Refused => true,
         Wrote::NotGiven => host_says(q, by_anything("exceptions"@), seq![event(q)], b),
-        Wrote::Text(text) => match condition_in(text) {
+        Wrote::Text(text) => match condition_in(q.rule, text) {
             Some((of, shift)) if shift == 0 => may(
                 q,
                 Page { text, shift: 0 },
@@ -2151,7 +2068,7 @@ pub open spec fn joins_with_or(fragment: Text) -> bool {
 /// `or`, so the condition has to be given, be one by itself and be no `or`.
 pub open spec fn stays_whole(d: Definitions, fragment: Text) -> bool {
     joins_with_or(fragment) || match d.appends_to {
-        Some(base) => match condition_in(base@) {
+        Some(base) => match condition_in(d, base@) {
             Some((of, shift)) => shift == 0 && !(of is Or),
             None => false,
         },
@@ -2162,7 +2079,7 @@ pub open spec fn stays_whole(d: Definitions, fragment: Text) -> bool {
 /// What the condition of a rule may come to, a text of its own or one that is
 /// appended to the condition of another.
 pub open spec fn may_meet(q: Asked, text: Text, b: bool, room: Room) -> bool {
-    match condition_in(text) {
+    match condition_in(q.rule, text) {
         Some((_, shift)) if shift > 0 && !stays_whole(q.rule, text) => host_says(
             q,
             by_anything("tuned_rule_condition"@),

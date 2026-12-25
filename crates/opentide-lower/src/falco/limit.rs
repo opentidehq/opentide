@@ -1,8 +1,8 @@
 //! The limits of this lowering: how deep a rule's condition is with its macros
 //! expanded, how many macros it expands, and how deep the transformers of a side
 //! nest. A rule within them ([`within_limits`]) is lowered whole, so what is
-//! proved of its module holds with nothing left out. Lists have limits of their
-//! own in `list.rs`, which these do not speak of.
+//! proved of its module holds with nothing left out. A text that
+//! its lists make too long to read is no condition at all (`condition_in`).
 //!
 //! What is proved: a part is left out only for a rule that is past one.
 //!
@@ -133,7 +133,7 @@ pub(super) open spec fn name_height(d: Definitions, name: Text, within: Seq<Text
         } else if within.len() >= MAX_NEST {
             MAX_NEST as nat
         } else {
-            match condition_in(text) {
+            match condition_in(d, text) {
                 Some((of, shift)) => if shift == 0 {
                     1 + height(d, of, within.push(name))
                 } else {
@@ -180,7 +180,7 @@ pub(super) open spec fn name_expands(d: Definitions, name: Text, within: Seq<Tex
         } else if within.len() >= MAX_NEST {
             1
         } else {
-            match condition_in(text) {
+            match condition_in(d, text) {
                 Some((of, shift)) => if shift == 0 {
                     1 + expansions(d, of, within.push(name))
                 } else {
@@ -232,7 +232,7 @@ pub(super) open spec fn name_lowerable(d: Definitions, name: Text, within: Seq<T
     decreases room_left(within), 0nat,
 {
     match macro_text(d, name) {
-        Some(text) => within.contains(name) || within.len() < MAX_NEST && match condition_in(text) {
+        Some(text) => within.contains(name) || within.len() < MAX_NEST && match condition_in(d, text) {
             Some((of, shift)) => shift != 0 || !writes_not_twice(text) && lowerable(
                 d,
                 of,
@@ -263,7 +263,7 @@ pub(super) open spec fn past(
 /// The tree a rule's condition is lowered from: none for a fragment whose
 /// condition cannot be kept whole, which is a box.
 pub(super) open spec fn condition_tree(d: Definitions, query: Text) -> Option<Expr> {
-    match condition_in(query) {
+    match condition_in(d, query) {
         Some((of, shift)) => if shift > 0 && !stays_whole(d, query) {
             None
         } else {
@@ -276,7 +276,7 @@ pub(super) open spec fn condition_tree(d: Definitions, query: Text) -> Option<Ex
 /// The text Falco writes for an exception, and its tree.
 pub(super) open spec fn exception_tree(of: Exception) -> Option<(Text, Expr)> {
     match exception_text(of) {
-        Wrote::Text(text) => match condition_in(text) {
+        Wrote::Text(text) => match condition_in(d, text) {
             Some((e, shift)) => if shift == 0 {
                 Some((text, e))
             } else {

@@ -21,13 +21,28 @@ use vstd::utf8::{
 /// The placeholder for the tuned rule's condition a tuning is appended to.
 pub(crate) const TUNED: &str = crate::TUNED_RULE;
 
+/// How long a condition may be once its lists are expanded, in bytes. A list
+/// that names a later list twice doubles the text at each such list.
+pub(crate) const MAX_EXPANDED: usize = 1 << 20;
+
+/// How many bytes the texts of one expansion may add up to: each name that is
+/// replaced writes the whole text anew.
+const MAX_WRITTEN: usize = 1 << 26;
+
+/// What is said of a condition that its lists make longer than these.
+pub(crate) const TOO_LONG: &str = "its lists make the condition too long";
+
 /// Text after Falco's list expansion, with every byte's offset in the text
 /// before it and the end of the source a byte stands for (`Offsets`).
 pub(crate) struct Expanded {
     offsets: Offsets,
-    /// The lists whose names the text held, by their place in Falco's
-    /// load order: those resolved.
+    /// The lists whose names the text held between delimiters, by their
+    /// place in Falco's load order: those resolved.
     resolved: Vec<usize>,
+    /// How many more bytes the expansion may write.
+    budget: usize,
+    /// Whether the expansion stopped short: the text is then no condition.
+    pub(crate) too_long: bool,
 }
 
 impl Expanded {
@@ -35,6 +50,8 @@ impl Expanded {
         Expanded {
             offsets: Offsets::new(text),
             resolved: Vec::new(),
+            budget: MAX_WRITTEN,
+            too_long: false,
         }
     }
 
@@ -60,18 +77,333 @@ pub(crate) fn quote_item(item: &str) -> String {
 
 /// Falco's `resolve_list` (`rule_loader_compiler.cpp`): every occurrence of
 /// the list's name between delimiters becomes its items, quoted, comma-joined.
+// unproved(no-decision): `resolve` does it; this keeps that it stopped
 pub(crate) fn resolve_list(t: &mut Expanded, name: &str, items: &[String]) {
-    t.offsets.resolve(name, items);
+    if !t.offsets.resolve(name, items, MAX_EXPANDED, &mut t.budget) {
+        t.too_long = true;
+    }
 }
 
-/// The lists Falco would expand, items expanded through other lists, the
-/// block's after the default rules' (a later definition replaces), or with a
-/// snapshot after the tenants' ([`expand_lists_order`]). Without lists of the
-/// block's own nor a snapshot they are the default rules' alone, expanded
-/// once per process; otherwise, the last block's are kept per thread.
-/// Expanding every default list for each condition was most of its analysis.
-fn lists_in_order(ctx: &Context) -> std::sync::Arc<Lists> {
-    static DEFAULTS: std::sync::OnceLock<std::sync::Arc<Lists>> = std::sync::OnceLock::new();
+/// A list as Falco's collector holds it once every definition is read
+/// (`define_info` and `append_info` in `rule_loader_collector.cpp`): `index`
+/// is where its name was first defined, `visibility` where it was last
+/// defined or appended to.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Clone)]
+struct Held {
+    name: String,
+    items: Vec<String>,
+    index: usize,
+    visibility: usize,
+}
+
+/// Where the list of a name is.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(k) => k < held@.len() && position(held@, name@) == Some(k as int),
+            None => position(held@, name@) is None,
+        },
+)]
+fn held_at(held: &[Held], name: &str) -> Option<usize> {
+    let mut i = 0;
+    proof! { assert(held@.take(0) =~= Seq::<Held>::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= held@.len(),
+            position(held@.take(i as int), name@) is None,
+        decreases held@.len() - i,
+    ))]
+    while i < held.len() {
+        proof! { assert(held@.take(i + 1).drop_last() =~= held@.take(i as int)); }
+        if held[i].name.as_str() == name {
+            proof! { lemma_position_prefix(held@, name@, i + 1); }
+            return Some(i);
+        }
+        i += 1;
+    }
+    proof! { assert(held@.take(held@.len() as int) =~= held@); }
+    None
+}
+
+/// Reads the definition at `at`: one of a name that is defined replaces its
+/// items and keeps its index. An append is read as a definition with all the
+/// items, which moves the visibility as Falco's does.
+#[verus_spec(
+    ensures
+        match position(old(held)@, name@) {
+            Some(k) => {
+                &&& final(held)@ == old(held)@.update(k, final(held)@[k])
+                &&& final(held)@[k].name == old(held)@[k].name
+                &&& final(held)@[k].items == items
+                &&& final(held)@[k].index == old(held)@[k].index
+                &&& final(held)@[k].visibility == at
+            },
+            None => {
+                &&& final(held)@ == old(held)@.push(final(held)@.last())
+                &&& final(held)@.last().name@ == name@
+                &&& final(held)@.last().items == items
+                &&& final(held)@.last().index == at
+                &&& final(held)@.last().visibility == at
+            },
+        },
+)]
+fn define(held: &mut Vec<Held>, at: usize, name: &str, items: Vec<String>) {
+    match held_at(held.as_slice(), name) {
+        Some(k) => {
+            let index = held[k].index;
+            let name = held.remove(k).name;
+            held.insert(
+                k,
+                Held {
+                    name,
+                    items,
+                    index,
+                    visibility: at,
+                },
+            );
+            proof! { assert(final(held)@ =~= old(held)@.update(k as int, final(held)@[k as int])); }
+        }
+        None => {
+            held.push(Held {
+                name: name.to_owned(),
+                items,
+                index: at,
+                visibility: at,
+            });
+        }
+    }
+}
+
+/// Adds an item to some, unless that takes more than `left` bytes.
+#[verus_spec(r =>
+    ensures
+        r ==> texts(final(out)@) == texts(old(out)@).push(item@),
+)]
+fn add_within(out: &mut Vec<String>, item: &str, left: &mut usize) -> bool {
+    let Some(less) = left.checked_sub(byte_len(item).saturating_add(2)) else {
+        return false;
+    };
+    *left = less;
+    out.push(item.to_owned());
+    proof! { assert(texts(final(out)@) =~= texts(old(out)@).push(item@)); }
+    true
+}
+
+/// The items Falco compiles for a list of this visibility
+/// (`compile_list_infos`): an item that names a list whose index is below it
+/// becomes that list's items as they are written, and only that once. `None`
+/// where they take more than `limit` bytes.
+#[verus_spec(r =>
+    ensures
+        r matches Some(of) ==> texts(of@) == inlined(held@, visibility, items@),
+)]
+fn inline(held: &[Held], visibility: usize, items: &[String], limit: usize) -> Option<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    let mut left = limit;
+    let mut i = 0;
+    proof! {
+        assert(items@.take(0) =~= Seq::<String>::empty());
+        assert(texts(out@) =~= Seq::<Seq<char>>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= items@.len(),
+            texts(out@) == inlined(held@, visibility, items@.take(i as int)),
+        decreases items@.len() - i,
+    ))]
+    while i < items.len() {
+        proof_decl! { let ghost before = texts(out@); }
+        proof! {
+            assert(items@.take(i + 1).drop_last() =~= items@.take(i as int));
+            assert(items@.take(i + 1).last() == items@[i as int]);
+        }
+        match held_at(held, items[i].as_str()) {
+            Some(k) if held[k].index < visibility => {
+                let of = held[k].items.as_slice();
+                let mut j = 0;
+                proof! { assert(before + texts(of@.take(0)) =~= before); }
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        j <= of@.len(),
+                        texts(out@) == before + texts(of@.take(j as int)),
+                    decreases of@.len() - j,
+                ))]
+                while j < of.len() {
+                    if !add_within(&mut out, of[j].as_str(), &mut left) {
+                        return None;
+                    }
+                    proof! {
+                        assert(before + texts(of@.take(j + 1)) =~= (before + texts(of@.take(j as int))).push(of@[j as int]@));
+                    }
+                    j += 1;
+                }
+                proof! { assert(of@.take(of@.len() as int) =~= of@); }
+            }
+            _ => {
+                if !add_within(&mut out, items[i].as_str(), &mut left) {
+                    return None;
+                }
+                proof! { assert(before.push(items@[i as int]@) =~= before + seq![items@[i as int]@]); }
+            }
+        }
+        i += 1;
+    }
+    proof! { assert(items@.take(items@.len() as int) =~= items@); }
+    Some(out)
+}
+
+/// The lists of a rule in the order Falco loads them, each with the items
+/// Falco compiles for it. Made once for a rule; a copy shares it.
+#[derive(Clone)]
+pub struct Lists {
+    loaded: std::sync::Arc<Loaded>,
+}
+
+struct Loaded {
+    held: Vec<Held>,
+    /// The compiled items of each list, worked out when its name is first
+    /// resolved; `None` for one too long to be in a condition.
+    items: Vec<std::sync::OnceLock<Option<Vec<String>>>>,
+    /// The values libsinsp reads each list's items as, where they stand in
+    /// for its name among a list's items ([`Lists::read`]).
+    read: Vec<std::sync::OnceLock<Option<Vec<String>>>>,
+}
+
+impl Lists {
+    /// The lists of a rule: those of Falco's default rules first, unless
+    /// `default_rules` is false, then the rule's `own` in the order they are
+    /// defined. A name that comes again replaces the list's items in its
+    /// place; give an appended list once more with all its items.
+    #[must_use]
+    // unproved(library): it reads the catalog and keeps the default rules'
+    // lists for the process; `define` reads each definition
+    pub fn new(default_rules: bool, own: &[(String, Vec<String>)]) -> Self {
+        static DEFAULTS: std::sync::OnceLock<Lists> = std::sync::OnceLock::new();
+        let own = own.iter().map(|(n, i)| (n.as_str(), i.as_slice()));
+        if !default_rules {
+            return Self::load(Vec::new(), 0, own);
+        }
+        let defaults = DEFAULTS.get_or_init(|| {
+            let catalog = Catalog::cached();
+            let defaults = catalog.list_order.iter().filter_map(|name| {
+                let list = catalog.lists.get(name)?;
+                Some((name.as_str(), list.items.as_slice()))
+            });
+            Self::load(Vec::new(), 0, defaults)
+        });
+        if own.len() == 0 {
+            return defaults.clone();
+        }
+        let held = defaults.loaded.held.clone();
+        let at = held.len();
+        Self::load(held, at, own)
+    }
+
+    /// Reads definitions after those already held, the first at `from`.
+    // unproved(no-decision): each definition goes to `define`, in order
+    fn load<'a>(
+        mut held: Vec<Held>,
+        from: usize,
+        definitions: impl Iterator<Item = (&'a str, &'a [String])>,
+    ) -> Self {
+        for (at, (name, items)) in (from..).zip(definitions) {
+            define(&mut held, at, name, items.to_vec());
+        }
+        let items = held.iter().map(|_| std::sync::OnceLock::new()).collect();
+        let read = held.iter().map(|_| std::sync::OnceLock::new()).collect();
+        Lists {
+            loaded: std::sync::Arc::new(Loaded { held, items, read }),
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.loaded.held.len()
+    }
+
+    // unproved(no-decision): the name of the list at a place
+    fn name(&self, i: usize) -> Option<&str> {
+        self.loaded.held.get(i).map(|h| h.name.as_str())
+    }
+
+    fn place(&self, name: &str) -> Option<usize> {
+        held_at(&self.loaded.held, name)
+    }
+
+    /// The items Falco compiles for list `i` ([`inline`]).
+    // unproved(library): it keeps what `inline` gives behind a lock
+    fn items(&self, i: usize) -> Option<&[String]> {
+        let held = self.loaded.held.get(i)?;
+        self.loaded
+            .items
+            .get(i)?
+            .get_or_init(|| {
+                inline(
+                    &self.loaded.held,
+                    held.visibility,
+                    &held.items,
+                    MAX_EXPANDED,
+                )
+            })
+            .as_deref()
+    }
+
+    /// The names of the lists whose items are read where `i`'s name is
+    /// resolved: its own, and those it names.
+    // unproved(no-promise): which names a module says it read; no alert
+    // depends on it
+    fn names_read(&self, i: usize) -> impl Iterator<Item = &str> {
+        let held = self.loaded.held.get(i);
+        let visibility = held.map_or(0, |h| h.visibility);
+        let inside = held
+            .into_iter()
+            .flat_map(|h| h.items.iter())
+            .filter(move |item| {
+                self.place(item)
+                    .and_then(|k| self.loaded.held.get(k))
+                    .is_some_and(|r| r.index < visibility)
+            })
+            .map(String::as_str);
+        self.name(i).into_iter().chain(inside)
+    }
+
+    /// The values libsinsp reads list `i`'s items as, where they stand in
+    /// for its name among a list's items; `None` where one reads otherwise
+    /// or names a list expanded after it.
+    fn read(&self, i: usize) -> Option<&[String]> {
+        let later = self.loaded.held.get(i + 1..)?;
+        let items = self.items(i)?;
+        self.loaded
+            .read
+            .get(i)?
+            .get_or_init(|| {
+                items
+                    .iter()
+                    .map(|item| {
+                        let (value, bare) = read_back(item)?;
+                        let named_later = if bare {
+                            // A bare item holds no delimiter: it names a
+                            // list when it is the name.
+                            later.iter().any(|h| h.name == *item)
+                        } else {
+                            later.iter().any(|h| mentions(item, &h.name))
+                        };
+                        (!named_later).then_some(value)
+                    })
+                    .collect()
+            })
+            .as_deref()
+    }
+}
+
+/// The lists Falco would expand: the block's after the default rules' (a
+/// later definition replaces), or with a snapshot after the tenants'
+/// ([`definitions_in_order`]). Without lists of the block's own nor a
+/// snapshot they are the default rules' alone, loaded once per process;
+/// otherwise, the last block's are kept per thread. Loading every default list
+/// for each condition was most of its analysis.
+fn lists_in_order(ctx: &Context) -> Lists {
     type Tenants = Vec<(String, std::sync::Arc<opentide_core::sysdig::TenantNames>)>;
     type Last = Option<(
         BTreeMap<String, Vec<String>>,
@@ -79,18 +411,16 @@ fn lists_in_order(ctx: &Context) -> std::sync::Arc<Lists> {
         Tenants,
         Option<std::sync::Arc<[opentide_core::sysdig::Definition]>>,
         Vec<String>,
-        std::sync::Arc<Lists>,
+        Lists,
     )>;
     thread_local! {
         /// The last block's lists, their order and its snapshotted tenants,
-        /// and what they expand to: a block's conditions, exceptions and
+        /// and what they load to: a block's conditions, exceptions and
         /// tunings expand them in turn.
         static LAST: std::cell::RefCell<Last> = const { std::cell::RefCell::new(None) };
     }
     if ctx.lists.is_empty() && !ctx.snapshotted() && workspace_lists(ctx).is_empty() {
-        return std::sync::Arc::clone(
-            DEFAULTS.get_or_init(|| std::sync::Arc::new(expand_lists_in_order(ctx))),
-        );
+        return Lists::new(true, &[]);
     }
     // The expansion reads the tenants' lists, not their names.
     let same_tenants = |tenants: &Tenants| {
@@ -110,11 +440,13 @@ fn lists_in_order(ctx: &Context) -> std::sync::Arc<Lists> {
                     && same_definitions(definitions.as_ref(), ctx.definitions.as_ref())
                     && *reached == reached_tenants(ctx)
             })
-            .map(|(_, _, _, _, _, expanded)| std::sync::Arc::clone(expanded))
+            .map(|(_, _, _, _, _, loaded)| loaded.clone())
     }) {
         return hit;
     }
-    let expanded = std::sync::Arc::new(expand_lists_in_order(ctx));
+    let definitions = definitions_in_order(ctx);
+    let definitions = definitions.iter().map(|(n, i)| (n.as_str(), i.as_slice()));
+    let loaded = Lists::load(Vec::new(), 0, definitions);
     LAST.with(|last| {
         *last.borrow_mut() = Some((
             ctx.lists.clone(),
@@ -122,61 +454,10 @@ fn lists_in_order(ctx: &Context) -> std::sync::Arc<Lists> {
             ctx.tenants.clone(),
             ctx.definitions.clone(),
             reached_tenants(ctx),
-            std::sync::Arc::clone(&expanded),
+            loaded.clone(),
         ));
     });
-    expanded
-}
-
-/// Each list's name and items, in Falco's load order; beside each, the
-/// values libsinsp reads its items as where they stand in for its name among
-/// a list's items, unless they name a list expanded after it
-/// ([`expand_in_ast`]).
-struct Lists {
-    order: Vec<(String, Vec<String>)>,
-    /// Worked out the first time the list's name is resolved in a text.
-    read: Vec<std::sync::OnceLock<Option<Vec<String>>>>,
-}
-
-impl std::ops::Deref for Lists {
-    type Target = [(String, Vec<String>)];
-    fn deref(&self) -> &Self::Target {
-        &self.order
-    }
-}
-
-impl Lists {
-    fn new(order: Vec<(String, Vec<String>)>) -> Self {
-        let read = order.iter().map(|_| std::sync::OnceLock::new()).collect();
-        Lists { order, read }
-    }
-
-    /// The values libsinsp reads list `i`'s items as, where they stand in
-    /// for its name among a list's items; `None` where one reads otherwise
-    /// or names a list expanded after it.
-    fn read(&self, i: usize) -> Option<&[String]> {
-        let later = self.order.get(i + 1..)?;
-        let (_, items) = self.order.get(i)?;
-        self.read
-            .get(i)?
-            .get_or_init(|| {
-                items
-                    .iter()
-                    .map(|item| {
-                        let (value, bare) = read_back(item)?;
-                        let named_later = if bare {
-                            // A bare item holds no delimiter: it names a
-                            // list when it is the name.
-                            later.iter().any(|(n, _)| n == item)
-                        } else {
-                            later.iter().any(|(n, _)| mentions(item, n))
-                        };
-                        (!named_later).then_some(value)
-                    })
-                    .collect()
-            })
-            .as_deref()
-    }
+    loaded
 }
 
 /// Both hold no definitions, or the same ones.
@@ -248,16 +529,13 @@ fn workspace_lists(ctx: &Context) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-fn expand_lists_in_order(ctx: &Context) -> Lists {
-    Lists::new(expand_lists_order(ctx))
-}
-
-fn expand_lists_order(ctx: &Context) -> Vec<(String, Vec<String>)> {
-    // Falco's rule loader (`compile_list_infos`, then `resolve_list` in load
-    // order): the default lists in their load order, then the block's in block
-    // order (a block list of a default's name replaces it in place). An item
-    // names a list only when that list is loaded before it; otherwise it stays
-    // a literal item, so a list naming itself or a later list keeps the name.
+/// The definitions of lists as Falco would read them for the rule, a name as
+/// often as it is defined or appended to.
+// unproved(vendor): which definitions a rule reaches, and in what order, is
+// Falco's loading order and Sysdig's resolution
+fn definitions_in_order(ctx: &Context) -> Vec<(String, Vec<String>)> {
+    // The default lists in their load order, then the block's in block order
+    // (a block list of a default's name replaces it in place).
     //
     // With a snapshot the bundled defaults are not consulted (sysdig-1.1
     // 1.7): the tenants' lists stand in their place, a tenant list of a
@@ -265,18 +543,12 @@ fn expand_lists_order(ctx: &Context) -> Vec<(String, Vec<String>)> {
     // defines with the same items expands; one they define otherwise keeps
     // its name, and one some tenant lacks is `falco_unknown_list`.
     let catalog = Catalog::cached();
-    let tenant_lists = tenant_lists(ctx);
-    let block_order: Vec<String> = if ctx.list_order.is_empty() {
-        ctx.lists.keys().cloned().collect()
-    } else {
-        ctx.list_order
+    let mut out: Vec<(String, Vec<String>)> = match tenant_lists(ctx) {
+        None => catalog
+            .list_order
             .iter()
-            .filter(|n| ctx.lists.contains_key(*n))
-            .cloned()
-            .collect()
-    };
-    let mut order: Vec<String> = match &tenant_lists {
-        None => catalog.list_order.clone(),
+            .filter_map(|name| Some((name.clone(), catalog.lists.get(name)?.items.clone())))
+            .collect(),
         // The tenants' lists of a default's name in the defaults' load
         // order, then the others in name order.
         Some(lists) => catalog
@@ -290,50 +562,31 @@ fn expand_lists_order(ctx: &Context) -> Vec<(String, Vec<String>)> {
                     .copied()
                     .filter(|n| !catalog.lists.contains_key(*n)),
             )
-            .map(str::to_owned)
+            .filter_map(|name| Some((name.to_owned(), lists.get(name)?.to_vec())))
             .collect(),
     };
     // The workspace's definitions come between the two (sysdig-1.1 1.13,
-    // Resolution): after the defaults and the tenants', before the block.
+    // Resolution): after the defaults and the tenants', before the block. An
+    // entry that appends to a list moves its visibility.
     let workspace = workspace_lists(ctx);
-    for (name, _) in &workspace {
-        if !order.contains(name) {
-            order.push(name.clone());
-        }
-    }
-    for name in &block_order {
-        if !order.contains(name) {
-            order.push(name.clone());
-        }
-    }
-    let raw = |name: &str| -> Vec<String> {
-        ctx.lists
-            .get(name)
-            .cloned()
-            .or_else(|| {
-                workspace
-                    .iter()
-                    .find(|(n, _)| n == name)
-                    .map(|(_, items)| items.clone())
-            })
-            .or_else(|| match &tenant_lists {
-                None => catalog.lists.get(name).map(|l| l.items.clone()),
-                Some(lists) => lists.get(name).map(|items| items.to_vec()),
-            })
-            .unwrap_or_default()
-    };
-    let mut flat: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut out = Vec::new();
-    for name in order {
-        let mut items = Vec::new();
-        for item in raw(&name) {
-            match flat.get(&item) {
-                Some(earlier) => items.extend(earlier.iter().cloned()),
-                None => items.push(item),
+    if !workspace.is_empty() {
+        for d in ctx.definitions() {
+            if d.kind == opentide_core::sysdig::DefinitionKind::List
+                && let Some(list) = workspace.iter().find(|(name, _)| *name == d.name)
+            {
+                out.push(list.clone());
             }
         }
-        flat.insert(name.clone(), items.clone());
-        out.push((name, items));
+    }
+    let block_order: Vec<&String> = if ctx.list_order.is_empty() {
+        ctx.lists.keys().collect()
+    } else {
+        ctx.list_order.iter().collect()
+    };
+    for name in block_order {
+        if let Some(items) = ctx.lists.get(name) {
+            out.push((name.clone(), items.clone()));
+        }
     }
     out
 }
@@ -356,14 +609,99 @@ fn tenant_lists(ctx: &Context) -> Option<BTreeMap<&str, &[String]>> {
 }
 
 pub(crate) fn expand_lists(text: &str, ctx: &Context) -> Expanded {
+    expand_with(text, &lists_in_order(ctx))
+}
+
+/// Falco's `parse_condition` as far as the lists go: each list's name is
+/// replaced once, in load order, in quoted text too. It stops, `too_long`,
+/// where the text would grow past [`MAX_EXPANDED`].
+// unproved(library): the lists are kept behind `OnceLock`; each name is
+// replaced by `resolve`, which is proved
+fn expand_with(text: &str, lists: &Lists) -> Expanded {
     let mut t = Expanded::new(text);
-    for (i, (name, items)) in lists_in_order(ctx).iter().enumerate() {
-        if t.text().contains(name.as_str()) {
-            t.resolved.push(i);
-            resolve_list(&mut t, name, items);
+    for i in 0..lists.len() {
+        let Some(name) = lists.name(i) else { break };
+        if !occurs_delimited(t.text(), name) {
+            continue;
+        }
+        t.resolved.push(i);
+        match lists.items(i) {
+            Some(items) => resolve_list(&mut t, name, items),
+            None => t.too_long = true,
+        }
+        if t.too_long {
+            break;
         }
     }
     t
+}
+
+/// Where a span of the tree of an expanded text stands in the text as written,
+/// where the first `shift` bytes of the tree's places are before the text (a
+/// tuning's fragment, see [`crate::condition`]).
+#[verus_spec(r =>
+    requires
+        at.start <= at.end,
+    ensures
+        r.start <= r.end,
+        at.end <= shift ==> r == at,
+        at.start < shift ==> r.start == at.start,
+)]
+fn placed(offsets: &Offsets, at: expr::Span, shift: usize) -> expr::Span {
+    if at.end <= shift {
+        return at;
+    }
+    let (first, last) = offsets.original(at.start.saturating_sub(shift), at.end - shift);
+    let start = if at.start < shift {
+        at.start
+    } else {
+        first.saturating_add(shift)
+    };
+    expr::Span {
+        start,
+        end: last.saturating_add(shift),
+    }
+}
+
+/// [`crate::condition_with`], with the names of the lists that were read.
+// unproved(library): the parse is `crate::condition`'s; `placed` puts each of
+// its places in the text as written
+pub(crate) fn condition_reading(
+    source: &str,
+    lists: &Lists,
+) -> Result<(expr::Expr, usize, Vec<String>), expr::ParseError> {
+    let expanded = expand_with(source, lists);
+    if expanded.too_long {
+        return Err(expr::ParseError {
+            message: TOO_LONG.to_owned(),
+            offset: 0,
+        });
+    }
+    let mut read: Vec<String> = Vec::new();
+    for &i in &expanded.resolved {
+        for name in lists.names_read(i) {
+            if !read.iter().any(|n| n == name) {
+                read.push(name.to_owned());
+            }
+        }
+    }
+    match crate::condition(expanded.text()) {
+        Ok((ast, shift)) => {
+            let ast = if expanded.text() == source {
+                ast
+            } else {
+                ast.map_spans(&|at| placed(&expanded.offsets, at, shift))
+            };
+            Ok((ast, shift, read))
+        }
+        Err(e) => {
+            let (offset, _) = expanded.offsets.original(e.offset, e.offset);
+            Err(expr::ParseError {
+                message: e.message,
+                offset,
+            })
+        }
+    }
 }
 
 /// What libsinsp reads from Falco's list expansion of `text`, read off
@@ -387,7 +725,7 @@ pub(crate) fn expand_in_ast(
     // `in_place`.
     let mut at: BTreeMap<(usize, usize), &[String]> = BTreeMap::new();
     for &i in &expanded.resolved {
-        let (name, _) = lists.get(i)?;
+        let name = lists.name(i)?;
         if name.is_empty() {
             continue;
         }
@@ -575,10 +913,11 @@ pub(crate) fn misplaced_lists(
 /// one's, else the workspace's (sysdig-1.1 1.13, through `lists_in_order`), else a tenant's
 /// (#3493), the first snapshot that has it.
 fn list_len(ctx: &Context, name: &str) -> usize {
-    lists_in_order(ctx)
-        .iter()
-        .find(|(n, _)| n == name)
-        .map(|(_, items)| items.len())
+    let lists = lists_in_order(ctx);
+    lists
+        .place(name)
+        .and_then(|i| lists.items(i))
+        .map(<[String]>::len)
         .or_else(|| {
             ctx.tenants
                 .iter()
@@ -591,6 +930,9 @@ fn list_len(ctx: &Context, name: &str) -> usize {
 /// context's lists are expanded as Falco does. `None` when it does not parse.
 pub fn check_position_names(text: &str, ctx: &Context) -> Option<Vec<String>> {
     let expanded = expand_lists(text, ctx);
+    if expanded.too_long {
+        return None;
+    }
     let ast = crate::lower::parse_plain(expanded.text()).ok()?;
     let mut out = Vec::new();
     collect_identifiers(&ast, &mut out);
@@ -1301,20 +1643,17 @@ impl Offsets {
 
     /// Falco's `resolve_list` (`rule_loader_compiler.cpp`): every occurrence
     /// of `name` between delimiters becomes `items`, quoted, comma-joined.
+    /// `false` where it stops short: the text is longer than `limit` bytes,
+    /// or the texts written are longer than `budget` leaves.
     #[expect(clippy::too_many_lines, reason = "most of it is its proof")]
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(
-            clippy::needless_late_init,
-            reason = "each branch proves its value in a ghost block, which a build erases"
-        )
-    )]
-    #[verus_spec(
+    #[verus_spec(r =>
         ensures
-            final(self).view() == resolve(old(self).view(), name@, substitute(texts(items@))),
+            r ==> final(self).view() == resolve(old(self).view(), name@, substitute(texts(items@))),
+            !r ==> encode_utf8(final(self).view()).len() > limit
+                || encode_utf8(final(self).view()).len() > *final(budget),
             final(self).source() == old(self).source(),
     )]
-    fn resolve(&mut self, name: &str, items: &[String]) {
+    fn resolve(&mut self, name: &str, items: &[String], limit: usize, budget: &mut usize) -> bool {
         proof_decl! { let ghost t0 = self.text@; }
         proof_decl! { let ghost n = name@; }
         proof_decl! { let ghost sub_spec = substitute(texts(items@)); }
@@ -1326,7 +1665,7 @@ impl Offsets {
                 }
                 assert(resolve_from(t0, n, sub_spec, 0) == t0);
             }
-            return;
+            return true;
         }
         proof! {
             if n.len() == 0 {
@@ -1388,6 +1727,11 @@ impl Offsets {
                 proof_with! { Ghost(n), Ghost(k) }
                 let call_1 = self.replace(found, name_len, sub_str);
                 raw = call_1;
+                let written = byte_len(self.text.as_str());
+                if written > limit || written > *budget {
+                    return false;
+                }
+                *budget -= written;
                 proof! {
                     let (sc, ec) = bounds(t, k, n.len() as int, sub_spec.len() == 0);
                     next_from = sc + sub_spec.len() + 2;
@@ -1422,6 +1766,7 @@ impl Offsets {
                 from = next_from;
             }
         }
+        true
     }
 }
 
@@ -2024,6 +2369,67 @@ pub(crate) open spec fn blank_code(b: u8) -> bool {
     b == 32 || b == 9 || b == 10 || b == 13
 }
 
+/* What Falco compiles a list's items as. */
+
+/// Where the list of a name is: the first, and the only one of the lists that
+/// [`define`] makes.
+spec fn position(held: Seq<Held>, name: Seq<char>) -> Option<int>
+    decreases held.len(),
+{
+    if held.len() == 0 {
+        None
+    } else {
+        match position(held.drop_last(), name) {
+            Some(k) => Some(k),
+            None => if held.last().name@ == name {
+                Some(held.len() - 1)
+            } else {
+                None
+            },
+        }
+    }
+}
+
+proof fn lemma_position_prefix(held: Seq<Held>, name: Seq<char>, n: int)
+    requires
+        0 <= n <= held.len(),
+        position(held.take(n), name) is Some,
+    ensures
+        position(held, name) == position(held.take(n), name),
+    decreases held.len() - n,
+{
+    if n == held.len() {
+        assert(held.take(n) =~= held);
+    } else {
+        assert(held.take(n + 1).drop_last() =~= held.take(n));
+        lemma_position_prefix(held, name, n + 1);
+    }
+}
+
+/// One item: the items of a list whose index is below `visibility`, as they
+/// are written, or itself.
+spec fn inlined_item(held: Seq<Held>, visibility: usize, item: String) -> Seq<Seq<char>> {
+    match position(held, item@) {
+        Some(k) => if held[k].index < visibility {
+            texts(held[k].items@)
+        } else {
+            seq![item@]
+        },
+        None => seq![item@],
+    }
+}
+
+/// The items of a list as Falco compiles them.
+spec fn inlined(held: Seq<Held>, visibility: usize, items: Seq<String>) -> Seq<Seq<char>>
+    decreases items.len(),
+{
+    if items.len() == 0 {
+        Seq::empty()
+    } else {
+        inlined(held, visibility, items.drop_last()) + inlined_item(held, visibility, items.last())
+    }
+}
+
 impl Offsets {
     #[verifier::type_invariant]
     spec fn wf(self) -> bool {
@@ -2130,7 +2536,7 @@ mod tests {
     }
 
     fn names(lists: &Lists) -> Vec<&str> {
-        lists.order.iter().map(|(name, _)| name.as_str()).collect()
+        (0..lists.len()).filter_map(|i| lists.name(i)).collect()
     }
 
     /// The expansion of the workspace's lists is kept for the next condition
@@ -2142,7 +2548,7 @@ mod tests {
         let eu3 = context(&definitions, &["eu3"]);
         let first = lists_in_order(&eu3);
         assert!(names(&first).contains(&"ws_eu3_list"));
-        assert!(Arc::ptr_eq(&first, &lists_in_order(&eu3)));
+        assert!(Arc::ptr_eq(&first.loaded, &lists_in_order(&eu3).loaded));
         // Other tenants: the list is not theirs, so it is not expanded.
         let us2 = context(&definitions, &["us2"]);
         let other = lists_in_order(&us2);
@@ -2152,7 +2558,7 @@ mod tests {
         // Entries read from another file are other entries.
         let same_text: Arc<[Definition]> = Arc::from(vec![list("ws_eu3_list", &["eu3"])]);
         let again = lists_in_order(&context(&same_text, &["eu3"]));
-        assert!(!Arc::ptr_eq(&first, &again));
+        assert!(!Arc::ptr_eq(&first.loaded, &again.loaded));
     }
 
     /// Without entries, the expansion is the one of the defaults and the
@@ -2162,9 +2568,204 @@ mod tests {
         let mut ctx = Context::default();
         ctx.lists.insert("own".to_owned(), vec!["x".to_owned()]);
         let first = lists_in_order(&ctx);
-        assert!(Arc::ptr_eq(&first, &lists_in_order(&ctx)));
+        assert!(Arc::ptr_eq(&first.loaded, &lists_in_order(&ctx).loaded));
         assert!(!reached_tenants(&ctx).iter().any(|_| true));
         let definitions: Arc<[Definition]> = Arc::from(vec![list("l", &["eu3"])]);
         assert_eq!(reached_tenants(&context(&definitions, &["eu3"])), ["eu3"]);
+    }
+
+    fn own(lists: &[(&str, &[&str])]) -> Lists {
+        let of: Vec<(String, Vec<String>)> = lists
+            .iter()
+            .map(|(name, items)| {
+                let items = items.iter().map(|i| (*i).to_owned()).collect();
+                ((*name).to_owned(), items)
+            })
+            .collect();
+        Lists::new(false, &of)
+    }
+
+    fn compiled(condition: &str, lists: &Lists) -> Option<String> {
+        crate::condition_with(condition, lists)
+            .ok()
+            .map(|(e, _)| e.as_string())
+    }
+
+    /// Lists, a condition on them, and what Falco compiles.
+    type Case<'c> = (&'c [(&'c str, &'c [&'c str])], &'c str, Option<&'c str>);
+
+    /// What Falco 0.45.2 gives as `condition_compiled` (`falco -L`) for these
+    /// lists and conditions; `None` where it refuses the rule.
+    #[test]
+    fn a_condition_is_the_text_falco_compiles() {
+        let nested: &[(&str, &[&str])] =
+            &[("L1", &["a"]), ("L2", &["L1", "b"]), ("L3", &["L2", "c"])];
+        let cases: &[Case<'_>] = &[
+            (nested, "proc.name in (L3)", Some("proc.name in (L1, b, c)")),
+            (nested, "proc.name in (L2)", Some("proc.name in (a, b)")),
+            // Defined again: the list keeps its place, and may name a list
+            // defined before its last definition.
+            (
+                &[("A", &["x"]), ("B", &["y"]), ("A", &["B", "z"])],
+                "proc.name in (A)",
+                Some("proc.name in (y, z)"),
+            ),
+            // Appended to, given once more with all its items.
+            (
+                &[("A", &["x"]), ("B", &["y"]), ("A", &["x", "B"])],
+                "proc.name in (A)",
+                Some("proc.name in (x, y)"),
+            ),
+            (
+                &[("A", &["a"]), ("A", &["a", "A"])],
+                "proc.name in (A)",
+                Some("proc.name in (a, a, A)"),
+            ),
+            // A list defined later is resolved in the text, after this one.
+            (
+                &[("P", &["Q", "z"]), ("Q", &["q"])],
+                "proc.name in (P)",
+                Some("proc.name in (q, z)"),
+            ),
+            (
+                &[("L", &["x", "y"])],
+                "proc.name = \"a L b\"",
+                Some("proc.name = \"a x, y b\""),
+            ),
+            (
+                &[("L", &["x", "y"])],
+                "proc.name in (\"L\", z)",
+                Some("proc.name in (L, z)"),
+            ),
+            (
+                &[("L", &["cat,sh"])],
+                "proc.name in (L)",
+                Some("proc.name in (cat, sh)"),
+            ),
+            (
+                &[("L", &["\"a\\\"b\""])],
+                "proc.name in (L)",
+                Some("proc.name in (\"a\\\"b\")"),
+            ),
+            (
+                &[("one", &["sh"])],
+                "proc.name in one",
+                Some("proc.name in sh"),
+            ),
+            (&[("two", &["sh", "bash"])], "proc.name in two", None),
+            (&[("none", &[])], "proc.name in none", None),
+            (
+                &[("none", &[])],
+                "proc.name in (a, none, b)",
+                Some("proc.name in (a, b)"),
+            ),
+            (&[("L", &["a)b"])], "proc.name in (L)", None),
+            (
+                &[("L", &["val(proc.pname)"])],
+                "proc.name = L",
+                Some("proc.name = val(proc.pname)"),
+            ),
+        ];
+        for (lists, condition, expected) in cases {
+            assert_eq!(
+                compiled(condition, &own(lists)).as_deref(),
+                *expected,
+                "{condition} with {lists:?}"
+            );
+        }
+        // A list is replaced before a macro of its name is looked for.
+        assert_eq!(
+            compiled("m", &own(&[("m", &["sh"])])).as_deref(),
+            Some("sh")
+        );
+    }
+
+    /// Every place is in the text as written: what an expansion wrote has the
+    /// place of the name, and so has a refusal in it.
+    #[test]
+    fn places_are_in_the_text_as_written() {
+        let lists = own(&[("L", &["aaaa", "bbbb"]), ("bad", &["a)b"])]);
+        let source = "proc.name in (L) and evt.num = 1";
+        let (expr::Expr::And(parts, _), 0) = crate::condition_with(source, &lists).unwrap() else {
+            panic!("a chain")
+        };
+        let text = |s: expr::Span| source.get(s.start..s.end).unwrap().trim();
+        assert_eq!(text(parts[0].span()), "proc.name in (L)");
+        assert_eq!(text(parts[1].span()), "evt.num = 1");
+        let expr::Expr::Binary { right, .. } = &parts[0] else {
+            panic!("a comparison")
+        };
+        let expr::Expr::List(items, _) = &**right else {
+            panic!("a list")
+        };
+        assert_eq!(items.len(), 2);
+        for (_, span) in items {
+            assert_eq!(text(*span), "L");
+        }
+        // A tuning's fragment: the places are `shift` further on.
+        let fragment = "and proc.name in (L) and evt.num = 1";
+        let (ast, shift) = crate::condition_with(fragment, &lists).unwrap();
+        assert_eq!(shift, TUNED.len() + 1);
+        let expr::Expr::And(parts, whole) = ast else {
+            panic!("a chain")
+        };
+        assert_eq!((whole.start, whole.end), (0, fragment.len() + shift));
+        let last = parts.last().unwrap().span();
+        assert_eq!(
+            fragment.get(last.start - shift..last.end - shift),
+            Some("evt.num = 1")
+        );
+        let refused = crate::condition_with("evt.num = 1 and proc.name in (bad)", &lists);
+        let at = refused.unwrap_err().offset;
+        assert_eq!(at, "evt.num = 1 and proc.name in (".len());
+    }
+
+    /// Each list here doubles the text: the expansion stops at its limits.
+    #[test]
+    fn an_expansion_that_doubles_stops() {
+        let names: Vec<String> = (0..60).map(|i| format!("l{i}")).collect();
+        let lists: Vec<(String, Vec<String>)> = (0..60)
+            .map(|i| {
+                let next = format!("l{}", i + 1);
+                (names[i].clone(), vec![next.clone(), next])
+            })
+            .collect();
+        let lists = Lists::new(false, &lists);
+        let error = crate::condition_with("proc.name in (l0)", &lists).unwrap_err();
+        assert_eq!(error.message, TOO_LONG);
+        // One list, too long by itself, and by what it takes from another.
+        let long = vec!["x".repeat(1000); 2000];
+        let lists = Lists::new(false, &[("long".to_owned(), long.clone())]);
+        assert!(crate::condition_with("proc.name in (long)", &lists).is_err());
+        let lists = Lists::new(
+            false,
+            &[
+                ("long".to_owned(), long),
+                ("all".to_owned(), vec!["long".to_owned()]),
+            ],
+        );
+        assert!(crate::condition_with("proc.name in (all)", &lists).is_err());
+        assert!(crate::condition_with("proc.name in (other)", &lists).is_ok());
+    }
+
+    /// The lists read are those replaced in the text and those whose items they
+    /// take; the default rules' come first.
+    #[test]
+    fn the_lists_read_are_named() {
+        let lists = Lists::new(
+            true,
+            &[
+                ("inner".to_owned(), vec!["a".to_owned()]),
+                ("outer".to_owned(), vec!["inner".to_owned()]),
+                ("unused".to_owned(), vec!["b".to_owned()]),
+            ],
+        );
+        let condition = "proc.name in (outer, shell_binaries)";
+        let (_, _, read) = crate::condition_and_lists(condition, &lists).unwrap();
+        assert_eq!(read, ["shell_binaries", "outer", "inner"]);
+        assert!(Arc::ptr_eq(
+            &Lists::new(true, &[]).loaded,
+            &Lists::new(true, &[]).loaded
+        ));
     }
 }
