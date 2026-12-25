@@ -157,14 +157,12 @@ fn name_kind(kind: rowan::SyntaxKind) -> rowan::SyntaxKind {
 }
 
 /// `PREFIX(dst=)`.
+// unproved(pending #5186)
 pub(super) fn prefix_clause(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump_as(K::PREFIX_KW.raw());
     if p.eat(K::L_PAREN.raw()) {
-        if p.current() == K::TERM_TEXT_TOKEN.raw() {
-            leaf(p, K::TERM_TEXT, K::TERM_TEXT_TOKEN);
-        }
-        p.eat(K::R_PAREN.raw());
+        search::directive_text(p);
     } else {
         p.error("expected `(` after `PREFIX`");
     }

@@ -13,19 +13,52 @@ use opentide_parse::TokenSet;
 use opentide_parse::group_follows;
 use vstd::prelude::*;
 
+/// What ends the tokens of an error after the query: only the end of the text.
+#[verus_spec(ensures true)]
+const NOTHING: TokenSet = K::set(&[]);
+
 /// `SourceFile = (LetStatement | QueryParametersStatement | Query ';'?)* ControlCommand?`:
 /// Kusto takes several queries, each ended by a `;` when a statement follows
 /// it (`T; U`, `T | take 1; let x = 1; x`), and one `;` after the last.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.pos == 0,
+        !old(p)@.failed(),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        final(p)@.cut() || final(p)@.failed() == !g::accepts(old(p)@.toks),
+)]
 pub(super) fn source_file(p: &mut P<'_>) {
     let m = p.start();
     let mut queries = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant_except_break
+            ready(*p),
+            p@.follows(old(p)@),
+            p@.cut() || if p@.failed() {
+                !g::accepts(old(p)@.toks)
+            } else {
+                g::accepts(old(p)@.toks) == g::statements(p@.toks, p@.pos, queries)
+            },
+        ensures
+            ready(*p),
+            p@.follows(old(p)@),
+            p@.cut() || if p@.failed() {
+                !g::accepts(old(p)@.toks)
+            } else {
+                g::accepts(old(p)@.toks) == (p@.pos == p@.toks.len())
+            },
+        decreases p@.left(),
+    ))]
     loop {
         // `let | take 1` reads a table named `let`.
-        if p.current() == K::LET_KW && p.nth(1) != K::PIPE {
+        if matches!(p.current(), K::LET_KW) && !matches!(p.nth(1), K::PIPE) {
             let_statement(p);
         } else if at_query_parameters(p) {
             query_parameters(p);
-        } else if p.current() == K::DOT && !queries {
+        } else if matches!(p.current(), K::DOT) && !queries {
             control_command(p);
             break;
         } else if p.at_eof() {
@@ -37,51 +70,102 @@ pub(super) fn source_file(p: &mut P<'_>) {
             queries = true;
             // Not `eat`, so that the `;` is not offered in the error after
             // a query.
-            if p.current() != K::SEMICOLON {
+            if !matches!(p.current(), K::SEMICOLON) {
                 break;
             }
             p.bump();
         }
     }
     if !p.at_eof() {
-        p.err_until("unexpected input after the query", TokenSet::EMPTY);
+        p.err_until("unexpected input after the query", NOTHING);
     }
     p.done(m, K::SOURCE_FILE);
 }
 
 /// Whether `declare query_parameters(` starts here.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::declares_parameters(p@.toks, p@.pos),
+)]
 fn at_query_parameters(p: &P<'_>) -> bool {
-    p.current() == K::DECLARE_KW
-        && p.nth(1) == K::IDENT
-        && p.nth_text(1) == "query_parameters"
-        && p.nth(2) == K::L_PAREN
+    matches!(p.current(), K::DECLARE_KW)
+        && matches!(p.nth(1), K::IDENT)
+        && reserved::same(p.nth_text(1), "query_parameters")
+        && matches!(p.nth(2), K::L_PAREN)
 }
 
 /// `declare query_parameters(name: type = default, ...);`
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::declares_parameters(old(p)@.toks, old(p)@.pos),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::query_parameters(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+)]
 fn query_parameters(p: &mut P<'_>) {
     let m = p.start();
     p.bump();
     p.bump();
     p.bump();
     // One parameter at least: Kusto rejects `query_parameters()`.
+    parameters(p);
+    p.expect(K::R_PAREN);
+    statement_end(p);
+    p.done(m, K::QUERY_PARAMETERS_STATEMENT);
+}
+
+/// `name: type, name: type = default`: at least one parameter.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::parameters(old(p)@.toks, old(p)@.pos)),
+)]
+fn parameters(p: &mut P<'_>) {
+    proof_decl! { let ghost whole = g::parameters(old(p)@.toks, old(p)@.pos); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant_except_break
+            ready(*p),
+            within(p@, old(p)@, whole, g::parameters(p@.toks, p@.pos)),
+        ensures
+            ready(*p),
+            reads(p@, old(p)@, whole),
+        decreases p@.left(),
+    ))]
     loop {
         parameter(p);
         if !p.eat(K::COMMA) {
             break;
         }
     }
-    p.expect(K::R_PAREN);
-    statement_end(p);
-    p.done(m, K::QUERY_PARAMETERS_STATEMENT);
 }
 
 /// `let name = value;`
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::LET_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::let_statement(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 0nat,
+)]
 fn let_statement(p: &mut P<'_>) {
+    proof! { reveal(g::let_statement); reveal(g::let_value); }
     let m = p.start();
     p.bump();
     p.expect_name_at(Place::Listed);
     p.expect(K::EQ);
-    if p.current() == K::MATERIALIZE_KW && p.nth(1) == K::L_PAREN {
+    if matches!(p.current(), K::MATERIALIZE_KW) && matches!(p.nth(1), K::L_PAREN) {
         tabular::materialized(p);
     } else {
         let_value(p);
@@ -92,6 +176,13 @@ fn let_statement(p: &mut P<'_>) {
 
 /// The `;` after a statement, which the last one of the text may leave out:
 /// `let x = 1` alone is a query to Kusto.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        within(final(p)@, old(p)@, g::statement_end(old(p)@.toks, Some(old(p)@.pos)), Some(final(p)@.pos)),
+)]
 fn statement_end(p: &mut P<'_>) {
     if !p.at_eof() {
         p.expect(K::SEMICOLON);
@@ -101,7 +192,16 @@ fn statement_end(p: &mut P<'_>) {
 /// What a `let` binds: a function, a tabular expression or a scalar. A lone
 /// name or call (`let x = T;`, `let x = f(1);`) is tabular, as it was in the
 /// tree-sitter grammar; `T + 1` is a scalar.
-pub(super) fn let_value(p: &mut P<'_>) {
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::let_value(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 2nat,
+)]
+fn let_value(p: &mut P<'_>) {
+    proof! { reveal(g::let_value); reveal(g::function); }
     // A function body holds `let`s whose values are functions again: the
     // nesting guard bounds that recursion as it bounds expressions.
     if !p.enter() {
@@ -116,43 +216,72 @@ pub(super) fn let_value(p: &mut P<'_>) {
         expr::expr(p);
     } else if is_tabular(p) {
         tabular::tabular_expression(p);
-    } else if let Some(value) = expr::expr_value(p)
-        && p.current() == K::PIPE
-    {
+    } else if let Some(value) = expr::expr_value(p) {
         // A scalar expression a `|` follows (`let x = a and b | project c;`)
         // is a query to Kusto, an error only to its binder: a scalar source.
-        tabular::pipe_scalar(p, value);
+        if matches!(p.current(), K::PIPE) {
+            tabular::pipe_scalar(p, value);
+        }
     }
     p.exit();
 }
 
 /// Whether a function definition starts here: `(...) {`, or `view(...) {`.
 /// `view()` is one whatever follows it, as Kusto reads it.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::function_starts(p@.toks, p@.pos),
+)]
 fn at_function_definition(p: &P<'_>) -> bool {
-    let open = usize::from(p.current() == K::IDENT && p.nth_text(0) == "view");
-    p.nth(open) == K::L_PAREN
-        && ((open == 1 && p.nth(2) == K::R_PAREN) || p.nth(p.after_group(open)) == K::L_BRACE)
+    if matches!(p.current(), K::IDENT) && reserved::same(p.nth_text(0), "view") {
+        matches!(p.nth(1), K::L_PAREN)
+            && (matches!(p.nth(2), K::R_PAREN) || matches!(p.nth(p.after_group(1)), K::L_BRACE))
+    } else {
+        matches!(p.current(), K::L_PAREN) && matches!(p.nth(p.after_group(0)), K::L_BRACE)
+    }
 }
 
 /// Whether the value starts, past its opening parentheses, with `dynamic` or
 /// `toscalar` that open no literal or call.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        p@.cut() || r == g::names_dynamic(p@.toks, p@.pos),
+)]
 fn names_dynamic(p: &P<'_>) -> bool {
+    proof! { p.0.lemma_length(); }
     let mut n = 0;
-    while p.nth(n) == K::L_PAREN {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            p@.pos + n <= p@.toks.len() <= usize::MAX,
+            p@.cut() || g::past_parens(p@.toks, p@.pos + n) == g::past_parens(p@.toks, p@.pos),
+        ensures
+            p@.cut() || !g::on(p@.toks, p@.pos + n, K::L_PAREN),
+        decreases p@.toks.len() - p@.pos - n,
+    ))]
+    loop {
+        if !matches!(p.nth(n), K::L_PAREN) {
+            break;
+        }
         n += 1;
     }
-    matches!(p.nth(n), K::DYNAMIC_KW | K::TOSCALAR_KW) && p.nth(n + 1) != K::L_PAREN
+    matches!(p.nth(n), K::DYNAMIC_KW | K::TOSCALAR_KW) && !matches!(p.nth(n + 1), K::L_PAREN)
 }
 
 /// Whether the value that starts here is a tabular expression.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        p@.cut() || r == g::table_starts(p@.toks, p@.pos),
+)]
 fn is_tabular(p: &P<'_>) -> bool {
-    let after_value = |n: usize| {
-        matches!(
-            p.nth(n),
-            K::SEMICOLON | K::PIPE | K::R_BRACE | K::R_PAREN | K::EOF
-        )
-    };
-    match p.nth(0) {
+    match p.current() {
         // `(a) / 2` is a value, though `(a)` alone is a table.
         K::L_PAREN => p.paren_is_tabular(0) && !p.value_goes_on(p.after_group(0)),
         K::PRINT_KW
@@ -163,49 +292,110 @@ fn is_tabular(p: &P<'_>) -> bool {
         | K::MATERIALIZE_KW
         | K::SEARCH_KW
         | K::FIND_KW => true,
-        K::RANGE_KW if p.any_name_at(1) && p.nth(2) == K::FROM_KW => true,
-        K::DYNAMIC_KW | K::TOSCALAR_KW if p.nth(1) == K::L_PAREN => false,
+        K::RANGE_KW if p.any_name_at(1) && matches!(p.nth(2), K::FROM_KW) => true,
         K::BOOLEAN | K::NULL_KW => false,
-        _ if p.any_name_at(0) => {
-            let end = if p.nth(1) == K::L_PAREN {
-                // `database("d").T` is a table, `f(1).b` a member of a value.
-                tabular::after_qualified_table(p).unwrap_or_else(|| p.after_group(1))
-            } else {
-                1
-            };
-            after_value(end)
-        }
-        _ => false,
-    }
-}
-
-/// `(a: int, t: (*)) { let y = 1; body }`
-fn function_definition(p: &mut P<'_>) {
-    let m = p.start();
-    if p.current() == K::IDENT {
-        p.bump();
-    }
-    p.bump();
-    if p.current() != K::R_PAREN {
-        loop {
-            parameter(p);
-            if !p.eat(K::COMMA) {
-                break;
+        _ => {
+            if matches!(p.current(), K::DYNAMIC_KW | K::TOSCALAR_KW)
+                && matches!(p.nth(1), K::L_PAREN)
+                || !p.any_name_at(0)
+            {
+                return false;
+            }
+            if !matches!(p.nth(1), K::L_PAREN) {
+                return value_ends(p, 1);
+            }
+            // `database("d").T` is a table, `f(1).b` a member of a value.
+            match tabular::after_qualified_table(p) {
+                Some(end) => value_ends(p, end),
+                None => value_ends(p, p.after_group(1)),
             }
         }
     }
+}
+
+/// Whether nothing of a value is left at the token `n` ahead.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+        p@.pos + n <= p@.toks.len(),
+    ensures
+        p@.cut() || r == g::value_ends(p@.toks, p@.pos + n),
+)]
+fn value_ends(p: &P<'_>, n: usize) -> bool {
+    matches!(
+        p.nth(n),
+        K::SEMICOLON | K::PIPE | K::R_BRACE | K::R_PAREN | K::EOF
+    )
+}
+
+/// `(a: int, t: (*)) { let y = 1; body }`
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::function_starts(old(p)@.toks, old(p)@.pos),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::function(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 1nat,
+)]
+fn function_definition(p: &mut P<'_>) {
+    proof! { reveal(g::function); reveal(g::body); }
+    let m = p.start();
+    if matches!(p.current(), K::IDENT) {
+        p.bump();
+    }
+    p.bump();
+    if !matches!(p.current(), K::R_PAREN) {
+        parameters(p);
+    }
     p.expect(K::R_PAREN);
     p.expect(K::L_BRACE);
-    while p.current() == K::LET_KW {
-        let_statement(p);
-    }
-    let_value(p);
-    p.eat(K::SEMICOLON);
-    p.expect(K::R_BRACE);
+    body(p);
     p.done(m, K::FUNCTION_DEFINITION);
 }
 
+/// `let y = 1; value }`, a function's body up to its `}`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::body(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 3nat,
+)]
+fn body(p: &mut P<'_>) {
+    proof_decl! { let ghost whole = g::body(old(p)@.toks, old(p)@.pos); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            within(p@, old(p)@, whole, g::body(p@.toks, p@.pos)),
+            p@.left() <= old(p)@.left(),
+        ensures
+            p@.cut() || !g::on(p@.toks, p@.pos, K::LET_KW),
+        decreases p@.left(),
+    ))]
+    loop {
+        proof! { reveal(g::body); reveal(g::let_statement); }
+        if !matches!(p.current(), K::LET_KW) {
+            break;
+        }
+        let_statement(p);
+    }
+    proof! { reveal(g::body); reveal(g::let_value); }
+    let_value(p);
+    p.eat(K::SEMICOLON);
+    p.expect(K::R_BRACE);
+}
+
 /// `name: type = default`, the default a literal.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::parameter(old(p)@.toks, old(p)@.pos)),
+)]
 pub(super) fn parameter(p: &mut P<'_>) {
     let m = p.start();
     p.expect_name_at(Place::Declared);
@@ -320,11 +510,41 @@ pub(super) fn typeof_type(p: &mut P<'_>) {
 }
 
 /// `.show tables`: parsed so that the engine can report it.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::DOT),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, if g::name(old(p)@.toks, old(p)@.pos + 1) {
+            Some(g::names(old(p)@.toks, old(p)@.pos + 1))
+        } else {
+            None
+        }),
+)]
 fn control_command(p: &mut P<'_>) {
     let m = p.start();
     p.bump();
     p.expect_name();
-    while p.name_at(0) {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            p@.follows(old(p)@),
+            p@.level(old(p)@),
+            bad(old(p)@) || p@.cut() || if p@.failed() {
+                !g::name(old(p)@.toks, old(p)@.pos + 1)
+            } else {
+                old(p)@.pos < p@.pos && g::name(old(p)@.toks, old(p)@.pos + 1)
+                    && g::names(p@.toks, p@.pos) == g::names(old(p)@.toks, old(p)@.pos + 1)
+            },
+        ensures
+            p@.cut() || !g::name(p@.toks, p@.pos),
+        decreases p@.left(),
+    ))]
+    loop {
+        if !p.name_at(0) {
+            break;
+        }
         p.bump_as(K::IDENT);
     }
     p.done(m, K::CONTROL_COMMAND);
