@@ -1574,14 +1574,38 @@ fn raw_due(modes: &Modes<'_>) -> bool {
     modes.raw
 }
 
-/// The raw text is no longer due.
+verus! {
+
+/// Whether a `[ ... ]` is open: what [`nested`] answers. The proof knows nothing else of it.
+uninterp spec fn nests(modes: Modes<'_>) -> bool;
+
+/// The length of the raw text of a directive (`TERM(`, `CASE(`) at `pos`, or `None` where the next
+/// token is another: a call word (`x()`), a macro of `macro_len` bytes that is as long as the text,
+/// no text at all, or a text that is one bracket (`CASE((x)`), where a `]` counts only inside a
+/// subsearch (`inside`), which it closes.
+spec fn raw_ref(b: Seq<u8>, pos: int, macro_len: int, inside: bool) -> Option<int> {
+    let len = term_ref(b, pos, pos, usize::MAX as int) - pos;
+    let bracket = b[pos] == 0x28u8 || b[pos] == 0x5Bu8 || b[pos] == 0x5Du8 && inside;
+    if callword_ref(b, pos) is Some || 0 < macro_len && len <= macro_len || len <= 0 || len == 1
+        && bracket {
+        None
+    } else {
+        Some(len)
+    }
+}
+
+} // verus!
+
+/// The raw text is no longer due. Trusted to open and close no bracket.
 #[verus_verify(external_body)]
+#[verus_spec(ensures nests(*final(modes)) == nests(*old(modes)))]
 fn clear_raw(modes: &mut Modes<'_>) {
     modes.raw = false;
 }
 
 /// Whether a `[ ... ]` is open.
 #[verus_verify(external_body)]
+#[verus_spec(r => ensures r == nests(*modes))]
 fn nested(modes: &Modes<'_>) -> bool {
     modes.frames.len() > 1
 }
@@ -4020,13 +4044,7 @@ fn search_token(s: &str, pos: usize, first_char: usize, ctx: Ctx, scans: &mut Sc
         part_memo_ok(s.spec_bytes(), *old(part)),
         old(part).lo <= old(part).hi ==> old(part).lo <= pos,
     ensures
-        callword_ref(s.spec_bytes(), pos as int) is Some ==> r is None,
-        r matches Some(len) ==> pos + len == term_ref(
-            s.spec_bytes(),
-            pos as int,
-            pos as int,
-            usize::MAX as int,
-        ),
+        opt(r) == raw_ref(s.spec_bytes(), pos as int, macro_len as int, nests(*old(modes))),
         run_memo_ok(s.spec_bytes(), 5, *final(call)),
         part_memo_ok(s.spec_bytes(), *final(part)),
         old(part).hi <= final(part).hi <= s.spec_bytes().len(),
