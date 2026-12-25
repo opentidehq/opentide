@@ -1,0 +1,27 @@
+{
+  "about": "matches join an open alert until `open_for` passes without one, or `at_most` since it opened",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "source", "name": "events"}},
+    "alert": {
+      "schedule": {"every": "10m", "lookback": "10m"},
+      "unit": "event",
+      "dedup": {"open_for": "10m", "at_most": "20m", "by": [{"field": "u"}]}
+    }
+  },
+  "trace": {
+    "now": "2026-01-01T00:40:00Z",
+    "runs": ["2026-01-01T00:10:00Z", "2026-01-01T00:20:00Z", "2026-01-01T00:30:00Z", "2026-01-01T00:40:00Z"],
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T00:05:00Z", "fields": {"u": 1}},
+      {"id": "b", "source": "events", "time": "2026-01-01T00:15:00Z", "fields": {"u": 1}},
+      {"id": "c", "source": "events", "time": "2026-01-01T00:25:00Z", "fields": {"u": 1}},
+      {"id": "d", "source": "events", "time": "2026-01-01T00:35:00Z", "fields": {"u": 1}},
+      {"id": "e", "source": "events", "time": "2026-01-01T00:05:00Z", "fields": {"u": 2}},
+      {"id": "f", "source": "events", "time": "2026-01-01T00:25:00Z", "fields": {"u": 2}}
+    ]
+  },
+  "expect": [{"alerts": [{"at": "2026-01-01T00:10:00Z", "events": ["a"]}, {"at": "2026-01-01T00:10:00Z", "events": ["e"]}, {"at": "2026-01-01T00:30:00Z", "events": ["f"]}, {"at": "2026-01-01T00:40:00Z", "events": ["d"]}]}]
+}

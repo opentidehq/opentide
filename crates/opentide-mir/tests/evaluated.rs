@@ -69,8 +69,14 @@ fn trace(of: &Json) -> Trace {
         arrived: at(e.get("arrived").unwrap_or(&e["time"])),
         fields: row(&e["fields"]),
     };
+    let now = at(&of["now"]);
+    // "A trace may name several `runs`", none of them later than its `now`.
+    let times = match of.get("runs") {
+        Some(runs) => runs.as_array().unwrap().iter().map(at).collect(),
+        None => vec![now],
+    };
     Trace {
-        times: vec![at(&of["now"])],
+        times: times.into_iter().filter(|t| *t <= now).collect(),
         events: of["events"].as_array().unwrap().iter().map(event).collect(),
     }
 }
@@ -145,30 +151,46 @@ fn columns(of: &Row) -> Json {
         .collect()
 }
 
-/// Rows or alerts as sorted texts: the events behind each, and its columns
-/// where the fixture gives them.
-fn told(mut events: Vec<String>, columns: &Json) -> String {
+/// Rows or alerts as sorted texts: the events behind each, and its time and
+/// columns where the fixture gives them.
+fn told(at: Option<i64>, mut events: Vec<String>, columns: &Json) -> String {
     events.sort();
     events.dedup();
-    format!("{events:?} {columns}")
+    let at = at.map_or_else(String::new, |at| {
+        format!("{:?} ", as_text(&Value::Time(at)))
+    });
+    format!("{at}{events:?} {columns}")
 }
 
-fn expected(of: &Json) -> (bool, Vec<String>) {
+/// What a fixture says of its rows or alerts.
+struct Expected {
+    /// Whether it gives their columns.
+    columns: bool,
+    /// Whether it gives their times.
+    at: bool,
+    told: Vec<String>,
+}
+
+fn expected(of: &Json) -> Expected {
     let of = of.as_array().unwrap();
-    let with = of.iter().any(|r| r.get("columns").is_some());
     let mut all: Vec<String> = of
         .iter()
         .map(|r| {
             let events = r["events"].as_array().unwrap().iter();
             let columns = r.get("columns").map_or_else(|| json!({}), plain);
             told(
+                r.get("at").map(|at| time(at.as_str().unwrap()).unwrap()),
                 events.map(|e| e.as_str().unwrap().to_owned()).collect(),
                 &columns,
             )
         })
         .collect();
     all.sort();
-    (with, all)
+    Expected {
+        columns: of.iter().any(|r| r.get("columns").is_some()),
+        at: of.iter().any(|r| r.get("at").is_some()),
+        told: all,
+    }
 }
 
 /// The module with every row of a run an alert of its own; `None` when what the
@@ -223,7 +245,7 @@ fn wrong(
     env: &Environment,
 ) -> Option<String> {
     let module = read(&module.to_string()).unwrap();
-    let (with, want) = expected(want);
+    let want = expected(want);
     let given = match evaluate(&module, &trace(&fixture["trace"]), env) {
         Ok(alerts) => alerts,
         Err(what) => return Some(format!("lacks {}", lacks(&what))),
@@ -233,24 +255,32 @@ fn wrong(
         let rows = given.iter().flat_map(|a| &a.rows);
         rows.map(|r| {
             told(
+                None,
                 r.behind.clone(),
-                &if with { columns(&r.row) } else { none.clone() },
+                &if want.columns {
+                    columns(&r.row)
+                } else {
+                    none.clone()
+                },
             )
         })
         .collect()
     } else {
         let behind = |a: &RaisedAlert| a.rows.iter().flat_map(|r| r.behind.clone()).collect();
         let shows = |a: &RaisedAlert| {
-            if with {
+            if want.columns {
                 columns(&a.payload)
             } else {
                 none.clone()
             }
         };
-        given.iter().map(|a| told(behind(a), &shows(a))).collect()
+        given
+            .iter()
+            .map(|a| told(want.at.then_some(a.at), behind(a), &shows(a)))
+            .collect()
     };
     got.sort();
-    (got != want).then(|| format!("gives {got:?}, not {want:?}"))
+    (got != want.told).then(|| format!("gives {got:?}, not {:?}", want.told))
 }
 
 /// "Whom the engine picks": as the environment says, or in every way.

@@ -32,9 +32,9 @@ use crate::given::Ended;
 use crate::given::{ends, lacking};
 use crate::keyed::same_keys;
 use crate::module::Term;
-use crate::past::{Past, Raised};
+use crate::past::{Known, Past};
 #[cfg(verus_keep_ghost)]
-use crate::past::{is_now, raised_is, rows_in};
+use crate::past::{is_now, known_is, rows_in};
 #[cfg(verus_keep_ghost)]
 use crate::readers::reads_for;
 use crate::readers::{Reader, any_reads};
@@ -232,7 +232,7 @@ verus! {
 
 /// Whether an alert has an event that is read behind it, at this time or
 /// later.
-pub open(crate) spec fn reaches(f: World, of: Raised, time: int) -> bool {
+pub open(crate) spec fn reaches(f: World, of: Known, time: int) -> bool {
     exists|j: int|
         0 <= j < f.run.events.len() && {
             let last = #[trigger] f.run.events[j];
@@ -255,7 +255,7 @@ pub open(crate) spec fn reaches(f: World, of: Raised, time: int) -> bool {
         forall|f: World, time: int| suits(*w, f) && keys_for(keys@, f, per) ==> #[trigger] reaches(
             f, *of, time) == (r matches Some(at) && time <= at),
 )]
-fn last_of(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Raised) -> Option<i64> {
+fn last_of(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Known) -> Option<i64> {
     let ids = all_behind(&of.found.rows);
     let mut last: Option<i64> = None;
     let mut i: usize = 0;
@@ -335,7 +335,7 @@ fn last_of(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Raised) -> Option<
         forall|f: World, i: int, time: int| suits(*w, f) && keys_for(keys@, f, per) && 0 <= i < of@.len()
             ==> #[trigger] reaches(f, of@[i], time) == (r@[i] matches Some(at) && time <= at),
 )]
-fn all_last(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Vec<Raised>) -> Vec<Option<i64>> {
+fn all_last(w: &Here<'_>, keys: &Vec<Option<Vec<Value>>>, of: &Vec<Known>) -> Vec<Option<i64>> {
     let mut out: Vec<Option<i64>> = Vec::with_capacity(of.len());
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -363,13 +363,13 @@ pub open(crate) spec fn stops_at(
     f: World,
     per: Seq<means::Term>,
     h: History,
-    x: Raised,
+    x: Known,
     i: int,
     v: Means,
 ) -> bool {
     &&& reaches(f, x, v.time)
-    &&& alert_key(found_in(f, h.raised[i]), per, h.raised[i].rows) is Ok
-    &&& alert_key(found_in(f, h.raised[i]), per, h.raised[i].rows) == event_key(f, per, v)
+    &&& alert_key(found_in(f, h.known[i]), per, h.known[i].rows) is Ok
+    &&& alert_key(found_in(f, h.known[i]), per, h.known[i].rows) == event_key(f, per, v)
 }
 
 /// An event is consumed where it is so for one of the alerts.
@@ -379,51 +379,47 @@ proof fn lemma_consumed(w: Here, past: Past, f: World, h: History, rule: means::
         is_now(w, past, f, h, rule),
         rule.consumes is Some,
     ensures
-        formal::consumed(f, rule.consumes->0, h.raised, v) == (formal::is_read(f.module, v.source)
+        formal::consumed(f, rule.consumes->0, h.known, v) == (formal::is_read(f.module, v.source)
             && exists|i: int|
-            0 <= i < past.raised@.len() && #[trigger] stops_at(
+            0 <= i < past.known@.len() && #[trigger] stops_at(
                 f,
                 rule.consumes->0,
                 h,
-                past.raised@[i],
+                past.known@[i],
                 i,
                 v,
             )),
 {
     let per = rule.consumes->0;
-    assert forall|i: int| 0 <= i < past.raised@.len() implies rows_in(past.raised@[i].found)
-        == #[trigger] h.raised[i].rows by {
-        assert(raised_is(past.raised@[i], h.raised[i], f, rule));
+    assert forall|i: int| 0 <= i < past.known@.len() implies rows_in(past.known@[i].found)
+        == #[trigger] h.known[i].rows by {
+        assert(known_is(past.known@[i], h.known[i], f, rule));
     }
-    if formal::consumed(f, per, h.raised, v) {
+    if formal::consumed(f, per, h.known, v) {
         let (i, j) = choose|i: int, j: int|
-            0 <= i < h.raised.len() && 0 <= j < f.run.events.len() && {
+            0 <= i < h.known.len() && 0 <= j < f.run.events.len() && {
                 let last = #[trigger] f.run.events[j];
                 &&& formal::is_read(f.module, last.source)
-                &&& behind((#[trigger] h.raised[i]).rows).contains(last.id)
+                &&& behind((#[trigger] h.known[i]).rows).contains(last.id)
                 &&& v.time <= last.time
-                &&& alert_key(found_in(f, h.raised[i]), per, h.raised[i].rows) is Ok
-                &&& alert_key(found_in(f, h.raised[i]), per, h.raised[i].rows) == event_key(
-                    f,
-                    per,
-                    v,
-                )
+                &&& alert_key(found_in(f, h.known[i]), per, h.known[i].rows) is Ok
+                &&& alert_key(found_in(f, h.known[i]), per, h.known[i].rows) == event_key(f, per, v)
             };
-        assert(reaches(f, past.raised@[i], v.time));
-        assert(stops_at(f, per, h, past.raised@[i], i, v));
+        assert(reaches(f, past.known@[i], v.time));
+        assert(stops_at(f, per, h, past.known@[i], i, v));
     }
     if exists|i: int|
-        0 <= i < past.raised@.len() && #[trigger] stops_at(f, per, h, past.raised@[i], i, v) {
+        0 <= i < past.known@.len() && #[trigger] stops_at(f, per, h, past.known@[i], i, v) {
         let i = choose|i: int|
-            0 <= i < past.raised@.len() && #[trigger] stops_at(f, per, h, past.raised@[i], i, v);
+            0 <= i < past.known@.len() && #[trigger] stops_at(f, per, h, past.known@[i], i, v);
         let j = choose|j: int|
             0 <= j < f.run.events.len() && {
                 let last = #[trigger] f.run.events[j];
                 &&& formal::is_read(f.module, last.source)
-                &&& behind(rows_in(past.raised@[i].found)).contains(last.id)
+                &&& behind(rows_in(past.known@[i].found)).contains(last.id)
                 &&& v.time <= last.time
             };
-        assert(h.raised[i].rows == rows_in(past.raised@[i].found));
+        assert(h.known[i].rows == rows_in(past.known@[i].found));
         assert(formal::is_read(f.module, f.run.events[j].source));
     }
 }
@@ -443,14 +439,14 @@ proof fn lemma_consumed(w: Here, past: Past, f: World, h: History, rule: means::
         keys.len() == w.events@.len(),
         keys[n] == *key,
         time == w.events@[n].time,
-        last@.len() == past.raised@.len(),
+        last@.len() == past.known@.len(),
         forall|f: World, i: int, time: int| suits(*w, f) && keys_for(keys, f, rule.consumes->0) && 0 <= i
-            < past.raised@.len() ==> #[trigger] reaches(f, past.raised@[i], time) == (last@[i] matches Some(at)
+            < past.known@.len() ==> #[trigger] reaches(f, past.known@[i], time) == (last@[i] matches Some(at)
             && time <= at),
     ensures
         forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) && keys_for(
             keys, f, rule.consumes->0) ==> r == formal::consumed(
-            f, rule.consumes->0, h.raised, seen_of(w.events@)[n]),
+            f, rule.consumes->0, h.known, seen_of(w.events@)[n]),
 )]
 fn is_consumed(
     #[expect(unused_variables, reason = "the contract speaks of it")] w: &Here<'_>,
@@ -465,8 +461,8 @@ fn is_consumed(
     }
     proof! {
         assert forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) && keys_for(keys, f, per) implies
-            formal::consumed(f, per, h.raised, v) == (*key is Some && exists|i: int| 0 <= i
-                < past.raised@.len() && #[trigger] stops_at(f, per, h, past.raised@[i], i, v)) by {
+            formal::consumed(f, per, h.known, v) == (*key is Some && exists|i: int| 0 <= i
+                < past.known@.len() && #[trigger] stops_at(f, per, h, past.known@[i], i, v)) by {
             lemma_consumed(*w, *past, f, h, rule, v);
             assert(f.run.events == seen_of(w.events@));
             assert(keys[n] == *key);
@@ -478,7 +474,7 @@ fn is_consumed(
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            i <= past.raised@.len(),
+            i <= past.known@.len(),
             per == rule.consumes->0,
             rule.consumes is Some,
             v == seen_of(w.events@)[n],
@@ -486,29 +482,29 @@ fn is_consumed(
             0 <= n < w.events@.len(),
             keys.len() == w.events@.len(),
             keys[n] == Some(*key),
-            last@.len() == past.raised@.len(),
+            last@.len() == past.known@.len(),
             forall|f: World, i: int, time: int| suits(*w, f) && keys_for(keys, f, per) && 0 <= i
-                < past.raised@.len() ==> #[trigger] reaches(f, past.raised@[i], time) == (last@[i] matches Some(at)
+                < past.known@.len() ==> #[trigger] reaches(f, past.known@[i], time) == (last@[i] matches Some(at)
                 && time <= at),
             forall|f: World, h: History, k: int| #[trigger] is_now(*w, *past, f, h, rule) && keys_for(
-                keys, f, per) && 0 <= k < i ==> !#[trigger] stops_at(f, per, h, past.raised@[k], k, v),
-        decreases past.raised@.len() - i,
+                keys, f, per) && 0 <= k < i ==> !#[trigger] stops_at(f, per, h, past.known@[k], k, v),
+        decreases past.known@.len() - i,
     ))]
-    while i < past.raised.len() {
-        let is = match (&last[i], &past.raised[i].found.keys.consumes) {
+    while i < past.known.len() {
+        let is = match (&last[i], &past.known[i].found.keys.consumes) {
             (Some(at), Some(known)) => time <= *at && same_keys(known, key),
             _ => false,
         };
         proof! {
             assert forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) && keys_for(
-                keys, f, per) implies is == stops_at(f, per, h, past.raised@[i as int], i as int, v) by {
-                assert(raised_is(past.raised@[i as int], h.raised[i as int], f, rule));
+                keys, f, per) implies is == stops_at(f, per, h, past.known@[i as int], i as int, v) by {
+                assert(known_is(past.known@[i as int], h.known[i as int], f, rule));
                 assert(f.run.events == seen_of(w.events@));
                 assert(keys[n] is Some);
-                assert(reaches(f, past.raised@[i as int], time as int) == (last@[i as int] matches Some(at)
+                assert(reaches(f, past.known@[i as int], time as int) == (last@[i as int] matches Some(at)
                     && time <= at));
-                assert(crate::alike::known(key_if(past.raised@[i as int].found.keys.consumes),
-                    alert_key(found_in(f, h.raised[i as int]), per, h.raised[i as int].rows)));
+                assert(crate::alike::known(key_if(past.known@[i as int].found.keys.consumes),
+                    alert_key(found_in(f, h.known[i as int]), per, h.known[i as int].rows)));
             }
         }
         if is {
@@ -530,9 +526,9 @@ fn is_consumed(
         reads_for(*w.module, readers@),
     ensures
         forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) ==> ({
-            let keys = formal::event_keys(f, rule, h.raised);
+            let keys = formal::event_keys(f, rule, h.known);
             match r {
-                Ok(r) => keys is Ok && seen_of(r@) == formal::unconsumed(f, rule, h.raised).run.events,
+                Ok(r) => keys is Ok && seen_of(r@) == formal::unconsumed(f, rule, h.known).run.events,
                 Err(Ended::Lacks(what)) => lacking(*w.env, what),
                 Err(why) => keys is Err && ends(*w.env, why, keys->Err_0),
             }
@@ -550,15 +546,15 @@ pub(crate) fn unconsumed<'a>(
         let ghost all = seen_of(w.events@);
         let ghost terms = terms_of(*per);
     }
-    let some = !past.raised.is_empty();
+    let some = !past.known.is_empty();
     let keys = if some {
         event_keys(w, per, readers)
     } else {
         Ok(Vec::new())
     };
     proof! {
-        assert forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) implies (h.raised.len()
-            > 0) == some && formal::event_keys(f, rule, h.raised) == if some {
+        assert forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) implies (h.known.len()
+            > 0) == some && formal::event_keys(f, rule, h.known) == if some {
             each(f.run.events.filter(is_seen(f.module)).len(), nth_key(f, terms))
         } else {
             Ok(Seq::empty())
@@ -574,14 +570,14 @@ pub(crate) fn unconsumed<'a>(
     let keys = keys?;
     let last = if some {
         proof_with! { Ghost(terms) }
-        let last = all_last(w, &keys, &past.raised);
+        let last = all_last(w, &keys, &past.known);
         last
     } else {
         Vec::new()
     };
     proof! {
         assert forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) implies seen_of(out@)
-            == all.take(0).filter(|v: Means| !formal::consumed(f, terms, h.raised, v)) by {
+            == all.take(0).filter(|v: Means| !formal::consumed(f, terms, h.known, v)) by {
             reveal(Seq::filter);
             assert(seen_of(out@) =~= Seq::empty());
         }
@@ -593,14 +589,14 @@ pub(crate) fn unconsumed<'a>(
             all.len() == w.events@.len(),
             terms == terms_of(*per),
             rule.consumes == Some(terms),
-            some == (past.raised@.len() > 0),
-            some ==> keys@.len() == w.events@.len() && last@.len() == past.raised@.len(),
+            some == (past.known@.len() > 0),
+            some ==> keys@.len() == w.events@.len() && last@.len() == past.known@.len(),
             some ==> forall|f: World| #[trigger] suits(*w, f) ==> keys_for(keys@, f, terms),
             some ==> forall|f: World, i: int, time: int| suits(*w, f) && keys_for(keys@, f, terms) && 0 <= i
-                < past.raised@.len() ==> #[trigger] reaches(f, past.raised@[i], time) == (last@[i] matches Some(at)
+                < past.known@.len() ==> #[trigger] reaches(f, past.known@[i], time) == (last@[i] matches Some(at)
                 && time <= at),
             forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) ==> seen_of(out@)
-                == all.take(i as int).filter(|v: Means| !formal::consumed(f, terms, h.raised, v)),
+                == all.take(i as int).filter(|v: Means| !formal::consumed(f, terms, h.known, v)),
         decreases w.events@.len() - i,
     ))]
     while i < w.events.len() {
@@ -617,8 +613,8 @@ pub(crate) fn unconsumed<'a>(
         proof! {
             assert(all[i as int] == event_of(*v));
             assert forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) implies seen_of(out@)
-                == all.take(i + 1).filter(|v: Means| !formal::consumed(f, terms, h.raised, v)) by {
-                let stays = |v: Means| !formal::consumed(f, terms, h.raised, v);
+                == all.take(i + 1).filter(|v: Means| !formal::consumed(f, terms, h.known, v)) by {
+                let stays = |v: Means| !formal::consumed(f, terms, h.known, v);
                 lemma_passing(all, stays, i as int);
                 assert(suits(*w, f));
                 assert(stays(all[i as int]) == !gone);

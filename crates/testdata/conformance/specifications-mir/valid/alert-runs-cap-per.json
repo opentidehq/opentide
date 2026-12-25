@@ -1,0 +1,25 @@
+{
+  "about": "a cap for each period of the clock counts the alerts of its runs together",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "source", "name": "events"}},
+    "alert": {
+      "schedule": {"every": "10m", "lookback": "10m"},
+      "unit": "event",
+      "cap": {"n": 2, "per": "30m", "order": [{"by": {"field": "n"}, "dir": "asc", "missing": "first"}], "past": "drop"}
+    }
+  },
+  "trace": {
+    "now": "2026-01-01T00:30:00Z",
+    "runs": ["2026-01-01T00:10:00Z", "2026-01-01T00:20:00Z", "2026-01-01T00:30:00Z"],
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T00:01:00Z", "fields": {"n": 1}},
+      {"id": "b", "source": "events", "time": "2026-01-01T00:11:00Z", "fields": {"n": 2}},
+      {"id": "c", "source": "events", "time": "2026-01-01T00:12:00Z", "fields": {"n": 3}},
+      {"id": "d", "source": "events", "time": "2026-01-01T00:25:00Z", "fields": {"n": 4}}
+    ]
+  },
+  "expect": [{"alerts": [{"at": "2026-01-01T00:10:00Z", "events": ["a"]}, {"at": "2026-01-01T00:20:00Z", "events": ["b"]}, {"at": "2026-01-01T00:30:00Z", "events": ["d"]}]}]
+}

@@ -20,7 +20,7 @@ use crate::module::Dedup;
 use crate::past::{Found, Past};
 #[cfg(verus_keep_ghost)]
 use crate::past::{
-    all_below, all_rows_in, are_known, chosen_of, is_known, is_now, lemma_one_chosen, raised_is,
+    all_below, all_rows_in, are_known, chosen_of, is_known, is_now, known_is, lemma_one_chosen,
     rows_in,
 };
 use crate::scope::Here;
@@ -102,7 +102,7 @@ fn same(dedup: &Dedup, a: &Found, b: &Found) -> bool {
                 rows_in(all@[n as int]),
             ),
 )]
-fn one_of(dedup: &Dedup, all: &Vec<Found>, of: &Vec<usize>, n: usize) -> bool {
+pub(crate) fn one_of(dedup: &Dedup, all: &Vec<Found>, of: &Vec<usize>, n: usize) -> bool {
     let mut i: usize = 0;
     proof_decl! {
         let ghost those = chosen_of(all_rows_in(all@), of@);
@@ -156,8 +156,8 @@ pub open(crate) spec fn stands(
     i: int,
     own: Table,
 ) -> bool {
-    same_alert(found_in(f, h.raised[i]), f, d, h.raised[i].rows, own) && !h.raised[i].more && (
-    limit matches Some(limit) ==> f.run.now < h.raised[i].at + limit)
+    same_alert(found_in(f, h.known[i]), f, d, h.known[i].rows, own) && (limit matches Some(limit)
+        ==> f.run.now < h.known[i].at + limit)
 }
 
 /// For how long, to the definition.
@@ -193,7 +193,7 @@ pub open(crate) spec fn span_as(limit: Option<i64>) -> Option<int> {
         now == w.times.now,
     ensures
         forall|f: World, h: History| #[trigger] is_now(w, *past, f, h, rule) ==> r == exists|i: int|
-            0 <= i < h.raised.len() && #[trigger] stands(
+            0 <= i < h.known.len() && #[trigger] stands(
                 f, dedup_of(*dedup), h, span_as(limit), i, rows_in(*own)),
 )]
 fn one_raised(dedup: &Dedup, past: &Past, limit: Option<i64>, now: i64, own: &Found) -> bool {
@@ -201,22 +201,22 @@ fn one_raised(dedup: &Dedup, past: &Past, limit: Option<i64>, now: i64, own: &Fo
     proof_decl! { let ghost d = dedup_of(*dedup); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            i <= past.raised@.len(),
+            i <= past.known@.len(),
             rule.dedup == Some(dedup_of(*dedup)),
             d == dedup_of(*dedup),
             forall|f: World| #[trigger] suits(w, f) ==> is_known(*own, f, rule),
             now == w.times.now,
             forall|f: World, h: History, k: int| #[trigger] is_now(w, *past, f, h, rule) && 0 <= k < i
                 ==> !#[trigger] stands(f, d, h, span_as(limit), k, rows_in(*own)),
-        decreases past.raised@.len() - i,
+        decreases past.known@.len() - i,
     ))]
-    while i < past.raised.len() {
-        let one = &past.raised[i];
+    while i < past.known.len() {
+        let one = &past.known[i];
         let lasts = match limit {
             Some(limit) => i128::from(now) < i128::from(one.at) + i128::from(limit),
             None => true,
         };
-        let is = !one.more && lasts && {
+        let is = lasts && {
             proof_with! { Ghost(rule) }
             let is = same(dedup, &one.found, own);
             is
@@ -224,7 +224,7 @@ fn one_raised(dedup: &Dedup, past: &Past, limit: Option<i64>, now: i64, own: &Fo
         proof! {
             assert forall|f: World, h: History| #[trigger] is_now(w, *past, f, h, rule) implies is
                 == stands(f, d, h, span_as(limit), i as int, rows_in(*own)) by {
-                assert(raised_is(past.raised@[i as int], h.raised[i as int], f, rule));
+                assert(known_is(past.known@[i as int], h.known[i as int], f, rule));
                 assert(is_known(*own, f, rule));
             }
         }
@@ -280,7 +280,7 @@ pub(crate) fn first_numbers(n: usize) -> Vec<usize> {
         ) == formal::fresh(
             f,
             dedup_of(*dedup),
-            h.raised,
+            h.known,
             waiting(h),
             all_rows_in(all@).skip(waited as int),
         ),
@@ -320,7 +320,7 @@ pub(crate) fn fresh(
             forall|f: World| #[trigger] suits(*w, f) ==> limit_in(f, d) == span_as(limit),
             all_below(out@, all@.len() as int),
             forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) ==> chosen_of(tables, out@)
-                == formal::fresh(f, d, h.raised, waiting(h), now.take(i - waited)),
+                == formal::fresh(f, d, h.known, waiting(h), now.take(i - waited)),
         decreases all@.len() - i,
     ))]
     while i < all.len() {
@@ -339,7 +339,7 @@ pub(crate) fn fresh(
             assert(more =~= now.take(i - waited).push(own));
             lemma_one_chosen(tables, out@, i);
             assert forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) implies
-                formal::fresh(f, d, h.raised, waiting(h), more) == if again {
+                formal::fresh(f, d, h.known, waiting(h), more) == if again {
                     chosen_of(tables, out@)
                 } else {
                     chosen_of(tables, out@).push(own)
@@ -349,14 +349,14 @@ pub(crate) fn fresh(
                 assert(waiting(h) == chosen_of(tables, before@));
                 assert(more == now.take(i - waited).push(own));
                 lemma_again(f, d, h, now.take(i - waited), own);
-                let left = formal::fresh(f, d, h.raised, waiting(h), now.take(i - waited));
+                let left = formal::fresh(f, d, h.known, waiting(h), now.take(i - waited));
                 assert(left == chosen_of(tables, out@));
                 assert(earlier == exists|k: int|
                     0 <= k < out@.len() && same_alert(f, f, d, #[trigger] chosen_of(tables, out@)[k], own));
                 assert(waits == exists|k: int|
                     0 <= k < before@.len() && same_alert(f, f, d, #[trigger] chosen_of(tables, before@)[k], own));
                 assert(raised == exists|k: int|
-                    0 <= k < h.raised.len() && #[trigger] stands(f, d, h, span_as(limit), k, own));
+                    0 <= k < h.known.len() && #[trigger] stands(f, d, h, span_as(limit), k, own));
             }
         }
         if !again {
@@ -377,16 +377,16 @@ proof fn lemma_again(f: World, d: means::Dedup, h: History, some: Seq<Table>, ow
         !(d is Joins),
     ensures
         ({
-            let before = formal::fresh(f, d, h.raised, waiting(h), some);
+            let before = formal::fresh(f, d, h.known, waiting(h), some);
             let again = {
                 ||| exists|i: int|
                     0 <= i < before.len() && same_alert(f, f, d, #[trigger] before[i], own)
                 ||| exists|i: int|
                     0 <= i < waiting(h).len() && same_alert(f, f, d, #[trigger] waiting(h)[i], own)
                 ||| exists|i: int|
-                    0 <= i < h.raised.len() && #[trigger] stands(f, d, h, limit_in(f, d), i, own)
+                    0 <= i < h.known.len() && #[trigger] stands(f, d, h, limit_in(f, d), i, own)
             };
-            formal::fresh(f, d, h.raised, waiting(h), some.push(own)) == if again {
+            formal::fresh(f, d, h.known, waiting(h), some.push(own)) == if again {
                 before
             } else {
                 before.push(own)
@@ -398,28 +398,26 @@ proof fn lemma_again(f: World, d: means::Dedup, h: History, some: Seq<Table>, ow
     assert(all.last() == own);
     let limit = limit_in(f, d);
     if exists|i: int|
-        0 <= i < h.raised.len() && same_alert(
-            found_in(f, #[trigger] h.raised[i]),
+        0 <= i < h.known.len() && same_alert(
+            found_in(f, #[trigger] h.known[i]),
             f,
             d,
-            h.raised[i].rows,
+            h.known[i].rows,
             own,
-        ) && !h.raised[i].more && (limit matches Some(limit) ==> f.run.now < h.raised[i].at
-            + limit) {
+        ) && (limit matches Some(limit) ==> f.run.now < h.known[i].at + limit) {
         let i = choose|i: int|
-            0 <= i < h.raised.len() && same_alert(
-                found_in(f, #[trigger] h.raised[i]),
+            0 <= i < h.known.len() && same_alert(
+                found_in(f, #[trigger] h.known[i]),
                 f,
                 d,
-                h.raised[i].rows,
+                h.known[i].rows,
                 own,
-            ) && !h.raised[i].more && (limit matches Some(limit) ==> f.run.now < h.raised[i].at
-                + limit);
+            ) && (limit matches Some(limit) ==> f.run.now < h.known[i].at + limit);
         assert(stands(f, d, h, limit, i, own));
     }
-    if exists|i: int| 0 <= i < h.raised.len() && #[trigger] stands(f, d, h, limit, i, own) {
-        let i = choose|i: int| 0 <= i < h.raised.len() && #[trigger] stands(f, d, h, limit, i, own);
-        assert(same_alert(found_in(f, h.raised[i]), f, d, h.raised[i].rows, own));
+    if exists|i: int| 0 <= i < h.known.len() && #[trigger] stands(f, d, h, limit, i, own) {
+        let i = choose|i: int| 0 <= i < h.known.len() && #[trigger] stands(f, d, h, limit, i, own);
+        assert(same_alert(found_in(f, h.known[i]), f, d, h.known[i].rows, own));
     }
 }
 

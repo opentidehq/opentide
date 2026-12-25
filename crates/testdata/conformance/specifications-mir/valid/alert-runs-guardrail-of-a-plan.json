@@ -1,0 +1,28 @@
+{
+  "about": "a guardrail on a plan counts its rows run by run, and none in a run where the plan fails",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "source", "name": "events"}, "all": {"node": "filter", "input": {"node": "source", "name": "events"}, "where": {"test": {"call": "cast", "args": [{"field": "n"}], "to": "int", "on_fail": "error"}, "op": "ge", "values": [{"const": 0}], "missing": true}}},
+    "alert": {
+      "schedule": {"every": "10m", "lookback": "10m"},
+      "unit": "run",
+      "guardrails": [{"n": 2, "per": "20m", "of": "all"}]
+    }
+  },
+  "trace": {
+    "now": "2026-01-01T00:40:00Z",
+    "runs": ["2026-01-01T00:10:00Z", "2026-01-01T00:20:00Z", "2026-01-01T00:30:00Z", "2026-01-01T00:40:00Z"],
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T00:01:00Z", "fields": {"n": 1}},
+      {"id": "b", "source": "events", "time": "2026-01-01T00:02:00Z", "fields": {"n": "x"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T00:03:00Z", "fields": {"n": 1}},
+      {"id": "d", "source": "events", "time": "2026-01-01T00:11:00Z", "fields": {"n": 1}},
+      {"id": "e", "source": "events", "time": "2026-01-01T00:12:00Z", "fields": {"n": 1}},
+      {"id": "g", "source": "events", "time": "2026-01-01T00:21:00Z", "fields": {"n": 1}},
+      {"id": "h", "source": "events", "time": "2026-01-01T00:31:00Z", "fields": {"n": 1}}
+    ]
+  },
+  "expect": [{"alerts": [{"at": "2026-01-01T00:10:00Z", "events": ["a", "b", "c"]}, {"at": "2026-01-01T00:20:00Z", "events": ["d", "e"]}, {"at": "2026-01-01T00:30:00Z", "events": ["g"]}]}]
+}

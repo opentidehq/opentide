@@ -312,8 +312,29 @@ fn numbers(from: usize, to: usize) -> Vec<usize> {
     out
 }
 
+/// Some numbers again.
+#[verus_spec(r =>
+    ensures
+        r@ == of@,
+)]
+fn same_numbers(of: &Vec<usize>) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::with_capacity(of.len());
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            out@ =~= of@.take(i as int),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        out.push(of[i]);
+        i += 1;
+    }
+    out
+}
+
 /// The alerts that `dedup` leaves, by their numbers, and those that are open
-/// then, where that changes.
+/// still, where that changes.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
@@ -353,11 +374,11 @@ fn after_dedup(
             }
             Ok((None, kept))
         }
-        Some(Dedup::Joins(open_for, at_most, _)) => {
+        Some(dedup @ Dedup::Joins(open_for, at_most, _)) => {
             let (open_for, at_most) = (span(w.env, open_for)?, span_if(w.env, at_most)?);
             proof_decl! { let ghost d = formal_rule.dedup->0; }
             proof_with! { Ghost(d), Ghost(formal_rule) }
-            let found = opening(w, past, all, waited, open_for, at_most);
+            let found = opening(w, dedup, past, all, waited, open_for, at_most);
             let (open, kept) = found?;
             Ok((Some(open), kept))
         }
@@ -437,7 +458,7 @@ pub open(crate) spec fn passed(f: World, rule: means::Alert, h: History, now: Se
 /// What `cap` makes of them.
 #[verifier::opaque]
 pub open(crate) spec fn capping(f: World, rule: means::Alert, h: History, now: Seq<Table>) -> Fate<
-    (Seq<(Table, bool)>, Seq<Table>),
+    (Seq<(Table, bool)>, Seq<Table>, Seq<Table>),
 > {
     formal::capped(f, rule, h, now)
 }
@@ -448,7 +469,7 @@ pub open(crate) spec fn sorted_out(
     rule: means::Alert,
     h: History,
     now: Seq<Table>,
-) -> Fate<((Seq<(Table, bool)>, Seq<Table>), Seq<formal::Opened>)> {
+) -> Fate<((Seq<(Table, bool)>, Seq<Table>, Seq<Table>), Seq<formal::Opened>)> {
     match all_keyed(f, rule, waiting(h) + now) {
         Err(stop) => Err(stop),
         Ok(_) => match passed(f, rule, h, now) {
@@ -565,6 +586,7 @@ fn after_cap(
         return out;
     }
     let out = Capped {
+        known: same_numbers(&of),
         kept: of,
         more: None,
         waits: Vec::new(),
