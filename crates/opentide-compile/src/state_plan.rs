@@ -592,6 +592,32 @@ impl Settings<'_> {
         self.elsewhere_kept(uuid, (platform, tenant), &held, &shard.path)
     }
 
+    /// The rule the shard of *uuid* binds for another tenant of the backend of
+    /// *tenant*, whatever this run's record binds, with the [`SHARD_KEPT`]
+    /// warning of a request that finds it. A recorded copy that is gone from
+    /// the tenant is looked up by its marker, which production's rule carries
+    /// too: the request must know whose that one is. So is a copy the shard
+    /// binds on *tenant* itself. `None` in a run that persists state.
+    #[must_use]
+    pub fn kept_elsewhere(
+        &self,
+        fs: &dyn FileSystem,
+        uuid: &str,
+        platform: &str,
+        tenant: &str,
+    ) -> Option<(String, StateError)> {
+        self.cannot_persist()?;
+        let shard = Shard::load(fs, self.root, uuid).ok()?;
+        let held = (self.peers)(platform, tenant)
+            .into_iter()
+            .find_map(|peer| {
+                let id = shard.get(platform, &peer.tenant)?.to_owned();
+                Some(Elsewhere { peer, id })
+            })?;
+        let kept = self.elsewhere_kept(uuid, (platform, tenant), &held, &shard.path)?;
+        Some((held.id, kept))
+    }
+
     /// Why the rule *uuid* that *tenant* of *platform* holds may be
     /// production's though *shard* does not bind it: the [`SHARD_KEPT`]
     /// warning of a run that then must not delete it, to remove it or to
@@ -1775,6 +1801,38 @@ mod tests {
                 assert!(!local.leaves_production(s1, "staging", false));
             }
         }
+    }
+
+    /// #4895: a copy of its own on `staging`, whether the record or the shard
+    /// binds it, may be gone, and its marker then finds production's rule: the
+    /// request is told which that one is. Not in a run that persists state,
+    /// nor where production's tenant is bound to nothing.
+    #[test]
+    fn a_copy_of_its_own_is_told_of_productions_rule() {
+        let s1 = "sentinel_one";
+        let peers = beside_production(true);
+        let told = |bindings: &[(&str, i64)], env| {
+            let dir = tempfile::tempdir().unwrap();
+            let mut shard = Shard::load(&OsFs, dir.path(), UUID).unwrap();
+            for (tenant, id) in bindings {
+                shard.set(s1, tenant, &ExternalId::Int(*id)).unwrap();
+            }
+            shard.save(&OsFs).unwrap();
+            let mut cx = settings(dir.path(), &[], env);
+            cx.adopting = &s1_adopts;
+            cx.peers = &peers;
+            cx.kept_elsewhere(&OsFs, UUID, s1, "staging")
+        };
+        for bindings in [
+            &[("production", 7)][..],
+            &[("production", 7), ("staging", 41)],
+        ] {
+            let (id, kept) = told(bindings, &pull_request).unwrap();
+            assert_eq!(id, "7");
+            assert_eq!(kept.code, SHARD_KEPT);
+            assert_eq!(told(bindings, &none), None);
+        }
+        assert_eq!(told(&[("staging", 41)], &pull_request), None);
     }
 
     /// #4606 on Sysdig: the rule production's binding still replaces is the

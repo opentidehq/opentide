@@ -1644,17 +1644,29 @@ configurations:
         query: event.type = \"Process Creation\"
 ";
 
+    /// The last UTC midnight, in milliseconds. A result reads the tenant's
+    /// retention back from the real clock (14 days on SentinelOne), so the
+    /// test measures days that are still kept.
+    fn midnight() -> i64 {
+        let since = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        i64::try_from(since.as_secs() / 86_400 * 86_400_000).unwrap()
+    }
+
     /// A SentinelOne console on loopback that answers every request with the
     /// three alerts' rows: it reads each request whole, answers it and closes.
     fn console() -> String {
         use std::io::{Read as _, Write as _};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        // 2026-12-11T10:00Z, 2026-12-12T10:00Z and 2026-12-12T11:00Z, in milliseconds.
+        // 10:00Z three days ago, then 10:00Z and 11:00Z two days ago, in
+        // milliseconds.
+        let hour = 3_600_000_i64;
         let (first, second, third) = (
-            1_796_983_200_000_i64,
-            1_797_069_600_000_i64,
-            1_797_073_200_000_i64,
+            midnight() - 62 * hour,
+            midnight() - 38 * hour,
+            midnight() - 37 * hour,
         );
         let body = serde_json::json!({ "data": {
             "status": "FINISHED",
@@ -1719,11 +1731,14 @@ configurations:
         let open_console = soc(&console());
         let connection = open(&open_console, environment(&[("S1_API_TOKEN", "s3cret")])).unwrap();
         let rule = opentide::backtest::Rule::from_yaml(RULE).unwrap();
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "milliseconds of this century fit an f64 exactly"
+        )]
+        let five_today = (midnight() + 5 * 3_600_000) as f64;
         let options = crate::backtest::Given {
             window: Some(Either::B("3d".to_owned())),
-            now: Some(crate::backtest::When::Text(
-                "2026-12-14T05:00:00Z".to_owned(),
-            )),
+            now: Some(crate::backtest::When::Date(Some(five_today))),
             ..crate::backtest::Given::default()
         }
         .options()

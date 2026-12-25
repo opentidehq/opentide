@@ -54,11 +54,20 @@ const PLAN_KEYS = [
   'queries', 'sampled', 'self_check', 'incomplete', 'fallback', 'notes', 'warnings',
 ]
 
-const millis = (day, hour) => Date.UTC(2026, 11, day, hour)
-const THREE_DAYS = [
-  [millis(11, 10), 'ws-1'],
-  [millis(12, 10), 'ws-2'],
-  [millis(12, 11), 'ws-3'],
+/**
+ * The last UTC midnight. A result reads the tenant's retention back from the
+ * real clock (14 days on SentinelOne), so a test of the status measures days
+ * that are still kept.
+ */
+const TODAY = new Date().setUTCHours(0, 0, 0, 0)
+const HOUR = 3_600_000
+const KEPT_NOW = new Date(TODAY + 5 * HOUR).toISOString()
+const kept = (days, hour) => TODAY + (hour - 24 * days) * HOUR
+/** Three alerts in the three days before `KEPT_NOW`. */
+const KEPT_DAYS = [
+  [kept(3, 10), 'ws-1'],
+  [kept(2, 10), 'ws-2'],
+  [kept(2, 11), 'ws-3'],
 ]
 
 /**
@@ -232,8 +241,8 @@ test('a platform that is not built in, a rule with no block for it and text that
 // --------------------------------------------------------------------------
 
 test('a backtest counts what the tenant returns and grades it', async () => {
-  await withConsole(THREE_DAYS, {}, async (stand) => {
-    const pending = connect(stand.url).backtest(RULE, { window: '3d', now: NOW })
+  await withConsole(KEPT_DAYS, {}, async (stand) => {
+    const pending = connect(stand.url).backtest(RULE, { window: '3d', now: KEPT_NOW })
     assert.ok(pending instanceof Promise)
     const result = await pending
     assert.deepEqual(Object.keys(result), RESULT_KEYS)
@@ -245,7 +254,7 @@ test('a backtest counts what the tenant returns and grades it', async () => {
     assert.equal(result.fidelity, 'estimated')
     assert.equal(result.alerts, 3)
     assert.deepEqual(result.daily, [1, 2, 0])
-    assert.deepEqual(result.daily_peak, { date: '2026-12-12', alerts: 2 })
+    assert.deepEqual(result.daily_peak, { date: new Date(kept(2, 0)).toISOString().slice(0, 10), alerts: 2 })
     assert.equal(result.daily_mean, 1)
     assert.equal(result.window.days, 3)
     assert.deepEqual(result.lower_bound, [])
@@ -269,26 +278,26 @@ test('a backtest counts what the tenant returns and grades it', async () => {
 })
 
 test('a rule given as an object, and the file it came from, give the same result', async () => {
-  await withConsole(THREE_DAYS, {}, async (stand) => {
-    const text = await connect(stand.url).backtest(RULE, { window: 3, now: NOW })
-    const object = await connect(stand.url).backtest(RULE_DOCUMENT, { window: 3, now: NOW })
+  await withConsole(KEPT_DAYS, {}, async (stand) => {
+    const text = await connect(stand.url).backtest(RULE, { window: 3, now: KEPT_NOW })
+    const object = await connect(stand.url).backtest(RULE_DOCUMENT, { window: 3, now: KEPT_NOW })
     assert.deepEqual(object, text)
-    const named = await connect(stand.url).backtest(RULE, { window: 3, now: NOW, path: 'rules/a.yaml' })
+    const named = await connect(stand.url).backtest(RULE, { window: 3, now: KEPT_NOW, path: 'rules/a.yaml' })
     assert.equal(named.rule.path, 'rules/a.yaml')
     assert.deepEqual({ ...named, rule: text.rule }, text)
   })
 })
 
 test('a budget decides the status one key at a time', async () => {
-  await withConsole(THREE_DAYS, {}, async (stand) => {
+  await withConsole(KEPT_DAYS, {}, async (stand) => {
     const graded = async (budgetDailyMean, budgetDailyPeak) =>
-      (await connect(stand.url).backtest(RULE, { window: '3d', now: NOW, budgetDailyMean, budgetDailyPeak })).breaches
+      (await connect(stand.url).backtest(RULE, { window: '3d', now: KEPT_NOW, budgetDailyMean, budgetDailyPeak })).breaches
     assert.deepEqual(await graded(0.5, 100), ['daily_mean'])
     assert.deepEqual(await graded(100, 1), ['daily_peak'])
     assert.deepEqual(await graded(100, 100), [])
     const result = await connect(stand.url).backtest(RULE, {
       window: '3d',
-      now: NOW,
+      now: KEPT_NOW,
       budgetDailyMean: 0.5,
       budgetDailyPeak: 100,
     })
@@ -298,7 +307,7 @@ test('a budget decides the status one key at a time', async () => {
 })
 
 test('an option that does not read rejects the promise and sends nothing', async () => {
-  await withConsole(THREE_DAYS, {}, async (stand) => {
+  await withConsole(KEPT_DAYS, {}, async (stand) => {
     const connection = connect(stand.url)
     const refused = [
       [{ budgetDailyMean: 1 }, 'budgetDailyPeak: needed with budgetDailyMean'],
@@ -312,7 +321,7 @@ test('an option that does not read rejects the promise and sends nothing', async
     for (const [options, message] of refused) {
       let pending
       assert.doesNotThrow(() => {
-        pending = connection.backtest(RULE, { now: NOW, ...options })
+        pending = connection.backtest(RULE, { now: KEPT_NOW, ...options })
       })
       const error = await rejects(pending, 'usage_invalid_value')
       if (message) assert.ok(error.message.startsWith(message), error.message)
@@ -324,8 +333,8 @@ test('an option that does not read rejects the promise and sends nothing', async
 test('a timeout that passes is an incomplete result, not an error', async () => {
   // A tenant that never answers: the deadline, not a race with a fast loopback
   // answer, ends the run.
-  await withConsole(THREE_DAYS, { stall: true }, async (stand) => {
-    const result = await connect(stand.url).backtest(RULE, { window: '3d', now: NOW, timeout: 0.3 })
+  await withConsole(KEPT_DAYS, { stall: true }, async (stand) => {
+    const result = await connect(stand.url).backtest(RULE, { window: '3d', now: KEPT_NOW, timeout: 0.3 })
     assert.equal(result.status, 'incomplete')
     assert.ok(result.lower_bound.includes('timed_out'), JSON.stringify(result.lower_bound))
   })
@@ -334,20 +343,20 @@ test('a timeout that passes is an incomplete result, not an error', async () => 
 test('a platform without a backtest rejects with operation_unsupported before anything is sent', async () => {
   const tenant = new TenantConfig('sysdig', 'lab', { url: 'http://127.0.0.1:9', api_token: '$SYSDIG_SECURE_API_TOKEN' })
   const connection = Connection.open(tenant, { environment: { SYSDIG_SECURE_API_TOKEN: 't' } })
-  await rejects(connection.backtest(RULE.replace('sentinel_one', 'sysdig'), { now: NOW }), 'operation_unsupported')
+  await rejects(connection.backtest(RULE.replace('sentinel_one', 'sysdig'), { now: KEPT_NOW }), 'operation_unsupported')
 })
 
 test('a rule with no block for the connections platform is a usage error, and nothing is sent', async () => {
-  await withConsole(THREE_DAYS, {}, async (stand) => {
-    await rejects(connect(stand.url).backtest(RULE.replace('sentinel_one', 'splunk'), { now: NOW }), 'usage_invalid_value')
-    await rejects(connect(stand.url).backtest('a: [', { now: NOW }), 'usage_invalid_value')
+  await withConsole(KEPT_DAYS, {}, async (stand) => {
+    await rejects(connect(stand.url).backtest(RULE.replace('sentinel_one', 'splunk'), { now: KEPT_NOW }), 'usage_invalid_value')
+    await rejects(connect(stand.url).backtest('a: [', { now: KEPT_NOW }), 'usage_invalid_value')
     assert.deepEqual(stand.asked, [])
   })
 })
 
 test('a tenant that refuses the credential rejects with authentication_failed', async () => {
   await withConsole([], { status: 401 }, async (stand) => {
-    const error = await rejects(connect(stand.url).backtest(RULE, { window: '3d', now: NOW }), 'authentication_failed')
+    const error = await rejects(connect(stand.url).backtest(RULE, { window: '3d', now: KEPT_NOW }), 'authentication_failed')
     assert.equal(error.detail, null)
     // No job was created, so none may remain.
     assert.deepEqual(error.jobs, [])
@@ -362,9 +371,9 @@ test('a tenant that refuses the credential rejects with authentication_failed', 
 // --------------------------------------------------------------------------
 
 test('an AbortSignal stops the backtest and the tenant sees the connection close', async () => {
-  await withConsole(THREE_DAYS, { stall: true }, async (stand) => {
+  await withConsole(KEPT_DAYS, { stall: true }, async (stand) => {
     const controller = new AbortController()
-    const pending = connect(stand.url).backtest(RULE, { window: '3d', now: NOW, signal: controller.signal })
+    const pending = connect(stand.url).backtest(RULE, { window: '3d', now: KEPT_NOW, signal: controller.signal })
     for (let waited = 0; stand.asked.length === 0 && waited < 100; waited += 1) {
       await new Promise((resolve) => setTimeout(resolve, 50))
     }
@@ -379,9 +388,9 @@ test('an AbortSignal stops the backtest and the tenant sees the connection close
 })
 
 test('a signal already aborted rejects at once and sends nothing', async () => {
-  await withConsole(THREE_DAYS, {}, async (stand) => {
+  await withConsole(KEPT_DAYS, {}, async (stand) => {
     const error = await rejects(
-      connect(stand.url).backtest(RULE, { now: NOW, signal: AbortSignal.abort() }),
+      connect(stand.url).backtest(RULE, { now: KEPT_NOW, signal: AbortSignal.abort() }),
       'interrupted',
     )
     assert.ok(error.message.startsWith('interrupted'), error.message)
@@ -390,21 +399,21 @@ test('a signal already aborted rejects at once and sends nothing', async () => {
 })
 
 test('a cancelled connection rejects its backtest with interrupted', async () => {
-  await withConsole(THREE_DAYS, { stall: true }, async (stand) => {
+  await withConsole(KEPT_DAYS, { stall: true }, async (stand) => {
     const connection = connect(stand.url)
     const canceller = connection.canceller()
-    const pending = connection.backtest(RULE, { window: '3d', now: NOW })
+    const pending = connection.backtest(RULE, { window: '3d', now: KEPT_NOW })
     await new Promise((resolve) => setTimeout(resolve, 300))
     canceller.cancel()
     await rejects(pending, 'interrupted')
-    await rejects(connection.backtest(RULE, { now: NOW }), 'interrupted')
+    await rejects(connection.backtest(RULE, { now: KEPT_NOW }), 'interrupted')
   })
 })
 
 test('the event loop stays free while a backtest waits on the tenant', async () => {
-  await withConsole(THREE_DAYS, { stall: true }, async (stand) => {
+  await withConsole(KEPT_DAYS, { stall: true }, async (stand) => {
     const controller = new AbortController()
-    const pending = connect(stand.url).backtest(RULE, { window: '3d', now: NOW, signal: controller.signal })
+    const pending = connect(stand.url).backtest(RULE, { window: '3d', now: KEPT_NOW, signal: controller.signal })
     let ticks = 0
     const timer = setInterval(() => {
       ticks += 1
@@ -503,7 +512,7 @@ test('a backtest that fails and leaves a job on the tenant names the job on the 
   const stand = await datadogRefusingToDelete()
   try {
     const error = await rejects(
-      stand.connection.backtest(DATADOG_RULE, { compiled: DATADOG_COMPILED, window: '3d', now: NOW }),
+      stand.connection.backtest(DATADOG_RULE, { compiled: DATADOG_COMPILED, window: '3d', now: KEPT_NOW }),
       'tenant_refused',
     )
     assert.equal(error.jobMayRemain, true)
@@ -595,7 +604,7 @@ test('an AbortSignal cancels and deletes the Datadog job before the backtest rej
     const pending = stand.connection.backtest(DATADOG_RULE, {
       compiled: DATADOG_COMPILED,
       window: '3d',
-      now: NOW,
+      now: KEPT_NOW,
       signal: controller.signal,
     })
     for (let waited = 0; !stand.seen.includes(`GET ${JOBS}/job-1`) && waited < 200; waited += 1) {
