@@ -2231,7 +2231,7 @@ Correct the pattern, or add an `elastic` log source in `visibility.toml` whose `
 
 ### How it is found
 
-Reported for an index pattern in the rule's `index`, in a threat match's `index`, or in an ES|QL `FROM`, when no `elastic` log source in `visibility.toml` names it or a pattern that covers it (`logs-*` covers `logs-azure.*`). Only reported when `visibility.toml` has at least one `elastic` log source. Not reported for data views or for patterns that start with `-`. `opentide validate` does not fail on it.
+Reported for an index pattern in the rule's `index`, in a threat match's `index`, or in an ES|QL `FROM`, when no `elastic` log source in `visibility.toml` names it or a pattern that covers it (`logs-*` covers `logs-azure.*`). Only reported when `visibility.toml` has at least one `elastic` log source. Not reported for data views or for patterns that start with `-`. `opentide validate` does not fail on it. `opentide lint` reports a pattern once, with every rule that reads it; the editor shows it in each rule.
 
 ### When to ignore it
 
@@ -5894,7 +5894,7 @@ If the data is collected, add a log source with the table name to `visibility.to
 
 ### How it is found
 
-`visibility.toml` declares at least one log source for the platform, and a query reads a table that opentide knows but no log source names. A `*` in a declared name matches any characters. Not reported: `let` names, known functions, ASIM parsers, and legs of `union isfuzzy=true`.
+`visibility.toml` declares at least one log source for the platform, and a query reads a table that opentide knows but no log source names. A `*` in a declared name matches any characters. Not reported: `let` names, known functions, ASIM parsers, and legs of `union isfuzzy=true`. `opentide lint` reports a table once, with every rule that reads it; the editor shows it in each rule.
 
 ### When to ignore it
 
@@ -5942,7 +5942,7 @@ Correct the name. If your workspace really holds the table or function, declare 
 
 ### How it is found
 
-A query reads from a name that opentide does not know and that `visibility.toml` does not declare. Not reported: `let` names, known functions, ASIM parsers, and in Sentinel without declarations most lower-case names, which may be saved functions. In Sentinel a near miss of a known name is `kql_table_misspelt`. In Defender the same code is an error that only `opentide validate` reports.
+A query reads from a name that opentide does not know and that `visibility.toml` does not declare. Not reported: `let` names, known functions, ASIM parsers, and in Sentinel without declarations most lower-case names, which may be saved functions. In Sentinel a near miss of a known name is `kql_table_misspelt`. In Defender the same code is an error that only `opentide validate` reports. `opentide lint` reports a table once, with every rule that reads it; the editor shows it in each rule.
 
 ### When to ignore it
 
@@ -9399,7 +9399,7 @@ Correct the sourcetype, or add a `splunk` log source whose `name` is the sourcet
 
 ### How it is found
 
-A search reads a `sourcetype` that no `splunk` log source in `visibility.toml` names. Only the first search of the query or of a subsearch, and the `where` of `tstats`, are checked. Names match regardless of case, and `*` matches any characters. Not reported: a workspace with no `splunk` log source, an excluded sourcetype (`NOT` or `!=`), a later `| search`, `index`, `source` and macros.
+A search reads a `sourcetype` that no `splunk` log source in `visibility.toml` names. Only the first search of the query or of a subsearch, and the `where` of `tstats`, are checked. Names match regardless of case, and `*` matches any characters. Not reported: a workspace with no `splunk` log source, an excluded sourcetype (`NOT` or `!=`), a later `| search`, `index`, `source` and macros. `opentide lint` reports a sourcetype once, with every rule that reads it; the editor shows it in each rule.
 
 ### When to ignore it
 
