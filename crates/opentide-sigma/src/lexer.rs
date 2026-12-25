@@ -415,7 +415,7 @@ impl<'s> Lexer<'s> {
         for lexeme in self.out.iter().rev() {
             if lexeme.kind == K::ANCHOR.raw() || lexeme.kind == K::TAG.raw() {
                 from = usize::from(lexeme.range.start());
-            } else if [K::NEWLINE, K::DASH, K::QUESTION]
+            } else if [K::NEWLINE, K::DASH, K::QUESTION, K::COLON]
                 .map(K::raw)
                 .contains(&lexeme.kind)
             {
@@ -1904,6 +1904,10 @@ mod tests {
             "- : |\n  # note",
             "? a\n: |\n# note",
             "? - a\n: |\n# note",
+            // The colon is the first of a mapping in the value of another.
+            "? a\n: : |\n  # note",
+            "? a\n: !!str : |\n  # note",
+            "? - a\n: &x : |\n  # note",
         ] {
             assert_eq!(body(source), None, "{source:?}");
             assert_eq!(lexed(source).last(), Some(&(K::COMMENT, "# note")));

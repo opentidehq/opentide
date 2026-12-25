@@ -310,7 +310,7 @@ pub const FIXED: [Fixed; 66] = [
     },
     Fixed {
         bug: "Not a bug of a deploy: a rename onto a name a person's rule holds is refused, and \
-              the test did not know GravityZone's words for it.",
+              the test did not know the words the mock gives GravityZone for it.",
         platforms: &[&BITDEFENDER],
         layout: Layout::Separate,
         history: "push 1: new a

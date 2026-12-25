@@ -440,7 +440,7 @@ fn searched_fault(text: &str, head: &str, args: &str, only: Option<&[usize]>) ->
 /// `CASE(x)`, `PREFIX(x)`, and the operators (`x IN(a)`).
 const SEARCH_FORMS: [&str; 7] = ["TERM", "CASE", "PREFIX", "IN", "NOT", "AND", "OR"];
 
-/// The offsets in `args` of the names of its calls with nothing in them (`now()`), but the
+/// The offsets in `args` of the names of its calls with nothing in them, not even a blank (`now()`), but the
 /// search's own forms ([`SEARCH_FORMS`]). A search reads those as one word. `f(x)` is a call to
 /// an unknown command, and to a search the word `f` and a group (#5054).
 fn calls(args: &str) -> Vec<usize> {

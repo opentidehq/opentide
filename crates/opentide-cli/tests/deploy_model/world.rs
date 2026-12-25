@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use super::laws::name_is_taken;
+use super::laws::{is_a_refused_rename, name_is_taken};
 use super::ops::Op;
 use super::pipeline::{Job, Layout, Pipeline, Ran, Tenant, branch};
 use super::platforms::{Address, Platform, of_the_other_kind, owner};
@@ -299,8 +299,7 @@ impl World {
                     .values()
                     .filter_map(|pull| pull.edits.get(&letter));
                 let mut files = pulls.flatten().chain(self.main.get(&letter));
-                (why.contains("with this name, title, or rule ID")
-                    || why.contains("A custom rule with this name"))
+                (why.contains("with this name, title, or rule ID") || is_a_refused_rename(why))
                     && files.any(|rule| rule.title() == name)
             };
             let found_here = not_ours.filter(|rule| {
