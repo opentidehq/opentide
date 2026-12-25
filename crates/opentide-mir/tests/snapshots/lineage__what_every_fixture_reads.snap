@@ -161,6 +161,9 @@ apply
 both-missing
   reads events: every column
   decides events: a b
+boundaries-on-clocks
+  reads events: no column
+  decides events: no column
 box
   reads events: every column
   decides events: p

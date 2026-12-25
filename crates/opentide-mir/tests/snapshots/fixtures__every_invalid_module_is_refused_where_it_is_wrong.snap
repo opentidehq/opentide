@@ -15,6 +15,7 @@ every-in-an-open-value: a `list_key` of `every` is for a `group`: {"kind":"inner
 every-with-a-calendar: a schedule has one of `every`, `times` and `stream`: {"every":"5m","lookback"
 fill-on-empty: a `fill` without keys has no `on_empty`: {"axis":"t","from":{"con
 format-letter: a date's format is expected, whose letters after a `%` this function has: "%Q"}]]}},"profile":"tes
+format-of-a-date-that-is-not-read: a date's format is expected, whose letters after a `%` this function has: "%D"}]]}},"profile":"tes
 format-of-nothing: a date's format is expected, whose letters after a `%` this function has: "%Y%"}]]}},"profile":"te
 format-that-is-not-read: a date's format is expected, whose letters after a `%` this function has: "%Y %U"}]]}},"profile":"
 from: a limit is set by rule, default or engine: "vendor","value":5},"nod
