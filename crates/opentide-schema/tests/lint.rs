@@ -825,3 +825,27 @@ fn an_engine_note_of_a_warning_is_a_case_of_its_lint() {
         assert_ne!(lint.level, Level::Info, "{}", lint.code);
     }
 }
+
+#[test]
+fn a_lint_takes_codes_over_by_language_or_by_platform() {
+    let gap = CATALOGUE.lint("schedule_gap").unwrap();
+    let replaced = |language, platform| gap.replaced(language, platform).collect::<Vec<_>>();
+    let eql = ["eql_maxspan_lookback", "eql_maxspan_window"];
+    assert_eq!(replaced(Some("eql"), None), eql);
+    assert_eq!(replaced(Some("eql"), Some("elastic")), eql);
+    // A scope is looked up as either.
+    assert_eq!(replaced(None, Some("eql")), eql);
+    assert!(replaced(Some("kql"), Some("sentinel")).is_empty());
+    assert!(replaced(None, None).is_empty());
+}
+
+#[test]
+fn a_setting_may_name_every_lint_and_every_code_of_validate() {
+    let codes: Vec<&str> = CATALOGUE.codes().collect();
+    assert_eq!(
+        codes.len(),
+        CATALOGUE.lints.len() + CATALOGUE.validate_only.len()
+    );
+    assert!(codes.contains(&"schedule_gap"));
+    assert!(codes.contains(&"kql_parse_error"));
+}

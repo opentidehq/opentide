@@ -1324,6 +1324,36 @@ mod lint {
         }
     }
 
+    /// Only a condition on the priority makes a rule's levels follow another file.
+    #[test]
+    fn levels_follow_objectives_where_a_condition_reads_the_priority() {
+        use opentide_workspace::lint::levels::Levels;
+        for (condition, follows) in [
+            ("objective_priority = [\"High\"]", true),
+            ("severity = [\"High\"]", false),
+        ] {
+            let fs = workspace();
+            fs.write(
+                "/ws/.opentide/configurations/lint.toml",
+                format!("[[overrides]]\nname = \"it\"\nconditions = {{ {condition} }}\ncodes = {{ performance = \"off\" }}\n"),
+            );
+            let workspace = Workspace::open(
+                Arc::new(fs) as Arc<dyn FileSystem>,
+                opentide_workspace::Options {
+                    roots: RootOptions {
+                        repo: Some(PathBuf::from(ROOT)),
+                        cwd: PathBuf::from(ROOT),
+                        ..RootOptions::default()
+                    },
+                },
+            )
+            .unwrap();
+            let levels = Levels::of_configuration(&workspace);
+            assert_eq!(levels.follows_objectives(), follows, "{condition}");
+        }
+        assert!(!Levels::default().follows_objectives());
+    }
+
     #[test]
     fn names_taken_by_the_uuid_prefix_take_a_counter() {
         let fs = workspace();
