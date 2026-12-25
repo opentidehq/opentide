@@ -8,7 +8,7 @@
 //! an `outcome` section (aggregations, `if`, `window_start`), a `condition` section
 //! (an event, a count, `and`, `any of [..]`), and then `options`, `setup` and
 //! `export`. A **search** has bare fields, stages, `match`, `outcome`, `dedup`,
-//! `order`, `limit`, `select`, `unselect`, and `cross join`.
+//! `order`, `limit`, `select`, `unselect`, `cross join`, `left join` and `right join`.
 //!
 //! About one text in ten has a [`Flaw`] (a field or a function the catalogue does not
 //! have, a call with no arguments, an empty array), and one in thirty is cut short
@@ -858,6 +858,7 @@ impl Gen<'_, '_> {
         choose!(self.d;
             6 => self.plain_search(),
             2 => self.staged_search(),
+            2 => self.outer_join_search(),
             else 2 => self.cross_join_search(),
         )
     }
@@ -1010,6 +1011,20 @@ impl Gen<'_, '_> {
         out
     }
 
+    /// Events joined with other events or a data table, unmatched ones kept.
+    fn outer_join_search(&mut self) -> String {
+        let side = choose!(self.d; 1 => "left", else 1 => "right");
+        let other = choose!(self.d; 1 => "$f.principal.hostname", else 1 => "%hosts.name");
+        let on = if side == "left" {
+            format!("$e.principal.hostname = {other}")
+        } else {
+            format!("{other} = $e.principal.hostname")
+        };
+        format!(
+            "$e.metadata.event_type = \"USER_LOGIN\"\n$f.metadata.event_type = \"USER_LOGOUT\"\n{side} join {on}\n"
+        )
+    }
+
     /// Two stages and a `cross join`.
     fn cross_join_search(&mut self) -> String {
         let (a, b) = ("per_user", "totals");
@@ -1040,7 +1055,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("yaral.rs"),
-            0x3047_3b67_6e2f_e379,
+            0x4029_0775_e59a_4b92,
             |written| {
                 for bytes in super::super::tests::buffers(6_000, 0x3165) {
                     written.add(&query(&mut Unstructured::new(&bytes)));

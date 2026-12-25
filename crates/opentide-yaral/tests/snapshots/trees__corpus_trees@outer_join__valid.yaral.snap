@@ -1,0 +1,126 @@
+---
+source: crates/opentide-yaral/tests/trees.rs
+expression: debug_parse(&source)
+input_file: crates/testdata/corpus/yaral/outer_join__valid.yaral
+---
+SOURCE_FILE@0..276
+  COMMENT@0..24 "// prod:outer_join valid"
+  WHITESPACE@24..25 "\n"
+  SEARCH_QUERY@25..275
+    SEARCH_EVENTS@25..252
+      COMPARISON@25..63
+        UDM_FIELD@25..48
+          VARIABLE@25..28
+            VAR_TOKEN@25..28 "$e1"
+          MEMBER@28..37
+            ACCESS_DOT@28..29 "."
+            FIELD_NAME@29..37 "metadata"
+          MEMBER@37..48
+            ACCESS_DOT@37..38 "."
+            FIELD_NAME@38..48 "event_type"
+        WHITESPACE@48..49 " "
+        EQ@49..50 "="
+        WHITESPACE@50..51 " "
+        LITERAL@51..63
+          STRING@51..63 "\"USER_LOGIN\""
+      WHITESPACE@63..64 "\n"
+      COMPARISON@64..110
+        UDM_FIELD@64..87
+          VARIABLE@64..67
+            VAR_TOKEN@64..67 "$e2"
+          MEMBER@67..76
+            ACCESS_DOT@67..68 "."
+            FIELD_NAME@68..76 "metadata"
+          MEMBER@76..87
+            ACCESS_DOT@76..77 "."
+            FIELD_NAME@77..87 "event_type"
+        WHITESPACE@87..88 " "
+        EQ@88..89 "="
+        WHITESPACE@89..90 " "
+        LITERAL@90..110
+          STRING@90..110 "\"NETWORK_CONNECTION\""
+      WHITESPACE@110..111 "\n"
+      OUTER_JOIN@111..168
+        LEFT_KW@111..115 "left"
+        WHITESPACE@115..116 " "
+        JOIN_KW@116..120 "join"
+        WHITESPACE@120..121 " "
+        COMPARISON@121..168
+          UDM_FIELD@121..143
+            VARIABLE@121..124
+              VAR_TOKEN@121..124 "$e1"
+            MEMBER@124..134
+              ACCESS_DOT@124..125 "."
+              FIELD_NAME@125..134 "principal"
+            MEMBER@134..143
+              ACCESS_DOT@134..135 "."
+              FIELD_NAME@135..143 "hostname"
+          WHITESPACE@143..144 " "
+          EQ@144..145 "="
+          WHITESPACE@145..146 " "
+          UDM_FIELD@146..168
+            VARIABLE@146..149
+              VAR_TOKEN@146..149 "$e2"
+            MEMBER@149..159
+              ACCESS_DOT@149..150 "."
+              FIELD_NAME@150..159 "principal"
+            MEMBER@159..168
+              ACCESS_DOT@159..160 "."
+              FIELD_NAME@160..168 "hostname"
+      WHITESPACE@168..169 "\n"
+      OUTER_JOIN@169..221
+        RIGHT_KW@169..174 "right"
+        WHITESPACE@174..175 " "
+        JOIN_KW@175..179 "join"
+        WHITESPACE@179..180 " "
+        COMPARISON@180..221
+          DATA_TABLE_COLUMN@180..193
+            REFERENCE_LIST@180..187
+              REF_LIST_TOKEN@180..187 "%assets"
+            DOT@187..188 "."
+            IDENT@188..193 "owner"
+          WHITESPACE@193..194 " "
+          EQ@194..195 "="
+          WHITESPACE@195..196 " "
+          UDM_FIELD@196..221
+            VARIABLE@196..199
+              VAR_TOKEN@196..199 "$e1"
+            MEMBER@199..209
+              ACCESS_DOT@199..200 "."
+              FIELD_NAME@200..209 "principal"
+            MEMBER@209..214
+              ACCESS_DOT@209..210 "."
+              FIELD_NAME@210..214 "user"
+            MEMBER@214..221
+              ACCESS_DOT@214..215 "."
+              FIELD_NAME@215..221 "userid"
+      WHITESPACE@221..222 "\n"
+      COMPARISON@222..252
+        VARIABLE@222..227
+          VAR_TOKEN@222..227 "$host"
+        WHITESPACE@227..228 " "
+        EQ@228..229 "="
+        WHITESPACE@229..230 " "
+        UDM_FIELD@230..252
+          VARIABLE@230..233
+            VAR_TOKEN@230..233 "$e1"
+          MEMBER@233..243
+            ACCESS_DOT@233..234 "."
+            FIELD_NAME@234..243 "principal"
+          MEMBER@243..252
+            ACCESS_DOT@243..244 "."
+            FIELD_NAME@244..252 "hostname"
+    WHITESPACE@252..253 "\n"
+    MATCH_SECTION@253..275
+      MATCH_KW@253..258 "match"
+      COLON@258..259 ":"
+      WHITESPACE@259..262 "\n  "
+      MATCH_CLAUSE@262..275
+        VARIABLE@262..267
+          VAR_TOKEN@262..267 "$host"
+        WHITESPACE@267..268 " "
+        MATCH_WINDOW@268..275
+          OVER_KW@268..272 "over"
+          WHITESPACE@272..273 " "
+          DURATION@273..275 "5m"
+  WHITESPACE@275..276 "\n"

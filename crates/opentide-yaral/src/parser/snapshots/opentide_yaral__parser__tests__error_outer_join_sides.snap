@@ -1,0 +1,23 @@
+---
+source: crates/opentide-yaral/src/parser/tests.rs
+expression: "show(\"left join %t = 1\")"
+---
+SOURCE_FILE@0..16
+  SEARCH_QUERY@0..16
+    SEARCH_EVENTS@0..16
+      OUTER_JOIN@0..10
+        LEFT_KW@0..4 "left"
+        WHITESPACE@4..5 " "
+        JOIN_KW@5..9 "join"
+        WHITESPACE@9..10 " "
+        COMPARISON@10..10
+      COMPARISON@10..16
+        REFERENCE_LIST@10..12
+          REF_LIST_TOKEN@10..12 "%t"
+        WHITESPACE@12..13 " "
+        EQ@13..14 "="
+        WHITESPACE@14..15 " "
+        LITERAL@15..16
+          INTEGER@15..16 "1"
+errors:
+9..10: expected a data table's column such as `%table.column` (expected a reference list such as `%list`)

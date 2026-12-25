@@ -1,0 +1,8 @@
+// prod:outer_join valid
+$e1.metadata.event_type = "USER_LOGIN"
+$e2.metadata.event_type = "NETWORK_CONNECTION"
+left join $e1.principal.hostname = $e2.principal.hostname
+right join %assets.owner = $e1.principal.user.userid
+$host = $e1.principal.hostname
+match:
+  $host over 5m

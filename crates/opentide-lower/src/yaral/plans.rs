@@ -5,6 +5,7 @@
 //! of it is what `crate::seal` lets through
 
 use opentide_core::ByteSpan;
+use opentide_yaral::ast;
 
 use super::exists::ROW;
 use super::fields::{self, Source};
@@ -635,7 +636,10 @@ impl Lowering<'_, '_> {
         let of_events =
             |i: &&fields::Input| matches!(i.source, Source::Events | Source::Detections);
         let mut read = self.inputs.iter().filter(of_events);
-        let (name, what) = if pivot.is_some_and(|p| self.optional.contains(&p))
+        let outer = |s: &ast::Statement| matches!(s, ast::Statement::OuterJoin(_));
+        let (name, what) = if parts.statements.iter().any(outer) {
+            ("yaral.outer_join", "a `left join` or `right join`")
+        } else if pivot.is_some_and(|p| self.optional.contains(&p))
             || (self.all_optional() && !self.joins_either(events, window))
         {
             ("yaral.condition", "an event absent in one branch")
