@@ -39,14 +39,14 @@ use opentide_core::json::Json;
 use opentide_spec::std_specs::trimmed;
 #[cfg(verus_keep_ghost)]
 use opentide_workspace::state::delete::may_delete;
-use opentide_workspace::state::delete::{Clearance, DeletePermit, Identity, Refusal};
+use opentide_workspace::state::delete::{DeletePermit, Identity, Refusal};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::utf8::encode_utf8;
 
 #[cfg(verus_keep_ghost)]
-use super::listed::{At, Change, Seen, lists, marks_one, one_url, rule_url, rules_url, shows_gone};
-use super::listed::{Confirmed, Held, Made, Place, list};
+use super::listed::{At, one_url, rule_url, rules_url, shows_gone};
+use super::listed::{Gone, Held, Made, Place, list};
 use super::read::{RuleId, Shown, affects_none, item_marker, named_rule, shown, sits_in};
 #[cfg(verus_keep_ghost)]
 use super::read::{holds, marker_in, matched_none, named, scope_in};
@@ -56,12 +56,24 @@ use super::{
 };
 use crate::answer::Answer;
 use crate::connector::{
-    DELETE_PASSES, Deletion, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployScope,
-    Operation, RULE_GONE,
+    DELETE_PASSES, Deletion, DeployError, DeployEvent, DeployFailure, DeployOutcome, DeployRequest,
+    DeployScope, Operation, RULE_GONE,
 };
-use crate::deploy::adopt::{self, Listing, Sent as Answered, Target};
+use crate::deploy::adopt::{self, Sent as Answered, Target};
 #[cfg(verus_keep_ghost)]
-use crate::deploy::adopt::{candidate, id_of, left, texts};
+use crate::deploy::adopt::{id_of, left};
+#[cfg(verus_keep_ghost)]
+use crate::deploy::kept::lemma_unlisted;
+#[cfg(verus_keep_ghost)]
+use crate::deploy::listed::{Change, lists};
+use crate::deploy::listing::Listings;
+#[cfg(verus_keep_ghost)]
+use crate::deploy::listing::{Keyed, listed, name_of};
+use crate::deploy::ours::{Staged, looked_for, ours};
+#[cfg(verus_keep_ghost)]
+use crate::deploy::ours::{
+    lemma_right, none_ours, one_ours, recorded, rests, rightful, seen_of, theirs, uuid_of,
+};
 #[cfg(verus_keep_ghost)]
 use crate::deploy::steps::{Ask, Grounds, grounded, names};
 use crate::deploy::steps::{Rule, Step};
@@ -87,7 +99,7 @@ pub(super) enum Untaken {
 #[verus_verify]
 pub(super) struct Removed {
     /// The read that shows it.
-    pub(super) gone: Confirmed,
+    pub(super) gone: Gone,
     /// Whether this run deleted it.
     pub(super) deletion: Deletion,
 }
@@ -341,9 +353,9 @@ pub(super) async fn remove(
         };
         match there {
             Shown::Absent => {
-                proof_decl! { let ghost by = wire.log().last(); }
+                proof_decl! { let ghost by = seq![wire.log().last()]; }
                 proof_with! { Ghost(by) }
-                let gone = Confirmed::new(at, &id);
+                let gone = Gone::new(at, id.as_str());
                 let deletion = if deleted {
                     Deletion::Deleted
                 } else if unanswered {
@@ -358,29 +370,6 @@ pub(super) async fn remove(
             }
             there => return Err(not_removed(&answer, taken, read.status, there)),
         }
-    }
-}
-
-/// The uuid a lookup of *rule* looks for in the markers, and whether it can:
-/// an adoption is decided by its marker alone, so only a UUID will do. A
-/// recorded rule's marker that is not a UUID names no rule, but the listing
-/// still says whether the recorded id is gone.
-#[verus_spec(r =>
-    ensures
-        r matches Some(uuid) ==> uuid@ == marker_of(*rule.ask) && (rule.ask.adopt ==> shaped(
-            uuid@,
-            false,
-        )),
-)]
-fn looked_for<'r>(rule: &Rule<'r>) -> Option<&'r str> {
-    if rule.ask.adopt {
-        if is_uuid(rule.ask.rule_id) {
-            Some(rule.ask.rule_id)
-        } else {
-            None
-        }
-    } else {
-        rule.ask.uuid
     }
 }
 
@@ -410,13 +399,13 @@ pub(super) async fn deploy(
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             wire.license() == deploys(*rule.ask, at@),
-            marker matches Some(uuid) ==> uuid@ == marker_of(*rule.ask) && (rule.ask.adopt
+            marker matches Some(uuid) ==> uuid@ == uuid_of(*rule.ask) && (rule.ask.adopt
                 ==> shaped(uuid@, false)),
             step.sound(*rule.ask),
             step is End || none_by(wire.log(), Verb::Post),
             step matches Step::End(end) ==> (*end matches Ok(done) ==> reported(*rule.ask, at@, done)),
             step matches Step::LookUp(looking) ==> follows_gone(*rule.ask, at@, looking.stale(), wire.log()),
-            step matches Step::Send(_, sending) ==> rests(*rule.ask, at@, sending.grounds(), seen, wire.log()),
+            step matches Step::Send(_, sending) ==> grounds_hold(*rule.ask, at@, sending.grounds(), seen, wire.log()),
         decreases step.left(),
     ))]
     loop {
@@ -427,10 +416,17 @@ pub(super) async fn deploy(
                     Some(uuid) => {
                         let gone = looking.gone();
                         let held = listing(platform, line, at, rule.tenant, gone).await;
-                        let (found, held) = ours(held, at, &rule, uuid, gone);
-                        proof! { seen = seen_of(held); }
-                        let _ = held;
-                        found
+                        match held {
+                            Ok(held) => match ours(held, at, uuid, gone) {
+                                Some((found, held)) => {
+                                    proof! { seen = seen_of(held); }
+                                    let _ = held;
+                                    Ok(found)
+                                }
+                                None => Err(elsewhere(&rule)),
+                            },
+                            Err(error) => Err(error),
+                        }
                     }
                     None => Err(unmarked(&rule)),
                 };
@@ -450,46 +446,6 @@ pub(super) async fn deploy(
     }
 }
 
-/// What the tenant's listing *held* says of *rule*: the ids of the rules that
-/// carry its marker *uuid*, and that listing. A listing that still holds the
-/// recorded id *gone*, marked or not, contradicts the answer that it is gone.
-#[verus_spec(r =>
-    ensures
-        r.0 matches Ok(Listing::Complete(ids)) ==> r.1 matches Some(held) && {
-            let seen = (*held).seen();
-            &&& seen.sound()
-            &&& seen.at == at@
-            &&& tied(seen, uuid@, ids@)
-            &&& gone matches Some(id) ==> !lists(seen.rules(), id@)
-        },
-)]
-fn ours(
-    held: Result<Option<Arc<Held>>, DeployError>,
-    at: &Place,
-    rule: &Rule<'_>,
-    uuid: &str,
-    gone: Option<&str>,
-) -> (Result<Listing, DeployError>, Option<Arc<Held>>) {
-    let held = match held {
-        Ok(Some(held)) => held,
-        Ok(None) => return (Ok(Listing::StillListed), None),
-        Err(error) => return (Err(error), None),
-    };
-    if !held.is_of(at) {
-        return (Err(elsewhere(rule)), None);
-    }
-    let still = match gone {
-        Some(id) => held.lists(id),
-        None => false,
-    };
-    if still {
-        return (Ok(Listing::StillListed), None);
-    }
-    let ids = held.marked(uuid);
-    proof! { held.lemma_sound(); }
-    (Ok(Listing::Complete(ids)), Some(held))
-}
-
 /// Sends the request of *rule* to *target*, and keeps the run's listing in
 /// step: the rule it created is found by its *marker* for the rest of the run,
 /// one it deleted never again, and one answered not found makes the tenant be
@@ -501,7 +457,7 @@ fn ours(
 #[verus_spec(r =>
     requires
         targeted(old(wire).license(), old(wire).log(), *rule.ask, at@, target),
-        marker matches Some(uuid) ==> uuid@ == marker_of(*rule.ask),
+        marker matches Some(uuid) ==> uuid@ == uuid_of(*rule.ask),
         forall|log: Seq<Exchange>, url: Seq<char>| #[trigger]
             (old(wire).license())(log, got(url)),
     ensures
@@ -532,10 +488,20 @@ async fn send_to(
                 Err(why) => return Err(untaken(rule, why)),
             };
             if let Some(uuid) = marker {
-                proof_decl! { let ghost by = wire.log().last(); }
-                let held = if is_uuid(uuid) { Some(uuid) } else { None };
+                proof_decl! { let ghost by = seq![wire.log().last()]; }
+                let mut uuids: Vec<String> = Vec::new();
+                if is_uuid(uuid) {
+                    uuids.push(uuid.to_owned());
+                }
+                proof! {
+                    assert(crate::deploy::listed::names(uuids@) =~= if shaped(uuid@, false) {
+                        seq![uuid@]
+                    } else {
+                        Seq::empty()
+                    });
+                }
                 proof_with! { Ghost(by) }
-                let made = Made::new(at, &id, held);
+                let made = Made::new(at, id.as_str(), uuids);
                 created(platform, rule, made);
             }
             Ok(Answered::Done(done(ask.operation, Some(id.as_str()))))
@@ -610,21 +576,6 @@ fn done(operation: Operation, id: Option<&str>) -> DeployOutcome {
         warnings: Vec::new(),
         released: false,
     }
-}
-
-/// A staging copy to clean up: the fields of a
-/// [`StagedDelete`](crate::connector::StagedDelete), each as it is.
-#[verus_verify]
-#[derive(Debug)]
-pub(super) struct Staged<'r> {
-    /// Its id on the console.
-    pub(super) id: &'r str,
-    /// The rule it was deployed for.
-    pub(super) uuid: &'r str,
-    /// Whether it must carry the rule's marker.
-    pub(super) marked: bool,
-    /// What its delete is decided on.
-    pub(super) clearance: Clearance,
 }
 
 /// What came of a staging copy.
@@ -744,8 +695,12 @@ pub(super) async fn retire(
 ///
 /// The tenant's failure when the listing fails the way that stops the tenant;
 /// otherwise a [`RULE_LOOKUP_FAILED`] rule failure.
-// unproved(pending #5318)
-#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Ok(Some(held)) ==> kept_by(*platform).gives(tenant@, *held),
+        r matches Ok(Some(held)) ==> (gone matches Some(id) ==> !lists(held.seen().rules(), id@)),
+        r matches Ok(None) ==> (gone matches Some(id) && kept_by(*platform).contradicts(tenant@, id@)),
+)]
 async fn listing(
     platform: &SentinelOne,
     line: Line<'_>,
@@ -753,54 +708,106 @@ async fn listing(
     tenant: &str,
     gone: Option<&str>,
 ) -> Result<Option<Arc<Held>>, DeployError> {
+    match proving(platform, line, at, tenant, gone).await {
+        Ok(held) => {
+            proof! {
+                if let (Some(held), Some(id)) = (&held, &gone) {
+                    lemma_unlisted(held, id@);
+                }
+            }
+            Ok(held)
+        }
+        Err(error) => Err(not_listed(tenant, error)),
+    }
+}
+
+/// The run's listings.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures *r == kept_by(*platform))]
+fn marked(platform: &SentinelOne) -> &Listings<Held> {
+    &platform.marked
+}
+
+/// [`Listings::proving`] of the run's listings, each load one whole listing of
+/// the tenant ([`list`]).
+///
+/// Trusted for one thing: a closure that returns the future of an `async fn`
+/// that borrows, as the load does, is what this Verus stops on (an internal
+/// error, "ill-typed AIR code"). The promise is `proving`'s own, word for word.
+// unproved(library): Verus stops on the closure's borrowing future; its contract is `proving`'s own.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Ok(Some(held)) ==> kept_by(*platform).gives(tenant@, *held),
+        r matches Ok(Some(held)) ==> (gone matches Some(id) ==> !listed(*held, name_of::<Held>(id@))),
+        r matches Ok(None) ==> (gone matches Some(id) && kept_by(*platform).contradicts(tenant@, id@)),
+)]
+async fn proving(
+    platform: &SentinelOne,
+    line: Line<'_>,
+    at: &Place,
+    tenant: &str,
+    gone: Option<&str>,
+) -> Result<Option<Arc<Held>>, SentinelOneError> {
     let load = || async move {
         list(line, at)
             .await
             .map_err(|why| unlisted_error(tenant, why))
     };
-    platform
-        .marked
-        .proving(tenant, gone, load)
-        .await
-        .map_err(|error| {
-            let reason = error.to_string();
-            let failed = error.into_deploy(tenant);
-            if failed.scope == DeployScope::Tenant {
-                return failed;
-            }
-            lookup_failed(
-                tenant,
-                format!(
-                    "the SentinelOne STAR rules of tenant {tenant:?} could not be listed ({reason})"
-                ),
-            )
-        })
+    marked(platform).proving(tenant, gone, load).await
+}
+
+/// Why a rule's lookup failed when the listing did: the tenant's failure when
+/// it is one, else the rule's.
+// unproved(pending #5317)
+#[verus_verify(external_body)]
+fn not_listed(tenant: &str, error: SentinelOneError) -> DeployError {
+    let reason = error.to_string();
+    let failed = error.into_deploy(tenant);
+    if failed.scope == DeployScope::Tenant {
+        return failed;
+    }
+    lookup_failed(
+        tenant,
+        format!("the SentinelOne STAR rules of tenant {tenant:?} could not be listed ({reason})"),
+    )
 }
 
 /// The run created *made*: a later lookup of the rule finds it.
-// unproved(pending #5318)
-#[verus_verify(external_body)]
-#[verus_spec(requires marked_as(*rule.ask, made.change()))]
+#[verus_spec(
+    requires
+        marked_as(*rule.ask, made.change()),
+    ensures
+        kept_by(*platform).created(rule.tenant@, made.key()->Some_0, made),
+)]
 fn created(platform: &SentinelOne, rule: &Rule<'_>, made: Made) {
     let id = made.id().to_owned();
-    platform.marked.record(rule.tenant, &id, made);
+    marked(platform).record(rule.tenant, id.as_str(), made);
 }
 
 /// The run deleted *gone*: it is never found again in the run (a delete then a
 /// create of the same rule on one SDK connection).
-#[verus_verify(external_body)]
-pub(super) fn deleted(platform: &SentinelOne, tenant: &str, gone: Confirmed) {
-    platform.marked.forget(tenant, gone);
+#[verus_spec(ensures kept_by(*platform).deleted(tenant@, gone) || kept_by(*platform).unlisted(tenant@))]
+pub(super) fn deleted(platform: &SentinelOne, tenant: &str, gone: Gone) {
+    marked(platform).forget_rule(tenant, gone);
 }
 
 /// The console answered not found for the rule *id*: the tenant is listed
 /// again, unless the deploy itself looks it up next.
-// unproved(pending #5318)
-#[verus_verify(external_body)]
+#[verus_spec(
+    ensures
+        marker is None ==> kept_by(*platform).doubts(rule.tenant@, id@) || kept_by(*platform).unlisted(rule.tenant@),
+)]
 fn answered_not_found(platform: &SentinelOne, rule: &Rule<'_>, marker: Option<&str>, id: &str) {
-    if marker.is_none() || !adopt::looks_up_gone(rule.request, id) {
-        platform.marked.doubt(rule.tenant, id);
+    if marker.is_none() || !looked_up_next(rule.request, id) {
+        marked(platform).doubt(rule.tenant, id);
     }
+}
+
+/// [`adopt::looks_up_gone`].
+#[verus_verify(external_body)]
+fn looked_up_next(request: &DeployRequest, id: &str) -> bool {
+    adopt::looks_up_gone(request, id)
 }
 
 /// *gone*, saying that the rule *id* was gone already.
@@ -935,6 +942,10 @@ fn not_removed(answer: &Answer, taken: bool, status: u16, there: Shown<'_>) -> S
 // The contract: which request may leave. Ghost only, erased from a normal build.
 verus! {
 
+/// What a listing was read from.
+#[cfg(verus_keep_ghost)]
+pub(super) type Seen = crate::deploy::listed::Seen<Place>;
+
 /// The create of `body` at `at`.
 pub(super) open(super) spec fn post_of(at: At, body: Seq<u8>) -> Sent {
     Sent { verb: Verb::Post, url: rules_url(at), body: Some(body) }
@@ -955,58 +966,6 @@ pub(super) open(super) spec fn delete_of(at: At, id: Seq<char>) -> Sent {
     Sent { verb: Verb::Delete, url: rules_url(at), body: Some(filter_of(id)) }
 }
 
-/// The marker that names the rule of `ask`: an adoption names the rule by its
-/// UUID; any other request by its recorded id, its UUID being its own.
-pub(super) open(super) spec fn marker_of(ask: Ask<'_>) -> Seq<char> {
-    if ask.adopt {
-        ask.rule_id@
-    } else {
-        match ask.uuid {
-            Some(uuid) => uuid@,
-            None => Seq::empty(),
-        }
-    }
-}
-
-/// The rule `id` of `seen` is one of `ask`'s: it carries its marker, and no
-/// other rule binds its id.
-pub(super) open(super) spec fn is_ours(ask: Ask<'_>, seen: Seen, id: Seq<char>) -> bool {
-    &&& id.len() > 0
-    &&& !texts(ask.bound@).contains(id)
-    &&& exists|held: Seq<char>| #[trigger]
-        marks_one(seen.rules(), marker_of(ask), held) && trimmed(held) == id
-}
-
-/// `seen` is the whole listing of the tenant at `at`, and can tell which rules
-/// are `ask`'s: the ids other rules bind are known, its marker is a UUID, and
-/// the recorded id, if it has one, is not listed.
-pub(super) open(super) spec fn tells(ask: Ask<'_>, at: At, seen: Seen) -> bool {
-    &&& seen.sound()
-    &&& seen.at == at
-    &&& ask.bound_known
-    &&& if ask.adopt {
-        shaped(marker_of(ask), false)
-    } else {
-        !lists(seen.rules(), ask.rule_id@)
-    }
-}
-
-/// `seen` shows that the tenant holds no rule of `ask`'s.
-pub(super) open(super) spec fn none_ours(ask: Ask<'_>, at: At, seen: Seen) -> bool {
-    tells(ask, at, seen) && forall|id: Seq<char>| !#[trigger] is_ours(ask, seen, id)
-}
-
-/// `seen` shows that the rule `id`, and no other, is `ask`'s.
-pub(super) open(super) spec fn one_ours(ask: Ask<'_>, at: At, seen: Seen, id: Seq<char>) -> bool {
-    tells(ask, at, seen) && is_ours(ask, seen, id) && forall|other: Seq<char>| #[trigger]
-        is_ours(ask, seen, other) ==> other == id
-}
-
-/// `id` is the one deployment state records for `ask`'s rule.
-pub(super) open(super) spec fn recorded(ask: Ask<'_>, id: Seq<char>) -> bool {
-    !ask.adopt && !(ask.operation is Create) && id == ask.rule_id@
-}
-
 /// The console answered not found.
 pub(super) open(super) spec fn missing(exchange: Exchange) -> bool {
     &&& happened(exchange)
@@ -1019,19 +978,6 @@ pub(super) open(super) spec fn answered_gone(at: At, id: Seq<char>, log: Seq<Exc
     exists|i: int|
         0 <= i < log.len() && missing(#[trigger] log[i]) && log[i].sent.verb is Put
             && log[i].sent.url == rule_url(at, id)
-}
-
-/// A create may be sent for `ask`.
-pub(super) open(super) spec fn may_create(ask: Ask<'_>, at: At, log: Seq<Exchange>) -> bool {
-    match ask.operation {
-        Operation::Create => !ask.adopt || exists|seen: Seen| #[trigger] none_ours(ask, at, seen),
-        Operation::Update => {
-            &&& !ask.adopt
-            &&& answered_gone(at, ask.rule_id@, log)
-            &&& exists|seen: Seen| #[trigger] none_ours(ask, at, seen)
-        },
-        _ => false,
-    }
 }
 
 /// The licence of a deploy: what may be sent for `ask` to the tenant at `at`,
@@ -1048,21 +994,27 @@ pub(super) open(super) spec fn may_send(
             &&& sent == post_of(at, ask.body@)
             &&& json_of(ask.body@) is Some
             &&& none_by(log, Verb::Post)
-            &&& may_create(ask, at, log)
+            &&& rightful::<Place>(
+                ask,
+                uuid_of(ask),
+                at,
+                Target::Create,
+                answered_gone(at, ask.rule_id@, log),
+            )
         },
         Verb::Put => !(ask.operation is Delete) && json_of(ask.body@) is Some && exists|
             id: Seq<char>,
         |
             sent == #[trigger] put_of(at, id, ask.body@) && (recorded(ask, id) || exists|seen: Seen|
              #[trigger]
-                one_ours(ask, at, seen, id)),
+                one_ours(ask, uuid_of(ask), at, seen, id)),
         Verb::Delete => ask.operation is Delete && exists|id: Seq<char>|
             sent == #[trigger] delete_of(at, id) && ((recorded(ask, id) && may_delete(
                 ask.clearance,
                 id,
                 Identity::Recorded,
             )) || (may_delete(ask.clearance, id, Identity::Proven) && exists|seen: Seen| #[trigger]
-                one_ours(ask, at, seen, id))),
+                one_ours(ask, uuid_of(ask), at, seen, id))),
     }
 }
 
@@ -1142,26 +1094,11 @@ pub(super) open(super) spec fn matched(exchange: Exchange, at: At, id: Seq<char>
 /// `change` says that the rule created carries the marker of `ask`, and no
 /// other: none when that is no UUID, which no marker can name.
 pub(super) open(super) spec fn marked_as(ask: Ask<'_>, change: Change) -> bool {
-    change matches Change::Made { rule, .. } && rule.uuid == if shaped(marker_of(ask), false) {
-        Some(marker_of(ask))
+    change matches Change::Made { rule, .. } && rule.uuids == if shaped(uuid_of(ask), false) {
+        seq![uuid_of(ask)]
     } else {
-        None
+        Seq::empty()
     }
-}
-
-/// What the listing `held` was read from.
-spec fn seen_of(held: Option<Arc<Held>>) -> Option<Seen> {
-    match held {
-        Some(held) => Some((*held).seen()),
-        None => None,
-    }
-}
-
-/// `ids` are the rules of `seen` that carry the marker `uuid`.
-spec fn tied(seen: Seen, uuid: Seq<char>, ids: Seq<String>) -> bool {
-    forall|id: Seq<char>| #[trigger]
-        marks_one(seen.rules(), uuid, id) <==> exists|k: int|
-            0 <= k < ids.len() && #[trigger] ids[k]@ == id
 }
 
 /// `stale` is the recorded id of a rule not found, or there is none and the
@@ -1182,11 +1119,6 @@ pub(super) open(super) spec fn gone_in(at: At, id: Seq<char>, log: Seq<Exchange>
     exists|i: int| 0 <= i < log.len() && shows_gone(at, #[trigger] log[i], id)
 }
 
-/// The rule `id` is `ask`'s: the recorded one, or the only one of the listing.
-pub(super) open(super) spec fn theirs(ask: Ask<'_>, at: At, id: Seq<char>) -> bool {
-    recorded(ask, id) || exists|seen: Seen| #[trigger] one_ours(ask, at, seen, id)
-}
-
 /// The console took `body`, as a create or as the update of a rule, and `id`
 /// is the id it named, or the updated rule's.
 pub(super) open(super) spec fn written(by: Exchange, at: At, body: Seq<u8>, id: Seq<char>) -> bool {
@@ -1202,7 +1134,7 @@ pub(super) open(super) spec fn written(by: Exchange, at: At, body: Seq<u8>, id: 
 pub(super) open(super) spec fn reported(ask: Ask<'_>, at: At, done: DeployOutcome) -> bool {
     if ask.operation is Delete {
         left(done) || exists|by: Exchange, id: Seq<char>| #[trigger]
-            shows_gone(at, by, id) && theirs(ask, at, id)
+            shows_gone(at, by, id) && theirs::<Place>(ask, uuid_of(ask), at, id)
     } else {
         id_of(done) matches Some(id) && exists|by: Exchange| #[trigger]
             written(by, at, ask.body@, id)
@@ -1210,29 +1142,15 @@ pub(super) open(super) spec fn reported(ask: Ask<'_>, at: At, done: DeployOutcom
 }
 
 /// What the grounds of a step rest on here.
-spec fn rests(
+spec fn grounds_hold(
     ask: Ask<'_>,
     at: At,
     grounds: Grounds,
     seen: Option<Seen>,
     log: Seq<Exchange>,
 ) -> bool {
-    match grounds {
-        Grounds::Asked | Grounds::Recorded => true,
-        // No connector's answer leads here: `send_to` never says that the rule
-        // of a request with no marker is gone.
-        Grounds::Unmarked => false,
-        Grounds::Looked { stale, listed, .. } => {
-            &&& follows_gone(ask, at, stale, log)
-            &&& seen matches Some(seen) && {
-                &&& seen.sound()
-                &&& seen.at == at
-                &&& tied(seen, marker_of(ask), listed)
-                &&& ask.adopt ==> shaped(marker_of(ask), false)
-                &&& stale matches Some(id) ==> !lists(seen.rules(), id)
-            }
-        },
-    }
+    &&& rests(ask, uuid_of(ask), at, grounds, seen, answered_gone(at, ask.rule_id@, log))
+    &&& grounds matches Grounds::Looked { stale, .. } ==> follows_gone(ask, at, stale, log)
 }
 
 /// `license` allows what is sent to `target`.
@@ -1254,25 +1172,6 @@ spec fn targeted(
     }
 }
 
-/// The candidates of the listed ids are the rules that are `ask`'s.
-proof fn lemma_candidates(ask: Ask<'_>, seen: Seen, listed: Seq<String>, id: Seq<char>)
-    requires
-        tied(seen, marker_of(ask), listed),
-    ensures
-        candidate(listed, ask.bound@, id) <==> is_ours(ask, seen, id),
-{
-    if candidate(listed, ask.bound@, id) {
-        let k = choose|k: int| 0 <= k < listed.len() && trimmed(#[trigger] listed[k]@) == id;
-        assert(marks_one(seen.rules(), marker_of(ask), listed[k]@));
-    }
-    if is_ours(ask, seen, id) {
-        let held = choose|held: Seq<char>| #[trigger]
-            marks_one(seen.rules(), marker_of(ask), held) && trimmed(held) == id;
-        let k = choose|k: int| 0 <= k < listed.len() && #[trigger] listed[k]@ == held;
-        assert(trimmed(listed[k]@) == id);
-    }
-}
-
 /// A step with its grounds is one the licence allows.
 proof fn lemma_licensed(
     ask: Ask<'_>,
@@ -1284,27 +1183,21 @@ proof fn lemma_licensed(
 )
     requires
         grounded(ask, target, grounds),
-        rests(ask, at, grounds, seen, log),
+        grounds_hold(ask, at, grounds, seen, log),
         none_by(log, Verb::Post),
     ensures
         targeted(deploys(ask, at), log, ask, at, target),
-        target matches Target::Delete(permit) ==> theirs(ask, at, permit@),
+        target matches Target::Delete(permit) ==> theirs::<Place>(ask, uuid_of(ask), at, permit@),
 {
-    if let Grounds::Looked { stale, listed, ours } = grounds {
-        let seen = seen->Some_0;
-        assert forall|id: Seq<char>| #[trigger]
-            candidate(listed, ask.bound@, id) <==> is_ours(ask, seen, id) by {
-            lemma_candidates(ask, seen, listed, id);
-        }
-        assert forall|id: Seq<char>| #[trigger]
-            is_ours(ask, seen, id) <==> candidate(listed, ask.bound@, id) by {
-            lemma_candidates(ask, seen, listed, id);
-        }
-        match ours {
-            None => assert(none_ours(ask, at, seen)),
-            Some(id) => assert(one_ours(ask, at, seen, id)),
-        }
-    }
+    lemma_right::<Place>(
+        ask,
+        uuid_of(ask),
+        at,
+        target,
+        grounds,
+        seen,
+        answered_gone(at, ask.rule_id@, log),
+    );
     match target {
         Target::Create => {},
         Target::Existing(to) => {
@@ -1363,7 +1256,7 @@ proof fn lemma_reported(
     requires
         grounded(ask, target, grounds),
         answers(ask, at, target, answer, log),
-        target matches Target::Delete(permit) ==> theirs(ask, at, permit@),
+        target matches Target::Delete(permit) ==> theirs::<Place>(ask, uuid_of(ask), at, permit@),
     ensures
         answer matches Ok(Answered::Done(sent)) ==> forall|done: DeployOutcome| #[trigger]
             names(grounds, sent, done) ==> reported(ask, at, done),
@@ -1373,7 +1266,12 @@ proof fn lemma_reported(
     if answer is Ok {
         if let Target::Delete(permit) = target {
             let i = choose|i: int| 0 <= i < log.len() && shows_gone(at, #[trigger] log[i], permit@);
-            assert(shows_gone(at, log[i], permit@) && theirs(ask, at, permit@));
+            assert(shows_gone(at, log[i], permit@) && theirs::<Place>(
+                ask,
+                uuid_of(ask),
+                at,
+                permit@,
+            ));
         }
     }
     if let Ok(Answered::Done(sent)) = answer {
@@ -1400,6 +1298,9 @@ proof fn lemma_reported(
 #[verifier::external_type_specification]
 #[verifier::external_body]
 pub struct ExSentinelOne(SentinelOne);
+
+/// The run's listings of `platform`.
+pub(super) uninterp spec fn kept_by(platform: SentinelOne) -> Listings<Held>;
 
 /// Why a call failed: carried, never read.
 #[cfg(verus_keep_ghost)]

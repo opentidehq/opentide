@@ -17,9 +17,17 @@
 //! only be met after that answer came. Evidence outlives the wire: a type can
 //! carry it as its invariant (a listing kept for the run does).
 //!
-//! What is trusted is here and small: that `send` sends the call it is given,
-//! once or as [`retry`](crate::retry) sends it again, and answers with what
-//! came back; and that a body is JSON or not whoever asks
+//! Evidence has an order too. Every exchange began and ended at a time of the
+//! process, and [`Wire::now`] gives a [`Stamp`] of the time: one listing "begun
+//! after" an answer is one whose stamp is not older than the stamp taken after
+//! that answer, whichever wires they were on.
+//!
+//! How a call reaches the tenant is the connector's [`Carrier`]: [`Plain`], the
+//! crate's own request, or a client that waits out its vendor's rate limits.
+//!
+//! What is trusted is here and small: that a carrier sends the call it is given,
+//! once or as its retries send it again, and answers with what
+//! came back; that stamps grow; and that a body is JSON or not whoever asks
 //! ([`Answer::json`]). What the vendor does with a request is not modelled. A
 //! failed send says nothing: the tenant may have taken it.
 //!
@@ -27,11 +35,13 @@
 //! request on the network is the call, `tests/wire.rs` that only the functions
 //! it names open a wire, under the licence it names, or send beside one. A normal build erases the ghost code.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use opentide_compile::json::Json;
 use vstd::prelude::*;
 
 use crate::answer::Answer;
-use crate::connector::TenantContext;
+use crate::connector::{BoxFuture, TenantContext};
 use crate::error::ConnectorError;
 use crate::transport::Method;
 
@@ -47,6 +57,18 @@ pub(crate) enum Verb {
     Put,
     /// `DELETE`.
     Delete,
+}
+
+impl Verb {
+    /// The method of a request.
+    pub(crate) const fn method(self) -> Method {
+        match self {
+            Self::Get => Method::GET,
+            Self::Post => Method::POST,
+            Self::Put => Method::PUT,
+            Self::Delete => Method::DELETE,
+        }
+    }
 }
 
 /// One request: what the proofs know of it. Its headers are the line's.
@@ -93,31 +115,100 @@ impl Header {
     }
 }
 
-/// How a tenant is reached: its client and the headers of every call. It
-/// sends nothing by itself.
-#[verus_verify(external_body)]
-#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
-#[derive(Clone, Copy)]
-pub(crate) struct Line<'a> {
+/// What takes a call to a tenant: the client and the headers of every call. A
+/// carrier sends the call as it is, or as often as its retries send it again,
+/// and answers with what came back last.
+pub(crate) trait Carrier<E>: Sync {
+    /// Sends *call* and reads its answer whole, whatever its status.
+    fn carry(&self, call: Call) -> BoxFuture<'_, Result<Answer, E>>;
+}
+
+/// The crate's own request: *cx*'s client, *headers* on every call.
+pub(crate) struct Plain<'a> {
     cx: TenantContext<'a>,
     headers: &'a [Header],
 }
 
-impl<'a> Line<'a> {
-    /// The line to *cx*'s tenant, *headers* on every call.
-    pub(crate) fn new(cx: TenantContext<'a>, headers: &'a [Header]) -> Self {
+impl<'a> Plain<'a> {
+    /// Calls to *cx*'s tenant, *headers* on each.
+    pub(crate) const fn new(cx: TenantContext<'a>, headers: &'a [Header]) -> Self {
         Self { cx, headers }
+    }
+}
+
+impl Carrier<ConnectorError> for Plain<'_> {
+    // unproved(library): the request goes out by reqwest, which Verus does not read;
+    // `src/wire_tests.rs` holds that it is the call byte for byte
+    fn carry(&self, call: Call) -> BoxFuture<'_, Result<Answer, ConnectorError>> {
+        let mut request = self.cx.http.request(call.verb.method(), &call.url);
+        for header in self.headers {
+            request = if header.secret {
+                request.secret_header(header.name, header.value.clone())
+            } else {
+                request.header(header.name, header.value.clone())
+            };
+        }
+        if let Some(body) = call.body {
+            request = request.body(body);
+        }
+        Box::pin(crate::answer::exchange(self.cx, request))
+    }
+}
+
+/// How a tenant is reached, by its carrier; `E` is why a call fails. It sends
+/// nothing by itself.
+#[verus_verify(external_body)]
+#[cfg_attr(verus_keep_ghost, verifier::reject_recursive_types(E))]
+pub(crate) struct Line<'a, E = ConnectorError> {
+    carrier: &'a dyn Carrier<E>,
+}
+
+#[verus_verify]
+impl<E> Clone for Line<'_, E> {
+    #[verus_spec(r => ensures r == *self)]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+#[verus_verify]
+impl<E> Copy for Line<'_, E> {}
+
+impl<'a, E> Line<'a, E> {
+    /// The line that *carrier* is.
+    pub(crate) const fn new(carrier: &'a dyn Carrier<E>) -> Self {
+        Self { carrier }
+    }
+}
+
+/// How many stamps this process gave.
+static STAMPS: AtomicU64 = AtomicU64::new(0);
+
+/// A time of this process: later stamps are larger.
+#[verus_verify(external_body)]
+#[cfg_attr(not(verus_keep_ghost), derive(Debug))]
+#[derive(Clone, Copy)]
+pub(crate) struct Stamp(u64);
+
+#[verus_verify]
+impl Stamp {
+    /// Whether this one was not taken before *other*.
+    #[verus_verify(external_body)]
+    #[verus_spec(r => ensures r == (other@ <= self@))]
+    pub(crate) fn since(self, other: Stamp) -> bool {
+        other.0 <= self.0
     }
 }
 
 /// A line that is open, under a licence.
 #[verus_verify(external_body)]
-pub(crate) struct Wire<'a> {
-    line: Line<'a>,
+#[cfg_attr(verus_keep_ghost, verifier::reject_recursive_types(E))]
+pub(crate) struct Wire<'a, E = ConnectorError> {
+    line: Line<'a, E>,
 }
 
 #[verus_verify]
-impl<'a> Wire<'a> {
+impl<'a, E> Wire<'a, E> {
     /// *line*, open under `license`, nothing sent yet.
     #[verus_verify(external_body)]
     #[verus_spec(r =>
@@ -127,8 +218,23 @@ impl<'a> Wire<'a> {
             r.license() == license,
             r.log() == Seq::<Exchange>::empty(),
     )]
-    pub(crate) fn open(line: Line<'a>) -> Self {
+    pub(crate) fn open(line: Line<'a, E>) -> Self {
         Self { line }
+    }
+
+    /// The time: after every call sent on the wire was answered, and before
+    /// any that it sends next.
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).license() == old(self).license(),
+            final(self).log() == old(self).log(),
+            old(self).time() <= r@ <= final(self).time(),
+            forall|i: int|
+                0 <= i < old(self).log().len() ==> (#[trigger] old(self).log()[i]).ended < r@,
+    )]
+    pub(crate) fn now(&mut self) -> Stamp {
+        Stamp(STAMPS.fetch_add(1, Ordering::SeqCst) + 1)
     }
 
     /// Sends *call* and reads its answer whole, whatever its status.
@@ -145,37 +251,18 @@ impl<'a> Wire<'a> {
             (old(self).license())(old(self).log(), call@),
         ensures
             final(self).license() == old(self).license(),
-            final(self).log() == old(self).log().push(
-                Exchange {
-                    sent: call@,
-                    reply: match r {
-                        Ok(answer) => Some(answer@),
-                        Err(_) => None,
-                    },
-                },
-            ),
+            final(self).log() == old(self).log().push(final(self).log().last()),
+            final(self).log().last().sent == call@,
+            final(self).log().last().reply == match r {
+                Ok(answer) => Some(answer@),
+                Err(_) => None,
+            },
+            old(self).time() <= final(self).log().last().began <= final(self).log().last().ended
+                <= final(self).time(),
             r is Ok ==> happened(final(self).log().last()),
     )]
-    pub(crate) async fn send(&mut self, call: Call) -> Result<Answer, ConnectorError> {
-        let method = match call.verb {
-            Verb::Get => Method::GET,
-            Verb::Post => Method::POST,
-            Verb::Put => Method::PUT,
-            Verb::Delete => Method::DELETE,
-        };
-        let Line { cx, headers } = self.line;
-        let mut request = cx.http.request(method, &call.url);
-        for header in headers {
-            request = if header.secret {
-                request.secret_header(header.name, header.value.clone())
-            } else {
-                request.header(header.name, header.value.clone())
-            };
-        }
-        if let Some(body) = call.body {
-            request = request.body(body);
-        }
-        crate::answer::exchange(cx, request).await
+    pub(crate) async fn send(&mut self, call: Call) -> Result<Answer, E> {
+        self.line.carrier.carry(call).await
     }
 }
 
@@ -184,6 +271,13 @@ impl<'a> Wire<'a> {
 #[verus_spec(r => ensures r == (json_of(body@) is Some))]
 pub(crate) fn is_json(body: &[u8]) -> bool {
     serde_json::from_slice::<Json>(body).is_ok()
+}
+
+/// *body* read as JSON; `None` when it is not JSON.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == json_of(body@))]
+pub(crate) fn parsed(body: &[u8]) -> Option<Json> {
+    serde_json::from_slice(body).ok()
 }
 
 /// Whether *status* is a success.
@@ -211,11 +305,14 @@ pub ghost struct Reply {
     pub body: Seq<u8>,
 }
 
-/// A call and what came of it: no reply when the send failed.
+/// A call and what came of it, no reply when the send failed; and the times of
+/// the process it was sent and answered, or given up, at.
 #[cfg(verus_keep_ghost)]
 pub(crate) ghost struct Exchange {
     pub(crate) sent: Sent,
     pub(crate) reply: Option<Reply>,
+    pub(crate) began: nat,
+    pub(crate) ended: nat,
 }
 
 /// Which call may leave, after those of the log.
@@ -254,12 +351,22 @@ impl View for Answer {
     }
 }
 
-impl Wire<'_> {
+#[cfg(verus_keep_ghost)]
+impl View for Stamp {
+    type V = nat;
+
+    uninterp spec fn view(&self) -> nat;
+}
+
+impl<E> Wire<'_, E> {
     /// The licence it was opened under.
     pub(crate) uninterp spec fn license(&self) -> License;
 
     /// What was sent on it, in order.
     pub(crate) uninterp spec fn log(&self) -> Seq<Exchange>;
+
+    /// A time of the process nothing it sent began after.
+    pub(crate) uninterp spec fn time(&self) -> nat;
 }
 
 /// Whether `status` is a success.

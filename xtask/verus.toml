@@ -288,7 +288,7 @@ enforce = false
 # has none. A number rises only by hand, in the pull request that adds the
 # reason; `cargo xtask verify-scope --update-baseline` lowers one.
 [functions.no]
-opentide-connectors = 1
+opentide-connectors = 21
 opentide-esql = 3
 opentide-kql = 4
 
@@ -647,7 +647,6 @@ baseline = [
   "crates/opentide-connectors/src/backtest/sentinel_one.rs",
   "crates/opentide-connectors/src/backtest/slots.rs",
   "crates/opentide-connectors/src/backtest/splunk.rs",
-  "crates/opentide-connectors/src/bitdefender.rs",
   "crates/opentide-connectors/src/carbon_black.rs",
   "crates/opentide-connectors/src/credentials.rs",
   "crates/opentide-connectors/src/crowdstrike.rs",
@@ -658,7 +657,6 @@ baseline = [
   "crates/opentide-connectors/src/entra.rs",
   "crates/opentide-connectors/src/env.rs",
   "crates/opentide-connectors/src/error.rs",
-  "crates/opentide-connectors/src/exabeam.rs",
   "crates/opentide-connectors/src/extract/elastic.rs",
   "crates/opentide-connectors/src/extract/mod.rs",
   "crates/opentide-connectors/src/extract/plan.rs",
@@ -671,7 +669,6 @@ baseline = [
   "crates/opentide-connectors/src/google_secops/diagnostics.rs",
   "crates/opentide-connectors/src/google_secops/mod.rs",
   "crates/opentide-connectors/src/google_secops/search.rs",
-  "crates/opentide-connectors/src/graylog.rs",
   "crates/opentide-connectors/src/http.rs",
   "crates/opentide-connectors/src/lib.rs",
   "crates/opentide-connectors/src/microsoft_defender.rs",

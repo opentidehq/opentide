@@ -431,6 +431,30 @@ reference-columns
 reference-valid-in-an-interval
   reads events: $time ip owner
   decides events: $time ip
+regex-alternatives-in-order
+  reads events: no column
+  decides events: no column
+regex-class-negated-case
+  reads events: every column
+  decides events: f
+regex-groups
+  reads events: no column
+  decides events: no column
+regex-inline-case
+  reads events: every column
+  decides events: f
+regex-java-lines
+  reads events: every column
+  decides events: f
+regex-lucene
+  reads events: every column
+  decides events: f
+regex-replace-empty-matches
+  reads events: f
+  decides events: f
+regex-whole
+  reads events: every column
+  decides events: f
 scalar
   reads events: every column
   decides events: n
@@ -599,6 +623,9 @@ word-pattern
 word-prefix
   reads events: every column
   decides events: u
+word-tokenizer-empty-match
+  reads events: every column
+  decides events: f
 word-uax29
   reads events: no column
   decides events: no column

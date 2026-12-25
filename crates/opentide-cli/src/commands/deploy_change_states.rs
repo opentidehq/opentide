@@ -1218,6 +1218,23 @@ mod tests {
     }
 
     #[test]
+    fn a_path_that_does_not_exist_is_folded_without_reading_the_disk() {
+        assert_eq!(lexical(Path::new("./a/b/../c")), Path::new("a/c"));
+        assert_eq!(lexical(Path::new("/w/x/../y")), Path::new("/w/y"));
+    }
+
+    #[test]
+    fn a_changes_item_that_is_no_object_names_no_change() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let dir = root.path().join(RECORDS);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let record = json!({"changes": [41, "x", {"platform": "github", "number": 42}]});
+        std::fs::write(dir.join("r.json"), record.to_string()).expect("write");
+        let numbers = recorded_changes(root.path(), Forge::GitHub).expect("read");
+        assert_eq!(numbers.keys().copied().collect::<Vec<_>>(), vec![42]);
+    }
+
+    #[test]
     fn the_file_is_what_change_states_reads() {
         let states = BTreeMap::from([(2, State::Open), (10, State::Closed), (1, State::Merged)]);
         let text = render(Forge::GitLab, &states);

@@ -49,8 +49,10 @@ pub const PLATFORM: &str = opentide_schema::platforms::PlatformId::Datadog.as_st
 /// The platform's name in messages.
 pub const DISPLAY: &str = "Datadog Cloud SIEM";
 /// The detection rules endpoint, relative to the API base URL.
+#[verus_verify]
 pub const RULES_PATH: &str = "/api/v2/security_monitoring/rules";
 /// The rule validation endpoint.
+#[verus_verify]
 pub const VALIDATION_PATH: &str = "/api/v2/security_monitoring/rules/validation";
 /// The Logs Search endpoint.
 pub const LOGS_SEARCH_PATH: &str = "/api/v2/logs/events/search";
@@ -63,6 +65,7 @@ pub const DEFAULT_SEVERITY: &str = "info";
 pub const PREVIEW_TAG: &str = "opentide_strategy:preview";
 /// The tag that names the opentide rule (advisory only: the deployment state
 /// is the proof).
+#[verus_verify]
 pub const UUID_TAG: &str = "opentide_uuid";
 /// The field impossible travel measures when the query names none
 /// (`queries[].location`).

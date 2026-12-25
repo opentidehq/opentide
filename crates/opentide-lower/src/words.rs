@@ -158,3 +158,15 @@ open spec fn formal(self) -> formal::Json {
         }
     }
 }
+
+verus! {
+
+#[cfg(verus_keep_ghost)]
+impl Reads for OfOne {
+    proof fn lemma_reads(self) {
+        reveal_strlit("missing");
+        lemma_word(self, self.formal());
+    }
+}
+
+} // verus!

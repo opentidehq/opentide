@@ -56,6 +56,24 @@ pub assume_specification[ char::is_alphanumeric ](c: char) -> bool
 ;
 
 // ---- Text ----
+/// `s` with `A` to `Z` in lower case.
+pub open spec fn ascii_lower(s: Seq<char>) -> Seq<char> {
+    s.map_values(
+        |c: char|
+            if 'A' <= c <= 'Z' {
+                (c as u8 + 32) as char
+            } else {
+                c
+            },
+    )
+}
+
+/// `str::eq_ignore_ascii_case` compares the texts in ASCII lower case.
+pub assume_specification[ str::eq_ignore_ascii_case ](a: &str, b: &str) -> (r: bool)
+    ensures
+        r == (ascii_lower(a@) == ascii_lower(b@)),
+;
+
 /// `s` without its leading white space (Unicode's `White_Space`).
 pub open spec fn trim_start(s: Seq<char>) -> Seq<char>
     decreases s.len(),
@@ -218,6 +236,17 @@ pub assume_specification<T>[ core::mem::replace::<T> ](dest: &mut T, src: T) -> 
     ensures
         r == *old(dest),
         *final(dest) == src,
+;
+
+/// `Arc::try_unwrap` gives the value, when no other handle is left, or the same
+/// handle back.
+pub assume_specification<T, A: Allocator>[ Arc::<T, A>::try_unwrap ](a: Arc<T, A>) -> (r: Result<
+    T,
+    Arc<T, A>,
+>)
+    ensures
+        r matches Ok(t) ==> t == *a,
+        r matches Err(b) ==> b == a,
 ;
 
 /// `Arc::ptr_eq`: two handles on one allocation hold the same value. Nothing is known when they

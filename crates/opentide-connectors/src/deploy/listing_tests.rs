@@ -13,9 +13,17 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Rule(&'static str, &'static str);
 
+impl Keyed for Rule {}
+
 impl ListedRule for Rule {
+    type Ids = Exact;
+
     fn is(&self, id: &str) -> bool {
         self.0 == id
+    }
+
+    fn again(&self) -> Self {
+        self.clone()
     }
 }
 
@@ -288,7 +296,10 @@ async fn a_write_during_a_load_is_applied_to_its_answer() {
 #[tokio::test]
 async fn a_write_is_held_only_while_a_load_runs() {
     let listings = Arc::new(Rules::default());
-    let held = |listings: &Rules| locked(&listings.known("t").unwrap().state).notes.len();
+    let held = |listings: &Rules| {
+        let slot = listings.tenants.known("t").unwrap();
+        slot.turns.state().run(|state| state.held())
+    };
     let (answer, first) = running(&listings).await;
     listings.record("t", "b", Rule("b", "created"));
     assert_eq!(held(&listings), 1);
@@ -636,4 +647,67 @@ async fn a_rule_the_run_created_that_is_listed_after_an_answer_stays() {
         (None, 1)
     );
     assert_eq!(anew(&listings, &["a"]).await, ["a", "new"]);
+}
+
+/// The answer came while the tenant's first listing was read, so that listing
+/// may predate it: the next lookup lists the tenant again, as it does when a
+/// listing was already kept.
+#[tokio::test]
+async fn an_answer_during_the_first_load_is_not_settled_by_it() {
+    for before in [None, Some(&["b"])] {
+        let listings = Rules::default();
+        if let Some(before) = before {
+            load(&listings, "t", before).await;
+        }
+        let read: Result<_, String> = listings
+            .after("t", listings.now(), || async {
+                listings.doubt("t", "a");
+                Ok(listed(&["a", "b"]))
+            })
+            .await;
+        assert_eq!(ids(&read.unwrap()), ["a", "b"]);
+        assert_eq!(load(&listings, "t", &["b"]).await, ["b"], "{before:?}");
+        assert_eq!(kept(&listings, "t").await, ["b"]);
+    }
+}
+
+/// A rule the run creates under an id answered not found while the tenant was
+/// listed is there: the answer before it is no reason to list again.
+#[tokio::test]
+async fn a_rule_created_after_an_answer_in_the_same_load_is_not_doubted() {
+    let listings = Rules::default();
+    let read: Result<_, String> = listings
+        .get("t", || async {
+            listings.doubt("t", "a");
+            listings.record("t", "a", Rule("a", "created"));
+            Ok(listed(&["b"]))
+        })
+        .await;
+    assert_eq!(ids(&read.unwrap()), ["b", "a"]);
+    assert_eq!(kept(&listings, "t").await, ["b", "a"]);
+}
+
+/// A listing that holds a rule answered not found contradicts such answers
+/// only while it is the one kept: a newer one in its place has not.
+#[test]
+fn a_listing_no_longer_kept_contradicts_nothing() {
+    let loads = Locked::new(Loads::new());
+    let clock = Since::new(&loads);
+    let mut state = State::<Vec<Rule>>::new();
+    let answered = state.answered("a", &clock);
+    let read = |state: &mut State<Vec<Rule>>, after| match state.serve(after, &clock) {
+        Served::Load(begun) => (begun, state.finish(begun, listed(&["a"]))),
+        Served::Kept(..) => panic!("no kept listing is new enough"),
+    };
+    let (first, old) = read(&mut state, answered);
+    let (second, new) = read(&mut state, state::now(&clock));
+    let again = state.answered("a", &clock);
+    let of_first = state.judge(first, &old, "a", answered);
+    assert!(matches!(of_first, Verdict::Listed));
+    let unsettled = state.judge(second, &new, "a", again);
+    assert!(matches!(unsettled, Verdict::ListAgain(_)));
+    let of_second = state.judge(second, &new, "a", answered);
+    assert!(matches!(of_second, Verdict::Listed));
+    let settled = state.judge(second, &new, "a", again);
+    assert!(matches!(settled, Verdict::Listed));
 }

@@ -1,3 +1,5 @@
+//! Verus: proved in #5318
+//!
 //! Exabeam New-Scale SIEM (exabeam-1.0): correlation rules through the
 //! Correlation Rules API, and Exabeam Query Language searches through
 //! Search.
@@ -41,8 +43,12 @@ use std::time::Duration;
 use opentide_compile::Json;
 use opentide_compile::exabeam::{RULES_PATH, SEARCH_PATH, search_body};
 use opentide_compile::json::Object;
+use opentide_core::ids;
+#[cfg(verus_keep_ghost)]
+use opentide_spec::std_specs::trimmed;
 use regex::Regex;
 use tokio::sync::Mutex;
+use vstd::prelude::*;
 
 use opentide_workspace::state::delete::DeletePermit;
 use serde::Deserialize;
@@ -54,7 +60,7 @@ use crate::connector::{
     QueryRequest, QueryRunner, Retired, Row, StagedDelete, TenantContext, columns_of, flatten,
 };
 use crate::deploy::adopt::{Listing, Sent, Target, looks_up_gone};
-use crate::deploy::listing::{ListedRule, Shown, lists, shown};
+use crate::deploy::listing::{Keyed, ListedRule, Naming, Shown, lists, shown};
 use crate::error::ConnectorError;
 use crate::http::HttpSettings;
 use crate::pace::Pacer;
@@ -1155,6 +1161,8 @@ pub fn marked_ids(rules: &[Object], uuid: &str) -> Vec<String> {
 
 /// *rule*'s id as deployment state keeps it ([`canonical_id`]); `None` when
 /// it has none.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r matches Some(id) ==> rule.key() == Some(id@), r is None ==> rule.key() is None)]
 fn listed_id(rule: &Object) -> Option<String> {
     let id = canonical_id(&rule.get("id")?.to_text());
     (!id.is_empty()).then_some(id)
@@ -1162,12 +1170,18 @@ fn listed_id(rule: &Object) -> Option<String> {
 
 /// *id* as deployment state keeps it: a canonical lower-case UUID, however
 /// the tenant spells it; any other id trimmed.
+#[verus_spec(r => ensures r@ == canonical_name(id@))]
 fn canonical_id(id: &str) -> String {
     let id = id.trim();
-    opentide_core::ids::is_hyphenated(id)
-        .then(|| opentide_core::ids::canonical(id))
-        .flatten()
-        .unwrap_or_else(|| id.to_owned())
+    let canonical = if ids::is_hyphenated(id) {
+        ids::canonical(id)
+    } else {
+        None
+    };
+    match canonical {
+        Some(canonical) => canonical,
+        None => id.to_owned(),
+    }
 }
 
 /// One run's tenant listings, by name and base URL: each tenant's unfiltered
@@ -1175,9 +1189,68 @@ fn canonical_id(id: &str) -> String {
 /// lookup lists again.
 pub type Listings = crate::deploy::listing::Listings<Vec<Object>>;
 
+/// Exabeam's ids are compared as deployment state keeps them
+/// (`canonical_id`).
+#[verus_verify]
+#[derive(Clone, Copy, Debug)]
+pub struct Canonical;
+
+verus! {
+
+/// `id` as deployment state keeps it.
+pub open spec fn canonical_name(id: Seq<char>) -> Seq<char> {
+    let id = trimmed(id);
+    if ids::shaped(id, false) && ids::canonical_of(id) is Some {
+        ids::canonical_of(id)->Some_0
+    } else {
+        id
+    }
+}
+
+/// The markers in the text of `rule`.
+uninterp spec fn marks_of(rule: Object) -> Seq<Seq<char>>;
+
+/// The canonical form of the text of the `id` member of `rule`, when it has
+/// one ([`listed_id`]).
+uninterp spec fn id_member(rule: Object) -> Option<Seq<char>>;
+
+impl Naming for Canonical {
+    open spec fn name(id: Seq<char>) -> Seq<char> {
+        canonical_name(id)
+    }
+}
+
+impl Keyed for Object {
+    /// The canonical form of the `id` member's text; `None` without one.
+    closed spec fn key(&self) -> Option<Seq<char>> {
+        id_member(*self)
+    }
+
+    /// Of the text a marker is read from.
+    closed spec fn marks(&self) -> Seq<Seq<char>> {
+        marks_of(*self)
+    }
+}
+
+} // verus!
+
+#[verus_verify]
 impl ListedRule for Object {
+    type Ids = Canonical;
+
+    #[verus_spec]
     fn is(&self, id: &str) -> bool {
-        listed_id(self).is_some_and(|listed| listed == canonical_id(id))
+        match listed_id(self) {
+            Some(listed) => listed.as_str() == canonical_id(id).as_str(),
+            None => false,
+        }
+    }
+
+    /// A copy of a JSON object has the same members.
+    #[verus_verify(external_body)]
+    #[verus_spec]
+    fn again(&self) -> Self {
+        self.clone()
     }
 }
 

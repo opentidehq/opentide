@@ -1,0 +1,1 @@
+- **An update refused because its rule is gone and cannot be recorded again no longer hands back the old id** ([#5318](https://github.com/opentidehq/opentide/issues/5318)). The failure's partial outcome named the rule the tenant had just answered "not found" for.

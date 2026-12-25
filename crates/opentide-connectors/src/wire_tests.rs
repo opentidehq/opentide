@@ -4,8 +4,8 @@
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::{Call, Header, Line, Verb, Wire, is_json, succeeded};
-use crate::connector::TenantContext;
+use super::{Call, Carrier, Header, Line, Plain, Verb, Wire, is_json, succeeded};
+use crate::connector::{BoxFuture, TenantContext};
 use crate::credentials::Mode;
 use crate::runtime::block_on;
 use crate::{Environment, HttpClient, HttpSettings, Tenant};
@@ -37,7 +37,8 @@ fn sent(calls: Vec<Call>, status: u16, body: &str) -> (Vec<wiremock::Request>, u
             Header::credential("Authorization", "ApiToken a-long-credential".to_owned()),
             Header::plain("Content-Type", "application/json".to_owned()),
         ];
-        let mut wire = Wire::open(Line::new(cx, &headers));
+        let plain = Plain::new(cx, &headers);
+        let mut wire = Wire::open(Line::new(&plain));
         let mut last = None;
         for mut call in calls {
             call.url = format!("{}{}", api.uri(), call.url);
@@ -106,7 +107,7 @@ fn the_answer_is_what_came_back() {
     }
 }
 
-/// [`is_json`] and [`Answer::json`](crate::Answer::json), which the proofs take
+/// [`is_json`] and [`Answer::json`](crate::answer::Answer::json), which the proofs take
 /// to read the same body the same way, do.
 #[test]
 fn a_body_is_json_whoever_asks() {
@@ -138,5 +139,29 @@ fn a_body_is_json_whoever_asks() {
 fn a_success_is_a_2xx() {
     for (status, success) in [(199, false), (200, true), (299, true), (300, false)] {
         assert_eq!(succeeded(status), success);
+    }
+}
+
+/// What the proofs take of a [`Stamp`]: one taken later is larger, on whatever
+/// wire, and never the same.
+#[test]
+fn a_stamp_taken_later_is_larger() {
+    let dead = Dead;
+    let mut one = Wire::open(Line::new(&dead));
+    let mut other = Wire::open(Line::new(&dead));
+    let first = one.now();
+    let second = other.now();
+    let third = one.now();
+    assert!(second.since(first) && third.since(second) && third.since(first));
+    assert!(!first.since(second) && !second.since(third));
+    assert!(first.since(first));
+}
+
+/// A carrier that carries nothing.
+struct Dead;
+
+impl Carrier<()> for Dead {
+    fn carry(&self, _call: Call) -> BoxFuture<'_, Result<crate::answer::Answer, ()>> {
+        Box::pin(async { Err(()) })
     }
 }

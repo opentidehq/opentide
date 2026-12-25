@@ -468,4 +468,17 @@ mod tests {
                 .all(|platform| stores_ids(platform))
         );
     }
+
+    /// A file of the folder that is no `.json` file is no shard, and not one
+    /// that cannot be used.
+    #[test]
+    fn a_file_without_the_json_suffix_is_no_shard() {
+        let fs = MemoryFs::new();
+        let dir = Path::new("/ws/.opentide/states/deployment");
+        fs.write(dir.join(format!("{UUID}.json.bak")), "{");
+        fs.write(dir.join("README.md"), "notes");
+        let (found, unusable) = bindings_whole(&fs, Path::new("/ws"));
+        assert!(found.is_empty(), "{found:?}");
+        assert_eq!(unusable, Vec::<String>::new());
+    }
 }

@@ -40,12 +40,14 @@ pub fn left_yara_files(files: &[YaraFile], uuid: &str, yara_source: Option<&str>
 /// source, else an information event of that name with the file's id. Nothing when the run has
 /// no complete listing ([`yara::listed`] never lists), and nothing when the tenant's settings do
 /// not read: the check never fails the rule.
+// unproved(pending #5277)
 #[must_use]
 pub fn report(
     cx: TenantContext<'_>,
     request: &DeployRequest,
 ) -> (Vec<DeployWarning>, Vec<DeployEvent>) {
-    let Some(files) = yara::listed(&request.state, &cx.tenant.label.tenant) else {
+    let listed = yara::complete(&request.state, &cx.tenant.label.tenant);
+    let Some(Ok(files)) = listed.as_deref() else {
         return (Vec::new(), Vec::new());
     };
     let Ok(source) = yara::yara_source(cx) else {
@@ -53,7 +55,7 @@ pub fn report(
     };
     let mut warnings = Vec::new();
     let mut events = Vec::new();
-    for file in left_yara_files(&files, &request.rule_id, source.as_deref()) {
+    for file in left_yara_files(files, &request.rule_id, source.as_deref()) {
         let id = file.id.unwrap_or_default();
         if file.owned {
             warnings.push(DeployWarning::new(

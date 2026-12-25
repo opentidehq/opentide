@@ -20,7 +20,7 @@
 //! Verus: out of scope (rule 5): the catalogues of the specification and of HarfangLab, held by the generator and its tests
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use opentide_core::suggest::{self, Candidates};
 
@@ -244,8 +244,10 @@ pub struct Field {
 /// edit-distance suggestions (prepared on first use).
 #[derive(Debug)]
 pub struct FieldSet {
-    fields: Vec<Field>,
-    index: HashMap<String, usize>,
+    /// Shared: HarfangLab's families put the same 611 fields in 93 categories, 9,794 times in all.
+    fields: Vec<Arc<Field>>,
+    /// The indices of `fields`, by name.
+    by_name: Vec<usize>,
     /// Name prefixes of the field families attached to the log source whose members the
     /// catalogue does not list yet: a name with one of them is a field (HarfangLab's
     /// `Process*`, #4198).
@@ -254,19 +256,21 @@ pub struct FieldSet {
 }
 
 impl FieldSet {
-    fn new(fields: Vec<Field>) -> Self {
+    fn new(fields: Vec<Arc<Field>>) -> Self {
         FieldSet::with_prefixes(fields, Vec::new())
     }
 
-    fn with_prefixes(fields: Vec<Field>, prefixes: Vec<String>) -> Self {
-        let index = fields
+    fn with_prefixes(fields: Vec<Arc<Field>>, prefixes: Vec<String>) -> Self {
+        let mut named: Vec<(usize, &str)> = fields
             .iter()
             .enumerate()
-            .map(|(i, f)| (f.name.clone(), i))
+            .map(|(i, f)| (i, f.name.as_str()))
             .collect();
+        named.sort_by_key(|&(_, name)| name);
+        let by_name = named.into_iter().map(|(i, _)| i).collect();
         FieldSet {
             fields,
-            index,
+            by_name,
             prefixes,
             candidates: OnceLock::new(),
         }
@@ -284,18 +288,22 @@ impl FieldSet {
 
     /// The fields, in the catalogue's order.
     pub fn iter(&self) -> impl Iterator<Item = &Field> {
-        self.fields.iter()
+        self.fields.iter().map(Arc::as_ref)
     }
 
     /// The field named `name`; the name is case-sensitive.
     pub fn get(&self, name: &str) -> Option<&Field> {
-        self.index.get(name).and_then(|&i| self.fields.get(i))
+        let at = |&i: &usize| self.fields.get(i).map(Arc::as_ref);
+        let found = self
+            .by_name
+            .binary_search_by_key(&Some(name), |i| at(i).map(|field| field.name.as_str()));
+        at(self.by_name.get(found.ok()?)?)
     }
 
     /// Whether the log source has a field named `name` (case-sensitive): a listed field, or a
     /// name of a field family whose members are not listed ([`FieldSet::prefixes`]).
     pub fn contains(&self, name: &str) -> bool {
-        self.index.contains_key(name) || self.prefixes.iter().any(|p| name.starts_with(p.as_str()))
+        self.get(name).is_some() || self.prefixes.iter().any(|p| name.starts_with(p.as_str()))
     }
 
     /// The name prefixes of the field families whose members the catalogue does not list: every
@@ -315,7 +323,7 @@ impl FieldSet {
         self.candidates()
             .ranked(name, edits, limit)
             .into_iter()
-            .filter_map(|i| self.fields.get(i))
+            .filter_map(|i| self.fields.get(i).map(Arc::as_ref))
             .collect()
     }
 
@@ -398,25 +406,40 @@ fn buckets(entries: &[LogsourceEntry]) -> Vec<(Option<String>, Vec<usize>)> {
     buckets
 }
 
+/// A listed member of a HarfangLab field family, one for every log source that takes the family.
+struct Member {
+    family: String,
+    field: Arc<Field>,
+}
+
+impl From<SetField> for Member {
+    fn from(member: SetField) -> Self {
+        Member {
+            family: member.set,
+            field: Arc::new(Field {
+                name: member.name,
+                summary: Some(member.summary),
+            }),
+        }
+    }
+}
+
 /// A HarfangLab category's fields: its own, then the listed members of the families it names
 /// (a member it already has is not added twice), with the prefixes of those families. An empty
 /// prefix would accept every name, so it is dropped; the catalogue's tests hold that none is
 /// written and that every family named exists.
 fn with_families(
-    mut own: Vec<Field>,
+    mut own: Vec<Arc<Field>>,
     names: &[String],
     field_sets: &[DialectFieldSet],
-    set_fields: &[SetField],
+    members: &[Member],
 ) -> FieldSet {
     let mut seen: BTreeSet<String> = own.iter().map(|f| f.name.clone()).collect();
     let mut prefixes = Vec::new();
     for set in names {
-        for member in set_fields.iter().filter(|m| &m.set == set) {
-            if seen.insert(member.name.clone()) {
-                own.push(Field {
-                    name: member.name.clone(),
-                    summary: Some(member.summary.clone()),
-                });
+        for member in members.iter().filter(|m| &m.family == set) {
+            if seen.insert(member.field.name.clone()) {
+                own.push(Arc::clone(&member.field));
             }
         }
         if let Some(family) = field_sets.iter().find(|f| &f.name == set) {
@@ -513,9 +536,11 @@ impl Catalog {
                         .iter()
                         .chain(common)
                         .filter(|name| seen.insert(name.as_str()))
-                        .map(|name| Field {
-                            name: name.clone(),
-                            summary: field_summaries.get(name).cloned(),
+                        .map(|name| {
+                            Arc::new(Field {
+                                name: name.clone(),
+                                summary: field_summaries.get(name).cloned(),
+                            })
                         })
                         .collect();
                     Some(FieldSet::new(fields))
@@ -547,6 +572,7 @@ impl Catalog {
 
     fn harfanglab() -> Catalog {
         let (products, categories, fields, field_sets, set_fields, modifiers) = harfanglab_model();
+        let members: Vec<Member> = set_fields.into_iter().map(Member::from).collect();
         // A Windows service with no category: the `eventlog` family, then the families that
         // `windows/eventlog` names (one it already has is not named twice).
         let mut service_families = vec![HARFANGLAB_EVENT_LOG_FAMILY.to_owned()];
@@ -564,17 +590,17 @@ impl Catalog {
             Vec::new(),
             &service_families,
             &field_sets,
-            &set_fields,
+            &members,
         ));
-        let mut by_category: HashMap<(&str, &str), Vec<Field>> = HashMap::new();
-        for field in &fields {
+        let mut by_category: HashMap<(String, String), Vec<Arc<Field>>> = HashMap::new();
+        for field in fields {
             by_category
-                .entry((field.product.as_str(), field.category.as_str()))
+                .entry((field.product, field.category))
                 .or_default()
-                .push(Field {
-                    name: field.name.clone(),
-                    summary: Some(field.summary.clone()),
-                });
+                .push(Arc::new(Field {
+                    name: field.name,
+                    summary: Some(field.summary),
+                }));
         }
         let entries: Vec<LogsourceEntry> = categories
             .iter()
@@ -582,12 +608,12 @@ impl Catalog {
                 // A category's own fields, then the members and prefixes of its families. One
                 // with no field of its own and no family that lists its members stays open: a
                 // prefix alone does not close it.
-                let own = by_category.remove(&(category.product.as_str(), category.name.as_str()));
+                let own = by_category.remove(&(category.product.clone(), category.name.clone()));
                 let fields = Some(with_families(
                     own.unwrap_or_default(),
                     &category.field_sets,
                     &field_sets,
-                    &set_fields,
+                    &members,
                 ))
                 .filter(|fields| !fields.is_empty());
                 let summary = if category.documented {
@@ -1586,11 +1612,11 @@ mod tests {
         }
     }
 
-    fn field(name: &str, summary: &str) -> Field {
-        Field {
+    fn field(name: &str, summary: &str) -> Arc<Field> {
+        Arc::new(Field {
             name: name.to_owned(),
             summary: Some(summary.to_owned()),
-        }
+        })
     }
 
     /// A listed member becomes a field with its summary, one the category already has is not added
@@ -1603,10 +1629,9 @@ mod tests {
             summary: String::new(),
             prefixes: prefixes.iter().map(|p| (*p).to_owned()).collect(),
         };
-        let member = |set: &str, name: &str, summary: &str| SetField {
-            set: set.to_owned(),
-            name: name.to_owned(),
-            summary: summary.to_owned(),
+        let member = |family: &str, name: &str, summary: &str| Member {
+            family: family.to_owned(),
+            field: field(name, summary),
         };
         let sets = [
             family("agent", &["Agent"]),
@@ -1641,6 +1666,39 @@ mod tests {
         let none = with_families(vec![field("Image", "own")], &[], &sets, &members);
         assert_eq!(none.len(), 1);
         assert!(none.prefixes().is_empty());
+    }
+
+    /// Every category holds the member itself, not a copy: the copies took 2 MB of each
+    /// `opentide validate`.
+    #[test]
+    fn categories_share_the_members_of_their_families() {
+        let shared: Vec<&Arc<Field>> = Catalog::cached(CatalogKind::HarfangLab)
+            .entries
+            .iter()
+            .filter_map(|entry| entry.fields.as_ref())
+            .flat_map(|fields| &fields.fields)
+            .filter(|field| field.name == "AgentVersion")
+            .collect();
+        assert!(shared.len() > 1);
+        assert!(shared.iter().all(|field| Arc::ptr_eq(field, shared[0])));
+    }
+
+    #[test]
+    fn every_field_is_found_by_its_name() {
+        for kind in [CatalogKind::Taxonomy, CatalogKind::HarfangLab] {
+            for fields in Catalog::cached(kind)
+                .entries
+                .iter()
+                .filter_map(|entry| entry.fields.as_ref())
+            {
+                for field in fields.iter() {
+                    let found = fields.get(&field.name).unwrap();
+                    assert!(std::ptr::eq(found, field), "{} is listed twice", field.name);
+                    assert_eq!(fields.get(&format!("{}\0", field.name)), None);
+                }
+                assert_eq!(fields.get(""), None);
+            }
+        }
     }
 
     #[test]
