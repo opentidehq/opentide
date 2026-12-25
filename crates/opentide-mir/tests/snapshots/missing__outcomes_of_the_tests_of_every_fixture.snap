@@ -99,6 +99,7 @@ sequence-until-closed main[0, 3, 1]: goes
 sequence-until-open main[0, 0, 0, 1]: goes
 sequence-until-open main[0, 1, 0, 1]: goes
 sequence-until-open main[0, 3, 1]: goes
+session-counted-from-the-last main[0, 4]: of no filter
 session-ends main[0, 4]: of no filter
 text-operators-as-auto main[1, 0]: of no filter
 text-operators-as-auto main[2, 0]: of no filter
