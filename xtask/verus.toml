@@ -287,6 +287,7 @@ enforce = false
 # has none. A number rises only by hand, in the pull request that adds the
 # reason; `cargo xtask verify-scope --update-baseline` lowers one.
 [functions.no]
+opentide-analysis = 1
 opentide-cli = 9
 opentide-core = 5
 opentide-lsp = 7
