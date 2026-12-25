@@ -472,7 +472,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`leql_clause_in_rule`](#leql_clause_in_rule) | A Rapid7 detection rule's query or exception uses `select`, `groupby`, `calculate`, `having`, `sort`, `limit` or `timeslice`, or an exception uses `from`. |
 | [`leql_clause_order`](#leql_clause_order) | LEQL clauses are out of the reference's order (`where`, `groupby`, `calculate`, `having`, `sort`, `limit`, `timeslice`), or one is written twice. |
 | [`leql_groupby_keys`](#leql_groupby_keys) | A LEQL `groupby` takes more than 5 keys. |
-| [`leql_having`](#leql_having) | A LEQL `having` names a function the query does not calculate. |
+| [`leql_having`](#leql_having) | A LEQL `having` names a function with a key that the query does not calculate. |
 | [`leql_implicit_and`](#leql_implicit_and) | Two terms of a Rapid7 detection rule or exception have no `AND` or `OR` between them. |
 | [`leql_keyword_in_rule`](#leql_keyword_in_rule) | A Rapid7 detection rule's query or exception searches by keyword: a word, a string or a regular expression with no key. |
 | [`leql_loose_in_rule`](#leql_loose_in_rule) | A Rapid7 detection rule uses `loose`, which Rapid7 documents for searches only. |
@@ -486,6 +486,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`leql_unknown_event_type`](#leql_unknown_event_type) | A LEQL `from(event_type = …)` names no event type of the synced Rapid7 catalogue. |
 | [`leql_unknown_key`](#leql_unknown_key) | A LEQL key is not listed by the schema of the query's event type. |
 | [`leql_unknown_value`](#leql_unknown_value) | A LEQL value is outside the closed list of its key, or a prefix or substring that matches none of it. |
+| [`leql_value_case`](#leql_value_case) | A LEQL `=` or `IN` value is in the closed list of its key only in another letter case. |
 | [`lookback_long`](#lookback_long) | The Elastic rule's lookback exceeds an hour; it is added to the interval, not the whole window. |
 | [`lookback_zero`](#lookback_zero) | The Elastic rule's lookback is zero, so events that arrive late are missed. |
 | [`lsp_catalog`](#lsp_catalog) | opentide can generate the language server's catalog for this workspace, and a committed copy is current. |
@@ -9424,11 +9425,11 @@ Keep 5 keys or fewer.
 
 ## leql_having
 
-A LEQL `having` names a function the query does not calculate.
+A LEQL `having` names a function with a key that the query does not calculate.
 
 Severity: error. Reported by the `opentide-leql` engine on a LEQL query, in profile `search`. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
 
-`having` filters groups by a value the query's `calculate` produces.
+`having` filters groups by a value the query's `calculate` produces. `count` and `bytes` need no `calculate`: `groupby(user) having(count > 15)` is complete.
 
 ### Example
 
@@ -9677,6 +9678,26 @@ from(event_type = asset_auth) where(result = OK)
 ### How to fix
 
 Write one of the listed values. Rapid7's schema for the event type lists them.
+
+## leql_value_case
+
+A LEQL `=` or `IN` value is in the closed list of its key only in another letter case.
+
+Severity: warning. Reported by the `opentide-leql` engine on a LEQL query, in every profile. `opentide validate` reports it on a `rapid7` block's `query`; `validate query` and the editors read LEQL once the Rapid7 wiring lands (#5159).
+
+Rapid7 does not document whether `=` and `IN` fold letter case. If they do not, the condition matches nothing.
+
+### Example
+
+With `GRANTED` in the list of `result`:
+
+```leql
+from(event_type = asset_auth) where(result = granted)
+```
+
+### How to fix
+
+Write the value as the list writes it, or use `IIN`, which ignores case.
 
 ## lookback_long
 

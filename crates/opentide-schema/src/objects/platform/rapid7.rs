@@ -84,7 +84,7 @@ pub const CODE_MESSAGES: [(&str, &str); 6] = [
 ];
 
 /// The `leql_*` codes the block reports on `query`.
-pub const QUERY_CODES: [&str; 21] = [
+pub const QUERY_CODES: [&str; 22] = [
     codes::LEQL_PARSE_ERROR,
     codes::LEQL_RULE_NEEDS_FROM,
     codes::LEQL_RULE_NEEDS_WHERE,
@@ -99,6 +99,7 @@ pub const QUERY_CODES: [&str; 21] = [
     codes::LEQL_SELECT,
     codes::LEQL_HAVING,
     codes::LEQL_UNKNOWN_VALUE,
+    codes::LEQL_VALUE_CASE,
     codes::LEQL_UNKNOWN_EVENT_TYPE,
     codes::LEQL_UNKNOWN_KEY,
     codes::LEQL_TYPE_MISMATCH,
@@ -600,9 +601,9 @@ fn finding(code: &'static str, path: &[&str]) -> Finding {
     }
 }
 
-/// The LEQL errors of `query` under profile `rule`, against the installed
+/// What LEQL finds in `query` under profile `rule`, against the installed
 /// catalogue.
-fn query_findings(query: &str) -> Vec<Finding> {
+fn leql_findings(query: &str) -> Vec<opentide_leql::Finding> {
     let catalog = opentide_leql::catalog::installed();
     let context = opentide_leql::Context {
         profile: opentide_leql::Profile::Rule,
@@ -611,6 +612,11 @@ fn query_findings(query: &str) -> Vec<Finding> {
     };
     // Deploy sends the query trimmed.
     opentide_leql::findings(query.trim(), &context)
+}
+
+/// The LEQL errors of `query`; its warnings are [`advisories`].
+fn query_findings(query: &str) -> Vec<Finding> {
+    leql_findings(query)
         .into_iter()
         .filter(|found| matches!(found.severity, opentide_core::Severity::Error))
         .map(|found| Finding {
@@ -705,24 +711,41 @@ pub fn derived_problem(block: &Rapid7Config, severity: &str) -> Option<&'static 
     )
 }
 
-/// The block's advisories: warnings that never reject the rule.
+/// The block's advisories, warnings that never reject the rule: the LEQL
+/// warnings of `query`, then `rapid7_assess_expires`.
 pub fn advisories(rule: Node<'_>) -> Vec<super::Advisory> {
-    let action = rule
+    let Some(block) = rule
         .get("configurations")
         .and_then(|configurations| configurations.get("rapid7"))
-        .and_then(|block| text(field(block, "action")));
-    if action != Some("assess") {
+    else {
         return Vec::new();
-    }
-    vec![super::Advisory {
-        code: ASSESS_EXPIRES,
-        field_path: ["configurations", "rapid7", "action"]
+    };
+    let at = |key: &str| {
+        ["configurations", "rapid7", key]
             .map(str::to_owned)
-            .to_vec(),
-        message: "action: assess: Rapid7 switches the rule off after 7 days and files an \
-                  assessment report, so the next deploy finds it OFF and sets it back"
-            .to_owned(),
-    }]
+            .to_vec()
+    };
+    let mut out: Vec<super::Advisory> = text(field(block, "query"))
+        .map(leql_findings)
+        .into_iter()
+        .flatten()
+        .filter(|found| matches!(found.severity, opentide_core::Severity::Warning))
+        .map(|found| super::Advisory {
+            code: found.code,
+            field_path: at("query"),
+            message: found.message,
+        })
+        .collect();
+    if text(field(block, "action")) == Some("assess") {
+        out.push(super::Advisory {
+            code: ASSESS_EXPIRES,
+            field_path: at("action"),
+            message: "action: assess: Rapid7 switches the rule off after 7 days and files an \
+                      assessment report, so the next deploy finds it OFF and sets it back"
+                .to_owned(),
+        });
+    }
+    out
 }
 
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.

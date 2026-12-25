@@ -5,7 +5,10 @@
 //!
 //! Proved with Verus, for every list and text: [`unlisted`] is `true` exactly when no listed
 //! value is, starts with or contains the text, as the operator asks, in the listed values as
-//! written, or lower-cased when the operator ignores case.
+//! written, or lower-cased when the operator ignores case. [`verdict`] is `Unlisted`
+//! (`leql_unknown_value`) exactly when the text is outside the list under the operator's case
+//! rule, an equality's in every letter case; `OtherCase` (`leql_value_case`) exactly when a
+//! case-exact `=` or `IN` names a listed value in another letter case.
 
 #[cfg(verus_keep_ghost)]
 use opentide_core::datasets::occurs_at;
@@ -43,12 +46,7 @@ pub(crate) struct Sought {
 /// Whether no value of `listed` passes `test` with `sought`, ignoring case or not.
 #[verus_spec(r =>
     ensures
-        r == forall|i: int|
-            0 <= i < listed@.len() ==> !passes(
-                folded(#[trigger] listed@[i], ignore_case),
-                sought_bytes(*sought, ignore_case),
-                test,
-            ),
+        r == absent(listed@, *sought, test, ignore_case),
 )]
 pub(crate) fn unlisted(listed: &[Listed], sought: &Sought, test: Test, ignore_case: bool) -> bool {
     let needle = if ignore_case {
@@ -92,6 +90,38 @@ pub(crate) fn unlisted(listed: &[Listed], sought: &Sought, test: Test, ignore_ca
     true
 }
 
+/// Where a text stands against a closed list.
+#[verus_verify]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    /// The operator takes it.
+    Listed,
+    /// Listed only in another letter case: `leql_value_case`.
+    OtherCase,
+    /// Outside the list: `leql_unknown_value`.
+    Unlisted,
+}
+
+/// The verdict on `sought`. `ignore_case` is the operator's case rule; `warns` is set for `=`
+/// and `IN`, whose case rule Rapid7 does not document.
+#[verus_spec(r => ensures r == verdict_spec(listed@, *sought, test, ignore_case, warns))]
+pub(crate) fn verdict(
+    listed: &[Listed],
+    sought: &Sought,
+    test: Test,
+    ignore_case: bool,
+    warns: bool,
+) -> Verdict {
+    let equals = matches!(test, Test::Equals);
+    if unlisted(listed, sought, test, ignore_case || equals) {
+        Verdict::Unlisted
+    } else if warns && equals && !ignore_case && unlisted(listed, sought, test, false) {
+        Verdict::OtherCase
+    } else {
+        Verdict::Listed
+    }
+}
+
 // The contract. Ghost only, erased from a normal build.
 verus! {
 
@@ -116,6 +146,36 @@ pub(crate) open spec fn passes(value: Seq<u8>, text: Seq<u8>, test: Test) -> boo
         Test::Equals => value == text,
         Test::Starts => occurs_at(value, text, 0),
         Test::Contains => exists|k: int| occurs_at(value, text, k),
+    }
+}
+
+pub(crate) open spec fn absent(
+    listed: Seq<Listed>,
+    sought: Sought,
+    test: Test,
+    ignore_case: bool,
+) -> bool {
+    forall|i: int|
+        0 <= i < listed.len() ==> !passes(
+            folded(#[trigger] listed[i], ignore_case),
+            sought_bytes(sought, ignore_case),
+            test,
+        )
+}
+
+pub(crate) open spec fn verdict_spec(
+    listed: Seq<Listed>,
+    sought: Sought,
+    test: Test,
+    ignore_case: bool,
+    warns: bool,
+) -> Verdict {
+    if absent(listed, sought, test, ignore_case || test is Equals) {
+        Verdict::Unlisted
+    } else if warns && test is Equals && !ignore_case && absent(listed, sought, test, false) {
+        Verdict::OtherCase
+    } else {
+        Verdict::Listed
     }
 }
 

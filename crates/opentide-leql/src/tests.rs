@@ -352,7 +352,6 @@ fn a_search_reads_keys_against_its_log_sets_as_a_warning() {
 fn unknown_values() {
     for condition in [
         "result = GRANTD",
-        "result = granted",
         "result != NOPE",
         "result IN [GRANTED, NOPE]",
         "result STARTS-WITH denied",
@@ -675,7 +674,6 @@ fn having_names_what_is_calculated() {
     for source in [
         "groupby(a) calculate(unique:b) having(unique:c > 1)",
         "groupby(a) calculate(unique:b) having(sum:b > 1)",
-        "groupby(a) calculate(unique:b) having(count > 1)",
         "groupby(a) having(sum:b > 1)",
         "groupby(a) calculate(percentile(95):b) having(percentile(99):b > 1)",
     ] {
@@ -689,6 +687,7 @@ fn having_names_what_is_calculated() {
         "groupby(a) calculate(unique:b) having(unique:b > 1)",
         "groupby(a) having(count > 15)",
         "groupby(a) calculate(COUNT) having(count > 15)",
+        "groupby(a) calculate(unique:b) having(count > 1)",
         "groupby(a) calculate(pctl(95):b) having(percentile(95.0):b > 1)",
         "groupby(a) calculate(sd:\"b\") having(standarddeviation:b > 1)",
     ] {
@@ -734,10 +733,14 @@ fn a_value_is_an_error_in_every_profile() {
 fn each_operator_reads_a_closed_list_by_its_rule() {
     // `loose` is partial and in any case (and a warning in a rule).
     assert_eq!(rule("result = grant, loose"), [codes::LEQL_LOOSE_IN_RULE]);
+    // Another letter case: a warning for `=` and `IN`, whose case rule is not documented.
+    for condition in ["result = granted", "result IN [granted]"] {
+        assert_eq!(rule(condition), [codes::LEQL_VALUE_CASE], "{condition}");
+    }
     for (condition, unknown) in [
-        ("result = granted", true),
-        ("result != granted", true),
-        ("result IN [granted]", true),
+        ("result != granted", false),
+        ("result != grunted", true),
+        ("result = grunted", true),
         ("result NOT IIN [granted]", false),
         ("result CONTAINS RANT", false),
         ("result CONTAINS rant", true),

@@ -1850,7 +1850,7 @@ exit: 0
     },
     {
       "code": "leql_having",
-      "meaning": "A LEQL `having` names a function the query does not calculate."
+      "meaning": "A LEQL `having` names a function with a key that the query does not calculate."
     },
     {
       "code": "leql_implicit_and",
@@ -1903,6 +1903,10 @@ exit: 0
     {
       "code": "leql_unknown_value",
       "meaning": "A LEQL value is outside the closed list of its key, or a prefix or substring that matches none of it."
+    },
+    {
+      "code": "leql_value_case",
+      "meaning": "A LEQL `=` or `IN` value is in the closed list of its key only in another letter case."
     },
     {
       "code": "lookback_long",
@@ -3353,13 +3357,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "835 diagnostic codes",
+  "message": "836 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 835
+    "codes": 836
   }
 }
 

@@ -6,7 +6,7 @@
 
 use crate::ast;
 use crate::catalog::{Catalog, EventType, Key, KeyType, Lookup};
-use crate::closed::{self, Listed, Sought, Test};
+use crate::closed::{self, Listed, Sought, Test, Verdict};
 use crate::highlight::capture;
 use crate::parser::CLAUSES;
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
@@ -338,15 +338,15 @@ impl<'c> Walker<'c> {
         self.findings
     }
 
-    /// `leql_having`: each function a `having` names is one the query calculates. A query with
-    /// no `calculate` counts, as Rapid7's own `groupby(user) having(count>15)` does.
+    /// `leql_having`: each function with a key that a `having` names is one the query
+    /// calculates. `count` and `bytes` need no `calculate`, as Rapid7's own
+    /// `groupby(user) having(count>15)` shows.
     fn havings(&mut self) {
         if self.profile != Profile::Search {
             return;
         }
         for (function, range) in std::mem::take(&mut self.having) {
-            let counted = self.calculated.is_empty() && function.name == "count";
-            if !counted && !self.calculated.contains(&function) {
+            if function.key.is_some() && !self.calculated.contains(&function) {
                 self.error(
                     codes::LEQL_HAVING,
                     format!(
@@ -890,7 +890,8 @@ impl<'c> Walker<'c> {
         found
     }
 
-    /// `leql_unknown_value`: a value outside a closed list ([`closed::unlisted`]).
+    /// `leql_unknown_value` and `leql_value_case`: a value against a closed list
+    /// ([`closed::verdict`]).
     fn values(&mut self, keys: &[&'c Key], op: K, values: &[Written], loose: bool) {
         if keys.is_empty() || keys.iter().any(|k| k.values.is_empty()) {
             return;
@@ -922,6 +923,8 @@ impl<'c> Walker<'c> {
             })
             .collect();
         let name = keys.first().map_or("", |k| k.path.as_str()).to_owned();
+        // Rapid7 documents the case rule of `=` and `IN` nowhere.
+        let warns = matches!(op, K::EQ | K::IN_KW);
         for value in values {
             if value.kind != WrittenKind::Literal || value.text == "null" {
                 continue;
@@ -930,8 +933,27 @@ impl<'c> Walker<'c> {
                 written: value.text.clone(),
                 lower: value.text.to_lowercase(),
             };
-            if !closed::unlisted(&listed, &sought, test, ignore_case || value.nocase) {
-                continue;
+            match closed::verdict(&listed, &sought, test, ignore_case || value.nocase, warns) {
+                Verdict::Listed => continue,
+                Verdict::OtherCase => {
+                    let held = listed.iter().find(|l| l.lower == sought.lower);
+                    let held = held.map(|l| l.written.clone());
+                    self.findings.push(Finding {
+                        code: codes::LEQL_VALUE_CASE,
+                        severity: Severity::Warning,
+                        message: format!(
+                            "`{}` is listed for `{}` only in another letter case, and Rapid7 \
+                             does not say whether `{}` folds case",
+                            shorten(&value.text),
+                            shorten(&name),
+                            if op == K::EQ { "=" } else { "IN" }
+                        ),
+                        span: span(value.range),
+                        suggestion: held,
+                    });
+                    continue;
+                }
+                Verdict::Unlisted => {}
             }
             let near = suggest::closest(&value.text, names.iter().copied());
             let hint = near.map_or_else(

@@ -5177,9 +5177,11 @@ pub mod codes {
         LEQL_SELECT = "leql_select"
             => "A LEQL `select` is not the first clause, or stands with `groupby` or `calculate`.";
         LEQL_HAVING = "leql_having"
-            => "A LEQL `having` names a function the query does not calculate.";
+            => "A LEQL `having` names a function with a key that the query does not calculate.";
         LEQL_UNKNOWN_VALUE = "leql_unknown_value"
             => "A LEQL value is outside the closed list of its key, or a prefix or substring that matches none of it.";
+        LEQL_VALUE_CASE = "leql_value_case"
+            => "A LEQL `=` or `IN` value is in the closed list of its key only in another letter case.";
         LEQL_UNKNOWN_EVENT_TYPE = "leql_unknown_event_type"
             => "A LEQL `from(event_type = …)` names no event type of the synced Rapid7 catalogue.";
         LEQL_UNKNOWN_KEY = "leql_unknown_key"
