@@ -76,7 +76,10 @@ read the modules in them.
   of how a draft was made: that is for the contracts of `form` and each language's proof (#5237).
 - A constructor's contract reads one way: *if* the definition reads its JSON as `p`, then `p` is what
   its name says of its parts (`made::says`). That it is read at all is `seal`'s. A change to a
-  constructor changes its contract, and a new one has one, but for the plan nodes #5238 still lists.
+  constructor changes its contract, and a new one has one.
+- A plan node says which members it writes (`made::nodes::is_node`), and `made::nodes` has a lemma for
+  each kind that turns them into the plan the definition reads (`lemma_group_says`, …). Its conditions
+  are the names of keys, so the proof that calls it takes them letter by letter (`letters!`).
 - A language's proof (#5237) says that its predicate is true exactly when the query's meaning holds
   (`told::true_when`), of every row and environment. The meaning is `spec` functions over the
   language's plain tree, in a file of its own. It is written from the profile's answers and never from
