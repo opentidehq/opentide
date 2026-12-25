@@ -1615,6 +1615,15 @@ pub open spec fn entry_says(q: Asked, f: Field) -> May {
     }
 }
 
+/// What a list of texts without a key says: "keywords", one of which is enough.
+pub open spec fn list_says(q: Asked, values: Seq<Given>) -> May {
+    if keywords_have_meaning(values, Seq::empty()) {
+        keywords(q, values, Seq::empty())
+    } else {
+        undefined(q, event(q), values, Seq::empty())
+    }
+}
+
 /// How deep the lists of a search may nest here. No rule comes near it.
 pub open spec fn deepest_list() -> nat {
     4
@@ -1652,11 +1661,7 @@ pub open spec fn search(q: Asked, of: Of, deep: nat) -> May
                 ),
             )
         },
-        Of::Keywords(_, values) => if keywords_have_meaning(values@, Seq::empty()) {
-            keywords(q, values@, Seq::empty())
-        } else {
-            undefined(q, event(q), values@, Seq::empty())
-        },
+        Of::Keywords(_, values) => list_says(q, values@),
         Of::Unread(_) => product_says(q, "search"@, seq![event(q)]),
     }
 }
@@ -1855,13 +1860,22 @@ pub open spec fn filters_for(all: Seq<Filter>, rule: Document, source: Logsource
     all.filter(|f: Filter| is_for(f, rule, source))
 }
 
+/// What a condition of a filter says of an event. Nobody says what an aggregation is in one.
+pub open spec fn filter_condition(q: Asked, f: Filter, i: int) -> May {
+    if f.conditions.of@[i].aggregation is Some {
+        product_says(q, "aggregation"@, seq![event(q)])
+    } else {
+        condition(q, f.searches@, f.conditions.of@, i)
+    }
+}
+
 /// What a filter says of an event: its condition, "added with a logical AND" to that of the rule.
 pub open spec fn filter_says(q: Asked, f: Filter) -> May {
     let all = f.conditions.of@;
     if all.len() == 0 {
         somebody_says(q, seq![event(q)])
     } else {
-        all_of(Seq::new(all.len(), |i: int| condition(q, f.searches@, all, i)))
+        all_of(Seq::new(all.len(), |i: int| filter_condition(q, f, i)))
     }
 }
 

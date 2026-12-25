@@ -1,277 +1,261 @@
-//! A rule's condition over its search identifiers, as a predicate.
-//!
-//! Verus: out of scope (rule 4): it reads what `opentide-sigma` made of a `rowan` tree
-
-use std::collections::HashSet;
-
+//! A rule's searches, and its conditions over them, as predicates.
 use opentide_core::ByteSpan;
 use opentide_core::datasets::glob_matches;
-use opentide_sigma::Dialect;
-use opentide_sigma::rule::{Expr, Of, Search};
+use opentide_sigma::rule::{Condition, Expr, Of, Search};
+use vstd::prelude::*;
 
-use super::field::Tests;
-use super::what::Cannot;
-use crate::form::{Argument, Predicate, Why};
-use crate::seal::Connective;
+use super::comes::ask_event;
+#[cfg(verus_keep_ghost)]
+use super::comes::{comes, condition_say};
+use super::entry::put;
+use super::field::{field, plain_keywords};
+#[cfg(verus_keep_ghost)]
+use super::meaning;
+use crate::form::{Predicate, Why};
 use crate::session::Session;
+use crate::words::Dialect;
 
-/// The most searches that the names and patterns of one condition may stand for. Past it, what is
-/// left is a box.
+/// The most searches that the names and patterns of a rule's conditions may stand for. Past it,
+/// each condition is a box.
 const MOST: usize = 2_000;
 
-/// How deep the operators of a condition, and the lists of a search, may nest: a module nests 64
-/// levels, and each operator takes two. Past it, what is inside is a box.
-const DEEP: usize = 12;
+/// How deep the operators of a condition may nest: a module nests 64 levels, and each operator
+/// takes two. Past it, what is inside is a box.
+pub(super) const DEEP: usize = 12;
 
-/// The searches of a rule, while its conditions are read.
-pub(super) struct Searches<'r> {
-    of: &'r [Search],
-    used: HashSet<usize>,
-    /// Those named in a part that is a box.
-    boxed: HashSet<usize>,
-    room: usize,
+/// How deep the lists of a search may. Past it, what is inside is a box.
+const LISTS: usize = 4;
+
+/// The conditions of a rule or a filter, each as a predicate.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r@.len() == all@.len(),
+        forall|i: int| 0 <= i < r@.len() ==> comes(#[trigger] r@[i], dialect, condition_say(searches@, all@, i)),
+        final(s).named() == old(s).named(),
+)]
+pub(super) fn conditions(
+    s: &mut Session<'_>,
+    dialect: Dialect,
+    searches: &[Search],
+    all: &[Condition],
+) -> Vec<Predicate> {
+    let many = too_many(searches, all);
+    let mut out = Vec::with_capacity(all.len());
+    let mut n = 0;
+    while n < all.len() {
+        out.push(if many {
+            ask_event(s, "condition", Why::Unsupported, all[n].at)
+        } else {
+            expression(s, dialect, searches, &all[n].expr, 0)
+        });
+        n += 1;
+    }
+    out
 }
 
-impl<'r> Searches<'r> {
-    pub(super) fn new(of: &'r [Search]) -> Self {
-        Self {
-            of,
-            used: HashSet::new(),
-            boxed: HashSet::new(),
-            room: MOST,
+/// Whether the conditions of a rule stand for more searches than are lowered.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == meaning::too_many(searches@, all@),
+)]
+pub(super) fn too_many(searches: &[Search], all: &[Condition]) -> bool {
+    let mut room = MOST;
+    let mut n = 0;
+    while n < all.len() {
+        match room_after(searches, &all[n].expr, room) {
+            Some(left) => room = left,
+            None => return true,
         }
+        n += 1;
     }
+    false
+}
 
-    /// Says of each search that is not in the module why.
-    pub(super) fn leave_out_unused(&self, session: &mut Session<'_>) {
-        for (n, search) in self.of.iter().enumerate() {
-            if self.used.contains(&n) {
-                continue;
+/// How many more searches there is room for after those of an expression; `None` for too many.
+fn room_after(searches: &[Search], of: &Expr, room: usize) -> Option<usize> {
+    match of {
+        Expr::Or(_, parts) | Expr::And(_, parts) => {
+            let mut room = room;
+            let mut n = 0;
+            while n < parts.len() {
+                room = room_after(searches, &parts[n], room)?;
+                n += 1;
             }
-            let at = ByteSpan::new(search.name.at.start, search.of.at().end);
-            let why = if self.boxed.contains(&n) {
-                "only a part that is a box names this search"
-            } else {
-                "no condition names this search"
-            };
-            session.leave_out(at, why);
+            Some(room)
         }
-    }
-
-    /// Notes the searches that an expression names, which becomes a box.
-    fn note_boxed(&mut self, expr: &Expr) {
-        match expr {
-            Expr::Or(_, of) | Expr::And(_, of) => of.iter().for_each(|e| self.note_boxed(e)),
-            Expr::Not(_, of) => self.note_boxed(of),
-            Expr::Name(name) => {
-                let found = self.of.iter().position(|s| s.name.text == name.text);
-                self.boxed.extend(found);
-            }
-            Expr::Selector { pattern, .. } => {
-                let found = self.matching(pattern.as_deref());
-                self.boxed.extend(found);
-            }
-            Expr::Unread(_) => {}
+        Expr::Not(_, part) => room_after(searches, part, room),
+        Expr::Selector { pattern, .. } => {
+            room.checked_sub(reached(searches, pattern.as_deref()).len())
         }
+        Expr::Name(_) => room.checked_sub(1),
+        Expr::Unread(_) => Some(room),
     }
+}
 
-    /// The predicate of an expression.
-    pub(super) fn expr(
-        &mut self,
-        session: &mut Session<'_>,
-        dialect: Dialect,
-        expr: &Expr,
-    ) -> Predicate {
-        self.nested(session, dialect, expr, 0)
-    }
-
-    fn nested(
-        &mut self,
-        session: &mut Session<'_>,
-        dialect: Dialect,
-        expr: &Expr,
-        deep: usize,
-    ) -> Predicate {
-        let made = match expr {
-            Expr::Or(at, _) | Expr::And(at, _) | Expr::Not(at, _) if deep == DEEP => {
-                self.note_boxed(expr);
-                let cannot = Cannot("condition".to_owned(), Why::Unsupported);
-                return Tests { session, dialect }.cannot(cannot, vec![Argument::Row], *at);
-            }
-            Expr::Or(_, of) => Predicate::some_of(
-                of.iter()
-                    .map(|e| self.nested(session, dialect, e, deep + 1))
-                    .collect(),
-            ),
-            Expr::And(_, of) => Predicate::all(
-                of.iter()
-                    .map(|e| self.nested(session, dialect, e, deep + 1))
-                    .collect(),
-            ),
-            Expr::Not(_, of) => Predicate::not(self.nested(session, dialect, of, deep + 1)),
-            Expr::Name(name) => {
-                let found = self.of.iter().position(|s| s.name.text == name.text);
-                return self.named(
-                    session,
-                    dialect,
-                    found.into_iter().collect(),
-                    name.at,
-                    true,
-                    &name.text,
-                );
-            }
-            Expr::Selector { at, every, pattern } => {
-                let found = self.matching(pattern.as_deref());
-                let shown = pattern.as_deref().unwrap_or("them");
-                return self.named(session, dialect, found, *at, *every, shown);
-            }
-            Expr::Unread(at) => {
-                let cannot = Cannot("condition".to_owned(), Why::Unsupported);
-                return Tests { session, dialect }.cannot(cannot, vec![Argument::Row], *at);
-            }
-        };
-        Tests { session, dialect }.put(made, expr.at())
-    }
-
-    /// The identifiers a pattern matches: every one for `them`, and one that starts with `_` only
-    /// for a pattern that does.
-    fn matching(&self, pattern: Option<&str>) -> Vec<usize> {
-        let hidden = pattern.is_some_and(|p| p.starts_with('_'));
-        self.of
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| hidden || !s.name.text.starts_with('_'))
-            .filter(|(_, s)| pattern.is_none_or(|p| glob_matches(p, &s.name.text)))
-            .map(|(n, _)| n)
-            .collect()
-    }
-
-    /// What some searches stand for where a condition names them.
-    fn named(
-        &mut self,
-        session: &mut Session<'_>,
-        dialect: Dialect,
-        found: Vec<usize>,
-        at: ByteSpan,
-        every: bool,
-        shown: &str,
-    ) -> Predicate {
-        let room = self.room.checked_sub(found.len());
-        let Some(room) = room.filter(|_| !found.is_empty()) else {
-            let why = if found.is_empty() {
-                Why::Unresolved
-            } else {
-                Why::Unsupported
-            };
-            self.boxed.extend(found);
-            let cannot = Cannot(shown.to_owned(), why);
-            return Tests { session, dialect }.cannot(cannot, vec![Argument::Row], at);
-        };
-        self.room = room;
-        let mut made = Vec::with_capacity(found.len());
-        for n in found {
-            let Some(search) = self.of.get(n) else {
-                continue;
-            };
-            self.used.insert(n);
-            session.enter(&search.name.text, at, "query");
-            made.push(of(&Tests { session, dialect }, &search.of, 0));
-            session.leave();
+/// The searches that a pattern reaches, by their places: every one for `them`, and one that starts
+/// with `_` only for a pattern that does.
+pub(super) fn reached(searches: &[Search], pattern: Option<&str>) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut n = 0;
+    while n < searches.len() {
+        if reaches(pattern, &searches[n].name.text) {
+            out.push(n);
         }
-        if made.len() == 1
-            && let Some(one) = made.pop()
-        {
-            return one;
-        }
-        let made = if every {
-            Predicate::all(made)
-        } else {
-            Predicate::some_of(made)
-        };
-        Tests { session, dialect }.put(made, at)
+        n += 1;
     }
+    out
+}
+
+/// Whether a pattern reaches a search identifier.
+fn reaches(pattern: Option<&str>, name: &str) -> bool {
+    match pattern {
+        None => !is_hidden(name),
+        Some(pattern) => glob_matches(pattern, name) && (!is_hidden(name) || is_hidden(pattern)),
+    }
+}
+
+/// Whether a name starts with `_`.
+fn is_hidden(name: &str) -> bool {
+    name.starts_with('_')
+}
+
+/// The first search of a name, by its place.
+pub(super) fn first(searches: &[Search], name: &str) -> Option<usize> {
+    let mut n = 0;
+    while n < searches.len() {
+        if searches[n].name.text == name {
+            return Some(n);
+        }
+        n += 1;
+    }
+    None
+}
+
+/// An expression over the search identifiers.
+fn expression(
+    s: &mut Session<'_>,
+    dialect: Dialect,
+    searches: &[Search],
+    of: &Expr,
+    deep: usize,
+) -> Predicate {
+    match of {
+        Expr::Or(at, _) | Expr::And(at, _) | Expr::Not(at, _) if deep >= DEEP => {
+            ask_event(s, "condition", Why::Unsupported, *at)
+        }
+        Expr::Or(at, parts) => {
+            let made = expressions(s, dialect, searches, parts, deep + 1);
+            put(s, Predicate::some_of(made), *at)
+        }
+        Expr::And(at, parts) => {
+            let made = expressions(s, dialect, searches, parts, deep + 1);
+            put(s, Predicate::all(made), *at)
+        }
+        Expr::Not(at, part) => {
+            let made = expression(s, dialect, searches, part, deep + 1);
+            put(s, Predicate::not(made), *at)
+        }
+        Expr::Name(name) => match first(searches, &name.text) {
+            Some(n) => named(s, dialect, &searches[n], name.at),
+            None => ask_event(s, &name.text, Why::Unresolved, name.at),
+        },
+        Expr::Selector { at, every, pattern } => {
+            selected(s, dialect, searches, pattern.as_deref(), *every, *at)
+        }
+        Expr::Unread(at) => ask_event(s, "condition", Why::Unsupported, *at),
+    }
+}
+
+/// The parts of an operator.
+fn expressions(
+    s: &mut Session<'_>,
+    dialect: Dialect,
+    searches: &[Search],
+    parts: &[Expr],
+    deep: usize,
+) -> Vec<Predicate> {
+    let mut out = Vec::with_capacity(parts.len());
+    let mut n = 0;
+    while n < parts.len() {
+        out.push(expression(s, dialect, searches, &parts[n], deep));
+        n += 1;
+    }
+    out
+}
+
+/// `1 of ...` and `all of ...`.
+fn selected(
+    s: &mut Session<'_>,
+    dialect: Dialect,
+    searches: &[Search],
+    pattern: Option<&str>,
+    every: bool,
+    at: ByteSpan,
+) -> Predicate {
+    let found = reached(searches, pattern);
+    if found.is_empty() {
+        return ask_event(s, pattern.unwrap_or("them"), Why::Unresolved, at);
+    }
+    let mut made = Vec::with_capacity(found.len());
+    let mut n = 0;
+    while n < found.len() {
+        made.push(named(s, dialect, &searches[found[n]], at));
+        n += 1;
+    }
+    if made.len() == 1
+        && let Some(one) = made.pop()
+    {
+        return one;
+    }
+    let made = if every {
+        Predicate::all(made)
+    } else {
+        Predicate::some_of(made)
+    };
+    put(s, made, at)
+}
+
+/// What a search identifier stands for, where a condition names it.
+fn named(s: &mut Session<'_>, dialect: Dialect, of: &Search, at: ByteSpan) -> Predicate {
+    s.enter(&of.name.text, at, "query");
+    let made = search(s, dialect, &of.of, 0);
+    s.leave();
+    made
 }
 
 /// What a search looks for.
-fn of(tests: &Tests<'_, '_>, what: &Of, deep: usize) -> Predicate {
-    match what {
-        Of::Either(at, items) if deep == DEEP / 3 && items.len() > 1 => tests.cannot(
-            Cannot("search".to_owned(), Why::Unsupported),
-            vec![Argument::Row],
-            *at,
-        ),
-        Of::Every(at, fields) => match fields.as_slice() {
-            [one] => tests.field(one),
-            all => tests.put(
-                Predicate::all(all.iter().map(|f| tests.field(f)).collect()),
-                *at,
-            ),
-        },
-        Of::Either(at, items) => match items.as_slice() {
-            [one] => of(tests, one, deep),
-            all => tests.put(
-                Predicate::some_of(all.iter().map(|item| of(tests, item, deep + 1)).collect()),
-                *at,
-            ),
-        },
-        Of::Keywords(at, values) => tests.plain_keywords(values, *at),
-        Of::Unread(at) => tests.cannot(
-            Cannot("search".to_owned(), Why::Unsupported),
-            vec![Argument::Row],
-            *at,
-        ),
-    }
-}
-
-/// Tells the session every connective of an expression.
-pub(super) fn tell(session: &mut Session<'_>, expr: &Expr) {
-    let (what, parts): (_, &[Expr]) = match expr {
-        Expr::Or(_, of) => (Connective::Any, of),
-        Expr::And(_, of) => (Connective::All, of),
-        Expr::Not(_, of) => (Connective::Not, std::slice::from_ref(of)),
-        Expr::Selector { .. } | Expr::Name(_) | Expr::Unread(_) => return,
-    };
-    let places: Vec<ByteSpan> = parts.iter().map(Expr::at).collect();
-    session.connective(expr.at(), what, &places);
-    for part in parts {
-        tell(session, part);
-    }
-}
-
-/// Tells it those of a search: a map is an AND, a list of maps an OR, and `|all` an AND of the
-/// values.
-pub(super) fn tell_search(session: &mut Session<'_>, what: &Of) {
-    match what {
+fn search(s: &Session<'_>, dialect: Dialect, of: &Of, deep: usize) -> Predicate {
+    match of {
         Of::Every(at, fields) => {
-            if fields.len() > 1 {
-                let places: Vec<ByteSpan> = fields.iter().map(|f| f.at).collect();
-                session.connective(*at, Connective::All, &places);
+            if fields.len() == 1 {
+                return field(s, dialect, &fields[0]);
             }
-            for field in fields {
-                if field.values.len() > 1 && field.modifiers.iter().any(|m| m.text == "all") {
-                    let places: Vec<ByteSpan> = field.values.iter().map(|v| v.at).collect();
-                    session.connective(field.at, Connective::All, &places);
-                }
+            let mut made = Vec::with_capacity(fields.len());
+            let mut n = 0;
+            while n < fields.len() {
+                made.push(field(s, dialect, &fields[n]));
+                n += 1;
             }
+            put(s, Predicate::all(made), *at)
         }
         Of::Either(at, items) => {
-            if items.len() > 1 {
-                let places: Vec<ByteSpan> = items.iter().map(place).collect();
-                session.connective(*at, Connective::Any, &places);
+            if items.len() == 1 {
+                return search(s, dialect, &items[0], deep);
             }
-            for item in items {
-                tell_search(session, item);
+            if deep >= LISTS && items.len() > 1 {
+                return ask_event(s, "search", Why::Unsupported, *at);
             }
+            let mut made = Vec::with_capacity(items.len());
+            let mut n = 0;
+            while n < items.len() {
+                made.push(search(s, dialect, &items[n], deep + 1));
+                n += 1;
+            }
+            put(s, Predicate::some_of(made), *at)
         }
-        Of::Keywords(..) | Of::Unread(_) => {}
-    }
-}
-
-/// Where the predicate of a search says it is: a map or a list of one is that one.
-fn place(of: &Of) -> ByteSpan {
-    match of {
-        Of::Every(_, fields) if fields.len() == 1 => fields.first().map_or(of.at(), |f| f.at),
-        Of::Either(_, items) if items.len() == 1 => items.first().map_or(of.at(), place),
-        other => other.at(),
+        Of::Keywords(at, values) => plain_keywords(s, values, *at),
+        Of::Unread(at) => ask_event(s, "search", Why::Unsupported, *at),
     }
 }

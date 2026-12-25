@@ -155,28 +155,6 @@ impl<'q> Session<'q> {
         }
     }
 
-    /// What is made from here to [`Self::leave`] is what a name stands for.
-    /// `definition` is `query`, or the name the context gives where the
-    /// definition is from.
-    pub fn enter(&mut self, name: &str, call: ByteSpan, definition: &str) {
-        self.via.push(Via {
-            name: name.to_owned(),
-            at: Some(self.place(call)),
-            definition: definition.to_owned(),
-        });
-        self.outside.push(match self.outside() {
-            Some(at) => Some(at),
-            None if definition == "query" => None,
-            None => Some(call),
-        });
-    }
-
-    /// The end of what the last [`Self::enter`] began.
-    pub fn leave(&mut self) {
-        self.via.pop();
-        self.outside.pop();
-    }
-
     /// What is made from here to [`Self::step_in`] is in the first `depth` of
     /// these expansions only: a definition that several places read is made at
     /// the first of them, and is not that place's.
@@ -286,6 +264,36 @@ impl<'q> Session<'q> {
 
 #[verus_verify]
 impl Session<'_> {
+    /// What is made from here to [`Self::leave`] is what a name stands for.
+    /// `definition` is `query`, or the name the context gives where the
+    /// definition is from.
+    #[verus_spec(
+        ensures
+            final(self).named() == old(self).named(),
+    )]
+    pub fn enter(&mut self, name: &str, call: ByteSpan, definition: &str) {
+        self.via.push(Via {
+            name: name.to_owned(),
+            at: Some(self.place(call)),
+            definition: definition.to_owned(),
+        });
+        self.outside.push(match self.outside() {
+            Some(at) => Some(at),
+            None if definition == "query" => None,
+            None => Some(call),
+        });
+    }
+
+    /// The end of what the last [`Self::enter`] began.
+    #[verus_spec(
+        ensures
+            final(self).named() == old(self).named(),
+    )]
+    pub fn leave(&mut self) {
+        self.via.pop();
+        self.outside.pop();
+    }
+
     /// Where a part is, for its `at`: where the query writes it, or, inside a
     /// definition that the query's text does not hold, where the query calls it.
     #[must_use]

@@ -6,8 +6,10 @@
 //! | Module | Lowers |
 //! | --- | --- |
 //! | `value` | the characters of a value, and the modifiers that rewrite them |
-//! | `field` | an entry of a search, and keywords |
+//! | `keywords` | a list of keywords |
+//! | `field` | an entry of a search |
 //! | `search` | a condition over the search identifiers |
+//! | `detection` | a rule with its filters, and a file of such rules |
 //! | `correlation` | counts and sequences of the events of other rules |
 //!
 //! A file is lowered whole: its rules that no other one names are what it finds.
@@ -19,6 +21,7 @@ mod absent;
 mod column;
 mod comes;
 mod correlation;
+mod detection;
 mod entry;
 mod field;
 mod given;
@@ -28,6 +31,7 @@ mod like;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 pub mod modifier;
+mod notes;
 mod other;
 mod search;
 mod size;
@@ -41,14 +45,16 @@ use std::sync::OnceLock;
 
 use opentide_core::ByteSpan;
 use opentide_sigma::Dialect;
-use opentide_sigma::rule::{self, Detection, Document, File, Filter, Logsource, What, Word};
+use opentide_sigma::rule::{self, Document, File, What, Word};
 
 use vstd::prelude::*;
 
 use crate::form::{Argument, Boxed, Plan, Predicate, Term, Unknown, Why};
 use crate::profile::Profile;
 use crate::session::{Lowered, Refused, Session};
-use search::{Searches, tell, tell_search};
+use crate::words::Dialect as Regex;
+use detection::Added;
+use notes::{tell_document, tell_left_out};
 
 /// How many correlations may name one another in a chain. Past it, the next is a box.
 const DEEP: usize = 16;
@@ -94,23 +100,29 @@ pub fn lower(source: &str, context: &Context<'_>) -> Result<Lowered, Refused> {
         .iter()
         .filter_map(|(name, text)| Some((*name, rule::read(text, context.dialect).ok()?)))
         .collect();
-    let mut rules = Rules::new(&own, &others, context.dialect);
     let mut session = Session::new(profile(), source);
     for at in &own.replaced {
         session.leave_out(*at, "a key written twice has its last value");
     }
+    for document in &own.documents {
+        tell_document(&mut session, document);
+    }
+    let filters = filters(&own, &others);
+    if detection::alone(&own.documents) {
+        let all: Vec<&Document> = own.documents.iter().collect();
+        tell_left_out(&mut session, &own.documents, &all, &filters);
+        return detection::rules(session, regexes(context.dialect), &own.documents, &filters);
+    }
+    let mut rules = Rules::new(&own, &others, &filters, context.dialect);
     let mains = rules.mains();
     if mains.is_empty() {
         return Err(Refused::Empty);
-    }
-    for document in &own.documents {
-        tell_document(&mut session, document);
     }
     let mut plans: Vec<Plan> = mains
         .into_iter()
         .map(|n| rules.alerts(&mut session, n))
         .collect();
-    rules.leave_out_unused(&mut session);
+    rules.leave_out_unused(&mut session, &own.documents);
     let main = match (plans.pop(), plans.is_empty()) {
         (Some(one), true) => one,
         (last, _) => {
@@ -121,28 +133,37 @@ pub fn lower(source: &str, context: &Context<'_>) -> Result<Lowered, Refused> {
     session.finish_boxing(main)
 }
 
-/// Tells the session what the file's text has: each condition and correlation is a stage, and each
-/// operator a connective.
-fn tell_document(session: &mut Session<'_>, document: &Document) {
-    if document.action.is_some() {
-        // It is one box.
-        session.stage(document.at);
-        return;
-    }
-    let (searches, conditions) = match &document.what {
-        What::Detection(of) => (&of.searches, &of.conditions),
-        What::Filter(of) => (&of.searches, &of.conditions),
-        What::Correlation(of) => {
-            session.stage(of.at);
-            return;
-        }
-    };
-    for search in searches {
-        tell_search(session, &search.of);
-    }
-    for condition in &conditions.of {
-        session.stage(condition.at);
-        tell(session, &condition.expr);
+/// The filters of the file and of its context, in their order.
+fn filters<'r>(own: &'r File, others: &'r [(&'r str, File)]) -> Vec<Added<'r>> {
+    let own = own.documents.iter().map(|d| (d, None));
+    let others = others
+        .iter()
+        .flat_map(|(name, file)| file.documents.iter().map(|d| (d, Some(*name))));
+    own.chain(others)
+        .filter_map(|(document, file)| match &document.what {
+            What::Filter(of) => Some(Added {
+                of,
+                at: document.at,
+                name: format!("filter::{}", titled(document)),
+                file,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What a person calls a document.
+fn titled(document: &Document) -> &str {
+    let title = document.title.as_ref().or(document.id.as_ref());
+    title.map_or("", |t| t.text.as_str())
+}
+
+/// Whose regular expressions a dialect has: "the regular expressions are PCRE", and HarfangLab's
+/// engine is written in Rust.
+fn regexes(of: Dialect) -> Regex {
+    match of {
+        Dialect::Standard => Regex::Pcre,
+        Dialect::HarfangLab => Regex::Rust,
     }
 }
 
@@ -151,7 +172,8 @@ type Id = usize;
 
 /// The documents of the file and its context.
 struct Rules<'r> {
-    dialect: Dialect,
+    dialect: Regex,
+    filters: &'r [Added<'r>],
     /// Each document, and for one of the context the name of its file.
     all: Vec<(&'r Document, Option<&'r str>)>,
     /// By id and by name: the file's own first.
@@ -160,12 +182,17 @@ struct Rules<'r> {
     plans: HashMap<Id, String>,
     /// The correlations being lowered, outermost first.
     open: Vec<Id>,
-    /// The rules of the file that were lowered, and the filters that one had.
+    /// The rules of the file that were lowered.
     used: HashSet<Id>,
 }
 
 impl<'r> Rules<'r> {
-    fn new(own: &'r File, others: &'r [(&'r str, File)], dialect: Dialect) -> Self {
+    fn new(
+        own: &'r File,
+        others: &'r [(&'r str, File)],
+        filters: &'r [Added<'r>],
+        dialect: Dialect,
+    ) -> Self {
         let mut all: Vec<_> = own.documents.iter().map(|d| (d, None)).collect();
         for (name, file) in others {
             all.extend(file.documents.iter().map(|d| (d, Some(*name))));
@@ -180,7 +207,8 @@ impl<'r> Rules<'r> {
             }
         }
         Self {
-            dialect,
+            dialect: regexes(dialect),
+            filters,
             all,
             by_name,
             plans: HashMap::new(),
@@ -272,7 +300,9 @@ impl<'r> Rules<'r> {
             return boxed(session, &name, Why::Unsupported, everything(), document.at);
         }
         match &document.what {
-            What::Detection(of) => self.detection(session, document, of),
+            What::Detection(of) => {
+                detection::detection(session, self.dialect, document, of, self.filters)
+            }
             What::Correlation(of) => {
                 self.open.push(n);
                 let plan = correlation::lower(self, session, of);
@@ -341,153 +371,22 @@ impl<'r> Rules<'r> {
                 .is_some_and(|n| Some(n) == self.by_name.get(other))
     }
 
-    fn detection(
-        &mut self,
-        session: &mut Session<'_>,
-        document: &'r Document,
-        of: &'r Detection,
-    ) -> Plan {
-        if let Some(at) = of.logsource.definition {
-            session.leave_out(at, "what must be configured for the log to exist, in words");
-        }
-        if let Some(at) = of.timeframe {
-            session.leave_out(at, "only the aggregations of Sigma 1 read a time frame");
-        }
-        let source = source(&of.logsource).map(|names| {
-            let plan = Plan::source(&names);
-            match of.logsource.at {
-                Some(at) => plan.at(session.place(at), session.via()),
-                None => plan,
-            }
-        });
-        let source = source.unwrap_or_else(|| {
-            let at = of.logsource.at.unwrap_or(document.at);
-            boxed(session, "logsource", Why::Unresolved, everything(), at)
-        });
-        let mut searches = Searches::new(&of.searches);
-        let mut plans: Vec<Plan> = of
-            .conditions
-            .of
-            .iter()
-            .map(|condition| self.condition(session, &mut searches, source.again(), condition))
+    /// Says of each rule of the file that is not in the module why.
+    fn leave_out_unused(&self, session: &mut Session<'_>, own: &[Document]) {
+        let used: Vec<&Document> = (self.all.iter().enumerate())
+            .filter(|(n, _)| self.used.contains(n))
+            .map(|(_, (document, _))| *document)
             .collect();
-        if plans.is_empty() {
-            let at = of.conditions.at.unwrap_or(document.at);
-            plans.push(boxed(session, "condition", Why::Unresolved, source, at));
-        }
-        searches.leave_out_unused(session);
-        let plan = match (plans.pop(), plans.is_empty()) {
-            (Some(one), true) => one,
-            (last, _) => {
-                plans.extend(last);
-                Plan::union(plans)
-            }
-        };
-        self.filtered(session, document, &of.logsource, plan)
-    }
-
-    fn condition(
-        &self,
-        session: &mut Session<'_>,
-        searches: &mut Searches<'_>,
-        input: Plan,
-        condition: &rule::Condition,
-    ) -> Plan {
-        let meets = searches.expr(session, self.dialect, &condition.expr);
-        let plan = input
-            .filter(meets)
-            .at(session.place(condition.at), session.via());
-        let Some(at) = condition.aggregation else {
-            return plan;
-        };
-        let of = Boxed::new("aggregation", Why::Unsupported, Vec::new());
-        Plan::boxed(of, vec![plan], crate::words::BoxRows::Any).at(session.place(at), session.via())
-    }
-
-    /// A rule's rows without those that a filter for it leaves out.
-    fn filtered(
-        &mut self,
-        session: &mut Session<'_>,
-        document: &Document,
-        logsource: &Logsource,
-        mut plan: Plan,
-    ) -> Plan {
-        for n in 0..self.all.len() {
-            let Some((of, file)) = self.document(n) else {
-                continue;
-            };
-            let What::Filter(filter) = &of.what else {
-                continue;
-            };
-            if !covers(&filter.logsource, logsource) || !is_for(filter, document) {
-                continue;
-            }
-            self.used.insert(n);
-            let title = of
-                .title
-                .as_ref()
-                .or(of.id.as_ref())
-                .map_or("", |t| t.text.as_str());
-            let name = format!("filter::{title}");
-            // One of another file is around the whole rule.
-            if let Some(file) = file {
-                session.enter(&name, document.at, file);
-                session.used(name.clone());
-            } else {
-                session.enter(&name, filter.at, "query");
-            }
-            let mut searches = Searches::new(&filter.searches);
-            if filter.conditions.of.is_empty() {
-                let at = filter.conditions.at.unwrap_or(filter.at);
-                plan = boxed(session, &name, Why::Unresolved, plan, at);
-            }
-            for condition in &filter.conditions.of {
-                plan = self.condition(session, &mut searches, plan, condition);
-                plan = session.eased(plan);
-            }
-            searches.leave_out_unused(session);
-            session.leave();
-        }
-        plan
-    }
-
-    /// Says of each document of the file that is not in the module why.
-    fn leave_out_unused(&self, session: &mut Session<'_>) {
+        tell_left_out(session, own, &used, self.filters);
         for (n, (document, file)) in self.all.iter().enumerate() {
-            if file.is_some() || self.used.contains(&n) {
-                continue;
+            if file.is_none()
+                && !self.used.contains(&n)
+                && !matches!(document.what, What::Filter(_))
+            {
+                session.leave_out(document.at, "only a rule that is a box names this rule");
             }
-            let why = if matches!(document.what, What::Filter(_)) {
-                "a filter for none of these rules"
-            } else {
-                "only a rule that is a box names this rule"
-            };
-            session.leave_out(document.at, why);
         }
     }
-}
-
-/// Whether a filter's log source is that of a rule, or a wider one.
-fn covers(filter: &Logsource, rule: &Logsource) -> bool {
-    let text = |of: &Option<Word>| of.as_ref().map(|w| w.text.clone());
-    [
-        (&filter.category, &rule.category),
-        (&filter.product, &rule.product),
-        (&filter.service, &rule.service),
-    ]
-    .into_iter()
-    .all(|(filter, rule)| filter.is_none() || text(filter) == text(rule))
-}
-
-fn is_for(filter: &Filter, document: &Document) -> bool {
-    filter.rules.as_ref().is_none_or(|rules| {
-        rules.iter().any(|rule| {
-            [&document.id, &document.name]
-                .into_iter()
-                .flatten()
-                .any(|word| word.text == rule.text)
-        })
-    })
 }
 
 /// Every event there is.
@@ -502,46 +401,6 @@ fn boxed(session: &Session<'_>, name: &str, why: Why, input: Plan, at: ByteSpan)
     input
         .filter(Predicate::truth(term.at(at, via)).at(at, via))
         .at(at, via)
-}
-
-/// The categories of the taxonomy that are others taken together: Sysmon's events 12, 13 and 14.
-const WIDER: [(&str, &str, &[&str]); 1] = [(
-    "windows",
-    "registry_event",
-    &[
-        "registry_add",
-        "registry_delete",
-        "registry_set",
-        "registry_rename",
-    ],
-)];
-
-/// The sources a log source names; `None` for one that names none, or one that a source's name
-/// cannot have.
-fn source(of: &Logsource) -> Option<Vec<String>> {
-    let parts = [&of.product, &of.category, &of.service];
-    if parts.iter().all(|p| p.is_none()) {
-        return None;
-    }
-    let fits = |text: &str| !text.is_empty() && !text.contains('*') && !text.contains("::");
-    if !parts.iter().copied().flatten().all(|w| fits(&w.text)) {
-        return None;
-    }
-    if of.product.as_ref().is_some_and(|p| p.text.starts_with('-')) {
-        return None;
-    }
-    let text = |of: &Option<Word>| {
-        of.as_ref()
-            .map_or_else(|| "*".to_owned(), |w| w.text.clone())
-    };
-    let (product, category, service) = (text(&of.product), text(&of.category), text(&of.service));
-    let mut names = vec![format!("{product}::{category}::{service}")];
-    for (of, wide, narrow) in WIDER {
-        if product == of && category == wide {
-            names.extend(narrow.iter().map(|c| format!("{product}::{c}::{service}")));
-        }
-    }
-    Some(names)
 }
 
 /// Why a value is open.

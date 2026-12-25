@@ -1,9 +1,16 @@
 //! A list of keywords, which a rule searches for in the whole event, as a predicate.
 use opentide_core::ByteSpan;
 use opentide_sigma::rule::{Value, Word};
+use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::comes::{comes, keywords_say};
 use super::entry::put;
 use super::given::{Said, said};
+#[cfg(verus_keep_ghost)]
+use super::meaning::keywords_have_meaning;
+#[cfg(verus_keep_ghost)]
+use super::modifier::modifiers;
 use super::modifier::{Modifier, Reading, read as read_modifiers};
 use super::sort::{Kind, as_shown, case_in, constants, letter_case, operator, shape_in};
 use super::unknown;
@@ -11,6 +18,8 @@ use super::value::Pattern;
 use super::what::{Cannot, Made, read, unsupported};
 use crate::form::{Argument, Boxed, Choice, Op, Predicate, Term, Why};
 use crate::session::Session;
+#[cfg(verus_keep_ghost)]
+use crate::words::Dialect;
 use crate::words::{As, Truth, WordPart};
 
 /// What each keyword stands for.
@@ -115,6 +124,16 @@ fn one_of(s: &Session<'_>, all: &[Pattern], says: &Said, at: ByteSpan) -> Predic
 }
 
 /// Some keywords as a predicate: one of them, or with `all` every one.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    with
+        Ghost(dialect): Ghost<Dialect>,
+    ensures
+        match r {
+            Ok(p) => keywords_have_meaning(values@, modifiers(words@)) && comes(p, dialect, keywords_say(values@, modifiers(words@))),
+            Err(_) => !keywords_have_meaning(values@, modifiers(words@)),
+        },
+)]
 pub(super) fn searched(
     s: &Session<'_>,
     values: &[Value],
