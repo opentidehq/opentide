@@ -291,7 +291,10 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{language}: {e}"));
             let module = lowered.module.write();
             assert_eq!(lowered.gave_up, None, "{language}");
-            assert_eq!(lowered.unread.len(), 1, "{language}: {module}");
+            // Sigma does not say whether a regular expression matches the whole of a field or a
+            // part of it: a test of each, two parts that hold the pattern, so it is there twice.
+            let parts = if language == "sigma" { 2 } else { 1 };
+            assert_eq!(lowered.unread.len(), parts, "{language}: {module}");
             let own = format!("{{\"box\":\"{name}\",\"args\":[");
             assert!(module.contains(&own), "{language}: {module}");
             assert!(!module.contains("\"dialect\":"), "{language}: {module}");
