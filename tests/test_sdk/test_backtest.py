@@ -1106,3 +1106,46 @@ def test_a_first_cancellation_alone_names_nothing(
 
     run(go())
     assert capsys.readouterr().err == ""
+
+
+def test_a_cleanup_that_leaves_the_job_behind_raises_its_error_not_the_cancellation() -> None:
+    from opentide.sdk import _until_cleaned_up
+
+    left = OpentideError("backtest_job_left", "not deleted", jobs=["job-1"])
+
+    with pytest.raises(OpentideError) as raised:
+        run(_cancelled_while(_until_cleaned_up, left))
+    assert raised.value.jobs == ["job-1"]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [OpentideError("tenant_unreachable", "no answer"), ValueError("not an SDK error")],
+    ids=["an SDK error that leaves no job", "any other error"],
+)
+def test_a_cleanup_that_fails_otherwise_still_ends_as_cancelled(failure: Exception) -> None:
+    from opentide.sdk import _until_cleaned_up
+
+    with pytest.raises(asyncio.CancelledError):
+        run(_cancelled_while(_until_cleaned_up, failure))
+
+
+async def _cancelled_while(until_cleaned_up: Any, failure: Exception) -> None:
+    """Awaits a call that raises *failure* once the cancel it is given is fired."""
+    fired = asyncio.Event()
+
+    class Cancel:
+        def cancel(self) -> None:
+            fired.set()
+
+    started = asyncio.Event()
+
+    async def call(*_args: object, **_kwargs: object) -> str:
+        started.set()
+        await fired.wait()
+        raise failure
+
+    task = asyncio.ensure_future(until_cleaned_up(Cancel(), call))
+    await started.wait()
+    task.cancel()
+    await task

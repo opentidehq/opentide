@@ -7,6 +7,8 @@ points, ``end_column`` exclusive).
 
 from __future__ import annotations
 
+import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -106,6 +108,76 @@ def test_a_span_that_ends_on_a_newline_ends_on_its_own_line() -> None:
     [finding] = analysis.check_query("SecurityEvent | where (\n", language="kql")
     assert finding.code == "kql_parse_error"
     assert finding.end_line == finding.line
+
+
+@pytest.mark.parametrize(
+    ("text", "language", "span"),
+    [
+        # The span ends with the line break of the line it starts on.
+        ("a and (\n", "falco", (1, 8, 1, 9)),
+        ("a and (\r\n", "falco", (1, 8, 1, 9)),
+        # It covers an empty line only.
+        ("a and (\n\n", "falco", (2, 1, 2, 2)),
+        # It runs over two lines, whichever break ends them.
+        ('"a\nbcd\n', "lucene", (1, 1, 2, 4)),
+        ('"a\r\nbcd\r\n', "lucene", (1, 1, 2, 4)),
+        ('"a\rbcd\r', "lucene", (1, 1, 2, 4)),
+    ],
+)
+def test_a_span_that_holds_a_line_break_ends_after_the_last_character_before_it(
+    text: str, language: str, span: tuple[int, int, int, int]
+) -> None:
+    [finding] = analysis.check_query(text, language=language)
+    assert (finding.line, finding.column, finding.end_line, finding.end_column) == span
+
+
+@pytest.mark.parametrize(
+    ("text", "language", "end"),
+    [
+        # One line: the end moves back to it, one column wide.
+        ("a and (\n", "falco", (1, 9)),
+        # More: the length of the last line is not known, so the engine's end stays.
+        ('"a\nbcd\n', "lucene", (3, 1)),
+    ],
+)
+def test_a_finding_made_without_its_text_never_ends_before_it_starts(
+    text: str, language: str, end: tuple[int, int]
+) -> None:
+    [diagnostic] = analyze_query(text, language)
+    finding = analysis.Finding.from_engine(diagnostic)
+    assert (finding.end_line, finding.end_column) == end
+
+
+def test_a_frame_underlines_one_column_of_a_finding_over_several_lines() -> None:
+    [finding] = analysis.check_query('"a\nbcd', language="lucene")
+    assert finding.end_line > finding.line
+    assert finding.single_line_end == finding.column + 1
+
+
+@pytest.fixture
+def no_engine(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """``opentide._native`` hidden, as in a damaged install."""
+    analysis.engine.cache_clear()
+    monkeypatch.setitem(sys.modules, "opentide._native", None)
+    yield
+    analysis.engine.cache_clear()
+
+
+@pytest.mark.usefixtures("no_engine")
+def test_a_missing_engine_is_an_error_with_its_cause_and_the_way_out() -> None:
+    with pytest.raises(analysis.EngineUnavailableError) as raised:
+        analysis.check_query("SecurityEvent", language="kql")
+    error = raised.value
+    assert error.code == "engine_unavailable"
+    assert "opentide._native" in error.cause
+    assert str(error) == f"The opentide analysis engine does not load: {error.cause}"
+    assert error.advice == "reinstall opentide: pip install --force-reinstall opentide"
+
+
+@pytest.mark.usefixtures("no_engine")
+def test_without_the_engine_no_code_is_known_or_described() -> None:
+    assert analysis.engine_codes() == ()
+    assert analysis.describe("kql_unknown_table") is None
 
 
 def test_a_workspace_run_leaves_the_declared_datasets_as_it_found_them(

@@ -85,10 +85,10 @@ def _span_end(
     if end_column != 1 or end_line <= line:
         return end_line, end_column
     last = end_line - 1
-    # Lines as the engine counts them: split on LF, a CR before it not counted.
-    lines = text.split("\n") if text is not None else None
-    if lines is not None and 0 < last <= len(lines):
-        length = len(lines[last - 1].removesuffix("\r"))
+    # Lines as the engine counts them: a CRLF, a LF and a lone CR each end one.
+    lines = (text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if text is not None and 0 < last <= len(lines):
+        length = len(lines[last - 1])
         return last, max(length + 1, column + 1) if last == line else length + 1
     if last == line:
         return line, column + 1

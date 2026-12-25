@@ -1,7 +1,6 @@
-# Rust line coverage per crate, against the gates of xtask/coverage.toml (plan
-# §5.4 "Strength", UC-X.2 #844): 90% for opentide-schema, -workspace, -compile
-# and -cli once they exist, 80% for every other workspace member. Python's gate
-# (85%) stays in ci.yml's `python` job.
+# Rust line coverage per crate, against the floors of xtask/coverage.toml: each
+# line runs in a test, or says beside it why it cannot (#5255,
+# docs/internal/test-strength.md). Python's gate is in ci.yml's `python` job.
 #
 # A workflow of its own, not a job of ci.yml: an instrumented build of the whole
 # workspace takes a target directory of its own (target/llvm-cov-target) and a
@@ -197,11 +196,11 @@ jobs:
           cargo llvm-cov report --target "$host" --lcov --output-path target/lcov.info
 
       # One row per crate in the job summary; fails when a crate is below its
-      # gate, when the policy loosens one, or when a member measured nothing.
+      # floor, when a member measured nothing, or when a reason is wrong.
       - name: Gate per crate
         run: |
           set -o pipefail
-          cargo xtask coverage gate --report target/coverage.json | tee -a "$GITHUB_STEP_SUMMARY"
+          cargo xtask coverage gate --lcov target/lcov.info | tee -a "$GITHUB_STEP_SUMMARY"
 
       # The disk filled three times as the workspace grew, and each time the
       # job died with no log. This fails while there is still room to say so.

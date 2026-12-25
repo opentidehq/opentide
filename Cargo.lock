@@ -7397,6 +7397,7 @@ dependencies = [
  "opentide-lsp",
  "opentide-schema",
  "opentide-workspace",
+ "proc-macro2",
  "pyo3-introspection",
  "rayon",
  "regex",

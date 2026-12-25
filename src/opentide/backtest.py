@@ -211,11 +211,8 @@ def _refuse_a_path(text: str) -> None:
     the way to pass it, not read as YAML (a scalar, so the rule "has no block")."""
     if "\n" in text or len(text) > 4096:
         return
-    try:
-        is_file = Path(text).is_file()
-    except (OSError, ValueError):
-        return
-    if is_file:
+    # Unlike `Path.is_file` before Python 3.14, false for a text no file can be named.
+    if os.path.isfile(text):
         from opentide.sdk import OpentideError
 
         raise OpentideError(

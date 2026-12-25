@@ -46,8 +46,8 @@ enum Cmd {
     /// Check that every platform of the registry has, for each duty of
     /// xtask/src/duties.rs, a test, a documented exception or a named gap
     CheckDuties,
-    /// Check each workspace crate's line coverage against its gate
-    /// (xtask/coverage.toml, plan section 5.4)
+    /// Hold the workspace to the coverage rule: every line runs in a test, or says why it
+    /// cannot (xtask/coverage.toml, docs/internal/test-strength.md)
     Coverage {
         #[command(subcommand)]
         command: CoverageCmd,
@@ -192,15 +192,21 @@ struct CheckLayersArgs {
 
 #[derive(Subcommand)]
 enum CoverageCmd {
-    /// Print a Markdown table of every crate's coverage and fail below a gate;
+    /// Print a Markdown table of every crate's coverage and fail below a floor;
     /// with `--fuzz`, of every crate's fuzz reach, against the floors and the
     /// ratchet of `[fuzz]`
     Gate {
-        /// The export of `cargo llvm-cov report --json --summary-only`
+        /// The report of `cargo llvm-cov report --lcov`; more than one are added up
         #[arg(long, value_name = "FILE", required_unless_present = "fuzz")]
-        report: Option<PathBuf>,
+        lcov: Vec<PathBuf>,
+        /// The workspace's path where the tests ran, when it is not this one
+        #[arg(long, value_name = "DIR", requires = "lcov")]
+        measured_in: Option<PathBuf>,
+        /// Also list this crate's lines that no test runs and that give no reason
+        #[arg(long, value_name = "CRATE", requires = "lcov")]
+        list: Vec<String>,
         /// A `reach.json` (`coverage fuzz`) instead of a coverage report
-        #[arg(long, value_name = "FILE", conflicts_with = "report")]
+        #[arg(long, value_name = "FILE", conflicts_with = "lcov")]
         fuzz: Option<PathBuf>,
         /// With `--fuzz`: the previous run's `reach.json`, for the ratchet
         #[arg(long, value_name = "FILE", requires = "fuzz")]
@@ -209,6 +215,26 @@ enum CoverageCmd {
         policy: Option<PathBuf>,
         #[arg(long, value_name = "FILE")]
         metadata: Option<PathBuf>,
+    },
+    /// Fail when a line of Rust that the working tree adds to `--base` runs in no test and gives
+    /// no reason
+    New {
+        /// The report of `cargo llvm-cov report --lcov`; more than one are added up
+        #[arg(long, value_name = "FILE", required = true)]
+        lcov: Vec<PathBuf>,
+        /// The revision to compare with, such as the base branch's commit
+        #[arg(long, value_name = "REV")]
+        base: String,
+        /// The workspace's path where the tests ran, when it is not this one
+        #[arg(long, value_name = "DIR")]
+        measured_in: Option<PathBuf>,
+    },
+    /// Check every reason why a line cannot run, in Rust and in Python, and each crate's number of them
+    /// against `[reasons]`; runs no test
+    Reasons {
+        /// Lower the numbers that are too high
+        #[arg(long)]
+        lower: bool,
     },
     /// Replay the fuzz targets' saved inputs under cargo llvm-cov and write
     /// `reach.json` and `reach-by-target/<target>.json` (#2763)
@@ -452,23 +478,34 @@ fn repository_root() -> Result<PathBuf> {
     }
 }
 
-/// `coverage gate`, `coverage fuzz` and `coverage gaps`. A gate prints its report
-/// and returns whether every crate met it.
+/// The `coverage` commands. A check prints its report and returns whether it passed.
 fn coverage_command(command: &CoverageCmd) -> Result<bool> {
     match command {
         CoverageCmd::Gate {
-            report,
+            lcov,
+            measured_in,
+            list,
             fuzz,
             previous,
             policy,
             metadata,
         } => coverage_gate(
-            report.as_deref(),
+            &Counts {
+                lcov,
+                measured_in: measured_in.as_deref(),
+                list,
+            },
             fuzz.as_deref(),
             previous.as_deref(),
             policy.as_deref(),
             metadata.as_deref(),
         ),
+        CoverageCmd::New {
+            lcov,
+            base,
+            measured_in,
+        } => coverage_new(lcov, base, measured_in.as_deref()),
+        CoverageCmd::Reasons { lower } => coverage_reasons(*lower),
         CoverageCmd::Fuzz {
             out,
             corpus,
@@ -483,41 +520,25 @@ fn coverage_command(command: &CoverageCmd) -> Result<bool> {
     }
 }
 
+/// The counts `coverage gate` reads, and what it lists of them.
+struct Counts<'a> {
+    lcov: &'a [PathBuf],
+    measured_in: Option<&'a Path>,
+    list: &'a [String],
+}
+
 fn coverage_gate(
-    report_file: Option<&Path>,
+    counts: &Counts<'_>,
     fuzz_file: Option<&Path>,
     previous_file: Option<&Path>,
     policy_file: Option<&Path>,
     metadata_file: Option<&Path>,
 ) -> Result<bool> {
-    let metadata_text = match metadata_file {
-        Some(path) => read(path)?,
-        None => cargo_metadata()?,
-    };
-    let members = coverage::members(&metadata_text).context("parse the cargo metadata")?;
-    let policy_file = match policy_file {
-        Some(path) => path.to_path_buf(),
-        None => Metadata::parse(&metadata_text)
-            .context("parse the cargo metadata")?
-            .workspace_root
-            .context("the metadata names no workspace_root: pass --policy FILE")?
-            .join("xtask")
-            .join("coverage.toml"),
-    };
-    let policy = coverage::Policy::parse(&read(&policy_file)?)
-        .with_context(|| format!("parse {}", policy_file.display()))?;
-    let errors = coverage::check_policy(&policy, &members);
-    if !errors.is_empty() {
-        for error in &errors {
-            eprintln!("error: {error}");
-        }
-        eprintln!(
-            "coverage: {} error(s) in the policy ({})",
-            errors.len(),
-            policy_file.display()
-        );
+    let (root, members) = workspace(metadata_file)?;
+    let policy_file = policy_file.map_or_else(|| policy_path(&root), Path::to_path_buf);
+    let Some(policy) = coverage_policy(&policy_file, &members)? else {
         return Ok(false);
-    }
+    };
     if let Some(fuzz_file) = fuzz_file {
         let Some(fuzz_policy) = &policy.fuzz else {
             bail!(
@@ -537,12 +558,88 @@ fn coverage_gate(
         print!("{}", report.markdown());
         return Ok(report.passed());
     }
-    let report_file = report_file.context("pass --report FILE or --fuzz FILE")?;
-    let files = coverage::files(&read(report_file)?)
-        .with_context(|| format!("parse {} as llvm-cov's JSON export", report_file.display()))?;
-    let report = coverage::gate(&policy, &members, &files);
-    print!("{}", report.markdown());
+    if let Some(name) = counts
+        .list
+        .iter()
+        .find(|name| !members.iter().any(|member| member.name == **name))
+    {
+        bail!("`{name}` is not a workspace member");
+    }
+    let measured = coverage::counted::measured(counts.lcov, counts.measured_in, &root)?;
+    let files = coverage::counted::count_all(&members, &measured)?;
+    let report = coverage::gate(&policy, &members, &files.counted);
+    print!("{}", report.markdown(&root));
+    for name in counts.list {
+        print!(
+            "{}",
+            coverage::missed_lines(name, &members, &files.counted, &root)
+        );
+    }
     Ok(report.passed())
+}
+
+fn policy_path(root: &Path) -> PathBuf {
+    root.join("xtask").join("coverage.toml")
+}
+
+/// The policy in `file`; none, its mistakes printed, when it has any.
+fn coverage_policy(file: &Path, members: &[coverage::Member]) -> Result<Option<coverage::Policy>> {
+    let policy = coverage::Policy::parse(&read(file)?)
+        .with_context(|| format!("parse {}", file.display()))?;
+    let errors = coverage::check_policy(&policy, members);
+    if errors.is_empty() {
+        return Ok(Some(policy));
+    }
+    for error in &errors {
+        eprintln!("error: {error}");
+    }
+    eprintln!(
+        "coverage: {} error(s) in the policy ({})",
+        errors.len(),
+        file.display()
+    );
+    Ok(None)
+}
+
+/// `coverage new`: the lines the working tree adds to `base`, against the counts.
+fn coverage_new(lcov: &[PathBuf], base: &str, measured_in: Option<&Path>) -> Result<bool> {
+    let (root, members) = workspace(None)?;
+    let Some(policy) = coverage_policy(&policy_path(&root), &members)? else {
+        return Ok(false);
+    };
+    let measured = coverage::counted::measured(lcov, measured_in, &root)?;
+    let files = coverage::counted::count_all(&members, &measured)?;
+    let added = coverage::added::added_since(&root, base)?;
+    // Another machine's clock and checkout say nothing of this one's files.
+    if measured_in.is_none() {
+        coverage::added::not_edited_since(&added, lcov)?;
+    }
+    let found = coverage::added::judge(&members, &policy.ghosts(), &added, &files);
+    print!("{}", found.text(&root));
+    Ok(found.passed())
+}
+
+/// `coverage reasons`: their form, and each crate's number against its budget.
+fn coverage_reasons(lower: bool) -> Result<bool> {
+    let (root, members) = workspace(None)?;
+    let policy_file = policy_path(&root);
+    let Some(mut policy) = coverage_policy(&policy_file, &members)? else {
+        return Ok(false);
+    };
+    let found = coverage::counted::all_reasons(&members, &root.join("src").join("opentide"))?;
+    if lower {
+        let text = xtask_verus::reasons::lower(&read(&policy_file)?, "[reasons]", &found.counts);
+        std::fs::write(&policy_file, &text)
+            .with_context(|| format!("write {}", policy_file.display()))?;
+        policy = coverage::Policy::parse(&text)
+            .with_context(|| format!("parse {}", policy_file.display()))?;
+    }
+    let checked = coverage::counted::check(&found, &policy.reasons, &root);
+    for error in &checked.errors {
+        eprintln!("error: {error}");
+    }
+    println!("coverage reasons: {}", checked.summary);
+    Ok(checked.errors.is_empty())
 }
 
 /// The workspace's root and members, from `cargo metadata` or a file.

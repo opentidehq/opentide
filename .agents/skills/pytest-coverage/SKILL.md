@@ -1,13 +1,13 @@
 ---
 name: pytest-coverage
-description: Find and close coverage gaps in opentide with pytest-cov — the 85% gate on Python 3.14, the omit list, sysmon, and writing tests for the uncovered lines that matter. Use when the coverage gate fails, after adding code, or when asked to raise coverage.
+description: Find and close coverage gaps in opentide with pytest-cov — the 100% gate on Python 3.14, the reason a statement that cannot run gives, sysmon, and writing tests that check what they run. Use when the coverage gate fails or after adding code.
 ---
 
 # Coverage — opentide
 
 ## The gate
 
-- `[tool.coverage.report] fail_under = 85.0` in `pyproject.toml`, enforced in CI on the
+- `[tool.coverage.report] fail_under = 100` in `pyproject.toml`, enforced in CI on the
   **Python 3.14** test cell only (`COVERAGE_PYTHON` in `ci.yml`) and locally by
   `scripts/ci-local.sh --full`.
 - `[tool.coverage.run]` measures all of `src/opentide`, nothing omitted. The gate covers what the package
@@ -24,16 +24,21 @@ uv run pytest tests/test_sdk -n 4 --cov=opentide --cov-report=term-missing:skip-
 
 ## Policy
 
-- Cover the lines your change adds; the target is behaviour, not 100%. A test that only
-  executes a line without asserting its effect does not count.
-- Never lower `fail_under`, widen `omit`, or add `# pragma: no cover` to testable code to get
-  green. `pragma: no cover` is for `TYPE_CHECKING` blocks and unreachable guards only.
+- Every statement is run by a test, is deleted, or says beside it why it cannot run. The rule, the three
+  causes and what to try first: [`test-strength.md`](../../../docs/internal/test-strength.md#coverage).
+- A reason is a comment on a line of its own above the statement:
+  `# uncovered(machine): <reason>`. It excuses that line, or the whole block the line opens.
+  `# pragma: no cover` excuses nothing. A new reason raises `python` in `[reasons]` of
+  `xtask/coverage.toml`, which `cargo xtask coverage reasons` checks.
+- A test that only executes a line without asserting its effect does not count. Break the line and see
+  the test fail.
+- Never lower `fail_under`, set `omit` or add to `exclude_lines` to get green.
 - Prefer one test per behaviour over one per line; see
   [`python-testing-patterns`](../python-testing-patterns/SKILL.md).
 
 ## Upstream technique: annotated reports
 
-Use annotated reports to see exactly which lines are uncovered; the policy above decides which of them matter.
+Use annotated reports to see exactly which lines are uncovered.
 
 Generate a coverage report with:
 

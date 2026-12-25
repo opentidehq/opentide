@@ -1,5 +1,4 @@
-//! `cargo xtask check-toml-values`, `check-languages` and `coverage fuzz` / `gaps` end to end, on
-//! scratch repositories and a stand-in for `cargo llvm-cov`: what each prints, what it writes
+//! `cargo xtask check-toml-values`, `check-languages` and `coverage` end to end, on scratch repositories and a stand-in for `cargo llvm-cov`: what each prints, what it writes
 //! and its exit status (0 passed, 1 failed, 2 could not run).
 
 #![cfg(unix)]
@@ -371,4 +370,304 @@ fn coverage_gaps_lists_what_the_suite_reaches_and_the_replay_does_not() {
         stdout.contains("| `crates/kql/src/lib.rs` | 1 | 5 | 4 |"),
         "{stdout}"
     );
+}
+
+/// `src/lib.rs` of the measured crate: line 3 is behind a reason, line 5 is not.
+const MEASURED: &str = "pub fn f(x: u8) -> u8 {
+    // uncovered(unreachable): the caller refuses all but 1
+    if x == 0 { return 9; }
+    if x == 2 {
+        return 8;
+    }
+    x
+}
+";
+
+/// A git repository with the one crate `measured`, at its first commit, and its LCOV report.
+fn measured_repository(name: &str) -> PathBuf {
+    let repo = scratch(name);
+    write(
+        &repo.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/measured\"]\nresolver = \"3\"\n",
+    );
+    write(
+        &repo.join("crates/measured/Cargo.toml"),
+        "[package]\nname = \"measured\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    );
+    write(&repo.join("crates/measured/src/lib.rs"), "");
+    write(&repo.join("src/opentide/__init__.py"), "x = 1\n");
+    write(
+        &repo.join("xtask/coverage.toml"),
+        "[floor]\nmeasured = 80\n\n[reasons]\nmeasured = 1\n",
+    );
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "base"]);
+    write(&repo.join("crates/measured/src/lib.rs"), MEASURED);
+    write(
+        &repo.join("lcov.info"),
+        "SF:/ci/crates/measured/src/lib.rs\nDA:1,1\nDA:3,0\nDA:4,1\nDA:5,0\nDA:6,1\nDA:7,1\nend_of_record\n",
+    );
+    repo
+}
+
+fn git(repo: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        // A git hook running the tests exports these: they win over `-C`.
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}: {}", text(&output));
+}
+
+const COUNTS: [&str; 4] = ["--lcov", "lcov.info", "--measured-in", "/ci"];
+
+#[test]
+fn coverage_gate_holds_a_crate_to_its_floor() {
+    let repo = measured_repository("gate");
+    let gate = || {
+        let mut command = xtask(&repo, &["coverage", "gate"]);
+        command.args(COUNTS).output().unwrap()
+    };
+    let output = gate();
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let row = "| `measured` | 5 | 3 | 1 | 1 | 80.00% | 80% | pass |";
+    assert!(text(&output).contains(row), "{}", text(&output));
+    assert!(
+        !text(&output).contains("that no test runs"),
+        "{}",
+        text(&output)
+    );
+
+    let list = |name: &str| {
+        let mut command = xtask(&repo, &["coverage", "gate", "--list", name]);
+        command.args(COUNTS).output().unwrap()
+    };
+    let output = list("measured");
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(
+        String::from_utf8_lossy(&output.stdout).ends_with(
+            "\n## Lines of `measured` that no test runs\n\n- crates/measured/src/lib.rs: 5\n"
+        ),
+        "{}",
+        text(&output)
+    );
+    let output = list("gone");
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+
+    write(
+        &repo.join("xtask/coverage.toml"),
+        "[floor]\nmeasured = 81\n",
+    );
+    let output = gate();
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    let error = "error: `measured` is below its floor of 81%: 1 of its lines";
+    assert!(text(&output).contains(error), "{}", text(&output));
+
+    write(&repo.join("xtask/coverage.toml"), "[floor]\ngone = 81\n");
+    let output = gate();
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains("coverage: 1 error(s) in the policy"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn coverage_new_fails_on_an_added_line_no_test_runs() {
+    let repo = measured_repository("new");
+    let new = |base: &str| {
+        let mut command = xtask(&repo, &["coverage", "new", "--base", base]);
+        command.args(COUNTS).output().unwrap()
+    };
+    let output = new("HEAD");
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    let said = text(&output);
+    assert!(
+        said.contains(
+            "coverage new: 5 added lines of code: 3 ran in a test, 1 have a reason, 1 have \
+             neither\nerror: crates/measured/src/lib.rs: no test runs line 5\n"
+        ),
+        "{said}"
+    );
+
+    // Committed, and only indented and moved since: nothing is new.
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "measured"]);
+    write(
+        &repo.join("crates/measured/src/lib.rs"),
+        &MEASURED.replace("        return 8", "            return 8"),
+    );
+    let output = new("HEAD");
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(text(&output).contains("0 added lines"), "{}", text(&output));
+
+    // A file git does not track yet is new in whole, and so is one that no `mod` declares.
+    let orphan = repo.join("crates/measured/src/é more.rs");
+    write(&orphan, "struct A;\n");
+    let output = new("HEAD");
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(
+        text(&output).contains("note: no line of crates/measured/src/é more.rs was measured"),
+        "{}",
+        text(&output)
+    );
+    write(&orphan, "fn f() {}\n");
+    let output = new("HEAD");
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains("error: crates/measured/src/é more.rs has functions"),
+        "{}",
+        text(&output)
+    );
+    std::fs::remove_file(&orphan).unwrap();
+
+    let output = new("no-such-revision");
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("git diff no-such-revision: "),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn coverage_new_finds_each_files_lines_whatever_git_is_set_to() {
+    let repo = measured_repository("git-settings");
+    // Two hunks a line apart in the first file, a NUL byte and a move in the second.
+    let first = repo.join("crates/measured/src/a.rs");
+    write(&first, "a\nb\nc\n");
+    write(&repo.join("crates/measured/src/old.rs"), "x\ny\nz\nv\nw\n");
+    write(
+        &repo.join(".gitattributes"),
+        "crates/measured/src/lib.rs -diff\n",
+    );
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "measured"]);
+    write(&first, "a1\nb\nc1\n");
+    std::fs::rename(
+        repo.join("crates/measured/src/old.rs"),
+        repo.join("crates/measured/src/new.rs"),
+    )
+    .unwrap();
+    git(&repo, &["add", "."]);
+    write(
+        &repo.join("crates/measured/src/lib.rs"),
+        &MEASURED.replace("return 8", "return \"\0\".len() as u8"),
+    );
+    git(&repo, &["config", "diff.interHunkContext", "5"]);
+    git(&repo, &["config", "diff.noprefix", "true"]);
+    git(&repo, &["config", "diff.renames", "false"]);
+    git(&repo, &["config", "diff.external", "false"]);
+    let mut command = xtask(&repo, &["coverage", "new", "--base", "HEAD"]);
+    command.args(COUNTS).env("GIT_DIFF_OPTS", "-u3");
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    let said = text(&output);
+    assert!(
+        said.contains(
+            "coverage new: 1 added lines of code: 0 ran in a test, 0 have a reason, 1 have \
+             neither\nnote: no line of crates/measured/src/a.rs was measured: it has no function, \
+             or none compiled here\nerror: crates/measured/src/lib.rs: no test runs line 5\n"
+        ),
+        "{said}"
+    );
+}
+
+#[test]
+fn coverage_new_refuses_counts_older_than_the_code() {
+    let repo = measured_repository("stale");
+    let lcov = repo.join("lcov.info");
+    let here = std::fs::read_to_string(&lcov)
+        .unwrap()
+        .replace("/ci", &repo.canonicalize().unwrap().to_string_lossy());
+    write(&lcov, &here);
+    let source = std::fs::File::options()
+        .append(true)
+        .open(repo.join("crates/measured/src/lib.rs"))
+        .unwrap();
+    let counted = std::fs::metadata(&lcov).unwrap().modified().unwrap();
+    let second = std::time::Duration::from_secs(1);
+    let new = || {
+        let mut command = xtask(&repo, &["coverage", "new", "--base", "HEAD"]);
+        command.args(["--lcov", "lcov.info"]).output().unwrap()
+    };
+    source.set_modified(counted + second).unwrap();
+    let output = new();
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("lcov.info: run the tests again"),
+        "{}",
+        text(&output)
+    );
+    source.set_modified(counted - second).unwrap();
+    let output = new();
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains("no test runs line 5"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn coverage_new_and_reasons_judge_nothing_by_a_policy_with_a_mistake() {
+    let repo = measured_repository("policy");
+    write(&repo.join("xtask/coverage.toml"), "[floor]\ngone = 81\n");
+    let mut new = xtask(&repo, &["coverage", "new", "--base", "HEAD"]);
+    new.args(COUNTS);
+    for mut command in [new, xtask(&repo, &["coverage", "reasons"])] {
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+        assert!(output.stdout.is_empty(), "{}", text(&output));
+        assert!(
+            text(&output).contains("coverage: 1 error(s) in the policy"),
+            "{}",
+            text(&output)
+        );
+    }
+}
+
+#[test]
+fn coverage_reasons_holds_the_number_and_lowers_it_on_request() {
+    let repo = measured_repository("reasons");
+    let policy = repo.join("xtask/coverage.toml");
+    let reasons = |more: &[&str]| {
+        let mut command = xtask(&repo, &["coverage", "reasons"]);
+        command.args(more).output().unwrap()
+    };
+    let output = reasons(&[]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "coverage reasons: 1 reasons why code cannot run (1 unreachable)\n"
+    );
+
+    write(
+        &policy,
+        "[floor]\nmeasured = 80\n\n[reasons]\nmeasured = 3\n",
+    );
+    let output = reasons(&[]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(text(&output).contains("lower it"), "{}", text(&output));
+    let output = reasons(&["--lower"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert_eq!(
+        std::fs::read_to_string(&policy).unwrap(),
+        "[floor]\nmeasured = 80\n\n[reasons]\nmeasured = 1\n"
+    );
+
+    // It never raises one.
+    write(&policy, "");
+    let output = reasons(&["--lower"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert_eq!(std::fs::read_to_string(&policy).unwrap(), "");
 }

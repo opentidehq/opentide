@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import BaseModel
 from tests.corpus_support import materialise_corpus
 
 from opentide import plugins
@@ -595,10 +596,100 @@ def test_entry_points_that_cannot_be_plugins_are_reported(
         "Metadata-Version: 2.1\nName: bad-plugins\nVersion: 0.1\n", encoding="utf-8"
     )
     info.joinpath("entry_points.txt").write_text(
-        "[opentide.platforms]\nBad-Name = json:loads\nmissing = no_such_module:Plugin\n",
+        "[opentide.platforms]\nBad-Name = json:loads\nmissing = no_such_module:Plugin\n"
+        "splunk = json:loads\n",
         encoding="utf-8",
     )
     monkeypatch.syspath_prepend(str(tmp_path))
     found = {entry["id"]: entry for entry in plugins._discover()}
     assert "lower case letters" in found["Bad-Name"]["error"]
     assert found["missing"]["error"].startswith("ModuleNotFoundError")
+    # A built-in platform's name is not a plugin's to take.
+    assert "splunk" not in found
+
+
+@pytest.mark.parametrize(
+    ("method", "request_text"),
+    [
+        ("deploy", json.dumps({"rule_id": "r", "operation": "create", "body": {}})),
+        ("validate_query", _QUERY),
+        ("run_query", _QUERY),
+    ],
+)
+def test_what_a_plugin_does_not_support_is_a_failure_not_an_empty_answer(
+    method: str, request_text: str
+) -> None:
+    answer = json.loads(plugins._invoke(plugins.PlatformPlugin(), method, _TENANT, request_text))
+    assert answer["error"]["kind"] == "failed"
+    assert answer["error"]["message"].startswith("NotImplementedError")
+
+
+def test_a_deploy_answers_with_the_platforms_id_and_reads_the_stored_one() -> None:
+    received: list[plugins.DeployRequest] = []
+
+    class Deploying(plugins.PlatformPlugin):
+        def deploy(
+            self, tenant: plugins.Tenant, request: plugins.DeployRequest
+        ) -> plugins.DeployResult:
+            received.append(request)
+            return plugins.DeployResult(remote_id="acme-1", operation="update")
+
+    body = {"rule": {"name": "x"}, "remote_id": "acme-1"}
+    request = json.dumps({"rule_id": "r", "operation": "update", "body": body})
+    answer = json.loads(plugins._invoke(Deploying(), "deploy", _TENANT, request))
+    assert answer == {"ok": {"remote_id": "acme-1", "operation": "update"}}
+    # The stored id is the request's own field, not part of the body.
+    assert received == [
+        plugins.DeployRequest("r", "update", {"rule": {"name": "x"}}, remote_id="acme-1")
+    ]
+
+
+class _Block(BaseModel):
+    index: str
+    interval: int = 5
+
+
+class _Checked(plugins.PlatformPlugin):
+    configuration_model = _Block
+
+
+def test_a_configuration_model_reports_each_error_where_it_is() -> None:
+    checked = _Checked()
+    assert checked.check_configuration({"index": "main"}) == []
+    answer = json.loads(
+        plugins._invoke(checked, "check_configuration", json.dumps({"interval": "often"}))
+    )
+    findings = answer["ok"]["findings"]
+    assert [finding["path"] for finding in findings] == [["index"], ["interval"]]
+    assert findings[0] == {"path": ["index"], "message": "Field required", "warning": False}
+
+
+def test_a_configuration_model_without_pydantic_names_the_extra_to_install(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "pydantic", None)
+    with pytest.raises(ImportError, match=r"pip install 'opentide\[plugins\]'") as raised:
+        _Checked().check_configuration({"index": "main"})
+    assert plugins._is_pydantic_missing(raised.value)
+
+
+def test_a_live_check_that_is_not_one_is_reported() -> None:
+    class Wrong(plugins.PlatformPlugin):
+        def validate_query(self, tenant: plugins.Tenant, request: plugins.QueryRequest) -> Any:
+            return True
+
+    answer = json.loads(plugins._invoke(Wrong(), "validate_query", _TENANT, _QUERY))
+    assert answer["error"]["message"] == "TypeError: validate_query returned bool, not LiveCheck"
+
+
+def test_a_query_the_tenant_refuses_crosses_with_the_tenants_detail() -> None:
+    class Refusing(plugins.PlatformPlugin):
+        def run_query(
+            self, tenant: plugins.Tenant, request: plugins.QueryRequest
+        ) -> plugins.QueryResult:
+            raise plugins.PlatformRefused("bad query", "unknown field x")
+
+    answer = json.loads(plugins._invoke(Refusing(), "run_query", _TENANT, _QUERY))
+    assert answer == {
+        "error": {"kind": "refused", "message": "bad query", "detail": "unknown field x"}
+    }

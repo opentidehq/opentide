@@ -1,12 +1,13 @@
-//! `cargo xtask fuzz-floors`: the fuzz floors only rise (#2891, epic #2759).
+//! `cargo xtask fuzz-floors`: the fuzz floors only rise (#2891, epic #2759), and so do the
+//! coverage floors (#5255).
 //!
-//! Two tables hold a floor: `xtask/coverage.toml`'s `[fuzz.floor]` (each crate's reach, in
-//! percent) and `xtask/fuzz.toml`'s `floor_inputs` (the inputs a run of a target should run,
+//! Three tables hold a floor: `xtask/coverage.toml`'s `[fuzz.floor]` (each crate's reach, in
+//! percent) and `[floor]` (each crate's line coverage, 100 without an entry), and `xtask/fuzz.toml`'s `floor_inputs` (the inputs a run of a target should run,
 //! from its class or its own entry). The PR gate runs this against the base branch's copies and
 //! fails when a floor falls, or when one goes without the thing it belongs to going too (a crate's
 //! reach floor without the crate, a target's floor without the target) or loosens `[fuzz] ratchet`,
 //! the points a crate's reach may fall a night, which is the same as a lower floor. A change that lowers one
-//! on purpose carries the label [`LABEL`] and a line [`REASON_PREFIX`] with the reason in its body.
+//! on purpose carries the label [`LABEL`] and a line with the reason in its body ([`FUZZ`], [`LINES`]).
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -14,11 +15,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
 
-/// The label of a pull request that lowers a floor on purpose.
+/// The label of a pull request that lowers a floor on purpose, of either kind: ci.yml runs again
+/// for the labels it knows, so a second one would be a change there too.
 pub const LABEL: &str = "fuzz-floor-lowered";
 
-/// The start of the line of the body that gives the reason (any case).
-pub const REASON_PREFIX: &str = "fuzz floor lowered:";
+/// The start of the line of the body that gives the reason for a lower fuzz floor or a larger
+/// ratchet (any case).
+pub const FUZZ: &str = "fuzz floor lowered:";
+
+/// The same for a line-coverage floor: code that moved from one crate to another, say.
+pub const LINES: &str = "coverage floor lowered:";
 
 /// The fewest characters a reason has, after the prefix.
 const MIN_REASON: usize = 10;
@@ -26,6 +32,8 @@ const MIN_REASON: usize = 10;
 /// `xtask/coverage.toml`, as far as the floors.
 #[derive(Debug, Default, Deserialize)]
 struct CoverageFile {
+    /// None in a revision from before the table (#5255).
+    floor: Option<BTreeMap<String, u64>>,
     #[serde(default)]
     fuzz: CoverageFuzz,
 }
@@ -60,6 +68,9 @@ struct TargetEntry {
 /// Every floor of a revision, and what each belongs to.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Floors {
+    /// Each crate's line-coverage floor, in percent, where it is not 100; none when the revision
+    /// has no such table.
+    pub lines: Option<BTreeMap<String, u64>>,
     /// Each crate's reach floor, in percent.
     pub reach: BTreeMap<String, u64>,
     /// The points a crate's reach may fall below the previous night's (`[fuzz] ratchet`).
@@ -78,6 +89,7 @@ pub fn read(coverage: &str, fuzz: &str) -> Result<Floors> {
     let coverage: CoverageFile = toml::from_str(coverage).context("parse xtask/coverage.toml")?;
     let fuzz: FuzzFile = toml::from_str(fuzz).context("parse xtask/fuzz.toml")?;
     let mut floors = Floors {
+        lines: coverage.floor,
         reach: coverage.fuzz.floor,
         ratchet: coverage.fuzz.ratchet,
         ..Floors::default()
@@ -103,6 +115,8 @@ pub struct Lowered {
     pub head: Option<u64>,
     /// A tolerance that grew (the `ratchet`): `head` is above `base`, which lowers the gate.
     pub looser: bool,
+    /// The start of the line that allows it: [`FUZZ`] or [`LINES`].
+    pub prefix: &'static str,
 }
 
 impl std::fmt::Display for Lowered {
@@ -132,6 +146,7 @@ pub fn lowered(base: &Floors, head: &Floors, crate_exists: impl Fn(&str) -> bool
                 base: was,
                 head: now.copied(),
                 looser: false,
+                prefix: FUZZ,
             }),
         }
     }
@@ -144,6 +159,7 @@ pub fn lowered(base: &Floors, head: &Floors, crate_exists: impl Fn(&str) -> bool
                 base: was,
                 head: now.copied(),
                 looser: false,
+                prefix: FUZZ,
             }),
         }
     }
@@ -157,25 +173,42 @@ pub fn lowered(base: &Floors, head: &Floors, crate_exists: impl Fn(&str) -> bool
             base: was,
             head: head.ratchet,
             looser: true,
+            prefix: FUZZ,
         });
+    }
+    if let Some(was) = &base.lines {
+        // Without an entry a crate is held to 100, a new one too.
+        let now = head.lines.clone().unwrap_or_default();
+        for (name, &percent) in &now {
+            let was = was.get(name).copied().unwrap_or(100);
+            if percent < was {
+                found.push(Lowered {
+                    what: format!("coverage {name}"),
+                    base: was,
+                    head: Some(percent),
+                    looser: false,
+                    prefix: LINES,
+                });
+            }
+        }
     }
     found
 }
 
 /// The reason a pull request gives for lowering a floor, when it may: it carries [`LABEL`]
-/// (`labels` is a JSON list of names) and a line of `body` starts with [`REASON_PREFIX`] and
+/// (`labels` is a JSON list of names) and a line of `body` starts with `prefix` and
 /// says why in at least ten characters.
 #[must_use]
-pub fn waiver(labels: &str, body: &str) -> Option<String> {
+pub fn waiver(prefix: &str, labels: &str, body: &str) -> Option<String> {
     let names: Vec<String> = serde_json::from_str(labels).unwrap_or_default();
     if !names.iter().any(|name| name == LABEL) {
         return None;
     }
     body.lines().find_map(|line| {
         let line = line.trim();
-        let head = line.get(..REASON_PREFIX.len())?;
-        let reason = line.get(REASON_PREFIX.len()..)?.trim();
-        (head.eq_ignore_ascii_case(REASON_PREFIX) && reason.chars().count() >= MIN_REASON)
+        let head = line.get(..prefix.len())?;
+        let reason = line.get(prefix.len()..)?.trim();
+        (head.eq_ignore_ascii_case(prefix) && reason.chars().count() >= MIN_REASON)
             .then(|| reason.to_string())
     })
 }
@@ -238,16 +271,23 @@ fn run_in(root: &Path, base: &str, labels: &str, body: &str) -> Result<bool> {
     for floor in &found {
         println!("fuzz floors: lowered: {floor}");
     }
-    if let Some(reason) = waiver(labels, body) {
-        println!("fuzz floors: allowed by the `{LABEL}` label: {reason}");
-        return Ok(true);
+    let mut passed = true;
+    for prefix in [FUZZ, LINES] {
+        if !found.iter().any(|floor| floor.prefix == prefix) {
+            continue;
+        }
+        if let Some(reason) = waiver(prefix, labels, body) {
+            println!("fuzz floors: allowed by the `{LABEL}` label: {reason}");
+        } else {
+            passed = false;
+            eprintln!(
+                "floors only rise: raise what they measure instead, or label the pull request \
+                 `{LABEL}` and give the reason in a line of its description that starts with \
+                 `{prefix}`"
+            );
+        }
     }
-    eprintln!(
-        "fuzz floors only rise: raise the reach or the speed instead, or label the pull request \
-         `{LABEL}` and give the reason in a line of its description that starts with \
-         `Fuzz floor lowered:`"
-    );
-    Ok(false)
+    Ok(passed)
 }
 
 #[cfg(test)]
@@ -295,7 +335,8 @@ mod tests {
                 what: "reach opentide-kql".into(),
                 base: 45,
                 head: Some(44),
-                looser: false
+                looser: false,
+                prefix: super::FUZZ,
             }]
         );
         let removed = floors(&COVERAGE.replace("opentide-kql = 45\n", ""), FUZZ);
@@ -371,22 +412,30 @@ mod tests {
         let labels = r#"["bug","fuzz-floor-lowered"]"#;
         let body = "Some text\nFuzz floor lowered: datadog's parser is rewritten, rate halves\n";
         assert_eq!(
-            waiver(labels, body).as_deref(),
+            waiver(super::FUZZ, labels, body).as_deref(),
             Some("datadog's parser is rewritten, rate halves")
         );
-        assert_eq!(waiver(r#"["bug"]"#, body), None, "no label");
-        assert_eq!(waiver(labels, "no reason here"), None, "no reason");
+        assert_eq!(waiver(super::FUZZ, r#"["bug"]"#, body), None, "no label");
         assert_eq!(
-            waiver(labels, "fuzz floor lowered: ok"),
+            waiver(super::FUZZ, labels, "no reason here"),
+            None,
+            "no reason"
+        );
+        assert_eq!(
+            waiver(super::FUZZ, labels, "fuzz floor lowered: ok"),
             None,
             "a reason too short"
         );
         assert_eq!(
-            waiver(labels, "Fuzz floor lowered:   \n"),
+            waiver(super::FUZZ, labels, "Fuzz floor lowered:   \n"),
             None,
             "an empty reason"
         );
-        assert_eq!(waiver("not json", body), None, "labels that do not parse");
+        assert_eq!(
+            waiver(super::FUZZ, "not json", body),
+            None,
+            "labels that do not parse"
+        );
     }
 
     /// A git repository whose one commit holds the given floors; returns it with the commit.
@@ -513,5 +562,62 @@ mod tests {
             got.targets.len(),
             "every target has a floor"
         );
+    }
+
+    #[test]
+    fn a_coverage_floor_that_fell_or_is_new_is_named_and_one_that_rose_or_went_is_not() {
+        let at = |text: &str| floors(text, "");
+        let base = at("[floor]\na = 80\nb = 90\n");
+        let named = |text: &str| {
+            lowered(&base, &at(text), |_| true)
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        };
+        let none: [&str; 0] = [];
+        assert_eq!(named("[floor]\na = 80\nb = 91\n"), none);
+        assert_eq!(
+            named("[floor]\na = 81\n"),
+            none,
+            "without an entry it is 100"
+        );
+        assert_eq!(named(""), none, "every crate is at 100");
+        assert_eq!(
+            named("[floor]\na = 79\nb = 90\nc = 99\n"),
+            ["coverage a: 80 -> 79", "coverage c: 100 -> 99"]
+        );
+        // The change that brings the table in lowers nothing.
+        let before = at("[fuzz]\nratchet = 2\n");
+        assert!(
+            !lowered(
+                &before,
+                &at("[fuzz]\nratchet = 2\n[floor]\na = 1\n"),
+                |_| true
+            )
+            .iter()
+            .any(|floor| floor.prefix == LINES)
+        );
+    }
+
+    #[test]
+    fn a_run_that_lowered_two_kinds_of_floor_needs_the_reason_of_each() {
+        let coverage = format!("[floor]\na = 80\n{COVERAGE}");
+        let repo = repo_with(&coverage, FUZZ);
+        let write = |text: String| {
+            std::fs::write(repo.path().join("xtask/coverage.toml"), text).unwrap();
+        };
+        let lines = coverage.replace("a = 80", "a = 79");
+        write(lines.clone());
+        let run = |labels: &str, body: &str| run_in(repo.path(), "HEAD", labels, body).unwrap();
+        let fuzz_reason = "Fuzz floor lowered: the target was rewritten";
+        let lines_reason = "Coverage floor lowered: its tested half moved to b";
+        let label = r#"["fuzz-floor-lowered"]"#;
+        assert!(!run(label, fuzz_reason));
+        assert!(!run("[]", lines_reason));
+        assert!(run(label, lines_reason));
+        write(lines.replace("= 45", "= 44"));
+        assert!(!run(label, lines_reason));
+        assert!(!run(label, fuzz_reason));
+        assert!(run(label, &format!("{lines_reason}\n{fuzz_reason}")));
     }
 }
