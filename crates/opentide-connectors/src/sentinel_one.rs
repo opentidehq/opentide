@@ -21,7 +21,7 @@ use opentide_workspace::state::delete::DeletePermit;
 use serde::Deserialize;
 use vstd::prelude::*;
 
-use self::deploy::{Cleaned, Staged, Unclean};
+use self::deploy::{Cleaned, Unclean};
 use self::listed::{Held, Place, Unlisted};
 use self::read::{RuleId, Shown};
 use crate::answer::Answer;
@@ -35,6 +35,7 @@ use crate::deploy::adopt::Codes;
 use crate::deploy::listed::Why;
 use crate::deploy::listing::Listings;
 use crate::deploy::members::id_text;
+use crate::deploy::ours::Staged;
 use crate::deploy::steps::{Ask, Rule};
 use crate::drift::path::{self, Segment};
 use crate::drift::{Difference, Kind, shown};

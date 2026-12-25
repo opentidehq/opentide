@@ -22,6 +22,7 @@ use opentide_compile::marker::is_uuid;
 use opentide_core::ids::shaped;
 #[cfg(verus_keep_ghost)]
 use opentide_spec::std_specs::trimmed;
+use opentide_workspace::state::delete::Clearance;
 #[cfg(verus_keep_ghost)]
 use opentide_workspace::state::delete::{Identity, may_delete};
 use vstd::prelude::*;
@@ -37,6 +38,21 @@ use super::steps::Rule;
 use super::steps::{Ask, Grounds, grounded};
 #[cfg(verus_keep_ghost)]
 use crate::connector::Operation;
+
+/// A staging copy to clean up: the fields of a
+/// [`StagedDelete`](crate::connector::StagedDelete), each as it is.
+#[verus_verify]
+#[derive(Debug)]
+pub(crate) struct Staged<'r> {
+    /// Its id on the tenant.
+    pub(crate) id: &'r str,
+    /// The rule it was deployed for.
+    pub(crate) uuid: &'r str,
+    /// Whether it must carry the rule's marker.
+    pub(crate) marked: bool,
+    /// What its delete is decided on.
+    pub(crate) clearance: Clearance,
+}
 
 /// The uuid a lookup of *rule* looks for in the markers, and whether it can:
 /// an adoption is decided by its marker alone, so only a UUID will do. A
@@ -205,7 +221,7 @@ pub(crate) open(crate) spec fn rightful<P: Place>(
         Target::Delete(permit) => ask.operation is Delete && {
             ||| recorded(ask, permit@) && may_delete(ask.clearance, permit@, Identity::Recorded)
             ||| may_delete(ask.clearance, permit@, Identity::Proven) && exists|seen: Seen<P>|
-                #[trigger]
+             #[trigger]
                 one_ours(ask, marker, at, seen, permit@)
         },
     }

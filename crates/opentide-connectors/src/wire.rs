@@ -273,6 +273,13 @@ pub(crate) fn is_json(body: &[u8]) -> bool {
     serde_json::from_slice::<Json>(body).is_ok()
 }
 
+/// *body* read as JSON; `None` when it is not JSON.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == json_of(body@))]
+pub(crate) fn parsed(body: &[u8]) -> Option<Json> {
+    serde_json::from_slice(body).ok()
+}
+
 /// Whether *status* is a success.
 #[verus_spec(r => ensures r == success(status))]
 #[expect(clippy::manual_range_contains, reason = "Verus reads the comparisons")]

@@ -754,13 +754,6 @@ fn settled(
     )
 }
 
-/// [`settle`] on a create the tenant did not confirm: *marked* are the ids a
-/// listing begun after it failed, and read whole, holds under its marker.
-pub(crate) fn settle_unconfirmed(marked: Vec<String>) -> Settled<std::convert::Infallible> {
-    let found = Ok(Listing::Complete(marked));
-    settle(Operation::Create, None, true, &[], found)
-}
-
 /// The rule's UUID, its marker: the request's own for a lookup, else the
 /// one `opentide deploy` gave it ([`DeployRequest::uuid`]).
 fn uuid(request: &DeployRequest) -> &str {
