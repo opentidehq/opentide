@@ -1753,6 +1753,32 @@ jobs:
 
   # --- The one required check -----------------------------------------------------------------
 
+  # A push that fails on development opens an issue, and one that passes closes it: a pull request
+  # leaves the slow tests and most packages to the push, so a break can show first there.
+  push-report:
+    name: Report
+    needs: gate
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/development' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Two reports at once would both look for the open issue before either files: one at a time. A
+    # third drops the second, whose push the third's outdates.
+    concurrency:
+      group: ci-push-report
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read # this run's jobs, and the newer pushes
+      issues: write # the one issue
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Open or close the issue of a red development
+        run: python3 scripts/ci/run_report.py --title "CI failure on development" --push
+
   # Passes when `changes` succeeded and every other job succeeded or was skipped, which `changes`
   # alone decides. Branch protection requires this name (.github/AGENTS.md, "Required checks").
   gate:

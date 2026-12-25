@@ -35,7 +35,8 @@ COMPOSITES = sorted((ROOT / ".github" / "actions").glob("*/action.yml"))
 #: permission is read, at the workflow or the job.
 WRITES = {
     ("ci.yml", "python"): {"checks", "code-quality"},  # test report, coverage upload
-    # The one issue of each scheduled workflow (scripts/ci/run_report.py).
+    # The one issue of development's pushes and of each scheduled workflow (run_report.py).
+    ("ci.yml", "push-report"): {"issues"},
     ("nightly.yml", "report"): {"issues"},
     ("mutants.yml", "run-report"): {"issues"},
     ("engine-fuzz.yml", "run-report"): {"issues"},
@@ -95,8 +96,8 @@ def ci_jobs() -> dict[str, Any]:
 
 
 #: Jobs that report beside `PR gate`, over its ten-minute budget: the instruction counts
-#: (`throughput`, a p90 of 12.8 min). Fuzzing and mutation testing run in the nightly only.
-OUTSIDE_THE_GATE: set[str] = {"throughput"}
+#: (`throughput`, a p90 of 12.8 min), and what follows a push's (`push-report`). Fuzzing and mutation testing run in the nightly only.
+OUTSIDE_THE_GATE: set[str] = {"throughput", "push-report"}
 
 
 #: The labels CI reads: `release` (scripts/ci/changes.py), `semver-breaking` (the two semver
@@ -610,6 +611,21 @@ def test_a_scheduled_workflow_ends_with_one_report_that_waits_for_every_job(name
         (triggers(load(WORKFLOWS / name))["workflow_dispatch"] or {}).get("inputs")
     )
     assert len({title for _, title in RUN_REPORTS.values()}) == len(RUN_REPORTS)
+
+
+def test_a_red_push_to_development_opens_an_issue() -> None:
+    """A pull request leaves the slow tests and most packages to the push (#5269, #5272)."""
+    job = ci_jobs()["push-report"]
+    assert job["needs"] == "gate"  # it waits for every job but `throughput`
+    # Whatever the gate said, and on no pull request: it can write issues.
+    assert job["if"] == (
+        "${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/development' }}"
+    )
+    assert job["permissions"] == {"contents": "read", "actions": "read", "issues": "write"}
+    [run] = [str(s["run"]) for s in job["steps"] if "run" in s]
+    title = "CI failure on development"
+    assert run == f'python3 scripts/ci/run_report.py --title "{title}" --push'
+    assert title not in {other for _, other in RUN_REPORTS.values()}
 
 
 def test_sundays_fuzzing_has_an_issue_no_nights_pass_closes() -> None:

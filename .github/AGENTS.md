@@ -48,12 +48,13 @@ skipped.
 The rules of the gate, which `tests/test_ci/` holds:
 
 1. **A pull request runs what it changed; a push runs everything.** What a filter leaves out is checked
-   by the push.
+   by the push. A red push to `development` opens the issue "CI failure on development" (`push-report`),
+   and a green one closes it.
 2. **The filter fails open.** A file marks its crate and every crate that depends on it. A path no rule
    knows marks everything, and so do the lock file, the toolchain, a workflow and `scripts/ci/`. The
    jobs of [the packages](#the-packages) alone ask more of a shared file.
 3. **One place decides.** Every path filter is in `changes.py` (`CHECKS`); no job diffs the tree.
-4. **`PR gate` needs every job but `throughput`.**
+4. **`PR gate` needs every job but `throughput`** and `push-report`, which follows it.
 5. **No mutation testing and no fuzzing on a pull request.**
 6. **A job is named for its group** (`Lint / …`, `Tests / …`, `API / …`, `Packages / …`) and stands in
    it in the file. A small check joins the job whose set-up it shares, as a step with its own filter
