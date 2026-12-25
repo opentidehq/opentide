@@ -7,12 +7,14 @@ exit: 1
 
 ━━━ stdout · json, 1 lines
 {
+  "allowed": [],
   "checks": [
     "filenames",
     "metadata",
     "recommended",
     "placeholders",
-    "queries"
+    "queries",
+    "rules"
   ],
   "command": "lint",
   "count": 0,

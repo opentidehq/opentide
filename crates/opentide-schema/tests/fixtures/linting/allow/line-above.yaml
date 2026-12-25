@@ -1,0 +1,4 @@
+techniques:
+  # opentide:allow technique_removed -- the coverage map is pinned to ATT&CK 17
+  - T1562.001
+  - T1562.004

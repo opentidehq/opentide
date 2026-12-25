@@ -137,6 +137,17 @@ def test_lint_reports_as_lint_json(ws: Workspace) -> None:
     assert report.exit_code in {0, 1}
 
 
+def test_lint_lists_what_a_comment_allows() -> None:
+    comment = "# opentide:allow filename_mismatch -- the wiki links to it"
+    text = f"name: Another name  {comment}\n"
+    ws = Workspace.from_files("/ws", {"objects/rules/example.yaml": text})
+    report = ws.lint(checks=["filenames", "rules"])
+    assert report.findings == []
+    assert [(found["code"], found["reason"]) for found in report.allowed] == [
+        ("filename_mismatch", "the wiki links to it")
+    ]
+
+
 def test_catalog_and_coverage(ws: Workspace, tide_corpus_repo: Path) -> None:
     catalogue = ws.catalog()
     assert {"objects", "edges", "signals"} <= catalogue.keys()

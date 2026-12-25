@@ -57,7 +57,7 @@ Document = dict[str, Any]
 ValidateCheck = Literal[
     "id-uniqueness", "uuid-format", "schema", "cve", "sharing-config", "configuration", "queries"
 ]
-LintCheckName = Literal["filenames", "metadata", "placeholders", "queries"]
+LintCheckName = Literal["filenames", "metadata", "recommended", "placeholders", "queries", "rules"]
 QueriesMode = Literal["error", "warn", "off"]
 StrategyName = Literal["PREVIEW", "RELEASE"]
 OperationName = Literal["create", "update", "disable", "delete"]
@@ -279,6 +279,8 @@ class LintReport:
     path: str
     checks: list[str]
     findings: list[Document]
+    #: The findings that a comment in the file allows, each with its ``reason``.
+    allowed: list[Document]
     #: ``completed``, ``issues`` or ``failed``.
     status: str
     message: str

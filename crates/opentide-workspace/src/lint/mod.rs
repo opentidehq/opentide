@@ -9,7 +9,9 @@
 //! marked as a placeholder
 //! (`placeholder`), and a YAML file in a subfolder of an object folder
 //! (`nested_object_file`). The queries check's findings come from the host
-//! ([`LintQueryCheck`], UC-2.5).
+//! ([`LintQueryCheck`], UC-2.5). The comments that allow a finding
+//! (`# opentide:allow`) take it out of the report ([`allow`]), and one that is
+//! wrong or unused is a finding of the `rules` check.
 //!
 //! `lint.toml` ([`opentide_schema::configuration::lint`]) enables the checks,
 //! sets the level of each code, for every object or for some, the recommended
@@ -26,6 +28,7 @@
 //! [`Severity::Info`]: the JSON says `info`, the frame says `note`. An
 //! `advisory` and a note never fail a run, `--strict` included.
 
+pub mod allow;
 mod expected;
 pub mod levels;
 pub mod plan;
@@ -34,6 +37,7 @@ pub mod stems;
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
+use opentide_schema::configuration::allow::{self as comments, Allow, Found};
 use opentide_schema::configuration::conditions::Object;
 use opentide_schema::configuration::level::{Level, fails};
 use opentide_schema::configuration::lint::{FilenameConfig, LintConfig};
@@ -54,6 +58,8 @@ use crate::validate::Selection;
 use crate::validate::annotate::Sources;
 use crate::validate::scope::Scope;
 
+pub use allow::AllowedFinding;
+use allow::Settled;
 use expected::{Claim, Stems};
 pub use levels::{Levels, TenantReach};
 pub use stems::{
@@ -184,10 +190,13 @@ pub mod codes {
     pub const PLACEHOLDER: &str = "placeholder";
     /// A YAML file in a subfolder of an object folder.
     pub const NESTED: &str = "nested_object_file";
+    pub use opentide_schema::configuration::codes::{
+        ALLOW_CODE_UNKNOWN, ALLOW_REASON_MISSING, ALLOW_UNUSED,
+    };
 }
 
 /// Every code a lint rule reports (`LINT_CODES.values()`).
-pub const LINT_CODES: [&str; 9] = [
+pub const LINT_CODES: [&str; 12] = [
     codes::PARSE,
     codes::NAME,
     codes::FILENAME,
@@ -197,6 +206,17 @@ pub const LINT_CODES: [&str; 9] = [
     codes::RECOMMENDED,
     codes::PLACEHOLDER,
     codes::NESTED,
+    codes::ALLOW_REASON_MISSING,
+    codes::ALLOW_CODE_UNKNOWN,
+    codes::ALLOW_UNUSED,
+];
+
+/// The codes of [`LINT_CODES`] that the editor shows ([`lint_file`]).
+pub const EDITOR_CODES: [&str; 4] = [
+    codes::FILENAME,
+    codes::METADATA,
+    codes::REVIEWED_BEFORE_MODIFIED,
+    codes::RECOMMENDED,
 ];
 
 /// The step a placeholder finding suggests.
@@ -223,19 +243,23 @@ pub enum LintCheck {
     Placeholders,
     /// The query engines' style findings (the host's, UC-2.5).
     Queries,
+    /// What the file says outside its query: its allow comments.
+    Rules,
 }
 
 impl LintCheck {
     /// Every check, in the order `lint.toml` lists them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Filenames,
         Self::Metadata,
         Self::Recommended,
         Self::Placeholders,
         Self::Queries,
+        Self::Rules,
     ];
 
     /// Its name.
+    // unproved(no-decision): one name for each check
     pub const fn name(self) -> &'static str {
         match self {
             Self::Filenames => "filenames",
@@ -243,6 +267,7 @@ impl LintCheck {
             Self::Recommended => "recommended",
             Self::Placeholders => "placeholders",
             Self::Queries => "queries",
+            Self::Rules => "rules",
         }
     }
 
@@ -340,6 +365,15 @@ pub trait LintQueryCheck: Sync {
         self.check(file, relative, uuid, text)
     }
 
+    /// Whether the engine finds an error in the object in `file`, whose text is
+    /// `text`: `validate` reports it, and most lints do not judge a query that
+    /// has one, so an allow comment there is not called unused. The default
+    /// says that it finds none.
+    fn rejects(&self, file: &Path, text: &str) -> bool {
+        let _ = (file, text);
+        false
+    }
+
     /// The findings of a query file `--file` named ([`LintOptions::query_files`]:
     /// a `.datadog` search, #3416), its text `text`, its path as shown
     /// `relative`: the query's warnings and notes, as lint findings of the
@@ -428,6 +462,9 @@ pub struct LintFinding {
     pub level_from: String,
     /// What the lint took for granted, as sentences.
     pub assumes: Vec<String>,
+    /// Whether an allow comment may accept it: not where `lint.toml` says
+    /// `allow = false`.
+    pub allow: bool,
     /// The finding as a diagnostic: what a frame, SARIF and a CI annotation
     /// show (its message may be the parser's, where the JSON keeps lint's).
     pub diagnostic: Diagnostic,
@@ -539,6 +576,7 @@ impl LintFinding {
             group: group_of(&diagnostic.code),
             level_from: DEFAULT_LEVEL.to_owned(),
             assumes: Vec::new(),
+            allow: true,
             entry,
             diagnostic,
         }
@@ -630,6 +668,8 @@ pub struct LintSummary {
     pub notes: usize,
     /// Files `--fix` renamed.
     pub fixed: usize,
+    /// Findings that a comment allows: none of the counts above has them.
+    pub allowed: usize,
 }
 
 /// Something a run could not judge, so that silence is not taken for a pass.
@@ -657,6 +697,8 @@ pub struct LintReport {
     pub checks: Vec<LintCheck>,
     /// Every finding, in the order the checks found them.
     pub findings: Vec<LintFinding>,
+    /// The findings that a comment allows, each with its reason.
+    pub allowed: Vec<AllowedFinding>,
     /// What could not be judged.
     pub skipped: Vec<Skipped>,
     /// How many `--fix` fixed.
@@ -688,8 +730,8 @@ pub struct LintReport {
 
 impl LintReport {
     /// The command's own keys of `lint --json`, in order: `path`, `checks`,
-    /// `findings`, `count`, `fixed`, `skipped`, then `unmatched` and `scope`
-    /// when set.
+    /// `findings`, `count`, `fixed`, `allowed`, `skipped`, then `unmatched` and
+    /// `scope` when set.
     /// The envelope (`ok`, `status`, `message`, `summary`, ...) is the CLI's.
     // unproved(pending #5360)
     pub fn payload(&self) -> IndexMap<&'static str, Json> {
@@ -705,6 +747,7 @@ impl LintReport {
         );
         out.insert("count", json!(self.findings.len()));
         out.insert("fixed", json!(self.fixed));
+        out.insert("allowed", json!(self.allowed));
         out.insert("skipped", json!(self.skipped));
         if !self.unmatched.is_empty() {
             out.insert("unmatched", json!(self.unmatched));
@@ -721,6 +764,7 @@ impl LintReport {
             path: path.to_path_buf(),
             checks,
             findings: Vec::new(),
+            allowed: Vec::new(),
             skipped: Vec::new(),
             fixed: 0,
             status: LintStatus::Failed,
@@ -767,6 +811,11 @@ struct Record {
     parse_position: Option<(usize, usize)>,
     key_lines: IndexMap<String, usize>,
     placeholders: Vec<Marked>,
+    /// Its allow comments.
+    comments: Vec<Allow>,
+    /// Whether it is in a subfolder of an object folder, where only
+    /// [`codes::NESTED`] is looked for.
+    nested: bool,
     text: Option<String>,
     /// `text`'s parse, kept until the queries check of the record's chunk
     /// has read it (#1233).
@@ -774,6 +823,16 @@ struct Record {
     /// What the conditions of `lint.toml` read of it, for a file the run
     /// reports on.
     facts: Object,
+}
+
+impl Record {
+    /// The line, from 0, of the top-level key `key`; without one, the file's
+    /// first key's, which would hold it.
+    // unproved(no-decision): one look-up, or the first line
+    fn line_of(&self, key: &str) -> Option<usize> {
+        let first = || self.key_lines.values().next();
+        self.key_lines.get(key).or_else(first).copied()
+    }
 }
 
 /// Runs `lint` on the workspace at `root` with its resolved `config`, over the
@@ -958,7 +1017,8 @@ fn lint_with(
             .as_deref()
             .is_none_or(|files| crate::paths::any_is(files, path))
     };
-    let nested: Vec<&PathBuf> = nested.iter().filter(|p| in_scope(p)).collect();
+    let nested = nested.iter().filter(|p| in_scope(p));
+    let nested = nested_records(fs, &target, nested, &selected);
     let every = reported.is_none() || selected.contains(&LintCheck::Filenames);
     let recommended = selected.contains(&LintCheck::Recommended);
     let query_check = options
@@ -990,15 +1050,7 @@ fn lint_with(
         Ok(queried) => queried,
         Err(refused) => return refused_with_warnings(*refused, selected, config),
     };
-    // A run that read every object file forgets the ones that are gone. One
-    // that read only the files it reports on keeps the others: a kept record
-    // stands only for the document it was made from, so one of a file gone
-    // is never used, and the next run over every file forgets it.
-    if let Some(cache) = cache
-        && candidates.len() == object_files.len()
-    {
-        cache.retain(parses);
-    }
+    forget_gone(cache, parses, candidates.len() == object_files.len());
     let shown: Vec<usize> = (0..records.len())
         .filter(|&index| in_scope(&records[index].path))
         .collect();
@@ -1012,11 +1064,9 @@ fn lint_with(
     judge.engine(&mut engine, &objects);
     let engine_at = findings.len();
     if selected.contains(&LintCheck::Filenames) {
-        let reported_set = reported.cloned();
-        let naming = Naming {
-            stems: kept_stems.unwrap_or_else(|| made_stems(&records, config, cache)),
-            filenames: &config.filenames,
-        };
+        let stems = kept_stems.unwrap_or_else(|| made_stems(&records, config, cache));
+        let filenames = &config.filenames;
+        let naming = Naming { stems, filenames };
         let mut named = filename_findings(
             fs,
             writer.filter(|_| options.fix),
@@ -1024,13 +1074,9 @@ fn lint_with(
             &target,
             &records,
             &naming,
-            reported_set.as_ref(),
+            reported,
         );
-        named.extend(
-            nested
-                .iter()
-                .map(|path| nested_finding(&target, folders, path)),
-        );
+        named.extend(nested.iter().map(|it| nested_finding(&target, folders, it)));
         judge.drafts(&mut named, &objects);
         findings.extend(named);
         rewrite_renamed_paths(&mut findings);
@@ -1039,11 +1085,46 @@ fn lint_with(
     // is there now is read.
     let held = writer.map_or(parses, |_| Parses::new());
     let all = finish_findings(fs, held, &target, findings, engine, engine_at);
+    let commented: Vec<&Record> = shown
+        .iter()
+        .map(|&at| &records[at])
+        .chain(&nested)
+        .collect();
+    let all = allow::settle(fs, &target, all, &commented, &selected, &judge, query_check);
     let files = shown.len() + queried;
     let mut result = report(fs, &target, selected, all, scope, files, options);
     result.skipped = unjudged(config);
     warn_first(&mut result, config);
     result
+}
+
+/// Has `cache` forget the object files that are gone, after a run that read
+/// `every` one. One that read only the files it reports on keeps the others: a
+/// kept record stands only for the document it was made from, so one of a file
+/// gone is never used, and the next run over every file forgets it.
+// unproved(no-decision): one call, for a run over every file
+fn forget_gone(cache: Option<&RecordCache>, parses: Parses<'_>, every: bool) {
+    if let Some(cache) = cache.filter(|_| every) {
+        cache.retain(parses);
+    }
+}
+
+/// The files of `paths`, each in a subfolder of an object folder, when a check
+/// of `selected` looks for them.
+// unproved(no-decision): each file is loaded by `load_record`
+fn nested_records<'p>(
+    fs: &dyn FileSystem,
+    target: &Path,
+    paths: impl Iterator<Item = &'p PathBuf>,
+    selected: &[LintCheck],
+) -> Vec<Record> {
+    paths
+        .filter(|_| selected.contains(&LintCheck::Filenames))
+        .map(|path| Record {
+            nested: true,
+            ..load_record(fs, target, path, None, false)
+        })
+        .collect()
 }
 
 /// How the files of a run are to be named.
@@ -1395,17 +1476,38 @@ impl<'a> Judge<'a> {
         if let Some(found) = found {
             draft.level = found.level;
             draft.level_from = found.from;
+            draft.allow = found.allow;
         }
         draft.level != Level::Off
     }
 
-    /// Whether a file's name is checked at all: a mismatch that is off is not
-    /// renamed either.
+    /// Whether a file's name is checked at all: a mismatch that is off, or that
+    /// a comment allows, is not renamed either.
+    // unproved(library): the level is the proved resolver's and the comment's effect the proved `split`'s
     fn renames(&self, record: &Record) -> bool {
-        self.draft(
-            &mut Draft::new(record, String::new(), codes::FILENAME, None, None),
-            &record.facts,
-        )
+        let line = record.line_of("name");
+        let mut draft = Draft::new(record, String::new(), codes::FILENAME, None, line);
+        let on = self.draft(&mut draft, &record.facts);
+        let found = Found {
+            code: codes::FILENAME,
+            line: line.map(|line| line + 1),
+            allow: draft.allow,
+        };
+        on && comments::judge(&record.comments, &[found], |_, _| false).allowed == [None]
+    }
+
+    /// The level of a finding of `code` on the block of `platform`, or on the
+    /// whole object; `note` for one the engine reports as a note.
+    // unproved(no-decision): the proved resolver's answer, passed on
+    fn level(
+        &self,
+        code: &str,
+        platform: Option<&str>,
+        note: bool,
+        object: &Object,
+    ) -> Option<Level> {
+        let path = levels::block_path(platform);
+        levels::level_of(&self.resolver, code, note, &path, None, object).map(|found| found.level)
     }
 
     /// The level of each finding of the queries check, the ones that are off
@@ -1434,6 +1536,7 @@ impl<'a> Judge<'a> {
             finding.diagnostic.severity = severity;
             severity.as_str().clone_into(&mut finding.entry.severity);
             finding.level_from = found.from;
+            finding.allow = found.allow;
             true
         });
     }
@@ -1566,18 +1669,14 @@ fn editor_findings(
         ..LintOptions::default()
     };
     let report = lint_with(fs, None, tree, config, &options, parses, cache);
+    // What a comment allows is decided over every finding the editor shows,
+    // the queries' included ([`Levels::settle`]).
+    let allowed = report.allowed.into_iter().map(|allowed| allowed.finding);
     report
         .findings
         .into_iter()
-        .filter(|finding| {
-            matches!(
-                finding.code(),
-                codes::FILENAME
-                    | codes::METADATA
-                    | codes::REVIEWED_BEFORE_MODIFIED
-                    | codes::RECOMMENDED
-            )
-        })
+        .chain(allowed)
+        .filter(|finding| EDITOR_CODES.contains(&finding.code()))
         .collect()
 }
 
@@ -1850,6 +1949,7 @@ fn load_record(
 }
 
 /// The record of a file whose `text` parsed to `document`.
+// unproved(library): saphyr-parser's document, each part read by its own function
 fn read_document(
     mut record: Record,
     text: String,
@@ -1857,6 +1957,7 @@ fn read_document(
 ) -> Record {
     record.key_lines = top_level_key_lines(&text);
     record.placeholders = placeholder_lines(&text);
+    record.comments = comments::read(document);
     record.text = Some(text);
     read_parsed(record, document)
 }
@@ -2037,6 +2138,8 @@ struct Draft {
     /// Its level and the setting that decided ([`Judge`] sets both).
     level: Level,
     level_from: String,
+    /// Whether a comment may allow it.
+    allow: bool,
     path: String,
     yaml_line: Option<usize>,
     uuid: Option<String>,
@@ -2082,6 +2185,7 @@ impl Draft {
         Self {
             level: Level::Warning,
             level_from: String::new(),
+            allow: true,
             path,
             yaml_line: None,
             uuid: None,
@@ -2133,6 +2237,7 @@ impl Draft {
             group: group_of(self.code),
             level_from: self.level_from,
             assumes: Vec::new(),
+            allow: self.allow,
             entry,
             diagnostic,
         }
@@ -2277,7 +2382,7 @@ fn metadata_findings<'r>(
             format!("Recommended metadata missing: {}", missing.join(", ")),
             codes::METADATA,
             Some("metadata"),
-            record.key_lines.get("metadata").copied(),
+            record.line_of("metadata"),
         ));
     }
     findings
@@ -2332,14 +2437,19 @@ fn reviewed_findings<'r>(records: impl Iterator<Item = &'r Record>) -> Vec<Draft
     findings
 }
 
-/// The mapping at the dotted `path` under `root` (`""` is `root`), or
-/// `None` when there is none.
-fn mapping_at<'n>(root: Node<'n>, path: &str) -> Option<Node<'n>> {
-    let mut current = root;
+/// The mapping at the dotted `path` under `root` (`""` is `root`) and the key
+/// that holds it, or `root`'s first key; `None` when there is none.
+// unproved(library): the keys are looked up in saphyr-parser's tree
+fn mapping_at<'n>(root: Node<'n>, path: &str) -> Option<(Node<'n>, Node<'n>)> {
+    let Value::Map(entries) = root.value() else {
+        return None;
+    };
+    let mut current = (root, entries.iter().next()?.key);
     for part in path.split('.').filter(|_| !path.is_empty()) {
-        current = current.get(part)?;
+        let entry = current.0.entry(part)?;
+        current = (entry.value, entry.key);
     }
-    matches!(current.value(), Value::Map(_)).then_some(current)
+    matches!(current.0.value(), Value::Map(_)).then_some(current)
 }
 
 /// One note per field the templates ask for and validation does not require.
@@ -2367,30 +2477,23 @@ impl RecommendedFields {
             .or_insert_with(|| opentide_schema::generate::catalog::recommended_fields(schema));
         for path in fields.iter() {
             let (parent_path, key) = path.rsplit_once('.').unwrap_or(("", path.as_str()));
-            let Some(parent) = mapping_at(root, parent_path) else {
+            let Some((parent, holder)) = mapping_at(root, parent_path) else {
                 continue;
             };
             if parent.get(key).is_some() {
                 continue;
             }
-            let top = path.split('.').next().unwrap_or(path);
-            let line = if parent_path.is_empty() {
-                Some(0)
-            } else {
-                record.key_lines.get(top).copied()
-            };
+            let place = holder.start();
             let mut draft = Draft::new(
                 record,
                 format!("Recommended field missing: {path}"),
                 codes::RECOMMENDED,
                 None,
-                line,
+                Some(place.line() - 1),
             );
             draft.field_path = path.split('.').map(str::to_owned).collect();
-            if let Some(line) = line {
-                draft.line = Some(line + 1);
-                draft.column = Some(1);
-            }
+            draft.line = Some(place.line());
+            draft.column = Some(place.column());
             findings.push(draft);
         }
         findings
@@ -2483,7 +2586,7 @@ fn filename_findings(
                 format!("Object has no name; cannot check filename{what}"),
                 codes::NAME,
                 Some("name"),
-                record.key_lines.get("name").copied(),
+                record.line_of("name"),
             ));
         } else if let Some(expected) = stems.expected(&record.path)
             && expected != object_stem(&record.path)
@@ -2547,7 +2650,13 @@ fn mismatch_draft(
         )
     };
     let dest_relative = relative(root, &dest);
-    let mut draft = Draft::new(record, message, codes::FILENAME, None, None);
+    let mut draft = Draft::new(
+        record,
+        message,
+        codes::FILENAME,
+        None,
+        record.line_of("name"),
+    );
     let mut renamed = None;
     if let Some(writer) = writer {
         if fs.kind(&dest).is_ok() && !case_only_rename(writer, &record.path, &dest) {
@@ -2586,7 +2695,7 @@ fn pattern_draft(record: &Record, config: &FilenameConfig, current: &Path) -> Op
         ),
         codes::FILENAME_PATTERN,
         None,
-        None,
+        record.line_of("name"),
     );
     draft.help = Some(format!(
         "rename the file so its name matches the pattern {}",
@@ -2611,22 +2720,26 @@ fn rewrite_renamed_paths(findings: &mut [Draft]) {
 
 /// One YAML file in a subfolder of an object folder.
 // unproved(pending #5360)
-fn nested_finding(root: &Path, folders: &[ObjectFolder], path: &Path) -> Draft {
+fn nested_finding(root: &Path, folders: &[ObjectFolder], record: &Record) -> Draft {
     // The innermost, where one object folder lies in another.
     let folder = folders
         .iter()
         .map(|folder| folder.path.as_path())
-        .filter(|folder| path.starts_with(folder))
+        .filter(|folder| record.path.starts_with(folder))
         .max_by_key(|folder| folder.components().count())
         .map(|folder| shown_folder(root, folder))
         .unwrap_or_default();
-    let relative = relative(root, path);
+    let relative = &record.relative;
     let message = format!(
         "{relative} is in a subfolder of {folder} and is not an object instance: it is not \
          indexed, validated, shared, documented or deployed (opentide reads only files \
          directly in {folder}; see {NESTED_OBJECTS_ISSUE})"
     );
-    Draft::bare(relative, message, codes::NESTED)
+    let line = record.key_lines.values().next().copied();
+    Draft {
+        uuid: None,
+        ..Draft::new(record, message, codes::NESTED, None, line)
+    }
 }
 
 fn plural(count: usize, noun: &str) -> String {
@@ -2654,16 +2767,17 @@ fn shown(root: &Path, cwd: &Path) -> String {
 fn outcome_line(
     left: &[&LintFinding],
     files: usize,
-    fixed: usize,
+    (fixed, allowed): (usize, usize),
     root: &Path,
     cwd: &Path,
 ) -> String {
     let sep = " · ";
-    let done = if fixed > 0 {
-        format!("{sep}{fixed} fixed")
-    } else {
-        String::new()
-    };
+    let mut done = String::new();
+    for (count, what) in [(fixed, "fixed"), (allowed, "allowed")] {
+        if count > 0 {
+            done.push_str(&format!("{sep}{count} {what}"));
+        }
+    }
     if left.is_empty() {
         if files == 0 {
             return format!(
@@ -2711,7 +2825,7 @@ fn report(
     fs: &dyn FileSystem,
     target: &Path,
     checks: Vec<LintCheck>,
-    findings: Vec<LintFinding>,
+    Settled { findings, allowed }: Settled,
     scope: Option<Narrowed>,
     linted: usize,
     options: &LintOptions<'_>,
@@ -2743,9 +2857,10 @@ fn report(
         advisories: count("advisory"),
         notes: count("info"),
         fixed,
+        allowed: allowed.len(),
     };
     let cwd = fs.resolve(&options.cwd);
-    let mut outcome = outcome_line(&left, linted, fixed, target, &cwd);
+    let mut outcome = outcome_line(&left, linted, (fixed, allowed.len()), target, &cwd);
     let mut warnings = Vec::new();
     let mut scope_label = None;
     let mut flags = Vec::new();
@@ -2797,6 +2912,7 @@ fn report(
             "Catalogue lint found issues".to_owned()
         },
         findings,
+        allowed,
         skipped: Vec::new(),
         fixed,
         status,

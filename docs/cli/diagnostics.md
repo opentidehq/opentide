@@ -12,6 +12,9 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 
 | Code | Meaning |
 |------|---------|
+| [`allow_code_unknown`](#allow_code_unknown) | A `# opentide:allow` comment names something that is no code of a lint. |
+| [`allow_reason_missing`](#allow_reason_missing) | A `# opentide:allow` comment names no code or gives no reason, so it allows nothing. |
+| [`allow_unused`](#allow_unused) | A `# opentide:allow` comment covers no finding of a code it names. |
 | [`analysis_engine`](#analysis_engine) | The analysis engine loads: the Rust module compiled into opentide (`opentide._native`) behind the `queries` checks of `opentide validate` and `opentide lint`, `opentide validate query` and `opentide lsp`. |
 | [`api_key_literal`](#api_key_literal) | A `sharing.toml` block holds its API key as a literal. |
 | [`api_key_unset`](#api_key_unset) | An enabled sharing target has no API key. |
@@ -828,6 +831,57 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`yaral_unknown_function`](#yaral_unknown_function) | The function is not in Google's YARA-L function list, or it takes a different number of arguments. |
 | [`yaral_unknown_udm_field`](#yaral_unknown_udm_field) | The field path is not in the Unified Data Model. |
 | [`yaral_window_bound`](#yaral_window_bound) | `window_start` or `window_end` is used in `events`, or in a rule or search with no `match` window. |
+
+## allow_code_unknown
+
+A `# opentide:allow` comment names something that is no code of a lint.
+
+Severity: warning. Reported by `opentide lint` (rules check), at the comment. The name is misspelt, is a group (`performance`), is retired, or is a code that only `opentide validate` reports: no comment allows an error. The comment's other codes still count.
+
+### Example
+
+```yaml
+query: |  # opentide:allow kql_unscoped_serach -- the host can appear in any table
+  search "HOST-0042" | where TimeGenerated > ago(1h)
+```
+
+### How to fix
+
+Write the code as the finding shows it, one for each lint: `# opentide:allow kql_unscoped_search, kql_leading_wildcard -- <reason>`.
+
+## allow_reason_missing
+
+A `# opentide:allow` comment names no code or gives no reason, so it allows nothing.
+
+Severity: warning. Reported by `opentide lint` (rules check), at the comment. The finding the comment was meant for is still reported.
+
+### Example
+
+```yaml
+query: |  # opentide:allow kql_unscoped_search
+  search "HOST-0042" | where TimeGenerated > ago(1h)
+```
+
+### How to fix
+
+End the comment with two dashes and why the finding is fine here: `# opentide:allow kql_unscoped_search -- the host can appear in any table`. If there is no reason, change the rule and delete the comment.
+
+## allow_unused
+
+A `# opentide:allow` comment covers no finding of a code it names.
+
+Severity: info. Reported by `opentide lint` (rules check), at the comment, and shown with `--verbose`. The finding is gone, or the comment is on another line than the finding. It is not reported when the lint did not run there: it is `off`, `--check` left it out, or the query has an error, which `opentide validate` reports.
+
+### Example
+
+```yaml
+query: |  # opentide:allow kql_unscoped_search -- the host can appear in any table
+  DeviceEvents | where DeviceName == "HOST-0042"
+```
+
+### How to fix
+
+Delete the code from the comment, or the whole comment when it names no other. If the finding is still there, move the comment to its line, or for a query to the key that holds it (`query: |`).
 
 ## analysis_engine
 

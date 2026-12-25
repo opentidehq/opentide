@@ -186,6 +186,7 @@ fn lint(report: &LintReport) -> Json {
         ("path", tree(&report.path.to_string_lossy())),
         ("checks", tree(&checks)),
         ("findings", tree(&report.findings)),
+        ("allowed", tree(&report.allowed)),
         ("status", tree(&report.status)),
         ("message", tree(&report.message)),
         ("exit_code", tree(&report.exit_code)),

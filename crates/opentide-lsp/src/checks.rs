@@ -12,7 +12,7 @@ use opentide_core::{Diagnostic as EngineDiagnostic, Position, Range, Severity};
 use opentide_workspace::fs::{DirEntry, EntryKind};
 use opentide_workspace::lint;
 use opentide_workspace::lint::TenantReach;
-use opentide_workspace::lint::levels::{Levels, severity_of};
+use opentide_workspace::lint::levels::{Levels, Shown, severity_of};
 use opentide_workspace::validate::{
     ObjectMemo, Options as ValidateOptions, QueriesMode, Selection, without_engine_reported_yara,
 };
@@ -1564,6 +1564,48 @@ pub(crate) fn object_diagnostics(
         .map(|finding| engine_diagnostic(text, finding))
         .collect();
     shown.extend(at_levels(analysis, levels, file));
+    settled(text, shown, analysis, levels, file)
+}
+
+/// Whether an error on `range` is `validate`'s, which no comment allows, and not
+/// a lint that `lint.toml` raised to one: lint's own, or a finding that the
+/// engine's `analysis` has at a lower severity.
+// unproved(library): the lints are named by `str`s, which Verus does not compare by their text
+pub(crate) fn is_validates(code: &str, range: Range, analysis: &[EngineDiagnostic]) -> bool {
+    let raised = |found: &EngineDiagnostic| {
+        found.severity != Severity::Error && found.code == code && found.range == range
+    };
+    !lint::EDITOR_CODES.contains(&code) && !analysis.iter().any(raised)
+}
+
+/// `shown` without the findings that an allow comment of `text` accepts, and
+/// with those about the comments themselves. `analysis` is the engine's, before
+/// the levels of `lint.toml`.
+// unproved(library): `Levels::settle` answers, from the proved `split`; the text is read by saphyr-parser
+fn settled(
+    text: &str,
+    mut shown: Vec<EngineDiagnostic>,
+    analysis: &[EngineDiagnostic],
+    levels: &Levels,
+    file: Option<&Path>,
+) -> Vec<EngineDiagnostic> {
+    let places: Vec<Shown<'_>> = shown
+        .iter()
+        .map(|found| Shown {
+            code: &found.code,
+            field_path: found.field_path.as_deref().unwrap_or_default(),
+            line: found.range.start.line as usize + 1,
+            error: found.severity == Severity::Error
+                && is_validates(&found.code, found.range, analysis),
+        })
+        .collect();
+    let rejected = analysis
+        .iter()
+        .any(|found| found.severity == Severity::Error);
+    let (allowed, faults) = levels.settle(file, text, &places, rejected);
+    let mut allowed = allowed.into_iter();
+    shown.retain(|_| !allowed.next().unwrap_or_default());
+    shown.extend(faults.iter().map(|fault| engine_diagnostic(text, fault)));
     shown
 }
 
@@ -1932,6 +1974,51 @@ mod tests {
         assert_eq!(codes(&|_| false), ["promotion_target_unknown"]);
         // The parent instance's file is the later layer.
         assert_eq!(codes(&|path| path == parent_folder), Vec::<String>::new());
+    }
+
+    /// An error is `validate`'s, unless it is a lint of `opentide lint`'s own or
+    /// the engine found the same thing in the same place at a lower severity.
+    #[test]
+    fn a_comment_allows_a_lint_raised_to_an_error_and_no_error_of_validate() {
+        let code = "kql_unscoped_search";
+        let found = |code: &str, line: usize, severity: Severity| {
+            let mut finding = Diagnostic::warning(code, "found");
+            finding.line = Some(line);
+            let mut found = engine_diagnostic("a: 1\nb: 2\n", &finding);
+            found.severity = severity;
+            found
+        };
+        let warning = found(code, 1, Severity::Warning);
+        for (analysis, expected) in [
+            (vec![], true),
+            (vec![warning.clone()], false),
+            (vec![found(code, 1, Severity::Error)], true),
+            (
+                vec![found("kql_unscoped_union", 1, Severity::Warning)],
+                true,
+            ),
+            (vec![found(code, 2, Severity::Warning)], true),
+            (
+                vec![found(code, 2, Severity::Warning), warning.clone()],
+                false,
+            ),
+        ] {
+            assert_eq!(
+                is_validates(code, warning.range, &analysis),
+                expected,
+                "{analysis:?}"
+            );
+        }
+        // `opentide lint`'s own: the engine finds none.
+        assert!(!is_validates("filename_mismatch", warning.range, &[]));
+
+        let text = format!("a: 1 # opentide:allow {code} -- why\nb: 2\n");
+        let shown = || vec![found(code, 1, Severity::Error)];
+        let left = |analysis: &[EngineDiagnostic]| {
+            settled(&text, shown(), analysis, &Levels::default(), None).len()
+        };
+        assert_eq!(left(&[warning]), 0);
+        assert_eq!(left(&shown()), 1);
     }
 
     #[test]

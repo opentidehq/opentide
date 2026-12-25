@@ -9,15 +9,18 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use opentide_schema::configuration::allow::{Allow, FAULTS, Found, MARKER, judge, read};
 use opentide_schema::configuration::conditions::{Block, Object, text};
+use opentide_schema::configuration::lint::check_of_code;
 use opentide_schema::configuration::lints::CATALOGUE;
 use opentide_schema::configuration::resolver::{Finding, Resolution, Resolver};
 use opentide_schema::objects::response::DEFAULT_ALERT_SEVERITY;
 use opentide_schema::tree::{Node, Value};
 
-use crate::Severity;
+use super::LintCheck;
 use crate::fields;
 use crate::index::Index;
+use crate::{Diagnostic, Severity};
 
 /// Where a rule's platform block deploys, which the host knows: the routing
 /// sits above this crate.
@@ -114,6 +117,15 @@ pub fn block_platform(field_path: &[String]) -> Option<&str> {
     }
 }
 
+/// The field path of the block of `platform`, or of the whole object.
+// unproved(no-decision): two names, or none
+#[must_use]
+pub(super) fn block_path(platform: Option<&str>) -> Vec<String> {
+    platform
+        .map(|platform| vec!["configurations".to_owned(), platform.to_owned()])
+        .unwrap_or_default()
+}
+
 /// The level of a finding of `code` at `field_path` of `object`, or `None` for
 /// a code that is no lint's. `note` says that the engine reported it as a note;
 /// `platform` is the platform of a query that is in no block.
@@ -161,6 +173,21 @@ pub struct Levels {
     /// By the resolved path of its file.
     objects: HashMap<PathBuf, Object>,
     follows_objectives: bool,
+    /// The checks that `lint.toml` turns off.
+    disabled: Vec<LintCheck>,
+}
+
+/// A finding that the editor shows on an object, for [`Levels::settle`].
+#[derive(Debug, Clone, Copy)]
+pub struct Shown<'a> {
+    /// Its code.
+    pub code: &'a str,
+    /// Its field path.
+    pub field_path: &'a [String],
+    /// Its line, from 1.
+    pub line: usize,
+    /// Whether it is an error of `validate`, which no comment allows.
+    pub error: bool,
 }
 
 impl Levels {
@@ -171,7 +198,12 @@ impl Levels {
     pub fn of_configuration(workspace: &crate::Workspace) -> Self {
         let config = workspace.configuration().resolved.lint_config();
         let config = config.unwrap_or_default();
+        let enabled = super::enabled_checks(&config);
         Self {
+            disabled: LintCheck::ALL
+                .into_iter()
+                .filter(|check| !enabled.contains(check))
+                .collect(),
             resolver: Resolver::new(&config),
             objects: HashMap::new(),
             follows_objectives: config
@@ -251,6 +283,103 @@ impl Levels {
             object.unwrap_or(&nowhere),
         )
     }
+}
+
+impl Levels {
+    /// Whether a comment in `file` (resolved) could allow `shown`: a lint's
+    /// finding, where `lint.toml` does not say `allow = false`.
+    // unproved(library): the answer of the proved resolver, for the object looked up in a `HashMap`
+    #[must_use]
+    pub fn accepts(&self, file: Option<&Path>, shown: &Shown<'_>) -> bool {
+        !shown.error
+            && !FAULTS.contains(&shown.code)
+            // Whether it is a note decides its default level alone.
+            && self
+                .level_of(file, shown.code, false, shown.field_path, None)
+                .is_some_and(|found| found.allow)
+    }
+
+    /// What the allow comments of `text`, the object in `file` (resolved), do
+    /// to the findings the editor shows on it: for each of `shown`, whether a
+    /// comment allows it, and the findings about the comments themselves, as
+    /// `opentide lint` reports them. `rejected`: the engine found an error in it.
+    // unproved(library): which findings are allowed is
+    // `opentide_schema::configuration::allow::split`'s, which is proved
+    #[must_use]
+    pub fn settle(
+        &self,
+        file: Option<&Path>,
+        text: &str,
+        shown: &[Shown<'_>],
+        rejected: bool,
+    ) -> (Vec<bool>, Vec<Diagnostic>) {
+        let comments = comments(text);
+        if comments.is_empty() {
+            return (vec![false; shown.len()], Vec::new());
+        }
+        let found: Vec<Found<'_>> = shown
+            .iter()
+            .map(|finding| Found {
+                code: finding.code,
+                line: Some(finding.line),
+                allow: self.accepts(file, finding),
+            })
+            .collect();
+        let checks: Vec<LintCheck> = LintCheck::ALL
+            .into_iter()
+            .filter(|check| !self.disabled.contains(check))
+            .collect();
+        let judged = judge(&comments, &found, |code, comment| {
+            let level = |platform: Option<&str>, note: bool| {
+                self.level_of(file, code, note, &block_path(platform), None)
+                    .map(|found| found.level)
+            };
+            // Of the lints that are no engine's, the editor shows a few, and
+            // those of the comments, which are given below.
+            let in_editor = super::EDITOR_CODES.contains(&code)
+                || !super::LINT_CODES.contains(&code)
+                || check_of_code(code) == Some(LintCheck::Rules.name());
+            in_editor
+                && super::allow::looks_for(
+                    &checks,
+                    code,
+                    comment.platform.as_deref(),
+                    level,
+                    || rejected,
+                )
+        });
+        let faults = judged
+            .faults
+            .into_iter()
+            .filter(|_| checks.contains(&LintCheck::Rules))
+            .filter_map(|fault| {
+                let level = self.level_of(file, fault.code, false, &[], None)?.level;
+                let comment = comments.get(fault.comment)?;
+                let mut diagnostic =
+                    Diagnostic::new(fault.code, severity_of(level)?, fault.message);
+                diagnostic.line = Some(comment.line);
+                diagnostic.end_line = Some(comment.line);
+                diagnostic.column = Some(comment.column);
+                diagnostic.end_column = Some(comment.end_column);
+                diagnostic.help = Some(fault.help);
+                Some(diagnostic)
+            })
+            .collect();
+        let allowed = judged.allowed.iter().map(Option::is_some).collect();
+        (allowed, faults)
+    }
+}
+
+/// The allow comments of `text`; none for one that does not parse. A text
+/// without the marker is not parsed.
+// unproved(library): `opentide_schema::node::load` reads the text
+fn comments(text: &str) -> Vec<Allow> {
+    if !text.contains(MARKER) {
+        return Vec::new();
+    }
+    opentide_schema::node::load(text)
+        .map(|document| read(&document))
+        .unwrap_or_default()
 }
 
 /// The severity a finding of `level` is shown at; `None` for one that is off.

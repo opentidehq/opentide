@@ -54,6 +54,7 @@ pub fn diagnostic(item: &ws::Diagnostic) -> Diagnostic {
             .kind
             .and_then(opentide_schema::ErrorKind::name)
             .map(str::to_owned),
+        allowed: None,
     }
 }
 

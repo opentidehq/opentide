@@ -132,6 +132,30 @@ exit: 0
         },
         {
           "allow": true,
+          "check": "rules",
+          "code": "allow_reason_missing",
+          "from": "default",
+          "group": "hygiene",
+          "level": "warning"
+        },
+        {
+          "allow": true,
+          "check": "rules",
+          "code": "allow_code_unknown",
+          "from": "default",
+          "group": "hygiene",
+          "level": "warning"
+        },
+        {
+          "allow": true,
+          "check": "rules",
+          "code": "allow_unused",
+          "from": "default",
+          "group": "hygiene",
+          "level": "info"
+        },
+        {
+          "allow": true,
           "check": "queries",
           "code": "technique_not_enterprise",
           "from": "default",

@@ -13,12 +13,14 @@ exit_code: 0
 fixed: 0
 schema_version: 1
 summary.advisories: 0
+summary.allowed: 0
 summary.errors: 0
 summary.files: 879
 summary.findings: 0
 summary.fixed: 0
 summary.notes: 0
 summary.warnings: 0
+allowed[]: 0 items
 checks[]: 1 items
 findings[]: 0 items
 next_actions[]: 0 items

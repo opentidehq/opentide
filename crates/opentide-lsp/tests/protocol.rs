@@ -940,7 +940,12 @@ fn defender_output_findings_have_quick_fixes() {
     assert_eq!(edit["newText"], "DeviceId");
 
     let found = actions(&mut lsp, &unprojected);
-    assert_eq!(found.len(), 1, "{found:#?}");
+    // A lint's finding can be allowed too; the error above is `validate`'s.
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert_eq!(
+        found[1]["title"],
+        "Allow microsoft_defender_unprojected_output with a comment"
+    );
     let project = "| project Timestamp, DeviceId, ReportId, AccountUpn";
     assert_eq!(found[0]["title"], format!("Append {project}"));
     let edit = &found[0]["edit"]["changes"][&uri][0];
@@ -1280,7 +1285,13 @@ fn lint_s_file_name_and_metadata_findings_are_published() {
         .iter()
         .filter_map(|a| a["title"].as_str())
         .collect();
-    assert_eq!(titles, ["Rename the file to sentinel-kql-rule.yaml"]);
+    assert_eq!(
+        titles,
+        [
+            "Rename the file to sentinel-kql-rule.yaml",
+            "Allow filename_mismatch with a comment"
+        ]
+    );
     // The quick fix applies: its edit renames the file to the suggestion,
     // and the object under that name has no `filename_mismatch`.
     let rename = &actions["result"][0]["edit"]["documentChanges"][0];
@@ -1317,6 +1328,218 @@ fn lint_s_file_name_and_metadata_findings_are_published() {
     assert!(
         !codes.contains(&"metadata_recommended".to_string()),
         "{codes:?}"
+    );
+}
+
+/// Whether a quick fix is the one that writes an allow comment (#5135).
+fn is_allow(action: &Value) -> bool {
+    let title = action["title"].as_str().unwrap_or_default();
+    title.starts_with("Allow ") && title.ends_with(" with a comment")
+}
+
+/// #5135: an allow comment does in the editor what it does in `opentide lint`,
+/// and the quick fix writes one, which the author ends with the reason.
+#[test]
+fn a_finding_is_allowed_with_a_comment_the_quick_fix_writes() {
+    let scratch = workspace("allow-comment", true);
+    let root = &scratch.0;
+    let uri = file_uri(&root.join("objects/rules/rule-1.0.yaml"));
+    // A character of two UTF-16 units before the comment.
+    let rule = fixture(RULE).replacen("Sentinel KQL Rule", "Sentinel KQL Rule 😀", 1);
+    let (mut lsp, _) = start(json!({ "capabilities": {}, "rootUri": file_uri(root) }));
+    open(&mut lsp, &uri, "opentide-yaml", &rule);
+    let published = published_for(&mut lsp, &uri);
+    let on = |published: &[Value], code: &str| {
+        let found = published.iter().find(|d| d["code"] == code);
+        found
+            .unwrap_or_else(|| panic!("no {code} in {published:#?}"))
+            .clone()
+    };
+    let action = |lsp: &mut Lsp, found: &Value| {
+        let answer = lsp.request(
+            "textDocument/codeAction",
+            json!({ "textDocument": { "uri": uri }, "range": found["range"],
+                    "context": { "diagnostics": [found] } }),
+        );
+        let actions = answer["result"].as_array().unwrap().clone();
+        actions.into_iter().find(is_allow)
+    };
+    let named = on(&published, "filename_mismatch");
+    let fix = action(&mut lsp, &named).unwrap();
+    assert_eq!(fix["title"], "Allow filename_mismatch with a comment");
+    assert_eq!(fix["kind"], "quickfix");
+    assert_eq!(fix["diagnostics"][0], named);
+    // The author has to end it: no client applies it unasked.
+    assert_eq!(fix.get("isPreferred"), None);
+    let edit = &fix["edit"]["changes"][&uri][0];
+    let line = rule.lines().next().unwrap();
+    let end = json!({ "line": 0, "character": line.encode_utf16().count() });
+    assert_eq!(edit["range"], json!({ "start": end, "end": end }));
+    let comment = "  # opentide:allow filename_mismatch -- ";
+    assert_eq!(edit["newText"], comment);
+
+    let mut version = 1;
+    let mut change = |lsp: &mut Lsp, text: &str| {
+        version += 1;
+        lsp.notify(
+            "textDocument/didChange",
+            json!({ "textDocument": { "uri": uri, "version": version },
+                    "contentChanges": [{ "text": text }] }),
+        );
+        published_for(lsp, &uri)
+    };
+    // Without a reason the finding stays, and the comment is one too, which no
+    // comment allows. The line names the code: there is nothing to add.
+    let unfinished = rule.replacen(line, &format!("{line}{comment}"), 1);
+    let published = change(&mut lsp, &unfinished);
+    let missing = on(&published, "allow_reason_missing");
+    assert_eq!(missing["severity"], 2);
+    assert_eq!(
+        missing["range"]["start"]["character"],
+        line.encode_utf16().count() + 2
+    );
+    assert_eq!(action(&mut lsp, &missing), None);
+    let named = on(&published, "filename_mismatch");
+    assert_eq!(action(&mut lsp, &named), None);
+
+    let allowed = rule.replacen(line, &format!("{line}{comment}the wiki links to it"), 1);
+    let codes = codes_of(&change(&mut lsp, &allowed));
+    for gone in ["filename_mismatch", "allow_reason_missing", "allow_unused"] {
+        assert!(!codes.contains(&gone.to_owned()), "{gone}: {codes:?}");
+    }
+
+    // Two findings of one line are two codes of one comment.
+    let two = rule.replacen(
+        line,
+        &format!("{line}  # opentide:allow name_missing -- the wiki links to it"),
+        1,
+    );
+    let named = on(&change(&mut lsp, &two), "filename_mismatch");
+    let fix = action(&mut lsp, &named).unwrap();
+    let named_already = format!("{line}  # opentide:allow name_missing");
+    assert_eq!(
+        fix["edit"]["changes"][&uri][0]["range"]["start"]["character"],
+        named_already.encode_utf16().count()
+    );
+    assert_eq!(
+        fix["edit"]["changes"][&uri][0]["newText"],
+        ", filename_mismatch"
+    );
+}
+
+/// A file outside every folder the editor opened follows the `lint.toml` of the
+/// workspace its `objects/` is in; one that does not parse is offered no comment.
+#[test]
+fn a_comment_is_offered_as_the_lint_toml_around_a_loose_file_says() {
+    let elsewhere = workspace("allow-comment-elsewhere", false);
+    let scratch = workspace("allow-comment-loose", false);
+    let root = &scratch.0;
+    std::fs::create_dir_all(root.join(".opentide/configurations")).unwrap();
+    let uri = file_uri(&root.join("objects/rules/rule-1.0.yaml"));
+    let offered = |text: &str| {
+        let (mut lsp, _) = start(json!({ "capabilities": {}, "rootUri": file_uri(&elsewhere.0) }));
+        open(&mut lsp, &uri, "opentide-yaml", text);
+        let published = published_for(&mut lsp, &uri);
+        assert!(!published.is_empty());
+        let answer = lsp.request(
+            "textDocument/codeAction",
+            json!({ "textDocument": { "uri": uri },
+                    "range": { "start": { "line": 0, "character": 0 },
+                               "end": { "line": 999, "character": 0 } },
+                    "context": { "diagnostics": published } }),
+        );
+        let actions = answer["result"].as_array().unwrap().iter();
+        actions
+            .filter(|action| is_allow(action))
+            .map(|action| action["title"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let named = "Allow filename_mismatch with a comment".to_owned();
+    let rule = fixture(RULE);
+    assert!(offered(&rule).contains(&named));
+    assert_eq!(offered("name: [unclosed\n"), Vec::<String>::new());
+    std::fs::write(
+        root.join(".opentide/configurations/lint.toml"),
+        "[[overrides]]\nname = \"names\"\nconditions = { kinds = [\"rule\"] }\n\
+         codes = { filename_mismatch = \"warning\" }\nallow = false\n",
+    )
+    .unwrap();
+    let refused = offered(&rule);
+    assert!(!refused.contains(&named), "{refused:?}");
+    // Raised to an error, it is a lint all the same.
+    std::fs::write(
+        root.join(".opentide/configurations/lint.toml"),
+        "[codes]\nfilename_mismatch = \"error\"\n",
+    )
+    .unwrap();
+    assert!(offered(&rule).contains(&named));
+}
+
+/// A query of its own has no YAML to hold a comment.
+#[test]
+fn no_comment_is_offered_in_a_query_file() {
+    let (mut lsp, _) = start(json!({ "capabilities": {} }));
+    let uri = "file:///allow-comment.kql";
+    open(&mut lsp, uri, "kql", "search \"HOST-0042\"\n");
+    let published = published_for(&mut lsp, uri);
+    assert!(codes_of(&published).contains(&"kql_unscoped_search".to_owned()));
+    let answer = lsp.request(
+        "textDocument/codeAction",
+        json!({ "textDocument": { "uri": uri }, "range": published[0]["range"],
+                "context": { "diagnostics": published } }),
+    );
+    let actions = answer["result"].as_array().cloned().unwrap_or_default();
+    assert!(!actions.iter().any(is_allow), "{actions:?}");
+}
+
+/// `allow = false` in `lint.toml`: the editor offers no comment, and one that is
+/// there does nothing. Nor is one offered for an error of `validate`.
+#[test]
+fn no_comment_is_offered_where_none_is_accepted() {
+    let scratch = workspace("allow-comment-refused", false);
+    let root = &scratch.0;
+    std::fs::create_dir_all(root.join(".opentide/configurations")).unwrap();
+    std::fs::write(
+        root.join(".opentide/configurations/lint.toml"),
+        "[[overrides]]\nname = \"names\"\nconditions = { kinds = [\"rule\"] }\n\
+         codes = { filename_mismatch = \"error\" }\nallow = false\n",
+    )
+    .unwrap();
+    let uri = file_uri(&root.join("objects/rules/rule-1.0.yaml"));
+    let (mut lsp, _) = start(json!({ "capabilities": {}, "rootUri": file_uri(root) }));
+    let rule = fixture(RULE).replacen(
+        "name: Sentinel KQL Rule",
+        "name: Sentinel KQL Rule  # opentide:allow filename_mismatch -- why",
+        1,
+    );
+    open(&mut lsp, &uri, "opentide-yaml", &rule);
+    let published = published_for(&mut lsp, &uri);
+    let codes = codes_of(&published);
+    assert!(codes.contains(&"filename_mismatch".to_owned()), "{codes:?}");
+    assert!(codes.contains(&"invalid_ref".to_owned()), "{codes:?}");
+    // Asked for the whole file, by range alone.
+    let answer = lsp.request(
+        "textDocument/codeAction",
+        json!({ "textDocument": { "uri": uri },
+                "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 400, "character": 0 } },
+                "context": { "diagnostics": [] } }),
+    );
+    let titles: Vec<&str> = answer["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|action| action["title"].as_str())
+        .filter(|title| title.starts_with("Allow "))
+        .collect();
+    assert!(
+        titles
+            .iter()
+            .all(|title| !title.contains("filename_mismatch") && !title.contains("invalid_ref")),
+        "{titles:?}"
+    );
+    assert!(
+        titles.contains(&"Allow metadata_recommended with a comment"),
+        "{titles:?} in {codes:?}"
     );
 }
 
@@ -1407,7 +1630,10 @@ fn a_file_name_rename_lands_only_on_a_free_name() {
         )["result"]
             .as_array()
             .unwrap()
-            .clone()
+            .iter()
+            .filter(|action| !is_allow(action))
+            .cloned()
+            .collect::<Vec<Value>>()
     };
     assert_eq!(actions(&mut lsp, &uri).len(), 1);
 
@@ -4060,7 +4286,10 @@ fn a_file_name_finding_is_a_rename_never_a_text_edit() {
         )["result"]
             .as_array()
             .unwrap()
-            .clone();
+            .iter()
+            .filter(|action| !is_allow(action))
+            .cloned()
+            .collect::<Vec<Value>>();
         if renames {
             let [action] = found.as_slice() else {
                 panic!("{found:#?}")

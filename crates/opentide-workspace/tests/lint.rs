@@ -105,7 +105,8 @@ mod lint {
                 LintCheck::Metadata,
                 LintCheck::Recommended,
                 LintCheck::Placeholders,
-                LintCheck::Queries
+                LintCheck::Queries,
+                LintCheck::Rules
             ]
         );
     }
@@ -245,7 +246,7 @@ mod lint {
         assert_eq!(
             json(&report.findings[0]),
             format!(
-                r#"{{"check":"filenames","severity":"warning","path":"objects/rules/rule-0001.yaml","yaml_line":null,"uuid":"{U1}","expected":"objects/rules/sentinel-kql-rule.yaml","message":"Filename \"rule-0001.yaml\" does not match slugify(name)=\"sentinel-kql-rule\"","code":"filename_mismatch","field_path":[],"line":null,"column":null,"end_line":null,"end_column":null,"help":"rename it to objects/rules/sentinel-kql-rule.yaml","fix":null,"explain":"opentide explain filename_mismatch","group":"hygiene","level_from":"default","assumes":[]}}"#
+                r#"{{"check":"filenames","severity":"warning","path":"objects/rules/rule-0001.yaml","yaml_line":0,"uuid":"{U1}","expected":"objects/rules/sentinel-kql-rule.yaml","message":"Filename \"rule-0001.yaml\" does not match slugify(name)=\"sentinel-kql-rule\"","code":"filename_mismatch","field_path":[],"line":1,"column":null,"end_line":1,"end_column":null,"help":"rename it to objects/rules/sentinel-kql-rule.yaml","fix":null,"explain":"opentide explain filename_mismatch","group":"hygiene","level_from":"default","assumes":[]}}"#
             )
         );
         assert_eq!(report.status, LintStatus::Issues);
@@ -259,6 +260,83 @@ mod lint {
             [("opentide lint --fix", "rename 1 file to match their names")]
         );
         assert_eq!(report.outcome.as_deref(), Some("1 finding in 1 file"));
+    }
+
+    /// A comment's findings follow the file `--fix` renames.
+    #[test]
+    fn a_comment_counts_in_a_file_that_fix_renames() {
+        let fs = workspace();
+        // Renamed first, with none.
+        fs.write("/ws/objects/rules/a.yaml", rule(U2, "Another"));
+        fs.write(
+            "/ws/objects/rules/rule-0001.yaml",
+            format!(
+                "name: Sentinel KQL Rule\n\
+                 metadata: # opentide:allow metadata_recommended -- one team\n  uuid: {U1}\n\
+                 configurations: {{}} # opentide:allow recommended_fields\nresponse: {{}}\n"
+            ),
+        );
+        let report = run(
+            &fs,
+            &LintConfig::default(),
+            &LintOptions {
+                fix: true,
+                ..options()
+            },
+        );
+        let path = "objects/rules/sentinel-kql-rule.yaml";
+        assert_eq!(report.fixed, 2);
+        let mut found = codes(&report);
+        found.sort_unstable();
+        assert_eq!(
+            found,
+            [
+                ("allow_reason_missing", path),
+                ("filename_mismatch", "objects/rules/another.yaml"),
+                ("filename_mismatch", path),
+            ]
+        );
+        let fault = report.findings.iter().find(|one| one.code() == found[0].0);
+        let fault = entry(fault.unwrap());
+        assert_eq!(
+            (&fault["line"], &fault["yaml_line"]),
+            (&4.into(), &3.into())
+        );
+        let allowed: Vec<(&str, &str, usize)> = report
+            .allowed
+            .iter()
+            .map(|one| (one.finding.path(), one.reason.as_str(), one.comment_line))
+            .collect();
+        assert!(!allowed.is_empty());
+        for one in allowed {
+            assert_eq!(one, (path, "one team", 2));
+        }
+    }
+
+    /// A lint that needs the declared tables may have been skipped, so its
+    /// comment is not called unused; one that reads the file alone was run.
+    #[test]
+    fn a_comment_on_a_lint_that_may_be_skipped_is_not_unused() {
+        for (code, expected) in [
+            ("kql_table_not_declared", None),
+            // `validate` reports it, `lint` never does.
+            ("microsoft_defender_column_not_in_output", None),
+            ("name_missing", Some("allow_unused")),
+            ("nested_object_file", Some("allow_unused")),
+        ] {
+            let fs = workspace();
+            fs.write(
+                "/ws/objects/rules/a.yaml",
+                rule(U1, "A").replacen(
+                    "name: A",
+                    &format!("name: A # opentide:allow {code} -- why"),
+                    1,
+                ),
+            );
+            let report = run(&fs, &LintConfig::default(), &options());
+            let found: Vec<&str> = report.findings.iter().map(LintFinding::code).collect();
+            assert_eq!(found, expected.into_iter().collect::<Vec<_>>(), "{code}");
+        }
     }
 
     #[test]
@@ -711,6 +789,9 @@ mod lint {
             (codes::REVIEWED_BEFORE_MODIFIED, LintCheck::Metadata),
             (codes::RECOMMENDED, LintCheck::Recommended),
             (codes::PLACEHOLDER, LintCheck::Placeholders),
+            (codes::ALLOW_REASON_MISSING, LintCheck::Rules),
+            (codes::ALLOW_CODE_UNKNOWN, LintCheck::Rules),
+            (codes::ALLOW_UNUSED, LintCheck::Rules),
         ];
         let mut listed: Vec<&str> = opentide_workspace::lint::LINT_CODES.to_vec();
         let mut mapped: Vec<&str> = CATALOGUE
@@ -1085,6 +1166,153 @@ mod lint {
             .unwrap()
             .starts_with("objects/rules/team/r.yaml is in a subfolder of objects/rules and is not an object instance"));
         assert_eq!(report.summary.unwrap().files, 0);
+    }
+
+    /// A rule with a block for two platforms, and a comment in Sentinel's.
+    fn two_blocks(comment: &str) -> String {
+        rule(U1, "Two").replacen(
+            "configurations: {}",
+            &format!(
+                "configurations:\n  splunk:\n    status: PRODUCTION\n  sentinel:\n    \
+                 query: a # opentide:allow {comment}"
+            ),
+            1,
+        )
+    }
+
+    /// The level that counts is the one of the block the comment is in.
+    #[test]
+    fn a_comment_on_a_lint_that_is_off_in_its_block_is_not_unused() {
+        for (platform, unused) in [("splunk", 1), ("sentinel", 0)] {
+            let fs = workspace();
+            let code = "kql_unscoped_search";
+            fs.write(
+                "/ws/objects/rules/two.yaml",
+                two_blocks(&format!("{code} -- why")),
+            );
+            let config = config(&format!(
+                "[[overrides]]\nname = \"quiet\"\nconditions = {{ platforms = [\"{platform}\"] }}\n\
+                 codes = {{ {code} = \"off\" }}\n"
+            ));
+            let report = run(&fs, &config, &options());
+            let found = codes(&report);
+            let count = found.iter().filter(|one| one.0 == "allow_unused").count();
+            assert_eq!(count, unused, "{platform}: {found:?}");
+        }
+    }
+
+    /// What the comments of an object do to the findings a host shows on it.
+    #[test]
+    fn the_editors_findings_are_settled_as_lints() {
+        use opentide_workspace::lint::levels::{Levels, Shown};
+
+        let settled = |toml: &str, comment: &str, shown: &[Shown<'_>], rejected: bool| {
+            let fs = workspace();
+            fs.write("/ws/.opentide/configurations/lint.toml", toml);
+            let roots = RootOptions {
+                repo: Some(PathBuf::from(ROOT)),
+                cwd: PathBuf::from(ROOT),
+                ..RootOptions::default()
+            };
+            let workspace =
+                Workspace::open(Arc::new(fs), opentide_workspace::Options { roots }).unwrap();
+            let levels = Levels::of_configuration(&workspace);
+            let (allowed, faults) = levels.settle(None, &two_blocks(comment), shown, rejected);
+            let faults: Vec<String> = faults.into_iter().map(|one| one.code).collect();
+            (allowed, faults)
+        };
+        // The line of the comment.
+        let text = two_blocks("x");
+        let line = text
+            .lines()
+            .position(|line| line.contains("opentide:allow"))
+            .unwrap()
+            + 1;
+        let shown = |code: &'static str, error: bool| Shown {
+            code,
+            field_path: &[],
+            line,
+            error,
+        };
+        let code = "kql_unscoped_search";
+        let one = [shown(code, false)];
+        let why = "kql_unscoped_search -- why";
+        let none: Vec<String> = Vec::new();
+        assert_eq!(settled("", why, &one, false), (vec![true], none.clone()));
+        // `validate`'s error, and a code that is no lint's.
+        assert_eq!(
+            settled("", why, &[shown(code, true)], false),
+            (vec![false], none.clone())
+        );
+        let other = [shown("invalid_ref", false), one[0]];
+        assert_eq!(
+            settled("", why, &other, false),
+            (vec![false, true], none.clone())
+        );
+        // A finding about a comment is allowed by none.
+        let missing = [shown("allow_code_unknown", false)];
+        let answer = settled("", "allow_code_unknown -- why", &missing, false);
+        assert_eq!(answer, (vec![false], none.clone()));
+        // Nothing there.
+        let unused = vec!["allow_unused".to_owned()];
+        assert_eq!(settled("", why, &[], false), (vec![], unused.clone()));
+        assert_eq!(settled("", why, &[], true), (vec![], none.clone()));
+        for off in [
+            "[queries]\nenabled = false\n",
+            "[rules]\nenabled = false\n",
+            "[codes]\nallow_unused = \"off\"\n",
+        ] {
+            assert_eq!(
+                settled(off, why, &[], false),
+                (vec![], none.clone()),
+                "{off}"
+            );
+        }
+        // A lint the editor does not show, one that it does, and one about comments.
+        for (code, expected) in [
+            ("name_missing", &none),
+            ("filename_mismatch", &unused),
+            ("allow_reason_missing", &unused),
+        ] {
+            let (_, faults) = settled("", &format!("{code} -- why"), &[], false);
+            assert_eq!(&faults, expected, "{code}");
+        }
+    }
+
+    /// Only its place is looked at: a comment on another lint is not unused.
+    #[test]
+    fn a_comment_allows_a_file_in_a_subfolder() {
+        let fs = workspace();
+        let text = rule(U1, "R");
+        let path = "objects/rules/team/r.yaml";
+        fs.write(
+            "/ws/objects/rules/team/r.yaml",
+            format!("# opentide:allow nested_object_file, name_missing -- kept here\n{text}"),
+        );
+        let report = run(&fs, &LintConfig::default(), &options());
+        assert_eq!(codes(&report), []);
+        assert_eq!(report.allowed.len(), 1);
+        assert_eq!(report.allowed[0].finding.path(), path);
+        assert_eq!(report.allowed[0].finding.code(), "nested_object_file");
+        assert_eq!(report.allowed[0].comment_line, 1);
+        // On the first line of the object, where the finding is. Its UUID is
+        // no object's.
+        let nested = entry(&report.allowed[0].finding);
+        assert_eq!(nested["line"], 2);
+        assert_eq!(nested["uuid"], serde_json::Value::Null);
+
+        // The check that looks for it did not run.
+        let checks = vec![LintCheck::Rules];
+        let report = run(
+            &fs,
+            &LintConfig::default(),
+            &LintOptions {
+                checks,
+                ..options()
+            },
+        );
+        assert_eq!(codes(&report), []);
+        assert_eq!(report.allowed.len(), 0);
     }
 
     #[test]
@@ -1491,6 +1719,7 @@ mod lint {
                 "findings",
                 "count",
                 "fixed",
+                "allowed",
                 "skipped",
                 "unmatched"
             ]
