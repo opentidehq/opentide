@@ -980,6 +980,4 @@ baseline = [
   "crates/opentide-yaral/src/highlight.rs",
   "crates/opentide-yaral/src/inspect.rs",
   "crates/opentide-yaral/src/lib.rs",
-  "crates/opentide-yaral/src/parser/expr.rs",
-  "crates/opentide-yaral/src/parser/section.rs",
 ]
