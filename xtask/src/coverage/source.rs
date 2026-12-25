@@ -244,7 +244,7 @@ fn kind(level: &[TokenTree], first: usize) -> Kind {
             }
             // `async { … }` and `unsafe { … }` are expressions, `pub(crate)` and `extern "C"` are
             // not over yet.
-            "pub" | "unsafe" | "async" | "extern" | "default" if !next.is_some_and(is_brace) => {
+            "pub" | "unsafe" | "async" | "extern" if !next.is_some_and(is_brace) => {
                 at += usize::from(matches!(
                     next,
                     Some(TokenTree::Group(_) | TokenTree::Literal(_))
@@ -264,8 +264,7 @@ fn is_arrow(level: &[TokenTree], at: usize) -> bool {
 /// Whether an expression whose block ended goes on with what is at `at`, on the next line.
 fn goes_on(level: &[TokenTree], at: usize) -> bool {
     let twice = |mark| is_punct(level.get(at), mark) && is_punct(level.get(at + 1), mark);
-    let method = is_punct(level.get(at), '.') && !is_punct(level.get(at + 1), '.');
-    method || is_punct(level.get(at), '?') || twice('&') || twice('|')
+    is_punct(level.get(at), '.') || is_punct(level.get(at), '?') || twice('&') || twice('|')
 }
 
 /// The index of the last token of what starts at `first`: an item, a statement, a match arm, a
