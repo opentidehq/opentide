@@ -225,3 +225,30 @@ fn the_forty_first_expansion_inside_others_is_a_box() {
     assert_eq!(boxes(&chain(40)), 0);
     assert_eq!(boxes(&chain(41)), 1);
 }
+
+/// An operator that makes the several columns of one function is a box, whose
+/// columns a later filter may read (#5200). In parentheses the function makes
+/// one column, which has a place.
+#[test]
+fn a_function_of_several_columns_is_a_box() {
+    let written = |query: &str| lower(query).unwrap().module.write();
+    for (operator, query) in [
+        ("extend", "T | extend series_stats(l)"),
+        ("serialize", "T | serialize series_stats(l)"),
+        ("project", "T | project a = (series_fft(l))"),
+        ("project", "T | project (a, b) = series_fft(l)"),
+        ("distinct", "T | distinct series_fft(l)"),
+        ("summarize", "T | summarize count() by a = series_fft(l)"),
+        ("print", "print series_fft(dynamic([1])), 5"),
+    ] {
+        let module = written(&format!("{query} | where x > 1"));
+        assert!(
+            module.contains(&format!(r#""box":"{operator}""#)),
+            "{query}: {module}"
+        );
+    }
+    let module = written("T | extend (series_fft(l)) | where Column1 > 1");
+    assert!(!module.contains(r#""box":"extend""#), "{module}");
+    let module = written("T | summarize make_bag(p) by k");
+    assert!(module.contains(r#"["bag_p","#), "{module}");
+}

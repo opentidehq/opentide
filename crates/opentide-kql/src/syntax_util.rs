@@ -2,9 +2,19 @@
 //! expressions, and the node names the tree-sitter grammar gave each kind
 //! (messages and the HIR name operators by them).
 
-use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
+use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode, SyntaxToken};
 use opentide_core::ByteSpan;
 use rowan::{NodeOrToken, TextRange};
+
+/// Whether a `join` says `where` in place of its `on` (#5200). Read off the
+/// green node: every join is asked, and a token of the tree is an allocation.
+pub(crate) fn joins_where(join: &crate::ast::JoinOperator) -> bool {
+    use opentide_parse::ast::AstNode as _;
+    join.syntax()
+        .green()
+        .children()
+        .any(|child| <Lang as rowan::Language>::kind_from_raw(child.kind()) == K::WHERE_KW)
+}
 
 /// Whether a token is whitespace or a comment.
 pub(crate) fn is_trivia(token: &SyntaxToken) -> bool {

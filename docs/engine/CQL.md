@@ -16,7 +16,7 @@ CQL is closed source. There is no reference parser to port (Falco has libsinsp) 
 | Data | LogScale built-in fields and tags; Falcon sensor events and fields from redistributable sources only; CrowdStrike Parsing Standard (CPS, ECS-based) fields | `data/catalogs/cql/events.toml`, `data/catalogs/cql/fields.toml` |
 | Correlation rules | the Next-Gen SIEM correlation-rule API (FalconPy, gofalcon, the CrowdStrike Terraform provider) and the `correlate()` reference | `crates/opentide-cql/src/check.rs` (`correlation_rule`) |
 
-CrowdStrike's grammar text is cited, not copied: the grammar is re-derived in `crates/opentide-cql/src/parser.rs` and `src/cql.ungram`, and catalog summaries are written for this repository. Facts (names, parameter names, types, defaults, enums) are generated.
+CrowdStrike's grammar text is cited, not copied: the grammar is re-derived in `crates/opentide-cql/src/grammar.rs`, `src/parser.rs` and `src/cql.ungram`, and catalog summaries are written for this repository. Facts (names, parameter names, types, defaults, enums) are generated.
 
 ## Conformance results
 
@@ -56,6 +56,8 @@ CQL lexes by position. Pipeline steps and filter right-hand sides are *filter* m
 | `foo=m/fisk/i` | `foo` equals the pattern `m/fisk/i` |
 | `a := m/fisk/i` | `a := m / fisk / i`, division of three fields |
 | `a := /fisk/i` | error: there are no regex literals in expressions |
+
+What the parser accepts is stated as a specification in `crates/opentide-cql/src/grammar.rs`, rule by rule, and each function of `parser.rs` is proved to read its rule ([proofs](../internal/proofs.md)): change the two together.
 
 The grammar keeps filter and expression constructs as different node types, so highlighting and checks can tell a field name from a value.
 

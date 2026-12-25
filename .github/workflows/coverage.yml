@@ -17,6 +17,12 @@ on:
   # or a push, so it never blocks a merge.
   workflow_call:
   workflow_dispatch:
+    inputs:
+      profile:
+        description: "The Rust tests: `ci` runs all, `pr` those of a pull request (what only a slow test covers)"
+        type: choice
+        options: [ci, pr]
+        default: ci
 
 permissions:
   contents: read
@@ -161,12 +167,13 @@ jobs:
       - name: Instrumented tests (Rust, and Python through the binding)
         env:
           LLVM_PROFILE_FILE_NAME: opentide-%2m.profraw
+          PROFILE: ${{ inputs.profile || 'ci' }}
         run: |
           eval "$(cargo llvm-cov show-env --sh)"
           cargo llvm-cov clean --workspace
           uv sync --group dev --no-install-project
           VIRTUAL_ENV="$PWD/.venv" maturin develop --uv --locked --profile dev
-          cargo nextest run --workspace --locked --profile ci
+          cargo nextest run --workspace --locked --profile "${PROFILE}"
           df -h /
           uv run --no-sync pytest tests/ -q --no-cov -p no:cacheprovider -n 4 \
             -m "not gitlab_ci_lint"
