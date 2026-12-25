@@ -272,6 +272,7 @@ pull request runs its release check before it is queued.
 | Job | What it checks |
 |---|---|
 | `engine-test-os` | The workspace's tests on macOS and Windows |
+| `tests-ahead` | The Rust, Python and Node tests with the clock 400 days ahead ([`ahead.sh`](../scripts/ci/ahead.sh)): a test with a date that expires. Give such a test a date counted from today |
 | `conformance` | The three SDKs write the same documents, on three OSes |
 | `elastic-sweep` | Every public Elastic rule at a pinned commit: an engine error is an engine bug |
 | `lsp-parity` | Every fault kind: the command line's expected codes, and the same findings in the editor |
