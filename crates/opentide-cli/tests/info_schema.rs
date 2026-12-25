@@ -49,7 +49,8 @@ fn info_json_validates_against_the_published_output_schema() {
     // The three states of a platform's exclusions, beside each other.
     for (name, mode, state) in [
         ("sentinel", "inline", "available"),
-        ("sysdig", "native", "pending"),
+        ("sysdig", "native", "available"),
+        ("crowdstrike", "inline", "pending"),
         ("bitdefender", "unsupported", "unsupported"),
     ] {
         let row = platforms.iter().find(|p| p["name"] == name).unwrap();

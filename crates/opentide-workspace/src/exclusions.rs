@@ -31,6 +31,7 @@ mod datadog;
 mod elastic;
 mod esql;
 mod exabeam;
+mod falco;
 mod kql;
 mod lucene;
 mod spl;
@@ -107,12 +108,15 @@ pub fn raw_fault(target: &Target, raw: &str) -> Option<(&'static str, String)> {
 }
 
 /// What a block's entries compile into: its query, or, for an Elastic rule
-/// that is not `esql`, its `filters`; and which entries the rule's form takes
+/// that is not `esql`, its `filters`, or, for a Sysdig rule, its
+/// `exceptions`; and which entries the rule's form takes
 /// ([`Reach`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     platform: PlatformId,
     part: Part,
+    /// What a Sysdig rule's exceptions are read with; empty for the others.
+    falco: falco::Rule,
     reach: Reach,
     /// The rule, as a message names it ([`rule_label`]).
     rule: String,
@@ -122,6 +126,8 @@ pub struct Target {
 enum Part {
     Query,
     Filters,
+    /// The exceptions of a Falco rule.
+    Exceptions,
     /// The rule takes no exclusion (Elastic `machine_learning`).
     Nothing,
 }
@@ -136,14 +142,27 @@ impl Target {
             (PlatformId::Elastic, Some("esql")) => Part::Query,
             (PlatformId::Elastic, Some("machine_learning")) => Part::Nothing,
             (PlatformId::Elastic, _) => Part::Filters,
+            (PlatformId::Sysdig, _) => Part::Exceptions,
             _ => Part::Query,
         };
         Self {
             platform,
             part,
+            falco: if part == Part::Exceptions {
+                falco::Rule::of(block)
+            } else {
+                falco::Rule::default()
+            },
             reach: Reach::of(platform, block),
             rule: rule.into(),
         }
+    }
+
+    /// The code and the message of what the platform cannot compile of
+    /// `entry` on this block; `None` when it compiles.
+    pub(crate) fn cannot_compile(&self, entry: &Exclusion) -> Option<(&'static str, String)> {
+        let (_, refused) = Language::of(self)?.term(entry).err()?;
+        Some((refused.code, refused.message(self.platform, entry)))
     }
 
     /// The platform.
@@ -496,6 +515,11 @@ fn assembled(
     findings.extend(let_findings(&own));
     findings.extend(shadowed_lets(base, &own));
     findings.extend(raw_faults(language, &own));
+    findings.extend(target.falco.reserved().map(|message| Finding {
+        code: codes::EXCLUSION_DUPLICATE,
+        index: None,
+        message,
+    }));
     let lets = lets(&own);
     let mut faults: Vec<Fault> = findings
         .into_iter()
@@ -537,12 +561,7 @@ fn assembled(
                     finding: Finding {
                         code: refused.code,
                         index,
-                        message: format!(
-                            "exclusion `{}`: {} cannot compile {}",
-                            entry.name,
-                            platform.as_str(),
-                            refused.why
-                        ),
+                        message: refused.message(platform, entry),
                     },
                     culprit: culprit(index, entry),
                     condition: Some(condition),
@@ -611,7 +630,7 @@ enum Term<'e> {
     Matched(String),
     /// Its `raw`, as written.
     Raw(&'e str),
-    /// Its `match`, one clause of an Elastic filter.
+    /// Its `match`, one clause of an Elastic filter or one Falco exception.
     Clause(Json),
 }
 
@@ -623,6 +642,15 @@ struct Refusal {
 }
 
 impl Refusal {
+    fn message(&self, platform: PlatformId, entry: &Exclusion) -> String {
+        format!(
+            "exclusion `{}`: {} cannot compile {}",
+            entry.name,
+            platform.as_str(),
+            self.why
+        )
+    }
+
     fn operator(why: String) -> Self {
         Self {
             code: codes::EXCLUSION_OPERATOR_UNSUPPORTED,
@@ -633,7 +661,7 @@ impl Refusal {
 
 /// The language a platform's exclusions are written in.
 #[derive(Debug, Clone, Copy)]
-enum Language {
+enum Language<'t> {
     Kql(PlatformId),
     Spl,
     Lucene(PlatformId),
@@ -642,11 +670,12 @@ enum Language {
     ElasticFilters,
     Yaral,
     Exabeam,
+    Falco(&'t falco::Rule),
 }
 
-impl Language {
+impl<'t> Language<'t> {
     /// `None` for a platform this opentide compiles no exclusion of.
-    fn of(target: &Target) -> Option<Self> {
+    fn of(target: &'t Target) -> Option<Self> {
         let platform = target.platform;
         match platform {
             _ if target.part == Part::Nothing => None,
@@ -658,6 +687,7 @@ impl Language {
             PlatformId::Datadog => Some(Self::Datadog),
             PlatformId::GoogleSecops => Some(Self::Yaral),
             PlatformId::Exabeam => Some(Self::Exabeam),
+            PlatformId::Sysdig => Some(Self::Falco(&target.falco)),
             _ => None,
         }
     }
@@ -672,6 +702,7 @@ impl Language {
             Self::ElasticFilters => "Elastic filter",
             Self::Yaral => "YARA-L",
             Self::Exabeam => "Exabeam Query Language",
+            Self::Falco(_) => "Falco",
         }
     }
 
@@ -686,6 +717,9 @@ impl Language {
                 .collect::<Result<Vec<_>, _>>()?;
             return Ok(Some(Term::Clause(elastic::entry(clauses))));
         }
+        if let (Self::Falco(rule), Some(_)) = (self, &entry.r#match) {
+            return rule.exception(entry).map(Term::Clause).map(Some);
+        }
         if let Some(conditions) = entry.r#match.as_deref() {
             let written = conditions
                 .iter()
@@ -699,7 +733,8 @@ impl Language {
                 | Self::Datadog
                 | Self::Esql
                 | Self::ElasticFilters
-                | Self::Exabeam => " AND ",
+                | Self::Exabeam
+                | Self::Falco(_) => " AND ",
             };
             return Ok(Some(Term::Matched(format!("({})", written.join(and)))));
         }
@@ -715,8 +750,8 @@ impl Language {
             Self::Yaral => yaral::predicate(condition),
             Self::Exabeam => exabeam::predicate(condition),
             Self::Esql => esql::predicate(condition),
-            // `term` builds its clauses itself.
-            Self::ElasticFilters => Ok(String::new()),
+            // `term` builds theirs itself.
+            Self::ElasticFilters | Self::Falco(_) => Ok(String::new()),
         }
     }
 
@@ -755,6 +790,7 @@ impl Language {
             Self::Exabeam => exabeam::assemble(base, terms),
             Self::Esql => esql::assemble(base, terms),
             Self::ElasticFilters => elastic::assemble(base, terms),
+            Self::Falco(_) => falco::assemble(base, terms),
         }
     }
 
@@ -775,6 +811,11 @@ impl Language {
                 "is taken only by an `esql` rule: the `filters` of any other are a structure"
                     .to_owned(),
             )),
+            Self::Falco(_) => Some((
+                codes::EXCLUSION_OPERATOR_UNSUPPORTED,
+                "is not taken by sysdig, whose exceptions are a structure: write `match`"
+                    .to_owned(),
+            )),
         }
     }
 
@@ -788,8 +829,9 @@ impl Language {
             Self::Yaral => yaral::errors(query),
             Self::Exabeam => exabeam::errors(query),
             Self::Esql => esql::errors(query),
-            // Built as a structure, which has no query text to check.
-            Self::ElasticFilters => Vec::new(),
+            // Built as a structure, which has no query text to check; Falco's
+            // reading of an exception is `term`'s.
+            Self::ElasticFilters | Self::Falco(_) => Vec::new(),
         }
     }
 }
@@ -1097,7 +1139,7 @@ fn shadowed_lets(base: &str, applicable: &[(usize, &Exclusion)]) -> Vec<Finding>
         .collect()
 }
 
-fn raw_faults(language: Language, applicable: &[(usize, &Exclusion)]) -> Vec<Finding> {
+fn raw_faults(language: Language<'_>, applicable: &[(usize, &Exclusion)]) -> Vec<Finding> {
     applicable
         .iter()
         .filter_map(|&(index, entry)| {
@@ -1134,7 +1176,7 @@ fn lets(applicable: &[(usize, &Exclusion)]) -> IndexMap<String, Bound> {
 }
 
 /// The first error of `compiled` that `base` does not have.
-fn language_fault(language: Language, base: &str, compiled: &str) -> Option<String> {
+fn language_fault(language: Language<'_>, base: &str, compiled: &str) -> Option<String> {
     let found = language.errors(compiled);
     if found.is_empty() {
         return None;
@@ -1149,7 +1191,7 @@ fn language_fault(language: Language, base: &str, compiled: &str) -> Option<Stri
 /// The `exclusion_query` finding, of the first entry that alone (with every
 /// `let`) breaks the query, else of none.
 fn attributed(
-    language: Language,
+    language: Language<'_>,
     base: &str,
     lets: &IndexMap<String, Bound>,
     terms: &[(Option<usize>, &Exclusion, Term<'_>)],

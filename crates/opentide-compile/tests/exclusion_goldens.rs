@@ -23,6 +23,7 @@ const CARBON_BLACK: &str = include_str!("fixtures/exclusions/carbon_black_cloud.
 const DATADOG: &str = include_str!("fixtures/exclusions/datadog.yaml");
 const ELASTIC: &str = include_str!("fixtures/exclusions/elastic.yaml");
 const GOOGLE_SECOPS: &str = include_str!("fixtures/exclusions/google_secops.yaml");
+const SYSDIG: &str = include_str!("fixtures/exclusions/sysdig.yaml");
 
 const EXABEAM: &str = include_str!("fixtures/exclusions/exabeam.yaml");
 
@@ -115,6 +116,43 @@ fn compiled(
             codes
         },
     )
+}
+
+/// Sysdig's goldens are the rule's `exceptions`: the block's own, then one for
+/// each entry. `part` is the rule's event source, or `tuning` for a tuning of
+/// a rule whose source the block does not say.
+#[test]
+fn sysdig_goldens() {
+    let document = opentide_schema::node::load(SYSDIG).unwrap();
+    let goldens = serde_json::to_value(Json::from_node(document.root_node().unwrap())).unwrap();
+    assert_eq!(text(&goldens, "platform"), Some("sysdig"));
+    let cases = goldens["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 49);
+    let sysdig = PlatformId::Sysdig;
+    let found: Vec<String> = cases
+        .iter()
+        .filter_map(|case| {
+            let base = case.get("base").unwrap_or(&goldens["base"]);
+            let mut block = serde_json::json!({ "exceptions": base });
+            match text(case, "part") {
+                None => {}
+                Some("tuning") => block["append_to_rule"] = "A rule Falco does not ship".into(),
+                Some(source) => block["source"] = source.into(),
+            }
+            let target = Target::of(sysdig, Some(&Json::from(&block)), "r");
+            let found = compiled(case, sysdig, "", &target).map(|exceptions| {
+                let mut all = base.as_array().unwrap().clone();
+                all.extend(serde_json::from_str::<Vec<serde_json::Value>>(&exceptions).unwrap());
+                serde_json::Value::Array(all)
+            });
+            let expected = match text(case, "refused") {
+                Some(code) => Err(vec![code.to_owned()]),
+                None => Ok(case["compiled"].clone()),
+            };
+            (found != expected).then(|| mismatch(sysdig, case, &expected, &found))
+        })
+        .collect();
+    assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
 /// Elastic's goldens are by the part of the body an entry goes into: the
