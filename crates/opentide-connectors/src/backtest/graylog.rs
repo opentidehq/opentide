@@ -312,9 +312,10 @@ impl Backtester for GraylogBacktest {
     fn retention<'a>(
         &'a self,
         cx: TenantContext<'a>,
+        now: Timestamp,
         sources: &'a [String],
     ) -> BoxFuture<'a, Result<Option<Duration>, ConnectorError>> {
-        Box::pin(self.oldest_age(cx, sources))
+        Box::pin(self.oldest_age(cx, now, sources))
     }
 
     /// The streams are the rule's, asked once for each set of them.
@@ -840,10 +841,10 @@ impl GraylogBacktest {
     async fn oldest_age(
         &self,
         cx: TenantContext<'_>,
+        now: Timestamp,
         aliases: &[String],
     ) -> Result<Option<Duration>, ConnectorError> {
         let streams = stream_ids(cx, aliases)?;
-        let now = Timestamp::now();
         let window = TimeWindow {
             start: now - OLDEST_HORIZON,
             end: now,

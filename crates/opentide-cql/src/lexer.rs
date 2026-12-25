@@ -23,7 +23,9 @@ use opentide_parse::{
     closed, lemma_quoted, lemma_tiles_push, lexeme_span, quoted_ref, tiled, tiles,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_spec::{Work, lead_width, lemma_ascii_char, lemma_char_end, lemma_char_within};
+use opentide_spec::{
+    Work, ascii_lower, lead_width, lemma_ascii_char, lemma_char_end, lemma_char_within,
+};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -421,7 +423,7 @@ enum Shape {
 }
 
 /// `c` in ASCII lower case.
-#[verus_verify]
+#[verus_spec(r => ensures r == ascii_lower(c))]
 #[expect(
     clippy::manual_range_contains,
     reason = "Verus reads comparisons, not ranges"
@@ -1596,6 +1598,7 @@ fn field_width(s: &str, i: usize) -> usize {
     ensures
         r > 0 ==> i + r <= s.spec_bytes().len() && is_char_boundary(s.spec_bytes(), i + r),
         keep is Field ==> r == field_w(s.spec_bytes(), i as int),
+        keep is FieldPattern ==> r == pattern_w(s.spec_bytes(), i as int),
         keep is Alpha && r > 0 ==> alpha(s.spec_bytes()[i as int]) && r == 1,
         keep is Digit ==> (r > 0 <==> digit(s.spec_bytes()[i as int])),
         keep is Digit && r > 0 ==> r == 1,
@@ -1643,6 +1646,7 @@ fn kept(s: &str, i: usize, keep: Keep) -> usize {
         from <= r <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), r as int),
         keep is Field ==> r == run_end(s.spec_bytes(), from as int),
+        keep is FieldPattern ==> r == pattern_end(s.spec_bytes(), from as int),
         keep is Alpha && r > from ==> alpha(s.spec_bytes()[from as int]),
         keep is Alpha ==> r <= run_end(s.spec_bytes(), from as int),
         keep is Digit ==> r == dend(s.spec_bytes(), from as int),
@@ -1652,22 +1656,31 @@ fn kept(s: &str, i: usize, keep: Keep) -> usize {
 fn skip_while(s: &str, from: usize, keep: Keep) -> usize {
     let len = text_len(s);
     let mut i = from;
+    proof! {
+        reveal_with_fuel(pattern_end, 2);
+    }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             len == s.spec_bytes().len(),
             from <= i <= len,
+            pattern_end(s.spec_bytes(), len as int) == len,
             is_char_boundary(s.spec_bytes(), i as int),
             keep is Field || keep is Alpha ==> run_end(s.spec_bytes(), i as int) == run_end(
                 s.spec_bytes(),
                 from as int,
             ),
             keep is Alpha && i > from ==> alpha(s.spec_bytes()[from as int]),
+            keep is FieldPattern ==> pattern_end(s.spec_bytes(), i as int) == pattern_end(
+                s.spec_bytes(),
+                from as int,
+            ),
             keep is Digit ==> dend(s.spec_bytes(), i as int) == dend(s.spec_bytes(), from as int),
             keep is Space ==> send(s.spec_bytes(), i as int) == send(s.spec_bytes(), from as int),
         invariant_except_break
             old(reads)@ <= reads@ <= old(reads)@ + 3 * (i - from),
         ensures
             keep is Field ==> run_end(s.spec_bytes(), i as int) == i,
+            keep is FieldPattern ==> pattern_end(s.spec_bytes(), i as int) == i,
             keep is Digit ==> dend(s.spec_bytes(), i as int) == i,
             keep is Space ==> send(s.spec_bytes(), i as int) == i,
             old(reads)@ <= reads@ <= old(reads)@ + 3 * (i - from) + 3,
@@ -1676,6 +1689,9 @@ fn skip_while(s: &str, from: usize, keep: Keep) -> usize {
     while i < len {
         proof_with! { Tracked(reads) }
         let w = kept(s, i, keep);
+        proof! {
+            reveal_with_fuel(pattern_end, 2);
+        }
         if w == 0 {
             break;
         }
@@ -1876,6 +1892,7 @@ fn tag_end(s: &str, i: usize) -> Option<usize> {
         from <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), from as int),
     ensures
+        opt(r) == digits_ref(s.spec_bytes(), from as int),
         r matches Some(e) ==> from < e <= s.spec_bytes().len() && is_char_boundary(
             s.spec_bytes(),
             e as int,
@@ -1896,6 +1913,7 @@ fn digits(s: &str, from: usize) -> Option<usize> {
         i <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), i as int),
     ensures
+        opt(r) == number_ref(s.spec_bytes(), i as int),
         r matches Some(e) ==> i < e <= s.spec_bytes().len() && is_char_boundary(
             s.spec_bytes(),
             e as int,
@@ -1966,6 +1984,7 @@ fn number_end(s: &str, i: usize) -> Option<usize> {
         i <= s.spec_bytes().len(),
         is_char_boundary(s.spec_bytes(), i as int),
     ensures
+        opt(r) == expr_pattern_ref(s.spec_bytes(), i as int),
         r matches Some(e) ==> i < e <= s.spec_bytes().len() && is_char_boundary(
             s.spec_bytes(),
             e as int,
@@ -2004,6 +2023,7 @@ fn expr_pattern_end(s: &str, i: usize) -> Option<usize> {
     with
         Tracked(reads): Tracked<&mut Ghost<int>>
     ensures
+        r == reads_word(s.spec_bytes(), start as int, end as int, word.spec_bytes(), fold),
         old(reads)@ <= final(reads)@ <= old(reads)@ + if start <= end {
             end - start
         } else {
@@ -2022,6 +2042,10 @@ fn text_is(s: &str, start: usize, end: usize, word: &str, fold: bool) -> bool {
             end <= bytes@.len(),
             end - start == want@.len(),
             at <= want@.len(),
+            bytes@ == s.spec_bytes(),
+            want@ == word.spec_bytes(),
+            forall|k: int|
+                0 <= k < at ==> #[trigger] want@[k] == in_case(bytes@[start + k], fold),
             old(reads)@ <= reads@ <= old(reads)@ + at,
         decreases want@.len() - at,
     ))]
@@ -3544,11 +3568,11 @@ impl Driver {
     }
 
     /// `$name` or `$"quoted name"`, after the `$` (`[FIELD_CHAR*+\-:/]+`); `(` follows.
-    // rlimit(30): three scans (string, word, comment), each of which may move
+    // rlimit(60): three scans (string, word, comment), each of which may move
     // a memo front (`string`, `block`), and the reads of all three summed
     // against the revealed `Driver::fronts` across the comment-outruns-name
     // branch, which pushes two lexemes.
-    #[verus_verify(rlimit(30))]
+    #[verus_verify(rlimit(60))]
     #[expect(clippy::collapsible_if, reason = "Verus takes no let-chains")]
     #[verus_spec(
         requires
@@ -4291,6 +4315,110 @@ pub open spec fn dend(b: Seq<u8>, i: int) -> int
     } else {
         i
     }
+}
+
+/// The digits from `i`, when there is one.
+pub open spec fn digits_ref(b: Seq<u8>, i: int) -> Option<int> {
+    if dend(b, i) > i {
+        Some(dend(b, i))
+    } else {
+        None
+    }
+}
+
+/// Where the digits after the mark at `i` end, or `i` when there is none.
+pub open spec fn digits_past(b: Seq<u8>, mark: int, i: int) -> int {
+    match digits_ref(b, i) {
+        Some(e) => e,
+        None => mark,
+    }
+}
+
+/// The end of a `number` at `i`: `-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?`, each
+/// part taken when it is whole.
+pub open spec fn number_ref(b: Seq<u8>, i: int) -> Option<int> {
+    let start = if byte(b, i) == 0x2Du8 {
+        i + 1
+    } else {
+        i
+    };
+    match digits_ref(b, start) {
+        None => None,
+        Some(whole) => {
+            let end = if byte(b, whole) == 0x2Eu8 {
+                digits_past(b, whole, whole + 1)
+            } else {
+                whole
+            };
+            if byte(b, end) == 0x65u8 || byte(b, end) == 0x45u8 {
+                let sign = byte(b, end + 1);
+                Some(
+                    digits_past(
+                        b,
+                        end,
+                        if sign == 0x2Bu8 || sign == 0x2Du8 {
+                            end + 2
+                        } else {
+                            end + 1
+                        },
+                    ),
+                )
+            } else {
+                Some(end)
+            }
+        },
+    }
+}
+
+/// The width of the character at `i` an expression pattern's body takes: a
+/// field character, or one of `* + - / :`; else 0.
+pub open spec fn pattern_w(b: Seq<u8>, i: int) -> int {
+    if 0 <= i < b.len() && (pattern_only(b[i]) || b[i] == 0x3Au8) {
+        1
+    } else {
+        field_w(b, i)
+    }
+}
+
+/// The end of the run of an expression pattern's body from `i`.
+#[verifier::opaque]
+pub open spec fn pattern_end(b: Seq<u8>, i: int) -> int
+    decreases b.len() - i,
+{
+    if 0 <= i < b.len() && pattern_w(b, i) > 0 {
+        pattern_end(b, i + pattern_w(b, i))
+    } else {
+        i
+    }
+}
+
+/// The end of an expression pattern at `i`: a `*` and its body, or a sign
+/// and a body that is not empty.
+pub open spec fn expr_pattern_ref(b: Seq<u8>, i: int) -> Option<int> {
+    let c = byte(b, i);
+    if c == 0x2Au8 {
+        Some(pattern_end(b, i + 1))
+    } else if (c == 0x2Bu8 || c == 0x2Du8) && pattern_end(b, i + 1) > i + 1 {
+        Some(pattern_end(b, i + 1))
+    } else {
+        None
+    }
+}
+
+/// `c`, in ASCII lower case when `fold`.
+pub open spec fn in_case(c: u8, fold: bool) -> u8 {
+    if fold {
+        ascii_lower(c)
+    } else {
+        c
+    }
+}
+
+/// Whether `start..end` of `b` is `word`, `b` in ASCII lower case when `fold`.
+pub open spec fn reads_word(b: Seq<u8>, start: int, end: int, word: Seq<u8>, fold: bool) -> bool {
+    &&& start <= end <= b.len()
+    &&& end - start == word.len()
+    &&& forall|k: int| 0 <= k < word.len() ==> #[trigger] word[k] == in_case(b[start + k], fold)
 }
 
 /// The end of the run of blanks from `i`.
