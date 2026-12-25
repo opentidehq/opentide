@@ -138,6 +138,7 @@ fn hit_limit(errors: &[SyntaxError]) -> bool {
 
 /// Counts a parse of this thread, or a `pass` of one. Claims nothing: tests
 /// read the counts.
+// unproved(library): the counts are thread-local, which Verus does not read
 #[verus_verify(external_body)]
 fn count(pass: bool) {
     let counter = if pass { &PASSES } else { &PARSES };
@@ -1182,7 +1183,7 @@ impl P<'_> {
     }
 
     /// Whether the group that opens at `n` (a `(`) is a table and can be no
-    /// value: it holds a pipe or a source operator, where `(b)` and `(f(1))`
+    /// value: it holds a pipe or a source operator, where `(b)` and `((f(1)))`
     /// may be either. The rule is `g::query_group`.
     #[verus_spec(r =>
         requires
@@ -1209,7 +1210,7 @@ impl P<'_> {
                 self@.toks.len() <= usize::MAX,
                 self@.cut() || g::past_parens(self@.toks, self@.pos + from) == g::past_parens(
                     self@.toks,
-                    self@.pos + n + 1,
+                    self@.pos + n,
                 ),
             ensures
                 self@.cut() || !g::on(self@.toks, self@.pos + from, K::L_PAREN),
@@ -1230,7 +1231,8 @@ impl P<'_> {
         } else {
             end
         };
-        !matches!(self.nth(after), K::R_PAREN)
+        // As many `)` as there are `(` before the name, and the group ends.
+        self.after_group(n).checked_sub(from - n) != Some(after)
     }
 
     /// Whether the group content that starts at `from` reads as a list of

@@ -441,3 +441,217 @@ fn multi_byte_text_between_values_is_kept_and_its_comment_urls_hidden() {
         )
     );
 }
+
+/// The values of a file the tab shows as TOML writes them: a number as it
+/// is, a list of scalars joined, an empty one as `[]`, a key that is a list
+/// as nothing.
+#[test]
+fn a_value_is_shown_by_its_kind() {
+    let document = yaml("{n: 3, f: false, none: [], some: [1, two], nested: [[1]]}");
+    let shown: Vec<String> = ["n", "f", "none", "some", "nested"]
+        .iter()
+        .map(|key| format_value(at(document.node(), &[key]).unwrap()))
+        .collect();
+    assert_eq!(shown, ["3", "false", "[]", "1, two", ""]);
+    // No path runs through a scalar, or through a list by a name.
+    assert!(at(document.node(), &["n", "x"]).is_none());
+    assert!(at(document.node(), &["some", "x"]).is_none());
+}
+
+/// A description the schema leaves empty gives way to its definition's; a
+/// definition that only repeats itself is walked nine deep and no further.
+#[test]
+fn schema_descriptions_skip_empty_ones_and_end_on_a_recursive_definition() {
+    let definitions = serde_json::json!({
+        "Named": {"type": "string", "description": "From the\n  definition"},
+        "Loop": {"properties": {"again": {"$ref": "#/$defs/Loop", "description": "Again"}}},
+    });
+    let definitions = definitions.as_object().unwrap();
+    let described = |schema: serde_json::Value| {
+        let mut found = BTreeMap::new();
+        walk_schema(&schema, "", 0, definitions, &mut found);
+        found
+    };
+    for empty in [
+        serde_json::json!(null),
+        serde_json::json!(false),
+        serde_json::json!(""),
+        serde_json::json!([]),
+        serde_json::json!({}),
+        serde_json::json!(0),
+    ] {
+        let found = described(serde_json::json!({"properties": {
+            "0": true,
+            "a": {"$ref": "#/$defs/Named", "description": empty},
+        }}));
+        assert_eq!(
+            found,
+            BTreeMap::from([("a".to_owned(), "From the definition".to_owned())]),
+            "{empty}"
+        );
+    }
+    for set in [
+        serde_json::json!(true),
+        serde_json::json!(1),
+        serde_json::json!(["x"]),
+        serde_json::json!({"x": 1}),
+    ] {
+        assert!(!is_falsy(&set), "{set}");
+    }
+    let found = described(serde_json::json!({"$ref": "#/$defs/Loop"}));
+    let deepest = found.keys().map(String::len).max().unwrap();
+    assert_eq!(found.len(), 9);
+    assert_eq!(deepest, ["again"; 9].join(".").len());
+}
+
+#[test]
+fn a_rewritten_string_escapes_its_control_characters() {
+    let redacted = redact_toml(
+        "url = \"https://u:p@h/\\b\\t\\n\\f\\r\\u0001\"\n",
+        &env(&[]),
+    )
+    .unwrap();
+    assert_eq!(
+        redacted,
+        format!("url = \"https://{HIDDEN}@h/\\b\\t\\n\\f\\r\\u0001\"\n")
+    );
+}
+
+#[test]
+fn a_quoted_key_ends_at_its_closing_quote_or_the_line() {
+    for (text, length) in [
+        (r#""a\"b" = 1"#, 6),
+        (r"'a\' = 1", 4),
+        ("\"ab\ncd\"", 3),
+        ("\"ab", 3),
+    ] {
+        assert_eq!(quoted_key_end(text), length, "{text}");
+    }
+    // A key with an escaped quote and a `#` is one token: its URL user is
+    // hidden, and what follows is not read as a comment.
+    assert_eq!(
+        between_values("\"a\\\"# https://u:pw@h\" = ").unwrap(),
+        format!("\"a\\\"# https://{HIDDEN}@h\" = ")
+    );
+}
+
+#[test]
+fn a_raw_view_that_is_not_the_file_s_redaction_is_not_proven() {
+    let document = config_toml::parse("name = \"a\"\n[auth]\ntoken = \"x-sec\"\n").unwrap();
+    let hidden = format!("[auth]\ntoken = \"{HIDDEN}\"\n");
+    for (redacted, expected) in [
+        (format!("name = \"a\"\n{hidden}"), true),
+        ("name = \n".to_owned(), false),
+        ("[auth]\ntoken = 1\n".to_owned(), false),
+        ("[auth]\ntoken = \"other\"\n".to_owned(), false),
+        (format!("extra = 1\n{hidden}"), false),
+        (format!("name = \"b\"\n{hidden}"), false),
+    ] {
+        assert_eq!(proven(document.node(), &redacted), expected, "{redacted}");
+    }
+}
+
+/// A file past the text bound has no raw view and sets nothing; the message
+/// says why. The sparse file allocates nothing: its length is read before a
+/// byte is (#2713).
+#[test]
+fn a_file_that_cannot_be_read_says_why_it_has_no_raw_view() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::File::create(dir.path().join("lint.toml"))
+        .and_then(|file| file.set_len(u64::from(u32::MAX)))
+        .unwrap();
+    let merged = yaml("{metadata: {required: [author]}}");
+    let item = file(
+        "lint.toml",
+        Some(merged.node()),
+        Some(dir.path()),
+        Vec::new(),
+        &env(&[]),
+    );
+    assert_eq!(item.raw, None);
+    let problem = item.raw_problem.unwrap();
+    assert!(
+        problem.starts_with("the file could not be read: the text is too large"),
+        "{problem}"
+    );
+    assert!(item.settings.iter().all(|setting| !setting.set_here));
+}
+
+/// A setting whose path runs through a value the workspace's file sets
+/// whole is not set there.
+#[test]
+fn a_setting_under_a_value_the_file_sets_whole_is_not_set_here() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("lint.toml"), "metadata = 1\n").unwrap();
+    let merged = yaml("{metadata: {required: [author]}}");
+    let item = file(
+        "lint.toml",
+        Some(merged.node()),
+        Some(dir.path()),
+        Vec::new(),
+        &env(&[]),
+    );
+    let settings: Vec<(&str, bool)> = item
+        .settings
+        .iter()
+        .map(|setting| (setting.path.as_str(), setting.set_here))
+        .collect();
+    assert_eq!(settings, [("metadata.required", false)]);
+}
+
+/// The tenants a card lists and the rules that reach them: a strategy
+/// written alone, a block switched off, one that names its tenants, and a
+/// platform file that is no table.
+#[test]
+fn a_block_reaches_the_tenants_it_names_or_those_that_take_its_strategy() {
+    let resolved = yaml(concat!(
+        "deployment:\n",
+        "  statuses:\n",
+        "    - {name: STAGING, strategy: RELEASE}\n",
+        "platforms:\n",
+        "  broken: 3\n",
+        "  on:\n",
+        "    platform: {enabled: true}\n",
+        "    tenants:\n",
+        "      - {name: one, strategies: release}\n",
+        "      - {name: none, strategies: 3}\n",
+        "      - {name: hand, manual: true}\n",
+    ));
+    let plain = yaml("configurations:\n  on: {status: STAGING}\n");
+    let off = yaml("configurations:\n  on: {status: STAGING, enabled: false}\n");
+    let named = yaml("configurations:\n  on: {status: STAGING, tenants: [hand]}\n");
+    let nested = yaml("configurations:\n  on: {status: STAGING, tenants: [[hand]]}\n");
+    let rules = [
+        ("plain".to_owned(), plain.node()),
+        ("off".to_owned(), off.node()),
+        ("named".to_owned(), named.node()),
+        ("nested".to_owned(), nested.node()),
+    ];
+    let cards = platform_cards(resolved.node(), &rules, &env(&[]));
+    let [card] = cards.as_slice() else {
+        panic!("{cards:?}")
+    };
+    assert_eq!(card.platform, "on");
+    let tenants: Vec<(&str, Vec<&str>, Vec<&str>)> = card
+        .tenants
+        .iter()
+        .map(|tenant| {
+            (
+                tenant.name.as_str(),
+                tenant.strategies.iter().map(String::as_str).collect(),
+                tenant.rules.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        tenants,
+        [
+            ("one", vec!["RELEASE"], vec!["plain"]),
+            ("none", vec![], vec![]),
+            ("hand", vec![], vec!["named"]),
+        ]
+    );
+    // With no platforms, and no statuses, there is no card and no strategy.
+    assert!(platform_cards(yaml("{deployment: {}}").node(), &rules, &env(&[])).is_empty());
+    assert!(status_strategies(None).is_empty());
+}

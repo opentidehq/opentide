@@ -1136,27 +1136,26 @@ pub open spec fn table_group(t: Seq<Tok>, i: int) -> bool
     }
 }
 
-/// Whether a name or a call stands at `i`, and a `)` after it.
+/// Whether the group at `i` holds one name or call and nothing else, inside any
+/// number of parentheses: `(b)`, `((f(1)))`.
 pub open spec fn lone_item(t: Seq<Tok>, i: int) -> bool {
-    any_name(t, i) && {
-        let e = past_name(t, i);
-        on(
-            t,
-            if on(t, e, K::L_PAREN) {
-                after_group(t, e)
-            } else {
-                e
-            },
-            K::R_PAREN,
-        )
+    let from = past_parens(t, i);
+    any_name(t, from) && {
+        let e = past_name(t, from);
+        // As many `)` as there are `(` before it, and the group ends.
+        after_group(t, i) == (from - i) + if on(t, e, K::L_PAREN) {
+            after_group(t, e)
+        } else {
+            e
+        }
     }
 }
 
-/// Whether the group at `i` is a table and can be no value: a table that does
-/// not start, inside any number of parentheses, with a name or call and a `)`.
+/// Whether the group at `i` is a table and can be no value: a table that is
+/// more than a name or a call in parentheses.
 #[verifier::opaque]
 pub open spec fn query_group(t: Seq<Tok>, i: int) -> bool {
-    table_group(t, i) && !lone_item(t, past_parens(t, i + 1))
+    table_group(t, i) && !lone_item(t, i)
 }
 
 /// The functions that name another scope's table: `tabular::SCOPES`.

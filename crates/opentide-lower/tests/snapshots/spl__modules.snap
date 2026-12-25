@@ -881,6 +881,18 @@ index=main | search NOT ""
 index=main | search TERM()
 {"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[13,26],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"filter","where":{"at":[20,26],"lit":true}}},"profile":"spl/1"}
 
+## words: a CASE goes on past a blank
+index=main CASE(alpha beta)
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,27],"case":"exact","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"alpha beta"}]}],"at":[0,27]}}},"profile":"spl/1","tokenizers":{"spl::word":"[^\\s\\[\\]<>(){}|!;,'\"*&?+/:=@.$#%\\\\_-]+"}}
+
+## words: a CASE without its quotes
+index=main CASE("alpha beta")
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,29],"case":"exact","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"alpha beta"}]}],"at":[0,29]}}},"profile":"spl/1","tokenizers":{"spl::word":"[^\\s\\[\\]<>(){}|!;,'\"*&?+/:=@.$#%\\\\_-]+"}}
+
+## words: a TERM without its quotes
+index=main TERM("user=bob")
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,27],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::term","values":[{"const":"user=bob"}]}],"at":[0,27]}}},"profile":"spl/1","tokenizers":{"spl::term":"[^\\s\\[\\]<>(){}|!;,'\"*&?+]+"}}
+
 ## words: a TERM of a space asks nothing
 index=main | search TERM( )
 {"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[13,27],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"filter","where":{"at":[20,27],"lit":true}}},"profile":"spl/1"}

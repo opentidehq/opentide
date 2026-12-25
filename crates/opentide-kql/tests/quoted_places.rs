@@ -113,13 +113,31 @@ fn a_parse_that_hits_a_limit_keeps_its_first_pass() {
     assert_eq!(pass_count() - passes, 2);
 }
 
+/// A query that does not read has its usual shape too: the second pass is returned when both
+/// passes refuse the text.
+#[test]
+fn a_broken_query_has_its_usual_shape() {
+    let query = |name: &str| format!("T | mv-expand kind=array {name} | where a ==");
+    let broken = query("['x']");
+    assert_eq!(parse_error_count(&broken), 1);
+    let kinds = |source: &str| -> Vec<K> {
+        tree(source)
+            .descendants_with_tokens()
+            .map(|element| element.kind())
+            .collect()
+    };
+    assert!(kinds(&broken).contains(&K::QUOTED_IDENT));
+    assert!(!kinds(&broken).contains(&K::L_BRACKET));
+}
+
 /// One query for each construct that takes a name, with its names bracketed.
-const CONSTRUCTS: [&str; 17] = [
+const CONSTRUCTS: [&str; 18] = [
     "['T']",
     "T | as ['n']",
     "datatable(['c']:int)[1]",
     "T | facet by ['a'], ['b']",
     "T | fork ['b'] = (take 1) (count)",
+    "T | fork (take 1) ['b'] = (count)",
     "T | extend x = ['f'](['a'])",
     "let ['v'] = 1; print ['v']",
     "T | evaluate ['p'](['n'] = 1)",
@@ -198,6 +216,8 @@ fn a_bracketed_name_is_still_refused_where_it_was() {
         "T | where a.['x\ny'](1) == 1",
         // Kusto closes a string at a line break, so neither is a name.
         "T | project ['a\nb']",
+        "T | project [ 'a\nb' ]",
+        "T | project [ // c\n 'a\nb' ]",
         "T | mv-expand kind=array [ 'a\nb' ]",
         // A value after a value, and no index.
         "declare query_parameters(a:int = 1 ['x']); T",

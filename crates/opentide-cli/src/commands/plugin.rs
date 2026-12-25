@@ -474,4 +474,154 @@ mod tests {
         assert_eq!(queries(1), "1 query");
         assert_eq!(queries(0), "0 queries");
     }
+
+    /// What a run reads, at `cwd`.
+    fn context<'a>(
+        env: &'a Env,
+        cwd: &'a Path,
+        interrupted: &'a (dyn Fn() -> bool + Sync),
+    ) -> Context<'a> {
+        Context {
+            repo: None,
+            env,
+            cwd,
+            proxy: None,
+            interrupted,
+            now: jiff::Timestamp::UNIX_EPOCH,
+        }
+    }
+
+    /// A validator that finds nothing wrong.
+    struct Valid;
+
+    impl LiveValidator for Valid {
+        fn validate<'a>(
+            &'a self,
+            _cx: TenantContext<'a>,
+            _request: &'a QueryRequest,
+        ) -> opentide_connectors::connector::BoxFuture<'a, Result<LiveCheck, ConnectorError>>
+        {
+            Box::pin(async {
+                Ok(LiveCheck {
+                    result: None,
+                    errors: Vec::new(),
+                    warnings: Vec::new(),
+                })
+            })
+        }
+    }
+
+    #[test]
+    fn a_platform_without_a_live_check_says_it_is_not_supported() {
+        let env = Env::from_pairs::<&str, &str>([]);
+        let report = validate_live(
+            "crowdstrike",
+            &Selection::default(),
+            Duration::from_secs(5),
+            &context(&env, Path::new("/nowhere"), &|| false),
+        );
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        assert_eq!(
+            report.outcome.failure.map(|f| (f.code, f.message)),
+            Some((
+                crate::commands::COMMAND_FAILED.to_owned(),
+                "query validation not supported for crowdstrike".to_owned()
+            ))
+        );
+        assert_eq!(
+            report.outcome.data,
+            Object::from([
+                ("platform".to_owned(), Json::str("crowdstrike")),
+                ("valid".to_owned(), Json::Null),
+                ("supported".to_owned(), Json::Bool(false)),
+            ])
+        );
+    }
+
+    /// A platform file that is off and at fault is why it has no tenant: the
+    /// run says the fault, not that everything is valid on no tenant.
+    #[test]
+    fn a_platform_file_at_fault_refuses_the_live_check() {
+        let scratch = tempfile::tempdir().unwrap();
+        let platforms = scratch.path().join(".opentide/configurations/platforms");
+        std::fs::create_dir_all(&platforms).unwrap();
+        std::fs::write(
+            platforms.join("elastic.toml"),
+            "tenants = \"one\"\n[platform]\nenabled = false\n",
+        )
+        .unwrap();
+        let env = Env::from_pairs::<&str, &str>([]);
+        let report = validate_live(
+            "elastic",
+            &Selection::default(),
+            Duration::from_secs(5),
+            &context(&env, scratch.path(), &|| false),
+        );
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        let failure = report.outcome.failure.unwrap();
+        assert_eq!(failure.code, "schema_validation");
+        assert!(
+            failure.message.contains("elastic.toml: tenants"),
+            "{}",
+            failure.message
+        );
+    }
+
+    #[test]
+    fn ctrl_c_stops_the_checks_before_the_next_rule() {
+        let rule = |name: &str| Rule {
+            uuid: name.to_owned(),
+            name: name.to_owned(),
+            block: Compiled::Object(opentide_compile::json::Object::from_iter([(
+                "query".to_owned(),
+                Compiled::str("q"),
+            )])),
+        };
+        let tenant = Configured {
+            name: "lab".into(),
+            setup: opentide_compile::json::Object::new(),
+        };
+        let env = Env::from_pairs::<&str, &str>([]);
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let pressed_after_one = || asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0;
+        let run = check_tenants(
+            "acme",
+            &Valid,
+            &[rule("first"), rule("second")],
+            &[tenant],
+            Duration::from_secs(5),
+            &context(&env, Path::new("/nowhere"), &pressed_after_one),
+        );
+        assert_eq!(run.checked, 1);
+        assert_eq!(run.results.len(), 1);
+    }
+
+    /// Called from a thread that drives the network runtime, a check cannot
+    /// block on it again: it is the tenant's failure.
+    #[test]
+    fn a_check_that_cannot_run_is_the_tenants_failure() {
+        let (tenant, _http) = connect(
+            "acme",
+            &Configured {
+                name: "lab".into(),
+                setup: opentide_compile::json::Object::new(),
+            },
+            &Environment::default(),
+            None,
+        )
+        .unwrap();
+        let cancel = CancellationToken::new();
+        let error = opentide_connectors::runtime::block_on(async {
+            on_tenant(&tenant, &cancel, &|| false, Box::pin(async { Ok(()) }))
+        })
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(
+            failure_text(&error),
+            format!(
+                "acme tenant 'lab': the connector stopped unexpectedly: {}",
+                opentide_connectors::runtime::INSIDE_THE_RUNTIME
+            )
+        );
+    }
 }

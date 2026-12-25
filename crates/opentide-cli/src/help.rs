@@ -254,4 +254,19 @@ mod tests {
         let plain = render(&crate::catalog::root(), &words, false);
         assert!(!plain.contains('\u{1b}'), "{plain}");
     }
+
+    #[test]
+    fn a_command_no_heading_names_is_listed_under_commands() {
+        let command = Command::new("opentide")
+            .subcommand(Command::new("validate").about("Validate"))
+            .subcommand(Command::new("extra").about("Something new"))
+            .subcommand(Command::new("secret").hide(true));
+        let text = with_root_headings(command).render_long_help().to_string();
+        assert!(
+            text.ends_with(
+                "\nAuthor:\n  validate  Validate\n\nCommands:\n  extra     Something new\n"
+            ),
+            "{text:?}"
+        );
+    }
 }

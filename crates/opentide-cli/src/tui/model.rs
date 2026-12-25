@@ -1137,4 +1137,192 @@ mod tests {
         let finding = Finding::from_issue(&bare);
         assert_eq!((finding.line, finding.column), (Some(5), None));
     }
+
+    #[test]
+    fn a_field_path_s_list_index_is_read_as_its_number() {
+        let finding = Finding::from_issue(&serde_json::json!({
+            "field_path": ["objective", "signals", 2, "severity"],
+        }));
+        assert_eq!(
+            finding.field_path,
+            ["objective", "signals", "2", "severity"]
+        );
+    }
+
+    #[test]
+    fn a_finding_that_names_no_object_is_about_its_file_however_spelt() {
+        let dir = tempfile::tempdir().expect("a scratch directory");
+        let file = dir.path().join("r.yaml");
+        std::fs::write(&file, "name: R\n").expect("the file");
+        let missing = dir.path().join("gone.yaml");
+        let entry = |path: Option<&Path>| Entry {
+            uuid: "u".into(),
+            kind: Kind::Rule,
+            name: "R".into(),
+            path: path.map(Path::to_path_buf),
+            parents: Vec::new(),
+        };
+        let at = |path: Option<PathBuf>| {
+            let mut finding = Finding::from_issue(&serde_json::json!({}));
+            finding.path = path;
+            finding
+        };
+        let respelt = dir.path().join(".").join("r.yaml");
+        for (path, object, concerns) in [
+            (Some(respelt), Some(file.as_path()), true),
+            (Some(missing.clone()), Some(missing.as_path()), true),
+            (Some(missing.clone()), Some(file.as_path()), false),
+            (None, Some(file.as_path()), false),
+            (Some(file.clone()), None, false),
+            (None, None, false),
+        ] {
+            assert_eq!(
+                at(path.clone()).concerns(&entry(object)),
+                concerns,
+                "{path:?} {object:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_language_server_s_debug_form_leaves_its_workspace_out() {
+        let server = LanguageServer {
+            unavailable: Some("off".into()),
+            ..LanguageServer::default()
+        };
+        assert_eq!(
+            format!("{server:?}"),
+            "LanguageServer { findings: {}, unavailable: Some(\"off\"), .. }"
+        );
+    }
+
+    /// A workspace of one objective with a signal and one rule that names it
+    /// by the signal, both with names that are no text, and an Elastic
+    /// platform file.
+    #[test]
+    fn a_rule_of_a_signal_is_under_its_objective_and_a_name_that_is_no_text_is_the_uuid() {
+        const OBJECTIVE: &str = "00000000-0000-4000-8002-000000000001";
+        const SIGNAL: &str = "00000000-0000-4000-8004-000000000001";
+        const RULE: &str = "00000000-0000-4000-8003-000000000001";
+        let scratch = tempfile::tempdir().expect("a scratch directory");
+        let root = scratch.path();
+        let write = |path: &str, text: &str| {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder");
+            std::fs::write(path, text).expect("the file");
+        };
+        write(
+            "objects/objectives/o.yaml",
+            &format!(
+                "name: [a, b]\nmetadata:\n  uuid: {OBJECTIVE}\n  schema: objective::1.0\n\
+                 objective:\n  signals:\n    - name: S\n      uuid: {SIGNAL}\n"
+            ),
+        );
+        write(
+            "objects/rules/r.yaml",
+            &format!(
+                "name: {{}}\nmetadata:\n  uuid: {RULE}\n  schema: rule::1.0\n\
+                 detection_model: {SIGNAL}\n"
+            ),
+        );
+        write(
+            crate::queries::ELASTIC_CONFIGURATION,
+            "[platform]\nenabled = true\n",
+        );
+        let launch = super::super::Launch {
+            repo: Some(root.to_string_lossy().into_owned()),
+            env: crate::env::Env::default(),
+            cwd: root.to_path_buf(),
+            version: "0.0.0".into(),
+        };
+        let catalogue = load(&launch).expect("the catalogue");
+        let shown: Vec<(&str, &str)> = [OBJECTIVE, RULE]
+            .iter()
+            .map(|uuid| {
+                let entry = &catalogue.entries[*uuid];
+                (entry.uuid.as_str(), entry.name.as_str())
+            })
+            .collect();
+        assert_eq!(shown, [(OBJECTIVE, OBJECTIVE), (RULE, RULE)]);
+        assert_eq!(catalogue.entries[RULE].parents, [OBJECTIVE]);
+        let children: Vec<&str> = catalogue
+            .children(OBJECTIVE)
+            .iter()
+            .map(|entry| entry.uuid.as_str())
+            .collect();
+        assert_eq!(children, [RULE]);
+        let checked = catalogue.language_server.host.as_ref().expect("checked");
+        assert!(
+            checked
+                .files
+                .iter()
+                .any(|(path, text)| path == crate::queries::ELASTIC_CONFIGURATION
+                    && text == "[platform]\nenabled = true\n"),
+            "{:?}",
+            checked.files
+        );
+    }
+
+    /// The language server's finding that runs onto a second line is
+    /// underlined on its first character only.
+    #[test]
+    fn a_finding_over_two_lines_ends_after_its_first_character() {
+        let scratch = tempfile::tempdir().expect("a scratch directory");
+        let root = scratch.path();
+        std::fs::create_dir_all(root.join("objects/rules")).expect("objects/rules");
+        let path = root.join("objects/rules/r.yaml");
+        std::fs::write(
+            &path,
+            "name: R\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000001\n  \
+             schema: rule::1.0\nconfigurations:\n  sentinel:\n    status: STAGING\n    \
+             query: |\n      T\n      | wher\n      a == 1\n",
+        )
+        .expect("the rule");
+        let launch = super::super::Launch {
+            repo: Some(root.to_string_lossy().into_owned()),
+            env: crate::env::Env::default(),
+            cwd: root.to_path_buf(),
+            version: "0.0.0".into(),
+        };
+        let catalogue = load(&launch).expect("the catalogue");
+        let spans: Vec<(Option<usize>, Option<usize>, Option<usize>)> = catalogue
+            .language_server
+            .for_path(Some(&path))
+            .iter()
+            .filter(|finding| finding.code == "kql_unknown_operator")
+            .map(|finding| (finding.line, finding.column, finding.end_column))
+            .collect();
+        assert_eq!(spans, [(Some(10), Some(9), Some(10))]);
+    }
+
+    #[test]
+    fn a_finding_that_is_only_information_is_a_note() {
+        let scratch = tempfile::tempdir().expect("a scratch directory");
+        let root = scratch.path();
+        std::fs::create_dir_all(root.join("objects/rules")).expect("objects/rules");
+        let path = root.join("objects/rules/r.yaml");
+        std::fs::write(
+            &path,
+            "name: R\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000001\n  \
+             schema: rule::1.0\nconfigurations:\n  microsoft_defender:\n    status: STAGING\n    \
+             query: |\n      DeviceEvents\n      | where ActionType == 'x'\n    \
+             entities:\n      accounts:\n        - upn: InitiatingProcessAccountUpn\n",
+        )
+        .expect("the rule");
+        let launch = super::super::Launch {
+            repo: Some(root.to_string_lossy().into_owned()),
+            env: crate::env::Env::default(),
+            cwd: root.to_path_buf(),
+            version: "0.0.0".into(),
+        };
+        let catalogue = load(&launch).expect("the catalogue");
+        let severities: Vec<&str> = catalogue
+            .language_server
+            .for_path(Some(&path))
+            .iter()
+            .filter(|finding| finding.code == "microsoft_defender_unprojected_output")
+            .map(|finding| finding.severity.as_str())
+            .collect();
+        assert_eq!(severities, ["note"]);
+    }
 }

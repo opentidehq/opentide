@@ -1936,6 +1936,13 @@ fn a_group_is_a_table_or_a_value() {
         ("f((T))", 0, ok),
         ("f(((T)))", 0, ok),
         ("f((g(1)))", 0, ok),
+        ("f((['a b']))", 0, ok),
+        // More than a name or a call, however many `(` stand before it (#5450).
+        ("f(((a) | count))", 2, ok),
+        ("f((((a)) | count))", 3, ok),
+        ("f((((g(1)) | count)))", 3, ok),
+        ("f(((a) | count), 1)", 2, ok),
+        ("f(1, ((['a b']) | count))", 2, ok),
         ("f((T | count))", 1, ok),
         ("f((print 1))", 1, ok),
     ] {
@@ -2056,7 +2063,7 @@ fn the_trusted_reads_of_a_text_are_as_stated() {
     }
     // `g::scalar_type`: no list holds the empty text.
     assert!(!reserved::is_type("", false) && !reserved::is_type("", true));
-    // `g::one_line`: only a `"` or `'` string closes at a line break.
+    // `g::one_line`: of the strings we read, a `"` or `'` one closes at a line break.
     for text in [
         "",
         "a\nb",

@@ -223,8 +223,8 @@ pub fn refuse(args: &Args, mode: Mode) -> Option<Report> {
 /// `path` as `validate` shows a workspace: `./` or `./sub` from inside,
 /// `../` above, absolute elsewhere.
 pub fn shown_directory(path: &Path, cwd: &Path) -> String {
-    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let cwd = dunce::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     if path == cwd {
         return "./".to_owned();
     }
@@ -1089,5 +1089,377 @@ mod tests {
         assert_eq!(shown_directory(&root, &root), "./");
         assert_eq!(shown_directory(&root.join("sub"), &root), "./sub");
         assert_eq!(shown_directory(&root, &root.join("sub")), "../");
+    }
+
+    /// A workspace of `files` (path, text).
+    fn workspace(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, text) in files {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        dir
+    }
+
+    /// What `call` returns for a run of `root` on `terminal`.
+    fn in_context<T>(root: &Path, terminal: &Terminal, call: impl FnOnce(&Context<'_>) -> T) -> T {
+        let env = Env::default();
+        call(&Context {
+            repo: Some(root.to_str().unwrap()),
+            env: &env,
+            cwd: root,
+            version: "0",
+            terminal,
+            proxy: None,
+        })
+    }
+
+    /// A rule whose `tlp` is its vocabulary's term in another case, which
+    /// `--fix` rewrites.
+    const MISCASED: &str = "name: R\nmetadata:\n  uuid: 00000000-0000-4000-8000-000000000001\n  \
+                            schema: rule::1.0\n  version: 1\n  created: 2026-01-01\n  modified: \
+                            2026-01-02\n  tlp: Clear\ndescription: d.\n";
+
+    #[test]
+    fn the_queries_modes_of_the_command_line_are_the_checks_own() {
+        for (given, mode) in [
+            (crate::tree::Queries::Error, QueriesMode::Error),
+            (crate::tree::Queries::Warn, QueriesMode::Warn),
+            (crate::tree::Queries::Off, QueriesMode::Off),
+        ] {
+            assert_eq!(QueriesMode::from(given), mode);
+        }
+    }
+
+    #[test]
+    fn options_that_cannot_go_together_are_usage_errors_that_say_why() {
+        let watch = |args: Args| Args {
+            watch: true,
+            ..args
+        };
+        for (args, argument, message) in [
+            (
+                Args {
+                    allow_empty: true,
+                    ..Args::default()
+                },
+                "--allow-empty",
+                "--allow-empty relaxes --strict. Pass both.",
+            ),
+            (
+                watch(Args {
+                    fix: true,
+                    ..Args::default()
+                }),
+                "--watch",
+                "--watch cannot be combined with --fix: it would rewrite files while you edit them.",
+            ),
+            (
+                watch(Args {
+                    format: ReportFormat::Sarif,
+                    ..Args::default()
+                }),
+                "--watch",
+                "--watch cannot be combined with --format: a watch prints a view, not a report.",
+            ),
+        ] {
+            let report = refuse(&args, Mode::Plain).unwrap();
+            assert_eq!(report.outcome.exit_code, ExitCode::Usage, "{message}");
+            let failure = report.outcome.failure.unwrap();
+            assert_eq!(
+                (
+                    failure.code.as_str(),
+                    failure.argument.as_deref(),
+                    failure.message.as_str()
+                ),
+                (code::USAGE_ERROR, Some(argument), message)
+            );
+        }
+        let strict = Args {
+            strict: true,
+            allow_empty: true,
+            ..Args::default()
+        };
+        assert!(refuse(&strict, Mode::Plain).is_none());
+    }
+
+    #[test]
+    fn a_folder_beside_the_working_directory_is_shown_in_full() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ws, other) = (dir.path().join("ws"), dir.path().join("other"));
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let full = dunce::canonicalize(&ws).unwrap();
+        assert_eq!(
+            shown_directory(&ws, &other),
+            full.to_str().unwrap().replace('\\', "/")
+        );
+    }
+
+    #[test]
+    fn a_failure_with_no_file_or_object_counts_neither() {
+        let mut summary = Summary::default();
+        summary.errors = 1;
+        assert_eq!(outcome_line(&summary, true, 0.0, None), "1 error · 0.0s");
+    }
+
+    #[test]
+    fn one_validation_reports_every_finding_of_the_workspace_it_read() {
+        let dir = workspace(&[("objects/rules/r.yaml", MISCASED)]);
+        let terminal = Terminal::plain(Mode::Plain);
+        let run = in_context(dir.path(), &terminal, |cx| {
+            validate_once(&Args::default(), cx)
+        })
+        .unwrap();
+        assert_eq!(
+            std::fs::canonicalize(&run.root).unwrap(),
+            std::fs::canonicalize(dir.path()).unwrap()
+        );
+        assert_eq!(run.validation.summary.objects, 1);
+        assert!(run.validation.failed);
+        let expected: Vec<Diagnostic> = run
+            .validation
+            .report
+            .issues
+            .iter()
+            .chain(&run.validation.report.warnings)
+            .map(diagnostic)
+            .collect();
+        assert_eq!(run.diagnostics.len(), expected.len());
+        assert!(
+            run.diagnostics
+                .iter()
+                .any(|found| found.code == "vocab_unknown"),
+            "{:?}",
+            run.diagnostics
+        );
+    }
+
+    #[test]
+    fn a_cve_check_with_a_setting_of_the_wrong_type_runs_nothing() {
+        let dir = workspace(&[
+            ("objects/rules/r.yaml", MISCASED),
+            (
+                ".opentide/configurations/documentation.toml",
+                "[cve]\ntimeout = \"soon\"\n",
+            ),
+        ]);
+        let args = Args {
+            check: Some(Check::Cve),
+            ..Args::default()
+        };
+        let terminal = Terminal::plain(Mode::Plain);
+        let message = "documentation.toml: [cve] timeout must be a positive number of seconds";
+        let once = in_context(dir.path(), &terminal, |cx| validate_once(&args, cx));
+        assert_eq!(once.err().as_deref(), Some(message));
+        let report = in_context(dir.path(), &terminal, |cx| run(&args, cx));
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        assert_eq!(report.outcome.message, message);
+    }
+
+    #[test]
+    fn a_report_file_that_cannot_be_written_fails_the_run_and_names_it() {
+        let dir = workspace(&[("taken/here", "")]);
+        let output = dir.path().join("taken");
+        let args = Args {
+            format: ReportFormat::Sarif,
+            output: Some(output.clone()),
+            ..Args::default()
+        };
+        let terminal = Terminal::plain(Mode::Plain);
+        let report = in_context(dir.path(), &terminal, |cx| run(&args, cx));
+        assert_eq!(report.outcome.exit_code, ExitCode::Failure);
+        let message = &report.outcome.message;
+        assert!(
+            message.starts_with(&format!("Could not write {}: ", output.display())),
+            "{message}"
+        );
+    }
+
+    /// What the text modes print of `report`'s own blocks.
+    fn printed(report: &Report) -> String {
+        report
+            .body
+            .iter()
+            .map(|block| match block {
+                Block::Raw(text) | Block::Stderr(text) => text.as_str(),
+                _ => "",
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_fix_shows_each_value_it_replaced_unless_quiet() {
+        for quiet in [false, true] {
+            let dir = workspace(&[("objects/rules/r.yaml", MISCASED)]);
+            let mut terminal = Terminal::plain(Mode::Plain);
+            terminal.quiet = quiet;
+            let args = Args {
+                fix: true,
+                ..Args::default()
+            };
+            let report = in_context(dir.path(), &terminal, |cx| run(&args, cx));
+            let written = std::fs::read_to_string(dir.path().join("objects/rules/r.yaml")).unwrap();
+            assert!(written.contains("\n  tlp: clear\n"), "{written}");
+            let text = printed(&report);
+            let replaced = render_fixed(
+                &[FixedValue {
+                    file_path: std::fs::canonicalize(dir.path())
+                        .unwrap()
+                        .join("objects/rules/r.yaml"),
+                    path: "objects/rules/r.yaml".to_owned(),
+                    line: 8,
+                    column: 8,
+                    before: "Clear".to_owned(),
+                    after: "clear".to_owned(),
+                }],
+                dir.path(),
+                terminal.stdout.colour,
+            );
+            assert_eq!(text.contains(&replaced), !quiet, "{text}|{replaced}");
+        }
+    }
+
+    /// A disk that refuses every replacement.
+    struct ReadOnly;
+
+    impl opentide_workspace::fs::FileSystem for ReadOnly {
+        fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+            OsFs.read(path)
+        }
+        fn read_dir(&self, path: &Path) -> std::io::Result<Vec<opentide_workspace::fs::DirEntry>> {
+            OsFs.read_dir(path)
+        }
+        fn kind(&self, path: &Path) -> std::io::Result<opentide_workspace::fs::EntryKind> {
+            OsFs.kind(path)
+        }
+        fn resolve(&self, path: &Path) -> PathBuf {
+            OsFs.resolve(path)
+        }
+    }
+
+    impl opentide_workspace::fs::WriteFs for ReadOnly {
+        fn replace(
+            &self,
+            _: &Path,
+            _: &[u8],
+            _: &[u8],
+        ) -> Result<(), opentide_workspace::fs::WriteError> {
+            Err(opentide_workspace::fs::WriteError::Changed)
+        }
+        fn rename_file(&self, _: &Path, _: &Path) -> std::io::Result<()> {
+            unreachable!("a fix renames nothing")
+        }
+        fn same_file(&self, _: &Path, _: &Path) -> bool {
+            unreachable!("a fix compares no file")
+        }
+        fn write_durable(&self, _: &Path, _: &[u8]) -> std::io::Result<()> {
+            unreachable!("a fix writes no state")
+        }
+        fn remove_durable(&self, _: &Path) -> std::io::Result<()> {
+            unreachable!("a fix removes nothing")
+        }
+    }
+
+    /// The fix of [`MISCASED`] on a disk that refuses it, as the report
+    /// takes it up.
+    fn refused_fix(dir: &Path) -> (FixRun, Draft) {
+        let env = Env::default();
+        let (_, options) = placement(Some(dir.to_str().unwrap()), &env, dir);
+        let mut ws = super::super::open(options).unwrap();
+        let fix = ws
+            .validate_fix(&ReadOnly, &Options::default(), false)
+            .unwrap();
+        let mut draft = Draft {
+            data: Object::new(),
+            next: vec![NextAction::new(
+                "opentide validate --fix",
+                "apply 1 safe fix",
+            )],
+            warnings: Vec::new(),
+            summary_json: Object::new(),
+            fix_phrase: None,
+            unwritten: Vec::new(),
+        };
+        let args = Args {
+            fix: true,
+            ..Args::default()
+        };
+        draft.apply_fix(&args, &fix, true, "opentide validate --fix");
+        (fix, draft)
+    }
+
+    #[test]
+    fn a_fix_that_could_not_be_written_is_warned_of_and_not_counted() {
+        let dir = workspace(&[("objects/rules/r.yaml", MISCASED)]);
+        let (fix, draft) = refused_fix(dir.path());
+        assert_eq!(fix.unwritten.len(), 1);
+        let warning = format!("Could not write the fix to {}", fix.unwritten[0]);
+        assert!(
+            warning.starts_with("Could not write the fix to objects/rules/r.yaml: "),
+            "{warning}"
+        );
+        assert_eq!(draft.warnings, [warning.as_str()]);
+        assert_eq!(draft.unwritten, [warning.as_str()]);
+        assert_eq!(draft.summary_json.get("fixed"), Some(&Json::from(0_usize)));
+        assert_eq!(draft.data.get("fixed"), Some(&Json::Array(Vec::new())));
+        assert!(draft.next.is_empty());
+    }
+
+    #[test]
+    fn the_text_modes_print_the_fixes_that_were_not_written_unless_quiet() {
+        let dir = workspace(&[("objects/rules/r.yaml", MISCASED)]);
+        let unwritten = vec!["Could not write the fix to r.yaml: changed".to_owned()];
+        for quiet in [false, true] {
+            let mut terminal = Terminal::plain(Mode::Plain);
+            terminal.quiet = quiet;
+            let report = in_context(dir.path(), &terminal, |cx| {
+                let run = validate_once(&Args::default(), cx).unwrap();
+                render_text(
+                    Report::completed(COMMAND, Object::new()),
+                    &Rendered {
+                        run: &run,
+                        fix_run: None,
+                        unwritten: &unwritten,
+                        empty: false,
+                        message: String::new(),
+                        failed: true,
+                        exit_code: ExitCode::Failure,
+                        started: Instant::now(),
+                        fix_phrase: None,
+                    },
+                    &Args::default(),
+                    cx,
+                )
+            });
+            let warned = terminal.stderr.warnings(&unwritten);
+            assert_eq!(printed(&report).starts_with(&warned), !quiet, "{report:?}");
+        }
+    }
+
+    #[test]
+    fn an_exempt_warning_with_no_file_is_named_by_its_object() {
+        let dir = workspace(&[]);
+        let terminal = Terminal::plain(Mode::Plain);
+        let mut validation = in_context(dir.path(), &terminal, |cx| {
+            validate_once(&Args::default(), cx)
+        })
+        .unwrap()
+        .validation;
+        let warning: opentide_workspace::Diagnostic = serde_json::from_value(serde_json::json!({
+            "code": "platform_not_enabled",
+            "severity": "warning",
+            "object_uuid": "u-1",
+            "yaml_line": 3,
+            "field_path": ["configurations", "splunk"],
+            "message": "not enabled",
+        }))
+        .unwrap();
+        validation.report.warnings = vec![warning];
+        assert_eq!(
+            exempt_lines(&validation),
+            ["u-1: configurations.splunk: not enabled"]
+        );
     }
 }

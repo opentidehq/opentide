@@ -197,7 +197,7 @@ fn inputlookup(p: &mut Parser<'_>, first: bool) {
         if !search::starts_expression(p) {
             p.error("expected a search term");
         }
-        search::search_expression_plain(p);
+        search::search_expression_of_lookup(p);
     }
     m.complete(p, K::INPUTLOOKUP_COMMAND.raw());
 }

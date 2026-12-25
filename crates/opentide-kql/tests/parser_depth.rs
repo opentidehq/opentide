@@ -229,6 +229,31 @@ fn a_table_in_an_expression_takes_three_levels() {
     });
 }
 
+/// An index after a keyword used as a column is one token to the first pass and three to the
+/// second. It takes the one level that any index takes, so both passes hit the limit at once.
+#[test]
+fn an_index_takes_a_level_however_it_was_cut() {
+    on_small_stack(|| {
+        let query = |n: usize, column: &str| {
+            format!("T | where {}{column} ['x']{}", "(".repeat(n), ")".repeat(n))
+        };
+        let most = (1..limit())
+            .rev()
+            .find(|&n| errors(&query(n, "a")).is_empty())
+            .expect("some depth parses");
+        for n in [most - 1, most, most + 1] {
+            for column in ["step", "on"] {
+                assert_eq!(
+                    errors(&query(n, column)),
+                    errors(&query(n, "a")),
+                    "{column} at {n}"
+                );
+                assert_eq!(errors(&query(n, column)).is_empty(), n <= most, "{column}");
+            }
+        }
+    });
+}
+
 /// A run of siblings nests nothing, so its length names no limit. The proof
 /// takes an error that names one as an answer: this holds that none comes early.
 #[test]
