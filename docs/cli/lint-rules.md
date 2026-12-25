@@ -223,18 +223,6 @@ Severity: warning. Group: reliability. Platforms: Bitdefender GravityZone.
 
 **Contains without a wildcard.** GravityZone compares the whole value, so the rule matches only an exact value and misses the longer ones.
 
-### How it is found
-
-The first value of a `contains` criterion has no `*` and no `?`.
-
-### How to fix
-
-Add the wildcards you mean, such as `*-enc*`, or use `is` for an exact match.
-
-### When to ignore it
-
-You want an exact match. Writing it as `is` is clearer.
-
 ### Reported
 
 Only a command line that is exactly `-enc` matches.
@@ -263,6 +251,18 @@ bitdefender:
         contains: '*-enc*'
 ```
 
+### How to fix
+
+Add the wildcards you mean, such as `*-enc*`, or use `is` for an exact match.
+
+### How it is found
+
+The first value of a `contains` criterion has no `*` and no `?`.
+
+### When to ignore it
+
+You want an exact match. Writing it as `is` is clearer.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -274,7 +274,7 @@ bitdefender_contains_no_wildcard = "off"
 
 ### Sources
 
-- <https://www.bitdefender.com/business/support/en/77209-1486297-detection-and-exclusion-criteria.html>
+- [https://www.bitdefender.com/business/support/en/77209-1486297-detection-and-exclusion-criteria.html](https://www.bitdefender.com/business/support/en/77209-1486297-detection-and-exclusion-criteria.html)
 
 ## bitdefender_criterion_field
 
@@ -283,18 +283,6 @@ The criterion's field is not a field of the rule's target in the GravityZone cri
 Severity: warning. Group: reliability. Platforms: Bitdefender GravityZone.
 
 **A field the target may not have.** GravityZone may refuse the rule, because the criteria list has no such field for its target.
-
-### How it is found
-
-`opentide lint` reports a criterion whose `field` is not listed for the block's `target`, on targets whose list is not complete, such as `user connection`. It is a warning. On `process`, `file`, `connection` and `registry` the same code is an error that `opentide validate` reports, because GravityZone refuses the field.
-
-### How to fix
-
-Use a field of the target, spelled as the Bitdefender catalogue spells it, or change the target.
-
-### When to ignore it
-
-You have checked that GravityZone accepts the field for this target.
 
 ### Reported
 
@@ -324,6 +312,18 @@ bitdefender:
         is: admin
 ```
 
+### How to fix
+
+Use a field of the target, spelled as the Bitdefender catalogue spells it, or change the target.
+
+### How it is found
+
+`opentide lint` reports a criterion whose `field` is not listed for the block's `target`, on targets whose list is not complete, such as `user connection`. It is a warning. On `process`, `file`, `connection` and `registry` the same code is an error that `opentide validate` reports, because GravityZone refuses the field.
+
+### When to ignore it
+
+You have checked that GravityZone accepts the field for this target.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -335,7 +335,7 @@ bitdefender_criterion_field = "off"
 
 ### Sources
 
-- <https://www.bitdefender.com/business/support/en/77209-1486297-detection-and-exclusion-criteria.html>
+- [https://www.bitdefender.com/business/support/en/77209-1486297-detection-and-exclusion-criteria.html](https://www.bitdefender.com/business/support/en/77209-1486297-detection-and-exclusion-criteria.html)
 
 ## bitdefender_registry_full_hive
 
@@ -344,18 +344,6 @@ A `Registry.Key` value starts with a full hive name: GravityZone accepts it, and
 Severity: warning. Group: reliability. Platforms: Bitdefender GravityZone.
 
 **A long registry hive name.** GravityZone accepts the rule but it never matches, because registry keys are stored with short hive names.
-
-### How it is found
-
-A `Registry.Key` criterion has a value that starts with a long name such as `HKEY_LOCAL_MACHINE`. Case does not matter.
-
-### How to fix
-
-Write the short name: `HKLM`, `HKCU`, `HKCR`, `HKCC`, `HKU` for a user's hive, or `HKLU` for other keys under `HKEY_USERS`.
-
-### When to ignore it
-
-Never. The criterion cannot match.
 
 ### Reported
 
@@ -385,6 +373,18 @@ bitdefender:
         contains: 'HKLM\Software\Microsoft\Windows\CurrentVersion\Run*'
 ```
 
+### How to fix
+
+Write the short name: `HKLM`, `HKCU`, `HKCR`, `HKCC`, `HKU` for a user's hive, or `HKLU` for other keys under `HKEY_USERS`.
+
+### How it is found
+
+A `Registry.Key` criterion has a value that starts with a long name such as `HKEY_LOCAL_MACHINE`. Case does not matter.
+
+### When to ignore it
+
+Never. The criterion cannot match.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -396,7 +396,7 @@ bitdefender_registry_full_hive = "off"
 
 ### Sources
 
-- <https://www.bitdefender.com/business/support/en/77209-1486297-detection-and-exclusion-criteria.html>
+- [https://www.bitdefender.com/business/support/en/77209-1486297-detection-and-exclusion-criteria.html](https://www.bitdefender.com/business/support/en/77209-1486297-detection-and-exclusion-criteria.html)
 
 ## bitdefender_severity_collapsed
 
@@ -405,18 +405,6 @@ bitdefender_registry_full_hive = "off"
 Severity: warning. Group: triage. Platforms: Bitdefender GravityZone.
 
 **A severity GravityZone lacks.** Analysts see a different severity than the rule states: `Critical` arrives as `High`, and `Informational` as `Low`.
-
-### How it is found
-
-`response.alert_severity` is `Critical` or `Informational` and the `bitdefender` block sets no `severity`.
-
-### How to fix
-
-Set `configurations.bitdefender.severity` to `Low`, `Medium` or `High` to choose the level.
-
-### When to ignore it
-
-The level that GravityZone receives is the one you want.
 
 ### Reported
 
@@ -453,6 +441,18 @@ configurations:
           contains: '*-enc*'
 ```
 
+### How to fix
+
+Set `configurations.bitdefender.severity` to `Low`, `Medium` or `High` to choose the level.
+
+### How it is found
+
+`response.alert_severity` is `Critical` or `Informational` and the `bitdefender` block sets no `severity`.
+
+### When to ignore it
+
+The level that GravityZone receives is the one you want.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -470,18 +470,6 @@ Severity: warning. Group: reliability. Platforms: Carbon Black Cloud.
 
 **The field name looks misspelt.** A field that Carbon Black does not have matches nothing, so the rule misses what it should find.
 
-### How it is found
-
-A field name of four characters or more is one or two edits from a Carbon Black Cloud process search field, and is not a field itself. Not reported: names far from every known field, names with `*`.
-
-### How to fix
-
-Use the suggested field name.
-
-### When to ignore it
-
-Carbon Black accepts the field. Check it with `opentide validate query --live`.
-
 ### Reported
 
 `process_nmae` swaps two letters of `process_name`.
@@ -498,6 +486,18 @@ The field name is a known one.
 process_name:cmd.exe
 ```
 
+### How to fix
+
+Use the suggested field name.
+
+### How it is found
+
+A field name of four characters or more is one or two edits from a Carbon Black Cloud process search field, and is not a field itself. Not reported: names far from every known field, names with `*`.
+
+### When to ignore it
+
+Carbon Black accepts the field. Check it with `opentide validate query --live`.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -509,7 +509,7 @@ cbc_unknown_field = "off"
 
 ### Sources
 
-- <https://developer.carbonblack.com/reference/carbon-black-cloud/platform/latest/platform-search-fields/>
+- [https://developer.carbonblack.com/reference/carbon-black-cloud/platform/latest/platform-search-fields/](https://developer.carbonblack.com/reference/carbon-black-cloud/platform/latest/platform-search-fields/)
 
 ## cql_deprecated_function
 
@@ -518,18 +518,6 @@ CrowdStrike's reference marks the CQL function deprecated.
 Severity: warning. Group: portability. Platforms: CrowdStrike Falcon.
 
 **A deprecated function.** CrowdStrike can remove a deprecated function. The rule then stops working.
-
-### How it is found
-
-The query calls a function that is marked deprecated and still works. A function that was already removed is a different finding, an error.
-
-### How to fix
-
-Use the replacement, when the message names one. In a query, `lower()` replaces `lowercase()`.
-
-### When to ignore it
-
-The function has no replacement yet and you follow CrowdStrike's release notes.
 
 ### Reported
 
@@ -549,6 +537,18 @@ The function has no replacement yet and you follow CrowdStrike's release notes.
 | name := lower(FileName)
 ```
 
+### How to fix
+
+Use the replacement, when the message names one. In a query, `lower()` replaces `lowercase()`.
+
+### How it is found
+
+The query calls a function that is marked deprecated and still works. A function that was already removed is a different finding, an error.
+
+### When to ignore it
+
+The function has no replacement yet and you follow CrowdStrike's release notes.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -560,7 +560,7 @@ cql_deprecated_function = "off"
 
 ### Sources
 
-- <https://library.humio.com/crowdstrike-query-language/functions-lowercase.html>
+- [https://library.humio.com/crowdstrike-query-language/functions-lowercase.html](https://library.humio.com/crowdstrike-query-language/functions-lowercase.html)
 
 ## cql_event_field_near_miss
 
@@ -569,18 +569,6 @@ A CQL field is a near miss of a field seen with the Falcon event the query pins 
 Severity: info. Group: reliability. Platforms: CrowdStrike Falcon.
 
 **A field name close to a field of the event.** Field names are case-sensitive. A misspelled field is empty, so the filter matches nothing.
-
-### How it is found
-
-The query names its events with `#event_simpleName`, and a field name is not known for them but is very close to one that is. Not reported: names with a dot, names shorter than four characters, names the query makes itself, names read after a step that brings in fields, names known for any other event, and names that are close to nothing. The list holds the fields that public queries read, not the full event schema.
-
-### How to fix
-
-Use the field name that the message suggests.
-
-### When to ignore it
-
-The field exists in your events: the list is not complete.
 
 ### Reported
 
@@ -600,6 +588,18 @@ The field name is complete.
 | CommandLine=/mimikatz/i
 ```
 
+### How to fix
+
+Use the field name that the message suggests.
+
+### How it is found
+
+The query names its events with `#event_simpleName`, and a field name is not known for them but is very close to one that is. Not reported: names with a dot, names shorter than four characters, names the query makes itself, names read after a step that brings in fields, names known for any other event, and names that are close to nothing. The list holds the fields that public queries read, not the full event schema.
+
+### When to ignore it
+
+The field exists in your events: the list is not complete.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -611,7 +611,7 @@ cql_event_field_near_miss = "off"
 
 ### Sources
 
-- <https://library.humio.com/crowdstrike-query-language/>
+- [https://library.humio.com/crowdstrike-query-language/](https://library.humio.com/crowdstrike-query-language/)
 
 ## cql_regex_group_under_or
 
@@ -620,18 +620,6 @@ A CQL regex with named groups is an operand of or, where LogScale extracts none 
 Severity: warning. Group: reliability. Platforms: CrowdStrike Falcon.
 
 **A named group under or extracts nothing.** The field you expect from the named group is never made. Later steps that read it get nothing.
-
-### How it is found
-
-A regular expression with a named group stands on its own, with no field before it, as one side of `or`. Not reported: a regular expression compared to a field, one with no named group, and one that is a step of its own.
-
-### How to fix
-
-Run the regular expression as its own step, or remove the named group if you do not need the field.
-
-### When to ignore it
-
-You only filter with it and no step reads the group.
 
 ### Reported
 
@@ -650,6 +638,18 @@ type=FOO
 | /disk_free=(?<space>[0-9]+)/
 ```
 
+### How to fix
+
+Run the regular expression as its own step, or remove the named group if you do not need the field.
+
+### How it is found
+
+A regular expression with a named group stands on its own, with no field before it, as one side of `or`. Not reported: a regular expression compared to a field, one with no named group, and one that is a step of its own.
+
+### When to ignore it
+
+You only filter with it and no step reads the group.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -661,7 +661,7 @@ cql_regex_group_under_or = "off"
 
 ### Sources
 
-- <https://library.humio.com/crowdstrike-query-language/>
+- [https://library.humio.com/crowdstrike-query-language/](https://library.humio.com/crowdstrike-query-language/)
 
 ## cql_string_escape
 
@@ -670,18 +670,6 @@ A CQL string has an escape LogScale does not translate; it keeps the backslash a
 Severity: warning. Group: reliability. Platforms: CrowdStrike Falcon.
 
 **A backslash that is not an escape.** The string may not hold the text you meant, so the rule can miss events. A Windows path with single backslashes is the usual case.
-
-### How it is found
-
-A quoted string holds a `\` before a character other than `"`, `\`, `n`, `t`, `u` or `x`. Not reported: a `/regex/`, and a string given to a function that reads it as a regular expression, such as `regex` or `replace`. A string given to a function that opentide does not know is not reported either.
-
-### How to fix
-
-Write `\\` for each literal backslash.
-
-### When to ignore it
-
-You tested the query in your tenant and the string matches what you expect.
 
 ### Reported
 
@@ -701,6 +689,18 @@ Each literal backslash is doubled.
 | ImageFileName="\\Windows\\System32\\cmd.exe"
 ```
 
+### How to fix
+
+Write `\\` for each literal backslash.
+
+### How it is found
+
+A quoted string holds a `\` before a character other than `"`, `\`, `n`, `t`, `u` or `x`. Not reported: a `/regex/`, and a string given to a function that reads it as a regular expression, such as `regex` or `replace`. A string given to a function that opentide does not know is not reported either.
+
+### When to ignore it
+
+You tested the query in your tenant and the string matches what you expect.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -712,7 +712,7 @@ cql_string_escape = "off"
 
 ### Sources
 
-- <https://library.humio.com/crowdstrike-query-language/>
+- [https://library.humio.com/crowdstrike-query-language/](https://library.humio.com/crowdstrike-query-language/)
 
 ## cql_unknown_event
 
@@ -721,18 +721,6 @@ The #event_simpleName value is not a Falcon sensor event the engine knows.
 Severity: warning. Group: reliability. Platforms: CrowdStrike Falcon.
 
 **An event name that is not known.** Event names are case-sensitive. A misspelled name matches no event, so the rule never fires.
-
-### How it is found
-
-`#event_simpleName` or `event_simpleName` is compared, with `=` or `!=`, to one name that is not in the list of Falcon events that opentide knows. Not reported: a value with a `*`, a regular expression, and a name given to a function such as `in()`.
-
-### How to fix
-
-Correct the name. The message suggests the closest known one.
-
-### When to ignore it
-
-The event is real and newer than the list: you can see it in your tenant.
 
 ### Reported
 
@@ -750,6 +738,18 @@ The name is written as Falcon sends it.
 #event_simpleName=ProcessRollup2
 ```
 
+### How to fix
+
+Correct the name. The message suggests the closest known one.
+
+### How it is found
+
+`#event_simpleName` or `event_simpleName` is compared, with `=` or `!=`, to one name that is not in the list of Falcon events that opentide knows. Not reported: a value with a `*`, a regular expression, and a name given to a function such as `in()`.
+
+### When to ignore it
+
+The event is real and newer than the list: you can see it in your tenant.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -761,7 +761,7 @@ cql_unknown_event = "off"
 
 ### Sources
 
-- <https://library.humio.com/crowdstrike-query-language/>
+- [https://library.humio.com/crowdstrike-query-language/](https://library.humio.com/crowdstrike-query-language/)
 
 ## cql_unknown_field
 
@@ -770,18 +770,6 @@ A CQL field is a near miss of an ECS field, in a query for third-party data pars
 Severity: warning. Group: reliability. Platforms: CrowdStrike Falcon.
 
 **A field name close to an ECS field.** A misspelled field is empty on every event, so the filter matches nothing and the rule never fires.
-
-### How it is found
-
-The query reads data parsed to the CrowdStrike Parsing Standard, which it says with `#Vendor`, `#event.module` or a third-party `#repo`, and a field name is close to an ECS field but is not one. Not reported: queries on Falcon events, names under `Vendor.`, names with a capital letter after a dot, names the query makes itself, names read after a step that brings in fields such as `parseJson()`, and names that are close to no ECS field.
-
-### How to fix
-
-Use the ECS field that the message suggests. Put a field of the vendor under `Vendor.`.
-
-### When to ignore it
-
-Your parser really does make a field with this name.
 
 ### Reported
 
@@ -801,6 +789,18 @@ The field name is the ECS one.
 | process.name="cmd.exe"
 ```
 
+### How to fix
+
+Use the ECS field that the message suggests. Put a field of the vendor under `Vendor.`.
+
+### How it is found
+
+The query reads data parsed to the CrowdStrike Parsing Standard, which it says with `#Vendor`, `#event.module` or a third-party `#repo`, and a field name is close to an ECS field but is not one. Not reported: queries on Falcon events, names under `Vendor.`, names with a capital letter after a dot, names the query makes itself, names read after a step that brings in fields such as `parseJson()`, and names that are close to no ECS field.
+
+### When to ignore it
+
+Your parser really does make a field with this name.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -812,7 +812,7 @@ cql_unknown_field = "off"
 
 ### Sources
 
-- <https://library.humio.com/crowdstrike-query-language/>
+- [https://library.humio.com/crowdstrike-query-language/](https://library.humio.com/crowdstrike-query-language/)
 
 ## datadog_calculated_field_in_rule
 
@@ -821,18 +821,6 @@ A detection rule's query names a calculated field (`#name`): real-time detection
 Severity: warning. Group: reliability. Platforms: Datadog Cloud SIEM.
 
 **A rule uses a calculated field.** Calculated fields (`#name`) exist only in the Log Explorer. In a real-time detection rule the clause never matches.
-
-### How it is found
-
-Reported for a `#name` field in the query of a detection rule. Not reported: `.datadog` files and hunts, where Log Explorer syntax is allowed.
-
-### How to fix
-
-Search the attribute that the calculated field is made from. For a tag, write it without `#`, such as `env:prod`.
-
-### When to ignore it
-
-Never for a real-time detection rule, because the clause cannot match there.
 
 ### Reported
 
@@ -850,6 +838,18 @@ The query reads the log's own attribute.
 service:api @duration:>500000000
 ```
 
+### How to fix
+
+Search the attribute that the calculated field is made from. For a tag, write it without `#`, such as `env:prod`.
+
+### How it is found
+
+Reported for a `#name` field in the query of a detection rule. Not reported: `.datadog` files and hunts, where Log Explorer syntax is allowed.
+
+### When to ignore it
+
+Never for a real-time detection rule, because the clause cannot match there.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -861,7 +861,7 @@ datadog_calculated_field_in_rule = "off"
 
 ### Sources
 
-- <https://docs.datadoghq.com/logs/explorer/calculated_fields/>
+- [https://docs.datadoghq.com/logs/explorer/calculated_fields/](https://docs.datadoghq.com/logs/explorer/calculated_fields/)
 
 ## datadog_cidr_as_value
 
@@ -870,18 +870,6 @@ A detection rule's query writes a CIDR block as a value (`@ip:10.0.0.0/8`), whic
 Severity: warning. Group: reliability. Platforms: Datadog Cloud SIEM.
 
 **A network block is written as a value.** The block is compared as plain text, so the rule never matches an address inside it.
-
-### How it is found
-
-Reported when a field's value in a detection rule query is an IPv4 or IPv6 block with a prefix length, such as `10.0.0.0/8`. Not reported: single addresses, the `CIDR()` function, and `.datadog` files and hunts.
-
-### How to fix
-
-Use the function: `CIDR(@network.client.ip, 10.0.0.0/8)`. It takes more than one block.
-
-### When to ignore it
-
-Only when the attribute holds the block itself as text, such as a firewall rule's source range.
 
 ### Reported
 
@@ -899,6 +887,18 @@ The function tests whether the address is in the block.
 source:vpc CIDR(@network.client.ip, 192.168.0.0/16)
 ```
 
+### How to fix
+
+Use the function: `CIDR(@network.client.ip, 10.0.0.0/8)`. It takes more than one block.
+
+### How it is found
+
+Reported when a field's value in a detection rule query is an IPv4 or IPv6 block with a prefix length, such as `10.0.0.0/8`. Not reported: single addresses, the `CIDR()` function, and `.datadog` files and hunts.
+
+### When to ignore it
+
+Only when the attribute holds the block itself as text, such as a firewall rule's source range.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -910,7 +910,7 @@ datadog_cidr_as_value = "off"
 
 ### Sources
 
-- <https://docs.datadoghq.com/logs/explorer/search_syntax/>
+- [https://docs.datadoghq.com/logs/explorer/search_syntax/](https://docs.datadoghq.com/logs/explorer/search_syntax/)
 
 ## datadog_condition_mixed
 
@@ -919,18 +919,6 @@ A Datadog case condition mixes && and || in one group without parentheses, whose
 Severity: warning. Group: reliability. Platforms: Datadog Cloud SIEM.
 
 **A condition mixes && and ||.** Datadog does not document which of `&&` and `||` binds tighter in a case condition. The case may trigger at other counts than you expect.
-
-### How it is found
-
-Reported when a case `condition` uses `&&` and `||` together with no parentheses to group them. Not reported: parentheses around one part, one operator only, or two sides of `THEN` that each use one.
-
-### How to fix
-
-Add parentheses, or split the condition into two cases.
-
-### When to ignore it
-
-Only when you have tested in your tenant how the condition is read. Parentheses are cheaper.
 
 ### Reported
 
@@ -968,6 +956,18 @@ datadog:
     - condition: (a > 1 || b > 1) && c > 1
 ```
 
+### How to fix
+
+Add parentheses, or split the condition into two cases.
+
+### How it is found
+
+Reported when a case `condition` uses `&&` and `||` together with no parentheses to group them. Not reported: parentheses around one part, one operator only, or two sides of `THEN` that each use one.
+
+### When to ignore it
+
+Only when you have tested in your tenant how the condition is read. Parentheses are cheaper.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -979,7 +979,7 @@ datadog_condition_mixed = "off"
 
 ### Sources
 
-- <https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/>
+- [https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/](https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/custom_detection_rules/create_rule/)
 
 ## datadog_curly_quote
 
@@ -988,18 +988,6 @@ A Datadog search holds a curly quote, which is not a quote: the words around it 
 Severity: warning. Group: reliability. Platforms: Datadog Cloud SIEM.
 
 **A curly quote is used.** A curly quote does not start or end a phrase. Datadog searches the words separately, so the query does not find the text you meant.
-
-### How it is found
-
-Reported for `“` or `”` in a word of the query, once for each pair. Not reported: a curly quote inside a phrase that already has straight quotes, and single curly quotes.
-
-### How to fix
-
-Replace the curly quotes with straight double quotes (`"`). Text pasted from a document or a chat often has curly ones.
-
-### When to ignore it
-
-When the data holds a curly quote and you search for it. Put the text inside straight quotes, which also removes the finding.
 
 ### Reported
 
@@ -1017,6 +1005,18 @@ Straight quotes make one phrase.
 @evt.name:"Console Login"
 ```
 
+### How to fix
+
+Replace the curly quotes with straight double quotes (`"`). Text pasted from a document or a chat often has curly ones.
+
+### How it is found
+
+Reported for `“` or `”` in a word of the query, once for each pair. Not reported: a curly quote inside a phrase that already has straight quotes, and single curly quotes.
+
+### When to ignore it
+
+When the data holds a curly quote and you search for it. Put the text inside straight quotes, which also removes the finding.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -1028,7 +1028,7 @@ datadog_curly_quote = "off"
 
 ### Sources
 
-- <https://docs.datadoghq.com/logs/explorer/search_syntax/>
+- [https://docs.datadoghq.com/logs/explorer/search_syntax/](https://docs.datadoghq.com/logs/explorer/search_syntax/)
 
 ## datadog_detached_operator
 
@@ -1037,18 +1037,6 @@ A Datadog exclusion `-` is followed by a space.
 Severity: warning. Group: reliability. Platforms: Datadog Cloud SIEM.
 
 **A space follows the minus sign.** A reader cannot see at once what the `-` excludes. Datadog's documentation always writes it against the term.
-
-### How it is found
-
-Reported when the exclusion `-` is followed by a space. Not reported: `-` written against a term, and the word `NOT`.
-
-### How to fix
-
-Remove the space, or write `NOT`.
-
-### When to ignore it
-
-Only when you have checked that the query excludes what you expect. Removing the space is simpler.
 
 ### Reported
 
@@ -1066,6 +1054,18 @@ The `-` touches the clause it excludes.
 source:okta -@evt.outcome:SUCCESS
 ```
 
+### How to fix
+
+Remove the space, or write `NOT`.
+
+### How it is found
+
+Reported when the exclusion `-` is followed by a space. Not reported: `-` written against a term, and the word `NOT`.
+
+### When to ignore it
+
+Only when you have checked that the query excludes what you expect. Removing the space is simpler.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -1077,7 +1077,7 @@ datadog_detached_operator = "off"
 
 ### Sources
 
-- <https://docs.datadoghq.com/logs/explorer/search_syntax/>
+- [https://docs.datadoghq.com/logs/explorer/search_syntax/](https://docs.datadoghq.com/logs/explorer/search_syntax/)
 
 ## datadog_duration_in_rule
 
@@ -1086,18 +1086,6 @@ A detection rule's comparison carries a duration unit (`@duration:>1s`): a rule 
 Severity: warning. Group: reliability. Platforms: Datadog Cloud SIEM.
 
 **A rule compares with a time unit.** A detection rule never matches a comparison or range that has a time unit such as `1s`. The same query works in the Log Explorer, so the test there misleads you.
-
-### How it is found
-
-Reported for a comparison or a range with a duration unit in the query of a detection rule. Not reported: plain numbers, and `.datadog` files and hunts, where the unit is converted.
-
-### How to fix
-
-Write the number in the unit of the attribute. The standard `@duration` is in nanoseconds, so one second is `1000000000`.
-
-### When to ignore it
-
-Never for a detection rule, because the clause cannot match.
 
 ### Reported
 
@@ -1115,6 +1103,18 @@ One second is written in nanoseconds.
 service:api @duration:>1000000000
 ```
 
+### How to fix
+
+Write the number in the unit of the attribute. The standard `@duration` is in nanoseconds, so one second is `1000000000`.
+
+### How it is found
+
+Reported for a comparison or a range with a duration unit in the query of a detection rule. Not reported: plain numbers, and `.datadog` files and hunts, where the unit is converted.
+
+### When to ignore it
+
+Never for a detection rule, because the clause cannot match.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -1126,7 +1126,7 @@ datadog_duration_in_rule = "off"
 
 ### Sources
 
-- <https://docs.datadoghq.com/logs/explorer/search_syntax/>
+- [https://docs.datadoghq.com/logs/explorer/search_syntax/](https://docs.datadoghq.com/logs/explorer/search_syntax/)
 
 ## datadog_lowercase_operator
 
@@ -1135,18 +1135,6 @@ A lower-case `and`, `or` or `not` stands between field clauses or in a value gro
 Severity: warning. Group: reliability. Platforms: Datadog Cloud SIEM.
 
 **An operator is in lower case.** Datadog searches for the word `and`, `or` or `not` instead of using it as an operator. The query then matches the wrong events, or none.
-
-### How it is found
-
-Reported for `and`, `or` or `not`, not in all capitals, between two clauses that are not free text, or anywhere in a value group. Not reported: the same word between plain search words, or before the first clause.
-
-### How to fix
-
-Write `AND`, `OR` or `NOT` in capitals.
-
-### When to ignore it
-
-When a value group really searches for the word `and`, `or` or `not`. Quote the word to say so.
 
 ### Reported
 
@@ -1170,6 +1158,18 @@ The operator is in capitals.
 @evt.name:(ConsoleLogin OR AssumeRole)
 ```
 
+### How to fix
+
+Write `AND`, `OR` or `NOT` in capitals.
+
+### How it is found
+
+Reported for `and`, `or` or `not`, not in all capitals, between two clauses that are not free text, or anywhere in a value group. Not reported: the same word between plain search words, or before the first clause.
+
+### When to ignore it
+
+When a value group really searches for the word `and`, `or` or `not`. Quote the word to say so.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -1181,7 +1181,7 @@ datadog_lowercase_operator = "off"
 
 ### Sources
 
-- <https://docs.datadoghq.com/logs/explorer/search_syntax/>
+- [https://docs.datadoghq.com/logs/explorer/search_syntax/](https://docs.datadoghq.com/logs/explorer/search_syntax/)
 
 ## datadog_message_template
 
@@ -1190,18 +1190,6 @@ A Datadog signal message holds a tag that is a conditional or a helper by its fo
 Severity: warning. Group: triage. Platforms: Datadog Cloud SIEM.
 
 **A message tag looks misspelled.** Datadog may show a misspelled conditional or helper as written. The analyst then reads braces in the signal, or text that should be hidden.
-
-### How it is found
-
-Reported for a tag in the `message` that looks like a conditional or helper (it starts with `#`, `^` or `/`, or has quoted arguments) and is not one Datadog lists. Not reported: variables such as `{{service.name}}`, escaped tags, and text in a raw block.
-
-### How to fix
-
-Spell the conditional or helper as Datadog's notification pages do. To show braces on purpose, use a raw block.
-
-### When to ignore it
-
-When Datadog has added a conditional or helper that opentide does not know yet, and you have seen it render.
 
 ### Reported
 
@@ -1235,6 +1223,18 @@ datadog:
     {{#is_match "@evt.name" "login"}}A login{{/is_match}}
 ```
 
+### How to fix
+
+Spell the conditional or helper as Datadog's notification pages do. To show braces on purpose, use a raw block.
+
+### How it is found
+
+Reported for a tag in the `message` that looks like a conditional or helper (it starts with `#`, `^` or `/`, or has quoted arguments) and is not one Datadog lists. Not reported: variables such as `{{service.name}}`, escaped tags, and text in a raw block.
+
+### When to ignore it
+
+When Datadog has added a conditional or helper that opentide does not know yet, and you have seen it render.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -1252,18 +1252,6 @@ Severity: warning. Group: reliability. Platforms: Datadog Cloud SIEM.
 
 **OR and AND are mixed without parentheses.** The query can match far more events than you expect. `AND`, also when written as a space, binds tighter than `OR`.
 
-### How it is found
-
-Reported when an `OR` has an `AND`, written or implied, on one of its sides without parentheses, between clauses or inside a value group. Not reported: a query with only `AND` or only `OR`, or one where parentheses group the parts.
-
-### How to fix
-
-Add parentheses that say which parts belong together.
-
-### When to ignore it
-
-When you really mean that the `AND` part is one side of the `OR`. Parentheses say the same and remove the finding, so add them.
-
 ### Reported
 
 Any log with the word `warning` matches, from every service.
@@ -1280,6 +1268,18 @@ The parentheses keep both statuses inside the service.
 service:azure-service-bus status:(error OR warning)
 ```
 
+### How to fix
+
+Add parentheses that say which parts belong together.
+
+### How it is found
+
+Reported when an `OR` has an `AND`, written or implied, on one of its sides without parentheses, between clauses or inside a value group. Not reported: a query with only `AND` or only `OR`, or one where parentheses group the parts.
+
+### When to ignore it
+
+When you really mean that the `AND` part is one side of the `OR`. Parentheses say the same and remove the finding, so add them.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -1291,7 +1291,7 @@ datadog_mixed_boolean = "off"
 
 ### Sources
 
-- <https://docs.datadoghq.com/logs/explorer/search_syntax/>
+- [https://docs.datadoghq.com/logs/explorer/search_syntax/](https://docs.datadoghq.com/logs/explorer/search_syntax/)
 
 ## datadog_ocsf_attribute
 
@@ -1300,18 +1300,6 @@ An `@ocsf.*` attribute is not an attribute of the Open Cybersecurity Schema Fram
 Severity: warning. Group: reliability. Platforms: Datadog Cloud SIEM.
 
 **An OCSF attribute does not exist.** OCSF fixes its attribute names. A misspelled name matches no event, and the rule stays silent.
-
-### How it is found
-
-Reported for an `@ocsf.` path that no OCSF class or object has. Not reported: anything under `@ocsf.unmapped`, paths that Datadog's own integrations write, and paths with a wildcard or an escape.
-
-### How to fix
-
-Write the name from the OCSF schema; the message suggests one when it is close. Put your own fields under `@ocsf.unmapped`.
-
-### When to ignore it
-
-When a pipeline or integration of yours really writes this attribute, or a vendor's OCSF extension defines it.
 
 ### Reported
 
@@ -1329,6 +1317,18 @@ The attribute is in the schema.
 @ocsf.src_endpoint.ip:10.0.0.1
 ```
 
+### How to fix
+
+Write the name from the OCSF schema; the message suggests one when it is close. Put your own fields under `@ocsf.unmapped`.
+
+### How it is found
+
+Reported for an `@ocsf.` path that no OCSF class or object has. Not reported: anything under `@ocsf.unmapped`, paths that Datadog's own integrations write, and paths with a wildcard or an escape.
+
+### When to ignore it
+
+When a pipeline or integration of yours really writes this attribute, or a vendor's OCSF extension defines it.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -1340,7 +1340,7 @@ datadog_ocsf_attribute = "off"
 
 ### Sources
 
-- <https://docs.datadoghq.com/security/cloud_siem/ingest_and_enrich/open_cybersecurity_schema_framework/>
+- [https://docs.datadoghq.com/security/cloud_siem/ingest_and_enrich/open_cybersecurity_schema_framework/](https://docs.datadoghq.com/security/cloud_siem/ingest_and_enrich/open_cybersecurity_schema_framework/)
 
 ## datadog_ocsf_value
 
@@ -1349,18 +1349,6 @@ A literal compared with an OCSF enum attribute (`@ocsf.class_uid`, `@ocsf.severi
 Severity: warning. Group: reliability. Platforms: Datadog Cloud SIEM.
 
 **An OCSF value does not exist.** An OCSF `*_id` attribute holds a number from a fixed list. Any other value matches no event.
-
-### How it is found
-
-Reported for a literal that an OCSF `*_id` attribute, `class_uid`, `type_uid`, `class_name` or `category_name` cannot have. Not reported: wildcards, comparisons, ranges, the uids of a vendor's own extension, and free labels such as `@ocsf.severity`.
-
-### How to fix
-
-Use a number that OCSF lists. Write a label such as High as its number, `4`.
-
-### When to ignore it
-
-When your pipeline writes its own values into this attribute.
 
 ### Reported
 
@@ -1378,6 +1366,18 @@ OCSF has no severity 7.
 @ocsf.severity_id:(4 OR 5)
 ```
 
+### How to fix
+
+Use a number that OCSF lists. Write a label such as High as its number, `4`.
+
+### How it is found
+
+Reported for a literal that an OCSF `*_id` attribute, `class_uid`, `type_uid`, `class_name` or `category_name` cannot have. Not reported: wildcards, comparisons, ranges, the uids of a vendor's own extension, and free labels such as `@ocsf.severity`.
+
+### When to ignore it
+
+When your pipeline writes its own values into this attribute.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -1389,7 +1389,7 @@ datadog_ocsf_value = "off"
 
 ### Sources
 
-- <https://docs.datadoghq.com/security/cloud_siem/ingest_and_enrich/open_cybersecurity_schema_framework/>
+- [https://docs.datadoghq.com/security/cloud_siem/ingest_and_enrich/open_cybersecurity_schema_framework/](https://docs.datadoghq.com/security/cloud_siem/ingest_and_enrich/open_cybersecurity_schema_framework/)
 
 ## datadog_or_free_text
 
@@ -1398,18 +1398,6 @@ A bare word follows `OR` right after a field clause (`@a:x OR y`): it is searche
 Severity: warning. Group: noise. Platforms: Datadog Cloud SIEM.
 
 **A word after OR has no field.** `OR` does not carry the field over to the next word. The word is searched as free text, so events with that value in the field can be missed and unrelated events can match.
-
-### How it is found
-
-Reported when a plain word or number follows `OR` directly after a field with one value or one phrase. Not reported: words with wildcards or quotes, values inside a group, and `OR` between plain search words.
-
-### How to fix
-
-Put the values in a group, such as `@evt.name:(StopLogging OR DeleteTrail)`.
-
-### When to ignore it
-
-When you really mean a free-text search for the second word.
 
 ### Reported
 
@@ -1427,6 +1415,18 @@ Both values belong to the field.
 @evt.name:(StopLogging OR DeleteTrail)
 ```
 
+### How to fix
+
+Put the values in a group, such as `@evt.name:(StopLogging OR DeleteTrail)`.
+
+### How it is found
+
+Reported when a plain word or number follows `OR` directly after a field with one value or one phrase. Not reported: words with wildcards or quotes, values inside a group, and `OR` between plain search words.
+
+### When to ignore it
+
+When you really mean a free-text search for the second word.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -1438,7 +1438,7 @@ datadog_or_free_text = "off"
 
 ### Sources
 
-- <https://docs.datadoghq.com/logs/explorer/search_syntax/>
+- [https://docs.datadoghq.com/logs/explorer/search_syntax/](https://docs.datadoghq.com/logs/explorer/search_syntax/)
 
 ## datadog_pipelines_only
 
@@ -1447,18 +1447,6 @@ A Datadog search uses Observability Pipelines syntax (`_exists_:`, `_missing_:`,
 Severity: warning. Group: reliability. Platforms: Datadog Cloud SIEM.
 
 **Observability Pipelines syntax is used.** `_exists_:`, `_missing_:` and quoted field names belong to Observability Pipelines. Log search does not read them the same way, so the query can match nothing.
-
-### How it is found
-
-Reported for a `_exists_:` or `_missing_:` clause and for a field name written in quotes. Not reported: quoted values.
-
-### How to fix
-
-Write `@attribute:*` for a field that exists and `-@attribute:*` for one that is missing. Write field names without quotes.
-
-### When to ignore it
-
-When the file is meant for Observability Pipelines and is never run as a log search or a detection rule.
 
 ### Reported
 
@@ -1476,6 +1464,18 @@ Log search asks for any value.
 source:okta @usr.email:*
 ```
 
+### How to fix
+
+Write `@attribute:*` for a field that exists and `-@attribute:*` for one that is missing. Write field names without quotes.
+
+### How it is found
+
+Reported for a `_exists_:` or `_missing_:` clause and for a field name written in quotes. Not reported: quoted values.
+
+### When to ignore it
+
+When the file is meant for Observability Pipelines and is never run as a log search or a detection rule.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -1487,7 +1487,7 @@ datadog_pipelines_only = "off"
 
 ### Sources
 
-- <https://docs.datadoghq.com/logs/explorer/search_syntax/>
+- [https://docs.datadoghq.com/logs/explorer/search_syntax/](https://docs.datadoghq.com/logs/explorer/search_syntax/)
 
 ## datadog_range
 
@@ -1496,18 +1496,6 @@ A Datadog range is malformed (a missing bound, a lower-case `to`), has an open b
 Severity: warning. Group: reliability. Platforms: Datadog Cloud SIEM.
 
 **A range is written wrongly.** Datadog refuses a range it cannot read, so the rule or search does not run. A range with two kinds of bracket is not documented, so you cannot be sure which ends it includes.
-
-### How it is found
-
-Reported for a range with a missing bound or closing bracket, a `to` that is not upper case, or one `[ ]` bracket with one `{ }` bracket. In a `.datadog` file or a hunt, an open bound (`*`) is also reported, because Logs Search refuses it; a detection rule accepts it, so it is not reported there. Only the mixed brackets are a warning. The other cases are errors, which `opentide validate` reports too.
-
-### How to fix
-
-Write `[low TO high]` to include both ends, or `{low TO high}` to exclude them. For an open end, write a comparison such as `@network.destination.port:>=443`.
-
-### When to ignore it
-
-Never for an error, because Datadog refuses the query. For mixed brackets, only when you have checked in your tenant which ends are matched.
 
 ### Reported
 
@@ -1537,6 +1525,18 @@ Both ends use the same bracket.
 @http.status_code:[400 TO 499]
 ```
 
+### How to fix
+
+Write `[low TO high]` to include both ends, or `{low TO high}` to exclude them. For an open end, write a comparison such as `@network.destination.port:>=443`.
+
+### How it is found
+
+Reported for a range with a missing bound or closing bracket, a `to` that is not upper case, or one `[ ]` bracket with one `{ }` bracket. In a `.datadog` file or a hunt, an open bound (`*`) is also reported, because Logs Search refuses it; a detection rule accepts it, so it is not reported there. Only the mixed brackets are a warning. The other cases are errors, which `opentide validate` reports too.
+
+### When to ignore it
+
+Never for an error, because Datadog refuses the query. For mixed brackets, only when you have checked in your tenant which ends are matched.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -1548,7 +1548,7 @@ datadog_range = "off"
 
 ### Sources
 
-- <https://docs.datadoghq.com/logs/explorer/search_syntax/>
+- [https://docs.datadoghq.com/logs/explorer/search_syntax/](https://docs.datadoghq.com/logs/explorer/search_syntax/)
 
 ## datadog_slash_regex
 
@@ -1557,18 +1557,6 @@ A Datadog search value is written as a regular expression (`/ab+c/`): the search
 Severity: warning. Group: reliability. Platforms: Datadog Cloud SIEM.
 
 **A regular expression is written.** Datadog log search has no regular expressions. The value is searched as literal text, slashes included, so the rule does not match what the pattern describes.
-
-### How it is found
-
-Reported for a field value that starts and ends with `/` and has a pattern part such as `+`, `|`, `$`, `.*` or `\d`. Not reported: paths such as `/var/log/`, and values inside quotes.
-
-### How to fix
-
-Use the wildcards `*` and `?`, or list the values in a group.
-
-### When to ignore it
-
-When the log really holds this text with its slashes, such as a logged pattern. Quote the value to say so.
 
 ### Reported
 
@@ -1586,6 +1574,18 @@ A wildcard matches the start of the path.
 @http.url_details.path:\/admin*
 ```
 
+### How to fix
+
+Use the wildcards `*` and `?`, or list the values in a group.
+
+### How it is found
+
+Reported for a field value that starts and ends with `/` and has a pattern part such as `+`, `|`, `$`, `.*` or `\d`. Not reported: paths such as `/var/log/`, and values inside quotes.
+
+### When to ignore it
+
+When the log really holds this text with its slashes, such as a logged pattern. Quote the value to say so.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -1597,7 +1597,7 @@ datadog_slash_regex = "off"
 
 ### Sources
 
-- <https://docs.datadoghq.com/logs/explorer/search_syntax/>
+- [https://docs.datadoghq.com/logs/explorer/search_syntax/](https://docs.datadoghq.com/logs/explorer/search_syntax/)
 
 ## datadog_symbol_operator
 
@@ -1606,18 +1606,6 @@ datadog_slash_regex = "off"
 Severity: warning. Group: portability. Platforms: Datadog Cloud SIEM.
 
 **A symbol is used as an operator.** Datadog's documentation lists `&`, `|` and `!` as characters to escape, not as operators. When `&&` or `||` touches a word, it may not work as an operator at all.
-
-### How it is found
-
-Reported for `&&`, `||` or `!` used as an operator, and for `&&` or `||` that touches a word. Not reported: the words `AND`, `OR`, `NOT`, the `-` exclusion, and escaped or quoted symbols.
-
-### How to fix
-
-Write `AND`, `OR`, `NOT` or `-`. To search for the characters, escape them.
-
-### When to ignore it
-
-Only when the query does what you expect in your tenant. The words are always safer.
 
 ### Reported
 
@@ -1641,6 +1629,18 @@ The operator is written as a word.
 source:okta AND @evt.outcome:FAILURE
 ```
 
+### How to fix
+
+Write `AND`, `OR`, `NOT` or `-`. To search for the characters, escape them.
+
+### How it is found
+
+Reported for `&&`, `||` or `!` used as an operator, and for `&&` or `||` that touches a word. Not reported: the words `AND`, `OR`, `NOT`, the `-` exclusion, and escaped or quoted symbols.
+
+### When to ignore it
+
+Only when the query does what you expect in your tenant. The words are always safer.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -1652,7 +1652,7 @@ datadog_symbol_operator = "off"
 
 ### Sources
 
-- <https://docs.datadoghq.com/logs/explorer/search_syntax/>
+- [https://docs.datadoghq.com/logs/explorer/search_syntax/](https://docs.datadoghq.com/logs/explorer/search_syntax/)
 
 ## datadog_unknown_attribute
 
@@ -1661,18 +1661,6 @@ A Datadog search field is a dotted bare key, searched as a tag, where an `@attri
 Severity: info. Group: reliability. Platforms: Datadog Cloud SIEM.
 
 **An attribute may be missing its @.** A field without `@` is searched as a tag or a reserved attribute. If you meant a log attribute, the query does not find it.
-
-### How it is found
-
-Reported as a hint for a field name that has a dot and no `@`, such as `evt.name:`. Not reported: names without a dot, such as `service` or `env`, names with an escaped dot, and plain search words.
-
-### How to fix
-
-Add `@` before the name.
-
-### When to ignore it
-
-When you really search a tag whose name has a dot. Escape the dot (`evt\.name`) to say so.
 
 ### Reported
 
@@ -1690,6 +1678,18 @@ The `@` searches the attribute.
 source:cloudtrail @evt.name:ConsoleLogin
 ```
 
+### How to fix
+
+Add `@` before the name.
+
+### How it is found
+
+Reported as a hint for a field name that has a dot and no `@`, such as `evt.name:`. Not reported: names without a dot, such as `service` or `env`, names with an escaped dot, and plain search words.
+
+### When to ignore it
+
+When you really search a tag whose name has a dot. Escape the dot (`evt\.name`) to say so.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -1701,7 +1701,7 @@ datadog_unknown_attribute = "off"
 
 ### Sources
 
-- <https://docs.datadoghq.com/logs/explorer/search_syntax/>
+- [https://docs.datadoghq.com/logs/explorer/search_syntax/](https://docs.datadoghq.com/logs/explorer/search_syntax/)
 
 ## datadog_wildcard_in_phrase
 
@@ -1710,18 +1710,6 @@ A `*` or `?` touches a word inside a quoted phrase, where it is a literal charac
 Severity: warning. Group: reliability. Platforms: Datadog Cloud SIEM.
 
 **A wildcard is inside quotes.** Inside quotes, `*` and `?` are plain characters. A rule that expects a wildcard there never matches.
-
-### How it is found
-
-Reported when a quoted phrase has `*` or `?` directly next to a letter or a digit. Not reported: a `*` or `?` that stands alone, such as `"SELECT * FROM"`, and wildcards outside quotes.
-
-### How to fix
-
-Take the wildcard out of the quotes, and escape each space with a backslash, such as `*my\ test*`.
-
-### When to ignore it
-
-When you search for a real `*` or `?` next to a word, such as in a file pattern on a command line.
 
 ### Reported
 
@@ -1739,6 +1727,18 @@ The wildcards are outside quotes.
 @process.command_line:*mimikatz*
 ```
 
+### How to fix
+
+Take the wildcard out of the quotes, and escape each space with a backslash, such as `*my\ test*`.
+
+### How it is found
+
+Reported when a quoted phrase has `*` or `?` directly next to a letter or a digit. Not reported: a `*` or `?` that stands alone, such as `"SELECT * FROM"`, and wildcards outside quotes.
+
+### When to ignore it
+
+When you search for a real `*` or `?` next to a word, such as in a file pattern on a command line.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -1750,7 +1750,7 @@ datadog_wildcard_in_phrase = "off"
 
 ### Sources
 
-- <https://docs.datadoghq.com/logs/explorer/search_syntax/>
+- [https://docs.datadoghq.com/logs/explorer/search_syntax/](https://docs.datadoghq.com/logs/explorer/search_syntax/)
 
 ## ecs_type_mismatch
 
@@ -1759,18 +1759,6 @@ The operation cannot apply to the field's type, from ECS or from the columns vis
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **Field cannot take this value.** Elasticsearch rejects the query, or the condition never matches.
-
-### How it is found
-
-Reported when a query uses a field in a way its type does not allow, such as `LIKE` on an IP field or a word compared with a number. The type comes from ECS or from `visibility.toml`, and only for `logs-*` indices. It is usually an error that `opentide validate` reports too. In `QSTR()` it is a warning, and the condition matches nothing.
-
-### How to fix
-
-Use a value that fits the type, or use a text field.
-
-### When to ignore it
-
-Your mapping differs from ECS. Declare the field and its type in `visibility.toml`.
 
 ### Reported
 
@@ -1797,6 +1785,18 @@ FROM logs-* METADATA _id
 | WHERE CIDR_MATCH(source.ip, "10.0.0.0/8")
 ```
 
+### How to fix
+
+Use a value that fits the type, or use a text field.
+
+### How it is found
+
+Reported when a query uses a field in a way its type does not allow, such as `LIKE` on an IP field or a word compared with a number. The type comes from ECS or from `visibility.toml`, and only for `logs-*` indices. It is usually an error that `opentide validate` reports too. In `QSTR()` it is a warning, and the condition matches nothing.
+
+### When to ignore it
+
+Your mapping differs from ECS. Declare the field and its type in `visibility.toml`.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -1808,7 +1808,7 @@ ecs_type_mismatch = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/ecs/ecs-field-reference>
+- [https://www.elastic.co/docs/reference/ecs/ecs-field-reference](https://www.elastic.co/docs/reference/ecs/ecs-field-reference)
 
 ## ecs_unexpected_event_type
 
@@ -1817,18 +1817,6 @@ The `event.type` value is not one the Elastic Common Schema expects for the `eve
 Severity: info. Group: reliability. Platforms: Elastic Security.
 
 **Event type does not fit the category.** Data that follows ECS does not use this pair, so the rule may find nothing.
-
-### How it is found
-
-Reported for a query on `logs-*` indices that asks for an `event.category` and also for an `event.type` that ECS does not expect with it. Not reported for custom categories or types, or when `visibility.toml` declares these fields.
-
-### How to fix
-
-Use one of the event types that the finding lists.
-
-### When to ignore it
-
-Your data source uses this pair. Check a sample of events first.
 
 ### Reported
 
@@ -1848,6 +1836,18 @@ FROM logs-* METADATA _id
 | WHERE event.category == "process" AND event.type == "start"
 ```
 
+### How to fix
+
+Use one of the event types that the finding lists.
+
+### How it is found
+
+Reported for a query on `logs-*` indices that asks for an `event.category` and also for an `event.type` that ECS does not expect with it. Not reported for custom categories or types, or when `visibility.toml` declares these fields.
+
+### When to ignore it
+
+Your data source uses this pair. Check a sample of events first.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -1859,7 +1859,7 @@ ecs_unexpected_event_type = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/ecs/ecs-field-reference>
+- [https://www.elastic.co/docs/reference/ecs/ecs-field-reference](https://www.elastic.co/docs/reference/ecs/ecs-field-reference)
 
 ## ecs_unknown_field
 
@@ -1868,18 +1868,6 @@ The field is not in the Elastic Common Schema, on indices that use it, nor decla
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **Field name looks mistyped.** A field that does not exist is empty, so the condition never matches and the rule stays silent.
-
-### How it is found
-
-Reported for a query on `logs-*` indices, when a field is not in ECS but is very close to an ECS field, such as `process.nmae`. Not reported for your own fields, fields declared in `visibility.toml`, integration fields such as `winlog.*`, or `Ext` fields.
-
-### How to fix
-
-Use the suggested name.
-
-### When to ignore it
-
-The field really exists in your data. Declare it in `visibility.toml`.
 
 ### Reported
 
@@ -1899,6 +1887,18 @@ FROM logs-* METADATA _id
 | WHERE process.name == "cmd.exe"
 ```
 
+### How to fix
+
+Use the suggested name.
+
+### How it is found
+
+Reported for a query on `logs-*` indices, when a field is not in ECS but is very close to an ECS field, such as `process.nmae`. Not reported for your own fields, fields declared in `visibility.toml`, integration fields such as `winlog.*`, or `Ext` fields.
+
+### When to ignore it
+
+The field really exists in your data. Declare it in `visibility.toml`.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -1910,7 +1910,7 @@ ecs_unknown_field = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/ecs/ecs-field-reference>
+- [https://www.elastic.co/docs/reference/ecs/ecs-field-reference](https://www.elastic.co/docs/reference/ecs/ecs-field-reference)
 
 ## ecs_unknown_value
 
@@ -1919,18 +1919,6 @@ The value is a near miss of one the Elastic Common Schema allows for the field, 
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **Value looks mistyped.** The comparison is exact, so a mistyped or wrongly capitalised value matches nothing.
-
-### How it is found
-
-Reported for a query on `logs-*` indices, when a value is very close to one of the values ECS allows for the field. Not reported for other values, for wildcards, for fields declared in `visibility.toml`, or when the comparison ignores case. A difference of case is not reported when the query also lists the correct spelling.
-
-### How to fix
-
-Use the suggested value.
-
-### When to ignore it
-
-Your data really holds this spelling.
 
 ### Reported
 
@@ -1950,6 +1938,18 @@ FROM logs-* METADATA _id
 | WHERE event.category == "process"
 ```
 
+### How to fix
+
+Use the suggested value.
+
+### How it is found
+
+Reported for a query on `logs-*` indices, when a value is very close to one of the values ECS allows for the field. Not reported for other values, for wildcards, for fields declared in `visibility.toml`, or when the comparison ignores case. A difference of case is not reported when the query also lists the correct spelling.
+
+### When to ignore it
+
+Your data really holds this spelling.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -1961,7 +1961,7 @@ ecs_unknown_value = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/ecs/ecs-field-reference>
+- [https://www.elastic.co/docs/reference/ecs/ecs-field-reference](https://www.elastic.co/docs/reference/ecs/ecs-field-reference)
 
 ## elastic_dataset_not_declared
 
@@ -1970,18 +1970,6 @@ A known Elastic dataset is not declared in visibility.toml.
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **Index pattern is not declared.** The rule reads an index that your workspace does not list, so it may be a typing error or data that you do not collect. Then the rule finds nothing.
-
-### How it is found
-
-Reported for an index pattern in the rule's `index`, in a threat match's `index`, or in an ES|QL `FROM`, when no `elastic` log source in `visibility.toml` names it or a pattern that covers it (`logs-*` covers `logs-azure.*`). Only reported when `visibility.toml` has at least one `elastic` log source. Not reported for data views or for patterns that start with `-`. `opentide validate` does not fail on it.
-
-### How to fix
-
-Correct the pattern, or add an `elastic` log source in `visibility.toml` whose `name` is the pattern.
-
-### When to ignore it
-
-The data is collected and you do not want to list it. It is usually better to add the log source.
 
 ### Reported
 
@@ -2003,6 +1991,18 @@ FROM logs-endpoint.events.process-* METADATA _id
 | WHERE process.name == "powershell.exe"
 ```
 
+### How to fix
+
+Correct the pattern, or add an `elastic` log source in `visibility.toml` whose `name` is the pattern.
+
+### How it is found
+
+Reported for an index pattern in the rule's `index`, in a threat match's `index`, or in an ES|QL `FROM`, when no `elastic` log source in `visibility.toml` names it or a pattern that covers it (`logs-*` covers `logs-azure.*`). Only reported when `visibility.toml` has at least one `elastic` log source. Not reported for data views or for patterns that start with `-`. `opentide validate` does not fail on it.
+
+### When to ignore it
+
+The data is collected and you do not want to list it. It is usually better to add the log source.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -2019,18 +2019,6 @@ A literal has a type the EQL verifier rejects in this position.
 Severity: info. Group: reliability. Platforms: Elastic Security.
 
 **Wrong type of value.** Elasticsearch rejects the query, or the function cannot match.
-
-### How it is found
-
-Reported when a value or field given to a function or operator has the wrong type, for example a number where `:` needs a string. These are errors that `opentide validate` reports too. A softer note is given when `cidrMatch` reads an ECS field that is not an IP field.
-
-### How to fix
-
-Pass the type that is asked for. Use `==` to compare numbers, and quote a field name that contains `-` with backticks.
-
-### When to ignore it
-
-Only for the `cidrMatch` note, when your own mapping makes the field an IP field. Declare it in `visibility.toml` if you can.
 
 ### Reported
 
@@ -2066,6 +2054,18 @@ elastic:
     process where process.pid == 4624
 ```
 
+### How to fix
+
+Pass the type that is asked for. Use `==` to compare numbers, and quote a field name that contains `-` with backticks.
+
+### How it is found
+
+Reported when a value or field given to a function or operator has the wrong type, for example a number where `:` needs a string. These are errors that `opentide validate` reports too. A softer note is given when `cidrMatch` reads an ECS field that is not an IP field.
+
+### When to ignore it
+
+Only for the `cidrMatch` note, when your own mapping makes the field an IP field. Declare it in `visibility.toml` if you can.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -2077,7 +2077,7 @@ eql_argument_type = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/eql>
+- [https://www.elastic.co/docs/reference/query-languages/eql](https://www.elastic.co/docs/reference/query-languages/eql)
 
 ## eql_case_sensitive
 
@@ -2086,18 +2086,6 @@ EQL: the comparison heeds letter case, and the form that ignores it may be meant
 Severity: info. Group: evasion. Platforms: Elastic Security.
 
 **Upper case where EQL wants lower case.** The rule may match nothing. EQL keywords are lower case, and event categories are compared with their case.
-
-### How it is found
-
-Reported when a keyword such as `true` or `null` is written with capitals, so that EQL reads it as a field name. Also reported when the event category before `where` has a capital letter, such as `Process`. Values in strings are not reported.
-
-### How to fix
-
-Write the keyword or the category in lower case.
-
-### When to ignore it
-
-You really have a field or a category with capitals in your own data.
 
 ### Reported
 
@@ -2127,6 +2115,18 @@ elastic:
     process where process.name == "cmd.exe"
 ```
 
+### How to fix
+
+Write the keyword or the category in lower case.
+
+### How it is found
+
+Reported when a keyword such as `true` or `null` is written with capitals, so that EQL reads it as a field name. Also reported when the event category before `where` has a capital letter, such as `Process`. Values in strings are not reported.
+
+### When to ignore it
+
+You really have a field or a category with capitals in your own data.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -2138,7 +2138,7 @@ eql_case_sensitive = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators>
+- [https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators](https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators)
 
 ## eql_expression_depth
 
@@ -2147,18 +2147,6 @@ The expression nests deeper than Elasticsearch accepts.
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **EQL condition nested too deeply.** Recent Elasticsearch versions reject the query, so the rule stops working when you upgrade.
-
-### How it is found
-
-Reported when brackets plus chains of `not`, `-` or `+` nest more than 250 levels. Elasticsearch 8.19.17 and later, 9.3.5 and later, 9.4.3 and later, and 9.5 reject it. Older versions accept it.
-
-### How to fix
-
-Remove the extra brackets, or use `in` or a list after `:` instead of a long condition.
-
-### When to ignore it
-
-All your clusters are on a version that accepts it, and you do not plan to upgrade.
 
 ### Reported
 
@@ -2188,6 +2176,18 @@ elastic:
     process where process.name in ("cmd.exe", "powershell.exe")
 ```
 
+### How to fix
+
+Remove the extra brackets, or use `in` or a list after `:` instead of a long condition.
+
+### How it is found
+
+Reported when brackets plus chains of `not`, `-` or `+` nest more than 250 levels. Elasticsearch 8.19.17 and later, 9.3.5 and later, 9.4.3 and later, and 9.5 reject it. Older versions accept it.
+
+### When to ignore it
+
+All your clusters are on a version that accepts it, and you do not plan to upgrade.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -2199,7 +2199,7 @@ eql_expression_depth = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/eql>
+- [https://www.elastic.co/docs/reference/query-languages/eql](https://www.elastic.co/docs/reference/query-languages/eql)
 
 ## eql_field_comparison
 
@@ -2208,18 +2208,6 @@ Both sides of a comparison read fields, which EQL does not support.
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **Two fields are compared.** Elasticsearch EQL cannot compare one field with another, so the query fails.
-
-### How it is found
-
-Reported when both sides of a comparison, or a value in an `in` list, read a field. It is an error that `opentide validate` reports too. With an optional field (`?field`) it is a warning, because it only works while that field does not exist.
-
-### How to fix
-
-Compare with a constant. To link events by a shared value, use `sequence by`.
-
-### When to ignore it
-
-Never. The query only works by accident.
 
 ### Reported
 
@@ -2255,6 +2243,18 @@ elastic:
     process where user.name == "root"
 ```
 
+### How to fix
+
+Compare with a constant. To link events by a shared value, use `sequence by`.
+
+### How it is found
+
+Reported when both sides of a comparison, or a value in an `in` list, read a field. It is an error that `opentide validate` reports too. With an optional field (`?field`) it is a warning, because it only works while that field does not exist.
+
+### When to ignore it
+
+Never. The query only works by accident.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -2266,7 +2266,7 @@ eql_field_comparison = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators>
+- [https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators](https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators)
 
 ## eql_literal_wildcard
 
@@ -2275,18 +2275,6 @@ A wildcard character is compared literally; use : or like for a pattern.
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **Wildcard compared as a plain asterisk.** `==`, `!=` and `in` search for the `*` character itself. The rule misses what you meant to match, or with `!=` lets it through.
-
-### How it is found
-
-Reported when a string with `*` follows `==`, `!=`, `in` or `in~`. Not reported with `:` or `like`, which read wildcards, or when the `*` stands next to a backslash.
-
-### How to fix
-
-Use `:` or `like` for a wildcard. For `!=`, write `not ... like`.
-
-### When to ignore it
-
-You search for a real asterisk.
 
 ### Reported
 
@@ -2316,6 +2304,18 @@ elastic:
     process where process.name like "*.ps1"
 ```
 
+### How to fix
+
+Use `:` or `like` for a wildcard. For `!=`, write `not ... like`.
+
+### How it is found
+
+Reported when a string with `*` follows `==`, `!=`, `in` or `in~`. Not reported with `:` or `like`, which read wildcards, or when the `*` stands next to a backslash.
+
+### When to ignore it
+
+You search for a real asterisk.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -2327,7 +2327,7 @@ eql_literal_wildcard = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators>
+- [https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators](https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators)
 
 ## eql_maxspan_lookback
 
@@ -2336,18 +2336,6 @@ Elastic: a sequence is longer than the look-back.
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **Sequence longer than the look-back.** A sequence that starts near the end of one run and ends in the next can be missed by both.
-
-### How it is found
-
-Reported for an EQL `sequence` whose `maxspan` is longer than `scheduling.lookback` (default `1m`) but not longer than the interval plus the look-back. A longer one is reported as `eql_maxspan_window` instead.
-
-### How to fix
-
-Raise `lookback` to at least the `maxspan`, or make `maxspan` shorter.
-
-### When to ignore it
-
-You accept that some slow sequences are missed to save search load.
 
 ### Reported
 
@@ -2383,6 +2371,18 @@ elastic:
       [network where destination.port == 445]
 ```
 
+### How to fix
+
+Raise `lookback` to at least the `maxspan`, or make `maxspan` shorter.
+
+### How it is found
+
+Reported for an EQL `sequence` whose `maxspan` is longer than `scheduling.lookback` (default `1m`) but not longer than the interval plus the look-back. A longer one is reported as `eql_maxspan_window` instead.
+
+### When to ignore it
+
+You accept that some slow sequences are missed to save search load.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -2394,7 +2394,7 @@ eql_maxspan_lookback = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/eql>
+- [https://www.elastic.co/docs/reference/query-languages/eql](https://www.elastic.co/docs/reference/query-languages/eql)
 
 ## eql_maxspan_missing
 
@@ -2403,18 +2403,6 @@ A sequence has no maxspan, so partial sequences are held until they expire.
 Severity: info. Group: performance. Platforms: Elastic Security.
 
 **Sequence has no time limit.** The events can be hours apart, so unrelated events are joined. Elasticsearch also keeps more half-finished sequences in memory.
-
-### How it is found
-
-Reported for a `sequence` without `with maxspan=`. A sequence with a missing event (`![`) needs `maxspan`, and that is reported as a parse error instead.
-
-### How to fix
-
-Add `with maxspan=` with the longest time the attack can take.
-
-### When to ignore it
-
-The events really can be any time apart within the search window.
 
 ### Reported
 
@@ -2448,6 +2436,18 @@ elastic:
       [network where destination.port == 445]
 ```
 
+### How to fix
+
+Add `with maxspan=` with the longest time the attack can take.
+
+### How it is found
+
+Reported for a `sequence` without `with maxspan=`. A sequence with a missing event (`![`) needs `maxspan`, and that is reported as a parse error instead.
+
+### When to ignore it
+
+The events really can be any time apart within the search window.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -2459,7 +2459,7 @@ eql_maxspan_missing = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/eql>
+- [https://www.elastic.co/docs/reference/query-languages/eql](https://www.elastic.co/docs/reference/query-languages/eql)
 
 ## eql_maxspan_window
 
@@ -2468,18 +2468,6 @@ Elastic: a sequence is longer than the interval plus the look-back.
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **Sequence longer than the time searched.** A run searches only the interval plus the look-back. A sequence that may take longer does not fit in one run, so the slower attacks are missed.
-
-### How it is found
-
-Reported for an EQL `sequence` whose `maxspan` is longer than `scheduling.interval` plus `scheduling.lookback`. The defaults are `5m` and `1m`. A `maxspan` that fits in that time but is longer than the look-back is reported as `eql_maxspan_lookback` instead.
-
-### How to fix
-
-Make `maxspan` shorter, or raise the look-back until it is at least as long as `maxspan`.
-
-### When to ignore it
-
-Never. The rule says it looks for something that a run cannot see.
 
 ### Reported
 
@@ -2515,6 +2503,18 @@ elastic:
       [network where destination.port == 445]
 ```
 
+### How to fix
+
+Make `maxspan` shorter, or raise the look-back until it is at least as long as `maxspan`.
+
+### How it is found
+
+Reported for an EQL `sequence` whose `maxspan` is longer than `scheduling.interval` plus `scheduling.lookback`. The defaults are `5m` and `1m`. A `maxspan` that fits in that time but is longer than the look-back is reported as `eql_maxspan_lookback` instead.
+
+### When to ignore it
+
+Never. The rule says it looks for something that a run cannot see.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -2526,7 +2526,7 @@ eql_maxspan_window = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/eql>
+- [https://www.elastic.co/docs/reference/query-languages/eql](https://www.elastic.co/docs/reference/query-languages/eql)
 
 ## eql_nested_comment
 
@@ -2535,18 +2535,6 @@ Elasticsearch nests /* */ comments; the comment ends later than it looks.
 Severity: warning. Group: hygiene. Platforms: Elastic Security.
 
 **Comment inside a comment.** Elasticsearch nests block comments, so more of your query can be commented out than you think.
-
-### How it is found
-
-Reported when `/*` appears inside a block comment that is still closed somewhere later. When it is never closed, a parse error is reported instead.
-
-### How to fix
-
-Remove the inner `/*`, or use `//` line comments.
-
-### When to ignore it
-
-You know where the comment ends and the query is as you want it. Removing the inner `/*` is still safer.
 
 ### Reported
 
@@ -2578,6 +2566,18 @@ elastic:
     process where process.name == "cmd.exe"
 ```
 
+### How to fix
+
+Remove the inner `/*`, or use `//` line comments.
+
+### How it is found
+
+Reported when `/*` appears inside a block comment that is still closed somewhere later. When it is never closed, a parse error is reported instead.
+
+### When to ignore it
+
+You know where the comment ends and the query is as you want it. Removing the inner `/*` is still safer.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -2589,7 +2589,7 @@ eql_nested_comment = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/eql>
+- [https://www.elastic.co/docs/reference/query-languages/eql](https://www.elastic.co/docs/reference/query-languages/eql)
 
 ## eql_regex
 
@@ -2598,18 +2598,6 @@ The regular expression trips a Lucene RegExp pitfall.
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **Regular expression does not mean what it says.** Elasticsearch reads a regular expression differently from most tools, so the rule can miss events or fail.
-
-### How it is found
-
-Reported for a `regex` pattern that uses `^` or `$` as anchors (the whole value must match anyway), that uses `@`, `#`, `&` or `~`, which are operators here, that uses `(?i)` or other `(?...)` groups, or that Elasticsearch rejects. A rejected pattern is an error that `opentide validate` reports too.
-
-### How to fix
-
-Remove the anchors, escape the special characters, and use `regex~` to ignore case.
-
-### When to ignore it
-
-You use one of the operators on purpose.
 
 ### Reported
 
@@ -2639,6 +2627,18 @@ elastic:
     process where process.name regex "cmd\\.exe"
 ```
 
+### How to fix
+
+Remove the anchors, escape the special characters, and use `regex~` to ignore case.
+
+### How it is found
+
+Reported for a `regex` pattern that uses `^` or `$` as anchors (the whole value must match anyway), that uses `@`, `#`, `&` or `~`, which are operators here, that uses `(?i)` or other `(?...)` groups, or that Elasticsearch rejects. A rejected pattern is an error that `opentide validate` reports too.
+
+### When to ignore it
+
+You use one of the operators on purpose.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -2650,7 +2650,7 @@ eql_regex = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/eql>
+- [https://www.elastic.co/docs/reference/query-languages/eql](https://www.elastic.co/docs/reference/query-languages/eql)
 
 ## eql_runs_ignored
 
@@ -2659,18 +2659,6 @@ A decimal runs count is truncated by Elasticsearch.
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **`runs` with a decimal is ignored.** The step must happen only once, not the number of times you meant. The rule alerts far more often.
-
-### How it is found
-
-Reported when `with runs=` has a value that is not a whole number, such as `5.0`. Elasticsearch ignores it. A value of 0 or above 100 is a parse error instead.
-
-### How to fix
-
-Write a whole number from 1 to 100.
-
-### When to ignore it
-
-Never. The value has no effect.
 
 ### Reported
 
@@ -2704,6 +2692,18 @@ elastic:
       [authentication where event.outcome == "success"]
 ```
 
+### How to fix
+
+Write a whole number from 1 to 100.
+
+### How it is found
+
+Reported when `with runs=` has a value that is not a whole number, such as `5.0`. Elasticsearch ignores it. A value of 0 or above 100 is a parse error instead.
+
+### When to ignore it
+
+Never. The value has no effect.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -2715,7 +2715,7 @@ eql_runs_ignored = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/eql>
+- [https://www.elastic.co/docs/reference/query-languages/eql](https://www.elastic.co/docs/reference/query-languages/eql)
 
 ## eql_until_term
 
@@ -2724,18 +2724,6 @@ runs or a missing-event term ![ ] is not allowed on until.
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **`until` does not work as written.** The sequence does not end where you think, so the rule gives wrong results.
-
-### How it is found
-
-Reported when `until` has `with runs` above 1, which adds copies of it as normal steps. Also reported when `until` is a missing event (`![`), for which Elasticsearch documents no behaviour.
-
-### How to fix
-
-Remove `with runs` from the `until` step, and write it with `[`, not `![`.
-
-### When to ignore it
-
-Never. Neither form does what it says.
 
 ### Reported
 
@@ -2771,6 +2759,18 @@ elastic:
       until [process where event.type == "end"]
 ```
 
+### How to fix
+
+Remove `with runs` from the `until` step, and write it with `[`, not `![`.
+
+### How it is found
+
+Reported when `until` has `with runs` above 1, which adds copies of it as normal steps. Also reported when `until` is a missing event (`![`), for which Elasticsearch documents no behaviour.
+
+### When to ignore it
+
+Never. Neither form does what it says.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -2782,7 +2782,7 @@ eql_until_term = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/eql>
+- [https://www.elastic.co/docs/reference/query-languages/eql](https://www.elastic.co/docs/reference/query-languages/eql)
 
 ## esql_expression_depth
 
@@ -2791,18 +2791,6 @@ The expression nests deeper than Elasticsearch accepts.
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **Condition nested too deeply.** Elasticsearch rejects the query on some or all versions, so the rule does not run.
-
-### How it is found
-
-Reported when an ES|QL expression nests more than 300 levels, counting brackets and long chains of `AND` or `OR`. Recent versions reject more than 300. Above 400 every version rejects it, and it is an error that `opentide validate` reports too.
-
-### How to fix
-
-Split the condition into several `WHERE` steps, or use `IN` for a long list of values.
-
-### When to ignore it
-
-All your clusters are on a version that allows up to 400, and you do not plan to upgrade.
 
 ### Reported
 
@@ -2822,6 +2810,18 @@ FROM logs-* METADATA _id
 | WHERE process.name IN ("cmd.exe", "powershell.exe")
 ```
 
+### How to fix
+
+Split the condition into several `WHERE` steps, or use `IN` for a long list of values.
+
+### How it is found
+
+Reported when an ES|QL expression nests more than 300 levels, counting brackets and long chains of `AND` or `OR`. Recent versions reject more than 300. Above 400 every version rejects it, and it is an error that `opentide validate` reports too.
+
+### When to ignore it
+
+All your clusters are on a version that allows up to 400, and you do not plan to upgrade.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -2833,7 +2833,7 @@ esql_expression_depth = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/esql>
+- [https://www.elastic.co/docs/reference/query-languages/esql](https://www.elastic.co/docs/reference/query-languages/esql)
 
 ## esql_group_by_column
 
@@ -2842,18 +2842,6 @@ A suppression group_by field is not a column the ES|QL query returns.
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **Suppression field is not in the result.** Deploy rejects the rule, because it cannot group alerts by a column that the query does not return.
-
-### How it is found
-
-Reported for an `esql` rule when a field in `suppression.group_by` is not an output column of the query. Not reported when the columns cannot be known from the text alone.
-
-### How to fix
-
-Add the field to `STATS ... BY` or `KEEP`, or group by a column that the query returns.
-
-### When to ignore it
-
-Never. Deploy checks the columns and refuses the rule.
 
 ### Reported
 
@@ -2889,6 +2877,18 @@ elastic:
     | WHERE failures > 20
 ```
 
+### How to fix
+
+Add the field to `STATS ... BY` or `KEEP`, or group by a column that the query returns.
+
+### How it is found
+
+Reported for an `esql` rule when a field in `suppression.group_by` is not an output column of the query. Not reported when the columns cannot be known from the text alone.
+
+### When to ignore it
+
+Never. Deploy checks the columns and refuses the rule.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -2900,7 +2900,7 @@ esql_group_by_column = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/esql>
+- [https://www.elastic.co/docs/reference/query-languages/esql](https://www.elastic.co/docs/reference/query-languages/esql)
 
 ## esql_metadata_id
 
@@ -2909,18 +2909,6 @@ A non-aggregating ES|QL rule query has no METADATA _id, so alerts cannot be dedu
 Severity: warning. Group: noise. Platforms: Elastic Security.
 
 **Query does not ask for the document id.** Before Kibana 9.4, Elastic Security cannot tell which events it has alerted on, so it repeats alerts.
-
-### How it is found
-
-Reported for a `FROM` query without `STATS` that has no `METADATA _id`. Not reported for hunts, or when all your Elastic tenants are on 9.4 or later or serverless.
-
-### How to fix
-
-Add `METADATA _id, _version, _index` to `FROM`.
-
-### When to ignore it
-
-All your clusters are on 9.4 or later. Set the version on the tenant so that the lint knows it.
 
 ### Reported
 
@@ -2940,6 +2928,18 @@ FROM logs-* METADATA _id, _version, _index
 | WHERE process.name == "mimikatz.exe"
 ```
 
+### How to fix
+
+Add `METADATA _id, _version, _index` to `FROM`.
+
+### How it is found
+
+Reported for a `FROM` query without `STATS` that has no `METADATA _id`. Not reported for hunts, or when all your Elastic tenants are on 9.4 or later or serverless.
+
+### When to ignore it
+
+All your clusters are on 9.4 or later. Set the version on the tenant so that the lint knows it.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -2951,7 +2951,7 @@ esql_metadata_id = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/esql>
+- [https://www.elastic.co/docs/reference/query-languages/esql](https://www.elastic.co/docs/reference/query-languages/esql)
 
 ## esql_parse_error
 
@@ -2960,18 +2960,6 @@ The ES|QL query does not parse.
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **ES|QL does not parse.** Elasticsearch rejects the query, so the rule never runs.
-
-### How it is found
-
-Reported when the text is not valid ES|QL, for example a missing bracket or an unknown command. It is an error, and `opentide validate` reports it too. Text inside `KQL()` or `QSTR()` is checked with its own lints.
-
-### How to fix
-
-Correct the query at the marked place.
-
-### When to ignore it
-
-Never. Elasticsearch refuses the query.
 
 ### Reported
 
@@ -2998,6 +2986,18 @@ FROM logs-* METADATA _id
 | WHERE (process.name == "cmd.exe")
 ```
 
+### How to fix
+
+Correct the query at the marked place.
+
+### How it is found
+
+Reported when the text is not valid ES|QL, for example a missing bracket or an unknown command. It is an error, and `opentide validate` reports it too. Text inside `KQL()` or `QSTR()` is checked with its own lints.
+
+### When to ignore it
+
+Never. Elasticsearch refuses the query.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -3009,7 +3009,7 @@ esql_parse_error = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/esql>
+- [https://www.elastic.co/docs/reference/query-languages/esql](https://www.elastic.co/docs/reference/query-languages/esql)
 
 ## esql_pattern
 
@@ -3018,18 +3018,6 @@ A LIKE or RLIKE pattern escapes or matches differently than it reads.
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **Pattern that Elasticsearch cannot read.** Elasticsearch fails the query, so the rule does not run.
-
-### How it is found
-
-Reported for a `LIKE` pattern with a backslash before anything other than `*`, `?` or a backslash, and for an `RLIKE` regular expression that Elasticsearch rejects or finds too complex. Most are errors that `opentide validate` reports too.
-
-### How to fix
-
-For a literal backslash in `LIKE`, write it escaped in the pattern as well. A raw string in triple quotes is easiest. Correct the regular expression for `RLIKE`.
-
-### When to ignore it
-
-Never for errors: the query fails.
 
 ### Reported
 
@@ -3056,6 +3044,18 @@ FROM logs-* METADATA _id
 | WHERE process.command_line LIKE "*evil.com*"
 ```
 
+### How to fix
+
+For a literal backslash in `LIKE`, write it escaped in the pattern as well. A raw string in triple quotes is easiest. Correct the regular expression for `RLIKE`.
+
+### How it is found
+
+Reported for a `LIKE` pattern with a backslash before anything other than `*`, `?` or a backslash, and for an `RLIKE` regular expression that Elasticsearch rejects or finds too complex. Most are errors that `opentide validate` reports too.
+
+### When to ignore it
+
+Never for errors: the query fails.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -3067,7 +3067,7 @@ esql_pattern = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/esql>
+- [https://www.elastic.co/docs/reference/query-languages/esql](https://www.elastic.co/docs/reference/query-languages/esql)
 
 ## esql_unavailable
 
@@ -3076,18 +3076,6 @@ The command, function or form is missing or in preview on a targeted stack versi
 Severity: warning, or info when only an older stack lacks the form, or it is in technical preview. Group: portability. Platforms: Elastic Security.
 
 **Not available on every Elasticsearch version.** A cluster that lacks this command or function rejects the query or reads it differently.
-
-### How it is found
-
-Reported for a command, function or form that your tenants' version does not have. Without a known version, forms that 8.19 lacks are reported, and forms in technical preview get a softer note. A function that exists only in snapshot builds is an error that `opentide validate` reports too.
-
-### How to fix
-
-Use a form that your version supports, upgrade, or set the version on the tenant.
-
-### When to ignore it
-
-All your clusters support it. It is better to set that version on the tenant, which removes the finding.
 
 ### Reported
 
@@ -3108,6 +3096,18 @@ FROM logs-*
 | STATS events = COUNT(*) BY bucket = BUCKET(@timestamp, 1 hour)
 ```
 
+### How to fix
+
+Use a form that your version supports, upgrade, or set the version on the tenant.
+
+### How it is found
+
+Reported for a command, function or form that your tenants' version does not have. Without a known version, forms that 8.19 lacks are reported, and forms in technical preview get a softer note. A function that exists only in snapshot builds is an error that `opentide validate` reports too.
+
+### When to ignore it
+
+All your clusters support it. It is better to set that version on the tenant, which removes the finding.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -3119,7 +3119,7 @@ esql_unavailable = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/esql>
+- [https://www.elastic.co/docs/reference/query-languages/esql](https://www.elastic.co/docs/reference/query-languages/esql)
 
 ## exabeam_correlation_window
 
@@ -3128,18 +3128,6 @@ An Exabeam correlation window is shorter than the longest sequence threshold win
 Severity: warning. Group: reliability. Platforms: Exabeam New-Scale SIEM.
 
 **The correlation window is too short.** Exabeam checks ordered sequences one after the other. A short window may end before every condition is met, so the rule misses the attack.
-
-### How it is found
-
-`correlation.within` of a block with two or more sequences is not more than the time they need: each `threshold.within` (one minute for a sequence without a threshold) plus one minute between sequences. Not reported: a block with one sequence or without `correlation`.
-
-### How to fix
-
-Make `correlation.within` longer than the time that the message gives.
-
-### When to ignore it
-
-Never: the window cannot hold the sequences that you wrote.
 
 ### Reported
 
@@ -3177,6 +3165,18 @@ exabeam:
     within: 2h
 ```
 
+### How to fix
+
+Make `correlation.within` longer than the time that the message gives.
+
+### How it is found
+
+`correlation.within` of a block with two or more sequences is not more than the time they need: each `threshold.within` (one minute for a sequence without a threshold) plus one minute between sequences. Not reported: a block with one sequence or without `correlation`.
+
+### When to ignore it
+
+Never: the window cannot hold the sequences that you wrote.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -3194,18 +3194,6 @@ Severity: warning. Group: reliability. Platforms: Exabeam New-Scale SIEM.
 
 **Two terms with no operator.** Exabeam does not document what two filters side by side mean. The search can return other events than you expect.
 
-### How it is found
-
-Two terms stand side by side with no operator between them, and at least one is not free text. Not reported: two free-text words, such as `web application`, which Exabeam documents.
-
-### How to fix
-
-Write `AND` between the two terms.
-
-### When to ignore it
-
-Never: writing `AND` costs nothing and removes the doubt.
-
 ### Reported
 
 No operator joins the two filters.
@@ -3222,6 +3210,18 @@ activity_type:"app-login" outcome:"fail"
 activity_type:"app-login" AND outcome:"fail"
 ```
 
+### How to fix
+
+Write `AND` between the two terms.
+
+### How it is found
+
+Two terms stand side by side with no operator between them, and at least one is not free text. Not reported: two free-text words, such as `web application`, which Exabeam documents.
+
+### When to ignore it
+
+Never: writing `AND` costs nothing and removes the doubt.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -3233,7 +3233,7 @@ exabeam_implicit_and = "off"
 
 ### Sources
 
-- <https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html>
+- [https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html)
 
 ## exabeam_legacy_regex
 
@@ -3242,18 +3242,6 @@ An Exabeam value between slashes may be read as a regular expression; write RGX(
 Severity: warning. Group: reliability. Platforms: Exabeam New-Scale SIEM.
 
 **A value between slashes.** Exabeam may read `/.../` as a regular expression or as plain text. The rule can match other events than you meant.
-
-### How it is found
-
-A quoted value of more than two characters starts and ends with `/`. Not reported: a path that does not end with `/`, and a pattern written with `RGX()`.
-
-### How to fix
-
-Write `RGX("...")` for a pattern. For a path, remove one of the slashes if the filter still says what you mean.
-
-### When to ignore it
-
-You mean a literal path such as `/tmp/` and you have checked that Exabeam matches it.
 
 ### Reported
 
@@ -3271,6 +3259,18 @@ process_command_line:"/enc[a-z]+/"
 process_command_line:RGX("enc[a-z]+")
 ```
 
+### How to fix
+
+Write `RGX("...")` for a pattern. For a path, remove one of the slashes if the filter still says what you mean.
+
+### How it is found
+
+A quoted value of more than two characters starts and ends with `/`. Not reported: a path that does not end with `/`, and a pattern written with `RGX()`.
+
+### When to ignore it
+
+You mean a literal path such as `/tmp/` and you have checked that Exabeam matches it.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -3282,7 +3282,7 @@ exabeam_legacy_regex = "off"
 
 ### Sources
 
-- <https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html>
+- [https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html)
 
 ## exabeam_mixed_boolean
 
@@ -3291,18 +3291,6 @@ Exabeam AND and OR are mixed at one level without parentheses; Exabeam does not 
 Severity: warning. Group: reliability. Platforms: Exabeam New-Scale SIEM.
 
 **AND and OR without parentheses.** The reader cannot be sure which terms belong together, and Exabeam does not document it. The rule can match far more events than you meant.
-
-### How it is found
-
-`AND` and `OR` join terms at the same level. Not reported: a query that puts parentheses around one of the groups, and a query with only one of the two words.
-
-### How to fix
-
-Add parentheses around the terms that belong together.
-
-### When to ignore it
-
-You want `AND` to bind first and you have checked the results.
 
 ### Reported
 
@@ -3320,6 +3308,18 @@ The parentheses show the two choices.
 (activity_type:"app-login" OR activity_type:"vpn-login") AND outcome:"fail"
 ```
 
+### How to fix
+
+Add parentheses around the terms that belong together.
+
+### How it is found
+
+`AND` and `OR` join terms at the same level. Not reported: a query that puts parentheses around one of the groups, and a query with only one of the two words.
+
+### When to ignore it
+
+You want `AND` to bind first and you have checked the results.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -3331,7 +3331,7 @@ exabeam_mixed_boolean = "off"
 
 ### Sources
 
-- <https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html>
+- [https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html)
 
 ## exabeam_outcome_silent
 
@@ -3340,18 +3340,6 @@ An Exabeam rule's outcome is none and it sends no email, so it only writes a rul
 Severity: warning. Group: triage. Platforms: Exabeam New-Scale SIEM.
 
 **Nobody is told when the rule fires.** The rule only writes a `rule-trigger` event. No analyst gets an alert.
-
-### How it is found
-
-A block has `outcome: none` and no `email`. Not reported: any other outcome, and `outcome: none` with an `email`.
-
-### How to fix
-
-Use `outcome: alert` or `outcome: case`, or add an `email`.
-
-### When to ignore it
-
-You only want the trigger events, for example to feed another rule.
 
 ### Reported
 
@@ -3381,6 +3369,18 @@ exabeam:
     - query: activity_type:"app-login" AND outcome:"fail"
 ```
 
+### How to fix
+
+Use `outcome: alert` or `outcome: case`, or add an `email`.
+
+### How it is found
+
+A block has `outcome: none` and no `email`. Not reported: any other outcome, and `outcome: none` with an `email`.
+
+### When to ignore it
+
+You only want the trigger events, for example to feed another rule.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -3397,18 +3397,6 @@ An Exabeam statement after a pipe follows no SELECT or uses none of its columns;
 Severity: warning. Group: reliability. Platforms: Exabeam New-Scale SIEM.
 
 **A pipe that should be one query.** Exabeam asks you not to use a pipe to add a filter. The second stage may not see the columns you expect.
-
-### How it is found
-
-A statement after a pipe follows a statement that has no `SELECT`, or uses none of the columns that statement selects. Not reported: a `FOREACH` after a pipe, and any statement after `SELECT *`. Pipes belong to searches, such as a hunt or a `.exabeam` file. In a rule sequence they are an error.
-
-### How to fix
-
-Write one query with `AND` or `WHERE`, or select the columns that the next stage reads.
-
-### When to ignore it
-
-You tested the search and it returns what you expect.
 
 ### Reported
 
@@ -3442,6 +3430,18 @@ response:
           activity_type:"app-login" AND outcome:"fail"
 ```
 
+### How to fix
+
+Write one query with `AND` or `WHERE`, or select the columns that the next stage reads.
+
+### How it is found
+
+A statement after a pipe follows a statement that has no `SELECT`, or uses none of the columns that statement selects. Not reported: a `FOREACH` after a pipe, and any statement after `SELECT *`. Pipes belong to searches, such as a hunt or a `.exabeam` file. In a rule sequence they are an error.
+
+### When to ignore it
+
+You tested the search and it returns what you expect.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -3453,7 +3453,7 @@ exabeam_pipe_misuse = "off"
 
 ### Sources
 
-- <https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html>
+- [https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html)
 
 ## exabeam_single_group
 
@@ -3462,18 +3462,6 @@ Parentheses hold a single Exabeam expression, which the Search guide calls an er
 Severity: warning. Group: hygiene. Platforms: Exabeam New-Scale SIEM.
 
 **Parentheses around one term.** Exabeam's search guide calls this an error in one of its examples. The search may fail or behave in another way.
-
-### How it is found
-
-Parentheses hold one term only. Not reported: parentheses around terms joined by `AND` or `OR`, and `NOT (...)`.
-
-### How to fix
-
-Remove the parentheses.
-
-### When to ignore it
-
-The same query already runs as you expect in your tenant.
 
 ### Reported
 
@@ -3491,6 +3479,18 @@ No extra parentheses.
 activity_type:"app-login" AND outcome:"fail"
 ```
 
+### How to fix
+
+Remove the parentheses.
+
+### How it is found
+
+Parentheses hold one term only. Not reported: parentheses around terms joined by `AND` or `OR`, and `NOT (...)`.
+
+### When to ignore it
+
+The same query already runs as you expect in your tenant.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -3502,7 +3502,7 @@ exabeam_single_group = "off"
 
 ### Sources
 
-- <https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html>
+- [https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html)
 
 ## exabeam_string_field_number
 
@@ -3511,18 +3511,6 @@ An unquoted number is matched against a field the Exabeam Common Information Mod
 Severity: warning. Group: reliability. Platforms: Exabeam New-Scale SIEM.
 
 **A number without quotes on a text field.** Exabeam requires quotes for the value of a text field. Without them the filter may match nothing.
-
-### How it is found
-
-A field that the Common Information Model types as text is compared with `:` or `=` to a number without quotes. Not reported: numeric fields, comparisons such as `>`, and fields that opentide does not know.
-
-### How to fix
-
-Put the number in double quotes.
-
-### When to ignore it
-
-Never: the quoted form is the one Exabeam requires.
 
 ### Reported
 
@@ -3540,6 +3528,18 @@ The number is quoted.
 event_code:"4625"
 ```
 
+### How to fix
+
+Put the number in double quotes.
+
+### How it is found
+
+A field that the Common Information Model types as text is compared with `:` or `=` to a number without quotes. Not reported: numeric fields, comparisons such as `>`, and fields that opentide does not know.
+
+### When to ignore it
+
+Never: the quoted form is the one Exabeam requires.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -3551,7 +3551,7 @@ exabeam_string_field_number = "off"
 
 ### Sources
 
-- <https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html>
+- [https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html)
 
 ## exabeam_unknown_field
 
@@ -3560,18 +3560,6 @@ The field is not in Exabeam's Common Information Model, a platform field, a c_ o
 Severity: warning. Group: reliability. Platforms: Exabeam New-Scale SIEM.
 
 **A field that Exabeam does not list.** A misspelled field is empty on every event, so the filter matches nothing and the rule never fires.
-
-### How it is found
-
-The query names a field that is not in Exabeam's Common Information Model. Not reported: custom fields that start with `c_` or `m_`, and names made with `AS` earlier in the query.
-
-### How to fix
-
-Correct the name. The message suggests one when a known field is close.
-
-### When to ignore it
-
-A parser of your tenant makes this field.
 
 ### Reported
 
@@ -3589,6 +3577,18 @@ The field name is correct.
 process_name:"powershell.exe"
 ```
 
+### How to fix
+
+Correct the name. The message suggests one when a known field is close.
+
+### How it is found
+
+The query names a field that is not in Exabeam's Common Information Model. Not reported: custom fields that start with `c_` or `m_`, and names made with `AS` earlier in the query.
+
+### When to ignore it
+
+A parser of your tenant makes this field.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -3600,7 +3600,7 @@ exabeam_unknown_field = "off"
 
 ### Sources
 
-- <https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html>
+- [https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html)
 
 ## exabeam_unknown_value
 
@@ -3609,18 +3609,6 @@ An Exabeam activity_type, subject or outcome value is not one the Common Informa
 Severity: warning. Group: reliability. Platforms: Exabeam New-Scale SIEM.
 
 **A value that Exabeam does not list.** A value that no event carries makes the filter match nothing, so the rule never fires.
-
-### How it is found
-
-An `activity_type`, `subject` or `outcome` value is not one the Common Information Model lists. Letter case is ignored. Not reported: wildcards, `WLD` and `RGX` calls, values between slashes, `null`, empty values, unquoted numbers and IP addresses, `@` references and names made with `AS`. `opentide validate` does not fail on it.
-
-### How to fix
-
-Use the listed value. The message suggests one when it is close.
-
-### When to ignore it
-
-A parser of your tenant really sends this value: check it with a search first.
 
 ### Reported
 
@@ -3638,6 +3626,18 @@ activity_type:"network-connection" AND process_name:"powershell.exe"
 activity_type:"network-session" AND process_name:"powershell.exe"
 ```
 
+### How to fix
+
+Use the listed value. The message suggests one when it is close.
+
+### How it is found
+
+An `activity_type`, `subject` or `outcome` value is not one the Common Information Model lists. Letter case is ignored. Not reported: wildcards, `WLD` and `RGX` calls, values between slashes, `null`, empty values, unquoted numbers and IP addresses, `@` references and names made with `AS`. `opentide validate` does not fail on it.
+
+### When to ignore it
+
+A parser of your tenant really sends this value: check it with a search first.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -3649,7 +3649,7 @@ exabeam_unknown_value = "off"
 
 ### Sources
 
-- <https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html>
+- [https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html)
 
 ## exabeam_unquoted_value
 
@@ -3658,18 +3658,6 @@ An Exabeam field value is a bare word that is not a number, boolean, null, IP ad
 Severity: warning. Group: reliability. Platforms: Exabeam New-Scale SIEM.
 
 **A value without quotes.** Exabeam documents text values in double quotes. A bare word can be read in another way than you meant.
-
-### How it is found
-
-A field is compared to a bare word. Not reported: numbers, `true`, `false`, `null`, IP addresses, and `@` references.
-
-### How to fix
-
-Put the value in double quotes.
-
-### When to ignore it
-
-Never: the quoted form is the documented one and costs nothing.
 
 ### Reported
 
@@ -3687,6 +3675,18 @@ The value is quoted.
 activity_type:"app-login" AND outcome:"fail"
 ```
 
+### How to fix
+
+Put the value in double quotes.
+
+### How it is found
+
+A field is compared to a bare word. Not reported: numbers, `true`, `false`, `null`, IP addresses, and `@` references.
+
+### When to ignore it
+
+Never: the quoted form is the documented one and costs nothing.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -3698,7 +3698,7 @@ exabeam_unquoted_value = "off"
 
 ### Sources
 
-- <https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html>
+- [https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html)
 
 ## exabeam_wildcard_in_phrase
 
@@ -3707,18 +3707,6 @@ A quoted Exabeam value with a space holds * or ?, which Exabeam does not expand 
 Severity: warning. Group: reliability. Platforms: Exabeam New-Scale SIEM.
 
 **A wildcard inside a quoted phrase.** Exabeam does not expand a wildcard in a phrase with spaces. The filter looks for the `*` itself and usually matches nothing.
-
-### How it is found
-
-A quoted value holds a space and a `*` or `?`. Not reported: a wildcard in a value with no space, an escaped wildcard or escaped spaces, and a pattern written with `WLD()`.
-
-### How to fix
-
-Use `WLD()` or `WLDi()` for the pattern.
-
-### When to ignore it
-
-The value really contains a `*` or `?` that you want to match.
 
 ### Reported
 
@@ -3736,6 +3724,18 @@ process_command_line:"powershell -enc *"
 process_command_line:WLDi("powershell -enc *")
 ```
 
+### How to fix
+
+Use `WLD()` or `WLDi()` for the pattern.
+
+### How it is found
+
+A quoted value holds a space and a `*` or `?`. Not reported: a wildcard in a value with no space, an escaped wildcard or escaped spaces, and a pattern written with `WLD()`.
+
+### When to ignore it
+
+The value really contains a `*` or `?` that you want to match.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -3747,7 +3747,7 @@ exabeam_wildcard_in_phrase = "off"
 
 ### Sources
 
-- <https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html>
+- [https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html](https://docs.exabeam.com/en/exa-search/all/search-guide/performing-searches/advanced-search/query-syntax.html)
 
 ## falco_deprecated_field
 
@@ -3756,18 +3756,6 @@ A field Falco deprecates (`evt.dir`, `evt.latency`): it no longer carries the va
 Severity: warning. Group: portability. Platforms: Sysdig Secure.
 
 **A deprecated Falco field.** A deprecated field can stop giving a value in a newer agent, and the rule then matches the wrong events. `evt.dir` already does.
-
-### How it is found
-
-The condition or the output reads a field that Falco marks as deprecated, or the output uses `%container.info`.
-
-### How to fix
-
-Remove the test on `evt.dir`, or use the replacement field. Remove `%container.info`, because the container fields are added for you.
-
-### When to ignore it
-
-Your agents are old and pinned, and you plan the change with the next upgrade.
 
 ### Reported
 
@@ -3785,6 +3773,18 @@ The test on `evt.dir` is gone.
 evt.type = execve and proc.name = nc
 ```
 
+### How to fix
+
+Remove the test on `evt.dir`, or use the replacement field. Remove `%container.info`, because the container fields are added for you.
+
+### How it is found
+
+The condition or the output reads a field that Falco marks as deprecated, or the output uses `%container.info`.
+
+### When to ignore it
+
+Your agents are old and pinned, and you plan the change with the next upgrade.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -3796,7 +3796,7 @@ falco_deprecated_field = "off"
 
 ### Sources
 
-- <https://falco.org/docs/concepts/rules/conditions/>
+- [https://falco.org/docs/concepts/rules/conditions/](https://falco.org/docs/concepts/rules/conditions/)
 
 ## falco_exception
 
@@ -3805,18 +3805,6 @@ A rule exception Falco refuses: comparison operators, field and value counts, or
 Severity: warning. Group: reliability. Platforms: Sysdig Secure.
 
 **A faulty exception.** Falco refuses a rule whose exception it cannot turn into a condition. A repeated exception name makes it unclear which one applies.
-
-### How it is found
-
-An item of `exceptions` has lists of different lengths, an unsupported comparison operator, values of the wrong shape, or a name used twice. `opentide lint` reports a repeated name. The other cases are errors that `opentide validate` reports.
-
-### How to fix
-
-Give `fields`, `comps` and each row of `values` the same number of items, and give each exception its own name.
-
-### When to ignore it
-
-Never. Two exceptions with one name can be merged into one.
 
 ### Reported
 
@@ -3852,6 +3840,18 @@ sysdig:
       values: [[backup]]
 ```
 
+### How to fix
+
+Give `fields`, `comps` and each row of `values` the same number of items, and give each exception its own name.
+
+### How it is found
+
+An item of `exceptions` has lists of different lengths, an unsupported comparison operator, values of the wrong shape, or a name used twice. `opentide lint` reports a repeated name. The other cases are errors that `opentide validate` reports.
+
+### When to ignore it
+
+Never. Two exceptions with one name can be merged into one.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -3863,7 +3863,7 @@ falco_exception = "off"
 
 ### Sources
 
-- <https://falco.org/docs/concepts/rules/conditions/>
+- [https://falco.org/docs/concepts/rules/conditions/](https://falco.org/docs/concepts/rules/conditions/)
 
 ## falco_field_as_value
 
@@ -3872,18 +3872,6 @@ A constant value that is a field name: compare with `val(field)` to read the fie
 Severity: warning. Group: reliability. Platforms: Sysdig Secure.
 
 **A field name used as text.** The condition compares with the field's name as plain text, not with the field's value. It almost never matches.
-
-### How it is found
-
-A value on the right side of a comparison is the name of a field of the rule's source. A value inside `val()` is read as a field and is not reported.
-
-### How to fix
-
-Write `val(field.name)` to compare two fields.
-
-### When to ignore it
-
-You really search for that text, for example a command line that contains a field name.
 
 ### Reported
 
@@ -3901,6 +3889,18 @@ spawned_process and proc.name = proc.pname
 spawned_process and proc.name = val(proc.pname)
 ```
 
+### How to fix
+
+Write `val(field.name)` to compare two fields.
+
+### How it is found
+
+A value on the right side of a comparison is the name of a field of the rule's source. A value inside `val()` is read as a field and is not reported.
+
+### When to ignore it
+
+You really search for that text, for example a command line that contains a field name.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -3912,7 +3912,7 @@ falco_field_as_value = "off"
 
 ### Sources
 
-- <https://falco.org/docs/concepts/rules/conditions/>
+- [https://falco.org/docs/concepts/rules/conditions/](https://falco.org/docs/concepts/rules/conditions/)
 
 ## falco_newer_syntax
 
@@ -3921,18 +3921,6 @@ Syntax that only recent libsinsp releases parse (operator modifiers, `join`, `co
 Severity: warning. Group: portability. Platforms: Sysdig Secure.
 
 **Syntax that needs a newer agent.** An agent older than the syntax refuses the rule, so hosts that are not upgraded are not watched.
-
-### How it is found
-
-The condition uses `join()`, `concat()`, `getopt()` or a field argument on a function, which only recent releases read. The message names the release. Operator modifiers are not reported here for Sysdig, which refuses them with another finding.
-
-### How to fix
-
-Rewrite the condition without the new syntax, or make sure all agents run that release or later.
-
-### When to ignore it
-
-All agents that load the rule run the release named in the message.
 
 ### Reported
 
@@ -3950,6 +3938,18 @@ Two plain tests work on every agent.
 spawned_process and proc.name = nc and proc.args contains -e
 ```
 
+### How to fix
+
+Rewrite the condition without the new syntax, or make sure all agents run that release or later.
+
+### How it is found
+
+The condition uses `join()`, `concat()`, `getopt()` or a field argument on a function, which only recent releases read. The message names the release. Operator modifiers are not reported here for Sysdig, which refuses them with another finding.
+
+### When to ignore it
+
+All agents that load the rule run the release named in the message.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -3961,7 +3961,7 @@ falco_newer_syntax = "off"
 
 ### Sources
 
-- <https://falco.org/docs/concepts/rules/conditions/>
+- [https://falco.org/docs/concepts/rules/conditions/](https://falco.org/docs/concepts/rules/conditions/)
 
 ## falco_no_evttype
 
@@ -3970,18 +3970,6 @@ The rule cannot be narrowed to a few event types (`evt.type`), so it runs on eve
 Severity: warning. Group: performance. Platforms: Sysdig Secure.
 
 **No event type filter.** The agent checks the rule against nearly every system event, which costs much CPU on a busy host.
-
-### How it is found
-
-A `syscall` rule, including a tuning's combined condition, can match more than 100 event types. Falco and Sysdig warn about this too. Not reported: other event sources, and a condition that already has an error.
-
-### How to fix
-
-Add an `evt.type` test, or a macro that has one, such as `spawned_process` or `open_write`.
-
-### When to ignore it
-
-The rule must really look at every kind of event, and you accept the cost.
 
 ### Reported
 
@@ -3999,6 +3987,18 @@ The macro limits the rule to process starts.
 spawned_process and proc.name = nc
 ```
 
+### How to fix
+
+Add an `evt.type` test, or a macro that has one, such as `spawned_process` or `open_write`.
+
+### How it is found
+
+A `syscall` rule, including a tuning's combined condition, can match more than 100 event types. Falco and Sysdig warn about this too. Not reported: other event sources, and a condition that already has an error.
+
+### When to ignore it
+
+The rule must really look at every kind of event, and you accept the cost.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -4010,7 +4010,7 @@ falco_no_evttype = "off"
 
 ### Sources
 
-- <https://falco.org/docs/concepts/rules/conditions/>
+- [https://falco.org/docs/concepts/rules/conditions/](https://falco.org/docs/concepts/rules/conditions/)
 
 ## falco_output_syntax
 
@@ -4019,18 +4019,6 @@ The output template does not format: a `%` at the end, a length with no field, o
 Severity: warning. Group: reliability. Platforms: Sysdig Secure.
 
 **A broken alert output.** Falco refuses a rule with an output it cannot format, so the rule never runs.
-
-### How it is found
-
-A `%` in `output` is not followed by a known field or function, ends the text, or names a field that only a condition can use. `opentide lint` reports it when opentide does not know the rule's event source, where the field may belong to a plugin. For a known source the same code is an error that `opentide validate` reports.
-
-### How to fix
-
-Write `%` followed by a field of the source, and remove any `%` that stands alone.
-
-### When to ignore it
-
-The plugin of this source really has the field. A lone `%` is never safe.
 
 ### Reported
 
@@ -4056,6 +4044,18 @@ sysdig:
   output: Plugin event seen
 ```
 
+### How to fix
+
+Write `%` followed by a field of the source, and remove any `%` that stands alone.
+
+### How it is found
+
+A `%` in `output` is not followed by a known field or function, ends the text, or names a field that only a condition can use. `opentide lint` reports it when opentide does not know the rule's event source, where the field may belong to a plugin. For a known source the same code is an error that `opentide validate` reports.
+
+### When to ignore it
+
+The plugin of this source really has the field. A lone `%` is never safe.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -4067,7 +4067,7 @@ falco_output_syntax = "off"
 
 ### Sources
 
-- <https://falco.org/docs/concepts/rules/conditions/>
+- [https://falco.org/docs/concepts/rules/conditions/](https://falco.org/docs/concepts/rules/conditions/)
 
 ## falco_regex_simple
 
@@ -4076,18 +4076,6 @@ A `regex` check a plain operator (`=`, `contains`, `startswith`, `endswith`) cou
 Severity: warning. Group: performance. Platforms: Sysdig Secure.
 
 **A regex that is not needed.** A regular expression costs more than a plain comparison on every event.
-
-### How it is found
-
-A `regex` value uses no special character other than a leading `^`, a trailing `$`, or `.*` and similar at either end. A plain operator can do the same. Other expressions are not reported.
-
-### How to fix
-
-Use `=`, `contains`, `startswith` or `endswith`.
-
-### When to ignore it
-
-The cost does not matter to you and the expression reads better.
 
 ### Reported
 
@@ -4105,6 +4093,18 @@ spawned_process and proc.cmdline regex '.*base64.*'
 spawned_process and proc.cmdline contains base64
 ```
 
+### How to fix
+
+Use `=`, `contains`, `startswith` or `endswith`.
+
+### How it is found
+
+A `regex` value uses no special character other than a leading `^`, a trailing `$`, or `.*` and similar at either end. A plain operator can do the same. Other expressions are not reported.
+
+### When to ignore it
+
+The cost does not matter to you and the expression reads better.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -4116,7 +4116,7 @@ falco_regex_simple = "off"
 
 ### Sources
 
-- <https://falco.org/docs/concepts/rules/conditions/>
+- [https://falco.org/docs/concepts/rules/conditions/](https://falco.org/docs/concepts/rules/conditions/)
 
 ## falco_transformer_as_value
 
@@ -4125,18 +4125,6 @@ A constant value that looks like a transformer call, compared as text.
 Severity: warning. Group: reliability. Platforms: Sysdig Secure.
 
 **A function used as text.** A function written as a value is not run. The condition compares with the text itself and almost never matches.
-
-### How it is found
-
-A value on the right side of a comparison looks like a call of a Falco transformer, such as `val(...)` or `tolower(...)`, but is read as plain text, for example because it is quoted.
-
-### How to fix
-
-Remove the quotes, or apply the function to the field on the left side.
-
-### When to ignore it
-
-You really search for that text.
 
 ### Reported
 
@@ -4154,6 +4142,18 @@ The function is applied to the field.
 spawned_process and tolower(proc.name) = nc
 ```
 
+### How to fix
+
+Remove the quotes, or apply the function to the field on the left side.
+
+### How it is found
+
+A value on the right side of a comparison looks like a call of a Falco transformer, such as `val(...)` or `tolower(...)`, but is read as plain text, for example because it is quoted.
+
+### When to ignore it
+
+You really search for that text.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -4165,7 +4165,7 @@ falco_transformer_as_value = "off"
 
 ### Sources
 
-- <https://falco.org/docs/concepts/rules/conditions/>
+- [https://falco.org/docs/concepts/rules/conditions/](https://falco.org/docs/concepts/rules/conditions/)
 
 ## falco_unknown_event
 
@@ -4174,18 +4174,6 @@ The event type is not in the driver's event table nor a syscall name; libsinsp r
 Severity: warning. Group: reliability. Platforms: Sysdig Secure.
 
 **An event type that does not exist.** A comparison with an event type that does not exist never matches. A misspelling silently removes events from the rule.
-
-### How it is found
-
-A value compared with `evt.type` in a `syscall` rule is not an event or system call that opentide knows. On Sysdig it is a warning, because a Sysdig agent may have event types of its own.
-
-### How to fix
-
-Write the event type correctly. The message often suggests the closest one.
-
-### When to ignore it
-
-A Sysdig agent reports this event type, and you have checked it on a live agent.
 
 ### Reported
 
@@ -4203,6 +4191,18 @@ The event type exists.
 evt.type = execve and proc.name = nc
 ```
 
+### How to fix
+
+Write the event type correctly. The message often suggests the closest one.
+
+### How it is found
+
+A value compared with `evt.type` in a `syscall` rule is not an event or system call that opentide knows. On Sysdig it is a warning, because a Sysdig agent may have event types of its own.
+
+### When to ignore it
+
+A Sysdig agent reports this event type, and you have checked it on a live agent.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -4214,7 +4214,7 @@ falco_unknown_event = "off"
 
 ### Sources
 
-- <https://falco.org/docs/concepts/rules/conditions/>
+- [https://falco.org/docs/concepts/rules/conditions/](https://falco.org/docs/concepts/rules/conditions/)
 
 ## falco_unknown_field
 
@@ -4223,18 +4223,6 @@ The field is not one Falco or its plugins define for the rule's event source; in
 Severity: warning. Group: reliability. Platforms: Sysdig Secure.
 
 **A field Falco does not have.** A rule that reads a field its event source does not have cannot match on it, and Falco or Sysdig often refuses the rule. A typing error in a field name is the usual cause.
-
-### How it is found
-
-A field in the condition, the output or an exception is not in the field list of the rule's `source`. `opentide lint` reports the cases the platform still accepts, where Sysdig does not check the fields of the source, such as `azure_platformlogs`. In all other cases the same code is an error that `opentide validate` reports.
-
-### How to fix
-
-Write the field name the source has. The message often suggests the closest one.
-
-### When to ignore it
-
-For a warning, only if you know the field exists for that source and is missing from opentide's list. An error means the platform refuses the rule.
 
 ### Reported
 
@@ -4258,6 +4246,18 @@ sysdig:
   condition: jevt.value[/operationName] = delete
 ```
 
+### How to fix
+
+Write the field name the source has. The message often suggests the closest one.
+
+### How it is found
+
+A field in the condition, the output or an exception is not in the field list of the rule's `source`. `opentide lint` reports the cases the platform still accepts, where Sysdig does not check the fields of the source, such as `azure_platformlogs`. In all other cases the same code is an error that `opentide validate` reports.
+
+### When to ignore it
+
+For a warning, only if you know the field exists for that source and is missing from opentide's list. An error means the platform refuses the rule.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -4269,7 +4269,7 @@ falco_unknown_field = "off"
 
 ### Sources
 
-- <https://falco.org/docs/concepts/rules/conditions/>
+- [https://falco.org/docs/concepts/rules/conditions/](https://falco.org/docs/concepts/rules/conditions/)
 
 ## falco_unknown_list
 
@@ -4278,18 +4278,6 @@ The name after a list operator, without parentheses, is not a list of the block 
 Severity: warning. Group: reliability. Platforms: Sysdig Secure.
 
 **A list that may not exist.** An unknown list name is compared as one plain word. The condition then matches far fewer events than you expect, or none.
-
-### How it is found
-
-A name used as a list is not in the block's `lists`, not in the workspace's shared lists, and not in the Falco default rules. It is reported after `in` without parentheses. Inside parentheses it is reported when the field cannot hold the word, such as a port number. With a tenant snapshot, a list the tenant lacks is an error that `opentide validate` reports.
-
-### How to fix
-
-Correct the name, define the list in the block, or write the values themselves.
-
-### When to ignore it
-
-The tenant defines the list itself, or the word really is the value you want to match.
 
 ### Reported
 
@@ -4312,6 +4300,18 @@ sysdig:
       items: [4444, 1337]
 ```
 
+### How to fix
+
+Correct the name, define the list in the block, or write the values themselves.
+
+### How it is found
+
+A name used as a list is not in the block's `lists`, not in the workspace's shared lists, and not in the Falco default rules. It is reported after `in` without parentheses. Inside parentheses it is reported when the field cannot hold the word, such as a port number. With a tenant snapshot, a list the tenant lacks is an error that `opentide validate` reports.
+
+### When to ignore it
+
+The tenant defines the list itself, or the word really is the value you want to match.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -4323,7 +4323,7 @@ falco_unknown_list = "off"
 
 ### Sources
 
-- <https://falco.org/docs/concepts/rules/conditions/>
+- [https://falco.org/docs/concepts/rules/conditions/](https://falco.org/docs/concepts/rules/conditions/)
 
 ## falco_unknown_macro
 
@@ -4332,18 +4332,6 @@ The name is not a macro of the block or of the Falco default rules; the tenant m
 Severity: warning. Group: reliability. Platforms: Sysdig Secure.
 
 **A macro that may not exist.** If your tenant does not define the macro, Sysdig refuses the rule. A misspelled macro name looks the same.
-
-### How it is found
-
-The condition names a macro that is not in the block's `macros`, not in the workspace's shared macros, and not in the Falco default rules. With a tenant snapshot, a macro the tenant lacks is an error that `opentide validate` reports.
-
-### How to fix
-
-Correct the name, or define the macro in the block's `macros` or in the workspace configuration.
-
-### When to ignore it
-
-The tenant defines the macro itself, outside this repository.
 
 ### Reported
 
@@ -4361,6 +4349,18 @@ spawned_proces and proc.name = nc
 spawned_process and proc.name = nc
 ```
 
+### How to fix
+
+Correct the name, or define the macro in the block's `macros` or in the workspace configuration.
+
+### How it is found
+
+The condition names a macro that is not in the block's `macros`, not in the workspace's shared macros, and not in the Falco default rules. With a tenant snapshot, a macro the tenant lacks is an error that `opentide validate` reports.
+
+### When to ignore it
+
+The tenant defines the macro itself, outside this repository.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -4372,7 +4372,7 @@ falco_unknown_macro = "off"
 
 ### Sources
 
-- <https://falco.org/docs/concepts/rules/conditions/>
+- [https://falco.org/docs/concepts/rules/conditions/](https://falco.org/docs/concepts/rules/conditions/)
 
 ## falco_unknown_rule
 
@@ -4381,18 +4381,6 @@ A tuning (`append_to_rule`) names a rule the Falco default rules do not define: 
 Severity: warning. Group: reliability. Platforms: Sysdig Secure.
 
 **A tuning of an unknown rule.** A tuning changes nothing if the rule it names does not exist, and the platform can refuse it.
-
-### How it is found
-
-`append_to_rule` names a rule that is not in the Falco default rules. With a tenant snapshot, a rule the tenant lacks is an error that `opentide validate` reports.
-
-### How to fix
-
-Write the exact name of the rule you tune. The message often suggests the closest one.
-
-### When to ignore it
-
-The rule is one that Sysdig manages or that your tenant defines.
 
 ### Reported
 
@@ -4416,6 +4404,18 @@ sysdig:
   condition: and proc.name != bash
 ```
 
+### How to fix
+
+Write the exact name of the rule you tune. The message often suggests the closest one.
+
+### How it is found
+
+`append_to_rule` names a rule that is not in the Falco default rules. With a tenant snapshot, a rule the tenant lacks is an error that `opentide validate` reports.
+
+### When to ignore it
+
+The rule is one that Sysdig manages or that your tenant defines.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -4427,7 +4427,7 @@ falco_unknown_rule = "off"
 
 ### Sources
 
-- <https://falco.org/docs/concepts/rules/conditions/>
+- [https://falco.org/docs/concepts/rules/conditions/](https://falco.org/docs/concepts/rules/conditions/)
 
 ## falco_unsafe_na_check
 
@@ -4436,18 +4436,6 @@ A `ka.` or `jevt.` field compared with `<NA>`, which Falco warns about: the fiel
 Severity: warning. Group: reliability. Platforms: Sysdig Secure.
 
 **A missing value check that fails.** The rule cannot tell a missing value from the text `<NA>`, so it can miss events or raise false alerts.
-
-### How it is found
-
-An equality or list comparison of a `ka.` or `jevt.` field with `<NA>`. Other fields are not reported.
-
-### How to fix
-
-Test that the field is there with `exists`, or compare with the values you expect.
-
-### When to ignore it
-
-You want to match events whose field really holds the text `<NA>`.
 
 ### Reported
 
@@ -4471,6 +4459,18 @@ sysdig:
   condition: ka.user.name exists
 ```
 
+### How to fix
+
+Test that the field is there with `exists`, or compare with the values you expect.
+
+### How it is found
+
+An equality or list comparison of a `ka.` or `jevt.` field with `<NA>`. Other fields are not reported.
+
+### When to ignore it
+
+You want to match events whose field really holds the text `<NA>`.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -4482,7 +4482,7 @@ falco_unsafe_na_check = "off"
 
 ### Sources
 
-- <https://falco.org/docs/concepts/rules/conditions/>
+- [https://falco.org/docs/concepts/rules/conditions/](https://falco.org/docs/concepts/rules/conditions/)
 
 ## falco_value_type
 
@@ -4491,18 +4491,6 @@ The value cannot be parsed as the field's type (a number, `true` or `false`, an 
 Severity: warning. Group: reliability. Platforms: Sysdig Secure.
 
 **A value that may not fit the field.** The agent may not understand the value, and then it refuses the rule.
-
-### How it is found
-
-`opentide lint` reports values that Falco accepts only in some cases, such as a word compared with a port field: the agent looks it up as a service name on its host. A value that never fits the type, such as text for a process id, is an error that `opentide validate` reports.
-
-### How to fix
-
-Write the number, or a service name that every host knows.
-
-### When to ignore it
-
-Every host that runs the rule knows the service name.
 
 ### Reported
 
@@ -4520,6 +4508,18 @@ A port number works on every host.
 evt.type = connect and fd.sport = 443
 ```
 
+### How to fix
+
+Write the number, or a service name that every host knows.
+
+### How it is found
+
+`opentide lint` reports values that Falco accepts only in some cases, such as a word compared with a port field: the agent looks it up as a service name on its host. A value that never fits the type, such as text for a process id, is an error that `opentide validate` reports.
+
+### When to ignore it
+
+Every host that runs the rule knows the service name.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -4531,7 +4531,7 @@ falco_value_type = "off"
 
 ### Sources
 
-- <https://falco.org/docs/concepts/rules/conditions/>
+- [https://falco.org/docs/concepts/rules/conditions/](https://falco.org/docs/concepts/rules/conditions/)
 
 ## filename_mismatch
 
@@ -4540,18 +4540,6 @@ The file name does not follow the convention.
 Severity: warning. Group: hygiene. Platforms: all.
 
 **The file name does not fit the name.** People cannot find the object by its file name.
-
-### How it is found
-
-The file name is not the one that the `name` gives. By default that is the name in lower case with `-` between words. `[filenames] style` in `lint.toml` can ask for the name itself, or for no check. Debug files are compared without `.debug`.
-
-### How to fix
-
-Run `opentide lint --fix`, which renames the file.
-
-### When to ignore it
-
-Your catalogue follows another naming rule. Then set `style` in `lint.toml` instead.
 
 ### Reported
 
@@ -4571,6 +4559,18 @@ The file name follows the name.
 name: Encoded PowerShell
 ```
 
+### How to fix
+
+Run `opentide lint --fix`, which renames the file.
+
+### How it is found
+
+The file name is not the one that the `name` gives. By default that is the name in lower case with `-` between words. `[filenames] style` in `lint.toml` can ask for the name itself, or for no check. Debug files are compared without `.debug`.
+
+### When to ignore it
+
+Your catalogue follows another naming rule. Then set `style` in `lint.toml` instead.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -4587,18 +4587,6 @@ The file name does not match the configured pattern.
 Severity: warning. Group: hygiene. Platforms: all.
 
 **The file name breaks your pattern.** Your team set a form for file names, and this file does not have it.
-
-### How it is found
-
-Only when `lint.toml` sets `[filenames] pattern`, for all kinds or one. The whole file name without its extension must match the regular expression. Not reported without a pattern.
-
-### How to fix
-
-Rename the file so it matches, or change the pattern. `--fix` cannot do this for you.
-
-### When to ignore it
-
-The file is a deliberate exception to your naming rule.
 
 ### Reported
 
@@ -4620,6 +4608,18 @@ The name starts as the pattern asks.
 name: Example
 ```
 
+### How to fix
+
+Rename the file so it matches, or change the pattern. `--fix` cannot do this for you.
+
+### How it is found
+
+Only when `lint.toml` sets `[filenames] pattern`, for all kinds or one. The whole file name without its extension must match the regular expression. Not reported without a pattern.
+
+### When to ignore it
+
+The file is a deliberate exception to your naming rule.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -4636,18 +4636,6 @@ filename_pattern = "off"
 Severity: warning. Group: portability. Platforms: Google Security Operations.
 
 **LIVE on a multi-event rule.** Deploy refuses the rule, because Google allows `LIVE` for single-event rules only.
-
-### How it is found
-
-`run_frequency` is `LIVE` and `events` uses two or more event variables. A single variable with `match` also counts as multi-event for Google. It is not reported here, but deploy refuses it too.
-
-### How to fix
-
-Write `run_frequency: LIVE_CUSTOMIZABLE`, or remove the key to get Google's default.
-
-### When to ignore it
-
-Never. The deploy fails.
 
 ### Reported
 
@@ -4689,6 +4677,18 @@ google_secops:
     $a and $b
 ```
 
+### How to fix
+
+Write `run_frequency: LIVE_CUSTOMIZABLE`, or remove the key to get Google's default.
+
+### How it is found
+
+`run_frequency` is `LIVE` and `events` uses two or more event variables. A single variable with `match` also counts as multi-event for Google. It is not reported here, but deploy refuses it too.
+
+### When to ignore it
+
+Never. The deploy fails.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -4705,18 +4705,6 @@ Google SecOps: the outcome assigns no risk score.
 Severity: warning. Group: triage. Platforms: Google Security Operations.
 
 **No risk score.** Every detection of the rule gets the same default score, so analysts cannot rank it by risk.
-
-### How it is found
-
-The block's `outcome` assigns no `$risk_score`, or there is no `outcome`. The default score is 40 for an alert and 15 otherwise, unless your instance settings change it.
-
-### How to fix
-
-Add `$risk_score` to `outcome` with a number from 0 to 100.
-
-### When to ignore it
-
-The default score is what you want for this rule.
 
 ### Reported
 
@@ -4748,6 +4736,18 @@ google_secops:
     $e
 ```
 
+### How to fix
+
+Add `$risk_score` to `outcome` with a number from 0 to 100.
+
+### How it is found
+
+The block's `outcome` assigns no `$risk_score`, or there is no `outcome`. The default score is 40 for an alert and 15 otherwise, unless your instance settings change it.
+
+### When to ignore it
+
+The default score is what you want for this rule.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -4759,7 +4759,7 @@ google_secops_risk_score_missing = "off"
 
 ### Sources
 
-- <https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax>
+- [https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax](https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax)
 
 ## google_secops_rule_id_literal
 
@@ -4768,18 +4768,6 @@ The rule compares `detection.detection.rule_id` with a literal `ru_` id, which d
 Severity: warning. Group: portability. Platforms: Google Security Operations.
 
 **A rule matched by its id.** A rule id is different on every instance and changes when the rule is created again, so the rule stops matching.
-
-### How it is found
-
-A line of `events` or `condition` compares `detection.detection.rule_id` with a literal `ru_` id.
-
-### How to fix
-
-Compare `detection.detection.rule_name` with the producing rule's name.
-
-### When to ignore it
-
-Never. The id is not stable.
 
 ### Reported
 
@@ -4811,6 +4799,18 @@ google_secops:
     $d
 ```
 
+### How to fix
+
+Compare `detection.detection.rule_name` with the producing rule's name.
+
+### How it is found
+
+A line of `events` or `condition` compares `detection.detection.rule_id` with a literal `ru_` id.
+
+### When to ignore it
+
+Never. The id is not stable.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -4827,18 +4827,6 @@ Graylog: no stream narrows the rule.
 Severity: warning. Group: noise. Platforms: Graylog.
 
 **No stream narrows the rule.** The rule searches every stream the token's user can read. It is slower, and it can alert on messages from sources you did not mean.
-
-### How it is found
-
-A `graylog` block sets no `streams` and no `stream_categories`, and a tenant it deploys to sets no default `streams`. Not reported: a block or tenant that names streams.
-
-### How to fix
-
-Set `streams` or `stream_categories` on the block, or default `streams` on the tenant.
-
-### When to ignore it
-
-The rule has to search every stream, such as a search for one indicator in all logs.
 
 ### Reported
 
@@ -4861,6 +4849,18 @@ graylog:
   streams: [Windows]
 ```
 
+### How to fix
+
+Set `streams` or `stream_categories` on the block, or default `streams` on the tenant.
+
+### How it is found
+
+A `graylog` block sets no `streams` and no `stream_categories`, and a tenant it deploys to sets no default `streams`. Not reported: a block or tenant that names streams.
+
+### When to ignore it
+
+The rule has to search every stream, such as a search for one indicator in all logs.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -4878,18 +4878,6 @@ Severity: warning. Group: reliability. Platforms: Graylog.
 
 **The field is split into words.** A pattern, wildcard or range on an analysed field is tried on single lower-case words, never on the whole value. It usually matches nothing.
 
-### How it is found
-
-A regex, wildcard or range is on `message`, `full_message`, a text field of the Graylog Schema such as `http_url_analyzed`, or a `text` column declared in `visibility.toml`. Not reported: plain words, phrases, and fields that hold the whole value.
-
-### How to fix
-
-Match a keyword field that a pipeline extracts, or search for the words as a phrase.
-
-### When to ignore it
-
-The pattern fits inside one lower-case word, and you have checked the matches.
-
 ### Reported
 
 No single word holds the space in the pattern.
@@ -4906,6 +4894,18 @@ A phrase matches the words in order.
 message:"powershell -enc"
 ```
 
+### How to fix
+
+Match a keyword field that a pipeline extracts, or search for the words as a phrase.
+
+### How it is found
+
+A regex, wildcard or range is on `message`, `full_message`, a text field of the Graylog Schema such as `http_url_analyzed`, or a `text` column declared in `visibility.toml`. Not reported: plain words, phrases, and fields that hold the whole value.
+
+### When to ignore it
+
+The pattern fits inside one lower-case word, and you have checked the matches.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -4917,7 +4917,7 @@ graylog_analyzed_field = "off"
 
 ### Sources
 
-- <https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html>
+- [https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html](https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html)
 
 ## graylog_double_backslash
 
@@ -4926,18 +4926,6 @@ A Graylog query holds four backslashes in a row: `\\` is already one literal bac
 Severity: warning. Group: reliability. Platforms: Graylog.
 
 **Four backslashes match two.** A path with one backslash is not found, because the query asks for two.
-
-### How it is found
-
-A Graylog query has four or more backslashes in a row. In Graylog, `\\` is already one literal backslash. Not reported: two backslashes.
-
-### How to fix
-
-Write `\\` for each literal backslash.
-
-### When to ignore it
-
-The data really has two backslashes in a row, such as some escaped log formats.
 
 ### Reported
 
@@ -4955,6 +4943,18 @@ Two backslashes match one.
 image_lc:/.*\\mshta\.exe/
 ```
 
+### How to fix
+
+Write `\\` for each literal backslash.
+
+### How it is found
+
+A Graylog query has four or more backslashes in a row. In Graylog, `\\` is already one literal backslash. Not reported: two backslashes.
+
+### When to ignore it
+
+The data really has two backslashes in a row, such as some escaped log formats.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -4966,7 +4966,7 @@ graylog_double_backslash = "off"
 
 ### Sources
 
-- <https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html>
+- [https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html](https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html)
 
 ## graylog_overlapping_window
 
@@ -4975,18 +4975,6 @@ Graylog: overlapping windows alert once per run.
 Severity: warning. Group: noise. Platforms: Graylog.
 
 **One message alerts several times.** Each matching message raises an event in every run that sees it. Analysts get the same alert again and again.
-
-### How it is found
-
-A filter has a `window` longer than `every` (5 minutes if unset), so runs search overlapping time. Not reported: a block with an `aggregation` or a `cron` schedule.
-
-### How to fix
-
-Make `window` equal to `every`, or turn the filter into an aggregation.
-
-### When to ignore it
-
-You want the overlap to catch late messages and you accept, or suppress, the repeated events.
 
 ### Reported
 
@@ -5010,6 +4998,18 @@ graylog:
   schedule: {every: 5m, window: 5m}
 ```
 
+### How to fix
+
+Make `window` equal to `every`, or turn the filter into an aggregation.
+
+### How it is found
+
+A filter has a `window` longer than `every` (5 minutes if unset), so runs search overlapping time. Not reported: a block with an `aggregation` or a `cron` schedule.
+
+### When to ignore it
+
+You want the overlap to catch late messages and you accept, or suppress, the repeated events.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -5027,18 +5027,6 @@ Severity: warning. Group: reliability. Platforms: Graylog.
 
 **A character is a regex operator.** Lucene reads `#`, `&`, `@`, `~`, `<` and `>` as operators inside a pattern, so it does not match the character you wrote.
 
-### How it is found
-
-A Graylog `/.../` pattern has an unescaped `#`, `&`, `@`, `~`, `>`, or a `<` that does not start a number interval. Graylog still accepts the query. Not reported: escaped characters and characters inside `[...]`.
-
-### How to fix
-
-Put a backslash before the character.
-
-### When to ignore it
-
-You use the operator on purpose.
-
 ### Reported
 
 `&` is read as the intersection operator.
@@ -5055,6 +5043,18 @@ The character is escaped.
 command_line:/.*cmd.exe\&calc.*/
 ```
 
+### How to fix
+
+Put a backslash before the character.
+
+### How it is found
+
+A Graylog `/.../` pattern has an unescaped `#`, `&`, `@`, `~`, `>`, or a `<` that does not start a number interval. Graylog still accepts the query. Not reported: escaped characters and characters inside `[...]`.
+
+### When to ignore it
+
+You use the operator on purpose.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -5066,7 +5066,7 @@ graylog_regex_operator = "off"
 
 ### Sources
 
-- <https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html>
+- [https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html](https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html)
 
 ## graylog_regex_quote
 
@@ -5075,18 +5075,6 @@ A Graylog regex holds an unescaped `"`, which Lucene reads as a quoted literal, 
 Severity: warning. Group: reliability. Platforms: Graylog.
 
 **A quote in a pattern is not matched.** Lucene reads `"..."` inside a pattern as literal text without the quotes, so the pattern does not require the quote characters.
-
-### How it is found
-
-A Graylog `/.../` pattern holds a quoted part. Graylog still accepts the query. Not reported: an escaped quote `\"`. A single unpaired quote is a pattern error.
-
-### How to fix
-
-Write `\"` to match a quote character.
-
-### When to ignore it
-
-You use the quotes on purpose to switch off operators in that part.
 
 ### Reported
 
@@ -5104,6 +5092,18 @@ Escaped quotes are matched.
 command_line:/.*\"invoke\".*/
 ```
 
+### How to fix
+
+Write `\"` to match a quote character.
+
+### How it is found
+
+A Graylog `/.../` pattern holds a quoted part. Graylog still accepts the query. Not reported: an escaped quote `\"`. A single unpaired quote is a pattern error.
+
+### When to ignore it
+
+You use the quotes on purpose to switch off operators in that part.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -5115,7 +5115,7 @@ graylog_regex_quote = "off"
 
 ### Sources
 
-- <https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html>
+- [https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html](https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html)
 
 ## graylog_schema_field
 
@@ -5124,18 +5124,6 @@ A field in a Graylog query is a near miss of a Graylog Schema field (the model G
 Severity: warning. Group: reliability. Platforms: Graylog.
 
 **The field name looks misspelt.** A misspelt field matches nothing, so the rule never fires.
-
-### How it is found
-
-A field name is one edit from a Graylog Schema field, or is that field in another case. Not reported: names far from the schema, built-in message fields, plurals, names with or without underscores, short-word changes, wildcards, and columns declared in `visibility.toml`.
-
-### How to fix
-
-Use the suggested field name.
-
-### When to ignore it
-
-Your messages hold this field. Declare it in the `columns` of a `graylog` log source.
 
 ### Reported
 
@@ -5153,6 +5141,18 @@ The field name is the schema name.
 source_ip:10.0.0.1
 ```
 
+### How to fix
+
+Use the suggested field name.
+
+### How it is found
+
+A field name is one edit from a Graylog Schema field, or is that field in another case. Not reported: names far from the schema, built-in message fields, plurals, names with or without underscores, short-word changes, wildcards, and columns declared in `visibility.toml`.
+
+### When to ignore it
+
+Your messages hold this field. Declare it in the `columns` of a `graylog` log source.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -5164,7 +5164,7 @@ graylog_schema_field = "off"
 
 ### Sources
 
-- <https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html>
+- [https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html](https://go2docs.graylog.org/current/making_sense_of_your_log_data/writing_search_queries.html)
 
 ## harfanglab_block_not_stable
 
@@ -5173,18 +5173,6 @@ A HarfangLab rule blocks or quarantines but its maturity is not Stable, so the a
 Severity: warning. Group: reliability. Platforms: HarfangLab.
 
 **Blocking without a stable rule.** You expect the agent to block or quarantine, but it only alerts.
-
-### How it is found
-
-`action` is `Alert & Block` or `Alert, Block & Quarantine` and `maturity` is not `Stable`. A missing `maturity` counts as `Experimental`. A rule with `action: Alert` is not reported.
-
-### How to fix
-
-Set `maturity: Stable` if the rule must block, or `action: Alert` if it must only alert.
-
-### When to ignore it
-
-You set the blocking action early and will make the rule stable later, after testing.
 
 ### Reported
 
@@ -5229,6 +5217,18 @@ harfanglab:
       }
 ```
 
+### How to fix
+
+Set `maturity: Stable` if the rule must block, or `action: Alert` if it must only alert.
+
+### How it is found
+
+`action` is `Alert & Block` or `Alert, Block & Quarantine` and `maturity` is not `Stable`. A missing `maturity` counts as `Experimental`. A rule with `action: Alert` is not reported.
+
+### When to ignore it
+
+You set the blocking action early and will make the rule stable later, after testing.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -5245,18 +5245,6 @@ A HarfangLab action, maturity or confidence is none of the words opentide knows,
 Severity: warning. Group: reliability. Platforms: HarfangLab.
 
 **A setting HarfangLab does not know.** The rule deploys with another setting than you wrote, for example it only alerts where you wrote a block.
-
-### How it is found
-
-`action`, `maturity` or `confidence` is not one of the known words. The words must match exactly, including capitals. An unknown `action` deploys as `Alert`, `maturity` as `Experimental` and `confidence` as `Moderate`.
-
-### How to fix
-
-Write `Alert`, `Alert & Block` or `Alert, Block & Quarantine` for `action`, `Stable`, `Testing` or `Experimental` for `maturity`, and `Weak`, `Moderate` or `Strong` for `confidence`.
-
-### When to ignore it
-
-Never. Write the word that names what is deployed.
 
 ### Reported
 
@@ -5301,6 +5289,18 @@ harfanglab:
       }
 ```
 
+### How to fix
+
+Write `Alert`, `Alert & Block` or `Alert, Block & Quarantine` for `action`, `Stable`, `Testing` or `Experimental` for `maturity`, and `Weak`, `Moderate` or `Strong` for `confidence`.
+
+### How it is found
+
+`action`, `maturity` or `confidence` is not one of the known words. The words must match exactly, including capitals. An unknown `action` deploys as `Alert`, `maturity` as `Experimental` and `confidence` as `Moderate`.
+
+### When to ignore it
+
+Never. Write the word that names what is deployed.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -5317,18 +5317,6 @@ A HarfangLab YARA rule's meta context is not a comma-joined list, without blanks
 Severity: warning. Group: reliability. Platforms: HarfangLab.
 
 **An unknown scan context.** HarfangLab may accept the rule and then never scan with it.
-
-### How it is found
-
-The `context` of a rule that is not `private` is not a comma list, without spaces, of `file`, `memory`, `file.pe`, `file.elf`, `file.macho`, `file.pdf`, `process` and `thread`. A value that is not text is reported too.
-
-### How to fix
-
-Write one or more of these words, joined with commas and no spaces.
-
-### When to ignore it
-
-Your HarfangLab version documents another value and you have seen it work.
 
 ### Reported
 
@@ -5360,6 +5348,18 @@ rule Cmd_String {
 }
 ```
 
+### How to fix
+
+Write one or more of these words, joined with commas and no spaces.
+
+### How it is found
+
+The `context` of a rule that is not `private` is not a comma list, without spaces, of `file`, `memory`, `file.pe`, `file.elf`, `file.macho`, `file.pdf`, `process` and `thread`. A value that is not text is reported too.
+
+### When to ignore it
+
+Your HarfangLab version documents another value and you have seen it work.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -5376,18 +5376,6 @@ KQL: a function has a newer name.
 Severity: warning. Group: portability. Platforms: Microsoft Sentinel, Microsoft Defender.
 
 **An old function name.** Microsoft keeps the old name for now, but recommends the newer one. A rule that uses it can stop working later.
-
-### How it is found
-
-The query calls a function that the KQL reference marks as deprecated, such as `makeset` or `makelist`. A function that the query defines with `let` is not reported.
-
-### How to fix
-
-Use the name that the message gives.
-
-### When to ignore it
-
-You must run the same query on a system that only has the old name.
 
 ### Reported
 
@@ -5407,6 +5395,18 @@ DeviceProcessEvents
 | summarize arg_max(Timestamp, ReportId), Names = make_set(FileName) by DeviceId
 ```
 
+### How to fix
+
+Use the name that the message gives.
+
+### How it is found
+
+The query calls a function that the KQL reference marks as deprecated, such as `makeset` or `makelist`. A function that the query defines with `let` is not reported.
+
+### When to ignore it
+
+You must run the same query on a system that only has the old name.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -5418,7 +5418,7 @@ kql_deprecated_function = "off"
 
 ### Sources
 
-- <https://learn.microsoft.com/kusto/query/make-list-aggregation-function>
+- [https://learn.microsoft.com/kusto/query/make-list-aggregation-function](https://learn.microsoft.com/kusto/query/make-list-aggregation-function)
 
 ## kql_deprecated_operator
 
@@ -5427,18 +5427,6 @@ KQL: an operator has a newer spelling.
 Severity: warning. Group: portability. Platforms: Microsoft Sentinel, Microsoft Defender.
 
 **An old operator spelling.** The old spelling is kept for compatibility only. A reader can take it for another operator, and it can stop working later.
-
-### How it is found
-
-A comparison uses a legacy spelling of a text operator, such as `containscs` or `notcontains`.
-
-### How to fix
-
-Use the spelling that the message gives, such as `contains_cs` or `!contains`.
-
-### When to ignore it
-
-You must run the same query on a system that only has the old spelling.
 
 ### Reported
 
@@ -5458,6 +5446,18 @@ DeviceProcessEvents
 | where ProcessCommandLine contains_cs "DownloadString"
 ```
 
+### How to fix
+
+Use the spelling that the message gives, such as `contains_cs` or `!contains`.
+
+### How it is found
+
+A comparison uses a legacy spelling of a text operator, such as `containscs` or `notcontains`.
+
+### When to ignore it
+
+You must run the same query on a system that only has the old spelling.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -5474,18 +5474,6 @@ The KQL function is another dialect's: a Microsoft Defender advanced hunting fun
 Severity: warning. Group: reliability. Platforms: Microsoft Sentinel.
 
 **A Defender function in Sentinel.** A Sentinel workspace does not have this function, so the rule fails to run.
-
-### How it is found
-
-A Sentinel query calls `FileProfile`, `DeviceFromIP`, `SeenBy` or `AssignedIPAddresses`, which belong to Defender advanced hunting. Not reported: a function that the query defines with `let`, or one declared under exactly that name in `visibility.toml`.
-
-### How to fix
-
-Move the rule to a `microsoft_defender` block, or read the same data from tables of the workspace.
-
-### When to ignore it
-
-Your workspace has a saved function of that name. Declare it in `visibility.toml` instead.
 
 ### Reported
 
@@ -5506,6 +5494,18 @@ DeviceFileEvents
 | project SHA1
 ```
 
+### How to fix
+
+Move the rule to a `microsoft_defender` block, or read the same data from tables of the workspace.
+
+### How it is found
+
+A Sentinel query calls `FileProfile`, `DeviceFromIP`, `SeenBy` or `AssignedIPAddresses`, which belong to Defender advanced hunting. Not reported: a function that the query defines with `let`, or one declared under exactly that name in `visibility.toml`.
+
+### When to ignore it
+
+Your workspace has a saved function of that name. Declare it in `visibility.toml` instead.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -5517,7 +5517,7 @@ kql_function_unavailable = "off"
 
 ### Sources
 
-- <https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-fileprofile-function>
+- [https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-fileprofile-function](https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-fileprofile-function)
 
 ## kql_join_summarize_before_project
 
@@ -5526,18 +5526,6 @@ KQL: a join carries every column.
 Severity: warning. Group: performance. Platforms: Microsoft Sentinel, Microsoft Defender.
 
 **The join carries every column.** The join moves all columns of its left side, also the ones that are dropped later. This costs time and memory, and a slow rule can time out.
-
-### How it is found
-
-A `join` comes before any step that narrows the columns, and a later `project` narrows them. Not reported: no `project` after the join, a left side already narrowed by `project` or `summarize`, and a left side that starts from a `let` that ends that way. The right side is not checked.
-
-### How to fix
-
-Add a `project` of the needed columns on the left side, before the `join`.
-
-### When to ignore it
-
-The join needs all the columns, or the left side returns few rows.
 
 ### Reported
 
@@ -5560,6 +5548,18 @@ DeviceProcessEvents
 | project Timestamp, ReportId, DeviceId, OSPlatform
 ```
 
+### How to fix
+
+Add a `project` of the needed columns on the left side, before the `join`.
+
+### How it is found
+
+A `join` comes before any step that narrows the columns, and a later `project` narrows them. Not reported: no `project` after the join, a left side already narrowed by `project` or `summarize`, and a left side that starts from a `let` that ends that way. The right side is not checked.
+
+### When to ignore it
+
+The join needs all the columns, or the left side returns few rows.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -5571,8 +5571,8 @@ kql_join_summarize_before_project = "off"
 
 ### Sources
 
-- <https://learn.microsoft.com/en-us/kusto/query/best-practices>
-- <https://learn.microsoft.com/kusto/query/join-operator>
+- [https://learn.microsoft.com/en-us/kusto/query/best-practices](https://learn.microsoft.com/en-us/kusto/query/best-practices)
+- [https://learn.microsoft.com/kusto/query/join-operator](https://learn.microsoft.com/kusto/query/join-operator)
 
 ## kql_render_not_valid
 
@@ -5581,18 +5581,6 @@ render draws a chart; it has no effect in a detection rule.
 Severity: warning. Group: hygiene. Platforms: Microsoft Sentinel, Microsoft Defender.
 
 **`render` in a detection query.** `render` draws a chart, and a detection rule shows none. It is not valid in a detection query.
-
-### How it is found
-
-The query holds a `render` step.
-
-### How to fix
-
-Remove the `render` step.
-
-### When to ignore it
-
-The query is only run by hand, to look at a chart.
 
 ### Reported
 
@@ -5613,6 +5601,18 @@ DeviceProcessEvents
 | summarize arg_max(Timestamp, ReportId), count() by DeviceId
 ```
 
+### How to fix
+
+Remove the `render` step.
+
+### How it is found
+
+The query holds a `render` step.
+
+### When to ignore it
+
+The query is only run by hand, to look at a chart.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -5624,7 +5624,7 @@ kql_render_not_valid = "off"
 
 ### Sources
 
-- <https://learn.microsoft.com/kusto/query/render-operator>
+- [https://learn.microsoft.com/kusto/query/render-operator](https://learn.microsoft.com/kusto/query/render-operator)
 
 ## kql_table_not_declared
 
@@ -5633,18 +5633,6 @@ A known table is not declared in visibility.toml.
 Severity: warning. Group: reliability. Platforms: Microsoft Sentinel, Microsoft Defender.
 
 **The table is not declared.** Your workspace lists the data it has, and this table is not on the list. If the data does not arrive, the rule never fires.
-
-### How it is found
-
-`visibility.toml` declares at least one log source for the platform, and a query reads a table that opentide knows but no log source names. A `*` in a declared name matches any characters. Not reported: `let` names, known functions, ASIM parsers, and legs of `union isfuzzy=true`.
-
-### How to fix
-
-If the data is collected, add a log source with the table name to `visibility.toml`. If it is not, connect the data source or change the query.
-
-### When to ignore it
-
-The table is present and you choose not to keep it in `visibility.toml`.
 
 ### Reported
 
@@ -5666,6 +5654,18 @@ DeviceProcessEvents
 | where FileName =~ "powershell.exe"
 ```
 
+### How to fix
+
+If the data is collected, add a log source with the table name to `visibility.toml`. If it is not, connect the data source or change the query.
+
+### How it is found
+
+`visibility.toml` declares at least one log source for the platform, and a query reads a table that opentide knows but no log source names. A `*` in a declared name matches any characters. Not reported: `let` names, known functions, ASIM parsers, and legs of `union isfuzzy=true`.
+
+### When to ignore it
+
+The table is present and you choose not to keep it in `visibility.toml`.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -5682,18 +5682,6 @@ A table is neither known to the engine nor declared in visibility.toml.
 Severity: warning, or info when the workspace has no visibility.toml. Group: reliability. Platforms: Microsoft Sentinel.
 
 **The table is not known.** If no table of that name exists, the query fails to run and the rule raises no alert.
-
-### How it is found
-
-A query reads from a name that opentide does not know and that `visibility.toml` does not declare. Not reported: `let` names, known functions, ASIM parsers, and in Sentinel without declarations most lower-case names, which may be saved functions. In Sentinel a near miss of a known name is `kql_table_misspelt`. In Defender the same code is an error that only `opentide validate` reports.
-
-### How to fix
-
-Correct the name. If your workspace really holds the table or function, declare it as a log source in `visibility.toml`.
-
-### When to ignore it
-
-The workspace holds the table and you do not want to declare it.
 
 ### Reported
 
@@ -5714,6 +5702,18 @@ Other_CL
 | where Status == "Failed"
 ```
 
+### How to fix
+
+Correct the name. If your workspace really holds the table or function, declare it as a log source in `visibility.toml`.
+
+### How it is found
+
+A query reads from a name that opentide does not know and that `visibility.toml` does not declare. Not reported: `let` names, known functions, ASIM parsers, and in Sentinel without declarations most lower-case names, which may be saved functions. In Sentinel a near miss of a known name is `kql_table_misspelt`. In Defender the same code is an error that only `opentide validate` reports.
+
+### When to ignore it
+
+The workspace holds the table and you do not want to declare it.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -5730,18 +5730,6 @@ A string compared with an ASIM column that has enumerated values is not one of t
 Severity: warning. Group: reliability. Platforms: Microsoft Sentinel.
 
 **The column never holds this value.** The comparison can never be true, or an exclusion removes nothing. The rule then misses events or keeps noise.
-
-### How it is found
-
-A column that comes unchanged from an ASIM parser is compared with a text that is not one of its allowed values. `==` and `in` also check the case. Not reported: an empty text, columns that the query made or renamed, and columns without a fixed list of values.
-
-### How to fix
-
-Use one of the values that the message lists, with the same case.
-
-### When to ignore it
-
-Your own parser fills the column with values outside the ASIM schema.
 
 ### Reported
 
@@ -5761,6 +5749,18 @@ _Im_Authentication
 | where EventResult == "Failure"
 ```
 
+### How to fix
+
+Use one of the values that the message lists, with the same case.
+
+### How it is found
+
+A column that comes unchanged from an ASIM parser is compared with a text that is not one of its allowed values. `==` and `in` also check the case. Not reported: an empty text, columns that the query made or renamed, and columns without a fixed list of values.
+
+### When to ignore it
+
+Your own parser fills the column with values outside the ASIM schema.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -5778,18 +5778,6 @@ Severity: warning. Group: performance. Platforms: Microsoft Sentinel, Microsoft 
 
 **Search without a table.** `search` without a table looks through every table of the workspace. The query is slow, and a slow rule can time out.
 
-### How it is found
-
-A `search` with a search term starts a statement and has no `in (...)` list. Not reported: `search in (Table)`, and `search` after a table and a `|`. In a Sentinel rule, `search *` is instead the error `kql_rule_search_star`.
-
-### How to fix
-
-List the tables with `search in (Table)`, or better, start from the table and filter with `where`.
-
-### When to ignore it
-
-A one-time search by hand where you do not know which table holds the data.
-
 ### Reported
 
 Every table is searched.
@@ -5806,6 +5794,18 @@ The search is limited to one table.
 search in (SecurityEvent) "mimikatz"
 ```
 
+### How to fix
+
+List the tables with `search in (Table)`, or better, start from the table and filter with `where`.
+
+### How it is found
+
+A `search` with a search term starts a statement and has no `in (...)` list. Not reported: `search in (Table)`, and `search` after a table and a `|`. In a Sentinel rule, `search *` is instead the error `kql_rule_search_star`.
+
+### When to ignore it
+
+A one-time search by hand where you do not know which table holds the data.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -5817,8 +5817,8 @@ kql_unscoped_search = "off"
 
 ### Sources
 
-- <https://learn.microsoft.com/en-us/kusto/query/best-practices>
-- <https://learn.microsoft.com/kusto/query/search-operator>
+- [https://learn.microsoft.com/en-us/kusto/query/best-practices](https://learn.microsoft.com/en-us/kusto/query/best-practices)
+- [https://learn.microsoft.com/kusto/query/search-operator](https://learn.microsoft.com/kusto/query/search-operator)
 
 ## kql_unscoped_union
 
@@ -5827,18 +5827,6 @@ KQL: an unscoped union reads every table.
 Severity: warning. Group: performance. Platforms: Microsoft Defender.
 
 **A union of every table.** `union *` reads every table of the workspace. The query is slow and can match rows you did not mean.
-
-### How it is found
-
-A `union` has a bare `*` among its tables. Not reported: a pattern that names part of a name, such as `Sec*`. In a Sentinel rule the same text is the error `kql_rule_union_star`, which `opentide validate` reports.
-
-### How to fix
-
-Name the tables in the `union`.
-
-### When to ignore it
-
-A one-time search by hand across all data.
 
 ### Reported
 
@@ -5858,6 +5846,18 @@ union DeviceProcessEvents, DeviceNetworkEvents
 | where Timestamp > ago(1h)
 ```
 
+### How to fix
+
+Name the tables in the `union`.
+
+### How it is found
+
+A `union` has a bare `*` among its tables. Not reported: a pattern that names part of a name, such as `Sec*`. In a Sentinel rule the same text is the error `kql_rule_union_star`, which `opentide validate` reports.
+
+### When to ignore it
+
+A one-time search by hand across all data.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -5869,8 +5869,8 @@ kql_unscoped_union = "off"
 
 ### Sources
 
-- <https://learn.microsoft.com/en-us/kusto/query/best-practices>
-- <https://learn.microsoft.com/kusto/query/union-operator>
+- [https://learn.microsoft.com/en-us/kusto/query/best-practices](https://learn.microsoft.com/en-us/kusto/query/best-practices)
+- [https://learn.microsoft.com/kusto/query/union-operator](https://learn.microsoft.com/kusto/query/union-operator)
 
 ## kql_where_not_first
 
@@ -5879,18 +5879,6 @@ A filter comes after a more expensive operator; filtering first scans fewer rows
 Severity: warning. Group: performance. Platforms: Microsoft Sentinel, Microsoft Defender.
 
 **The filter comes late.** Every step before the filter works on rows that the filter then throws away. On a large table that makes the query slow, and a slow rule can time out.
-
-### How it is found
-
-The first `where` of a query on a table comes after other steps, and could come first without changing the result. Not reported: a filter on a column that an earlier step made, a filter after a step that picks one row of each group, such as `arg_max`, unless it reads only the group's keys, and a query that starts from a `let`.
-
-### How to fix
-
-Move the `where` directly below the table's name.
-
-### When to ignore it
-
-The table is small, and the query reads better this way.
 
 ### Reported
 
@@ -5920,6 +5908,18 @@ DeviceProcessEvents
 | where Name == "netsh.exe"
 ```
 
+### How to fix
+
+Move the `where` directly below the table's name.
+
+### How it is found
+
+The first `where` of a query on a table comes after other steps, and could come first without changing the result. Not reported: a filter on a column that an earlier step made, a filter after a step that picks one row of each group, such as `arg_max`, unless it reads only the group's keys, and a query that starts from a `let`.
+
+### When to ignore it
+
+The table is small, and the query reads better this way.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -5931,7 +5931,7 @@ kql_where_not_first = "off"
 
 ### Sources
 
-- <https://learn.microsoft.com/en-us/kusto/query/best-practices>
+- [https://learn.microsoft.com/en-us/kusto/query/best-practices](https://learn.microsoft.com/en-us/kusto/query/best-practices)
 
 ## kql_wildcard_table
 
@@ -5940,18 +5940,6 @@ KQL: a wildcard table name reads every matching table.
 Severity: warning. Group: performance. Platforms: Microsoft Sentinel, Microsoft Defender.
 
 **Every table is read.** A `*` in place of a table name reads all tables. The query is slow and can match data you did not mean.
-
-### How it is found
-
-A bare `*` stands where a table name belongs, at the start of a query or in the list of `search in (...)`. Not reported: a pattern that names part of a name, such as `Sec*`, and `union *`, which is `kql_unscoped_union`.
-
-### How to fix
-
-Name the tables the detection needs.
-
-### When to ignore it
-
-A one-time search by hand where you do not know which table holds the data.
 
 ### Reported
 
@@ -5971,6 +5959,18 @@ DeviceProcessEvents
 | where Timestamp > ago(1h)
 ```
 
+### How to fix
+
+Name the tables the detection needs.
+
+### How it is found
+
+A bare `*` stands where a table name belongs, at the start of a query or in the list of `search in (...)`. Not reported: a pattern that names part of a name, such as `Sec*`, and `union *`, which is `kql_unscoped_union`.
+
+### When to ignore it
+
+A one-time search by hand where you do not know which table holds the data.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -5982,7 +5982,7 @@ kql_wildcard_table = "off"
 
 ### Sources
 
-- <https://learn.microsoft.com/en-us/kusto/query/best-practices>
+- [https://learn.microsoft.com/en-us/kusto/query/best-practices](https://learn.microsoft.com/en-us/kusto/query/best-practices)
 
 ## kuery_escape
 
@@ -5991,18 +5991,6 @@ A character needs escaping in Kibana KQL (kuery).
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **Backslash changes the value.** `\t`, `\r` and `\n` become a tab or a new line. A Windows path such as `C:\temp` then never matches.
-
-### How it is found
-
-Reported when a quoted string has `\t`, `\r` or `\n` followed by a letter or digit. Also reported for `\not` in an unquoted value, which Kibana reads as a new line and then `ot`.
-
-### How to fix
-
-Write two backslashes for one backslash. For `\not`, use the replacement that the finding suggests.
-
-### When to ignore it
-
-You really want a tab or a new line in the value.
 
 ### Reported
 
@@ -6020,6 +6008,18 @@ Each backslash is written twice.
 file.path: "C:\\temp\\evil.exe"
 ```
 
+### How to fix
+
+Write two backslashes for one backslash. For `\not`, use the replacement that the finding suggests.
+
+### How it is found
+
+Reported when a quoted string has `\t`, `\r` or `\n` followed by a letter or digit. Also reported for `\not` in an unquoted value, which Kibana reads as a new line and then `ot`.
+
+### When to ignore it
+
+You really want a tab or a new line in the value.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -6031,7 +6031,7 @@ kuery_escape = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/kql>
+- [https://www.elastic.co/docs/reference/query-languages/kql](https://www.elastic.co/docs/reference/query-languages/kql)
 
 ## kuery_free_text
 
@@ -6040,18 +6040,6 @@ A value with no field searches every field.
 Severity: info. Group: performance. Platforms: Elastic Security.
 
 **Value without a field.** The value is searched in every field. That is slow, and it can match text that you did not mean.
-
-### How it is found
-
-Reported for a value in KQL that names no field. In `a: x or y`, `y` has no field either. Not reported for `*`, inside a nested query, or in a `KQL()` call that sets a default field.
-
-### How to fix
-
-Name the field, or list the values after it: `field: (x or y)`.
-
-### When to ignore it
-
-A hunt where you do not know the field.
 
 ### Reported
 
@@ -6069,6 +6057,18 @@ Both values belong to the field.
 process.name: (cmd.exe or powershell.exe)
 ```
 
+### How to fix
+
+Name the field, or list the values after it: `field: (x or y)`.
+
+### How it is found
+
+Reported for a value in KQL that names no field. In `a: x or y`, `y` has no field either. Not reported for `*`, inside a nested query, or in a `KQL()` call that sets a default field.
+
+### When to ignore it
+
+A hunt where you do not know the field.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -6080,7 +6080,7 @@ kuery_free_text = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/kql>
+- [https://www.elastic.co/docs/reference/query-languages/kql](https://www.elastic.co/docs/reference/query-languages/kql)
 
 ## kuery_looks_like_lucene
 
@@ -6089,18 +6089,6 @@ The query reads like Lucene; language: lucene may be meant.
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **The query looks like Lucene.** The query was probably written for Lucene. Read as KQL, it matches something else or nothing.
-
-### How it is found
-
-Reported when a KQL query shows two different kinds of Lucene syntax, or one kind and text that only Lucene can parse. One sign alone is not enough.
-
-### How to fix
-
-Set `language: lucene` on the rule, or rewrite the query in KQL. In ES|QL, use `QSTR()` for Lucene text.
-
-### When to ignore it
-
-Never. Either the language or the query is wrong.
 
 ### Reported
 
@@ -6118,6 +6106,18 @@ The same search in KQL.
 destination.port >= 1 and destination.port <= 1024 and process.name: nc
 ```
 
+### How to fix
+
+Set `language: lucene` on the rule, or rewrite the query in KQL. In ES|QL, use `QSTR()` for Lucene text.
+
+### How it is found
+
+Reported when a KQL query shows two different kinds of Lucene syntax, or one kind and text that only Lucene can parse. One sign alone is not enough.
+
+### When to ignore it
+
+Never. Either the language or the query is wrong.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -6129,7 +6129,7 @@ kuery_looks_like_lucene = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/kql>
+- [https://www.elastic.co/docs/reference/query-languages/kql](https://www.elastic.co/docs/reference/query-languages/kql)
 
 ## kuery_lucene_syntax
 
@@ -6138,18 +6138,6 @@ Lucene syntax inside a Kibana KQL (kuery) query.
 Severity: warning, or info when a value holds a regular expression, a fuzzy or a boost operator. Group: reliability. Platforms: Elastic Security.
 
 **Lucene syntax in a KQL query.** KQL reads much of Lucene syntax as plain text, so the rule searches for something else and may find nothing.
-
-### How it is found
-
-Reported in KQL for Lucene ranges such as `[1 TO 5]`, `_exists_`, `&&`, `||` and `+` or `-` before a field name. A regular expression, `~` or `^` gets a softer note, because file paths can look the same.
-
-### How to fix
-
-Use the KQL form (`>=` and `<=`, `field:*`, `and`, `or`, `not`), or set `language: lucene`.
-
-### When to ignore it
-
-The `/`, `~` or `^` is really part of the value you search.
 
 ### Reported
 
@@ -6167,6 +6155,18 @@ The KQL form of a range.
 destination.port >= 1 and destination.port <= 1024
 ```
 
+### How to fix
+
+Use the KQL form (`>=` and `<=`, `field:*`, `and`, `or`, `not`), or set `language: lucene`.
+
+### How it is found
+
+Reported in KQL for Lucene ranges such as `[1 TO 5]`, `_exists_`, `&&`, `||` and `+` or `-` before a field name. A regular expression, `~` or `^` gets a softer note, because file paths can look the same.
+
+### When to ignore it
+
+The `/`, `~` or `^` is really part of the value you search.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -6178,7 +6178,7 @@ kuery_lucene_syntax = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/kql>
+- [https://www.elastic.co/docs/reference/query-languages/kql](https://www.elastic.co/docs/reference/query-languages/kql)
 
 ## kuery_mixed_operators
 
@@ -6187,18 +6187,6 @@ and and or mixed without parentheses in an ES|QL KQL() string, where Elasticsear
 Severity: warning. Group: portability. Platforms: Elastic Security.
 
 **`and` and `or` mixed in KQL().** Elasticsearch groups them differently from Kibana, so the query matches other events than the same text in the search bar.
-
-### How it is found
-
-In `KQL()` in ES|QL, `and` and `or` bind equally and group to the right: `a and b or c` means `a and (b or c)`. Only reported where the two readings differ. Not reported for `kuery` rules, which Kibana reads.
-
-### How to fix
-
-Add brackets around the parts that belong together.
-
-### When to ignore it
-
-Never. Brackets cost nothing and make the meaning clear.
 
 ### Reported
 
@@ -6218,6 +6206,18 @@ FROM logs-* METADATA _id
 | WHERE KQL("(host.name:a and user.name:b) or user.name:c")
 ```
 
+### How to fix
+
+Add brackets around the parts that belong together.
+
+### How it is found
+
+In `KQL()` in ES|QL, `and` and `or` bind equally and group to the right: `a and b or c` means `a and (b or c)`. Only reported where the two readings differ. Not reported for `kuery` rules, which Kibana reads.
+
+### When to ignore it
+
+Never. Brackets cost nothing and make the meaning clear.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -6229,7 +6229,7 @@ kuery_mixed_operators = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/kql>
+- [https://www.elastic.co/docs/reference/query-languages/kql](https://www.elastic.co/docs/reference/query-languages/kql)
 
 ## kuery_parse_error
 
@@ -6238,18 +6238,6 @@ The Kibana KQL (kuery) query does not parse.
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **KQL does not parse.** Kibana or Elasticsearch rejects the query, so the rule does not run.
-
-### How it is found
-
-Reported when the text of a `kuery` rule or of `KQL()` in ES|QL is not valid KQL, for example a missing bracket or a missing `and`. Some forms depend on the Kibana or Elasticsearch version. It is usually an error that `opentide validate` reports too.
-
-### How to fix
-
-Correct the query at the marked place.
-
-### When to ignore it
-
-Never for errors: the query is refused.
 
 ### Reported
 
@@ -6274,6 +6262,18 @@ The brackets match.
 process.name: (cmd.exe or powershell.exe)
 ```
 
+### How to fix
+
+Correct the query at the marked place.
+
+### How it is found
+
+Reported when the text of a `kuery` rule or of `KQL()` in ES|QL is not valid KQL, for example a missing bracket or a missing `and`. Some forms depend on the Kibana or Elasticsearch version. It is usually an error that `opentide validate` reports too.
+
+### When to ignore it
+
+Never for errors: the query is refused.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -6285,7 +6285,7 @@ kuery_parse_error = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/kql>
+- [https://www.elastic.co/docs/reference/query-languages/kql](https://www.elastic.co/docs/reference/query-languages/kql)
 
 ## kuery_question_mark
 
@@ -6294,18 +6294,6 @@ kuery_parse_error = "off"
 Severity: info. Group: reliability. Platforms: Elastic Security.
 
 **Question mark is not a wildcard.** KQL searches for the `?` character itself, so the value you meant is missed.
-
-### How it is found
-
-Reported for a `?` in an unquoted value. Not reported when it looks like the query part of a URL. In `KQL()` in ES|QL, a value that also has `*` is not reported, because there `?` works.
-
-### How to fix
-
-Use `*`, or set `language: lucene`, where `?` stands for one character.
-
-### When to ignore it
-
-You search for a real question mark.
 
 ### Reported
 
@@ -6323,6 +6311,18 @@ user.name: jo?n
 user.name: jo*n
 ```
 
+### How to fix
+
+Use `*`, or set `language: lucene`, where `?` stands for one character.
+
+### How it is found
+
+Reported for a `?` in an unquoted value. Not reported when it looks like the query part of a URL. In `KQL()` in ES|QL, a value that also has `*` is not reported, because there `?` works.
+
+### When to ignore it
+
+You search for a real question mark.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -6334,7 +6334,7 @@ kuery_question_mark = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/kql>
+- [https://www.elastic.co/docs/reference/query-languages/kql](https://www.elastic.co/docs/reference/query-languages/kql)
 
 ## kuery_quoted_wildcard
 
@@ -6343,18 +6343,6 @@ A wildcard inside quotes is a literal * in Kibana KQL (kuery).
 Severity: info. Group: reliability. Platforms: Elastic Security.
 
 **Wildcard inside quotes.** Inside quotes `*` is a plain asterisk, so the pattern does not match.
-
-### How it is found
-
-Reported when a quoted string contains `*`. A string that is only `"*"` is not reported.
-
-### How to fix
-
-Remove the quotes and escape spaces with a backslash.
-
-### When to ignore it
-
-You search for a real asterisk.
 
 ### Reported
 
@@ -6372,6 +6360,18 @@ Without quotes the `*` is a wildcard.
 process.command_line: *mimikatz*
 ```
 
+### How to fix
+
+Remove the quotes and escape spaces with a backslash.
+
+### How it is found
+
+Reported when a quoted string contains `*`. A string that is only `"*"` is not reported.
+
+### When to ignore it
+
+You search for a real asterisk.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -6383,7 +6383,7 @@ kuery_quoted_wildcard = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/kql>
+- [https://www.elastic.co/docs/reference/query-languages/kql](https://www.elastic.co/docs/reference/query-languages/kql)
 
 ## kuery_range_type
 
@@ -6392,18 +6392,6 @@ A range compares a value of the wrong type.
 Severity: info. Group: reliability. Platforms: Elastic Security.
 
 **Range on a text field.** A text field is compared letter by letter, so `10` comes before `9`. The range matches the wrong events.
-
-### How it is found
-
-Reported for `>`, `>=`, `<` or `<=` on a field that ECS defines as text or keyword. Fields that are not in ECS, and number, date and IP fields, are not reported.
-
-### How to fix
-
-List the values you want, or use a number field.
-
-### When to ignore it
-
-All values have the same length, such as zero-padded codes, so text order is right.
 
 ### Reported
 
@@ -6421,6 +6409,18 @@ The wanted versions are listed.
 host.os.version: (10* or 11*)
 ```
 
+### How to fix
+
+List the values you want, or use a number field.
+
+### How it is found
+
+Reported for `>`, `>=`, `<` or `<=` on a field that ECS defines as text or keyword. Fields that are not in ECS, and number, date and IP fields, are not reported.
+
+### When to ignore it
+
+All values have the same length, such as zero-padded codes, so text order is right.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -6432,7 +6432,7 @@ kuery_range_type = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/kql>
+- [https://www.elastic.co/docs/reference/query-languages/kql](https://www.elastic.co/docs/reference/query-languages/kql)
 
 ## lookback_long
 
@@ -6441,18 +6441,6 @@ Elastic: the overlap added to the interval is longer than an hour, so alerts rep
 Severity: warning. Group: noise. Platforms: Elastic Security.
 
 **Look-back longer than an hour.** In Elastic the look-back is added to the interval. Each run searches the same hours again, which costs time and can repeat alerts.
-
-### How it is found
-
-Reported when `scheduling.lookback` of an Elastic rule is longer than one hour. It is not the whole time window as in Sentinel: the rule already searches the interval.
-
-### How to fix
-
-Set `lookback` to the delay you expect for late data, for example `5m`. To search a long time, raise `interval`.
-
-### When to ignore it
-
-Your data really arrives hours late.
 
 ### Reported
 
@@ -6486,6 +6474,18 @@ elastic:
     process.name: "mimikatz.exe"
 ```
 
+### How to fix
+
+Set `lookback` to the delay you expect for late data, for example `5m`. To search a long time, raise `interval`.
+
+### How it is found
+
+Reported when `scheduling.lookback` of an Elastic rule is longer than one hour. It is not the whole time window as in Sentinel: the rule already searches the interval.
+
+### When to ignore it
+
+Your data really arrives hours late.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -6502,18 +6502,6 @@ Elastic: the look-back is zero.
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **No extra look-back.** Each run starts exactly where the last one ended. An event that arrives late is never searched, so the rule misses it.
-
-### How it is found
-
-Reported when an Elastic rule sets `scheduling.lookback` to zero. Not reported when `lookback` is not set, because the default is `1m`.
-
-### How to fix
-
-Set `lookback` to at least `1m`, or remove the line.
-
-### When to ignore it
-
-The data is never late. This is rare, and hard to promise.
 
 ### Reported
 
@@ -6547,6 +6535,18 @@ elastic:
     process.name: "mimikatz.exe"
 ```
 
+### How to fix
+
+Set `lookback` to at least `1m`, or remove the line.
+
+### How it is found
+
+Reported when an Elastic rule sets `scheduling.lookback` to zero. Not reported when `lookback` is not set, because the default is `1m`.
+
+### When to ignore it
+
+The data is never late. This is rare, and hard to promise.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -6564,18 +6564,6 @@ Severity: warning, or info when the search covers every field, outside Carbon Bl
 
 **A word has no field.** The word is searched in other fields than you expect, not only in the field before it. The rule can match unrelated events, or in Carbon Black Cloud require more than you meant.
 
-### How it is found
-
-A word or phrase follows a `field:value` clause with no operator and no field. In Carbon Black Cloud this is a warning. In Elastic and Graylog it is a note. Not reported: a word after `AND`, `OR` or `NOT`, and a query that starts with a word.
-
-### How to fix
-
-Give the word its field, or write `field:(one two)` for both values.
-
-### When to ignore it
-
-You mean to search every field for the word. Write `AND` or `OR` before it to show that.
-
 ### Reported
 
 `powershell` has no field.
@@ -6592,6 +6580,18 @@ Both values belong to the field.
 process_name:(cmd.exe OR powershell.exe)
 ```
 
+### How to fix
+
+Give the word its field, or write `field:(one two)` for both values.
+
+### How it is found
+
+A word or phrase follows a `field:value` clause with no operator and no field. In Carbon Black Cloud this is a warning. In Elastic and Graylog it is a note. Not reported: a word after `AND`, `OR` or `NOT`, and a query that starts with a word.
+
+### When to ignore it
+
+You mean to search every field for the word. Write `AND` or `OR` before it to show that.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -6603,7 +6603,7 @@ lucene_bare_term = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query>
+- [https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query)
 
 ## lucene_elasticsearch_only
 
@@ -6612,18 +6612,6 @@ The syntax works in Elasticsearch but not in Carbon Black Cloud.
 Severity: warning. Group: reliability. Platforms: Carbon Black Cloud.
 
 **Elasticsearch syntax on Carbon Black.** Carbon Black Cloud reads this syntax as plain text, so the rule does not match what you meant.
-
-### How it is found
-
-A Carbon Black Cloud query uses a one-sided range such as `field:>10`, the `_exists_` field, or `\*` or `\?` in a field name. Not reported: Elastic and Graylog queries, where this syntax works.
-
-### How to fix
-
-Use `field:[11 TO *]` for a range and `field:*` to require a field.
-
-### When to ignore it
-
-Never. Carbon Black does not support the syntax.
 
 ### Reported
 
@@ -6641,6 +6629,18 @@ _exists_:process_cmdline AND process_name:cmd.exe
 process_cmdline:* AND process_name:cmd.exe
 ```
 
+### How to fix
+
+Use `field:[11 TO *]` for a range and `field:*` to require a field.
+
+### How it is found
+
+A Carbon Black Cloud query uses a one-sided range such as `field:>10`, the `_exists_` field, or `\*` or `\?` in a field name. Not reported: Elastic and Graylog queries, where this syntax works.
+
+### When to ignore it
+
+Never. Carbon Black does not support the syntax.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -6652,7 +6652,7 @@ lucene_elasticsearch_only = "off"
 
 ### Sources
 
-- <https://developer.carbonblack.com/reference/carbon-black-cloud/platform/latest/platform-search-fields/>
+- [https://developer.carbonblack.com/reference/carbon-black-cloud/platform/latest/platform-search-fields/](https://developer.carbonblack.com/reference/carbon-black-cloud/platform/latest/platform-search-fields/)
 
 ## lucene_escape
 
@@ -6661,18 +6661,6 @@ A character needs escaping in Lucene.
 Severity: warning. Group: reliability. Platforms: Elastic Security, Graylog, Carbon Black Cloud.
 
 **A backslash is dropped.** Lucene removes a single backslash, so a Windows path is searched without it and matches nothing.
-
-### How it is found
-
-A quoted value has a single backslash before a letter or digit. `\u` without four hex digits, and a value that ends in a lone backslash, are errors: the platform refuses the query and `opentide validate` reports them.
-
-### How to fix
-
-Write `\\` for one literal backslash.
-
-### When to ignore it
-
-Never. The backslash does nothing, so remove it or double it.
 
 ### Reported
 
@@ -6690,6 +6678,18 @@ Each backslash is doubled.
 process.executable:"C:\\Windows\\System32"
 ```
 
+### How to fix
+
+Write `\\` for one literal backslash.
+
+### How it is found
+
+A quoted value has a single backslash before a letter or digit. `\u` without four hex digits, and a value that ends in a lone backslash, are errors: the platform refuses the query and `opentide validate` reports them.
+
+### When to ignore it
+
+Never. The backslash does nothing, so remove it or double it.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -6701,7 +6701,7 @@ lucene_escape = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query>
+- [https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query)
 
 ## lucene_fuzzy
 
@@ -6710,18 +6710,6 @@ Elasticsearch accepts only 0, 1, 2 or AUTO as a fuzziness.
 Severity: warning. Group: reliability. Platforms: Elastic Security, Graylog, Carbon Black Cloud.
 
 **The fuzzy marker does not work.** The `~` is ignored or changed, so the rule does not match the near spellings you expect.
-
-### How it is found
-
-A `~` follows a regular expression or a wildcard term, where Lucene ignores it. In Carbon Black Cloud, a distance over 2, a fraction or a negative number is reported. In Elastic and Graylog, a bad distance is an error that `opentide validate` reports. Not reported: a phrase with `~`, which means words near each other.
-
-### How to fix
-
-Use `~1` or `~2` on a plain word, or remove the `~`.
-
-### When to ignore it
-
-Never. An ignored or changed marker only misleads the next reader.
 
 ### Reported
 
@@ -6739,6 +6727,18 @@ A plain word allows one edit.
 process.name:powershell~1
 ```
 
+### How to fix
+
+Use `~1` or `~2` on a plain word, or remove the `~`.
+
+### How it is found
+
+A `~` follows a regular expression or a wildcard term, where Lucene ignores it. In Carbon Black Cloud, a distance over 2, a fraction or a negative number is reported. In Elastic and Graylog, a bad distance is an error that `opentide validate` reports. Not reported: a phrase with `~`, which means words near each other.
+
+### When to ignore it
+
+Never. An ignored or changed marker only misleads the next reader.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -6750,7 +6750,7 @@ lucene_fuzzy = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query>
+- [https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query)
 
 ## lucene_kuery_syntax
 
@@ -6759,18 +6759,6 @@ Kibana KQL (kuery) syntax inside a Lucene query.
 Severity: warning. Group: reliability. Platforms: Elastic Security, Graylog, Carbon Black Cloud.
 
 **A comparison is written like KQL.** Lucene searches for the `>=` sign as text, so the rule does not compare any number and does not do what you meant.
-
-### How it is found
-
-A word is followed by `<`, `<=`, `>` or `>=` with spaces, as in `bytes >= 100`. Not reported: the Lucene form `bytes:>=100` and ranges in brackets.
-
-### How to fix
-
-Write `field:>=100`. Carbon Black Cloud does not read that form, so write `field:[100 TO *]` there.
-
-### When to ignore it
-
-Never. The query does not do a comparison as written.
 
 ### Reported
 
@@ -6788,6 +6776,18 @@ A range in brackets compares the number.
 event.code:4625 AND winlog.logon.failure_count:[10 TO 1000]
 ```
 
+### How to fix
+
+Write `field:>=100`. Carbon Black Cloud does not read that form, so write `field:[100 TO *]` there.
+
+### How it is found
+
+A word is followed by `<`, `<=`, `>` or `>=` with spaces, as in `bytes >= 100`. Not reported: the Lucene form `bytes:>=100` and ranges in brackets.
+
+### When to ignore it
+
+Never. The query does not do a comparison as written.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -6799,7 +6799,7 @@ lucene_kuery_syntax = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query>
+- [https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query)
 
 ## lucene_looks_like_kuery
 
@@ -6808,18 +6808,6 @@ The query reads like Kibana KQL (kuery); language: kuery may be meant.
 Severity: warning. Group: reliability. Platforms: Elastic Security.
 
 **The query reads like Kibana KQL.** Lucene reads KQL syntax differently, so the rule searches for something else than you wrote.
-
-### How it is found
-
-The query shows two or more signs of KQL: lower-case `and`, `or` or `not`; comparisons such as `bytes >= 10`; a leading `not`; or text that only KQL can read. One sign alone is not reported under this code.
-
-### How to fix
-
-Set `language: kuery` on the rule, or rewrite the query in Lucene.
-
-### When to ignore it
-
-You mean the query as Lucene and have checked the matches. Fix the other findings on the query first.
 
 ### Reported
 
@@ -6837,6 +6825,18 @@ The query is written in Lucene.
 process.name:cmd.exe AND network.bytes:>=1000
 ```
 
+### How to fix
+
+Set `language: kuery` on the rule, or rewrite the query in Lucene.
+
+### How it is found
+
+The query shows two or more signs of KQL: lower-case `and`, `or` or `not`; comparisons such as `bytes >= 10`; a leading `not`; or text that only KQL can read. One sign alone is not reported under this code.
+
+### When to ignore it
+
+You mean the query as Lucene and have checked the matches. Fix the other findings on the query first.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -6848,7 +6848,7 @@ lucene_looks_like_kuery = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query>
+- [https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query)
 
 ## lucene_lowercase_operator
 
@@ -6857,18 +6857,6 @@ Lucene operators are upper case; lowercase and/or/not are search terms.
 Severity: warning. Group: reliability. Platforms: Elastic Security, Graylog, Carbon Black Cloud.
 
 **A lower-case operator is a search word.** The query searches for the word `and`, `or` or `not` instead of combining the terms. It then matches events that you did not want, or the opposite of what you meant.
-
-### How it is found
-
-A word `and`, `or` or `not` that is not all upper case stands between two clauses. Not reported: the word at the start or end of the query, or in quotes.
-
-### How to fix
-
-Write the operator in upper case: `AND`, `OR`, `NOT`.
-
-### When to ignore it
-
-You really search for that word. Then put it in quotes to make that clear.
 
 ### Reported
 
@@ -6886,6 +6874,18 @@ The operator is in upper case.
 process.name:cmd.exe AND user.name:admin
 ```
 
+### How to fix
+
+Write the operator in upper case: `AND`, `OR`, `NOT`.
+
+### How it is found
+
+A word `and`, `or` or `not` that is not all upper case stands between two clauses. Not reported: the word at the start or end of the query, or in quotes.
+
+### When to ignore it
+
+You really search for that word. Then put it in quotes to make that clear.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -6897,7 +6897,7 @@ lucene_lowercase_operator = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query>
+- [https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query)
 
 ## lucene_mixed_operators
 
@@ -6906,18 +6906,6 @@ AND and OR mixed without parentheses do not bind as they read.
 Severity: warning. Group: reliability. Platforms: Elastic Security, Graylog, Carbon Black Cloud.
 
 **AND and OR are mixed without parentheses.** Lucene does not group `AND` before `OR`. The query matches a different set of events than it reads like, so the rule can miss attacks or fire on normal events.
-
-### How it is found
-
-`AND` and `OR` stand at the same level of the query. Not reported: each level that uses only one of them, such as when parentheses group the other.
-
-### How to fix
-
-Add parentheses around each group.
-
-### When to ignore it
-
-Never. Write the parentheses, because the meaning without them is rarely the intended one.
 
 ### Reported
 
@@ -6935,6 +6923,18 @@ The parentheses say what belongs together.
 (process.name:cmd.exe OR process.name:powershell.exe) AND user.name:admin
 ```
 
+### How to fix
+
+Add parentheses around each group.
+
+### How it is found
+
+`AND` and `OR` stand at the same level of the query. Not reported: each level that uses only one of them, such as when parentheses group the other.
+
+### When to ignore it
+
+Never. Write the parentheses, because the meaning without them is rarely the intended one.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -6946,7 +6946,7 @@ lucene_mixed_operators = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query>
+- [https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query)
 
 ## lucene_range_operator
 
@@ -6955,18 +6955,6 @@ f:> 10 searches f for the text >; the value must follow the operator.
 Severity: warning. Group: reliability. Platforms: Elastic Security, Graylog.
 
 **A space splits the range.** The field is searched for the sign itself, and the number is searched in every field. The rule does not compare anything.
-
-### How it is found
-
-A field has `<`, `<=`, `>` or `>=` as its value, with a space before the number, as in `bytes:> 100`. Not reported: the form without a space.
-
-### How to fix
-
-Remove the space: `field:>100`.
-
-### When to ignore it
-
-Never. The query does not do what it says.
 
 ### Reported
 
@@ -6984,6 +6972,18 @@ The value follows the sign directly.
 network.bytes:>1000000
 ```
 
+### How to fix
+
+Remove the space: `field:>100`.
+
+### How it is found
+
+A field has `<`, `<=`, `>` or `>=` as its value, with a space before the number, as in `bytes:> 100`. Not reported: the form without a space.
+
+### When to ignore it
+
+Never. The query does not do what it says.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -6995,7 +6995,7 @@ lucene_range_operator = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query>
+- [https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query)
 
 ## lucene_regexp
 
@@ -7004,18 +7004,6 @@ The /regexp/ body is rejected by, or too costly for, Lucene's RegExp.
 Severity: warning, or info when an upper-case letter in a pattern on a lower-cased field. Group: reliability. Platforms: Elastic Security, Graylog, Carbon Black Cloud.
 
 **The regular expression does not work as written.** Lucene regular expressions differ from the common kind. The pattern can match nothing, so the rule never fires.
-
-### How it is found
-
-A `/.../` pattern uses `(?`, `^` or `$`, which Lucene reads as plain text or does not support. A pattern that Lucene rejects is an error that `opentide validate` reports, except in Carbon Black Cloud or without a field name, where it is a warning. In Carbon Black Cloud, an upper-case letter on a lower-cased field is a note.
-
-### How to fix
-
-Remove `^`, `$` and `(?...)`: the pattern always has to match the whole term.
-
-### When to ignore it
-
-You search for the literal `^` or `$`. Escape it with a backslash to make that clear.
 
 ### Reported
 
@@ -7033,6 +7021,18 @@ The pattern matches the whole term.
 process.name:/power.*exe/
 ```
 
+### How to fix
+
+Remove `^`, `$` and `(?...)`: the pattern always has to match the whole term.
+
+### How it is found
+
+A `/.../` pattern uses `(?`, `^` or `$`, which Lucene reads as plain text or does not support. A pattern that Lucene rejects is an error that `opentide validate` reports, except in Carbon Black Cloud or without a field name, where it is a warning. In Carbon Black Cloud, an upper-case letter on a lower-cased field is a note.
+
+### When to ignore it
+
+You search for the literal `^` or `$`. Escape it with a backslash to make that clear.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -7044,7 +7044,7 @@ lucene_regexp = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query>
+- [https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query)
 
 ## lucene_unescaped_slash
 
@@ -7053,18 +7053,6 @@ An unescaped / starts a regular expression.
 Severity: warning. Group: reliability. Platforms: Elastic Security, Graylog, Carbon Black Cloud.
 
 **A slash starts a regular expression.** A `/` in a path is read as the start or end of a pattern. The value splits into separate parts and matches other events than you meant.
-
-### How it is found
-
-A `/.../` pattern touches other text, as in `path:/var/log`. Not reported: a slash written as `\/`, a value in quotes, and a pattern that stands alone. An unclosed pattern is a syntax error.
-
-### How to fix
-
-Write each slash as `\/`, or put the value in quotes.
-
-### When to ignore it
-
-Never. Escape the slash or quote the value.
 
 ### Reported
 
@@ -7082,6 +7070,18 @@ The slashes are escaped.
 file.path:\/var\/log
 ```
 
+### How to fix
+
+Write each slash as `\/`, or put the value in quotes.
+
+### How it is found
+
+A `/.../` pattern touches other text, as in `path:/var/log`. Not reported: a slash written as `\/`, a value in quotes, and a pattern that stands alone. An unclosed pattern is a syntax error.
+
+### When to ignore it
+
+Never. Escape the slash or quote the value.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -7093,7 +7093,7 @@ lucene_unescaped_slash = "off"
 
 ### Sources
 
-- <https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query>
+- [https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query)
 
 ## metadata_recommended
 
@@ -7102,18 +7102,6 @@ A recommended metadata key is empty.
 Severity: info. Group: hygiene. Platforms: all.
 
 **Author or organisation is missing.** Nobody can tell whom to ask about this object.
-
-### How it is found
-
-A key that `[metadata] required` lists in `lint.toml` is missing or empty. By default these are `author` and `organisation`. Not reported: keys that the schema of the object does not accept. It is a note and fails no run.
-
-### How to fix
-
-Add the missing keys under `metadata`.
-
-### When to ignore it
-
-Your catalogue does not track these keys. Then set `required = []` in `lint.toml`.
 
 ### Reported
 
@@ -7152,6 +7140,18 @@ metadata:
     name: Example
 ```
 
+### How to fix
+
+Add the missing keys under `metadata`.
+
+### How it is found
+
+A key that `[metadata] required` lists in `lint.toml` is missing or empty. By default these are `author` and `organisation`. Not reported: keys that the schema of the object does not accept. It is a note: it fails no run, and prints only with `--verbose`.
+
+### When to ignore it
+
+Your catalogue does not track these keys. Then set `required = []` in `lint.toml`.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -7168,18 +7168,6 @@ Microsoft Defender: a mapped column is not in the query's output.
 Severity: error. Group: reliability. Platforms: Microsoft Defender.
 
 **The mapped column is missing.** Defender refuses the rule at deploy, or the alert gets no value for that field.
-
-### How it is found
-
-A column named in `entities`, in an action, in `alert.custom_details` or as `{{Column}}` in the alert text is not in the query result. Names are case-sensitive. When the query ends without a column list, only a near miss of a documented column is reported. Not reported: a query whose result columns cannot be worked out. It is an error: `opentide validate` reports it, and `opentide lint` does not list errors.
-
-### How to fix
-
-Use a column that the query returns, spelled the same way, or add the column to the last `project`.
-
-### When to ignore it
-
-Never. The named column is not in the result.
 
 ### Reported
 
@@ -7217,6 +7205,18 @@ microsoft_defender:
       - device_id: DeviceId
 ```
 
+### How to fix
+
+Use a column that the query returns, spelled the same way, or add the column to the last `project`.
+
+### How it is found
+
+A column named in `entities`, in an action, in `alert.custom_details` or as `{{Column}}` in the alert text is not in the query result. Names are case-sensitive. When the query ends without a column list, only a near miss of a documented column is reported. Not reported: a query whose result columns cannot be worked out. It is an error: `opentide validate` reports it, and `opentide lint` does not list errors.
+
+### When to ignore it
+
+Never. The named column is not in the result.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -7228,7 +7228,7 @@ microsoft_defender_column_not_in_output = "off"
 
 ### Sources
 
-- <https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules>
+- [https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules](https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules)
 
 ## microsoft_defender_column_type
 
@@ -7237,18 +7237,6 @@ An entity field or action column is mapped from an output column whose type is `
 Severity: warning. Group: reliability. Platforms: Microsoft Defender.
 
 **The mapped column has the wrong type.** Defender reads an entity as text. A list, an object, a date or a true/false value names no device, user or address.
-
-### How it is found
-
-An `entities` field or an action column is mapped from a result column of type `dynamic`, `datetime`, `bool` or `timespan`. Numbers are not reported. Custom details and alert text take any type. Not reported when the type is unknown.
-
-### How to fix
-
-Map a column that holds the identifier, or take the text out in the query, for example with `tostring()`.
-
-### When to ignore it
-
-Never. Such a column cannot identify anything.
 
 ### Reported
 
@@ -7286,6 +7274,18 @@ microsoft_defender:
       - device_id: DeviceId
 ```
 
+### How to fix
+
+Map a column that holds the identifier, or take the text out in the query, for example with `tostring()`.
+
+### How it is found
+
+An `entities` field or an action column is mapped from a result column of type `dynamic`, `datetime`, `bool` or `timespan`. Numbers are not reported. Custom details and alert text take any type. Not reported when the type is unknown.
+
+### When to ignore it
+
+Never. Such a column cannot identify anything.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -7297,7 +7297,7 @@ microsoft_defender_column_type = "off"
 
 ### Sources
 
-- <https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules>
+- [https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules](https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules)
 
 ## microsoft_defender_impacted_asset_identifier
 
@@ -7306,18 +7306,6 @@ A device or user mapping sets no strong identifier of its impacted asset.
 Severity: warning. Group: triage. Platforms: Microsoft Defender.
 
 **The device or user is not identified.** Defender may not know which device or user the alert is about.
-
-### How it is found
-
-A `hosts` or `accounts` mapping has no strong identifier. `device_id`, `name`, `upn`, `sid` or `aad_user_id` can be one, and so can some pairs, such as an account `name` with `nt_domain`. An account `name` alone is reported. The rule still deploys, and `opentide validate` reports it too, as a warning.
-
-### How to fix
-
-Add a strong identifier and return its column from the query, such as `upn: AccountUpn`.
-
-### When to ignore it
-
-No strong identifier exists in the data, and a plain name is enough for your analysts.
 
 ### Reported
 
@@ -7355,6 +7343,18 @@ microsoft_defender:
       - upn: AccountUpn
 ```
 
+### How to fix
+
+Add a strong identifier and return its column from the query, such as `upn: AccountUpn`.
+
+### How it is found
+
+A `hosts` or `accounts` mapping has no strong identifier. `device_id`, `name`, `upn`, `sid` or `aad_user_id` can be one, and so can some pairs, such as an account `name` with `nt_domain`. An account `name` alone is reported. The rule still deploys, and `opentide validate` reports it too, as a warning.
+
+### When to ignore it
+
+No strong identifier exists in the data, and a plain name is enough for your analysts.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -7366,7 +7366,7 @@ microsoft_defender_impacted_asset_identifier = "off"
 
 ### Sources
 
-- <https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules>
+- [https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules](https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules)
 
 ## microsoft_defender_no_entities
 
@@ -7375,18 +7375,6 @@ Microsoft Defender: the block maps no entity.
 Severity: warning. Group: triage. Platforms: Microsoft Defender.
 
 **The alert names no entity.** The alert shows no device, user or mailbox. An analyst cannot triage or act on it by entity.
-
-### How it is found
-
-The `entities` of a Defender block is missing, empty, or holds only empty kinds. The rule still deploys. `opentide validate` reports it too, as a warning.
-
-### How to fix
-
-Map at least one column of the result, such as `hosts` with `device_id: DeviceId`.
-
-### When to ignore it
-
-The finding is about no single device or user, for example a change to a tenant setting.
 
 ### Reported
 
@@ -7421,6 +7409,18 @@ microsoft_defender:
       - device_id: DeviceId
 ```
 
+### How to fix
+
+Map at least one column of the result, such as `hosts` with `device_id: DeviceId`.
+
+### How it is found
+
+The `entities` of a Defender block is missing, empty, or holds only empty kinds. The rule still deploys. `opentide validate` reports it too, as a warning.
+
+### When to ignore it
+
+The finding is about no single device or user, for example a change to a tenant setting.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -7432,7 +7432,7 @@ microsoft_defender_no_entities = "off"
 
 ### Sources
 
-- <https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules>
+- [https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules](https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules)
 
 ## microsoft_defender_nrt_query
 
@@ -7441,18 +7441,6 @@ A `frequency: NRT` rule's query is one Defender documents it cannot run continuo
 Severity: warning. Group: reliability. Platforms: Microsoft Defender.
 
 **The query cannot run continuously.** Microsoft documents limits for near real-time rules. A query outside them may be refused or may not run as you expect.
-
-### How it is found
-
-The block has `frequency: NRT` and the query reads a second table, reads a table not on the Microsoft list, uses `join`, `union` or `externaldata`, has a comment, or reads an excluded `EmailEvents` column. Not reported: queries with syntax errors, and tables read through a function or another database.
-
-### How to fix
-
-Filter one supported table and remove comments, or run the rule on a schedule such as `frequency: 1H`.
-
-### When to ignore it
-
-You have deployed this query as an NRT rule and seen it work.
 
 ### Reported
 
@@ -7490,6 +7478,18 @@ microsoft_defender:
       - device_id: DeviceId
 ```
 
+### How to fix
+
+Filter one supported table and remove comments, or run the rule on a schedule such as `frequency: 1H`.
+
+### How it is found
+
+The block has `frequency: NRT` and the query reads a second table, reads a table not on the Microsoft list, uses `join`, `union` or `externaldata`, has a comment, or reads an excluded `EmailEvents` column. Not reported: queries with syntax errors, and tables read through a function or another database.
+
+### When to ignore it
+
+You have deployed this query as an NRT rule and seen it work.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -7501,7 +7501,7 @@ microsoft_defender_nrt_query = "off"
 
 ### Sources
 
-- <https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules>
+- [https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules](https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules)
 
 ## microsoft_defender_unprojected_output
 
@@ -7510,18 +7510,6 @@ The query returns columns no entity, action, custom detail or alert placeholder 
 Severity: info. Group: triage. Platforms: Microsoft Defender.
 
 **The query returns unused columns.** Defender makes entity mappings of its own from result columns. Graph can later refuse them, and a disabled rule may then not be enabled again.
-
-### How it is found
-
-The query result has columns that no entity, action, custom detail or alert text uses, and that the rule does not require. Not reported when the result columns cannot be worked out. It is a note and fails no run.
-
-### How to fix
-
-End the query with a `project` of the columns that the rule uses and requires. The finding suggests one.
-
-### When to ignore it
-
-You want the extra columns in the alert results and accept what Defender maps from them.
 
 ### Reported
 
@@ -7558,6 +7546,18 @@ microsoft_defender:
       - device_id: DeviceId
 ```
 
+### How to fix
+
+End the query with a `project` of the columns that the rule uses and requires. The finding suggests one.
+
+### How it is found
+
+The query result has columns that no entity, action, custom detail or alert text uses, and that the rule does not require. Not reported when the result columns cannot be worked out. It is a note and fails no run.
+
+### When to ignore it
+
+You want the extra columns in the alert results and accept what Defender maps from them.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -7569,7 +7569,7 @@ microsoft_defender_unprojected_output = "off"
 
 ### Sources
 
-- <https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules>
+- [https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules](https://learn.microsoft.com/en-us/defender-xdr/custom-detection-rules)
 
 ## name_missing
 
@@ -7578,18 +7578,6 @@ The object has no name.
 Severity: error. Group: hygiene. Platforms: all.
 
 **The object has no name.** Without a name there is no file name to check, and readers cannot tell the object apart.
-
-### How it is found
-
-The object file loads but its `name` is missing or empty.
-
-### How to fix
-
-Add a `name`.
-
-### When to ignore it
-
-Never. Every object needs a name.
 
 ### Reported
 
@@ -7607,6 +7595,18 @@ The object has a name.
 name: Example
 ```
 
+### How to fix
+
+Add a `name`.
+
+### How it is found
+
+The object file loads but its `name` is missing or empty.
+
+### When to ignore it
+
+Never. Every object needs a name.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -7623,18 +7623,6 @@ An object file is in a subfolder.
 Severity: warning. Group: hygiene. Platforms: all.
 
 **An object file in a subfolder.** opentide does not read this file. The object is not indexed, checked, documented or deployed.
-
-### How it is found
-
-A YAML file sits in a subfolder of an object folder such as `objects/rules/`. `opentide validate` reports it too, as a warning.
-
-### How to fix
-
-Move the file directly into the object folder, or delete it if it is an old copy.
-
-### When to ignore it
-
-The file is not meant to be an object. It is better kept outside the object folders.
 
 ### Reported
 
@@ -7654,6 +7642,18 @@ The file is directly in the object folder.
 name: Example
 ```
 
+### How to fix
+
+Move the file directly into the object folder, or delete it if it is an old copy.
+
+### How it is found
+
+A YAML file sits in a subfolder of an object folder such as `objects/rules/`. `opentide validate` reports it too, as a warning.
+
+### When to ignore it
+
+The file is not meant to be an object. It is better kept outside the object folders.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -7671,18 +7671,6 @@ Severity: warning. Group: hygiene. Platforms: all.
 
 **A placeholder is still there.** A stand-in value looks like a real choice. It is exported and shown as if you had picked it.
 
-### How it is found
-
-A line of the object file holds the `# opentide:placeholder` comment that `opentide new` writes.
-
-### How to fix
-
-Replace the value with the real one, then delete the comment on that line.
-
-### When to ignore it
-
-The object is still a draft and you are not ready to choose the value.
-
 ### Reported
 
 The description is still the stand-in.
@@ -7698,6 +7686,18 @@ A real description and no comment.
 ```yaml
 description: PowerShell runs an encoded command.
 ```
+
+### How to fix
+
+Replace the value with the real one, then delete the comment on that line.
+
+### How it is found
+
+A line of the object file holds the `# opentide:placeholder` comment that `opentide new` writes.
+
+### When to ignore it
+
+The object is still a draft and you are not ready to choose the value.
 
 ### Change its level
 
@@ -7715,18 +7715,6 @@ A field the templates ask for is missing.
 Severity: info. Group: hygiene. Platforms: all.
 
 **A recommended field is missing.** A rule without `configurations` deploys nowhere, and without `response` the analyst gets no guidance.
-
-### How it is found
-
-A rule has no `configurations` or no `response` key. Both are optional for `opentide validate`. It is a note and fails no run.
-
-### How to fix
-
-Add `configurations` with a block per platform, and `response` with the alert guidance.
-
-### When to ignore it
-
-The rule is still a draft.
 
 ### Reported
 
@@ -7760,6 +7748,18 @@ response:
   alert_severity: High
 ```
 
+### How to fix
+
+Add `configurations` with a block per platform, and `response` with the alert guidance.
+
+### How it is found
+
+A rule has no `configurations` or no `response` key. Both are optional for `opentide validate`. It is a note and fails no run.
+
+### When to ignore it
+
+The rule is still a draft. To drop the check, set `enabled = false` under `[recommended]` in `lint.toml`.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -7776,18 +7776,6 @@ The review is older than the last change.
 Severity: warning. Group: hygiene. Platforms: all.
 
 **Changed after the last review.** The rule changed and nobody has reviewed the change.
-
-### How it is found
-
-On a `rule::1.1` rule, the day of `metadata.reviewed` is before the day of `metadata.modified`. Not reported: the same day, a missing or invalid date, and objects without `reviewed`.
-
-### How to fix
-
-Review the rule again, then set `metadata.reviewed` to the day of the review.
-
-### When to ignore it
-
-The later change was trivial, such as a typing correction, and your process needs no new review.
 
 ### Reported
 
@@ -7827,6 +7815,18 @@ metadata:
   reviewed: 2026-01-02
 ```
 
+### How to fix
+
+Review the rule again, then set `metadata.reviewed` to the day of the review.
+
+### How it is found
+
+On a `rule::1.1` rule, the day of `metadata.reviewed` is before the day of `metadata.modified`. Not reported: the same day, a missing or invalid date, and objects without `reviewed`.
+
+### When to ignore it
+
+The later change was trivial, such as a typing correction, and your process needs no new review.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -7843,18 +7843,6 @@ Elastic: the risk score is outside its severity's band.
 Severity: warning. Group: triage. Platforms: Elastic Security.
 
 **Risk score does not fit the severity.** Analysts sort alerts by severity and by risk score. When the two disagree, an alert lands in the wrong place in the queue.
-
-### How it is found
-
-Reported when an Elastic rule sets a risk score from 0 to 100 outside Kibana's band for its severity: low (and informational) 0 to 21, medium 22 to 47, high 48 to 73, critical 74 to 100. Without `severity` in the Elastic block, `response.alert_severity` is used. Not reported without a score.
-
-### How to fix
-
-Change the score or the severity so that they agree.
-
-### When to ignore it
-
-Your team ranks by score on purpose and uses its own bands.
 
 ### Reported
 
@@ -7886,6 +7874,18 @@ elastic:
     process.name: "mimikatz.exe"
 ```
 
+### How to fix
+
+Change the score or the severity so that they agree.
+
+### How it is found
+
+Reported when an Elastic rule sets a risk score from 0 to 100 outside Kibana's band for its severity: low (and informational) 0 to 21, medium 22 to 47, high 48 to 73, critical 74 to 100. Without `severity` in the Elastic block, `response.alert_severity` is used. Not reported without a score.
+
+### When to ignore it
+
+Your team ranks by score on purpose and uses its own bands.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -7903,18 +7903,6 @@ Severity: warning. Group: performance. Platforms: SentinelOne.
 
 **A search reads every field.** Searching every field is slow in a rule. It also does not work in PowerQuery Alerts.
 
-### How it is found
-
-Reported for `* contains` and `* matches` in a rule query or `.s1ql` file. Not reported: the same search in a hunt.
-
-### How to fix
-
-Name the field that should hold the value.
-
-### When to ignore it
-
-When the value really can be in any field and the rule is not a PowerQuery Alert.
-
 ### Reported
 
 Every indexed field is searched.
@@ -7930,6 +7918,18 @@ Only the field that matters is searched.
 ```s1ql
 url.address contains 'evil.example'
 ```
+
+### How to fix
+
+Name the field that should hold the value.
+
+### How it is found
+
+Reported for `* contains` and `* matches` in a rule query or `.s1ql` file. Not reported: the same search in a hunt.
+
+### When to ignore it
+
+When the value really can be in any field and the rule is not a PowerQuery Alert.
 
 ### Change its level
 
@@ -7948,18 +7948,6 @@ Severity: warning. Group: reliability. Platforms: SentinelOne.
 
 **An event type has the wrong case.** `event.type` and `event.category` are compared exactly. A value in the wrong case matches no event.
 
-### How it is found
-
-Reported when `=`, `==`, `!=` or `in` compares one of these fields with a documented value written in another case. Not reported: `in:anycase`, `contains`, and values that are not in the documented list.
-
-### How to fix
-
-Copy the value with its exact case, or use `in:anycase`.
-
-### When to ignore it
-
-Only when your own data source writes the value in this case.
-
 ### Reported
 
 The documented value is `Process Creation`.
@@ -7975,6 +7963,18 @@ The case matches.
 ```s1ql
 event.type = 'Process Creation'
 ```
+
+### How to fix
+
+Copy the value with its exact case, or use `in:anycase`.
+
+### How it is found
+
+Reported when `=`, `==`, `!=` or `in` compares one of these fields with a documented value written in another case. Not reported: `in:anycase`, `contains`, and values that are not in the documented list.
+
+### When to ignore it
+
+Only when your own data source writes the value in this case.
 
 ### Change its level
 
@@ -7993,18 +7993,6 @@ Severity: info. Group: reliability. Platforms: SentinelOne.
 
 **A field name looks misspelled.** A misspelled field is empty, so the comparison never matches and the rule stays silent.
 
-### How it is found
-
-Reported as a hint when a name is not in SentinelOne's documented fields but is very close to one. Not reported: names far from every field, OCSF attribute paths, names with an index or an escape, and a lone word used as a text search.
-
-### How to fix
-
-Write the field that the message suggests.
-
-### When to ignore it
-
-When a third-party source really has a field with this name.
-
 ### Reported
 
 `cmdlin` is one letter short of `cmdline`.
@@ -8020,6 +8008,18 @@ The field is spelled as documented.
 ```s1ql
 src.process.cmdline contains 'mimikatz'
 ```
+
+### How to fix
+
+Write the field that the message suggests.
+
+### How it is found
+
+Reported as a hint when a name is not in SentinelOne's documented fields but is very close to one. Not reported: names far from every field, OCSF attribute paths, names with an index or an escape, and a lone word used as a text search.
+
+### When to ignore it
+
+When a third-party source really has a field with this name.
 
 ### Change its level
 
@@ -8038,18 +8038,6 @@ Severity: warning. Group: reliability. Platforms: SentinelOne.
 
 **A minus sign joins two fields.** Without spaces, `a.x-b.y` is one field name. It is empty unless such a field exists, so the comparison never matches.
 
-### How it is found
-
-Reported when a `-` joins two dotted names with no spaces and the whole is not a documented field. Not reported: documented fields, and hyphenated names where only one side has a dot.
-
-### How to fix
-
-To subtract, put spaces around the `-`.
-
-### When to ignore it
-
-When your data source really has a field with this hyphenated name.
-
 ### Reported
 
 This reads one long field name.
@@ -8065,6 +8053,18 @@ The spaces make it a subtraction.
 ```s1ql
 src.process.pid - tgt.process.pid = 0
 ```
+
+### How to fix
+
+To subtract, put spaces around the `-`.
+
+### How it is found
+
+Reported when a `-` joins two dotted names with no spaces and the whole is not a documented field. Not reported: documented fields, and hyphenated names where only one side has a dot.
+
+### When to ignore it
+
+When your data source really has a field with this hyphenated name.
 
 ### Change its level
 
@@ -8082,18 +8082,6 @@ An S1QL 1.0 operator (`ContainsCIS`, `StartsWithCIS`, `EndsWithCIS`, `RegExp`, `
 Severity: warning. Group: portability. Platforms: SentinelOne.
 
 **A version 1.0 operator is used.** Operators from S1QL 1.0 are accepted by a 2.0 query but never match. The rule stays silent.
-
-### How it is found
-
-Reported for `ContainsCIS`, `StartsWithCIS`, `EndsWithCIS`, `RegExp`, `In Contains` and `In AnyCase`; these are errors, which `opentide validate` reports too. `In (` with a capital `I` is a warning. Not reported: the 2.0 spellings, and these words inside a string.
-
-### How to fix
-
-Use the 2.0 operator: `contains`, `matches`, `in` or `in:anycase`.
-
-### When to ignore it
-
-Never for the errors, because the condition cannot match. For `In (`, write `in` anyway.
 
 ### Reported
 
@@ -8123,6 +8111,18 @@ src.process.name In ('cmd.exe')
 src.process.cmdline contains 'mimikatz'
 ```
 
+### How to fix
+
+Use the 2.0 operator: `contains`, `matches`, `in` or `in:anycase`.
+
+### How it is found
+
+Reported for `ContainsCIS`, `StartsWithCIS`, `EndsWithCIS`, `RegExp`, `In Contains` and `In AnyCase`; these are errors, which `opentide validate` reports too. `In (` with a capital `I` is a warning. Not reported: the 2.0 spellings, and these words inside a string.
+
+### When to ignore it
+
+Never for the errors, because the condition cannot match. For `In (`, write `in` anyway.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -8140,18 +8140,6 @@ Severity: warning. Group: reliability. Platforms: SentinelOne.
 
 **A backslash in a string is dropped.** A single backslash is read as an escape and removed. The value is then not the text you wrote, so a Windows path does not match.
 
-### How it is found
-
-Reported for a normal string, outside a `matches` pattern, with a backslash that is not followed by another backslash or a quote. Not reported: doubled backslashes and raw strings.
-
-### How to fix
-
-Double each backslash, or use a raw string `r'...'`.
-
-### When to ignore it
-
-Never when the backslash is part of the value. If it was not meant, delete it.
-
 ### Reported
 
 The value becomes `C:WindowsTemp`.
@@ -8167,6 +8155,18 @@ Each backslash is doubled.
 ```s1ql
 tgt.file.path contains 'C:\\Windows\\Temp'
 ```
+
+### How to fix
+
+Double each backslash, or use a raw string `r'...'`.
+
+### How it is found
+
+Reported for a normal string, outside a `matches` pattern, with a backslash that is not followed by another backslash or a quote. Not reported: doubled backslashes and raw strings.
+
+### When to ignore it
+
+Never when the backslash is part of the value. If it was not meant, delete it.
 
 ### Change its level
 
@@ -8185,18 +8185,6 @@ Severity: info. Group: reliability. Platforms: SentinelOne.
 
 **An OCSF field looks misspelled.** OCSF fixes its attribute names. A misspelled path never matches a normalised event.
 
-### How it is found
-
-Reported as a hint when a dotted path is one small edit from an OCSF attribute path. Not reported: paths far from every attribute, names without a dot, and paths under SentinelOne's own fields such as `src` or `event`.
-
-### How to fix
-
-Write the attribute that the message suggests.
-
-### When to ignore it
-
-When the field comes from the producer's own data and has this name.
-
 ### Reported
 
 `usr` should be `user`.
@@ -8212,6 +8200,18 @@ The path is an OCSF attribute.
 ```s1ql
 actor.user.name = 'alice'
 ```
+
+### How to fix
+
+Write the attribute that the message suggests.
+
+### How it is found
+
+Reported as a hint when a dotted path is one small edit from an OCSF attribute path. Not reported: paths far from every attribute, names without a dot, and paths under SentinelOne's own fields such as `src` or `event`.
+
+### When to ignore it
+
+When the field comes from the producer's own data and has this name.
 
 ### Change its level
 
@@ -8230,18 +8230,6 @@ Severity: info. Group: reliability. Platforms: SentinelOne.
 
 **An OCSF value does not exist.** An OCSF number attribute takes a fixed list of values. Another value never matches a normalised event.
 
-### How it is found
-
-Reported as a hint when `=`, `==`, `!=` or `in` compares an OCSF list attribute, such as `severity_id` or `class_uid`, with a value OCSF does not give it. Not reported: `>` and `<`, a vendor's own extension numbers, text attributes such as `severity`, and fields under SentinelOne's own roots.
-
-### How to fix
-
-Use a number that OCSF lists. Write a label such as High as its number, `4`.
-
-### When to ignore it
-
-When the field is the producer's own and not the OCSF attribute.
-
 ### Reported
 
 OCSF has no severity 7.
@@ -8257,6 +8245,18 @@ severity_id = 7
 ```s1ql
 severity_id in (4, 5)
 ```
+
+### How to fix
+
+Use a number that OCSF lists. Write a label such as High as its number, `4`.
+
+### How it is found
+
+Reported as a hint when `=`, `==`, `!=` or `in` compares an OCSF list attribute, such as `severity_id` or `class_uid`, with a value OCSF does not give it. Not reported: `>` and `<`, a vendor's own extension numbers, text attributes such as `severity`, and fields under SentinelOne's own roots.
+
+### When to ignore it
+
+When the field is the producer's own and not the OCSF attribute.
 
 ### Change its level
 
@@ -8274,18 +8274,6 @@ A single backslash in the pattern of an S1QL `matches`: the string drops it befo
 Severity: warning. Group: reliability. Platforms: SentinelOne.
 
 **A regex backslash is dropped.** The string removes a single backslash before the regular expression sees it. The pattern then means something else, and the rule matches the wrong text or nothing.
-
-### How it is found
-
-Reported for a single backslash in the pattern of `matches` written in a normal string. It is an error, which `opentide validate` reports too, before a letter, a digit, a regex operator or at the end; before most other punctuation it is a warning. Not reported: `\\`, `\'`, `\"`, a backslash before `/` or `:`, and raw strings.
-
-### How to fix
-
-Double the backslash, or use a raw string `r'...'`.
-
-### When to ignore it
-
-Never for an error. For a warning, only when you want the plain character and not the escaped one.
 
 ### Reported
 
@@ -8309,6 +8297,18 @@ The doubled backslash reaches the regex.
 src.process.cmdline matches 'port \\d+'
 ```
 
+### How to fix
+
+Double the backslash, or use a raw string `r'...'`.
+
+### How it is found
+
+Reported for a single backslash in the pattern of `matches` written in a normal string. It is an error, which `opentide validate` reports too, before a letter, a digit, a regex operator or at the end; before most other punctuation it is a warning. Not reported: `\\`, `\'`, `\"`, a backslash before `/` or `:`, and raw strings.
+
+### When to ignore it
+
+Never for an error. For a warning, only when you want the plain character and not the escaped one.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -8326,18 +8326,6 @@ Severity: warning. Group: noise. Platforms: SentinelOne.
 
 **A dot matches any character.** In a regular expression `.` matches any character. `evil.com` also matches `evilxcom`, which can raise false alerts.
 
-### How it is found
-
-Reported when a pattern has a `.` without escape between two letters, digits or underscores. Not reported: a dot inside `[...]`, a dot next to `*` or `+`, an escaped dot, and a pattern that already has a dropped backslash.
-
-### How to fix
-
-Escape the dot as `\\.` in a normal string, or `\.` in a raw string. For plain text, use `contains`.
-
-### When to ignore it
-
-When any character is meant at that place.
-
 ### Reported
 
 The dot also matches other characters.
@@ -8353,6 +8341,18 @@ The dot is escaped.
 ```s1ql
 url.address matches 'evil\\.com'
 ```
+
+### How to fix
+
+Escape the dot as `\\.` in a normal string, or `\.` in a raw string. For plain text, use `contains`.
+
+### How it is found
+
+Reported when a pattern has a `.` without escape between two letters, digits or underscores. Not reported: a dot inside `[...]`, a dot next to `*` or `+`, an escaped dot, and a pattern that already has a dropped backslash.
+
+### When to ignore it
+
+When any character is meant at that place.
 
 ### Change its level
 
@@ -8370,18 +8370,6 @@ A SentinelOne correlation sub-query starts with `!`: the API accepts it and the 
 Severity: warning. Group: reliability. Platforms: SentinelOne.
 
 **A sub-query starts with a negation.** SentinelOne accepts a correlation sub-query that starts with `!`, but the rule does not work as expected.
-
-### How it is found
-
-Reported when a sub-query of a correlation rule starts with `!`. Not reported: `!` after another term, a sub-query that starts with `not`, and single-event queries.
-
-### How to fix
-
-Put a positive term first and the negation after it.
-
-### When to ignore it
-
-Only when you have tested in your tenant that the rule fires as it should.
 
 ### Reported
 
@@ -8423,6 +8411,18 @@ sentinel_one:
             event.type = 'File Creation'
 ```
 
+### How to fix
+
+Put a positive term first and the negation after it.
+
+### How it is found
+
+Reported when a sub-query of a correlation rule starts with `!`. Not reported: `!` after another term, a sub-query that starts with `not`, and single-event queries.
+
+### When to ignore it
+
+Only when you have tested in your tenant that the rule fires as it should.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -8439,18 +8439,6 @@ A Sigma condition uses the Sigma 1 aggregation (`| count(field) by group > 5`) o
 Severity: warning. Group: portability. Platforms: HarfangLab.
 
 **Old aggregation syntax.** Sigma 2 removed aggregations such as `| count()`. The platform may refuse the rule or not apply the threshold.
-
-### How it is found
-
-A condition has a `|` followed by an aggregation. `opentide lint` warns in HarfangLab's block for an aggregation other than `count`, because HarfangLab does not say if it supports it. `count` in that block, and any aggregation in a `.sigma` file, is an error that `opentide validate` reports.
-
-### How to fix
-
-Remove the aggregation. To count events, write a correlation rule.
-
-### When to ignore it
-
-Only the warning, when you have tested that your HarfangLab tenant applies the aggregation.
 
 ### Reported
 
@@ -8492,6 +8480,18 @@ harfanglab:
     condition: selection
 ```
 
+### How to fix
+
+Remove the aggregation. To count events, write a correlation rule.
+
+### How it is found
+
+A condition has a `|` followed by an aggregation. `opentide lint` warns in HarfangLab's block for an aggregation other than `count`, because HarfangLab does not say if it supports it. `count` in that block, and any aggregation in a `.sigma` file, is an error that `opentide validate` reports.
+
+### When to ignore it
+
+Only the warning, when you have tested that your HarfangLab tenant applies the aggregation.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -8503,7 +8503,7 @@ sigma_aggregation = "off"
 
 ### Sources
 
-- <https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html>
+- [https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html](https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html)
 
 ## sigma_all_of_them
 
@@ -8512,18 +8512,6 @@ A Sigma condition says `all of them`, which the specification discourages: downs
 Severity: info. Group: hygiene. Platforms: HarfangLab.
 
 **all of them blocks later filters.** A filter that someone adds later becomes one more thing that must match. The rule then does the opposite of what they meant.
-
-### How it is found
-
-A condition says `all of them`. Not reported: `1 of them`, and `all of` with a name pattern.
-
-### How to fix
-
-Name your selections with a common start and write `all of selection*`.
-
-### When to ignore it
-
-Nobody adds filters to this rule from outside.
 
 ### Reported
 
@@ -8559,6 +8547,18 @@ detection:
   condition: all of selection_*
 ```
 
+### How to fix
+
+Name your selections with a common start and write `all of selection*`.
+
+### How it is found
+
+A condition says `all of them`. Not reported: `1 of them`, and `all of` with a name pattern.
+
+### When to ignore it
+
+Nobody adds filters to this rule from outside.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -8570,7 +8570,7 @@ sigma_all_of_them = "off"
 
 ### Sources
 
-- <https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html>
+- [https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html](https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html)
 
 ## sigma_attribute_type
 
@@ -8579,18 +8579,6 @@ A Sigma attribute has the wrong type or value: a `status`, `level` or correlatio
 Severity: warning. Group: hygiene. Platforms: HarfangLab.
 
 **An attribute with the wrong form.** Sigma tools may refuse the rule or ignore the value.
-
-### How it is found
-
-An attribute has a value in the wrong form. `opentide lint` warns about milder cases, such as a date with slashes, a very long `description`, or a tag with no namespace in HarfangLab's block. Most other cases are errors that `opentide validate` reports: an unknown `status` or `level`, an `id` that is not a UUID, a list where a text is needed.
-
-### How to fix
-
-Write the value in the form that the message names.
-
-### When to ignore it
-
-A warning, when the tools you use accept the value.
 
 ### Reported
 
@@ -8624,6 +8612,18 @@ detection:
   condition: selection
 ```
 
+### How to fix
+
+Write the value in the form that the message names.
+
+### How it is found
+
+An attribute has a value in the wrong form. `opentide lint` warns about milder cases, such as a date with slashes, a very long `description`, or a tag with no namespace in HarfangLab's block. Most other cases are errors that `opentide validate` reports: an unknown `status` or `level`, an `id` that is not a UUID, a list where a text is needed.
+
+### When to ignore it
+
+A warning, when the tools you use accept the value.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -8635,7 +8635,7 @@ sigma_attribute_type = "off"
 
 ### Sources
 
-- <https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html>
+- [https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html](https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html)
 
 ## sigma_invalid_regex
 
@@ -8644,18 +8644,6 @@ A Sigma `re` value is not a regular expression that compiles (an error), or uses
 Severity: warning. Group: reliability. Platforms: HarfangLab.
 
 **A regular expression that is not accepted.** A platform or a converter may refuse the rule, or read the expression in another way than you meant.
-
-### How it is found
-
-A value with the `re` modifier does not follow the accepted syntax. `opentide lint` warns, in a `.sigma` file, about a lazy quantifier such as `.*?` and a flag group such as `(?i)`. An expression that cannot be read at all is an error that `opentide validate` reports: a `.sigma` file follows RE2 syntax, HarfangLab's block the syntax of Rust's `regex`.
-
-### How to fix
-
-Correct the expression. Use `.*` in place of `.*?`, and the `i`, `m` and `s` modifiers in place of a flag group.
-
-### When to ignore it
-
-A warning is safe to allow when the tools that read your `.sigma` file accept the expression. An error must be fixed.
 
 ### Reported
 
@@ -8687,6 +8675,18 @@ detection:
   condition: selection
 ```
 
+### How to fix
+
+Correct the expression. Use `.*` in place of `.*?`, and the `i`, `m` and `s` modifiers in place of a flag group.
+
+### How it is found
+
+A value with the `re` modifier does not follow the accepted syntax. `opentide lint` warns, in a `.sigma` file, about a lazy quantifier such as `.*?` and a flag group such as `(?i)`. An expression that cannot be read at all is an error that `opentide validate` reports: a `.sigma` file follows RE2 syntax, HarfangLab's block the syntax of Rust's `regex`.
+
+### When to ignore it
+
+A warning is safe to allow when the tools that read your `.sigma` file accept the expression. An error must be fixed.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -8698,7 +8698,7 @@ sigma_invalid_regex = "off"
 
 ### Sources
 
-- <https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html>
+- [https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html](https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html)
 
 ## sigma_missing_attribute
 
@@ -8707,18 +8707,6 @@ A required key of a Sigma rule, correlation rule or filter is missing: `title`, 
 Severity: warning. Group: hygiene. Platforms: HarfangLab.
 
 **A required attribute is missing.** The rule does not say something that Sigma requires. Tools may refuse it, or count events in another way than you meant.
-
-### How it is found
-
-`opentide lint` warns about a correlation rule without `group-by`. Other missing keys are errors that `opentide validate` reports: a rule with no `title`, `logsource` or `detection`, a `logsource` with no `category`, `product` or `service`, or a correlation rule with no `type`, `rules` or `timespan`.
-
-### How to fix
-
-Add the key that the message names.
-
-### When to ignore it
-
-Only the warning about `group-by`, when you mean to count all events together.
 
 ### Reported
 
@@ -8752,6 +8740,18 @@ correlation:
     gte: 10
 ```
 
+### How to fix
+
+Add the key that the message names.
+
+### How it is found
+
+`opentide lint` warns about a correlation rule without `group-by`. Other missing keys are errors that `opentide validate` reports: a rule with no `title`, `logsource` or `detection`, a `logsource` with no `category`, `product` or `service`, or a correlation rule with no `type`, `rules` or `timespan`.
+
+### When to ignore it
+
+Only the warning about `group-by`, when you mean to count all events together.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -8763,7 +8763,7 @@ sigma_missing_attribute = "off"
 
 ### Sources
 
-- <https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html>
+- [https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html](https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html)
 
 ## sigma_modifier_combination
 
@@ -8772,18 +8772,6 @@ A Sigma field's modifiers do not combine or do not suit the value: `i`, `m` or `
 Severity: warning. Group: reliability. Platforms: HarfangLab.
 
 **Modifiers that do not work together.** The rule is refused or matches something else than you meant. Some combinations can never match.
-
-### How it is found
-
-The modifiers of one field conflict with each other or with its values, in a `.sigma` file or HarfangLab's block. `opentide lint` warns about milder cases, such as `all` with one value or `wide` with no `base64` after it. Cases such as `re` not written first, two comparisons or a value of the wrong type are errors that `opentide validate` reports.
-
-### How to fix
-
-Follow the message: change the order of the modifiers, remove one, or correct the value.
-
-### When to ignore it
-
-A warning such as `all` with one value changes nothing in what matches. Errors must be fixed.
 
 ### Reported
 
@@ -8817,6 +8805,18 @@ detection:
   condition: selection
 ```
 
+### How to fix
+
+Follow the message: change the order of the modifiers, remove one, or correct the value.
+
+### How it is found
+
+The modifiers of one field conflict with each other or with its values, in a `.sigma` file or HarfangLab's block. `opentide lint` warns about milder cases, such as `all` with one value or `wide` with no `base64` after it. Cases such as `re` not written first, two comparisons or a value of the wrong type are errors that `opentide validate` reports.
+
+### When to ignore it
+
+A warning such as `all` with one value changes nothing in what matches. Errors must be fixed.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -8828,7 +8828,7 @@ sigma_modifier_combination = "off"
 
 ### Sources
 
-- <https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html>
+- [https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html](https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html)
 
 ## sigma_unknown_attribute
 
@@ -8837,18 +8837,6 @@ A Sigma rule has a top-level key the specification does not define (custom attri
 Severity: info. Group: hygiene. Platforms: HarfangLab.
 
 **A key that Sigma does not define.** A misspelled key is ignored, so what you wrote there is lost.
-
-### How it is found
-
-A top-level key is not one the Sigma specification defines. Custom keys are allowed, so the finding is for information.
-
-### How to fix
-
-Correct the spelling. The message suggests a key when one is close.
-
-### When to ignore it
-
-The key is your own and you added it on purpose.
 
 ### Reported
 
@@ -8882,6 +8870,18 @@ detection:
   condition: selection
 ```
 
+### How to fix
+
+Correct the spelling. The message suggests a key when one is close.
+
+### How it is found
+
+A top-level key is not one the Sigma specification defines. Custom keys are allowed, so the finding is for information.
+
+### When to ignore it
+
+The key is your own and you added it on purpose.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -8893,7 +8893,7 @@ sigma_unknown_attribute = "off"
 
 ### Sources
 
-- <https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html>
+- [https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html](https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html)
 
 ## sigma_unknown_field
 
@@ -8902,18 +8902,6 @@ A Sigma field is not among the fields of its log source (under HarfangLab's cata
 Severity: warning, or info when the rule is in the standard Sigma dialect. Group: reliability. Platforms: HarfangLab.
 
 **A field the log source does not have.** A field that the events do not carry never matches, so the rule can miss everything.
-
-### How it is found
-
-A field name is not in the list for the rule's log source. Not reported: log sources with no field list. In a `.sigma` file the list is the SigmaHQ taxonomy and the finding is for information. In HarfangLab's block it is a warning, or an error when the tenant is known to refuse the field, and `opentide validate` reports the error.
-
-### How to fix
-
-Use a field of the log source. The message suggests one when it is close.
-
-### When to ignore it
-
-Your pipeline adds this field to the events.
 
 ### Reported
 
@@ -8945,6 +8933,18 @@ detection:
   condition: selection
 ```
 
+### How to fix
+
+Use a field of the log source. The message suggests one when it is close.
+
+### How it is found
+
+A field name is not in the list for the rule's log source. Not reported: log sources with no field list. In a `.sigma` file the list is the SigmaHQ taxonomy and the finding is for information. In HarfangLab's block it is a warning, or an error when the tenant is known to refuse the field, and `opentide validate` reports the error.
+
+### When to ignore it
+
+Your pipeline adds this field to the events.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -8956,7 +8956,7 @@ sigma_unknown_field = "off"
 
 ### Sources
 
-- <https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html>
+- [https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html](https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html)
 
 ## sigma_unknown_logsource
 
@@ -8965,18 +8965,6 @@ A Sigma log source's product, category or service is outside the dialect's catal
 Severity: warning, or info when the rule is in the standard Sigma dialect. Group: reliability. Platforms: HarfangLab.
 
 **A log source that is not known.** No data is read for a misspelled log source, so the rule never fires.
-
-### How it is found
-
-The `product`, `category` or `service` is not in the list for the dialect. In a `.sigma` file the list is the SigmaHQ taxonomy, private names are allowed and the finding is for information. In HarfangLab's block the list is HarfangLab's: the finding is a warning or an error, and `opentide validate` reports the error. A missing `product` there is a warning. A missing `category` and `service` for a known product is an error.
-
-### How to fix
-
-Use a listed name. The message suggests one when it is close.
-
-### When to ignore it
-
-In a `.sigma` file, when your own pipeline maps a private name. Not for a HarfangLab error.
 
 ### Reported
 
@@ -9008,6 +8996,18 @@ detection:
   condition: selection
 ```
 
+### How to fix
+
+Use a listed name. The message suggests one when it is close.
+
+### How it is found
+
+The `product`, `category` or `service` is not in the list for the dialect. In a `.sigma` file the list is the SigmaHQ taxonomy, private names are allowed and the finding is for information. In HarfangLab's block the list is HarfangLab's: the finding is a warning or an error, and `opentide validate` reports the error. A missing `product` there is a warning. A missing `category` and `service` for a known product is an error.
+
+### When to ignore it
+
+In a `.sigma` file, when your own pipeline maps a private name. Not for a HarfangLab error.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -9019,7 +9019,7 @@ sigma_unknown_logsource = "off"
 
 ### Sources
 
-- <https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html>
+- [https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html](https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html)
 
 ## sigma_unused_identifier
 
@@ -9028,18 +9028,6 @@ A Sigma search identifier is defined but no condition reaches it: not named, not
 Severity: warning. Group: hygiene. Platforms: HarfangLab.
 
 **A selection that no condition uses.** The selection has no effect. A filter you wrote to remove false positives may not be applied.
-
-### How it is found
-
-A search identifier under `detection` is not named by any condition, directly or by a pattern. Not reported: identifiers that start with `_`.
-
-### How to fix
-
-Add the identifier to the condition, or delete it.
-
-### When to ignore it
-
-You keep it for later on purpose. A name that starts with `_` says so.
 
 ### Reported
 
@@ -9075,6 +9063,18 @@ detection:
   condition: selection and not filter_admin
 ```
 
+### How to fix
+
+Add the identifier to the condition, or delete it.
+
+### How it is found
+
+A search identifier under `detection` is not named by any condition, directly or by a pattern. Not reported: identifiers that start with `_`.
+
+### When to ignore it
+
+You keep it for later on purpose. A name that starts with `_` says so.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -9086,7 +9086,7 @@ sigma_unused_identifier = "off"
 
 ### Sources
 
-- <https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html>
+- [https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html](https://sigmahq.io/sigma-specification/specification/sigma-rules-specification.html)
 
 ## spl_datamodel_value
 
@@ -9095,18 +9095,6 @@ The value is not one the CIM data model lists for the field (a hint: add-ons emi
 Severity: info. Group: reliability. Platforms: Splunk Enterprise Security.
 
 **The value is not one CIM lists.** The comparison may match nothing, for example when the value is misspelt.
-
-### How it is found
-
-A CIM field is compared with a value that is one edit or so from a listed one (`sucess`). For `action` of Authentication, Network_Traffic, Filesystem and Registry, and `severity` of Alerts and Intrusion_Detection, any unlisted value is reported. Not reported: case differences, wildcards, `IN` lists, macros and fields with no listed values.
-
-### How to fix
-
-Use the listed value, such as `success`, `failure`, `pending` or `error`.
-
-### When to ignore it
-
-Your add-on writes this value. CIM values are recommendations, and you have checked your data.
 
 ### Reported
 
@@ -9124,6 +9112,18 @@ The value is one that CIM lists.
 | tstats count from datamodel=Authentication where Authentication.action=success by Authentication.user
 ```
 
+### How to fix
+
+Use the listed value, such as `success`, `failure`, `pending` or `error`.
+
+### How it is found
+
+A CIM field is compared with a value that is one edit or so from a listed one (`sucess`). For `action` of Authentication, Network_Traffic, Filesystem and Registry, and `severity` of Alerts and Intrusion_Detection, any unlisted value is reported. Not reported: case differences, wildcards, `IN` lists, macros and fields with no listed values.
+
+### When to ignore it
+
+Your add-on writes this value. CIM values are recommendations, and you have checked your data.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -9140,18 +9140,6 @@ A known Splunk dataset is not declared in visibility.toml.
 Severity: warning. Group: reliability. Platforms: Splunk Enterprise Security.
 
 **The sourcetype is not declared.** A sourcetype that no log source names may be misspelt or not collected, and then the rule never fires. Your visibility records also miss what the rule reads.
-
-### How it is found
-
-A search reads a `sourcetype` that no `splunk` log source in `visibility.toml` names. Only the first search of the query or of a subsearch, and the `where` of `tstats`, are checked. Names match regardless of case, and `*` matches any characters. Not reported: a workspace with no `splunk` log source, an excluded sourcetype (`NOT` or `!=`), a later `| search`, `index`, `source` and macros.
-
-### How to fix
-
-Correct the sourcetype, or add a `splunk` log source whose `name` is the sourcetype or a pattern that covers it.
-
-### When to ignore it
-
-You are trying a new data source and will declare it before the rule goes to production.
 
 ### Reported
 
@@ -9171,6 +9159,18 @@ The sourcetype is declared.
 index=wineventlog sourcetype=WinEventLog:Security EventCode=4688
 ```
 
+### How to fix
+
+Correct the sourcetype, or add a `splunk` log source whose `name` is the sourcetype or a pattern that covers it.
+
+### How it is found
+
+A search reads a `sourcetype` that no `splunk` log source in `visibility.toml` names. Only the first search of the query or of a subsearch, and the `where` of `tstats`, are checked. Names match regardless of case, and `*` matches any characters. Not reported: a workspace with no `splunk` log source, an excluded sourcetype (`NOT` or `!=`), a later `| search`, `index`, `source` and macros.
+
+### When to ignore it
+
+You are trying a new data source and will declare it before the rule goes to production.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -9188,18 +9188,6 @@ Severity: warning. Group: reliability. Platforms: Splunk Enterprise Security.
 
 **A command has no arguments.** The command does nothing or returns nothing, so the rule does not do what it reads like. A condition may be missing.
 
-### How it is found
-
-`where`, `search`, `fields`, `lookup`, `eventstats`, `streamstats` or `sistats` has no arguments. `stats` and `inputlookup` without arguments are errors that `opentide validate` reports. Not reported: a part of the query with a syntax error.
-
-### How to fix
-
-Add the missing arguments, or remove the command.
-
-### When to ignore it
-
-Never. Remove the command, because it does nothing.
-
 ### Reported
 
 The `where` has no condition, so it filters nothing.
@@ -9216,6 +9204,18 @@ The `where` has its condition.
 index=main action=failure | stats count by user | where count > 5
 ```
 
+### How to fix
+
+Add the missing arguments, or remove the command.
+
+### How it is found
+
+`where`, `search`, `fields`, `lookup`, `eventstats`, `streamstats` or `sistats` has no arguments. `stats` and `inputlookup` without arguments are errors that `opentide validate` reports. Not reported: a part of the query with a syntax error.
+
+### When to ignore it
+
+Never. Remove the command, because it does nothing.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -9227,7 +9227,7 @@ spl_empty_command = "off"
 
 ### Sources
 
-- <https://docs.splunk.com/Documentation/Splunk/latest/SearchReference>
+- [https://docs.splunk.com/Documentation/Splunk/latest/SearchReference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference)
 
 ## spl_empty_stage
 
@@ -9236,18 +9236,6 @@ A trailing | with no command; Splunk ignores it.
 Severity: warning. Group: hygiene. Platforms: Splunk Enterprise Security.
 
 **The query ends with a pipe.** Splunk ignores the last `|`, but a command may be missing, such as a threshold.
-
-### How it is found
-
-The last thing in the query is a `|` with no command after it. Not reported: a query with a syntax error.
-
-### How to fix
-
-Remove the `|`, or add the missing command.
-
-### When to ignore it
-
-Never. Remove the `|`, which changes nothing.
 
 ### Reported
 
@@ -9265,6 +9253,18 @@ The query ends with its last command.
 index=main action=failure | stats count by user | where count > 5
 ```
 
+### How to fix
+
+Remove the `|`, or add the missing command.
+
+### How it is found
+
+The last thing in the query is a `|` with no command after it. Not reported: a query with a syntax error.
+
+### When to ignore it
+
+Never. Remove the `|`, which changes nothing.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -9276,7 +9276,7 @@ spl_empty_stage = "off"
 
 ### Sources
 
-- <https://docs.splunk.com/Documentation/Splunk/latest/SearchReference>
+- [https://docs.splunk.com/Documentation/Splunk/latest/SearchReference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference)
 
 ## spl_leading_not
 
@@ -9285,18 +9285,6 @@ SPL: a base search starts with NOT.
 Severity: warning. Group: performance. Platforms: Splunk Enterprise Security.
 
 **The search starts with NOT.** Splunk reads the events and then throws away the ones that match. The search is slow, and a slow rule can time out or be skipped.
-
-### How it is found
-
-The first term of a base search is `NOT`, at the start of the query or of a subsearch. A leading `search` and opening parentheses are skipped. Not reported: a `NOT` after another term, `NOT` in `where`, and `NOT` in a later `| search`.
-
-### How to fix
-
-Start with terms that narrow the read, such as `index` and `sourcetype`, and put `NOT` after them.
-
-### When to ignore it
-
-The data the search reads is very small.
 
 ### Reported
 
@@ -9314,6 +9302,18 @@ The index and sourcetype narrow the read first.
 index=wineventlog sourcetype=WinEventLog:Security EventCode=4625 NOT user=system
 ```
 
+### How to fix
+
+Start with terms that narrow the read, such as `index` and `sourcetype`, and put `NOT` after them.
+
+### How it is found
+
+The first term of a base search is `NOT`, at the start of the query or of a subsearch. A leading `search` and opening parentheses are skipped. Not reported: a `NOT` after another term, `NOT` in `where`, and `NOT` in a later `| search`.
+
+### When to ignore it
+
+The data the search reads is very small.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -9325,7 +9325,7 @@ spl_leading_not = "off"
 
 ### Sources
 
-- <https://docs.splunk.com/Documentation/Splunk/latest/Search/Booleanexpressions>
+- [https://docs.splunk.com/Documentation/Splunk/latest/Search/Booleanexpressions](https://docs.splunk.com/Documentation/Splunk/latest/Search/Booleanexpressions)
 
 ## spl_search_operator
 
@@ -9334,18 +9334,6 @@ A search clause compares with an operator search does not have (`==`, `<>`, `=>`
 Severity: warning. Group: reliability. Platforms: Splunk Enterprise Security.
 
 **The comparison never matches.** Splunk accepts the search but reads the operator as separate words, so the rule never fires.
-
-### How it is found
-
-A search clause uses `==`, `<>`, `=>`, `=<`, `!~` or `=~`. This covers the first search, `| search`, and the `where` of `tstats` and `inputlookup`. All but `=~` are errors that `opentide validate` reports. `=~` is a warning, because a value can start with `~`. Not reported: `where` and `eval`, quoted values and comments.
-
-### How to fix
-
-Use `=`, `!=`, `<=` or `>=`. For a regular expression, use `match()` in a `where` command.
-
-### When to ignore it
-
-For `=~` only, when the value really starts with `~`. Quote the value to make that clear.
 
 ### Reported
 
@@ -9363,6 +9351,18 @@ index=main process=~powershell.*
 index=main process=* | where match(process, "powershell.*")
 ```
 
+### How to fix
+
+Use `=`, `!=`, `<=` or `>=`. For a regular expression, use `match()` in a `where` command.
+
+### How it is found
+
+A search clause uses `==`, `<>`, `=>`, `=<`, `!~` or `=~`. This covers the first search, `| search`, and the `where` of `tstats` and `inputlookup`. All but `=~` are errors that `opentide validate` reports. `=~` is a warning, because a value can start with `~`. Not reported: `where` and `eval`, quoted values and comments.
+
+### When to ignore it
+
+For `=~` only, when the value really starts with `~`. Quote the value to make that clear.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -9374,7 +9374,7 @@ spl_search_operator = "off"
 
 ### Sources
 
-- <https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Search>
+- [https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Search](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Search)
 
 ## spl_subsearch_truncation
 
@@ -9383,18 +9383,6 @@ SPL: a subsearch is cut at its result or time limit without a word.
 Severity: warning. Group: evasion. Platforms: Splunk Enterprise Security.
 
 **Results may be cut without an error.** The rule can miss events, because Splunk drops what is over the limit without an error. It happens when the data is large, such as during an attack.
-
-### How it is found
-
-The query uses `join` or `append`, whose subsearch stops at 50,000 events or 60 seconds. It also uses this code for `transaction`, which drops events when too many groups are open (`maxopentxn`). Not reported: `appendcols` and a subsearch in a plain search filter.
-
-### How to fix
-
-Read both sets of events in one search with `OR`, and group them with `stats`.
-
-### When to ignore it
-
-The subsearch or the number of open groups is small and cannot reach the limit, such as a short list of hosts.
 
 ### Reported
 
@@ -9412,6 +9400,18 @@ One search reads both kinds of event and `stats` groups them.
 index=auth (action=failure OR action=success) | stats count(eval(action="failure")) as failures count(eval(action="success")) as successes by user
 ```
 
+### How to fix
+
+Read both sets of events in one search with `OR`, and group them with `stats`.
+
+### How it is found
+
+The query uses `join` or `append`, whose subsearch stops at 50,000 events or 60 seconds. It also uses this code for `transaction`, which drops events when too many groups are open (`maxopentxn`). Not reported: `appendcols` and a subsearch in a plain search filter.
+
+### When to ignore it
+
+The subsearch or the number of open groups is small and cannot reach the limit, such as a short list of hosts.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -9423,8 +9423,8 @@ spl_subsearch_truncation = "off"
 
 ### Sources
 
-- <https://docs.splunk.com/Documentation/Splunk/latest/Search/Aboutsubsearches>
-- <https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction>
+- [https://docs.splunk.com/Documentation/Splunk/latest/Search/Aboutsubsearches](https://docs.splunk.com/Documentation/Splunk/latest/Search/Aboutsubsearches)
+- [https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Transaction)
 
 ## spl_unknown_command
 
@@ -9433,18 +9433,6 @@ The SPL command is not in the Splunk Search Reference or a catalogued app such a
 Severity: warning. Group: reliability. Platforms: Splunk Enterprise Security.
 
 **The command is not a known one.** Splunk refuses a search with a command it does not have, so the rule does not run.
-
-### How it is found
-
-A command is not in the Splunk Search Reference or a known app such as MLTK. This is a warning, because an app on your search head can add commands. It is an error that `opentide validate` reports when the name is one edit from a known command, or when a subsearch starts with search terms (`[ index=main ]`).
-
-### How to fix
-
-Correct the spelling. Start a subsearch that searches events with `search`.
-
-### When to ignore it
-
-An app on your search head provides the command. Then lower this code to `info` in `lint.toml`.
 
 ### Reported
 
@@ -9462,6 +9450,18 @@ Every command is a known one.
 index=main sourcetype=misp | search value=evil.example | table value
 ```
 
+### How to fix
+
+Correct the spelling. Start a subsearch that searches events with `search`.
+
+### How it is found
+
+A command is not in the Splunk Search Reference or a known app such as MLTK. This is a warning, because an app on your search head can add commands. It is an error that `opentide validate` reports when the name is one edit from a known command, or when a subsearch starts with search terms (`[ index=main ]`).
+
+### When to ignore it
+
+An app on your search head provides the command. Then lower this code to `info` in `lint.toml`.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -9473,7 +9473,7 @@ spl_unknown_command = "off"
 
 ### Sources
 
-- <https://docs.splunk.com/Documentation/Splunk/latest/SearchReference>
+- [https://docs.splunk.com/Documentation/Splunk/latest/SearchReference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference)
 
 ## spl_unknown_datamodel_field
 
@@ -9482,18 +9482,6 @@ The field is not in the CIM data model the search reads.
 Severity: warning. Group: reliability. Platforms: Splunk Enterprise Security.
 
 **The field name looks misspelt.** A field that the data model does not have matches nothing, so the rule misses what it should find.
-
-### How it is found
-
-A name is very close to a field of the CIM dataset the search reads. With a `tag=` search on raw events it is a warning, for names of six characters or more. In `Dataset.field` form, or in a data model name, it is an error that `opentide validate` reports. Not reported: names far from every CIM field, and columns declared in `visibility.toml`.
-
-### How to fix
-
-Use the suggested field name.
-
-### When to ignore it
-
-Your events really have a field of this name. Declare it in the `columns` of a `splunk` log source.
 
 ### Reported
 
@@ -9510,6 +9498,18 @@ The field name is the one CIM has.
 ```spl
 tag=process tag=report process_name=cmd.exe
 ```
+
+### How to fix
+
+Use the suggested field name.
+
+### How it is found
+
+A name is very close to a field of the CIM dataset the search reads. With a `tag=` search on raw events it is a warning, for names of six characters or more. In `Dataset.field` form, or in a data model name, it is an error that `opentide validate` reports. Not reported: names far from every CIM field, and columns declared in `visibility.toml`.
+
+### When to ignore it
+
+Your events really have a field of this name. Declare it in the `columns` of a `splunk` log source.
 
 ### Change its level
 
@@ -9528,18 +9528,6 @@ Severity: warning. Group: reliability. Platforms: Splunk Enterprise Security.
 
 **The function is not a known one.** Splunk refuses a search with a function it does not have, so the rule does not run.
 
-### How it is found
-
-An `eval` or `where` calls a function that is not known. This is a warning, because a newer Splunk may have it. It is an error that `opentide validate` reports for a near miss of a known name, for a `stats` aggregate used in `eval` or `where`, and for `not(` written without a space.
-
-### How to fix
-
-Correct the name. Compute an aggregate with `stats` or `eventstats` first.
-
-### When to ignore it
-
-Your Splunk version has the function and you have run the search there.
-
 ### Reported
 
 `eval` has no function of this name.
@@ -9556,6 +9544,18 @@ index=main | eval name=basename(process) | table name
 index=main | eval name=replace(process, "^.*/", "") | table name
 ```
 
+### How to fix
+
+Correct the name. Compute an aggregate with `stats` or `eventstats` first.
+
+### How it is found
+
+An `eval` or `where` calls a function that is not known. This is a warning, because a newer Splunk may have it. It is an error that `opentide validate` reports for a near miss of a known name, for a `stats` aggregate used in `eval` or `where`, and for `not(` written without a space.
+
+### When to ignore it
+
+Your Splunk version has the function and you have run the search there.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -9567,7 +9567,7 @@ spl_unknown_function = "off"
 
 ### Sources
 
-- <https://docs.splunk.com/Documentation/Splunk/latest/SearchReference>
+- [https://docs.splunk.com/Documentation/Splunk/latest/SearchReference](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference)
 
 ## spl_wildcard
 
@@ -9576,18 +9576,6 @@ SPL: a wildcard in a base search that nothing else narrows.
 Severity: warning. Group: performance. Platforms: Splunk Enterprise Security.
 
 **A wildcard makes Splunk read everything.** Splunk cannot use its index for a term with `*` at the start or in the middle. The search reads far more events than it needs and can time out.
-
-### How it is found
-
-A base search has a bare `*`, or a term with `*` at the start or in the middle. Not reported: `*` only at the end (`fail*`), `field=*`, and a search that also names `index`, `sourcetype`, `source`, `host`, `TERM()`, `PREFIX()` or a macro (`index=*` does not count). Later stages such as `| search` are not checked.
-
-### How to fix
-
-Name the `index` and `sourcetype` in the base search, or use a wildcard only at the end of a term.
-
-### When to ignore it
-
-The events the search reads are few, so a full read is cheap.
 
 ### Reported
 
@@ -9605,6 +9593,18 @@ The index and sourcetype narrow the read.
 index=sysmon sourcetype=XmlWinEventLog CommandLine="*mimikatz*"
 ```
 
+### How to fix
+
+Name the `index` and `sourcetype` in the base search, or use a wildcard only at the end of a term.
+
+### How it is found
+
+A base search has a bare `*`, or a term with `*` at the start or in the middle. Not reported: `*` only at the end (`fail*`), `field=*`, and a search that also names `index`, `sourcetype`, `source`, `host`, `TERM()`, `PREFIX()` or a macro (`index=*` does not count). Later stages such as `| search` are not checked.
+
+### When to ignore it
+
+The events the search reads are few, so a full read is cheap.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -9616,7 +9616,7 @@ spl_wildcard = "off"
 
 ### Sources
 
-- <https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Search>
+- [https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Search](https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Search)
 
 ## splunk_frequency_uneven
 
@@ -9625,18 +9625,6 @@ Splunk: the runs are not the frequency apart.
 Severity: warning. Group: noise. Platforms: Splunk Enterprise Security.
 
 **The runs are not evenly spaced.** Some runs come sooner or later than the frequency says. With a lookback equal to the frequency, events are then searched twice or not at all.
-
-### How it is found
-
-A `frequency` does not divide its hour or day, such as `45m` or `5h`, or is more than one day. Splunk starts the count again with each hour, day or month. Not reported: a block with `cron`, a `cron_schedule` in `advanced`, and a `Real Time` rule.
-
-### How to fix
-
-Use a frequency that divides its hour or day, such as `15m`, `30m` or `6h`, or write a `cron` schedule.
-
-### When to ignore it
-
-The `lookback` is long enough to cover the longest gap, and repeated alerts are suppressed.
 
 ### Reported
 
@@ -9666,6 +9654,18 @@ splunk:
       lookback: 30m
 ```
 
+### How to fix
+
+Use a frequency that divides its hour or day, such as `15m`, `30m` or `6h`, or write a `cron` schedule.
+
+### How it is found
+
+A `frequency` does not divide its hour or day, such as `45m` or `5h`, or is more than one day. Splunk starts the count again with each hour, day or month. Not reported: a block with `cron`, a `cron_schedule` in `advanced`, and a `Real Time` rule.
+
+### When to ignore it
+
+The `lookback` is long enough to cover the longest gap, and repeated alerts are suppressed.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -9682,18 +9682,6 @@ Splunk: a real-time rule with an ordinary time never runs.
 Severity: warning. Group: reliability. Platforms: Splunk Enterprise Security.
 
 **The real-time rule never runs.** The rule is saved but never raises an alert, and nothing tells you.
-
-### How it is found
-
-A rule with `scheduling.type: Real Time` has an `earliest` or `latest` time that does not start with `rt`. Not reported: a block whose `advanced` table sets `is_scheduled`, `dispatch.earliest_time` or `dispatch.latest_time`.
-
-### How to fix
-
-Remove `earliest` and `latest` and set `lookback` for the window to watch. Or remove `type` and set a `schedule`.
-
-### When to ignore it
-
-Never. The rule does not run.
 
 ### Reported
 
@@ -9721,6 +9709,18 @@ splunk:
       lookback: 15m
 ```
 
+### How to fix
+
+Remove `earliest` and `latest` and set `lookback` for the window to watch. Or remove `type` and set a `schedule`.
+
+### How it is found
+
+A rule with `scheduling.type: Real Time` has an `earliest` or `latest` time that does not start with `rt`. Not reported: a block whose `advanced` table sets `is_scheduled`, `dispatch.earliest_time` or `dispatch.latest_time`.
+
+### When to ignore it
+
+Never. The rule does not run.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -9737,18 +9737,6 @@ A block list names itself: Falco keeps the name as a literal item, which on Sysd
 Severity: warning. Group: reliability. Platforms: Sysdig Secure.
 
 **A list that names itself.** The list's own name stays in the condition as a plain value. On Sysdig it can match a tenant list of the same name, or just that word.
-
-### How it is found
-
-An item of a block list is the name of that same list. Falco does not expand it. A list that names another list of the block is not reported.
-
-### How to fix
-
-Remove the item, or name the list you meant.
-
-### When to ignore it
-
-You want Sysdig to add the tenant's list of the same name, and that list exists.
 
 ### Reported
 
@@ -9776,6 +9764,18 @@ sysdig:
       items: [bash, zsh]
 ```
 
+### How to fix
+
+Remove the item, or name the list you meant.
+
+### How it is found
+
+An item of a block list is the name of that same list. Falco does not expand it. A list that names another list of the block is not reported.
+
+### When to ignore it
+
+You want Sysdig to add the tenant's list of the same name, and that list exists.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -9792,18 +9792,6 @@ Elastic: the technique is not in the Enterprise matrix, so deploy skips it.
 Severity: warning. Group: portability. Platforms: Elastic Security.
 
 **Technique is not sent to Elastic.** The deployed rule does not show this technique, so your ATT&CK coverage in Kibana is incomplete.
-
-### How it is found
-
-Reported when a technique of the rule, or one it gets through `detection_model`, belongs to the Mobile or Industrial (ICS) matrix. Elastic deploy sends only Enterprise techniques.
-
-### How to fix
-
-Use the matching Enterprise technique, if there is one.
-
-### When to ignore it
-
-The rule is really about a mobile or industrial system. The technique stays correct in your repository.
 
 ### Reported
 
@@ -9837,6 +9825,18 @@ configurations:
       process.name: "mimikatz.exe"
 ```
 
+### How to fix
+
+Use the matching Enterprise technique, if there is one.
+
+### How it is found
+
+Reported when a technique of the rule, or one it gets through `detection_model`, belongs to the Mobile or Industrial (ICS) matrix. Elastic deploy sends only Enterprise techniques.
+
+### When to ignore it
+
+The rule is really about a mobile or industrial system. The technique stays correct in your repository.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -9853,18 +9853,6 @@ Elastic: a threshold rule's windows overlap, so alerts repeat.
 Severity: warning. Group: noise. Platforms: Elastic Security.
 
 **Threshold counts the same events twice.** Runs overlap by more than one interval, so the same events are counted again. You get repeated alerts for one burst.
-
-### How it is found
-
-Reported for a `threshold` rule whose `scheduling.lookback` is longer than its `interval`. Elastic does not remove duplicate threshold alerts across overlapping runs. Other rule types are not reported.
-
-### How to fix
-
-Make `lookback` no longer than `interval`.
-
-### When to ignore it
-
-Repeated alerts are wanted, or an alert suppression removes them.
 
 ### Reported
 
@@ -9902,6 +9890,18 @@ elastic:
     event.outcome: "failure"
 ```
 
+### How to fix
+
+Make `lookback` no longer than `interval`.
+
+### How it is found
+
+Reported for a `threshold` rule whose `scheduling.lookback` is longer than its `interval`. Elastic does not remove duplicate threshold alerts across overlapping runs. Other rule types are not reported.
+
+### When to ignore it
+
+Repeated alerts are wanted, or an alert suppression removes them.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -9919,18 +9919,6 @@ Severity: error. Group: hygiene. Platforms: all.
 
 **The file is not valid YAML.** The object cannot be loaded. It is not indexed, checked or deployed.
 
-### How it is found
-
-An object file has a YAML syntax error, repeats a key, is not UTF-8, or does not hold one mapping of keys at the top. `opentide validate` reports it too, as an error.
-
-### How to fix
-
-Correct the file at the line and column that the message gives. Look for an unclosed bracket or quote, a tab used to indent, or wrong indentation.
-
-### When to ignore it
-
-Never. Nothing else can check a file that does not load.
-
 ### Reported
 
 The list is never closed.
@@ -9946,6 +9934,18 @@ The list is closed.
 ```yaml
 tags: [windows]
 ```
+
+### How to fix
+
+Correct the file at the line and column that the message gives. Look for an unclosed bracket or quote, a tab used to indent, or wrong indentation.
+
+### How it is found
+
+An object file has a YAML syntax error, repeats a key, is not UTF-8, or does not hold one mapping of keys at the top. `opentide validate` reports it too, as an error.
+
+### When to ignore it
+
+Never. Nothing else can check a file that does not load.
 
 ### Change its level
 
@@ -9963,18 +9963,6 @@ This YARA uses a feature newer than the YARA engine the platform's oldest agents
 Severity: warning. Group: portability. Platforms: HarfangLab.
 
 **A feature too new for some agents.** Agents with an older YARA engine do not load the rule, so those endpoints are not protected.
-
-### How it is found
-
-The rule uses a feature that YARA added after 4.2, the oldest engine of HarfangLab's agents. Examples are `~` in a hex string, `of ... at`, the `string` module and `elf.telfhash`. The message names the agents that do not load it.
-
-### How to fix
-
-Write the condition with features of YARA 4.2.
-
-### When to ignore it
-
-Every agent meant to run the rule has a new enough engine. Agent 3.7 or later runs YARA 4.5.
 
 ### Reported
 
@@ -10004,6 +9992,18 @@ rule Elf_Sections {
 }
 ```
 
+### How to fix
+
+Write the condition with features of YARA 4.2.
+
+### How it is found
+
+The rule uses a feature that YARA added after 4.2, the oldest engine of HarfangLab's agents. Examples are `~` in a hex string, `of ... at`, the `string` module and `elf.telfhash`. The message names the agents that do not load it. `opentide validate` does not fail on it.
+
+### When to ignore it
+
+Every agent meant to run the rule has a new enough engine. Agent 3.7 or later runs YARA 4.5.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -10020,18 +10020,6 @@ entrypoint is deprecated in libyara and refused by YARA-X (yara_undefined_identi
 Severity: warning. Group: portability. Platforms: HarfangLab, Bitdefender GravityZone.
 
 **The old entrypoint keyword.** Newer YARA engines do not accept `entrypoint`, so the rule stops loading.
-
-### How it is found
-
-The condition uses the `entrypoint` keyword. It also comes with an error, because opentide does not support the keyword, and `opentide validate` fails on it.
-
-### How to fix
-
-Use `pe.entry_point` or `elf.entry_point` and import that module.
-
-### When to ignore it
-
-Never. Use the module value.
 
 ### Reported
 
@@ -10064,6 +10052,18 @@ rule Packed_Entry {
 }
 ```
 
+### How to fix
+
+Use `pe.entry_point` or `elf.entry_point` and import that module.
+
+### How it is found
+
+The condition uses the `entrypoint` keyword. It also comes with an error, because opentide does not support the keyword, and `opentide validate` fails on it.
+
+### When to ignore it
+
+Never. Use the module value.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -10075,7 +10075,7 @@ yara_entrypoint_deprecated = "off"
 
 ### Sources
 
-- <https://virustotal.github.io/yara-x/>
+- [https://virustotal.github.io/yara-x/](https://virustotal.github.io/yara-x/)
 
 ## yara_meta_missing
 
@@ -10084,18 +10084,6 @@ A non-private YARA rule lacks a meta key the platform profile recommends.
 Severity: warning. Group: hygiene. Platforms: HarfangLab.
 
 **No scan context.** The agent receives the rule without being told where to scan, so it may not scan where you expect.
-
-### How it is found
-
-A rule that is not `private` has no `context` in its `meta` section. In the decomposed form, an empty `meta.context` list is the same case.
-
-### How to fix
-
-Add `context` to the `meta` section, such as `file`, `memory` or `file,memory`.
-
-### When to ignore it
-
-You have checked that the agent's default is what you want.
 
 ### Reported
 
@@ -10125,6 +10113,18 @@ rule Cmd_String {
 }
 ```
 
+### How to fix
+
+Add `context` to the `meta` section, such as `file`, `memory` or `file,memory`.
+
+### How it is found
+
+A rule that is not `private` has no `context` in its `meta` section. In the decomposed form, an empty `meta.context` list is the same case.
+
+### When to ignore it
+
+You have checked that the agent's default is what you want.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -10141,18 +10141,6 @@ The YARA module is known but not confirmed on the platform's agents.
 Severity: warning. Group: portability. Platforms: HarfangLab, Bitdefender GravityZone.
 
 **A module the agent may lack.** If the agent does not have the module, it cannot load the rule.
-
-### How it is found
-
-The rule imports a module that opentide knows but has not confirmed on the platform's agents. HarfangLab is confirmed for `pe`, `elf`, `math`, `hash`, `time`, `dotnet`, `string` and `macho`. Bitdefender is confirmed for `pe`, `elf`, `math`, `hash` and `time`.
-
-### How to fix
-
-Write the condition without that module.
-
-### When to ignore it
-
-You have deployed the rule and seen the agent load it.
 
 ### Reported
 
@@ -10182,6 +10170,18 @@ rule Many_Sections {
 }
 ```
 
+### How to fix
+
+Write the condition without that module.
+
+### How it is found
+
+The rule imports a module that opentide knows but has not confirmed on the platform's agents. HarfangLab is confirmed for `pe`, `elf`, `math`, `hash`, `time`, `dotnet`, `string` and `macho`. Bitdefender is confirmed for `pe`, `elf`, `math`, `hash` and `time`.
+
+### When to ignore it
+
+You have deployed the rule and seen the agent load it.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -10193,7 +10193,7 @@ yara_module_unconfirmed = "off"
 
 ### Sources
 
-- <https://virustotal.github.io/yara-x/>
+- [https://virustotal.github.io/yara-x/](https://virustotal.github.io/yara-x/)
 
 ## yara_slow_pattern
 
@@ -10202,18 +10202,6 @@ libyara warns that this YARA string or loop may slow scanning down.
 Severity: warning. Group: performance. Platforms: HarfangLab, Bitdefender GravityZone.
 
 **A string that scans slowly.** The scan of every file or process takes longer, which costs CPU on each endpoint.
-
-### How it is found
-
-A string has no distinctive run of 2 to 4 bytes that the engine can search for first, or a regular expression contains an unlimited `.*`, `.+` or `.{x,}`.
-
-### How to fix
-
-Make the string longer or more specific, and give a regex repeat an upper bound, such as `.{0,100}`.
-
-### When to ignore it
-
-The rule runs rarely or on few files, and no better string exists.
 
 ### Reported
 
@@ -10245,6 +10233,18 @@ rule Download_Cradle {
 }
 ```
 
+### How to fix
+
+Make the string longer or more specific, and give a regex repeat an upper bound, such as `.{0,100}`.
+
+### How it is found
+
+A string has no distinctive run of 2 to 4 bytes that the engine can search for first, or a regular expression contains an unlimited `.*`, `.+` or `.{x,}`.
+
+### When to ignore it
+
+The rule runs rarely or on few files, and no better string exists.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -10256,7 +10256,7 @@ yara_slow_pattern = "off"
 
 ### Sources
 
-- <https://virustotal.github.io/yara-x/>
+- [https://virustotal.github.io/yara-x/](https://virustotal.github.io/yara-x/)
 
 ## yara_suspicious_expression
 
@@ -10265,18 +10265,6 @@ A YARA condition is invariant, unsatisfiable or not boolean, or compares an inte
 Severity: warning. Group: reliability. Platforms: HarfangLab, Bitdefender GravityZone.
 
 **A condition that looks wrong.** Part of the condition is always true, always false, or not the test it looks like. The rule can then fire on everything or never.
-
-### How it is found
-
-Examples are a number or a text used as true or false, a comparison whose result never changes, a request for more strings than the rule has, and `0 of` where `none of` is meant.
-
-### How to fix
-
-Write a real comparison, such as `#a > 3` or `filesize < 1MB`.
-
-### When to ignore it
-
-You have checked that the expression does what you want, for example in a test rule.
 
 ### Reported
 
@@ -10308,6 +10296,18 @@ rule Encoded_PowerShell {
 }
 ```
 
+### How to fix
+
+Write a real comparison, such as `#a > 3` or `filesize < 1MB`.
+
+### How it is found
+
+Examples are a number or a text used as true or false, a comparison whose result never changes, a request for more strings than the rule has, and `0 of` where `none of` is meant.
+
+### When to ignore it
+
+You have checked that the expression does what you want, for example in a test rule.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -10319,7 +10319,7 @@ yara_suspicious_expression = "off"
 
 ### Sources
 
-- <https://virustotal.github.io/yara-x/>
+- [https://virustotal.github.io/yara-x/](https://virustotal.github.io/yara-x/)
 
 ## yaral_deprecated_field
 
@@ -10328,18 +10328,6 @@ The UDM field is deprecated.
 Severity: warning. Group: portability. Platforms: Google Security Operations.
 
 **A deprecated UDM field.** Google can stop filling a deprecated field, and the rule then stops matching.
-
-### How it is found
-
-The rule reads a field that the UDM field list marks as deprecated. The message gives Google's note, which often names the replacement.
-
-### How to fix
-
-Use the field the message names.
-
-### When to ignore it
-
-Your data still fills only the old field, and you plan the change.
 
 ### Reported
 
@@ -10373,6 +10361,18 @@ rule example {
 }
 ```
 
+### How to fix
+
+Use the field the message names.
+
+### How it is found
+
+The rule reads a field that the UDM field list marks as deprecated. The message gives Google's note, which often names the replacement.
+
+### When to ignore it
+
+Your data still fills only the old field, and you plan the change.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -10384,7 +10384,7 @@ yaral_deprecated_field = "off"
 
 ### Sources
 
-- <https://cloud.google.com/chronicle/docs/reference/udm-field-list>
+- [https://cloud.google.com/chronicle/docs/reference/udm-field-list](https://cloud.google.com/chronicle/docs/reference/udm-field-list)
 
 ## yaral_leading_wildcard_regex
 
@@ -10393,18 +10393,6 @@ The regular expression starts with `.*` without an anchor: RE2 matches anywhere 
 Severity: warning. Group: performance. Platforms: Google Security Operations.
 
 **A regex that starts with .*.** The `.*` adds matching work and finds nothing more.
-
-### How it is found
-
-A regular expression starts with `.*`, with or without flags such as `(?i)`. One that starts with `^.*` is not reported.
-
-### How to fix
-
-Remove the leading `.*`. The regex already matches anywhere in the value.
-
-### When to ignore it
-
-Never. Removing it gives the same matches.
 
 ### Reported
 
@@ -10438,6 +10426,18 @@ rule example {
 }
 ```
 
+### How to fix
+
+Remove the leading `.*`. The regex already matches anywhere in the value.
+
+### How it is found
+
+A regular expression starts with `.*`, with or without flags such as `(?i)`. One that starts with `^.*` is not reported.
+
+### When to ignore it
+
+Never. Removing it gives the same matches.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -10449,7 +10449,7 @@ yaral_leading_wildcard_regex = "off"
 
 ### Sources
 
-- <https://cloud.google.com/chronicle/docs/detection/yara-l-2-0-syntax>
+- [https://cloud.google.com/chronicle/docs/detection/yara-l-2-0-syntax](https://cloud.google.com/chronicle/docs/detection/yara-l-2-0-syntax)
 
 ## yaral_reference_list_deprecated
 
@@ -10458,18 +10458,6 @@ Reference lists are deprecated from May 2027 and migrate to data tables by July 
 Severity: warning. Group: portability. Platforms: Google Security Operations.
 
 **A deprecated reference list.** Google deprecates reference lists from May 2027, so the rule will need a change.
-
-### How it is found
-
-An `in` test reads a reference list, written `%name`. A data table column, written `%table.column`, is not reported.
-
-### How to fix
-
-Move the values into a data table and read its column.
-
-### When to ignore it
-
-You plan to move the list before May 2027.
 
 ### Reported
 
@@ -10503,6 +10491,18 @@ rule example {
 }
 ```
 
+### How to fix
+
+Move the values into a data table and read its column.
+
+### How it is found
+
+An `in` test reads a reference list, written `%name`. A data table column, written `%table.column`, is not reported.
+
+### When to ignore it
+
+You plan to move the list before May 2027.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -10514,7 +10514,7 @@ yaral_reference_list_deprecated = "off"
 
 ### Sources
 
-- <https://docs.cloud.google.com/chronicle/docs/investigation/data-tables>
+- [https://docs.cloud.google.com/chronicle/docs/investigation/data-tables](https://docs.cloud.google.com/chronicle/docs/investigation/data-tables)
 
 ## yaral_string_escape
 
@@ -10523,18 +10523,6 @@ A double-quoted string holds an escape Google does not document (only backslash,
 Severity: warning. Group: portability. Platforms: Google Security Operations.
 
 **An escape YARA-L does not know.** The text may not hold what you meant, so a path or a pattern fails to match.
-
-### How it is found
-
-A double-quoted string has a backslash followed by something other than `\`, `"`, `n`, `r` or `t`.
-
-### How to fix
-
-Double the backslash, or write a regex between back quotes.
-
-### When to ignore it
-
-Never. Writing the backslash twice says what you mean.
 
 ### Reported
 
@@ -10568,6 +10556,18 @@ rule example {
 }
 ```
 
+### How to fix
+
+Double the backslash, or write a regex between back quotes.
+
+### How it is found
+
+A double-quoted string has a backslash followed by something other than `\`, `"`, `n`, `r` or `t`.
+
+### When to ignore it
+
+Never. Writing the backslash twice says what you mean.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -10579,7 +10579,7 @@ yaral_string_escape = "off"
 
 ### Sources
 
-- <https://cloud.google.com/chronicle/docs/detection/yara-l-2-0-syntax>
+- [https://cloud.google.com/chronicle/docs/detection/yara-l-2-0-syntax](https://cloud.google.com/chronicle/docs/detection/yara-l-2-0-syntax)
 
 ## yaral_unfiltered_event
 
@@ -10588,18 +10588,6 @@ An event variable has no equality on `metadata.event_type`, `metadata.log_type` 
 Severity: warning. Group: performance. Platforms: Google Security Operations.
 
 **An event without a type filter.** The rule reads every event of the tenant for that variable, which is slow and uses quota.
-
-### How it is found
-
-An event variable has no `=` or `in` test on `metadata.event_type`, `metadata.log_type`, `metadata.product_name` or, for entities, `metadata.entity_type`. Variables that read detections are not reported.
-
-### How to fix
-
-Add an equality on the event type or log type of the events you want.
-
-### When to ignore it
-
-The rule must look at every kind of event.
 
 ### Reported
 
@@ -10632,6 +10620,18 @@ rule example {
 }
 ```
 
+### How to fix
+
+Add an equality on the event type or log type of the events you want.
+
+### How it is found
+
+An event variable has no `=` or `in` test on `metadata.event_type`, `metadata.log_type`, `metadata.product_name` or, for entities, `metadata.entity_type`. Variables that read detections are not reported.
+
+### When to ignore it
+
+The rule must look at every kind of event.
+
 ### Change its level
 
 In `.opentide/configurations/lint.toml`:
@@ -10643,4 +10643,4 @@ yaral_unfiltered_event = "off"
 
 ### Sources
 
-- <https://cloud.google.com/chronicle/docs/detection/yara-l-2-0-syntax>
+- [https://cloud.google.com/chronicle/docs/detection/yara-l-2-0-syntax](https://cloud.google.com/chronicle/docs/detection/yara-l-2-0-syntax)

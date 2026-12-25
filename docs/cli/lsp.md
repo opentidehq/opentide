@@ -173,7 +173,7 @@ A name in a condition is looked up for each tenant the rule deploys to, in this 
 - An `append = true` entry adds to a base and defines no name alone.
 - With no `tenants` on the block, every tenant with a snapshot folder counts, even one no longer configured.
 - A rule is checked only against its tenants that have a snapshot.
-- A missing macro, list or rule is [`falco_unknown_macro`](./diagnostics.md#falco_unknown_macro), [`falco_unknown_list`](./diagnostics.md#falco_unknown_list) or [`falco_unknown_rule`](./diagnostics.md#falco_unknown_rule).
+- A missing macro, list or rule is [`falco_unknown_macro`](./lint-rules.md#falco_unknown_macro), [`falco_unknown_list`](./lint-rules.md#falco_unknown_list) or [`falco_unknown_rule`](./lint-rules.md#falco_unknown_rule).
 
 In `platforms/sysdig.toml`, each tenant's `[[tenants.setup.policies]]` is checked against its own snapshot, with completion and hover on the ids. A wrong `name` is [`sysdig_policy_renamed`](./diagnostics.md#sysdig_policy_renamed). A rule that names no policy and finds none of its type is [`sysdig_policy_required`](./diagnostics.md#sysdig_policy_required).
 
@@ -284,7 +284,7 @@ Keys are added in minor releases and never removed.
 
 ### Diagnostics
 
-Each diagnostic has `range`, `severity`, `code`, `message`, `source: "opentide"` and `data: { field_path, suggestion }`. `codeDescription.href` links to the code's section of [Diagnostic codes](./diagnostics.md).
+Each diagnostic has `range`, `severity`, `code`, `message`, `source: "opentide"` and `data: { field_path, suggestion }`. `codeDescription.href` links to the lint's own page, or to the code's section of [Diagnostic codes](./diagnostics.md). Hover on a lint shows the page of [Lint rules](./lint-rules.md) as `opentide explain` prints it.
 
 The server pushes diagnostics. A client that supports pull diagnostics is pulled from instead, including `workspace/diagnostic` for files that are not open.
 

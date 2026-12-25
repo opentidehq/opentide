@@ -585,6 +585,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_lint_and_a_code_link_their_own_page() {
+        assert_eq!(
+            explain_url("kql_where_not_first"),
+            "https://opentide.org/docs/cli/lint-rules/kql_where_not_first/"
+        );
+        assert_eq!(
+            explain_url("vocab_unknown"),
+            format!("{DIAGNOSTICS_DOCS_URL}#vocab_unknown")
+        );
+    }
+
+    #[test]
     fn escapes() {
         assert_eq!(cell("<x> & *y*"), "&lt;x&gt; &amp; \\*y\\*");
         assert_eq!(cell(""), " ");

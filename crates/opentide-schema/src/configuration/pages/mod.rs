@@ -197,3 +197,210 @@ impl Evidence {
 fn counted(count: u32, noun: &str) -> String {
     format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    /// The lints whose idea is a class of the Adversarial Detection
+    /// Engineering framework: each page credits it, whenever it comes.
+    const FROM_ADE: [&str; 12] = [
+        "alternative_missing",
+        "alternative_to_review",
+        "command_text_exact_spacing",
+        "count_has_upper_bound",
+        "exclusion_attacker_controlled",
+        "exclusion_to_review",
+        "join_keys_cleaned_differently",
+        "limit_not_written",
+        "one_event_needs_two_programs",
+        "program_name_only",
+        "query_never_matches",
+        "threshold_in_fixed_bins",
+    ];
+
+    fn credits_ade(page: &LintPage) -> bool {
+        page.credit.as_deref().is_some_and(|credit| {
+            [
+                "Adversarial Detection Engineering",
+                "https://github.com/Adversarial-Detection-Engineering/",
+                "Nikolas Bielski",
+                "Daniel Koifman",
+                "MIT",
+            ]
+            .iter()
+            .all(|part| credit.contains(part))
+        })
+    }
+
+    fn example(note: &str) -> Example {
+        Example {
+            language: "kql".to_owned(),
+            text: "\nT | take 1\n".to_owned(),
+            note: note.to_owned(),
+        }
+    }
+
+    /// A page with every key, and its catalogue entry.
+    fn full() -> (LintPage, Entry) {
+        let entry = Entry {
+            level: Level::Warning,
+            ..CATALOGUE.lint("kql_where_not_first").unwrap().clone()
+        };
+        let page = LintPage {
+            code: "kql_where_not_first".to_owned(),
+            title: "A title.".to_owned(),
+            why: "Why.".to_owned(),
+            how: "How.".to_owned(),
+            fix: "Fix.".to_owned(),
+            ignore: "Ignore.".to_owned(),
+            platforms: vec!["sentinel".to_owned(), "not_a_platform".to_owned()],
+            replaces: [(
+                "kql".to_owned(),
+                vec!["old_a".to_owned(), "old_b".to_owned()],
+            )]
+            .into(),
+            sources: vec!["https://example.com/a".to_owned()],
+            credit: Some("From a class.".to_owned()),
+            finds: vec![example("Found.")],
+            accepts: vec![example("Left alone.")],
+            evidence: vec![
+                Evidence {
+                    corpus: "Rules A".to_owned(),
+                    rules: 10,
+                    hits: 1,
+                    read: Some(4),
+                    real: Some(3),
+                    note: Some("A note.".to_owned()),
+                },
+                Evidence {
+                    corpus: "Rules B".to_owned(),
+                    rules: 20,
+                    hits: 2,
+                    read: Some(0),
+                    real: Some(0),
+                    note: None,
+                },
+            ],
+        };
+        (page, entry)
+    }
+
+    #[test]
+    fn a_page_shows_every_key_it_has() {
+        let (page, entry) = full();
+        assert_eq!(
+            page.markdown(&entry),
+            format!(
+                "# kql_where_not_first\n\n{}\n\n\
+                 Severity: warning. Group: performance. Platforms: Microsoft Sentinel, not_a_platform.\n\n\
+                 **A title.** Why.\n\n\
+                 ## Reported\n\nFound.\n\n```kql\nT | take 1\n```\n\n\
+                 ## Not reported\n\nLeft alone.\n\n```kql\nT | take 1\n```\n\n\
+                 ## How to fix\n\nFix.\n\n\
+                 ## How it is found\n\nHow.\n\n\
+                 ## When to ignore it\n\nIgnore.\n\n\
+                 ## Change its level\n\nIn `.opentide/configurations/lint.toml`:\n\n\
+                 ```toml\n[codes]\nkql_where_not_first = \"off\"\n```\n\n\
+                 ## Replaces\n\n- kql: `old_a`, `old_b`\n\n\
+                 ## Measured on public rules\n\n\
+                 - Rules A: 1 finding in 10 rules. Of 4 read, 3 were real. A note.\n\
+                 - Rules B: 2 findings in 20 rules.\n\n\
+                 ## Sources\n\n- [https://example.com/a](https://example.com/a)\n\n\
+                 ## Credit\n\nFrom a class.\n",
+                opentide_core::codes::describe("kql_where_not_first").unwrap(),
+            )
+        );
+    }
+
+    #[test]
+    fn a_page_leaves_out_what_it_does_not_have() {
+        let (page, entry) = full();
+        let short = LintPage {
+            platforms: Vec::new(),
+            replaces: BTreeMap::new(),
+            sources: Vec::new(),
+            credit: None,
+            evidence: Vec::new(),
+            ..page
+        }
+        .markdown(&entry);
+        assert!(short.contains("Platforms: all."), "{short}");
+        assert!(
+            short.ends_with("kql_where_not_first = \"off\"\n```\n"),
+            "{short}"
+        );
+    }
+
+    #[test]
+    fn a_case_and_a_lint_that_is_off_say_their_level() {
+        let (page, mut entry) = full();
+        entry.summary = Some("The catalogue's sentence.".to_owned());
+        entry.level = Level::Off;
+        entry.cases = vec![super::super::lints::Case {
+            when: "the table is new".to_owned(),
+            level: Level::Info,
+            engine_note: false,
+        }];
+        let text = page.markdown(&entry);
+        assert!(text.contains("\n\nThe catalogue's sentence.\n\n"), "{text}");
+        assert!(
+            text.contains("Severity: off, or info when the table is new. Group"),
+            "{text}"
+        );
+        assert!(text.contains("kql_where_not_first = \"info\""), "{text}");
+    }
+
+    #[test]
+    fn a_page_is_found_by_its_code_and_has_an_address() {
+        assert!(all().is_sorted_by(|a, b| a.code < b.code));
+        for lint in all() {
+            assert_eq!(page(&lint.code), Some(lint));
+            assert!(markdown(&lint.code).is_some(), "{}", lint.code);
+            let entry = CATALOGUE.lint(&lint.code).unwrap();
+            assert!(!summary(entry).is_empty(), "{}", lint.code);
+        }
+        assert_eq!(
+            address("kql_where_not_first").as_deref(),
+            Some("https://opentide.org/docs/cli/lint-rules/kql_where_not_first/")
+        );
+        for code in ["", "vocab_unknown", "no_such_code"] {
+            assert_eq!(page(code), None, "{code}");
+            assert_eq!(address(code), None, "{code}");
+            assert_eq!(markdown(code), None, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_page_names_platforms_that_exist() {
+        for lint in all() {
+            for id in &lint.platforms {
+                assert!(
+                    PLATFORMS.iter().any(|platform| platform.id == id),
+                    "{}: {id}",
+                    lint.code
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_lint_from_an_ade_class_credits_the_framework() {
+        for code in FROM_ADE {
+            if let Some(page) = page(code) {
+                assert!(credits_ade(page), "{code} lost its credit");
+            }
+        }
+        let (mut page, _) = full();
+        assert!(!credits_ade(&page));
+        page.credit = Some(
+            "The [Adversarial Detection Engineering framework]\
+             (https://github.com/Adversarial-Detection-Engineering/x) \
+             by Nikolas Bielski and Daniel Koifman (MIT licence)."
+                .to_owned(),
+        );
+        assert!(credits_ade(&page));
+    }
+}

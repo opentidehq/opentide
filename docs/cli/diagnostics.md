@@ -7140,7 +7140,7 @@ kql_unknown_tabel = "error"
 
 ### How to fix
 
-Correct the name. `opentide explain` lists every code, and [the lint page](lint.md#groups) every group. `[codes]` takes the codes of every check.
+Correct the name. `opentide explain` lists every code, and [the lint page](lint-toml.md#groups) every group. `[codes]` takes the codes of every check.
 
 ## lint_unknown_key
 
@@ -7157,7 +7157,7 @@ level = "warning"
 
 ### How to fix
 
-Write one of the keys the message lists. [The configuration](lint.md#configuration) says what each one does.
+Write one of the keys the message lists. [The configuration](lint-toml.md) says what each one does.
 
 ## lint_unknown_selector
 

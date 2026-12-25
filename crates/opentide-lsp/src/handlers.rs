@@ -2021,10 +2021,7 @@ fn lint_pages(session: &Session, uri: &lsp::Uri, position: lsp::Position) -> Opt
 }
 
 /// What the editor knows of the word at a position.
-fn documentation(
-    session: &mut Session,
-    place: &lsp::TextDocumentPositionParams,
-) -> Option<String> {
+fn documentation(session: &mut Session, place: &lsp::TextDocumentPositionParams) -> Option<String> {
     let (uri, doc, offset) = at(session, place)?;
     let path = uri_to_path(uri);
     let setup = (doc.language == LanguageId::Config

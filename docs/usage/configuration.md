@@ -494,13 +494,13 @@ The CLI reads the file on each run. The editor reads it as you type, and offers 
 | A KQL name that is | Reported as |
 |--------------------|-------------|
 | Declared | Nothing |
-| A documented table you did not declare | [`kql_table_not_declared`](../cli/diagnostics.md#kql_table_not_declared) warning, once `sentinel` or Defender has a log source |
-| A near miss of a known or declared table | [`kql_table_misspelt`](../cli/diagnostics.md#kql_table_misspelt) under `sentinel`: error once it has a log source or if only the case differs, warning otherwise; [`kql_unknown_table`](../cli/diagnostics.md#kql_unknown_table) error under `microsoft_defender` |
-| Any other unknown name | [`kql_unknown_table`](../cli/diagnostics.md#kql_unknown_table): warning under `sentinel`, error under `microsoft_defender` |
+| A documented table you did not declare | [`kql_table_not_declared`](../cli/lint-rules.md#kql_table_not_declared) warning, once `sentinel` or Defender has a log source |
+| A near miss of a known or declared table | [`kql_table_misspelt`](../cli/diagnostics.md#kql_table_misspelt) under `sentinel`: error once it has a log source or if only the case differs, warning otherwise; [`kql_unknown_table`](../cli/lint-rules.md#kql_unknown_table) error under `microsoft_defender` |
+| Any other unknown name | [`kql_unknown_table`](../cli/lint-rules.md#kql_unknown_table): warning under `sentinel`, error under `microsoft_defender` |
 
 A near miss differs by one or two characters, or only in case, `_`, `-` or spaces. `_CL` tables are never treated as near misses. With nothing declared, a name that starts in lowercase is checked only if it ends in `_CL`.
 
-In Splunk and Elastic, an undeclared name is a warning: [`spl_dataset_not_declared`](../cli/diagnostics.md#spl_dataset_not_declared) or [`elastic_dataset_not_declared`](../cli/diagnostics.md#elastic_dataset_not_declared).
+In Splunk and Elastic, an undeclared name is a warning: [`spl_dataset_not_declared`](../cli/lint-rules.md#spl_dataset_not_declared) or [`elastic_dataset_not_declared`](../cli/lint-rules.md#elastic_dataset_not_declared).
 
 `opentide validate --queries warn` reports query errors as warnings while you fix them.
 
@@ -525,7 +525,7 @@ Columns on a name with `*` apply to every dataset it matches.
 - **KQL:** a near miss of a column is `kql_unknown_column`, and a wrong operator for its type is `kql_type_mismatch`. On a documented table, your columns add to or replace the known ones.
 - **Elastic:** `ecs_unknown_field` is not reported for them, and `ecs_type_mismatch` uses your type. A declared `event.category` or `event.type` gets no value check.
 - **Splunk:** columns appear in hover and completion but are not checked.
-- **Graylog:** columns of every `graylog` log source count, and [`graylog_schema_field`](../cli/diagnostics.md#graylog_schema_field) is not reported for them. Names match exactly. `text` fields are [analysed](../cli/diagnostics.md#graylog_analyzed_field), others are not, but `message` and `full_message` always are. The first declaration of a name wins.
+- **Graylog:** columns of every `graylog` log source count, and [`graylog_schema_field`](../cli/lint-rules.md#graylog_schema_field) is not reported for them. Names match exactly. `text` fields are [analysed](../cli/lint-rules.md#graylog_analyzed_field), others are not, but `message` and `full_message` always are. The first declaration of a name wins.
 
 A table declared without `columns` is known by name only.
 
@@ -585,7 +585,7 @@ Delete `indexes`, `macros`, `data_views` and `ecs`. In each signal's `data.logso
 
 ## Lint
 
-`lint.toml` tunes [`opentide lint`](../cli/lint.md#configuration).
+`lint.toml` tunes [`opentide lint`](../cli/lint.md). [Configure lints](../cli/lint-toml.md) describes every key.
 
 ```toml
 # .opentide/configurations/lint.toml
@@ -609,8 +609,8 @@ kql_join_summarize_before_project = "info"
 kql_unknown_table = "error"
 ```
 
-- Each check table takes `enabled`, `severity` and a `codes` table ([level per code](../cli/lint.md#level-per-code)), and `[[overrides]]` set levels for some objects only.
-- `style` is `slug` (default), `name` or `none`. Set it per object kind too ([file names](../cli/lint.md#filename-convention)).
+- Each check table takes `enabled`, `severity` and a `codes` table ([level per code](../cli/lint-toml.md#level-per-code)), and `[[overrides]]` set levels for some objects only.
+- `style` is `slug` (default), `name` or `none`. Set it per object kind too ([file names](../cli/lint-toml.md#filename-convention)).
 - Generated templates leave required metadata keys uncommented.
 
 The editor reports what `validate` reports. File name and metadata advice come from `lint` only.

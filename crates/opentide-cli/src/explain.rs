@@ -152,47 +152,15 @@ pub const RETIRED: &[Retired] = &[
     },
 ];
 
-/// The engine's advisories on an Elastic rule block (`ELASTIC_ADVISORY_CODES`).
-pub const ELASTIC_ADVISORY_CODES: [&str; 5] = [
-    "lookback_zero",
-    "lookback_long",
-    "threshold_lookback",
-    "risk_band",
-    "technique_not_enterprise",
-];
-
-/// The engine's advisories on a Sysdig rule block (`SYSDIG_ADVISORY_CODES`).
-pub const SYSDIG_ADVISORY_CODES: [&str; 1] = ["sysdig_list_self_reference"];
-
 /// Where an engine code is reported, for the codes whose reporter is not the
-/// one its kind implies: block advisories on a query, the Sysdig block's model
+/// one its kind implies: the Sysdig block's model
 /// constraints that `validate` names in its `schema_validation`, and since
 /// UC-2.6 the editor's share of each (`docs/cli/diagnostics.md` held them by
 /// hand until the reference was generated again).
 const ENGINE_REPORTED_BY: &[(&str, &str)] = &[
     (
-        "falco_exception",
-        "Reported by the analysis engine on the Sysdig block's `exceptions`, with the condition's findings, since Falco appends them to the condition when it loads the rule: as an error, an exception Falco would reject, by `opentide validate` (its `queries` check); as a warning, by `opentide lint` (its `queries` check). An editor running `opentide lsp start` shows both. An exception whose shape the model refuses (fields, comps and values that do not align) is `sysdig_exception_shape` instead, which `validate` names in its `schema_validation` finding: Falco's checks leave that exception to it.",
-    ),
-    (
-        "falco_unknown_rule",
-        "Reported by the analysis engine on the Sysdig block's `append_to_rule`, as a warning: `opentide lint` (its `queries` check) shows it. Since UC-2.6 an editor running `opentide lsp start` does not: it publishes what `opentide validate` reports on the object, and the block's advisories are lint's.",
-    ),
-    (
         "falco_unknown_source",
         "Reserved, and no longer reported: every source a Sysdig custom rule may name has a field catalogue (#3454). A source Sysdig does not run is `sysdig_source_unknown`, and one only Sysdig-managed policies hold is `sysdig_source_managed_only`, both from the model.",
-    ),
-    (
-        "lookback_long",
-        "Reported by the analysis engine on an Elastic rule block (elastic-1.0): `opentide lint` (its `queries` check) shows it, and `opentide validate query --platform elastic --live` checks the same settings. Since UC-2.6 an editor running `opentide lsp start` does not: it publishes what `opentide validate` reports on the object, and the block's advisories are lint's.",
-    ),
-    (
-        "lookback_zero",
-        "Reported by the analysis engine on an Elastic rule block (elastic-1.0): `opentide lint` (its `queries` check) shows it, and `opentide validate query --platform elastic --live` checks the same settings. Since UC-2.6 an editor running `opentide lsp start` does not: it publishes what `opentide validate` reports on the object, and the block's advisories are lint's.",
-    ),
-    (
-        "risk_band",
-        "Reported by the analysis engine on an Elastic rule block (elastic-1.0): `opentide lint` (its `queries` check) shows it, and `opentide validate query --platform elastic --live` checks the same settings. Since UC-2.6 an editor running `opentide lsp start` does not: it publishes what `opentide validate` reports on the object, and the block's advisories are lint's.",
     ),
     (
         "sysdig_definition_duplicate",
@@ -225,14 +193,6 @@ const ENGINE_REPORTED_BY: &[(&str, &str)] = &[
     (
         "sysdig_tuning_keys",
         "Named by `opentide validate`: the Sysdig block's model check reports a `schema_validation` finding on the object whose message lists the codes it broke (`SysdigConfig validation failed with code(s): ...`), and an editor running `opentide lsp start` shows that finding. The analysis engine reported it a second time until UC-2.6; `opentide validate` is the one authority for the block's constraints.",
-    ),
-    (
-        "technique_not_enterprise",
-        "Reported by the analysis engine on an Elastic rule block (elastic-1.0): `opentide lint` (its `queries` check) shows it, and `opentide validate query --platform elastic --live` checks the same settings. Since UC-2.6 an editor running `opentide lsp start` does not: it publishes what `opentide validate` reports on the object, and the block's advisories are lint's.",
-    ),
-    (
-        "threshold_lookback",
-        "Reported by the analysis engine on an Elastic rule block (elastic-1.0): `opentide lint` (its `queries` check) shows it, and `opentide validate query --platform elastic --live` checks the same settings. Since UC-2.6 an editor running `opentide lsp start` does not: it publishes what `opentide validate` reports on the object, and the block's advisories are lint's.",
     ),
 ];
 
@@ -303,47 +263,16 @@ pub fn all() -> Vec<Page> {
     codes().into_iter().filter_map(page).collect()
 }
 
-/// Where a query code is reported. A code the engine only ever warns about
-/// (opentide-yara's `WARNING_CODES`, #1015) never fails `opentide validate`.
-fn query_reported_by(code: &str, article: &str, language: &str) -> String {
-    if code == opentide_core::codes::YARA_ENTRYPOINT_DEPRECATED {
-        // The one warning that comes with an error: YARA-X refuses
-        // `entrypoint` (#1225).
-        return format!(
-            "Reported by the analysis engine in {article} {language} query, at the place in \
-             the query, as a warning that names the replacement, together with the error \
-             `yara_undefined_identifier` at the same place: YARA-X refuses `entrypoint`, so \
-             `opentide validate` (its `queries` check) and `opentide validate query` fail on \
-             the rule; `opentide lint` (its `queries` check) and an editor running `opentide \
-             lsp start` show both."
-        );
-    }
-    if opentide_yara::always_warning(code) {
-        format!(
-            "Reported by the analysis engine in {article} {language} query, at the place in \
-             the query, always as a warning: the platform takes the rule, so `opentide \
-             validate` does not fail on it, and `opentide lint` (its `queries` check) and an \
-             editor running `opentide lsp start` show it."
-        )
-    } else {
-        format!(
-            "Reported by the analysis engine in {article} {language} query, at the place in \
-             the query: as an error, a query the platform would reject, by `opentide \
-             validate` (its `queries` check) and `opentide validate query`; as a warning or \
-             a note, style, by `opentide lint` (its `queries` check). An editor running \
-             `opentide lsp start` shows both."
-        )
-    }
-}
-
-/// The example command of a query code's page: `lint` shows a warning-only
-/// code, `validate query` any other.
-fn query_example(code: &str) -> &'static str {
-    if opentide_yara::always_warning(code) {
-        "opentide lint --check queries"
-    } else {
-        "opentide validate query"
-    }
+/// Where a query code is reported. One the engine only ever warns about is a
+/// lint, and has a lint's page.
+fn query_reported_by(article: &str, language: &str) -> String {
+    format!(
+        "Reported by the analysis engine in {article} {language} query, at the place in \
+         the query: as an error, a query the platform would reject, by `opentide \
+         validate` (its `queries` check) and `opentide validate query`; as a warning or \
+         a note, style, by `opentide lint` (its `queries` check). An editor running \
+         `opentide lsp start` shows both."
+    )
 }
 
 /// A page for an analysis-engine code, from the engine's sentence.
@@ -357,38 +286,14 @@ fn engine_page(code: &str) -> Option<Page> {
                 "a"
             };
             (
-                query_reported_by(code, article, language),
-                query_example(code),
+                query_reported_by(article, language),
+                "opentide validate query",
                 format!(
                     "Change the query where the frame points, then run `opentide validate query` \
                  (`--file` for one rule or query file) or `opentide lint --check queries` \
                  again. The [{language} reference]({url}) describes the syntax and the \
                  commands the engine checks against."
                 ),
-            )
-        } else if ELASTIC_ADVISORY_CODES.contains(&code) {
-            (
-                "Reported by the analysis engine on an Elastic rule block (elastic-1.0): \
-             `opentide lint` (its `queries` check) and an editor running `opentide lsp start` \
-             show it, and `opentide validate query --platform elastic --live` checks the same \
-             settings."
-                    .to_owned(),
-                "opentide lint --check queries",
-                "Change the block's setting the frame points at, then run \
-             `opentide lint --check queries` again."
-                    .to_owned(),
-            )
-        } else if SYSDIG_ADVISORY_CODES.contains(&code) {
-            (
-                "Reported by the analysis engine on a Sysdig rule block (sysdig-1.0): \
-             `opentide lint` (its `queries` check) and an editor running `opentide lsp start` \
-             show it. It is an advisory: Falco loads the rule, and `opentide validate` does \
-             not fail on it."
-                    .to_owned(),
-                "opentide lint --check queries",
-                "Change the block's macros or lists where the frame points, then run \
-             `opentide lint --check queries` again."
-                    .to_owned(),
             )
         } else {
             (
@@ -497,6 +402,7 @@ const LINTS_HEAD: &[&str] = &[
 /// `docs/cli/lint-rules.md`: a table of the lints this version reports, then
 /// the page of each. opentide.org gives each its own address
 /// ([`lint_pages::address`]). `cargo xtask codegen` writes it.
+// unproved(no-promise): the layout of a page; its tests hold which lints it has
 pub fn lints_markdown() -> String {
     let mut lines: Vec<String> = LINTS_HEAD.iter().map(|line| (*line).to_owned()).collect();
     let mut shown: Vec<Page> = Vec::new();
@@ -509,7 +415,11 @@ pub fn lints_markdown() -> String {
             "| [`{code}`](#{code}) | {} | {} | {} | {} |",
             entry.group,
             entry.level.name(),
-            if platforms.is_empty() { "All" } else { &platforms },
+            if platforms.is_empty() {
+                "All"
+            } else {
+                &platforms
+            },
             mdx_prose(&page.summary).replace('|', "\\|"),
             code = lint.code,
         ));
@@ -712,6 +622,40 @@ mod tests {
         assert_eq!(here, there);
     }
 
+    /// A lint is on the page of the lints and a code on the codes', never both,
+    /// and `explain` prints the text every host shows.
+    #[test]
+    fn a_lint_and_a_code_each_have_one_reference() {
+        let (lints, codes) = (lints_markdown(), reference_markdown());
+        for lint in lint_pages::all() {
+            let heading = format!("\n## {}\n", lint.code);
+            assert_eq!(lints.matches(&heading).count(), 1, "{}", lint.code);
+            assert!(!codes.contains(&heading), "{}", lint.code);
+            assert_eq!(
+                page(&lint.code.to_uppercase()).unwrap().markdown,
+                lint_pages::markdown(&lint.code).unwrap()
+            );
+        }
+        assert!(codes.contains("\n## vocab_unknown\n"));
+        assert!(!lints.contains("\n## vocab_unknown\n"));
+        assert!(
+            lints.contains(
+                "| [`kql_where_not_first`](#kql_where_not_first) | performance | warning \
+                 | Microsoft Sentinel, Microsoft Defender | "
+            ),
+            "{lints}"
+        );
+        assert!(
+            lints.contains(
+                "| [`filename_mismatch`](#filename_mismatch) | hygiene | warning | All | "
+            ),
+            "{lints}"
+        );
+        for credit in ["Nikolas Bielski", "Daniel Koifman", "MIT licence"] {
+            assert!(lints.contains(credit), "{credit}");
+        }
+    }
+
     #[test]
     fn a_file_page_wins_and_summarises_its_first_paragraph() {
         let page = page("VOCAB_UNKNOWN").unwrap();
@@ -747,7 +691,7 @@ mod tests {
 
     #[test]
     fn engine_and_retired_codes_have_pages() {
-        let kql = page("kql_unknown_table").unwrap();
+        let kql = page("kql_unknown_column").unwrap();
         assert!(kql.markdown.contains("in a KQL query"), "{}", kql.markdown);
         assert!(
             kql.markdown
@@ -773,7 +717,7 @@ mod tests {
         let live = page("recommended_field_missing").unwrap();
         assert!(!live.retired);
         assert!(
-            live.markdown.contains("Severity: note."),
+            live.markdown.contains("Severity: info."),
             "{}",
             live.markdown
         );
@@ -925,15 +869,23 @@ mod tests {
     #[test]
     fn the_reference_holds_every_page_its_headings_one_level_down() {
         let reference = reference_markdown();
+        let lints = lints_markdown();
         assert!(reference.starts_with("---\ntitle: Diagnostic codes\n"));
+        assert!(lints.starts_with("---\ntitle: Lint rules\n"));
+        assert!(lints.ends_with('\n') && !lints.ends_with("\n\n"));
         assert!(reference.ends_with('\n') && !reference.ends_with("\n\n"));
         for code in codes() {
+            let holder = if lint_pages::page(code).is_some() {
+                &lints
+            } else {
+                &reference
+            };
             assert!(
-                reference.contains(&format!("\n## {code}\n")),
+                holder.contains(&format!("\n## {code}\n")),
                 "{code}: no section"
             );
             assert!(
-                reference.contains(&format!("| [`{code}`](#{code}) | ")),
+                holder.contains(&format!("| [`{code}`](#{code}) | ")),
                 "{code}: no row"
             );
         }
@@ -951,26 +903,10 @@ mod tests {
     /// HarfangLab block's (0.28.1's files).
     #[test]
     fn a_warning_only_yara_code_is_not_described_as_an_error() {
-        for code in [
-            "yara_module_unconfirmed",
-            "yara_slow_pattern",
-            "yara_suspicious_expression",
-        ] {
-            assert!(opentide_yara::always_warning(code), "{code}");
+        for code in opentide_yara::WARNING_CODES {
             let page = page(code).unwrap_or_else(|| panic!("{code}: no page"));
-            assert!(page.markdown.contains("in a YARA rule query"), "{code}");
-            assert!(page.markdown.contains("always as a warning"), "{code}");
-            assert!(
-                page.markdown
-                    .contains("`opentide validate` does not fail on it"),
-                "{code}"
-            );
-            assert!(!page.markdown.contains("as an error"), "{code}");
-            assert!(
-                page.markdown
-                    .contains("```bash\nopentide lint --check queries\n```"),
-                "{code}"
-            );
+            assert!(page.markdown.contains("\nSeverity: warning"), "{code}");
+            assert!(!page.markdown.contains("as an error, a query"), "{code}");
         }
     }
 
@@ -988,7 +924,6 @@ mod tests {
                 .contains("`opentide validate` does not fail on it")
         );
         assert!(!page.markdown.contains("as an error"));
-        assert!(page.markdown.contains("`opentide lint --check queries`"));
     }
 
     /// `entrypoint` is a warning that names the replacement, but YARA-X
@@ -997,9 +932,8 @@ mod tests {
     #[test]
     fn the_entrypoint_page_names_the_error_that_comes_with_it() {
         let page = page("yara_entrypoint_deprecated").expect("a page");
-        assert!(page.markdown.contains("`yara_undefined_identifier`"));
-        assert!(page.markdown.contains("fail on"));
-        assert!(!page.markdown.contains("does not fail on it"));
+        assert!(page.markdown.contains("comes with an error"));
+        assert!(page.markdown.contains("`opentide validate` fails on it"));
     }
 
     #[test]

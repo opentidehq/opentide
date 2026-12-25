@@ -32,15 +32,15 @@ mod annotate;
 mod document;
 #[path = "src/vocab/error.rs"]
 mod error;
-#[path = "src/configuration/pages/model.rs"]
-#[expect(dead_code, reason = "the build script reads a page to store it")]
-mod lint_page;
 #[path = "src/generate/json.rs"]
 #[expect(
     dead_code,
     reason = "the build script reads only the Markdown clean-up"
 )]
 mod json;
+#[path = "src/configuration/pages/model.rs"]
+#[expect(dead_code, reason = "the build script reads a page to store it")]
+mod lint_page;
 #[path = "src/vocab/offer.rs"]
 mod offer;
 #[path = "src/vocab/version.rs"]

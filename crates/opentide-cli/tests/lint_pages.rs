@@ -231,7 +231,11 @@ fn codes(example: &Example, platform: &Platform) -> (BTreeSet<String>, BTreeSet<
     for finding in linted.json()["findings"].as_array().unwrap() {
         found.insert(finding["code"].as_str().unwrap().to_owned());
     }
-    for finding in checked.json()["diagnostics"].as_array().into_iter().flatten() {
+    for finding in checked.json()["diagnostics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
         if finding["severity"] == Value::from("error") {
             errors.insert(finding["code"].as_str().unwrap().to_owned());
         }

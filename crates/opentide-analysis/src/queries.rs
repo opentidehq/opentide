@@ -2110,7 +2110,7 @@ mod tests {
         );
         assert_eq!(
             engine_help("kql_table_not_declared", None),
-            "opentide explain kql_table_not_declared describes it"
+            "https://opentide.org/docs/cli/lint-rules/kql_table_not_declared/"
         );
         assert_eq!(
             engine_help("sysdig_list_self_reference", None),

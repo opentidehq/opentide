@@ -1,6 +1,14 @@
 ---
 title: opentide lint
 description: Keep your catalogue tidy with checks for file names, metadata, placeholders and query style.
+moved:
+  level-per-code: /docs/cli/lint-toml/#level-per-code
+  groups: /docs/cli/lint-toml/#groups
+  levels-for-some-objects: /docs/cli/lint-toml/#levels-for-some-objects
+  see-what-applies: /docs/cli/lint-toml/#see-what-applies
+  filename-convention: /docs/cli/lint-toml/#filename-convention
+  a-convention-per-object-kind: /docs/cli/lint-toml/#a-convention-per-object-kind
+  templates-follow-required: /docs/cli/lint-toml/#templates-follow-required
 ---
 
 # opentide lint
@@ -40,11 +48,11 @@ Advisories and notes never fail the run.
 
 ## Checks
 
-All five run by default, unless [`lint.toml`](#configuration) turns one off.
+All five run by default, unless [`lint.toml`](./lint-toml.md) turns one off.
 
 | `--check` | What it reports | Fixed by `--fix` |
 |-----------|-----------------|:----------------:|
-| `filenames` | A file name that does not match the object's name ([convention](#filename-convention)) | yes |
+| `filenames` | A file name that does not match the object's name ([convention](./lint-toml.md#filename-convention)) | yes |
 | `metadata` | A missing required `metadata` key (note), or `reviewed` before `modified` (warning) | |
 | `recommended` | A missing recommended field: a rule's `configurations` and `response` (note) | |
 | `placeholders` | A value [`opentide new`](./new.md) filled in and you have not replaced | |
@@ -63,7 +71,7 @@ Only files directly in `objects/threats/`, `objects/objectives/` and `objects/ru
 | `--file <path>` | Lint one object file or [query file](#query-files). Repeatable. Not with `--changed` |
 | `--fix` | Rename files safely. Running it twice changes nothing more |
 | `--strict` | Exit `1` if an error or warning is left |
-| `--plan <path>` | Lint nothing: print [the level of each lint](#see-what-applies) on one object |
+| `--plan <path>` | Lint nothing: print [the level of each lint](./lint-toml.md#see-what-applies) on one object |
 | `--format <name>` | `text` (default), `sarif` or `codequality` |
 | `--output <file>` | Write the report to a file. Required with `--json`; needs `sarif` or `codequality` |
 
@@ -134,7 +142,7 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
 | Key | Value |
 |-----|-------|
 | `check` | The check's name |
-| `group` | The code's [group](#groups) |
+| `group` | The code's [group](./lint-toml.md#groups) |
 | `severity` | `error`, `warning`, `advisory` or `info` |
 | `level_from` | The setting its level comes from, such as `default` or `[codes] evasion` |
 | `path` | File, relative to the workspace |
@@ -143,7 +151,7 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
 | `field_path` | The key concerned, or `[]` |
 | `line`, `column`, `end_line`, `end_column` | One-based span, `end_column` exclusive. `null` if unknown |
 | `yaml_line` | Zero-based line, or `null` for the whole file |
-| `help` | What to do, or `null` |
+| `help` | What to do, then the address of the lint's [page](./lint-rules.md). `null` for a renamed file |
 | `fix` | Always `null`: `--fix` renames files instead |
 | `explain` | The `opentide explain` command |
 | `assumes` | What the finding takes for granted, if anything |
@@ -173,207 +181,9 @@ To fail CI on a missing author, raise `metadata`'s `severity` to `warning` or `e
 
 ## Configuration
 
-Override the defaults in `.opentide/configurations/lint.toml`. Only the keys you set change. These are the defaults:
+[`lint.toml`](./lint-toml.md) sets the level of each lint, turns lints off, and holds the file name convention and the required metadata. An [allow comment](./lint-toml.md#allow-one-finding) drops one finding in one file.
 
-```toml
-# Bundled defaults
-[filenames]
-enabled = true
-style = "slug"
-
-[metadata]
-enabled = true
-required = ["author", "organisation"]
-
-[recommended]
-enabled = true
-
-[placeholders]
-enabled = true
-
-[queries]
-enabled = true
-```
-
-| Key | Tables | What it sets |
-|-----|--------|--------------|
-| `enabled` | Every check | `false` skips the check, unless `--check` names it |
-| `severity` | Every check | `error`, `warning`, `advisory` or `info` for all its findings |
-| `codes` | `[codes]`, `[<check>.codes]` | A [level per code](#level-per-code) or group |
-| `max_runtime` | `[queries]` | A duration such as `"60s"`. No check reads it yet |
-| `overrides` | `[[overrides]]` | [Levels for some objects only](#levels-for-some-objects) |
-| `style`, `pattern` | `[filenames]` | The [filename convention](#filename-convention) |
-| `style`, `pattern` | `[filenames.<kind>]` | A [convention for one kind](#a-convention-per-object-kind) |
-| `required` | `[metadata]` | The `metadata` keys every object must fill |
-
-- `required` replaces the default list. `[]` asks for no key.
-- It takes `uuid`, `schema`, `version`, `created`, `modified`, `tlp`, `author`, `contributors`, `organisation` and `reviewed`.
-- A key is missing when absent, `null`, blank or an empty list. `organisation` needs a `name`.
-- Each object is asked only for keys its schema accepts, so `reviewed` applies to `rule::1.1` only.
-- Turning `filenames` off also drops the unreadable-file and missing-`name` findings.
-- `[rules]` and `[tests]` take the same keys. No lint is under them yet.
-- The editor and the MCP server give each finding the level `lint` gives it.
-
-For example, to require only authors and treat a missing one as an error:
-
-```toml title=".opentide/configurations/lint.toml"
-[metadata]
-required = ["author"]
-severity = "error"
-```
-
-A wrong value or a misspelt key stops the run with exit `2` and names it. This sample is illustrative:
-
-```text illustrative
-error: lint.toml [metadata].required: unknown metadata field(s) "owner". Known fields: uuid, schema, version, created, modified, tlp, author, contributors, organisation, reviewed
-```
-
-### Level per code
-
-`severity` moves a whole check. `[codes]` moves one code, or a group of them, and leaves the others:
-
-```toml title=".opentide/configurations/lint.toml"
-[codes]
-# Every lint of the group
-performance = "advisory"
-# Raised: --strict fails on it
-kql_unknown_table = "error"
-# Dropped
-kql_wildcard_table = "off"
-```
-
-| Level | `--strict` fails | In the editor |
-|-------|:----------------:|---------------|
-| `error` | yes | Error |
-| `warning` | yes | Warning |
-| `advisory` | | Information |
-| `info` | | Hint |
-| `off` | | Nothing |
-
-- A code wins over its group, and both win over the check's `severity`.
-- `[queries.codes]` and the other `[<check>.codes]` tables still work, for codes of that check only. One file sets a code in one place.
-- A code that does not exist is refused with a suggestion.
-- `off` hides the finding and drops it from counts. `filename_mismatch = "off"` also stops `--fix` renaming.
-- A code that only `validate` reports is accepted with a warning and changes nothing. `validate` does not read these levels: a query error stays an error.
-- Retired codes, such as `filename_slug` and `missing_author`, are accepted, do nothing, and warn with their replacement.
-
-#### Groups
-
-| Group | Asks |
-|-------|------|
-| `reliability` | Can the rule fire, on every event it should? |
-| `evasion` | Could an attacker slip past it? |
-| `performance` | Does it do more work than it needs? |
-| `noise` | Does it match more than its author meant? |
-| `triage` | Does the alert help whoever gets it? |
-| `tests` | Does the rule have tests? |
-| `hygiene` | Is the file complete, current and in its place? |
-| `portability` | Will it still mean the same elsewhere, or after an upgrade? |
-
-### Levels for some objects
-
-An `[[overrides]]` entry sets levels for the objects its `conditions` describe:
-
-```toml title=".opentide/configurations/lint.toml"
-[[overrides]]
-name = "drafts"
-conditions = { status = ["DEVELOPMENT"] }
-codes = { performance = "off" }
-
-[[overrides]]
-name = "severe-in-production"
-conditions = { severity = ["High", "Critical"], status = ["PRODUCTION"] }
-codes = { evasion = "error" }
-```
-
-- Every key of `conditions` must match, and one value of its list is enough: `kinds`, `paths`, `objective_priority`, `platforms`, `tenants`, `severity`, `status`, `flags` and `uses`.
-- A finding in one platform block is judged by that block. A finding on the whole object needs one block that meets every condition.
-- A path pattern starts at the workspace root. `*` stays in one folder, `**` crosses folders, and a bracket is a bracket.
-- When several entries match, the last one that sets the code decides.
-- An entry in your file replaces the one of the same `name` in a shared configuration folder.
-- `uses` matches nothing yet: opentide does not read what a query does. `lint --verbose` says so.
-- `allow = false` marks a level nobody may lift in the object's own file.
-
-### See what applies
-
-`--plan` prints each lint that can report something on one object, its level, and the setting that decided:
-
-```text illustrative
-Encoded PowerShell on sentinel (High, PRODUCTION)
-  kql_unknown_table                  error     [codes] kql_unknown_table
-  kql_join_summarize_before_project  advisory  [codes] performance
-  filename_mismatch                  warning   default
-```
-
-A rule gets a list for each of its platform blocks. `--json` has the same under `blocks`.
-
-### Filename convention
-
-`style` chooses the file name (without `.yaml` or `.yml`) that `lint` expects from the object's `name`:
-
-| `style` | Expected for `Secrets read with a stolen cloud key` | On a mismatch |
-|---------|--------------------------------|---------------|
-| `slug` (default) | `secrets-read-with-a-stolen-cloud-key` | `filename_mismatch`, fixed by `--fix` |
-| `name` | `Secrets read with a stolen cloud key` | `filename_mismatch`, fixed by `--fix` |
-| `none` | Anything | Nothing |
-
-`pattern` is an optional regular expression the whole name must match (Python's `re.fullmatch`). It combines with `style`:
-
-```toml title=".opentide/configurations/lint.toml"
-[filenames]
-style = "name"
-pattern = '^\[(SEN|XDR)\]\[[^\]]+\].+\[[^\]]+\]$'
-```
-
-A name that misses the pattern is `filename_pattern`, which `--fix` cannot repair. The finding's help shows the pattern.
-
-`--fix` appends `-{uuid[:8]}` when another object already has the expected name, ignoring case.
-
-<details>
-<summary>Characters, reserved names and debug files</summary>
-
-- `slug` keeps letters and digits in lower case and turns other runs into `-`.
-- `name` removes `< > : " / \ | ? *`, control characters, and leading or trailing spaces and dots. Case counts.
-- A name with nothing left, such as `???`, is not compared.
-- A Windows device name such as `CON`, `NUL` or `COM1` gets a `_` in front: `_con` or `_CON`.
-- A debug fixture (`*.debug.yaml`) is linted without `.debug`, which `--fix` keeps. It never collides with the object it copies.
-
-</details>
-
-#### A convention per object kind
-
-`[filenames.threats]`, `[filenames.objectives]` and `[filenames.rules]` override `style` and `pattern` for one folder. Unset keys come from `[filenames]`.
-
-```toml title=".opentide/configurations/lint.toml"
-[filenames]
-style = "slug"
-
-[filenames.rules]
-style = "name"
-# The whole name must match, so a prefix ends in .+
-pattern = '^\[(SEN|XDR)\]\[.+'
-```
-
-These tables take only `style` and `pattern`. Another kind, such as `[filenames.hunts]`, exits `2`.
-
-[`generate docs`](./generate.md) always names pages `slugify(name)`, whatever your `style`. [`opentide new`](./new.md) names new files by your `style` (`none` keeps the slug).
-
-### Templates follow `required`
-
-[`opentide generate templates`](./generate.md) writes each `required` key uncommented in templates and snippets. Regenerate them after changing `required`. With the defaults:
-
-```yaml
-  author:
-  #contributors:
-    #-
-  organisation:
-    uuid:
-    name:
-```
-
-Fill in the keys. An empty `organisation` fails `validate`, which needs its `uuid` and `name`.
-
-### Placeholders
+## Placeholders
 
 `opentide new` fills required values with stand-ins so the file is valid at once. Each such line ends in `# opentide:placeholder`, and `lint` warns until you replace the value and delete the comment.
 
@@ -390,7 +200,7 @@ warning[placeholder]: mitre_attack[0] holds a placeholder value written by opent
 
 The commit hook (`validate --strict --allow-empty`) lets a draft through. The CI pipeline also runs `lint --strict`, which does not. Until you replace it, a placeholder is exported like a real choice, such as in the ATT&CK coverage layer.
 
-### Queries
+## Queries
 
 The `queries` check reports query styles that would deploy but work badly: slow shapes (`kql_where_not_first`, `spl_wildcard`), deprecated commands, or Elastic settings that miss events (`lookback_zero`, `risk_band`). Queries a platform would reject are [`validate`](./validate.md#queries)'s job.
 
@@ -402,7 +212,7 @@ warning[kql_where_not_first]: `where` is not the first operator after the table 
 33 │       | where Account != ""
    │         ━━━━━━━━━━━━━━━━━━━
    │
-   ╰─ help: the KQL reference: https://learn.microsoft.com/kusto/query/
+   ╰─ help: https://opentide.org/docs/cli/lint-rules/kql_where_not_first/
 ```
 
 A placeholder query is left to the `placeholders` check. If the query checker cannot load, `lint` exits `1` with `engine_unavailable`.
@@ -412,4 +222,6 @@ A placeholder query is left to the `placeholders` check. If the query checker ca
 - [`opentide validate`](./validate.md)
 - [`opentide new`](./new.md)
 - [Configuration](../usage/configuration.md)
+- [Configure lints](./lint-toml.md)
+- [Lint rules](./lint-rules.md)
 - [Diagnostic codes](./diagnostics.md)

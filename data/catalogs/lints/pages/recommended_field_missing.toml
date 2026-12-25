@@ -3,7 +3,7 @@ title = 'A recommended field is missing'
 why = 'A rule without `configurations` deploys nowhere, and without `response` the analyst gets no guidance.'
 how = 'A rule has no `configurations` or no `response` key. Both are optional for `opentide validate`. It is a note and fails no run.'
 fix = 'Add `configurations` with a block per platform, and `response` with the alert guidance.'
-ignore = 'The rule is still a draft.'
+ignore = 'The rule is still a draft. To drop the check, set `enabled = false` under `[recommended]` in `lint.toml`.'
 
 [[finds]]
 language = "yaml"

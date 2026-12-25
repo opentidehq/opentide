@@ -1,7 +1,7 @@
 code = "metadata_recommended"
 title = 'Author or organisation is missing'
 why = 'Nobody can tell whom to ask about this object.'
-how = 'A key that `[metadata] required` lists in `lint.toml` is missing or empty. By default these are `author` and `organisation`. Not reported: keys that the schema of the object does not accept. It is a note and fails no run.'
+how = 'A key that `[metadata] required` lists in `lint.toml` is missing or empty. By default these are `author` and `organisation`. Not reported: keys that the schema of the object does not accept. It is a note: it fails no run, and prints only with `--verbose`.'
 fix = 'Add the missing keys under `metadata`.'
 ignore = 'Your catalogue does not track these keys. Then set `required = []` in `lint.toml`.'
 

@@ -554,6 +554,31 @@ mod tests {
         }
     }
 
+    /// SARIF has no `advisory` and no `info`: a lint of either is a `note`.
+    #[test]
+    fn a_rules_level_is_one_of_sarifs() {
+        for (severity, level) in [
+            ("error", "error"),
+            ("warning, or info when it is new", "warning"),
+            ("advisory", "note"),
+            ("info", "note"),
+            ("note", "note"),
+        ] {
+            let rule = sarif_rule(&RulePage {
+                code: "a_code".to_owned(),
+                retired: false,
+                summary: Some("A summary.".to_owned()),
+                markdown: Some(format!("# a_code\n\nSeverity: {severity}.\n")),
+            });
+            let text = crate::json::document_text(&rule, false);
+            assert!(
+                text.replace(' ', "")
+                    .contains(&format!("\"level\":\"{level}\"")),
+                "{severity}: {text}"
+            );
+        }
+    }
+
     #[test]
     fn rules_and_names() {
         assert_eq!(rule_name("vocab_unknown"), "VocabUnknown");

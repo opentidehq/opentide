@@ -416,7 +416,10 @@ impl std::fmt::Debug for LintOptions<'_> {
 }
 
 /// What to do about a finding of `code`, and the address of the lint's page,
-/// which its `help` holds (`specs/linting.md`, "Pages").
+/// which the `help` of the JSON finding holds (`specs/linting.md`, "Pages").
+/// The text for a person shows what to do alone: `opentide explain` is a
+/// command away, and an address under each finding is noise.
+// unproved(no-promise): the wording of a line for a person
 fn with_address(code: &str, help: Option<String>) -> Option<String> {
     let Some(address) = pages::address(code) else {
         return help;
@@ -524,7 +527,10 @@ impl LintFinding {
         {
             uuid.clone_into(&mut diagnostic.object_uuid);
         }
-        diagnostic.help = with_address(&diagnostic.code, diagnostic.help.take());
+        diagnostic.help = diagnostic
+            .help
+            .take()
+            .or_else(|| pages::address(&diagnostic.code));
         let entry = LintEntry {
             check: LintCheck::Queries,
             severity: diagnostic.severity.as_str().to_owned(),
@@ -545,7 +551,7 @@ impl LintFinding {
             column: diagnostic.column,
             end_line: diagnostic.end_line,
             end_column: diagnostic.end_column,
-            help: diagnostic.help.clone(),
+            help: with_address(&diagnostic.code, diagnostic.help.clone()),
             fix: diagnostic.fix.clone(),
             explain: diagnostic.explain(),
         };
@@ -2123,6 +2129,12 @@ impl Draft {
     fn finish(self, root: &Path, sources: &mut Sources<'_>) -> LintFinding {
         let diagnostic = self.diagnostic(root, sources);
         let check = check_of(self.code);
+        // A renamed file asks for nothing more.
+        let help = if self.fixed() {
+            None
+        } else {
+            with_address(self.code, diagnostic.help.clone())
+        };
         let entry = LintEntry {
             check,
             severity: diagnostic.severity.as_str().to_owned(),
@@ -2139,7 +2151,7 @@ impl Draft {
             column: self.column.or(diagnostic.column),
             end_line: diagnostic.end_line,
             end_column: diagnostic.end_column,
-            help: diagnostic.help.clone(),
+            help,
             fix: diagnostic.fix.clone(),
             explain: diagnostic.explain(),
         };
@@ -2218,7 +2230,11 @@ impl Draft {
         diagnostic.column = column;
         diagnostic.end_line = end_line.filter(|end| Some(*end) != line).or(line);
         diagnostic.end_column = end_column;
-        diagnostic.help = with_address(self.code, help);
+        diagnostic.help = if self.fixed() {
+            help
+        } else {
+            help.or_else(|| pages::address(self.code))
+        };
         diagnostic.notes = notes;
         diagnostic
     }
@@ -3041,6 +3057,30 @@ mod multi_byte_tests {
                 (8, "value".to_owned(), 3, 12),
                 (9, "value".to_owned(), 1, 2),
             ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::*;
+
+    #[test]
+    fn help_holds_the_address_of_the_lints_page_once() {
+        let address = "https://opentide.org/docs/cli/lint-rules/filename_mismatch/";
+        let of = |help: Option<&str>| with_address("filename_mismatch", help.map(str::to_owned));
+        assert_eq!(of(None).as_deref(), Some(address));
+        assert_eq!(of(Some("")).as_deref(), Some(address));
+        assert_eq!(of(Some(address)).as_deref(), Some(address));
+        assert_eq!(
+            of(Some("rename it")),
+            Some(format!("rename it ({address})"))
+        );
+        // A code without a page of its own keeps the help it had.
+        assert_eq!(with_address("vocab_unknown", None), None);
+        assert_eq!(
+            with_address("vocab_unknown", Some("fix it".to_owned())).as_deref(),
+            Some("fix it")
         );
     }
 }
