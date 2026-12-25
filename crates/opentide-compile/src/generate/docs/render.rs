@@ -14,6 +14,7 @@
 //! sections, the threat landscape, the deployment status and the coverage
 //! by kill-chain phase and ATT&CK tactic.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use super::Settings;
@@ -727,7 +728,13 @@ impl Pages<'_, '_> {
                 let deployment = deployments
                     .iter()
                     .find(|deployment| deployment.platform == *platform);
-                platform_section(platform, json, written.as_ref(), deployment)
+                platform_section(
+                    platform,
+                    json,
+                    written.as_ref(),
+                    deployment,
+                    self.deployment.tenant_exclusions(&record.uuid, platform),
+                )
             })
             .collect();
         page.add(Section::new("Platform configuration", [""]).with_children(configurations));
@@ -3093,18 +3100,83 @@ fn tenant_row(deployment: &PlatformDeployment, target: &TenantTarget) -> [String
 }
 
 /// One platform block: a line on where it stands, then every setting it
-/// holds.
+/// holds, but the exclusions of one tenant, which are counted.
 fn platform_section(
     platform: &str,
     block: &Json,
     written: Option<&Json>,
     deployment: Option<&PlatformDeployment>,
+    exclusions: &[(String, Option<usize>)],
 ) -> Section {
-    let settings = flatten(platform, block, written, &DEPLOYMENT_KEYS);
+    let (block, hidden) = without_tenant_exclusions(block);
+    let settings = flatten(platform, &block, written, &DEPLOYMENT_KEYS);
     Section::new(
         &platform_label(platform),
-        [block_summary(block, deployment), settings_body(&settings)],
+        [
+            block_summary(&block, deployment),
+            settings_body(&settings),
+            tenant_exclusions_body(exclusions, hidden),
+        ],
     )
+}
+
+/// `block` without the exclusions that name `tenants`, and how many those are.
+/// Each leaves `null` in its place, which a page skips, so that the path of an
+/// entry that stays (`exclusions[1]`) is the file's.
+fn without_tenant_exclusions(block: &Json) -> (Cow<'_, Json>, usize) {
+    let scoped = |entry: &Json| entry.get("tenants").is_some_and(|names| !names.is_null());
+    let Some(Json::Array(entries)) = block.get("exclusions") else {
+        return (Cow::Borrowed(block), 0);
+    };
+    let hidden = entries.iter().filter(|entry| scoped(entry)).count();
+    let mut shown = block.clone();
+    if hidden > 0
+        && let Json::Object(fields) = &mut shown
+    {
+        if hidden == entries.len() {
+            fields.shift_remove("exclusions");
+        } else if let Some(Json::Array(entries)) = fields.get_mut("exclusions") {
+            for entry in entries.iter_mut().filter(|entry| scoped(entry)) {
+                *entry = Json::Null;
+            }
+        }
+    }
+    (Cow::Owned(shown), hidden)
+}
+
+/// How many exclusions each tenant has beside those the block shows.
+/// `hidden` is how many of the block's name their tenants: when they reach
+/// none, the page still says they are there.
+fn tenant_exclusions_body(counts: &[(String, Option<usize>)], hidden: usize) -> String {
+    if counts.is_empty() {
+        return match hidden {
+            0 => String::new(),
+            1 => paragraph("One exclusion names tenants that this block does not reach."),
+            _ => paragraph(&format!(
+                "{hidden} exclusions name tenants that this block does not reach."
+            )),
+        };
+    }
+    let rows: Vec<[String; 2]> = counts
+        .iter()
+        .map(|(tenant, count)| {
+            [
+                inline_code(tenant),
+                count.map_or_else(
+                    || "unknown: `opentide validate` says why".to_owned(),
+                    |count| count.to_string(),
+                ),
+            ]
+        })
+        .collect();
+    join(vec![
+        paragraph(
+            "**Exclusions per tenant**: the block's that name tenants and those of \
+             `exclusions.toml`, counted until they are removed or turned off. `opentide \
+             exclusions list` shows them.",
+        ),
+        table(&["Tenant", "Exclusions"], &rows),
+    ])
 }
 
 /// `Status `STAGING` · deployed by PREVIEW runs · tenants: … · schema …`.

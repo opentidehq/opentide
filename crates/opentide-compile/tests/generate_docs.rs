@@ -108,6 +108,7 @@ fn deployment_facts(workspace: &Workspace, catalog: &Catalog<'_>) -> DeploymentF
         workspace.root(),
         catalog.rules.iter().map(|record| record.uuid.as_str()),
     )
+    .with_exclusions(&config, workspace.index())
 }
 
 fn render_with(
@@ -1656,4 +1657,162 @@ fn a_reference_to_no_object_is_its_uuid_as_code() {
         .unwrap_or_else(|| panic!("{page}"));
     let cells: Vec<&str> = row.split('|').map(str::trim).collect();
     assert_eq!(cells[2], format!("`{unknown}`"), "{row}");
+}
+
+/// The tide corpus with three Sentinel tenants, one of them manual, an `exclusions.toml` of
+/// `file` and a Sentinel rule whose block holds `block`.
+fn with_exclusions(block: &str, file: &str) -> String {
+    let (_dir, workspace) = open_edited("tide-corpus", |ws| {
+        append(
+            ws,
+            ".opentide/configurations/platforms/sentinel.toml",
+            "\n[[tenants]]\nname = \"contoso\"\n[tenants.setup]\nx = 1\n\n\
+             [[tenants]]\nname = \"fabrikam\"\n[tenants.setup]\nx = 1\n\n\
+             [[tenants]]\nname = \"vip\"\nmanual = true\n[tenants.setup]\nx = 1\n",
+        );
+        append(
+            ws,
+            "objects/rules/rule-0003-splunk-spl.yaml",
+            &format!(
+                "  sentinel:\n    enabled: true\n    name: Splunk SPL Rule\n    status: PRODUCTION\n    flags: [network-scan]\n    query: SecurityEvent | take 1\n    scheduling:\n      frequency: PT1H\n      lookback: PT2H\n    alert:\n      title: Splunk SPL Rule\n      suppression: false\n    grouping:\n      event: SingleAlert\n      alert:\n        enabled: false\n{block}"
+            ),
+        );
+        if !file.is_empty() {
+            std::fs::write(ws.join(".opentide/configurations/exclusions.toml"), file).unwrap();
+        }
+    });
+    render(&workspace, None).unwrap()["docs/rules/splunk-spl-rule.md"].clone()
+}
+
+const TENANTS_ONLY: &str = "    exclusions:
+      - name: contoso-build
+        reason: Contoso builds
+        owner: contoso-it
+        expires: 2020-01-01
+        tenants: [contoso]
+        match:
+          - field: Computer
+            is: build-01
+";
+
+const FOR_EVERY_TENANT: &str = "      - name: backups
+        reason: Nightly backups
+        owner: soc
+        match:
+          - field: Account
+            is: svc_backup
+      - name: off
+        reason: Turned off
+        owner: soc
+        enabled: false
+        expires: 2030-01-01
+        tenants: [fabrikam]
+        match:
+          - field: Computer
+            is: off-01
+";
+
+const FILE: &str = "schema = \"exclusions.policy::1.0\"
+
+[[exclusions]]
+name = \"scanner\"
+reason = \"The weekly scan\"
+owner = \"soc\"
+expires = 2030-01-01
+[exclusions.conditions]
+flags = [\"network-scan\"]
+[[exclusions.match.sentinel]]
+field = \"Computer\"
+is = \"scan-01\"
+
+[[exclusions]]
+name = \"fabrikam-lab\"
+reason = \"The lab\"
+owner = \"soc\"
+expires = 2030-01-01
+[exclusions.conditions]
+flags = [\"network-scan\"]
+tenants = [\"fabrikam\"]
+[[exclusions.match.sentinel]]
+field = \"Computer\"
+is = \"lab-01\"
+
+[[exclusions]]
+name = \"elsewhere\"
+reason = \"Another rule's\"
+owner = \"soc\"
+expires = 2030-01-01
+[exclusions.conditions]
+flags = [\"other\"]
+[[exclusions.match.sentinel]]
+field = \"Computer\"
+is = \"other-01\"
+";
+
+/// RFC 0025, section 6: a page shows an exclusion for every tenant in full, and of the others
+/// only how many each tenant has, whatever their date. One turned off is not counted, a manual
+/// tenant the block does not list has none, and an entry of the file for another rule is no
+/// part of it.
+#[test]
+fn a_page_counts_the_exclusions_of_a_tenant_and_shows_the_others() {
+    let page = with_exclusions(&format!("{TENANTS_ONLY}{FOR_EVERY_TENANT}"), FILE);
+    for shown in ["svc_backup", "Nightly backups"] {
+        assert!(page.contains(shown), "{shown}: {page}");
+    }
+    // The path of the entry that stays is its place in the file.
+    assert!(page.contains("`exclusions[1].name`"), "{page}");
+    assert!(!page.contains("exclusions[0]"), "{page}");
+    for private in [
+        "contoso-",
+        "build-01",
+        "off-01",
+        "scan-01",
+        "lab-01",
+        "fabrikam-lab",
+        "other-01",
+    ] {
+        assert!(!page.contains(private), "{private}: {page}");
+    }
+    assert!(
+        page.contains(
+            "| Tenant | Exclusions |\n| --- | --- |\n| `contoso` | 2 |\n| `fabrikam` | 2 |\n"
+        ),
+        "{page}"
+    );
+}
+
+#[test]
+fn a_page_without_tenant_exclusions_has_no_count() {
+    let page = with_exclusions(
+        "    exclusions:\n      - name: backups\n        reason: Backups\n        owner: soc\n        match:\n          - field: Account\n            is: svc_backup\n",
+        "",
+    );
+    assert!(page.contains("svc_backup"), "{page}");
+    assert!(!page.contains("Exclusions per tenant"), "{page}");
+    assert!(!page.contains("does not reach"), "{page}");
+}
+
+/// What cannot be counted is said, never left out as if there were none.
+#[test]
+fn exclusions_that_reach_no_tenant_or_do_not_read_are_said() {
+    let page = with_exclusions(TENANTS_ONLY, "");
+    assert!(
+        page.contains("| Tenant | Exclusions |\n| --- | --- |\n| `contoso` | 1 |\n\n"),
+        "{page}"
+    );
+    assert!(!page.contains("`exclusions["), "{page}");
+
+    let page = with_exclusions(&TENANTS_ONLY.replace("[contoso]", "[gone]"), "");
+    assert!(
+        page.contains("One exclusion names tenants that this block does not reach."),
+        "{page}"
+    );
+    let page = with_exclusions(
+        "",
+        "schema = \"exclusions.policy::1.0\"\n\n[[exclusions]]\nname = 1\n",
+    );
+    assert!(
+        page.contains("| `contoso` | unknown: `opentide validate` says why |"),
+        "{page}"
+    );
 }
