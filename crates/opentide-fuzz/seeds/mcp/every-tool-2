@@ -4,3 +4,5 @@ call run_query {"query": "SecurityEvent | take 1", "platform": "sentinel"}
 call deploy_rule {"uuid": "00000000-0000-4000-8003-000000000001"}
 call deployment_status {"uuid": "00000000-0000-4000-8003-000000000001"}
 call nope {}
+call explain_query {"rule": "00000000-0000-4000-8003-000000000001"}
+call explain_query {"query": "SigninLogs | take 5", "platform": "sentinel"}

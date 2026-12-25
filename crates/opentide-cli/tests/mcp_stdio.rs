@@ -365,7 +365,7 @@ fn the_handshake_names_the_server_its_version_and_workflow() {
     }
     names.sort_unstable();
     let expected = "backtest_rule coverage deploy_rule deployment_status explain explain_exclusions \
-                    get_chaining graph list_exclusions run_query \
+                    explain_query get_chaining graph list_exclusions run_query \
                     search validate_query validate_rule validation_report";
     assert_eq!(names, expected.split(' ').collect::<Vec<_>>());
     client.close();

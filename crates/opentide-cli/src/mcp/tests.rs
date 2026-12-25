@@ -2716,3 +2716,50 @@ fn a_setup_error_keeps_the_word_its_auth_choice_is() {
         "{failed}"
     );
 }
+
+/// `explain_query` (#4524) answers a query's module, and a rule's with its alert
+/// level; what has none is a failed call that says why.
+#[test]
+fn explain_query_answers_a_query_and_a_rule() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ws = corpus(scratch.path());
+    let server = server(&ws);
+    let query = call(
+        &server,
+        "explain_query",
+        json!({"query": "SigninLogs | take 5", "platform": "sentinel"}),
+    );
+    assert_eq!(query["rule"], Value::Null, "{query}");
+    assert_eq!(query["queries"][0]["module"]["mir"], "1.0", "{query}");
+    let rule = call(&server, "explain_query", json!({"rule": SENTINEL_RULE}));
+    assert_eq!(rule["rule"]["uuid"], SENTINEL_RULE, "{rule}");
+    assert!(
+        rule["queries"][0]["module"]["alert"]["schedule"].is_object(),
+        "{rule}"
+    );
+    // A query that begins with a dash is a query, and not an option.
+    let dashed = failed_call(
+        &server,
+        "explain_query",
+        json!({"query": "--tenant x", "platform": "sentinel"}),
+    );
+    let said = dashed["message"].as_str().unwrap();
+    assert!(said.contains("does not parse"), "{dashed}");
+    for args in [
+        json!({}),
+        json!({"query": "SigninLogs"}),
+        json!({"query": "SigninLogs", "rule": SENTINEL_RULE}),
+        json!({"rule": "00000000-0000-4000-8003-ffffffffffff"}),
+    ] {
+        let refused = failed_call(&server, "explain_query", args);
+        assert_eq!(refused["status"], "failed", "{refused}");
+    }
+    // `-` is the command line's stdin, which here is the protocol's.
+    let Answer::Result(stdin) = server.call(
+        "explain_query",
+        &arguments(json!({"query": "-", "platform": "sentinel"})),
+    ) else {
+        panic!("not a result");
+    };
+    assert_eq!(stdin["isError"], true, "{stdin}");
+}

@@ -1,0 +1,1005 @@
+//! `opentide explain query`: what the engine does with a query or a rule, as its
+//! module of the detection MIR (`specs/mir.md`, `mir::1.0`; #4524).
+//!
+//! It reads the workspace and no tenant. What an author cannot see in the query
+//! comes first: what the vendor does not document, what cannot be computed from
+//! the query, and each limit that the engine adds. Then comes the module, as text,
+//! or with `--json` as the specification writes it.
+//!
+//! Verus: out of scope (rule 4): a command's I/O, over the workspace's files; that a module
+//! keeps its query is `opentide-lower`'s `seal`, proved
+
+use std::fmt::Write as _;
+use std::path::Path;
+use std::sync::Arc;
+
+use opentide_compile::Rule;
+use opentide_compile::backtest::extract;
+use opentide_compile::{exclusions, harfanglab, modifiers};
+use opentide_core::splunk_macros::{MacroWorkspace, Tenant, calls};
+use opentide_core::sysdig::{DefinitionKind, FalcoWorkspace};
+use opentide_lower::explain::{self, Notes};
+use opentide_lower::falco::{Definitions, Exception, Item, Strs};
+use opentide_lower::language::{self, Given, Runs};
+use opentide_lower::session::Lowered;
+use opentide_lower::spl;
+use opentide_schema::objects::platform::harfanglab::document::sigma;
+use opentide_schema::platforms::{self, PlatformId, PlatformKey};
+use opentide_schema::vocab::Vocabularies;
+use opentide_workspace::Workspace;
+
+use super::result::{ExitCode, Status};
+use super::{Block, Report, Terminal, placement};
+use crate::env::Env;
+use crate::envelope::{Failure, code};
+use crate::json::{Json, Object};
+
+/// Why a YARA rule is not explained.
+const YARA: &str = "a YARA rule reads a file and not events, so it has no module";
+
+/// The command's name in the envelope.
+pub const COMMAND: &str = "explain query";
+
+/// `explain query`'s options.
+#[derive(Clone, Debug, Default)]
+pub struct Args {
+    /// The query (`-` reads stdin).
+    pub query: Option<String>,
+    /// `--platform`.
+    pub platform: Option<String>,
+    /// `--language`.
+    pub language: Option<String>,
+    /// `--rule`.
+    pub rule: Option<String>,
+    /// `--file`.
+    pub file: Option<String>,
+    /// `--query-file`.
+    pub query_file: Option<String>,
+    /// `--tenant`.
+    pub tenant: Option<String>,
+}
+
+impl From<&crate::tree::ExplainQueryArgs> for Args {
+    fn from(args: &crate::tree::ExplainQueryArgs) -> Self {
+        Self {
+            query: args.query.clone(),
+            platform: args.platform.as_ref().map(|platform| platform.0.clone()),
+            language: args.language.clone(),
+            rule: args.rule.clone(),
+            file: args.file.clone(),
+            query_file: args.query_file.clone(),
+            tenant: args.tenant.clone(),
+        }
+    }
+}
+
+/// What a run reads besides its options.
+#[derive(Clone, Copy)]
+pub struct Context<'a> {
+    /// `--repo`.
+    pub repo: Option<&'a str>,
+    /// The environment.
+    pub env: &'a Env,
+    /// The working directory.
+    pub cwd: &'a Path,
+    /// The streams.
+    pub terminal: &'a Terminal,
+    /// stdin, read whole (`QUERY` of `-`), or why it could not be read.
+    pub stdin: &'a dyn Fn() -> std::io::Result<String>,
+}
+
+impl std::fmt::Debug for Context<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Context")
+            .field("repo", &self.repo)
+            .field("cwd", &self.cwd)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A query to explain, with what is known of it.
+#[derive(Default)]
+struct Asked {
+    platform: Option<PlatformId>,
+    language: String,
+    label: Option<String>,
+    text: String,
+    falco: Definitions,
+    /// The macros of the Splunk tenant it runs on.
+    macros: Option<(Arc<MacroWorkspace>, Tenant)>,
+    /// The rule around it, where the module can say it.
+    level: Option<extract::Level>,
+    /// What of the rule its module does not say.
+    missing: Vec<String>,
+    /// Why there is no query to lower.
+    without: Option<String>,
+}
+
+/// A query, explained.
+struct Explained {
+    asked: Asked,
+    /// The module as the specification writes it, with its text and its notes.
+    module: Option<(String, String, Notes)>,
+    left_out: Vec<(usize, usize, String)>,
+    /// Why there is no module.
+    reason: Option<String>,
+}
+
+fn usage(message: impl Into<String>, argument: &str, failure_code: &str) -> Box<Report> {
+    let mut failure = Failure::new(failure_code, message);
+    failure.argument = Some(argument.to_owned());
+    Box::new(Report::failed(COMMAND, ExitCode::Usage, failure))
+}
+
+/// Runs `explain query`.
+pub fn run(args: &Args, cx: &Context<'_>) -> Report {
+    let asked = match asked(args, cx) {
+        Ok(asked) => asked,
+        Err(refused) => return *refused,
+    };
+    let (rule, queries) = asked;
+    let explained: Vec<Explained> = queries.into_iter().map(explain).collect();
+    report(rule.as_ref(), &explained, cx.terminal)
+}
+
+/// The queries the options name, and the rule they are of.
+fn asked(args: &Args, cx: &Context<'_>) -> Result<(Option<Rule>, Vec<Asked>), Box<Report>> {
+    let sources: Vec<&str> = [
+        ("QUERY", args.query.is_some()),
+        ("--query-file", args.query_file.is_some()),
+        ("--rule", args.rule.is_some()),
+        ("--file", args.file.is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(name, given)| given.then_some(name))
+    .collect();
+    match sources.as_slice() {
+        [] => Err(usage(
+            "nothing to explain: give a QUERY, --query-file, --rule or --file",
+            "QUERY",
+            code::USAGE_MISSING_OPTION,
+        )),
+        ["--rule" | "--file"] => {
+            if args.language.is_some() {
+                return Err(usage(
+                    "--language is for a QUERY or a --query-file: a rule's block says its own",
+                    "--language",
+                    code::USAGE_ERROR,
+                ));
+            }
+            of_rule(args, cx)
+        }
+        [one] => {
+            if args.tenant.is_some() {
+                return Err(usage(
+                    "--tenant is for --rule and --file: it chooses the tenant whose modifiers and \
+                     exclusions the rule gets",
+                    "--tenant",
+                    code::USAGE_ERROR,
+                ));
+            }
+            of_text(args, cx, one).map(|asked| (None, vec![asked]))
+        }
+        [_, second, ..] => Err(usage(
+            format!("{} cannot be combined: give one", sources.join(" and ")),
+            second,
+            code::USAGE_ERROR,
+        )),
+    }
+}
+
+/// A query given as text.
+fn of_text(args: &Args, cx: &Context<'_>, source: &str) -> Result<Asked, Box<Report>> {
+    let unreadable = |message| usage(message, source, code::USAGE_INVALID_VALUE);
+    let text = if let Some(file) = &args.query_file {
+        let bytes = opentide_workspace::read_bounded(cx.cwd.join(file))
+            .map_err(|error| unreadable(format!("cannot read --query-file {file}: {error}")))?;
+        crate::queries::decode(&bytes)
+            .map_err(|error| unreadable(format!("cannot read --query-file {file}: {error}")))?
+    } else if args.query.as_deref() == Some("-") {
+        (cx.stdin)()
+            .map_err(|error| unreadable(format!("cannot read the query from stdin: {error}")))?
+    } else {
+        args.query.clone().unwrap_or_default()
+    };
+    let text = opentide_core::strip_bom(&text).trim_end().to_owned();
+    if text.trim().is_empty() {
+        return Err(unreadable("the query is empty".to_owned()));
+    }
+    let platform = args.platform.as_deref().and_then(PlatformId::parse);
+    if let (Some(name), None) = (&args.platform, platform) {
+        return Err(usage(
+            format!("{name} is a plugin's platform: opentide has no module for its queries"),
+            "--platform",
+            code::USAGE_INVALID_VALUE,
+        ));
+    }
+    let takes = platform.map_or_else(|| language::LANGUAGES.to_vec(), languages_of);
+    let by_name = args.query_file.as_deref().and_then(|file| {
+        super::validate_query::query_file_language_on(file, args.platform.as_deref())
+    });
+    let language = match (&args.language, by_name) {
+        (Some(language), _) => language.clone(),
+        (None, Some(language)) => language.as_str().to_owned(),
+        // The first that has a module: HarfangLab's Sigma, and not its YARA.
+        (None, None) if platform.is_some() => takes
+            .iter()
+            .find(|language| language::LANGUAGES.contains(language))
+            .or(takes.first())
+            .copied()
+            .unwrap_or_default()
+            .to_owned(),
+        (None, None) => {
+            return Err(usage(
+                "which language is the query in? pass --platform or --language",
+                "--platform",
+                code::USAGE_MISSING_OPTION,
+            ));
+        }
+    };
+    if !takes.contains(&language.as_str()) {
+        let of = platform.map_or("opentide explains", PlatformId::as_str);
+        return Err(usage(
+            format!("{of}: {}; not {language}", takes.join(", ")),
+            if args.language.is_some() {
+                "--language"
+            } else {
+                source
+            },
+            code::USAGE_INVALID_VALUE,
+        ));
+    }
+    Ok(Asked {
+        platform,
+        language,
+        text,
+        ..Asked::default()
+    })
+}
+
+/// The languages of a platform's queries: its rules' first, then its searches'.
+fn languages_of(platform: PlatformId) -> Vec<&'static str> {
+    let mut all: Vec<&str> = Vec::new();
+    if let Some(row) = platforms::get(platform.as_str()) {
+        for language in row.offline_languages.iter().chain(row.runner_languages) {
+            if !all.contains(language) {
+                all.push(language);
+            }
+        }
+    }
+    all
+}
+
+/// The queries of a rule, one block after another.
+fn of_rule(args: &Args, cx: &Context<'_>) -> Result<(Option<Rule>, Vec<Asked>), Box<Report>> {
+    let rule = super::query_rule::load(
+        args.rule.as_deref(),
+        args.file.as_deref(),
+        cx.repo,
+        cx.env,
+        cx.cwd,
+    )
+    .map_err(|refusal| {
+        let mut report = usage(refusal.message, refusal.argument, code::USAGE_INVALID_VALUE);
+        if let Some(failure) = &mut report.outcome.failure {
+            failure.suggestion = refusal.suggestion;
+        }
+        report
+    })?;
+    let failed = |message: String| {
+        let failure = Failure::new(super::COMMAND_FAILED, message);
+        Box::new(Report::failed(COMMAND, ExitCode::Failure, failure))
+    };
+    let blocks: Vec<PlatformId> = PlatformId::ALL
+        .into_iter()
+        .filter(|id| rule.block(id.as_str()).is_some())
+        .filter(|id| {
+            args.platform
+                .as_deref()
+                .is_none_or(|name| name == id.as_str())
+        })
+        .collect();
+    if blocks.is_empty() {
+        let what = args.platform.as_deref().unwrap_or("platform");
+        return Err(usage(
+            format!("rule {:?} has no {what} configuration", rule.name),
+            "--platform",
+            code::USAGE_INVALID_VALUE,
+        ));
+    }
+    let (_, options) = placement(cx.repo, cx.env, cx.cwd);
+    let workspace = super::open(options).map_err(failed)?;
+    let owned = opentide_compile::Owned::new(
+        &Vocabularies::bundled(),
+        &workspace.configuration().resolved,
+    )
+    .map_err(|error| {
+        let failure = Failure::new(error.code(), error.to_string());
+        Box::new(Report::failed(COMMAND, ExitCode::Failure, failure))
+    })?;
+    if let Some(tenant) = &args.tenant {
+        let known: Vec<&str> = blocks
+            .iter()
+            .flat_map(|id| owned.config.tenants(id.as_str()))
+            .map(|tenant| tenant.name.as_str())
+            .collect();
+        if !known.contains(&tenant.as_str()) {
+            let mut report = usage(
+                format!(
+                    "no tenant named {tenant:?} on the rule's platforms; configured: {}",
+                    if known.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        known.join(", ")
+                    }
+                ),
+                "--tenant",
+                code::USAGE_INVALID_VALUE,
+            );
+            if let Some(failure) = &mut report.outcome.failure {
+                failure.suggestion = crate::suggest::did_you_mean(tenant, known);
+            }
+            return Err(report);
+        }
+    }
+    let mut all = Vec::new();
+    for platform in blocks {
+        let one = Of {
+            rule: &rule,
+            platform,
+            tenant: args.tenant.as_deref(),
+            owned: &owned,
+            workspace: &workspace,
+        };
+        all.extend(one.queries().unwrap_or_else(|why| {
+            vec![Asked {
+                platform: Some(platform),
+                language: languages_of(platform)
+                    .first()
+                    .copied()
+                    .unwrap_or("")
+                    .to_owned(),
+                without: Some(why),
+                ..Asked::default()
+            }]
+        }));
+    }
+    crate::app::release(workspace);
+    Ok((Some(rule), all))
+}
+
+/// One block of a rule.
+struct Of<'a> {
+    rule: &'a Rule,
+    platform: PlatformId,
+    tenant: Option<&'a str>,
+    owned: &'a opentide_compile::Owned,
+    workspace: &'a Workspace,
+}
+
+impl Of<'_> {
+    /// Its queries, or why it has none that a module can say.
+    fn queries(&self) -> Result<Vec<Asked>, String> {
+        let name = self.platform.as_str();
+        let edits = self.owned.config.modifiers(name);
+        let mut missing = Vec::new();
+        let sent = if let Some(tenant) = self.tenant {
+            let key = PlatformKey::from(self.platform);
+            modifiers::rule_for_tenant(edits, &key, self.rule, tenant)
+                .map_err(|error| error.reason)?
+        } else {
+            if !edits.is_empty() {
+                missing.push(format!(
+                    "the [[modifiers]] of {name}, which depend on the tenant: pass --tenant"
+                ));
+            }
+            std::borrow::Cow::Borrowed(self.rule)
+        };
+        self.exclusions(&sent, &mut missing)?;
+        let mut all = self.texts(&sent, &mut missing)?;
+        let setup = self
+            .owned
+            .config
+            .tenants(name)
+            .iter()
+            .find(|tenant| Some(tenant.name.as_str()) == self.tenant)
+            .map_or(Json::Null, |tenant| tenant.setup.clone());
+        let block = sent.block(name).cloned().unwrap_or(Json::Null);
+        let level = extract::level(self.platform, &sent.uuid, &block, &setup);
+        match (level, all.as_mut_slice()) {
+            (Ok(level), [one]) => {
+                missing.extend(level.missing.iter().cloned());
+                one.level = Some(level);
+            }
+            (Ok(_), several) => missing.push(format!(
+                "when it runs and what it raises, which joins its {} queries",
+                several.len()
+            )),
+            (Err(why), _) => missing.push(format!("when it runs and what it raises: {why}")),
+        }
+        for one in &mut all {
+            one.missing.splice(0..0, missing.iter().cloned());
+        }
+        Ok(all)
+    }
+
+    /// The tenant asked for. An exclusion that names tenants reaches none of `""`.
+    fn tenant(&self) -> &str {
+        self.tenant.unwrap_or_default()
+    }
+
+    /// Refuses the block where deploy does, for an exclusion that its platform
+    /// can't write, and notes those that need a tenant to be said.
+    fn exclusions(&self, sent: &Rule, missing: &mut Vec<String>) -> Result<(), String> {
+        let name = self.platform.as_str();
+        let cx = self.owned.context(self.workspace.index());
+        if let Some(finding) = exclusions::unsupported(&cx, sent, name, self.tenant()) {
+            return Err(finding.message.trim_end_matches(" on tenant ").to_owned());
+        }
+        if self.tenant.is_some() {
+            return Ok(());
+        }
+        let shared = exclusions::shared(&cx, sent, name)
+            .map_err(|findings| exclusions::described(&findings))?;
+        let written = sent
+            .block(name)
+            .and_then(|block| block.get("exclusions"))
+            .and_then(Json::as_array);
+        let own = written
+            .into_iter()
+            .flatten()
+            .any(|entry| entry.get("tenants").is_some_and(|all| !all.is_null()));
+        if own || shared.iter().any(|entry| entry.exclusion.tenants.is_some()) {
+            missing.push("the exclusions of some tenants: pass --tenant".to_owned());
+        }
+        Ok(())
+    }
+
+    /// The texts a deploy sends for it.
+    fn texts(&self, sent: &Rule, missing: &mut Vec<String>) -> Result<Vec<Asked>, String> {
+        let one = |language: &str, text: String| Asked {
+            platform: Some(self.platform),
+            language: language.to_owned(),
+            text,
+            ..Asked::default()
+        };
+        match self.platform {
+            PlatformId::GoogleSecops => {
+                let cx = self.owned.context(self.workspace.index());
+                let rule = opentide_compile::google_secops::assemble(&cx, sent, self.tenant())
+                    .map_err(|error| error.reason)?;
+                Ok(vec![one("yaral", rule.text)])
+            }
+            PlatformId::Sysdig => self.falco(sent, missing).map(|of| vec![of]),
+            PlatformId::Bitdefender => Err(YARA.to_owned()),
+            PlatformId::Harfanglab => {
+                if harfanglab::Kind::of(sent) == Some(harfanglab::Kind::Yara) {
+                    return Err(YARA.to_owned());
+                }
+                let mut document = String::new();
+                sigma::write(sent.node.node(), None, &mut document)
+                    .ok_or("the block has no Sigma rule that a deploy can write")?;
+                Ok(vec![one("sigma", document)])
+            }
+            _ => {
+                let name = self.platform.as_str();
+                let default = languages_of(self.platform).first().copied().unwrap_or("");
+                let queries = opentide_compile::rule_queries(sent, name)
+                    .map_err(|error| error.to_string())?;
+                let mut all = Vec::new();
+                for mut query in queries {
+                    query.share(&self.owned.config.exclusions, sent, name);
+                    let text = query
+                        .text_for(self.tenant(), self.owned.today)
+                        .map_err(|findings| exclusions::described(&findings))?;
+                    let mut of = one(query.language.as_deref().unwrap_or(default), text);
+                    of.missing.extend(query.note);
+                    of.label = query.label;
+                    all.push(of);
+                }
+                let macros = self.macros(sent, &all, missing);
+                for of in &mut all {
+                    of.macros.clone_from(&macros);
+                }
+                Ok(all)
+            }
+        }
+    }
+
+    /// The macros of the Splunk tenant the rule runs on: the one asked for, or the
+    /// rule's only one. A macro can say another thing on each tenant.
+    fn macros(
+        &self,
+        sent: &Rule,
+        queries: &[Asked],
+        missing: &mut Vec<String>,
+    ) -> Option<(Arc<MacroWorkspace>, Tenant)> {
+        let called = self.platform == PlatformId::Splunk
+            && queries.iter().any(|query| !calls(&query.text).is_empty());
+        if !called {
+            return None;
+        }
+        let profiles = crate::queries::Profiles::install(
+            self.workspace.fs().as_ref(),
+            Some(self.workspace.root()),
+        );
+        let workspace = profiles.splunk_macros?;
+        let named: Option<Vec<String>> = sent
+            .block(self.platform.as_str())
+            .and_then(|block| block.get("tenants"))
+            .and_then(Json::as_array)
+            .map(|all| all.iter().map(Json::to_text).collect());
+        let tenant = match self.tenant {
+            Some(name) => workspace.tenant(name).cloned(),
+            None => match workspace.rule_tenants(named.as_deref()).as_slice() {
+                [one] => Some((*one).clone()),
+                [] => None,
+                _ => {
+                    missing
+                        .push("its macros, which depend on the tenant: pass --tenant".to_owned());
+                    None
+                }
+            },
+        };
+        tenant.map(|tenant| (workspace, tenant))
+    }
+
+    /// A Falco rule, with the macros and lists of the workspace.
+    fn falco(&self, sent: &Rule, missing: &mut Vec<String>) -> Result<Asked, String> {
+        let cx = self.owned.context(self.workspace.index());
+        let strategy =
+            opentide_compile::sysdig::strategy(&cx, sent).map_err(|error| error.reason)?;
+        let rule = opentide_compile::sysdig::compile(&cx, sent, strategy, &[])
+            .map_err(|error| error.reason)?;
+        if rule.tuning {
+            return Err(format!(
+                "it tunes the Falco rule {:?}, whose condition is not in the workspace",
+                rule.name
+            ));
+        }
+        let mut falco = Definitions {
+            source: rule.source,
+            exceptions: rule.exceptions.iter().map(exception).collect(),
+            ..Definitions::default()
+        };
+        let profiles = crate::queries::Profiles::install(
+            self.workspace.fs().as_ref(),
+            Some(self.workspace.root()),
+        );
+        if let Some(workspace) = &profiles.falco_definitions {
+            define(&mut falco, workspace, self.tenant, missing);
+        }
+        Ok(Asked {
+            platform: Some(self.platform),
+            language: "falco".to_owned(),
+            text: rule.condition.unwrap_or_default(),
+            falco,
+            ..Asked::default()
+        })
+    }
+}
+
+/// The workspace's macros and lists for `tenant`, those of every tenant without
+/// one: a later entry of a name replaces the first, or is appended to it.
+fn define(
+    of: &mut Definitions,
+    workspace: &FalcoWorkspace,
+    tenant: Option<&str>,
+    missing: &mut Vec<String>,
+) {
+    for entry in workspace.definitions.iter() {
+        if tenant.is_some_and(|tenant| !entry.deploys_to(tenant)) {
+            continue;
+        }
+        let name = entry.name.clone();
+        let base = match entry.kind {
+            DefinitionKind::Macro => of.macros.contains_key(&name),
+            DefinitionKind::List => of.lists.contains_key(&name),
+        };
+        if entry.append && !base {
+            missing.push(format!(
+                "what {} appends to {name}, which the workspace does not define",
+                entry.path
+            ));
+            continue;
+        }
+        match entry.kind {
+            DefinitionKind::Macro if entry.append => {
+                if let Some(text) = of.macros.get_mut(&name) {
+                    text.push(' ');
+                    text.push_str(&entry.condition);
+                }
+            }
+            DefinitionKind::Macro => {
+                of.macros.insert(name, entry.condition.clone());
+            }
+            DefinitionKind::List if entry.append => {
+                of.lists
+                    .entry(name)
+                    .or_default()
+                    .extend(entry.items.iter().cloned());
+            }
+            DefinitionKind::List => {
+                of.lists.insert(name, entry.items.clone());
+            }
+        }
+    }
+}
+
+/// An exception as deploy writes it.
+fn exception(of: &Json) -> Exception {
+    fn item(of: &Json) -> Item {
+        match of {
+            Json::Array(all) => Item::List(all.iter().map(item).collect()),
+            other => Item::Scalar(other.to_text()),
+        }
+    }
+    let texts = |key: &str| {
+        of.get(key)
+            .filter(|value| !value.is_null())
+            .map(|value| match value {
+                Json::Array(all) => Strs::Many(all.iter().map(Json::to_text).collect()),
+                other => Strs::One(other.to_text()),
+            })
+    };
+    Exception {
+        name: of.get("name").map(Json::to_text).unwrap_or_default(),
+        fields: texts("fields"),
+        comps: texts("comps"),
+        values: of
+            .get("values")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+            .map(item)
+            .collect(),
+    }
+}
+
+/// The module of a query.
+fn explain(mut asked: Asked) -> Explained {
+    let none = |asked, reason| Explained {
+        asked,
+        module: None,
+        left_out: Vec::new(),
+        reason: Some(reason),
+    };
+    if let Some(why) = asked.without.take() {
+        return none(asked, why);
+    }
+    let level = asked.level.take();
+    let lowered = {
+        let given = Given {
+            platform: asked.platform.map_or("", PlatformId::as_str),
+            // No file of a workspace holds a saved search: a call of one is not computed.
+            cql: opentide_lower::cql::Definitions::default(),
+            runs: if level.is_some() || asked.label.is_some() {
+                Runs::Rule
+            } else {
+                Runs::Search
+            },
+            reads: level
+                .as_ref()
+                .map(|level| level.alert.columns())
+                .unwrap_or_default(),
+            falco: asked.falco.clone(),
+            splunk: spl::Context {
+                macros: asked
+                    .macros
+                    .as_ref()
+                    .map(|(workspace, tenant)| spl::Macros {
+                        workspace,
+                        tenant,
+                        catalogue: &opentide_analysis::tide::splunk_macros::catalogue,
+                    }),
+                zone: None,
+            },
+        };
+        language::lower(&asked.language, &asked.text, &given)
+    };
+    let lowered: Lowered = match lowered {
+        Ok(lowered) => lowered,
+        Err(why) => return none(asked, why.to_string()),
+    };
+    if let Some(why) = &lowered.gave_up {
+        asked
+            .missing
+            .push(format!("the query, which is one box: {why}"));
+    }
+    let whole = level.map(|level| lowered.with_alert(level.alert));
+    let module = match &whole {
+        Some(Ok(module)) => module,
+        Some(Err(why)) => {
+            asked
+                .missing
+                .push(format!("when it runs and what it raises: {why}"));
+            &lowered.module
+        }
+        None => &lowered.module,
+    };
+    let said = (
+        module.write(),
+        explain::text(module.json()),
+        explain::notes(module.json()),
+    );
+    Explained {
+        module: Some(said),
+        left_out: lowered
+            .left_out
+            .iter()
+            .map(|one| (one.at.start, one.at.end, one.because.to_owned()))
+            .collect(),
+        reason: None,
+        asked,
+    }
+}
+
+/// The line and the column, both from 1 and the column in characters, of a byte
+/// of a text.
+fn position(text: &str, at: usize) -> (usize, usize) {
+    let before = text.get(..text.floor_char_boundary(at)).unwrap_or(text);
+    let line = before.matches('\n').count() + 1;
+    let column = before
+        .rsplit('\n')
+        .next()
+        .map_or(0, |last| last.chars().count());
+    (line, column + 1)
+}
+
+/// The four numbers of a place, or `null`s.
+fn place(text: &str, at: Option<(usize, usize)>) -> [(&'static str, Json); 4] {
+    let ends = at.map(|(from, to)| (position(text, from), position(text, to)));
+    let number = |of: Option<usize>| of.map_or(Json::Null, Json::from);
+    [
+        ("line", number(ends.map(|((line, _), _)| line))),
+        ("column", number(ends.map(|((_, column), _)| column))),
+        ("end_line", number(ends.map(|(_, (line, _))| line))),
+        ("end_column", number(ends.map(|(_, (_, column))| column))),
+    ]
+}
+
+impl Explained {
+    fn to_json(&self) -> Json {
+        let text = &self.asked.text;
+        let placed = |at, members: Vec<(&'static str, Json)>| {
+            Json::object(members.into_iter().chain(place(text, at)))
+        };
+        let empty = Notes::default();
+        let notes = self.module.as_ref().map_or(&empty, |(_, _, notes)| notes);
+        let module = self.module.as_ref().map_or(Json::Null, |(module, _, _)| {
+            Json::parse(module).unwrap_or(Json::Null)
+        });
+        Json::object([
+            (
+                "platform",
+                Json::opt_str(self.asked.platform.map(|id| id.as_str().to_owned())),
+            ),
+            ("language", Json::str(&self.asked.language)),
+            ("label", Json::opt_str(self.asked.label.clone())),
+            ("query", Json::str(text)),
+            ("reason", Json::opt_str(self.reason.clone())),
+            (
+                "open",
+                Json::Array(
+                    notes
+                        .open
+                        .iter()
+                        .map(|one| {
+                            placed(
+                                one.at,
+                                vec![
+                                    ("id", Json::str(&one.id)),
+                                    ("reason", Json::str(&one.reason)),
+                                ],
+                            )
+                        })
+                        .collect(),
+                ),
+            ),
+            (
+                "not_computed",
+                Json::Array(
+                    notes
+                        .closed
+                        .iter()
+                        .map(|one| {
+                            placed(
+                                one.at,
+                                vec![
+                                    ("name", Json::str(&one.name)),
+                                    ("why", Json::str(&one.why)),
+                                    ("conversion", Json::Bool(one.conversion)),
+                                ],
+                            )
+                        })
+                        .collect(),
+                ),
+            ),
+            (
+                "limits",
+                Json::Array(
+                    notes
+                        .added
+                        .iter()
+                        .map(|one| {
+                            placed(
+                                one.at,
+                                vec![
+                                    ("of", Json::str(&one.of)),
+                                    ("value", Json::str(&one.value)),
+                                    ("from", Json::str(&one.from)),
+                                ],
+                            )
+                        })
+                        .collect(),
+                ),
+            ),
+            (
+                "left_out",
+                Json::Array(
+                    self.left_out
+                        .iter()
+                        .map(|(from, to, reason)| {
+                            placed(Some((*from, *to)), vec![("reason", Json::str(reason))])
+                        })
+                        .collect(),
+                ),
+            ),
+            (
+                "missing",
+                Json::Array(self.asked.missing.iter().map(Json::str).collect()),
+            ),
+            ("module", module),
+        ])
+    }
+
+    /// What it is, in one line.
+    fn title(&self) -> String {
+        let mut title = self
+            .asked
+            .platform
+            .map_or(String::new(), |id| format!("{} · ", id.as_str()));
+        title.push_str(&self.asked.language);
+        if let Some(label) = &self.asked.label {
+            let _ = write!(title, " · {label}");
+        }
+        title
+    }
+
+    /// As text: what an author cannot see in the query, then what it does.
+    fn page(&self) -> String {
+        let text = &self.asked.text;
+        let at = |at: Option<(usize, usize)>| {
+            at.map_or(String::new(), |(from, _)| {
+                let (line, column) = position(text, from);
+                format!(" ({line}:{column})")
+            })
+        };
+        let mut page = format!("{}\n", self.title());
+        let mut part = |head: &str, lines: Vec<String>| {
+            if !lines.is_empty() {
+                let _ = writeln!(page, "\n{head}");
+                for line in lines {
+                    let _ = writeln!(page, "  {line}");
+                }
+            }
+        };
+        if let Some(reason) = &self.reason {
+            part("No module", vec![reason.clone()]);
+            return page;
+        }
+        let Some((_, module, notes)) = &self.module else {
+            return page;
+        };
+        part(
+            "Not known: the vendor does not say",
+            notes
+                .open
+                .iter()
+                .map(|one| format!("{}: {}{}", one.id, one.reason, at(one.at)))
+                .collect(),
+        );
+        let (typed, closed): (Vec<_>, Vec<_>) = notes.closed.iter().partition(|of| of.conversion);
+        let mut lines: Vec<String> = closed
+            .iter()
+            .map(|one| format!("{}: {}{}", one.name, why(&one.why), at(one.at)))
+            .collect();
+        if !typed.is_empty() {
+            lines.push(format!(
+                "{} as another type, where the value has a form that opentide does not convert",
+                super::counted(typed.len(), "column read").replace("column reads", "columns read")
+            ));
+        }
+        part("Not computed: the result depends on it", lines);
+        part(
+            "Limits that the query does not write",
+            notes
+                .added
+                .iter()
+                .map(|one| {
+                    let from = if one.from == "engine" {
+                        "the engine's, which cannot be changed"
+                    } else {
+                        "the default"
+                    };
+                    format!("{}: {}, {from}{}", one.of, one.value, at(one.at))
+                })
+                .collect(),
+        );
+        part(
+            "Left out of the module",
+            self.left_out
+                .iter()
+                .map(|(from, to, reason)| format!("{reason}{}", at(Some((*from, *to)))))
+                .collect(),
+        );
+        part("Not said of the rule", self.asked.missing.clone());
+        part(
+            "What it does",
+            module.trim_end().lines().map(str::to_owned).collect(),
+        );
+        page
+    }
+}
+
+/// A box's `why`, in words.
+fn why(of: &str) -> &str {
+    match of {
+        "closed" => "only the vendor knows what it gives",
+        "unresolved" => "its definition is not in the workspace",
+        "unsupported" => "the module cannot say it",
+        "dynamic" => "it is known only when the query runs",
+        other => other,
+    }
+}
+
+fn report(rule: Option<&Rule>, all: &[Explained], terminal: &Terminal) -> Report {
+    let explained = all.iter().filter(|one| one.module.is_some()).count();
+    let data = Object::from([
+        (
+            "rule".to_owned(),
+            rule.map_or(Json::Null, |rule| {
+                Json::object([
+                    ("uuid", Json::str(&rule.uuid)),
+                    ("name", Json::str(&rule.name)),
+                ])
+            }),
+        ),
+        (
+            "queries".to_owned(),
+            Json::Array(all.iter().map(Explained::to_json).collect()),
+        ),
+    ]);
+    let mut report = if explained == 0 {
+        let reason = all
+            .iter()
+            .find_map(|one| one.reason.clone())
+            .unwrap_or_default();
+        let failure = Failure::new(super::COMMAND_FAILED, reason);
+        let mut report = Report::failed(COMMAND, ExitCode::Failure, failure);
+        report.outcome.data = data;
+        report
+    } else {
+        Report::completed(COMMAND, data)
+    };
+    if explained > 0 {
+        report.outcome.status = Status::Completed;
+        report.outcome.message = format!(
+            "{} of {} explained",
+            explained,
+            super::counted(all.len(), "query").replace("querys", "queries")
+        );
+        report.body_only = terminal.text();
+    }
+    report.outcome.summary = Object::from([
+        ("queries".to_owned(), Json::from(all.len())),
+        ("explained".to_owned(), Json::from(explained)),
+    ]);
+    if terminal.text() && explained > 0 {
+        let mut text = rule.map_or_else(String::new, |rule| format!("{}\n\n", rule.name));
+        let pages: Vec<String> = all.iter().map(Explained::page).collect();
+        text.push_str(&pages.join("\n"));
+        report.body.push(Block::Raw(text));
+    }
+    report
+}
