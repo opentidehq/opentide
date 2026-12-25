@@ -495,7 +495,7 @@ The CLI reads the file on each run. The editor reads it as you type, and offers 
 |--------------------|-------------|
 | Declared | Nothing |
 | A documented table you did not declare | [`kql_table_not_declared`](../cli/diagnostics.md#kql_table_not_declared) warning, once `sentinel` or Defender has a log source |
-| A near miss of a known or declared table | [`kql_table_misspelt`](../cli/diagnostics.md#kql_table_misspelt) error under `sentinel`, [`kql_unknown_table`](../cli/diagnostics.md#kql_unknown_table) error under `microsoft_defender` |
+| A near miss of a known or declared table | [`kql_table_misspelt`](../cli/diagnostics.md#kql_table_misspelt) under `sentinel`: error once it has a log source or if only the case differs, warning otherwise; [`kql_unknown_table`](../cli/diagnostics.md#kql_unknown_table) error under `microsoft_defender` |
 | Any other unknown name | [`kql_unknown_table`](../cli/diagnostics.md#kql_unknown_table): warning under `sentinel`, error under `microsoft_defender` |
 
 A near miss differs by one or two characters, or only in case, `_`, `-` or spaces. `_CL` tables are never treated as near misses. With nothing declared, a name that starts in lowercase is checked only if it ends in `_CL`.
