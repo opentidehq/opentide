@@ -1594,9 +1594,11 @@ impl Workspace {
         let touches =
             |folder: &Path, path: &Path| path.starts_with(folder) || folder.starts_with(path);
         let snapshots = crate::catalogs::sysdig::folder(self.root(), "");
+        // An event names the file a link leads to.
+        let linked = self.fs.resolve(&snapshots);
         forms.iter().flatten().any(|path| {
             (self.config.folders.iter())
-                .chain([&snapshots])
+                .chain([&snapshots, &linked])
                 .any(|folder| touches(folder, path))
         })
     }

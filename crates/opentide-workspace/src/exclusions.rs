@@ -166,6 +166,13 @@ impl Target {
         self
     }
 
+    /// The event source a Sysdig block's entries compile by on `tenant`;
+    /// `None` where it is not known, and for the other platforms.
+    #[must_use]
+    pub fn rule_source(&self, tenant: &str) -> Option<&str> {
+        self.falco.source_on(tenant)
+    }
+
     /// What `tenant` takes the entries in: the target, with the source the
     /// tenant's snapshot gives the rule a Sysdig block tunes.
     fn on(&self, tenant: &str) -> std::borrow::Cow<'_, Self> {

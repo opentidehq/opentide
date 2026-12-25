@@ -46,8 +46,9 @@ pub(super) struct Rule {
     source: Option<String>,
     /// The rule the block tunes, when the block names no source itself.
     tuned: Option<String>,
-    /// The source of the tuned rule on each tenant whose snapshot has it.
-    on_tenants: std::collections::BTreeMap<String, String>,
+    /// The source of the tuned rule on each tenant whose snapshot has it;
+    /// `None` for one opentide has no fields of.
+    on_tenants: std::collections::BTreeMap<String, Option<String>>,
     /// The names of the block's own exceptions that start with [`PREFIX`].
     reserved: Vec<String>,
     /// The block's lists, by name.
@@ -93,9 +94,9 @@ impl Rule {
         }
     }
 
-    /// Keeps, of `sources`, the tuned rule's on each tenant. A source this
-    /// opentide does not know says nothing of what its agent takes, so the
-    /// rule's stays unknown there.
+    /// Keeps, of `sources`, the tuned rule's on each tenant. One opentide has
+    /// no field list of (`observation`, or a source newer than it) says too
+    /// little to compile by, so the rule's source is not known there.
     pub(super) fn learn(&mut self, sources: &opentide_core::sysdig::RuleSources) {
         let Some(tuned) = &self.tuned else {
             return;
@@ -103,8 +104,7 @@ impl Rule {
         self.on_tenants = sources
             .iter()
             .filter_map(|(tenant, rules)| Some((tenant, rules.get(tuned)?)))
-            .filter(|(_, source)| opentide_core::sysdig::source(source).is_some())
-            .map(|(tenant, source)| (tenant.clone(), source.clone()))
+            .map(|(tenant, source)| (tenant.clone(), has_fields(source).then(|| source.clone())))
             .collect();
     }
 
@@ -113,14 +113,15 @@ impl Rule {
     /// where they differ: each tenant's own compile holds it to its source.
     pub(super) fn source_on(&self, tenant: &str) -> Option<&str> {
         let any = || {
-            let sources = tenant.is_empty().then(|| self.on_tenants.values())?;
+            let sources = self.on_tenants.values().flatten();
             sources.min_by_key(|source| *source == WINDOWS)
         };
-        self.on_tenants
-            .get(tenant)
-            .or_else(any)
-            .or(self.source.as_ref())
-            .map(String::as_str)
+        let source = match self.on_tenants.get(tenant) {
+            Some(source) => source.as_ref(),
+            None if tenant.is_empty() => any().or(self.source.as_ref()),
+            None => self.source.as_ref(),
+        };
+        source.map(String::as_str)
     }
 
     /// The rule as `tenant` has it, when its snapshot gives another source
@@ -461,6 +462,18 @@ struct Compared {
 const NETWORKS: [&str; 3] = ["IPNET", "IPV4NET", "IPV6NET"];
 const ADDRESSES: [&str; 3] = ["IPADDR", "IPV4ADDR", "IPV6ADDR"];
 const TEXTS: [&str; 3] = ["CHARBUF", "FSPATH", "FSRELPATH"];
+
+/// Whether the catalogue holds the fields of `source` on Sysdig.
+fn has_fields(source: &str) -> bool {
+    let context = Context {
+        source: Some(source.to_owned()),
+        sysdig: true,
+        ..Context::default()
+    };
+    Catalog::cached()
+        .sysdig
+        .contains_key(context.field_source().as_ref())
+}
 
 /// Whether Sysdig checks no field name of `source`.
 fn unvalidated(source: &str) -> bool {

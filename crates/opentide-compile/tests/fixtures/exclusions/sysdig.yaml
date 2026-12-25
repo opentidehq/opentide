@@ -843,6 +843,15 @@ cases:
     - icontains
     values:
     - - '"CMD.EXE"'
+- name: tuning-snapshot-source-without-fields
+  part: tuning
+  snapshot: observation
+  exclusions:
+  - name: x
+    match:
+    - field: container.name
+      is: build-01
+  refused: exclusion_operator_unsupported
 - name: tuning-snapshot-source-not-listed
   part: tuning
   snapshot: new_source

@@ -5140,6 +5140,68 @@ configurations:
         );
     }
 
+    /// The Sysdig tenants of `snapshots`, each with its `rules.json` (none
+    /// when empty), then `more` of the platform file.
+    fn sysdig_snapshots(fs: &MemoryFs, snapshots: &[(&str, &str)], more: &str) {
+        let mut platform = String::from("[platform]\nenabled = true\n");
+        for (tenant, rules) in snapshots {
+            platform.push_str("\n[[tenants]]\nname = \"");
+            platform.push_str(tenant);
+            platform.push_str("\"\n");
+            if rules.is_empty() {
+                continue;
+            }
+            let folder = format!("/ws/.opentide/catalogs/sysdig/{tenant}");
+            fs.write(
+                format!("{folder}/meta.json"),
+                format!(r#"{{"taken": "t", "tenant": "{tenant}", "url": "https://x.example"}}"#),
+            );
+            for file in ["policies", "macros", "lists"] {
+                fs.write(format!("{folder}/{file}.json"), "[]");
+            }
+            fs.write(format!("{folder}/rules.json"), *rules);
+        }
+        platform.push_str(more);
+        fs.write(
+            "/ws/.opentide/configurations/platforms/sysdig.toml",
+            platform,
+        );
+    }
+
+    /// A modifier's block is held to each tenant's own source, and the
+    /// finding names the tenants that refuse the entry alone.
+    #[test]
+    fn a_modified_tunings_finding_names_the_tenants_that_refuse_it() {
+        let fs = excluding("sysdig", &entry("a", ""));
+        let of = |source: &str| {
+            format!(r#"[{{"ids": [1], "name": "Mine", "source": "{source}", "tunings": []}}]"#)
+        };
+        sysdig_snapshots(
+            &fs,
+            &[("eu", &of("syscall")), ("us", &of("windows"))],
+            "\n[[modifiers]]\nname = \"m\"\n[modifiers.conditions]\ntenants = [\"eu\", \"us\"]\n\
+             [modifiers.set]\nappend_to_rule = \"Mine\"\n",
+        );
+        fs.write(
+            "/ws/objects/rules/a.yaml",
+            format!(
+                "{}configurations:\n  sysdig:\n    status: X\n    append_to_rule: Terminal shell in \
+                 container\n    condition: and proc.name = x\n    exclusions:\n      - name: a\n        \
+                 reason: r\n        owner: o\n        match: [{{field: proc.name, is: b}}]\n",
+                rule(U1, "A")
+            ),
+        );
+        let workspace = on_pinned_day(&fs);
+        let found = all(&workspace);
+        let refused: Vec<_> = found
+            .iter()
+            .filter(|d| d.code == "exclusion_operator_unsupported")
+            .collect();
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        let message = &refused[0].message;
+        assert!(message.contains("on tenant \"us\", after"), "{message}");
+    }
+
     /// #5070: a tuning's entries compile by the source each tenant's snapshot
     /// gives the rule. The finding is of the tenants whose source refuses it,
     /// not hidden by one that takes it, whichever comes first.
@@ -5147,28 +5209,7 @@ configurations:
     fn a_tunings_source_is_each_tenants_snapshots() {
         let on = |snapshots: &[(&str, &str)], filter: &str| {
             let fs = excluding("sysdig", &entry("a", ""));
-            let mut tenants = String::from("[platform]\nenabled = true\n");
-            for (tenant, rules) in snapshots {
-                tenants.push_str(&format!("\n[[tenants]]\nname = \"{tenant}\"\n"));
-                if rules.is_empty() {
-                    continue;
-                }
-                let folder = format!("/ws/.opentide/catalogs/sysdig/{tenant}");
-                fs.write(
-                    format!("{folder}/meta.json"),
-                    format!(
-                        r#"{{"taken": "t", "tenant": "{tenant}", "url": "https://x.example"}}"#
-                    ),
-                );
-                for file in ["policies", "macros", "lists"] {
-                    fs.write(format!("{folder}/{file}.json"), "[]");
-                }
-                fs.write(format!("{folder}/rules.json"), *rules);
-            }
-            fs.write(
-                "/ws/.opentide/configurations/platforms/sysdig.toml",
-                tenants,
-            );
+            sysdig_snapshots(&fs, snapshots, "");
             fs.write(
                 "/ws/objects/rules/a.yaml",
                 format!(
@@ -5195,7 +5236,8 @@ configurations:
         // No snapshot, one without the rule, one with a source opentide does
         // not know, and one that does not read: the source is not known.
         let other = r#"[{"ids": [1], "name": "Mine", "source": "new", "tunings": []}]"#;
-        for rules in ["", "[]", other, "{"] {
+        let observed = r#"[{"ids": [1], "name": "Mine", "source": "observation", "tunings": []}]"#;
+        for rules in ["", "[]", other, observed, "{"] {
             assert_eq!(on(&[("eu", rules)], is), refused, "{rules}");
             let contains = "{field: proc.name, contains: b}";
             assert_eq!(on(&[("eu", rules)], contains), [""; 0], "{rules}");
