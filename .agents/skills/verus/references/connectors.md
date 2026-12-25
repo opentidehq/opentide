@@ -32,7 +32,8 @@ refuse it.
   not read (a cache, a lock) can carry a value whose invariant says what happened; it cannot make one.
   Its constructor has a `requires`, which nothing checks in unproved code: name its callers in
   `tests/wire.rs`. Nor does Verus check a function without an attribute in the same file, which can
-  still reach the private fields: trait `impl`s of such a type go in the parent module.
+  still reach the private fields: trait `impl`s of such a type go in the parent module. `cargo xtask
+  verify-scope` names the ones that break an invariant.
 - **Have it attacked before you call it done.** Sixteen breaks were refused and the contracts still
   had holes: a reader looking for wrong code that verifies found that a failed read could be reported
   as a delete, and that a new rule could be listed without its marker. Ask of each result, "what if

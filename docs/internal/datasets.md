@@ -157,7 +157,7 @@ Every dataset compiled in is redistributed in every binary, wheel, crate, npm pa
 | Bitdefender, Carbon Black (`bitdefender/`, `carbon_black/`) | Vendor pages and MIT repositories, facts only | — (no text copied) | — | In `NOTICE` and each `NOTICE` |
 | Graylog Schema (`graylog/`) | Graylog2/graylog-schema (the entity CSVs' name and type columns); the GIM names from Graylog2/graylog2-server's `GraylogSchemaFields`, facts only | CC BY-SA 4.0; SSPL (names only) | — (no text copied) | In `NOTICE`, `graylog/NOTICE` |
 | Time zones (`tz/`) | IANA tzdata | Public domain | — | In `NOTICE`, `tz/NOTICE` |
-| Tide field catalog, schemas, templates, explain pages, the other vocabularies | opentide and opentidehq/specifications | opentide's own (EUPL-1.2); the specifications' as that repository states | — | Not re-audited here |
+| Tide field catalog, schemas, templates, explain pages, the other vocabularies | opentide and opentidehq/specifications | EUPL-1.2, both; third-party terms in the specifications' `NOTICE` | — | Not re-audited here |
 
 ## Checks
 

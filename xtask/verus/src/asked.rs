@@ -240,7 +240,7 @@ pub fn read(sources: &[(String, Source)], with_code: bool) -> Result<Read> {
 }
 
 /// The folder of the modules a file declares.
-fn module_dir(path: &str) -> &str {
+pub(crate) fn module_dir(path: &str) -> &str {
     let stem = path.strip_suffix(".rs").unwrap_or(path);
     match stem.rsplit_once('/') {
         Some((dir, "lib" | "main" | "mod")) => dir,
@@ -550,10 +550,12 @@ pub struct Outcome {
 pub fn run(root: &Path, packages: &[Package], pin: &Pin, options: Options<'_>) -> Result<Outcome> {
     let sources = sources(root, packages, pin)?;
     let noes = noes(&sources);
+    let unread = crate::invariants::check(&sources)?;
     let mut outcome = match options.base {
         Some(base) => of_change(root, base, sources, options.issues)?,
         None => of_workspace(packages, &sources, options)?,
     };
+    outcome.problems.extend(unread);
     outcome.problems.extend(reasons::over_budget(
         &pin.functions.no,
         &noes,

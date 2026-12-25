@@ -4,9 +4,15 @@
 //!
 //! A word is a keyword only where the grammar takes one (the lexer reads
 //! every word as the kind its text names): where a name is wanted, any
-//! word is one, and the parser relabels it `IDENT` ([`P::bump_name`]).
+//! word is one, and the parser relabels it `IDENT` ([`P::bump_as`]).
+//!
+//! Proved so far (docs/internal/proofs.md): an expression, a type and a literal
+//! are read exactly where `crate::grammar`, the grammar as a specification,
+//! has them. Each function's contract names the rule it reads. The pipeline and
+//! the statements are not proved yet: the expressions trust what they say of a
+//! table inside (`tabular`), and the look-ahead that finds one.
 
-mod expr;
+pub(crate) mod expr;
 pub(crate) mod reserved;
 mod statement;
 mod tabular;
@@ -14,9 +20,14 @@ mod tabular;
 mod tests;
 
 use self::reserved::Place;
+#[cfg(verus_keep_ghost)]
+use crate::grammar as g;
 use crate::lexer::input;
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::{CompletedMarker, Grammar, Marker, Parse, Parser, TokenSet, build};
+#[cfg(verus_keep_ghost)]
+use opentide_parse::{Cursor, group_follows, touching};
+use vstd::prelude::*;
 
 /// The deepest nesting of expressions and sub-pipelines the parser takes
 /// (tree-sitter took 35 on a 1 MB stack). Past it: one error and the rest
@@ -95,27 +106,78 @@ pub(crate) fn parse_count() -> u64 {
 }
 
 /// The toolkit's parser, spoken in this language's kinds.
-pub(crate) struct P<'i>(Parser<'i>, Flood);
+#[verus_verify]
+pub struct P<'i>(pub Parser<'i>, pub Flood);
 
 /// What keeps a run of unexpected tokens to one error: the tokens consumed
 /// so far, and how many had been when the last error was recorded.
+#[verus_verify]
 #[derive(Default)]
-pub(crate) struct Flood {
-    consumed: u64,
-    last_error: Option<u64>,
+pub struct Flood {
+    /// The tokens consumed so far.
+    pub consumed: u64,
+    /// How many had been at the last error.
+    pub last_error: Option<u64>,
     /// Where a quoted name stands right after an expression, or an index where
     /// a name is wanted ([`parse`]): the places the lexer reads again.
-    pub(crate) index_at: Vec<rowan::TextSize>,
+    pub index_at: Vec<rowan::TextSize>,
+}
+
+#[verus_verify]
+impl Flood {
+    /// Has the lexer read the token at `range` again. Trusted to touch nothing
+    /// else: rowan's ranges are outside the proof.
+    // unproved(library): it hands rowan's offset on to the lexer
+    #[verus_verify(external_body)]
+    #[verus_spec(ensures final(self).last_error == old(self).last_error)]
+    fn reread(&mut self, range: Option<rowan::TextRange>) {
+        self.index_at.extend(range.map(|range| range.start()));
+    }
+}
+
+/// The message for a `kind` that is not there. Claims nothing: no proof reads a
+/// message.
+#[verus_verify(external_body)]
+fn missing(kind: K) -> String {
+    kind.describe()
+}
+
+/// Whether a hyphen is in `text`. Claims nothing: it only picks the message of an
+/// error.
+#[verus_verify(external_body)]
+fn hyphenated(text: &str) -> bool {
+    text.contains('-')
+}
+
+/// Whether `text` has only the characters of a name. Trusted, as the texts are.
+// unproved(library): `str::bytes` with `all` has no contract in vstd; stated in
+// full, and held by `the_trusted_reads_of_a_text_are_as_stated`
+#[inline]
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == g::plain(text@))]
+fn plain(text: &str) -> bool {
+    text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 impl<'i> P<'i> {
     fn new(parser: Parser<'i>) -> Self {
         Self(parser, Flood::default())
     }
+}
 
+#[verus_verify]
+impl P<'_> {
     /// Records `message`, unless it continues a run of errors ([`P::flooding`]):
     /// `- - - a`, `,,,,` and `++++` are one error, not one per token (the
     /// first says where the query went wrong, the rest only repeat it).
+    #[verus_spec(
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            broke(final(self)@, old(self)@),
+            final(self)@.pos == old(self)@.pos,
+    )]
     fn report(&mut self, message: &str) {
         if !self.flooding() {
             self.0.error(message);
@@ -124,84 +186,203 @@ impl<'i> P<'i> {
 
     /// Whether an error here continues the run of the last one (it came at
     /// most two tokens later); either way, the run now ends here.
+    #[verus_spec(r =>
+        requires
+            ready(*old(self)),
+        ensures
+            final(self).0 == old(self).0,
+            r ==> bad(old(self)@),
+    )]
     fn flooding(&mut self) -> bool {
-        let flooding = self
-            .1
-            .last_error
-            .is_some_and(|at| self.1.consumed <= at.saturating_add(2));
+        let flooding = match self.1.last_error {
+            Some(at) => self.1.consumed <= at.saturating_add(2),
+            None => false,
+        };
         self.1.last_error = Some(self.1.consumed);
         flooding
     }
 
+    #[verus_spec(r =>
+        requires
+            ready(*self),
+            n <= 0xffff || self@.pos + n <= self@.toks.len(),
+        ensures
+            forall|k: K|
+                #![trigger g::on(self@.toks, self@.pos + n, k)]
+                read(k) ==> self@.cut() || g::on(self@.toks, self@.pos + n, k) == (r == k),
+            read(r) ==> self@.live() && self@.pos + n < self@.toks.len() && g::on(self@.toks, self@.pos + n, r),
+            g::wordy(r.code()) ==> read(r),
+            self@.cut() || self@.pos + n < self@.toks.len() && g::wordy(self@.toks[self@.pos + n].kind.0) == g::wordy(r.code())
+                || self@.pos + n >= self@.toks.len() && !g::wordy(r.code()),
+    )]
     pub(crate) fn nth(&self, n: usize) -> K {
-        K::from_raw(self.0.nth(n))
+        let kind = K::from_raw(self.0.nth(n));
+        proof! {
+            lemma_kinds();
+            let raw = self@.kind(n as int).0;
+            if self@.pos + n < self@.toks.len() && K::foreign(raw) {
+                lemma_foreign(raw);
+            }
+        }
+        kind
     }
 
+    #[verus_spec(r =>
+        requires
+            ready(*self),
+        ensures
+            forall|k: K|
+                #![trigger g::on(self@.toks, self@.pos, k)]
+                read(k) ==> self@.cut() || g::on(self@.toks, self@.pos, k) == (r == k),
+            read(r) ==> self@.live() && self@.pos < self@.toks.len() && g::on(self@.toks, self@.pos, r),
+            g::wordy(r.code()) ==> read(r),
+            self@.cut() || self@.pos < self@.toks.len() && g::wordy(self@.toks[self@.pos].kind.0) == g::wordy(r.code())
+                || self@.pos >= self@.toks.len() && !g::wordy(r.code()),
+    )]
     pub(crate) fn current(&self) -> K {
         self.nth(0)
     }
 
+    #[verus_spec(r =>
+        requires
+            ready(*old(self)),
+            read(kind),
+        ensures
+            ready(*final(self)),
+            final(self)@.quiet(old(self)@),
+            r ==> final(self)@.live() && g::on(old(self)@.toks, old(self)@.pos, kind),
+            !r ==> final(self)@.halted || !g::on(old(self)@.toks, old(self)@.pos, kind),
+    )]
     pub(crate) fn at(&mut self, kind: K) -> bool {
         self.0.at(kind.raw())
     }
 
+    #[verus_spec(requires ready(*self))]
     pub(crate) fn current_range(&self) -> Option<rowan::TextRange> {
         self.0.current_range()
     }
 
     /// Whether the token `n` ahead and the one after it touch: no blank or
     /// comment between them.
+    #[verus_spec(r =>
+        requires
+            ready(*self),
+            n < 0xffff,
+        ensures
+            self@.cut() || r == touching(self@.toks, self@.pos + n),
+    )]
     pub(crate) fn touches(&self, n: usize) -> bool {
         self.0.touches(n)
     }
 
     /// Notes a quoted name right after an expression: the old grammar read
     /// it as an index ([`parse`]).
+    #[verus_spec(
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            final(self)@ == old(self)@,
+    )]
     pub(crate) fn quoted_name_after_value(&mut self) {
-        if self.current() == K::QUOTED_IDENT
-            && let Some(range) = self.current_range()
-        {
-            self.1.index_at.push(range.start());
+        if matches!(self.current(), K::QUOTED_IDENT) {
+            self.1.reread(self.current_range());
         }
     }
 
     /// Whether an operator's name with a hyphen (`top-nested`) is here, which
     /// Kusto reads as one word and as no name (#5314).
+    #[verus_spec(r =>
+        requires
+            ready(*self),
+        ensures
+            r ==> self@.live(),
+    )]
     pub(crate) fn at_hyphen_keyword(&self) -> bool {
-        self.current().is_word() && self.0.current_text().contains('-')
+        self.current().is_word() && hyphenated(self.0.current_text())
     }
 
+    #[verus_spec(r =>
+        requires
+            ready(*self),
+        ensures
+            !r ==> self@.live(),
+            r ==> self@.cut() || self@.ended() || self@.kind(0) == self@.eof,
+    )]
     pub(crate) fn at_eof(&self) -> bool {
         self.0.at_eof()
     }
 
+    #[verus_spec(r =>
+        requires
+            ready(*old(self)),
+            read(kind),
+        ensures
+            ready(*final(self)),
+            r ==> old(self)@.live() && final(self)@.steps(old(self)@) && g::on(old(self)@.toks, old(self)@.pos, kind),
+            !r ==> final(self)@.quiet(old(self)@) && (final(self)@.halted || !g::on(old(self)@.toks, old(self)@.pos, kind)),
+    )]
     pub(crate) fn eat(&mut self, kind: K) -> bool {
         let found = self.0.eat(kind.raw());
-        self.1.consumed += u64::from(found);
+        if found {
+            self.1.consumed = self.1.consumed.saturating_add(1);
+        }
         found
     }
 
+    #[verus_spec(
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            final(self)@.steps(old(self)@),
+    )]
     pub(crate) fn bump(&mut self) {
-        self.1.consumed += 1;
+        self.1.consumed = self.1.consumed.saturating_add(1);
         self.0.bump();
     }
 
+    #[verus_spec(
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            final(self)@.steps(old(self)@),
+    )]
     pub(crate) fn bump_as(&mut self, kind: K) {
-        self.1.consumed += 1;
+        self.1.consumed = self.1.consumed.saturating_add(1);
         self.0.bump_as(kind.raw());
     }
 
     /// Consumes `kind`, or records "expected ..." without consuming.
+    #[verus_spec(r =>
+        requires
+            ready(*old(self)),
+            read(kind),
+        ensures
+            ready(*final(self)),
+            r ==> old(self)@.live() && final(self)@.steps(old(self)@) && g::on(old(self)@.toks, old(self)@.pos, kind),
+            !r ==> final(self)@.pos == old(self)@.pos && broke(final(self)@, old(self)@) && (
+            final(self)@.cut() || !g::on(old(self)@.toks, old(self)@.pos, kind)),
+    )]
     pub(crate) fn expect(&mut self, kind: K) -> bool {
         let found = self.eat(kind);
         if !found {
-            self.expected(&kind.describe());
+            self.expected(&missing(kind));
         }
         found
     }
 
     /// Records "expected *what*" ([`P::report`]'s way): an error whose
     /// message says what was expected, which `diagnose` then leaves as it is.
+    #[verus_spec(
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            broke(final(self)@, old(self)@),
+            final(self)@.pos == old(self)@.pos,
+    )]
     pub(crate) fn expected(&mut self, what: &str) {
         self.note_open_name();
         if !self.flooding() {
@@ -209,12 +390,21 @@ impl<'i> P<'i> {
         }
     }
 
+    #[verus_spec(
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            broke(final(self)@, old(self)@),
+            final(self)@.pos == old(self)@.pos,
+    )]
     pub(crate) fn error(&mut self, message: &str) {
         self.report(message);
     }
 
     /// Records `message` (unless [`P::report`] would not) and wraps the tokens
     /// up to one in `stop` in an error node.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub(crate) fn err_until(&mut self, message: &str, stop: TokenSet) {
         self.note_open_name();
         if self.flooding() {
@@ -228,33 +418,93 @@ impl<'i> P<'i> {
         }
     }
 
+    #[verus_spec(
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            final(self)@.opened(old(self)@),
+    )]
     pub(crate) fn start(&mut self) -> Marker {
         self.0.start()
     }
 
     /// Lets go of a node `start` opened: what it took stays in the node
     /// around it.
+    #[verus_spec(
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            final(self)@ == old(self)@,
+    )]
     pub(crate) fn abandon(&mut self, marker: Marker) {
         marker.abandon(&mut self.0);
     }
 
+    #[verus_spec(r =>
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            final(self)@.follows(old(self)@),
+            r ==> final(self)@.pos == old(self)@.pos && final(self)@.kept(old(self)@),
+            r ==> final(self)@.depth == old(self)@.depth + 1,
+            !r ==> final(self)@.cut() && final(self)@.ended(),
+    )]
     pub(crate) fn enter(&mut self) -> bool {
         self.0.enter()
     }
 
+    #[verus_spec(
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            final(self)@.follows(old(self)@),
+            final(self)@.pos == old(self)@.pos,
+            final(self)@.errors == old(self)@.errors,
+            final(self)@.halted == old(self)@.halted,
+            final(self)@.depth == if old(self)@.depth > 0 {
+                old(self)@.depth - 1
+            } else {
+                0
+            },
+    )]
     pub(crate) fn exit(&mut self) {
         self.0.exit();
     }
 
+    #[verus_spec(
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            final(self)@ == old(self)@,
+    )]
     pub(crate) fn done(&mut self, marker: Marker, kind: K) -> CompletedMarker {
         marker.complete(&mut self.0, kind.raw())
     }
 
+    #[verus_spec(
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            final(self)@.opened(old(self)@),
+    )]
     pub(crate) fn precede(&mut self, done: CompletedMarker) -> Marker {
         done.precede(&mut self.0)
     }
 
     /// The text of the token `n` ahead.
+    #[verus_spec(r =>
+        requires
+            self.0.wf(),
+            n <= 0xffff || self@.pos + n <= self@.toks.len(),
+        ensures
+            self@.cut() || r@ == g::text(self@.toks, self@.pos + n),
+    )]
     pub(crate) fn nth_text(&self, n: usize) -> &str {
         self.0.nth_text(n)
     }
@@ -262,32 +512,61 @@ impl<'i> P<'i> {
     /// Whether the token `n` ahead is a word that can be a name: an
     /// identifier, or a keyword spelled like one (`has` is a column when no
     /// operator can come, `!has` never is).
+    #[verus_spec(r =>
+        requires
+            ready(*self),
+            n <= 0xffff || self@.pos + n <= self@.toks.len(),
+        ensures
+            r ==> self@.live(),
+            self@.cut() || r == g::name(self@.toks, self@.pos + n),
+    )]
     pub(crate) fn name_at(&self, n: usize) -> bool {
         let kind = self.nth(n);
-        kind == K::IDENT
-            || (kind.is_word()
-                && self
-                    .0
-                    .nth_text(n)
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        matches!(kind, K::IDENT) || (kind.is_word() && plain(self.0.nth_text(n)))
     }
 
     /// Whether the token `n` ahead can be a name, bracketed or not: Kusto
     /// takes `['f']` wherever a query names something, as it takes `f`
     /// (#4879). Not a type, a chart or an option's own name, which are words.
+    #[verus_spec(r =>
+        requires
+            ready(*self),
+            n <= 0xffff || self@.pos + n <= self@.toks.len(),
+        ensures
+            r ==> self@.live(),
+            self@.cut() || r == g::any_name(self@.toks, self@.pos + n),
+    )]
     pub(crate) fn any_name_at(&self, n: usize) -> bool {
-        self.name_at(n) || self.nth(n) == K::QUOTED_IDENT
+        self.name_at(n) || matches!(self.nth(n), K::QUOTED_IDENT)
     }
 
     /// Whether a call starts at the token `n` ahead: `f(`, `['f'](`.
+    #[verus_spec(r =>
+        requires
+            ready(*self),
+            n < 0xffff,
+        ensures
+            r ==> self@.live(),
+            self@.cut() || r == (g::any_name(self@.toks, self@.pos + n) && g::on(
+                self@.toks,
+                self@.pos + n + 1,
+                K::L_PAREN,
+            )),
+    )]
     pub(crate) fn call_at(&self, n: usize) -> bool {
-        self.nth(n + 1) == K::L_PAREN && self.any_name_at(n)
+        matches!(self.nth(n + 1), K::L_PAREN) && self.any_name_at(n)
     }
 
     /// Consumes the name at the front, for which [`P::any_name_at`] holds.
+    #[verus_spec(
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            final(self)@.steps(old(self)@),
+    )]
     pub(crate) fn bump_any_name(&mut self) {
-        if self.current() == K::QUOTED_IDENT {
+        if matches!(self.current(), K::QUOTED_IDENT) {
             self.bump();
         } else {
             self.bump_as(K::IDENT);
@@ -296,11 +575,28 @@ impl<'i> P<'i> {
 
     /// Whether a bracketed name starts here as the three tokens the lexer
     /// makes of it after a value or a dot, where a `[` is an index.
+    #[verus_spec(r =>
+        requires
+            ready(*self),
+        ensures
+            r ==> self@.live(),
+            self@.cut() || r == g::open_name(self@.toks, self@.pos),
+    )]
     pub(crate) fn at_open_name(&self) -> bool {
-        self.current() == K::L_BRACKET && self.nth(1) == K::STRING && self.nth(2) == K::R_BRACKET
+        matches!(self.current(), K::L_BRACKET)
+            && matches!(self.nth(1), K::STRING)
+            && matches!(self.nth(2), K::R_BRACKET)
     }
 
     /// Consumes the three tokens of [`P::at_open_name`], when it holds.
+    #[verus_spec(
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            final(self)@.follows(old(self)@),
+            final(self)@.level(old(self)@),
+    )]
     pub(crate) fn eat_open_name(&mut self) -> bool {
         let found = self.at_open_name();
         if found {
@@ -313,20 +609,40 @@ impl<'i> P<'i> {
 
     /// Reports the bracketed name of [`P::at_open_name`], which the lexer
     /// then reads again as a name ([`parse`]).
+    #[verus_spec(
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            broke(final(self)@, old(self)@),
+            final(self)@.pos == old(self)@.pos,
+    )]
     pub(crate) fn reread_name(&mut self) {
         self.expected("a name");
     }
 
     /// Notes where an error is a bracketed name the lexer read as an index.
+    #[verus_spec(
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            final(self)@ == old(self)@,
+    )]
     fn note_open_name(&mut self) {
-        if self.at_open_name()
-            && let Some(range) = self.current_range()
-        {
-            self.1.index_at.push(range.start());
+        if self.at_open_name() {
+            self.1.reread(self.current_range());
         }
     }
 
     /// Consumes a word as an identifier, or records "expected a name".
+    #[verus_spec(r =>
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            named(final(self)@, old(self)@, r, g::name(old(self)@.toks, old(self)@.pos)),
+    )]
     pub(crate) fn expect_name(&mut self) -> bool {
         if self.name_at(0) {
             self.bump_as(K::IDENT);
@@ -339,9 +655,19 @@ impl<'i> P<'i> {
 
     /// Reports the word at the front when Kusto keeps it for itself at
     /// `place`. Consumes nothing: the caller reads the name either way.
+    #[verus_spec(
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            final(self)@.follows(old(self)@),
+            final(self)@.level(old(self)@),
+            final(self)@.pos == old(self)@.pos,
+            bad(old(self)@) || final(self)@.cut() || final(self)@.failed() == g::reserved(old(self)@.toks, old(self)@.pos, place),
+    )]
     pub(crate) fn refuse_reserved(&mut self, place: Place) {
         // The word first: few are reserved, and every name comes through here.
-        if (self.current() == K::BOOLEAN || reserved::at(place, self.nth_text(0)))
+        if (matches!(self.current(), K::BOOLEAN) || reserved::at(place, self.nth_text(0)))
             && self.name_at(0)
         {
             self.keyword_error();
@@ -349,6 +675,14 @@ impl<'i> P<'i> {
     }
 
     /// Reports the word at the front as a keyword that is no name here.
+    #[verus_spec(
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            broke(final(self)@, old(self)@),
+            final(self)@.pos == old(self)@.pos,
+    )]
     pub(crate) fn keyword_error(&mut self) {
         if !self.flooding() {
             let message = reserved::keyword_message(self.nth_text(0));
@@ -358,8 +692,15 @@ impl<'i> P<'i> {
 
     /// Consumes a name, bracketed or not, or records "expected a name", and
     /// reports a word Kusto keeps for itself there.
+    #[verus_spec(r =>
+        requires
+            ready(*old(self)),
+        ensures
+            ready(*final(self)),
+            named(final(self)@, old(self)@, r, g::named(old(self)@.toks, old(self)@.pos, place)),
+    )]
     pub(crate) fn expect_name_at(&mut self, place: Place) -> bool {
-        if self.current() == K::QUOTED_IDENT {
+        if matches!(self.current(), K::QUOTED_IDENT) {
             self.bump();
             return true;
         }
@@ -369,7 +710,15 @@ impl<'i> P<'i> {
 
     /// Whether the value that ends before the token `n` ahead goes on: an
     /// operator, a member or an index follows it.
+    #[verus_spec(r =>
+        requires
+            ready(*self),
+            n < 0xffff || self@.pos + n <= self@.toks.len(),
+        ensures
+            self@.cut() || r == g::goes_on(self@.toks, self@.pos + n),
+    )]
     pub(crate) fn value_goes_on(&self, n: usize) -> bool {
+        proof! { self.0.lemma_length(); }
         match self.nth(n) {
             K::DOT
             | K::L_BRACKET
@@ -385,7 +734,7 @@ impl<'i> P<'i> {
             | K::MATCHES_KW
             | K::AND_KW
             | K::OR_KW => true,
-            K::IN_KW => self.nth(n + 1) == K::L_PAREN,
+            K::IN_KW => matches!(self.nth(n + 1), K::L_PAREN),
             _ => false,
         }
     }
@@ -393,6 +742,7 @@ impl<'i> P<'i> {
     /// The index, past `n`, of the token after the group that opens at `n`
     /// (`(`, `[` or `{`): `n + 1` for any other token; the end of the input
     /// for a group that never closes.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub(crate) fn after_group(&self, n: usize) -> usize {
         let mut depth = 0usize;
         let mut at = n;
@@ -429,6 +779,13 @@ impl<'i> P<'i> {
     /// group that reads as a list of values ([`P::value_list`]) is a list
     /// that misses its `)`; any other is still a sub-query (`(T | where`,
     /// `(database("d").T | …`, `(['My Table'] | …`, `((S | …) | …`).
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            ready(*self),
+        ensures
+            self@.cut() || r == g::table_group(self@.toks, self@.pos + n),
+    )]
     pub(crate) fn paren_is_tabular(&self, n: usize) -> bool {
         if self.nth(n) != K::L_PAREN {
             return false;
@@ -498,6 +855,13 @@ impl<'i> P<'i> {
     /// Whether the group that opens at `n` (a `(`) is a table and can be no
     /// value: it holds a pipe or a source operator, where `(b)` and `(f(1))`
     /// may be either.
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            ready(*self),
+        ensures
+            self@.cut() || r == g::query_group(self@.toks, self@.pos + n),
+    )]
     pub(crate) fn paren_is_query(&self, n: usize) -> bool {
         if !self.paren_is_tabular(n) {
             return false;
@@ -518,6 +882,7 @@ impl<'i> P<'i> {
     /// values: it starts with a literal (`4688`, `"x"`, `true`, `-1`), or
     /// it has a top-level `,` (`comma`) and starts with no source operator
     /// (`union A, B` and `print a, b` are tabular).
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn value_list(&self, from: usize, comma: Option<usize>) -> bool {
         match self.nth(from) {
             K::STRING
@@ -544,6 +909,7 @@ impl<'i> P<'i> {
 
     /// Whether the tokens `from..close` are one tabular source: a name, a
     /// call or a source operator (a group is [`P::paren_is_tabular`]'s).
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn tabular_item(&self, from: usize, close: usize) -> bool {
         match self.nth(from) {
             K::PRINT_KW
@@ -565,3 +931,210 @@ impl<'i> P<'i> {
         }
     }
 }
+
+#[cfg(verus_keep_ghost)]
+verus! {
+
+impl View for P<'_> {
+    type V = Cursor;
+
+    open spec fn view(&self) -> Cursor {
+        self.0@
+    }
+}
+
+} // verus!
+
+// The contract: what the code above is proved against, with `crate::grammar`.
+// Ghost only, erased from a normal build.
+verus! {
+
+broadcast use group_follows;
+
+/// Whether a token of the input can be a `kind`.
+pub(crate) open spec fn read(kind: K) -> bool {
+    kind.code() < K::ERROR.code() && kind.code() != K::EOF.code()
+}
+
+/// Whether what the parser does from here says nothing of the grammar: an error
+/// is recorded, or a limit cuts the parse short. An error hides those that
+/// follow it closely (`Flood`), so that only the first one is a verdict.
+pub(crate) open spec fn bad(c: Cursor) -> bool {
+    c.cut() || c.failed()
+}
+
+/// What every rule needs, and keeps. An error is hidden only after another.
+pub(crate) open spec fn ready(p: P<'_>) -> bool {
+    &&& p.0.wf()
+    &&& p@.eof.0 == K::EOF.code()
+    &&& p.1.last_error is Some ==> bad(p@)
+}
+
+/// An error is recorded, now or before, or the parse is cut short.
+pub(crate) open spec fn broke(new: Cursor, old: Cursor) -> bool {
+    new.follows(old) && new.level(old) && bad(new)
+}
+
+/// What the parser is after reading a rule from `old`, which is never empty: at
+/// the `end` the grammar gives it, or with an error when the grammar has no
+/// reading. A parse that has gone `bad` leaves both open.
+pub(crate) open spec fn reads(new: Cursor, old: Cursor, end: Option<int>) -> bool {
+    &&& new.follows(old)
+    &&& new.level(old)
+    &&& bad(old) || new.cut() || if new.failed() {
+        end is None
+    } else {
+        end == Some(new.pos) && old.pos < new.pos
+    }
+}
+
+/// [`reads`] where `found`; else nothing is there for the grammar, and the
+/// caller may still have to say so.
+pub(crate) open spec fn tries(new: Cursor, old: Cursor, found: bool, end: Option<int>) -> bool {
+    if found {
+        reads(new, old, end)
+    } else {
+        new.follows(old) && new.level(old) && (bad(old) || new.cut() || end is None)
+    }
+}
+
+/// In a rule that `begun` starts and that ends at `whole`: with no error, it
+/// ends where `rest` does, what is left of it.
+pub(crate) open spec fn within(
+    new: Cursor,
+    begun: Cursor,
+    whole: Option<int>,
+    rest: Option<int>,
+) -> bool {
+    &&& new.follows(begun)
+    &&& new.level(begun)
+    &&& bad(begun) || new.cut() || if new.failed() {
+        whole is None
+    } else {
+        whole == rest
+    }
+}
+
+/// A name consumed where one `is` there, and an error where none is.
+pub(crate) open spec fn named(new: Cursor, old: Cursor, found: bool, is_name: bool) -> bool {
+    &&& new.follows(old)
+    &&& new.level(old)
+    &&& bad(old) || new.cut() || new.failed() == !is_name
+    &&& bad(new) || new.pos == old.pos + 1
+    &&& found ==> new.left() < old.left()
+}
+
+/// A number that is no kind's is not a word's: each number from the first
+/// keyword's to the last one's is a kind's.
+pub(crate) proof fn lemma_foreign(raw: u16)
+    requires
+        K::foreign(raw),
+    ensures
+        !g::wordy(raw),
+{
+    let words = seq![
+        K::LET_KW,
+        K::DYNAMIC_KW,
+        K::SEARCH_KW,
+        K::FIND_KW,
+        K::IN_KW,
+        K::WHERE_KW,
+        K::MATERIALIZE_KW,
+        K::TOSCALAR_KW,
+        K::DATATABLE_KW,
+        K::EXTERNALDATA_KW,
+        K::EXTERNAL_DATA_KW,
+        K::WITH_KW,
+        K::RANGE_KW,
+        K::FROM_KW,
+        K::TO_KW,
+        K::STEP_KW,
+        K::KIND_KW,
+        K::BAGEXPANSION_KW,
+        K::WITH_ITEMINDEX_KW,
+        K::FILTER_KW,
+        K::PROJECT_KW,
+        K::PROJECT_AWAY_KW,
+        K::PROJECT_RENAME_KW,
+        K::PROJECT_KEEP_KW,
+        K::PROJECT_REORDER_KW,
+        K::EXTEND_KW,
+        K::SUMMARIZE_KW,
+        K::BY_KW,
+        K::JOIN_KW,
+        K::ON_KW,
+        K::UNION_KW,
+        K::PARSE_KW,
+        K::PARSE_WHERE_KW,
+        K::PARSE_KV_KW,
+        K::LOOKUP_KW,
+        K::TAKE_KW,
+        K::LIMIT_KW,
+        K::TOP_KW,
+        K::COUNT_KW,
+        K::MV_EXPAND_KW,
+        K::MVEXPAND_KW,
+        K::MV_APPLY_KW,
+        K::TYPEOF_KW,
+        K::MAKE_SERIES_KW,
+        K::DEFAULT_KW,
+        K::EVALUATE_KW,
+        K::SORT_KW,
+        K::ORDER_KW,
+        K::DISTINCT_KW,
+        K::RENDER_KW,
+        K::PRINT_KW,
+        K::TOP_NESTED_KW,
+        K::OF_KW,
+        K::OTHERS_KW,
+        K::SAMPLE_DISTINCT_KW,
+        K::FORK_KW,
+        K::FACET_KW,
+        K::PARTITION_KW,
+        K::SCAN_KW,
+        K::DECLARE_KW,
+        K::OPTIONAL_KW,
+        K::OUTPUT_KW,
+        K::ALL_KW,
+        K::NONE_KW,
+        K::LAST_KW,
+        K::FIRST_KW,
+        K::NULLS_KW,
+        K::ASC_KW,
+        K::DESC_KW,
+        K::GRANNY_ASC_KW,
+        K::GRANNY_DESC_KW,
+        K::INVOKE_KW,
+        K::SERIALIZE_KW,
+        K::AS_KW,
+        K::GETSCHEMA_KW,
+        K::SAMPLE_KW,
+        K::CONSUME_KW,
+        K::REDUCE_KW,
+        K::MAKE_GRAPH_KW,
+        K::GRAPH_MATCH_KW,
+        K::GRAPH_SHORTEST_PATHS_KW,
+        K::GRAPH_TO_TABLE_KW,
+        K::GRAPH_MARK_COMPONENTS_KW,
+        K::TOP_HITTERS_KW,
+        K::AND_KW,
+        K::OR_KW,
+        K::NOT_KW,
+        K::MATCHES_KW,
+        K::REGEX_KW,
+    ];
+    assert(K::IDENT.code() != raw && K::BOOLEAN.code() != raw && K::NULL_KW.code() != raw);
+    assert(K::CMP_OP.code() != raw && K::SET_OP.code() != raw && K::BETWEEN_OP.code() != raw);
+    if K::LET_KW.code() <= raw <= K::REGEX_KW.code() {
+        assert(words[raw - K::LET_KW.code()].code() == raw);
+    }
+}
+
+/// Two kinds with one number are one kind.
+pub(crate) proof fn lemma_kinds()
+    ensures
+        forall|a: K, b: K| #[trigger] a.code() == #[trigger] b.code() ==> a == b,
+{
+}
+
+} // verus!
