@@ -1,0 +1,35 @@
+{
+  "about": "Lucene's own operators, over the whole text",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {
+          "test": {"field": "f"},
+          "op": "regex",
+          "values": [{"const": "web<1-12>&~(.*3)"}],
+          "dialect": "lucene",
+          "span": "whole",
+          "case": "exact",
+          "missing": false
+        }
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "web7"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "web3"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "web12"}},
+      {"id": "d", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "web13"}},
+      {"id": "e", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "xweb7"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["c"]}, {"events": ["a"]}]}]
+}

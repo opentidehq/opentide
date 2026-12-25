@@ -1737,4 +1737,89 @@ mod tests {
         assert_eq!(legacy(&entry), "a.0: bad");
         assert_eq!(legacy(&Json::object([("message", Json::str("m"))])), "m");
     }
+
+    /// A workspace refused for another reason than a parse error keeps its
+    /// failure code.
+    #[test]
+    fn a_refused_workspace_keeps_its_code() {
+        let scratch = tempfile::tempdir().unwrap();
+        let folder = scratch.path().join(".opentide/configurations");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("global.toml"), "").unwrap();
+        let env = crate::env::Env::default();
+        let context = Context {
+            env: &env,
+            cwd: Some(scratch.path()),
+            repo: None,
+            version: "1",
+            workspace_problem: None,
+            interrupt: None,
+        };
+        let refused = open(&context).map(|_| ()).unwrap_err();
+        assert!(
+            matches!(&refused, OpenError::Other { code, .. } if code == "retired_configuration_file"),
+            "{refused:?}"
+        );
+        let text = refused.to_string();
+        assert!(
+            text.starts_with("retired_configuration_file: ") && text.contains("global.toml"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_yaml_value_is_written_as_json_and_a_float_without_a_number_as_text() {
+        let document = opentide_schema::node::load(
+            "a: null\nb: 1.5\nc: .nan\nd: .inf\ne: -.inf\nf: [true, 2]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            node_json(document.root_node().unwrap()).to_compact(),
+            r#"{"a":null,"b":1.5,"c":"nan","d":"inf","e":"-inf","f":[true,2]}"#
+        );
+    }
+
+    /// An object whose name says nothing is listed under its UUID.
+    #[test]
+    fn a_hit_without_a_name_is_titled_by_its_uuid() {
+        for (name, title) in [
+            ("", "u".into()),
+            ("name: null\n", "u".into()),
+            ("name: false\n", "u".into()),
+            ("name: ''\n", "u".into()),
+            ("name: 0\n", "u".into()),
+            ("name: 7\n", Json::Int(7)),
+        ] {
+            let document = opentide_schema::node::load(&format!("{name}other: 1\n")).unwrap();
+            let hit = summary("u", "threat", document.root_node().unwrap());
+            let expected: Json = if title == Json::str("u") {
+                Json::str("u")
+            } else {
+                title
+            };
+            assert_eq!(hit.get("title"), Some(&expected), "{name:?}");
+        }
+    }
+
+    /// A UUID query finds its object only when the filters take it, and an
+    /// objective whose `objective` is not a mapping links to no threat.
+    #[test]
+    fn a_uuid_outside_the_filters_is_no_hit_and_a_bare_objective_links_nothing() {
+        let workspace = index(&[
+            ("objects/threats/t.yaml", THREAT),
+            (
+                "objects/objectives/o.yaml",
+                "name: Bare\nmetadata: {uuid: 22222222-2222-4222-8222-222222222222, schema: \
+                 objective::1.0}\nobjective: none\n",
+            ),
+        ]);
+        let threat = "11111111-1111-4111-8111-111111111111";
+        let filters = Filters {
+            family: "rule".into(),
+            ..none()
+        };
+        assert!(search(workspace.index(), threat, &filters).is_empty());
+        assert_eq!(uuids(&search(workspace.index(), threat, &none())), [threat]);
+        assert!(lineage_edges(workspace.index()).is_empty());
+    }
 }

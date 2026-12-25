@@ -36,10 +36,6 @@ function::todecimal
 function::toobject
 function::totimespan
 function::zip::2
-operator::has_any_ipv4
-operator::has_any_ipv4_prefix
-operator::has_ipv4
-operator::has_ipv4_prefix
 option::mv-expand bagexpansion
 option::mv-expand kind
 stage::externaldata

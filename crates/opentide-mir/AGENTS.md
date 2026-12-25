@@ -52,8 +52,10 @@ dependency: a crate that is not proved would be a hole in this one.
 | `texts`, `wording` | lengths, parts, joins, splits and replacements of characters, and the functions of values on them |
 | `sized` | whole numbers from others: `absolute`, `floor`, `ceil`, `round`, `power` of whole numbers, `bits` |
 | `unicode` | what a character is in Unicode's tables, and the letter case of texts |
-| `worded` | texts cut into words by each tokenizer the specification names, and the parts a `word` test asks for: `Tokenizer`, `all_words` |
+| `worded` | texts cut into words by each tokenizer the specification names or a module defines, and the parts a `word` test asks for: `Cut`, `Tokenizer`, `all_words` |
 | `matching` | texts that start with, end with or contain another, or match a pattern with wildcards, in time that grows with the text's length times the pattern's |
+| `tree`, `built`, `facts`, `perl`, `groups`, `lucene`, `pattern` | regular expressions as they are read: a pattern's parts in one list, each behind those it is made of; the dialects that descend from Perl's, and Lucene's; whole, `needed` |
+| `place`, `leads`, `matches`, `captures` | where they match: `^`, `$`, `\b` and the others; the first wanted outcome of a pattern from a place, `search`; the matches one behind the other; `replace` and `capture`, `find_matches` |
 | `compared`, `tested` | one value with one other: `compare`; a whole test, its options taken: `test` |
 | `check` | all of it together: `check`, `Fault` (M3) |
 | `evaluate` | what a module means over a trace, in an environment: `evaluate`, `RaisedAlert` (M9) |
@@ -90,9 +92,12 @@ dependency: a crate that is not proved would be a hole in this one.
 - A proof over the whole module goes by a lemma that `hide`s what it does not need, and a loop by a
   small function of its own: `check`'s functions run into the solver's limit otherwise.
 
-- A function that needs a regular expression, a root, a logarithm or an angle has no proved kernel, and
-  ends the evaluation with `Lacks::Function` and its name. It never guesses. A zone that the database
-  does not have is `Lacks::Zone`.
+- A function that needs a root, a logarithm or an angle has no proved kernel, and ends the evaluation
+  with `Lacks::Function` and its name. It never guesses. A zone that the database does not have is
+  `Lacks::Zone`, and a regular expression that is not read `Lacks::Pattern`: the specification refuses
+  one that is written wrong, and one that engines of the dialect read differently.
+- A search for a regular expression takes a step of the budget for every eight states it tries, and
+  remembers none: some patterns try more than the budget has, and then the evaluation says so.
 
 ## Test
 

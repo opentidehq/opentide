@@ -711,4 +711,138 @@ mod tests {
             "{outcome:?}"
         );
     }
+
+    fn current_thread() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn an_answer_of_the_wrong_shape_names_the_part_that_does_not_read() {
+        for (result, part) in [
+            (r#"{"status": "200"}"#, "status"),
+            (r#"{"status": 200, "headers": [7]}"#, "headers"),
+            (
+                r#"{"status": 200, "headers": [["x-only-a-name"]]}"#,
+                "headers",
+            ),
+            (r#"{"status": 200, "body": 7}"#, "body"),
+        ] {
+            assert_eq!(
+                read(&Json::parse(result).unwrap(), 10).unwrap_err(),
+                TransportFailure::Answer {
+                    reason: format!("the client's answer to opentide/fetch has no valid {part}")
+                },
+                "{result}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_request_made_after_the_session_ended_is_unreachable() {
+        let fetcher = Fetcher::with_input(|_: &str| {}, || None, || false, || false);
+        assert_eq!(format!("{fetcher:?}"), "Fetcher { .. }");
+        let transport = transport(&fetcher);
+        drop(fetcher);
+        let outcome =
+            current_thread().block_on(transport.execute(request(), &CancellationToken::new()));
+        assert_eq!(
+            outcome.unwrap_err(),
+            TransportFailure::Unreachable {
+                reason: Wire::SERVE.gone.to_owned()
+            }
+        );
+    }
+
+    /// A fetcher whose client goes while a request waits for it, and what was
+    /// sent to it.
+    fn leaving_client() -> (Arc<Fetcher>, Arc<Mutex<Vec<String>>>) {
+        let written = Arc::new(Mutex::new(Vec::<String>::new()));
+        let slot = Arc::new(std::sync::OnceLock::<Weak<Fetcher>>::new());
+        let fetcher = Fetcher::with_input(
+            {
+                let written = Arc::clone(&written);
+                move |message: &str| written.lock().unwrap().push(message.to_owned())
+            },
+            || None,
+            {
+                let slot = Arc::clone(&slot);
+                move || {
+                    if let Some(fetcher) = slot.get().and_then(Weak::upgrade) {
+                        fetcher.close();
+                    }
+                    true
+                }
+            },
+            || false,
+        );
+        slot.set(Arc::downgrade(&fetcher)).unwrap();
+        (fetcher, written)
+    }
+
+    #[test]
+    fn a_client_that_leaves_while_it_is_asked_makes_the_tenant_unreachable() {
+        let (fetcher, _written) = leaving_client();
+        let transport = transport(&fetcher);
+        let outcome =
+            current_thread().block_on(transport.execute(request(), &CancellationToken::new()));
+        assert_eq!(
+            outcome.unwrap_err(),
+            TransportFailure::Unreachable {
+                reason: Wire::SERVE.gone.to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn the_client_is_sent_the_ca_bundles_that_read_and_the_tenants_own_must() {
+        let scratch = tempfile::tempdir().unwrap();
+        let own = scratch.path().join("tenant.pem");
+        std::fs::write(&own, "-----TENANT-----").unwrap();
+        let env = opentide_connectors::Environment::from_pairs([(
+            "SSL_CERT_FILE",
+            scratch.path().join("gone.pem").display().to_string(),
+        )]);
+        let label = opentide_connectors::TenantLabel {
+            platform: "elastic".to_owned(),
+            tenant: "lab".to_owned(),
+        };
+        let proxies = opentide_connectors::proxy::ProxySettings::default();
+        let (fetcher, written) = leaving_client();
+        let factory = ClientFetch::new(&fetcher);
+        let make = |bundle: &std::path::Path| {
+            let mut settings = opentide_connectors::HttpSettings::default();
+            settings.tls.ca_bundle = Some(bundle.to_owned());
+            factory.make(&TransportSpec {
+                label: &label,
+                settings: &settings,
+                read_timeout: None,
+                proxies: &proxies,
+                env: &env,
+            })
+        };
+
+        let transport = make(&own).expect("an unreadable bundle of the environment is skipped");
+        let _gone =
+            current_thread().block_on(transport.execute(request(), &CancellationToken::new()));
+        let sent = Json::parse(&written.lock().unwrap()[0]).unwrap();
+        assert_eq!(
+            sent.get("params")
+                .and_then(|params| params.get("tls"))
+                .and_then(|tls| tls.get("ca_bundles")),
+            Some(&Json::Array(vec![Json::str("-----TENANT-----")]))
+        );
+
+        let missing = scratch.path().join("missing.pem");
+        let Err(SetupError::CaBundleUnreadable { path, reason }) = make(&missing) else {
+            panic!("a tenant's bundle that does not read is an error");
+        };
+        assert_eq!(path, missing);
+        assert_eq!(
+            reason,
+            std::fs::read_to_string(&missing).unwrap_err().to_string()
+        );
+    }
 }

@@ -25,6 +25,8 @@ pub enum Property {
     CaseIgnorable,
     /// `Extended_Pictographic`.
     Pictographic,
+    /// `Alphabetic`.
+    Alphabetic,
 }
 
 /// What maps a character to its other letter case.
@@ -84,6 +86,9 @@ pub enum WordBreak {
 
 /// Whether a character has a property.
 pub uninterp spec fn has(p: Property, c: char) -> bool;
+
+/// A character's `General_Category`, by the two letters of its short form.
+pub uninterp spec fn category(c: char) -> (char, char);
 
 /// The one character a character is mapped to, where that is another.
 pub uninterp spec fn simple(m: Mapping, c: char) -> Option<char>;

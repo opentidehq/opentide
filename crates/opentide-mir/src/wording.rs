@@ -54,16 +54,25 @@ pub(crate) fn text_in(of: &Value) -> Vec<char> {
     }
 }
 
+/// Some characters as a string.
+#[verus_spec(r =>
+    ensures
+        r@ == of@,
+)]
+pub(crate) fn string(of: &Vec<char>) -> String {
+    let mut out = String::new();
+    proof! { assert(out@ + of@.subrange(0, of@.len() as int) =~= of@); }
+    some(&mut out, of, 0, of.len());
+    out
+}
+
 /// Some characters as a value.
 #[verus_spec(r =>
     ensures
         value_of(r) == Means::Str(of@),
 )]
 pub(crate) fn text(of: &Vec<char>) -> Value {
-    let mut out = String::new();
-    proof! { assert(out@ + of@.subrange(0, of@.len() as int) =~= of@); }
-    some(&mut out, of, 0, of.len());
-    Value::Str(out)
+    Value::Str(string(of))
 }
 
 /// How many units a text takes.

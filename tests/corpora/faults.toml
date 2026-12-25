@@ -1742,7 +1742,7 @@ ops = [
 [[kind]]
 id = "eql-case-sensitive"
 codes = ["eql_case_sensitive"]
-severity = "warning"
+severity = "info"
 command = ["lint"]
 target = { family = "rule", platform = "elastic", tags = ["elastic:eql"] }
 ops = [

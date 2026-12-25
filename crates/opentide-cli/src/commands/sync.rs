@@ -704,4 +704,40 @@ mod tests {
         assert_eq!(describe(&refused(Some("  "))), "GET /x: HTTP 500");
         assert_eq!(describe(&refused(None)), "GET /x: HTTP 500");
     }
+
+    #[test]
+    fn a_tenants_line_says_why_it_failed_or_what_differs() {
+        let mut tenant = synced(Came::Failed("refused".into()), 1.26);
+        assert_eq!(
+            line(&tenant, false).as_plain(),
+            "  eu3  failed: refused · 1.3s"
+        );
+        tenant.came = Came::Changed;
+        tenant.changed = vec!["rules.json".into(), "meta.json".into()];
+        assert_eq!(
+            line(&tenant, true).as_plain(),
+            "  eu3  differs: rules.json, meta.json · 1.3s"
+        );
+    }
+
+    /// A file that cannot be staged stops the write before anything is moved.
+    #[test]
+    fn a_write_that_cannot_stage_leaves_the_snapshot_and_no_staging_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("eu3");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join(META_FILE), "old meta").unwrap();
+        let files = [("missing/rules.json", "new".to_owned())];
+        let error = write(&folder, &files, "new meta", &[]).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(
+            std::fs::read_to_string(folder.join(META_FILE)).unwrap(),
+            "old meta"
+        );
+        let names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["eu3"]);
+    }
 }

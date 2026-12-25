@@ -392,3 +392,153 @@ fn a_block_key_without_text_gets_its_text_and_a_scalar_replaces_the_block() {
     );
     assert!(opentide_schema::node::load(&flag).is_ok(), "{flag}");
 }
+
+#[test]
+fn a_schema_value_of_any_kind_is_a_value_to_write() {
+    for (value, scalar) in [
+        (json!(true), Scalar::Bool(true)),
+        (json!(7), Scalar::Int(7)),
+        (json!(1.5), Scalar::Text("1.5".to_owned())),
+        (json!("x"), Scalar::Text("x".to_owned())),
+        (json!(null), Scalar::Text("null".to_owned())),
+        (json!([1, 2]), Scalar::Text("[1,2]".to_owned())),
+    ] {
+        assert_eq!(Scalar::from_json(&value), scalar, "{value}");
+    }
+    // On one line, a list is its first value.
+    let list = |values: &[&str]| {
+        Scalar::List(
+            values
+                .iter()
+                .map(|value| Scalar::Text((*value).to_owned()))
+                .collect(),
+        )
+    };
+    assert_eq!(scalar_text(&list(&["a", "b"])), "a");
+    assert_eq!(scalar_text(&list(&[])), "");
+}
+
+#[test]
+fn a_model_with_no_properties_or_no_definition_has_no_fields() {
+    let root = json!({"$defs": {"A": {"type": "string"}}});
+    let model = Model::new(&root);
+    for node in [
+        json!({"$ref": "#/$defs/A"}),
+        json!({"$ref": "#/$defs/Gone"}),
+        json!({"type": "object", "required": ["a"]}),
+    ] {
+        assert!(model.fields(&node).is_empty(), "{node}");
+    }
+}
+
+#[test]
+fn choices_are_read_past_a_reference_to_itself_and_a_branch_that_is_no_object() {
+    let schema = json!({
+        "properties": {
+            "loop": {"$ref": "#/$defs/Loop"},
+            "either": {"anyOf": [true, {"enum": ["a"]}]},
+        },
+        "$defs": {"Loop": {"$ref": "#/$defs/Loop"}},
+    });
+    assert!(schema_choices(&schema, &path(&["loop"])).is_empty());
+    assert_eq!(schema_choices(&schema, &path(&["either"])), [json!("a")]);
+}
+
+/// `template` filled for [`model`] with these answers and schema.
+fn filled(template: &str, values: &[(&[&str], Scalar)], schema: &Value) -> Scaffold {
+    let root = model();
+    let model = Model::new(&root);
+    let fields = collect_fields(&model, &root, &[], &[]);
+    let values = values
+        .iter()
+        .map(|(at, value)| (path(at), value.clone()))
+        .collect();
+    fill_template(
+        template,
+        &Fill {
+            fields: &fields,
+            values: &values,
+            schema,
+            model: &model,
+            marked: &HashSet::new(),
+            make_uuid: &|| "fresh".to_owned(),
+        },
+    )
+}
+
+/// The lines of the `body` block of a filled template.
+fn body(tags: &str, values: &[(&[&str], Scalar)]) -> String {
+    let template = format!("body:\n  description: |\n    ...\n{tags}");
+    let text = filled(&template, values, &json!({})).text;
+    text.split_once("    ...\n").unwrap().1.to_owned()
+}
+
+#[test]
+fn a_list_is_the_answers_else_the_templates_items_else_one_chosen() {
+    let tags: &[&str] = &["body", "tags"];
+    let one = [(tags, Scalar::Text("one".into()))];
+    assert_eq!(body("  tags:\n    - \n", &one), "  tags:\n    - one\n");
+    // Each item the template shows goes.
+    assert_eq!(
+        body("  tags:\n    - a\n    - b\n", &one),
+        "  tags:\n    - one\n"
+    );
+    assert_eq!(
+        body("  tags:\n    - a\n    - b\n", &[]),
+        "  tags:\n    - a\n    - b\n"
+    );
+    assert_eq!(
+        body("  tags:\n", &[]),
+        "  tags:\n    - ...  # opentide:placeholder\n"
+    );
+}
+
+#[test]
+fn a_block_scalar_answer_replaces_every_line_of_the_templates() {
+    let text = filled(
+        "body:\n  description: |\n    one\n    two\n  #extra: \n",
+        &[(&["body", "description"], Scalar::Text("new".into()))],
+        &json!({}),
+    )
+    .text;
+    assert_eq!(text, "body:\n  description: |\n    new\n  #extra: \n");
+}
+
+/// The comment after a block is not the block's text.
+#[test]
+fn a_comment_after_a_block_of_stand_in_text_leaves_it_marked() {
+    let scaffold = filled(
+        "body:\n  description: |\n    ...\n  # A note.\n  #extra: \n",
+        &[],
+        &json!({}),
+    );
+    assert_eq!(scaffold.placeholders, ["body.description"]);
+}
+
+#[test]
+fn a_default_that_the_schema_does_not_offer_is_its_first_choice() {
+    let schema = json!({"properties": {"metadata": {"properties": {"tlp": {"enum": [3, 4]}}}}});
+    let scaffold = filled("metadata:\n  tlp: \n", &[], &schema);
+    assert_eq!(
+        scaffold.text,
+        "metadata:\n  tlp: 3  # opentide:placeholder\n"
+    );
+}
+
+/// A block the template shows with a value of its own is left as it is written.
+#[test]
+fn an_optional_block_with_a_value_keeps_its_empty_keys() {
+    let template = "kept:\n  a: v\n  b: \n";
+    assert_eq!(filled(template, &[], &json!({})).text, template);
+}
+
+#[test]
+fn a_required_block_with_no_key_to_fill_is_written_empty() {
+    let template = "block:\n  #unknown: \n  #second: |\n    #...\n";
+    let scaffold = filled(template, &[], &json!({}));
+    assert_eq!(
+        scaffold.text,
+        "block: {}  # delete {} before uncommenting a key\n  #unknown: \n  #second: |\n    #...\n"
+    );
+    assert!(scaffold.placeholders.is_empty());
+}

@@ -5,6 +5,8 @@
 //! The decision is [`level::resolve_level`]'s, which is proved. This module
 //! gives the catalogue's names their numbers, writes a setting on a replaced
 //! code under the code that replaced it, and words where the level came from.
+//!
+//! Verus: pending #5360
 
 use super::conditions::{Object, Text, text};
 use super::level::{self, CheckLevel, From, Level, Name, Policy, Set};

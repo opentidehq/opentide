@@ -1,0 +1,35 @@
+{
+  "about": "Java's `.` stops at each of its line ends, and `$` stands before the last",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {
+          "test": {"field": "f"},
+          "op": "regex",
+          "values": [{"const": "^a.b$"}],
+          "dialect": "java",
+          "span": "part",
+          "case": "exact",
+          "missing": false
+        }
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "a-b"}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "a\rb"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "a\u2028b"}},
+      {"id": "d", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "a-b\r\n"}},
+      {"id": "e", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"f": "a-b\n\n"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"]}, {"events": ["d"]}]}]
+}

@@ -1659,4 +1659,26 @@ mod tests {
         diagnostic.line = Some(1);
         assert_eq!(at_end_of_file(&diagnostic, &mut sources), None);
     }
+
+    #[test]
+    fn a_file_in_no_known_language_or_that_cannot_be_read_is_not_coloured() {
+        let mut sources = MemorySources::default();
+        sources
+            .texts
+            .insert("notes.unknown".into(), "a: 1\n".to_owned());
+        assert!(QueryHighlighter::read(Path::new("gone.yaml"), &mut sources).is_empty());
+        assert!(QueryHighlighter::read(Path::new("notes.unknown"), &mut sources).is_empty());
+    }
+
+    #[test]
+    fn a_path_under_a_drive_letter_gets_the_slash_a_file_url_needs() {
+        let url = link_url(
+            Path::new("rules\\a.yaml"),
+            None,
+            None,
+            Path::new("C:\\work"),
+            &Env::default(),
+        );
+        assert_eq!(url.as_deref(), Some("file:///C%3A/work/rules/a.yaml"));
+    }
 }

@@ -15,8 +15,8 @@ use opentide_analysis::backtest::QueryShape;
 use opentide_compile::Json;
 use opentide_compile::backtest::gate::{GateContext, grade};
 use opentide_compile::backtest::{
-    AlertModel, Clock, Extracted, Fidelity, Measurement, NotModelled, Note, PlanKind, Run, Runs,
-    Schedule, Unit, Window,
+    AlertModel, Clock, Comparator, Extracted, Fidelity, Measurement, NotModelled, Note, PlanKind,
+    Run, Runs, Schedule, Trigger, Unit, Window,
 };
 use opentide_compile::backtest::{ResolvedBudget, Status};
 use opentide_connectors::backtest::cache::NoCache;
@@ -44,8 +44,8 @@ const ROWS: [&str; 3] = [
     "2026-11-23T09:30:00Z",
 ];
 
-fn rows_in(start: Timestamp, end: Timestamp) -> Vec<Timestamp> {
-    ROWS.iter()
+fn rows_in(rows: &[&str], start: Timestamp, end: Timestamp) -> Vec<Timestamp> {
+    rows.iter()
         .map(|at| ts(at))
         .filter(|at| start <= *at && *at < end)
         .collect()
@@ -95,6 +95,11 @@ impl DivCeil for i128 {
 }
 
 fn fake() -> Fake {
+    fake_holding(&ROWS)
+}
+
+/// A tenant that holds `rows`.
+fn fake_holding(rows: &'static [&'static str]) -> Fake {
     let mut fake = Fake::new(Limits {
         max_span: Duration::from_hours(24),
         max_rows: 500_000,
@@ -104,21 +109,21 @@ fn fake() -> Fake {
         request_timeout: Duration::from_secs(60),
     });
     // A search answers the rows its span holds; a count answers them per hour.
-    fake.rows = Box::new(|_, request| {
+    fake.rows = Box::new(move |_, request| {
         Ok(Rows {
-            observations: rows_in(request.span.start, request.span.end)
+            observations: rows_in(rows, request.span.start, request.span.end)
                 .into_iter()
                 .map(opentide_compile::backtest::Observation::new)
                 .collect(),
             ..Rows::default()
         })
     });
-    fake.bins = Box::new(|_, request| {
+    fake.bins = Box::new(move |_, request| {
         let mut bins = Vec::new();
         let mut start = request.span.start;
         while start < request.span.end {
             let end = start.checked_add(request.bin).unwrap();
-            let count = rows_in(start, end).len() as u64;
+            let count = rows_in(rows, start, end).len() as u64;
             if count > 0 {
                 bins.push(Bin {
                     start,
@@ -144,13 +149,24 @@ fn fake() -> Fake {
 
 fn planned(shape: QueryShape, cap: u32, fake: &Fake) -> (Plan, Extracted) {
     let extracted = extracted();
+    (planned_of(&extracted, shape, cap, fake, &runs), extracted)
+}
+
+/// The plan of `extracted`, whose runs are `runs`.
+fn planned_of(
+    extracted: &Extracted,
+    shape: QueryShape,
+    cap: u32,
+    fake: &Fake,
+    runs: &dyn Fn(&Window, Duration) -> Result<Runs, NotModelled>,
+) -> Plan {
     let window = window();
     let queries = [LabeledText {
         label: None,
         text: "T | where X".into(),
     }];
     let input = PlanInput {
-        extracted: &extracted,
+        extracted,
         queries: &queries,
         language: LanguageId::Kql,
         shape,
@@ -164,7 +180,7 @@ fn planned(shape: QueryShape, cap: u32, fake: &Fake) -> (Plan, Extracted) {
         retention: None,
         native_allowed: false,
     };
-    (plan_with_runs(&input, &runs).unwrap(), extracted)
+    plan_with_runs(&input, runs).unwrap()
 }
 
 fn measure(plan: &Plan, extracted: &Extracted, fake: &Fake) -> Measurement {
@@ -345,4 +361,41 @@ fn exactly_three_whole_days_is_within_and_just_under_is_incomplete_at_the_gate()
         grade_of(Duration::from_hours(3 * 24 + 2) - Duration::from_secs(1)),
         (2, Status::Incomplete)
     );
+}
+
+/// A run whose read ends inside a bin, or that reads its end instant too, counts
+/// the events of its read and no others (#5376): a bin that starts in the read
+/// would bring in the events after its end.
+#[test]
+fn a_run_counts_only_the_events_of_its_read() {
+    const MINUTE: Duration = Duration::from_secs(60);
+    // Both events are in the ten minutes from 10:00.
+    let fake = fake_holding(&["2026-11-21T10:02:00Z", "2026-11-21T10:08:00Z"]);
+    let two = || AlertModel {
+        trigger: Some(Trigger {
+            comparator: Comparator::Ge,
+            threshold: 2,
+        }),
+        ..AlertModel::new(Unit::PerRun)
+    };
+    let counted = |schedule: Schedule, model: AlertModel| {
+        let mut rule = extracted();
+        rule.schedule = schedule.clone();
+        rule.model = model;
+        let runs = move |window: &Window, anchor: Duration| schedule.runs(window, anchor);
+        let plan = planned_of(&rule, QueryShape::RowWise, 200, &fake, &runs);
+        assert_eq!(plan.kind, PlanKind::Folded);
+        let measured = measure(&plan, &rule, &fake);
+        assert_eq!(measured.lower_bound, []);
+        measured.alerts
+    };
+    // Sentinel's 5 minutes of delay: 10:10 reads [09:50, 10:05), one event, and
+    // 10:20 reads [10:00, 10:15), both. Only 10:20 raises an alert.
+    let late = Schedule::interval(10 * MINUTE, 15 * MINUTE, 5 * MINUTE, Clock::Event);
+    assert_eq!(counted(late, two()), 1);
+    // Elastic's closed end: each event is in the read of one run, 10:10.
+    let closed = Schedule::interval(10 * MINUTE, 10 * MINUTE, Duration::ZERO, Clock::Event)
+        .with_end_inclusive();
+    assert_eq!(counted(closed.clone(), two()), 1);
+    assert_eq!(counted(closed, AlertModel::new(Unit::PerResult)), 2);
 }

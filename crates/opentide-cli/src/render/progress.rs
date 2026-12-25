@@ -484,4 +484,30 @@ mod tests {
         let narrow = checklist(&[Step::new("a-very-long-step-name")], 10, Colour::None);
         assert_eq!(narrow, "  ✗  a-ve…\n");
     }
+
+    #[test]
+    fn an_empty_row_of_columns_is_left_unindented() {
+        let rows = vec![vec![Text::plain("a")], Vec::new()];
+        let lines: Vec<String> = columns(&rows, 2, 2, &[])
+            .iter()
+            .map(Text::as_plain)
+            .collect();
+        assert_eq!(lines, ["  a", ""]);
+    }
+
+    #[test]
+    fn debug_says_where_events_go() {
+        let progress = Progress::from_env(&Env::from_pairs([(PROGRESS_ENV, "json")]));
+        assert_eq!(
+            format!("{progress:?}"),
+            "Progress { sink: false, stderr: true, .. }"
+        );
+    }
+
+    #[test]
+    fn a_ticker_with_nowhere_to_report_counts_nothing() {
+        let ticker = Ticker::new(&Progress::from_env(&Env::default()), "index", 10);
+        ticker.advance(4);
+        assert_eq!(*ticker.done.lock().unwrap(), 0);
+    }
 }

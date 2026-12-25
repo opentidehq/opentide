@@ -1,5 +1,7 @@
 //! `opentide lint --plan <file>`: the level each lint has on one object, and
 //! the setting it came from (`specs/linting.md`, "Which level applies").
+//!
+//! Verus: pending #5360
 
 use std::path::Path;
 

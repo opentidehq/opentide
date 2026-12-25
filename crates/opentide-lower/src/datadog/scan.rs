@@ -8,8 +8,9 @@ use crate::form::Constant;
 
 /// The pattern of a word of the `uax29` tokenizer of `specs/mir.md`, for a
 /// `capture` of every word. It is the pattern of Datadog's table of examples:
-/// `my.friend` and `version.2` are one word or two as the page says.
-pub(super) const WORD: &str = r"(?:\w|(?<=[^\W\d_])[.:'’·](?=[^\W\d_])|(?<=\d)[.,;'’](?=\d))+";
+/// `my.friend` and `version.2` are one word or two as the page says. `\w` is
+/// ASCII's in the dialect, so letters and digits are named by category.
+pub(super) const WORD: &str = r"(?:[\p{L}\p{M}\p{N}_]|(?<=[\p{L}\p{M}])[.:'’·](?=[\p{L}\p{M}])|(?<=\p{Nd})[.,;'’](?=\p{Nd}))+";
 
 /// A term or a phrase, read.
 #[derive(Debug, Default, Clone)]
@@ -271,7 +272,7 @@ pub(super) fn operand(source: &str) -> Operand {
 }
 
 /// Which characters of a text are in a word of the `uax29` tokenizer, as
-/// [`WORD`] has it.
+/// [`WORD`] has it, but for the marks that are no letters.
 fn in_words(chars: &[char]) -> Vec<bool> {
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let letter = |c: char| word(c) && !c.is_numeric() && c != '_';
