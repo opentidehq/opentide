@@ -422,6 +422,8 @@ fn a_comma_between_terms_is_skipped() {
         "(a=1),b=c",
         "a=x,OR b",
         "a=x, b,c",
+        // The quote ends the value: two comparisons.
+        "a=\"x\",b=\"y\"",
         "| search a=b, c=d",
         "| tstats count where index=a, b=c by x",
         "| stats , count by a",
@@ -429,7 +431,7 @@ fn a_comma_between_terms_is_skipped() {
     ] {
         assert!(!refused(query), "{query:?}");
     }
-    for query in ["a=x,b=y", "a=x,b", "a=\"x\",b=\"y\"", "a,b=y,c=d", "a=1,2"] {
+    for query in ["a=x,b=y", "a=x,b", "a=\"x\",b", "a,b=y,c=d", "a=1,2"] {
         assert!(refused(query), "{query:?}");
     }
     // It says what its author meant.

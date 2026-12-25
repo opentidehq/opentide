@@ -3821,7 +3821,6 @@ spl_parse_error error 0:16-0:17 SPL syntax error: a comparison takes one value, 
 11..14 property
 14..16 operator
 16..17 punctuation.bracket
-17..18 variable
 18..19 punctuation.bracket
 == oracles/spl/convert_timeformat.spl
 0..5 property
@@ -4203,6 +4202,14 @@ spl_empty_command warning 0:10-0:20 `eventstats` with no arguments does nothing
 29..34 function.builtin
 35..37 keyword
 38..42 property
+== oracles/spl/field_call.broken.spl
+spl_parse_error error 0:14-0:15 SPL syntax error: a word that ends in `()` is no field: expected a name before '='
+0..5 property
+5..6 operator
+6..10 variable
+11..14 property
+14..15 operator
+15..16 number
 == oracles/spl/fields_braces.spl
 0..5 property
 5..6 operator
@@ -4528,6 +4535,16 @@ spl_parse_error error 0:24-1:0 SPL syntax error: expected a search term
 11..16 property
 16..17 operator
 17..21 variable
+== oracles/spl/list_call.broken.spl
+spl_parse_error error 0:20-0:21 SPL syntax error: a list takes no word that ends in `()`: quote it before ')'
+0..5 property
+5..6 operator
+6..10 variable
+11..12 variable
+13..15 operator
+16..17 punctuation.bracket
+17..20 variable
+20..21 punctuation.bracket
 == oracles/spl/lookup_as_output.spl
 0..5 property
 5..6 operator
@@ -5182,6 +5199,22 @@ spl_unknown_command warning 0:19-0:20 'b' is not a command opentide knows; if an
 37..38 punctuation.delimiter
 39..40 variable
 40..41 punctuation.bracket
+== oracles/spl/term_nested_parenthesis.broken.spl
+spl_parse_error error 0:31-0:32 SPL syntax error: unbalanced parentheses: the first `)` ends `TERM(...)` and `CASE(...)`, also inside a subsearch
+0..5 property
+5..6 operator
+6..10 variable
+11..15 function.builtin
+15..16 punctuation.bracket
+16..17 punctuation.bracket
+17..23 keyword
+24..25 variable
+26..28 operator
+29..30 punctuation.bracket
+30..31 function.builtin
+31..32 punctuation.bracket
+32..33 punctuation.bracket
+33..34 punctuation.bracket
 == oracles/spl/term_pipe.broken.spl
 spl_parse_error error 0:16-0:17 unbalanced parentheses: this ')' has no matching '('
 spl_unknown_command warning 0:15-0:16 'y' is not a command opentide knows; if an app on the search head provides it, set `spl_unknown_command = "info"` under `[queries.codes]` in lint.toml
@@ -5470,6 +5503,31 @@ spl_subsearch_truncation warning 0:10-0:21 `transaction` holds events in memory 
 30..35 function.builtin
 36..38 keyword
 39..43 property
+== oracles/spl/tstats_by_after_or.broken.spl
+spl_parse_error error 0:35-0:37 SPL syntax error: expected a search term before 'by'
+0..1 operator.pipe
+2..8 keyword
+9..14 function.builtin
+15..20 keyword
+21..26 property
+26..27 operator
+27..31 variable
+32..34 operator
+35..37 keyword
+38..42 property
+== oracles/spl/tstats_by_field.spl
+0..1 operator.pipe
+2..8 keyword
+9..14 function.builtin
+15..20 keyword
+21..26 property
+26..27 operator
+27..31 variable
+32..34 property
+34..35 operator
+35..36 number
+37..39 keyword
+40..44 property
 == oracles/spl/tstats_by_prefix.broken.spl
 spl_parse_error error 0:43-0:44 SPL syntax error: missing the value of the comparison before ')'
 0..1 operator.pipe
@@ -5657,6 +5715,25 @@ spl_parse_error error 0:43-0:44 SPL syntax error: missing the value of the compa
 79..83 property
 83..84 operator
 84..86 variable
+== oracles/spl/value_comma.spl
+0..5 property
+5..6 operator
+6..10 variable
+11..12 property
+12..13 operator
+13..17 function.builtin
+17..18 punctuation.bracket
+18..19 string
+19..20 punctuation.bracket
+20..21 punctuation.delimiter
+21..22 variable
+23..27 property
+27..28 operator
+28..31 string
+31..32 punctuation.delimiter
+32..36 property
+36..37 operator
+37..40 string
 == oracles/spl/value_dotted_version.spl
 0..5 property
 5..6 operator
@@ -5678,6 +5755,19 @@ spl_parse_error error 0:43-0:44 SPL syntax error: missing the value of the compa
 11..15 property
 15..16 operator
 16..21 variable
+== oracles/spl/value_in.broken.spl
+spl_parse_error error 0:17-0:19 SPL syntax error: missing `)` before 'IN'
+spl_parse_error error 0:22-0:23 SPL syntax error: unexpected ')'
+0..5 property
+5..6 operator
+6..10 variable
+11..12 variable
+13..15 operator
+16..17 punctuation.bracket
+17..19 function.builtin
+19..20 punctuation.delimiter
+21..22 variable
+22..23 punctuation.bracket
 == oracles/spl/value_negative_number.spl
 0..5 property
 5..6 operator
@@ -5685,6 +5775,28 @@ spl_parse_error error 0:43-0:44 SPL syntax error: missing the value of the compa
 11..22 property
 22..23 operator
 23..25 variable
+== oracles/spl/value_subsearch.spl
+0..5 property
+5..6 operator
+6..7 punctuation.bracket
+7..13 keyword
+14..19 property
+19..20 operator
+20..21 variable
+22..23 operator.pipe
+24..30 keyword
+31..33 variable
+33..34 punctuation.bracket
+35..39 property
+40..42 operator
+43..44 punctuation.bracket
+44..45 punctuation.bracket
+45..51 keyword
+52..53 function.builtin
+53..54 punctuation.bracket
+54..55 punctuation.delimiter
+56..59 string
+59..60 punctuation.bracket
 == oracles/spl/where_double_equals.spl
 0..5 property
 5..6 operator
@@ -5746,3 +5858,16 @@ spl_empty_command warning 0:10-0:15 `where` with no arguments does nothing
 24..29 function.builtin
 30..32 keyword
 33..37 property
+== oracles/spl/word_parentheses.spl
+0..5 property
+5..6 operator
+6..10 variable
+11..23 variable
+23..24 variable
+24..25 variable
+26..27 property
+27..28 operator
+28..39 variable
+39..40 variable
+40..41 variable
+41..42 variable

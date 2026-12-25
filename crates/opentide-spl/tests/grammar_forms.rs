@@ -7,7 +7,9 @@
 )]
 
 use opentide_core::codes;
+use opentide_spl::SyntaxKind as K;
 use opentide_spl::analyze;
+use opentide_spl::syntax::{MAX_DEPTH, parse};
 
 fn parse_errors(src: &str) -> usize {
     analyze(src)
@@ -812,6 +814,8 @@ fn a_search_says_what_is_missing() {
         ("a=IN", "missing the value of the comparison"),
         ("a=OR b", "missing the value of the comparison"),
         ("a=b,c", "a comma makes no list"),
+        ("f()=1", "is no field"),
+        ("a IN (f())", "a list takes no word"),
         ("a==b,c", "a comma makes no list"),
     ] {
         let found = analyze(query).diagnostics;
@@ -832,6 +836,237 @@ fn a_search_says_what_is_missing() {
         "(a=b,c)",
         "a IN (, b, c d,)",
         "| tstats count where by=1 by d",
-        "| tstats count where a OR by by d",
     ]);
+}
+
+/// `index=[search ... | return $x]`: a subsearch is a value, and one of a list (#5313).
+#[test]
+fn a_subsearch_is_a_value() {
+    assert_parses(&[
+        "index=[search b | return $x]",
+        "index=a x!=[search b] c",
+        "index=a x>[search b],c=d",
+        "index=a x==[search b]",
+        "index=a x IN ([search b], c [search d],)",
+        "| tstats count where a=[search b] by d",
+    ]);
+    assert_rejected(&["index=a x IN [search b]", "index=a x=[search b"]);
+    let (root, _) = parse("x=[search b] y IN ([search c])");
+    let values: Vec<_> = root
+        .descendants()
+        .filter(|n| n.kind() == K::SUBSEARCH)
+        .filter_map(|n| n.parent())
+        .map(|n| n.kind())
+        .collect();
+    assert_eq!(values, [K::FIELD_VALUE_RHS, K::VALUE_LIST]);
+}
+
+/// Empty parentheses that touch a word are part of it, and make it no field and no value of a list.
+#[test]
+fn a_word_may_end_in_empty_parentheses() {
+    assert_parses(&[
+        "f()",
+        "a.b() c",
+        "x=a-b()",
+        "x=\"a\"()",
+        "x=*f()5",
+        "*f()*=5",
+        "a.b()c=5",
+        "f()==5",
+        "x=f(),b=c",
+        "x IN (a*b)",
+    ]);
+    assert_rejected(&[
+        "f()=5",
+        "f() IN (b)",
+        "*f()!=5",
+        "a.b()=5",
+        "x IN (f())",
+        "x IN (*f())",
+        "x=f(),b",
+        "x=*f(),b",
+        "a.b(c)=d)",
+    ]);
+}
+
+/// A comma that touches a value: a list where the value is a word, no matter after a value that ends
+/// by itself.
+#[test]
+fn a_comma_after_a_value() {
+    assert_parses(&[
+        "x=TERM(a),b",
+        "x==CASE(a),b",
+        "x=[search a],b",
+        "x=\"a\",y=\"b\"",
+        "x=\"a\",y IN (b)",
+        "x=\"a\",y==b",
+        "(x='a',y='b')",
+        "x='a' y='b'",
+        "x='a', y='b'",
+    ]);
+    assert_rejected(&[
+        "x=a,y=b",
+        "x=\"a\",b",
+        "x='a',y='b'",
+        "x='a',y IN (b)",
+        "a=x,f()",
+        "x=TERM(a) y=b,c",
+    ]);
+}
+
+/// `IN` is no value.
+#[test]
+fn in_is_no_value() {
+    assert_parses(&["a=in", "a IN (in)", "a=\"IN\""]);
+    assert_rejected(&[
+        "a==IN",
+        "==IN b",
+        "a IN (IN)",
+        "a IN (b, IN)",
+        "a IN (IN, b)",
+    ]);
+}
+
+/// The `by` of a `tstats` ends its terms, and is never an operand; before an operator it is a field.
+#[test]
+fn a_by_ends_the_where_of_a_tstats() {
+    for terms in [
+        "a=1 by d",
+        "a=1 BY d",
+        "a=1 by by d",
+        "a=1 by=1 by d",
+        "a=1 by IN (1) by d",
+        "a=1 by<1 by d",
+        "a=1 AND by=1 by d",
+        "by=1 by d",
+        "a=by by d",
+        "(by) by d",
+        "a==\"b\" by d",
+    ] {
+        let query = format!("| tstats count where {terms}");
+        let (root, parsed) = parse(&query);
+        assert!(parsed.errors.is_empty(), "{query}: {:?}", parsed.errors);
+        assert_eq!(
+            root.descendants()
+                .filter(|n| n.kind() == K::BY_CLAUSE)
+                .count(),
+            1,
+            "{query}"
+        );
+    }
+    // After a loose operator too it is the clause, no value.
+    let (root, _) = parse("| tstats count where a== by d");
+    assert!(root.descendants().any(|n| n.kind() == K::BY_CLAUSE));
+    assert_rejected(&[
+        "| tstats count where by d",
+        "| tstats count where a OR by d",
+        "| tstats count where a AND BY d",
+        "| tstats count where a NOT by d",
+        "| tstats count where a= by d",
+        "| tstats count where a OR by by d",
+        "| tstats count where (a by b) by d",
+    ]);
+}
+
+/// Splunk ends a directive at the first `)`, one of a search nested in it too.
+#[test]
+fn a_nested_search_with_parentheses_ends_a_directive() {
+    let found = |query: &str| {
+        analyze(query)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == codes::SPL_PARSE_ERROR)
+            .map(|d| d.message)
+            .collect::<Vec<_>>()
+    };
+    for query in [
+        "index=i TERM([search b IN (c)])",
+        "index=i CASE(a [search f()] c)",
+        "index=i TERM([search TERM(a)])",
+        "index=i TERM([search b | eval x=lower(y)])",
+    ] {
+        let errors = found(query);
+        assert!(
+            matches!(errors.as_slice(), [m] if m.contains("the first `)`")),
+            "{query}: {errors:?}"
+        );
+    }
+    for query in [
+        "index=i TERM([search b] c)",
+        "index=i TERM([search \"b)\"] c)",
+        "index=i TERM([search b\\)] c)",
+        "index=i ([search b IN (c)])",
+    ] {
+        assert_eq!(found(query), [""; 0], "{query}");
+    }
+}
+
+/// A list where a value should be is one error, whatever is in it.
+#[test]
+fn a_list_after_a_comparison_is_one_error() {
+    for query in [
+        "a=(b",
+        "a=(b OR c)",
+        "a=((b)) c",
+        "a=(b=c)",
+        "a=()",
+        "a=(b [search c | head 1]) d",
+        "[search a=(b] c",
+    ] {
+        let (_, parsed) = parse(query);
+        assert_eq!(parsed.errors.len(), 1, "{query}: {:?}", parsed.errors);
+        assert!(
+            parsed.errors[0].message.contains("one value"),
+            "{query}: {:?}",
+            parsed.errors
+        );
+    }
+}
+
+/// The text of a directive is one node up to a macro or a search, and `IN` is a keyword.
+#[test]
+fn the_nodes_of_a_directive_and_of_in() {
+    let texts = |query: &str| -> Vec<String> {
+        let (root, _) = parse(query);
+        root.descendants()
+            .filter(|n| n.kind() == K::TERM_TEXT)
+            .map(|n| n.text().to_string())
+            .collect()
+    };
+    assert_eq!(texts("CASE(alpha beta \"c d\")"), ["alpha beta \"c d\""]);
+    assert_eq!(texts("TERM(a b[search d]e)"), ["a b", "e"]);
+    assert_eq!(texts("TERM(`m`)"), [""; 0]);
+    let (root, _) = parse("a IN (b)");
+    assert!(root.descendants_with_tokens().any(|e| e.kind() == K::IN_KW));
+}
+
+/// A group may be as deep as the limit says, and no deeper.
+#[test]
+fn a_group_is_as_deep_as_the_limit() {
+    let nested = |n: usize| format!("{}a{}", "(".repeat(n), ")".repeat(n));
+    let limit = MAX_DEPTH as usize;
+    for (deep, parses) in [(limit, true), (limit + 1, false)] {
+        assert_eq!(parse(&nested(deep)).1.errors.is_empty(), parses, "{deep}");
+    }
+}
+
+/// `[ a==b ]` searches, as `[ a=b ]` does: neither word is a command.
+#[test]
+fn a_loose_comparison_starts_a_nested_search() {
+    for query in ["x [ a==b ]", "x [ a=b ]", "x [ a<>b ]"] {
+        let (root, _) = parse(query);
+        let searches = root.descendants().filter(|n| n.kind() == K::BARE_SEARCH);
+        assert_eq!(searches.count(), 2, "{query}");
+    }
+}
+
+/// An escaped `)` does not end a directive, so the parenthesis before it is the one left open.
+#[test]
+fn an_escaped_parenthesis_closes_nothing() {
+    let query = "index=a (TERM(a\\)b) c";
+    let found = analyze(query).diagnostics;
+    let error = found.iter().find(|d| d.code == codes::SPL_PARSE_ERROR);
+    let error = error.expect("an error");
+    assert!(error.message.contains("never closed"), "{error:?}");
+    assert_eq!(error.range.start.character, 8, "{error:?}");
 }

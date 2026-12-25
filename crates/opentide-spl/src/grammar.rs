@@ -429,6 +429,22 @@ pub open spec fn word_kind(kind: K) -> bool {
         || kind == K::FIELD_WORD || kind == K::SEARCH_WORD_TOKEN || kind == K::CALL_WORD
 }
 
+/// Whether token `i` is `COMPARISON_OP | LOOSE_OP | "IN"`, which make the word before it a field.
+pub open spec fn compared(t: Seq<Tok>, i: int) -> bool {
+    compares(t, i) || loose(t, i) || exactly(t, i, "IN"@)
+}
+
+/// Whether token `i` is the `by` that ends the `where` of a `tstats`, in any case: no field.
+pub open spec fn by(t: Seq<Tok>, i: int) -> bool {
+    word(t, i, "by"@) && !compared(t, i + 1)
+}
+
+/// Whether token `i` is that `by` where a term or a value should be. Splunk looks for it between
+/// blanks: `a=by` has a value.
+pub open spec fn early_by(t: Seq<Tok>, i: int) -> bool {
+    by(t, i) && !touching(t, i - 1)
+}
+
 /// Whether a kind is `"==" | "<>" | "=>" | "=<" | "!~"`, which Splunk parses with or without a term
 /// on either side.
 pub open spec fn loose_kind(kind: K) -> bool {
@@ -513,7 +529,7 @@ pub open spec fn negated(t: Seq<Tok>, i: int, stop: bool, free: bool) -> Option<
     } else {
         match term(t, i, stop) {
             Some(e) => if ahead(t, i, e) {
-                match commas(t, e, free || !comparison_at(t, i)) {
+                match commas(t, e, free || !listing(t, i), apart(t, i)) {
                     Some(c) => if ahead(t, i, c) {
                         more_terms(t, c, stop, free)
                     } else {
@@ -533,7 +549,7 @@ pub open spec fn negated(t: Seq<Tok>, i: int, stop: bool, free: bool) -> Option<
 pub open spec fn more_terms(t: Seq<Tok>, i: int, stop: bool, free: bool) -> Option<int>
     decreases left(t, i), 6nat,
 {
-    if !starts_search(t, i) || stop && word(t, i, "by"@) {
+    if !starts_search(t, i) || stop && by(t, i) {
         Some(i)
     } else if connects(t, i) {
         if starts_term(t, i + 1) || exactly(t, i + 1, "NOT"@) {
@@ -547,17 +563,18 @@ pub open spec fn more_terms(t: Seq<Tok>, i: int, stop: bool, free: bool) -> Opti
 }
 
 /// `","*`, which Splunk skips. After a comparison one that glues a word to the value
-/// (`a=x,b`) is refused where it is not `free`. Splunk takes some of these and reads what the
-/// author did not write: `a=x` and the word `b` (docs/engine/spl/README.md).
-pub open spec fn commas(t: Seq<Tok>, i: int, free: bool) -> Option<int>
+/// (`a=x,b`) is refused where it is not `free`. Splunk refuses `a=x,b=y`, and reads `a=x,b` as `a=x`
+/// and the word `b`, which its author did not write. A value that is `apart` ends before the comma
+/// whatever follows: `a="x",b=y` is two comparisons.
+pub open spec fn commas(t: Seq<Tok>, i: int, free: bool, apart: bool) -> Option<int>
     decreases left(t, i),
 {
     if !on(t, i, K::COMMA) {
         Some(i)
-    } else if !free && glues(t, i) {
+    } else if !free && glues(t, i) && !(apart && compared(t, i + 2)) {
         None
     } else {
-        commas(t, i + 1, free)
+        commas(t, i + 1, free, apart)
     }
 }
 
@@ -573,17 +590,34 @@ pub open spec fn comparison_at(t: Seq<Tok>, i: int) -> bool {
         || loose(t, word_end(t, i)))
 }
 
+/// Whether the term at `i` compares a field with a word: a directive or a subsearch as the value ends
+/// by itself, and a comma after it makes no list.
+pub open spec fn listing(t: Seq<Tok>, i: int) -> bool {
+    comparison_at(t, i) && !directive(t, word_end(t, i) + 1) && !on(
+        t,
+        word_end(t, i) + 1,
+        K::L_BRACKET,
+    )
+}
+
+/// Whether the value the term at `i` compares with is a string or ends in empty parentheses.
+pub open spec fn apart(t: Seq<Tok>, i: int) -> bool {
+    listing(t, i) && (on(t, word_end(t, i) + 1, K::STRING_TOKEN) || called(t, word_end(t, i) + 1))
+}
+
 /// `term: directive | group | subsearch | MACRO | LOOSE_OP value? | WORD after_field`. `IN` is no
 /// term: it wants a field before it.
 pub open spec fn term(t: Seq<Tok>, i: int, stop: bool) -> Option<int>
     decreases left(t, i), 4nat,
 {
-    if directive(t, i) {
+    if stop && early_by(t, i) {
+        None
+    } else if directive(t, i) {
         text(t, i + 2)
     } else if exactly(t, i, "IN"@) {
         None
     } else if on(t, i, K::L_PAREN) {
-        group(t, i)
+        group(t, i, stop)
     } else if on(t, i, K::L_BRACKET) {
         subsearch(t, i)
     } else if on(t, i, K::MACRO_TOKEN) {
@@ -591,18 +625,18 @@ pub open spec fn term(t: Seq<Tok>, i: int, stop: bool) -> Option<int>
     } else if loose(t, i) {
         optional_value(t, i + 1, stop)
     } else if search_word(t, i) {
-        after_field(t, word_end(t, i), stop)
+        after_field(t, word_end(t, i), stop, called(t, i))
     } else {
         None
     }
 }
 
 /// `group: "(" terms ")"`.
-pub open spec fn group(t: Seq<Tok>, i: int) -> Option<int>
+pub open spec fn group(t: Seq<Tok>, i: int, stop: bool) -> Option<int>
     decreases left(t, i), 3nat,
 {
     if on(t, i, K::L_PAREN) && starts_search(t, i + 1) {
-        then(t, terms(t, i + 1, false, true), K::R_PAREN)
+        then(t, terms(t, i + 1, stop, true), K::R_PAREN)
     } else {
         None
     }
@@ -637,32 +671,37 @@ pub open spec fn text(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// Where the word at `i` ends: empty parentheses that touch a wildcard are part of it, and so is the
-/// word that touches them (`*GetCurrent()*`).
+/// Where the word at `i` ends: empty parentheses that touch it are part of it, and so is the word that
+/// touches them (`*GetCurrent()*`, `a.b()`).
 pub open spec fn word_end(t: Seq<Tok>, i: int) -> int {
-    if on(t, i, K::GLOB_TOKEN) {
-        wildcard_end(t, i + 1)
-    } else {
-        i + 1
-    }
+    glued_end(t, i + 1)
 }
 
-/// Where a wildcard ends that goes to `i` at least.
-pub open spec fn wildcard_end(t: Seq<Tok>, i: int) -> int
+/// Whether the word at `i` ends in empty parentheses, `f()`: a term or a value, and no field.
+pub open spec fn called(t: Seq<Tok>, i: int) -> bool {
+    search_word(t, i) && (on(t, word_end(t, i) - 1, K::CALL_WORD) || on(
+        t,
+        word_end(t, i) - 1,
+        K::R_PAREN,
+    ))
+}
+
+/// Where a word ends that goes to `i` at least.
+pub open spec fn glued_end(t: Seq<Tok>, i: int) -> int
     decreases left(t, i),
 {
     if touching(t, i - 1) && on(t, i, K::L_PAREN) && on(t, i + 1, K::R_PAREN) && touching(t, i) {
         if touching(t, i + 1) && glued_word(t, i + 2) {
-            wildcard_end(t, i + 3)
+            glued_end(t, i + 3)
         } else {
-            wildcard_end(t, i + 2)
+            glued_end(t, i + 2)
         }
     } else {
         i
     }
 }
 
-/// Whether token `i` is a word that can go on a wildcard.
+/// Whether token `i` is a word that can go on after empty parentheses.
 pub open spec fn glued_word(t: Seq<Tok>, i: int) -> bool {
     on(t, i, K::GLOB_TOKEN) || on(t, i, K::IDENT) || on(t, i, K::FIELD_WORD) || on(
         t,
@@ -672,10 +711,12 @@ pub open spec fn glued_word(t: Seq<Tok>, i: int) -> bool {
 }
 
 /// `(COMPARISON_OP value | LOOSE_OP value? | "IN" (list | MACRO))?`, after a word: with none of
-/// these the word is the term.
-pub open spec fn after_field(t: Seq<Tok>, i: int, stop: bool) -> Option<int> {
-    if compares(t, i) {
-        if starts_value(t, i + 1) && !exactly(t, i + 1, "IN"@) {
+/// these the word is the term. One that is `called` is a field to a loose operator alone.
+pub open spec fn after_field(t: Seq<Tok>, i: int, stop: bool, called: bool) -> Option<int> {
+    if called && (compares(t, i) || exactly(t, i, "IN"@)) {
+        None
+    } else if compares(t, i) {
+        if starts_value(t, i + 1) && !(stop && early_by(t, i + 1)) {
             value(t, i + 1)
         } else {
             None
@@ -695,15 +736,20 @@ pub open spec fn after_field(t: Seq<Tok>, i: int, stop: bool) -> Option<int> {
     }
 }
 
-/// Whether a value starts at token `i`.
+/// Whether a value starts at token `i`: `IN` is none.
 pub open spec fn starts_value(t: Seq<Tok>, i: int) -> bool {
-    (search_word(t, i) || on(t, i, K::MACRO_TOKEN)) && !reserved(t, i)
+    (search_word(t, i) || on(t, i, K::MACRO_TOKEN) || on(t, i, K::L_BRACKET)) && !reserved(t, i)
+        && !exactly(t, i, "IN"@)
 }
 
-/// `value: directive | MACRO | WORD`.
+/// `value: directive | subsearch | MACRO | WORD`.
 pub open spec fn value(t: Seq<Tok>, i: int) -> Option<int> {
     if directive(t, i) {
         text(t, i + 2)
+    } else if on(t, i, K::L_BRACKET) {
+        subsearch(t, i)
+    } else if on(t, i, K::MACRO_TOKEN) {
+        Some(i + 1)
     } else if starts_value(t, i) {
         Some(word_end(t, i))
     } else {
@@ -713,7 +759,7 @@ pub open spec fn value(t: Seq<Tok>, i: int) -> Option<int> {
 
 /// `value?`, after a loose operator.
 pub open spec fn optional_value(t: Seq<Tok>, i: int, stop: bool) -> Option<int> {
-    if starts_value(t, i) && !(stop && word(t, i, "by"@)) {
+    if starts_value(t, i) && !(stop && early_by(t, i)) {
         value(t, i)
     } else {
         Some(i)
@@ -721,7 +767,7 @@ pub open spec fn optional_value(t: Seq<Tok>, i: int, stop: bool) -> Option<int> 
 }
 
 /// `value_list: "(" ","? value (","? value)* ","? ")"`. Outside a `search` neither comma at an end is
-/// read, and no directive.
+/// read, no directive and no subsearch.
 pub open spec fn value_list(t: Seq<Tok>, i: int, search: bool) -> Option<int> {
     if !on(t, i, K::L_PAREN) {
         None
@@ -732,9 +778,13 @@ pub open spec fn value_list(t: Seq<Tok>, i: int, search: bool) -> Option<int> {
     }
 }
 
-/// Whether a value of a list starts at token `i`.
+/// Whether a value of a list starts at token `i`. In a `search` a word that is `called` is none.
 pub open spec fn starts_listed(t: Seq<Tok>, i: int, search: bool) -> bool {
-    starts_value(t, i) && (search || !directive(t, i))
+    starts_value(t, i) && if search {
+        directive(t, i) || !called(t, i)
+    } else {
+        !directive(t, i) && !on(t, i, K::L_BRACKET)
+    }
 }
 
 /// `value (","? value)* ","? ")"`.
@@ -776,9 +826,9 @@ pub open spec fn more_listed(t: Seq<Tok>, i: int, search: bool) -> Option<int>
 /// `endswith=` beside an option's value; the word is no string.
 pub open spec fn filter(t: Seq<Tok>, i: int) -> Option<int> {
     if on(t, i, K::L_PAREN) {
-        group(t, i)
+        group(t, i, false)
     } else if filters(t, i) {
-        after_field(t, word_end(t, i), false)
+        after_field(t, word_end(t, i), false, called(t, i))
     } else {
         None
     }

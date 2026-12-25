@@ -424,7 +424,7 @@ impl From<MacroCall> for Stage {
     }
 }
 
-/// `BareSearch = SearchItem*`
+/// `BareSearch = (SearchItem | ',')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BareSearch {
     syntax: SyntaxNode,
@@ -464,10 +464,15 @@ impl BareSearch {
                 SyntaxKind::SEARCH_WORD as u16,
             ],
         );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
     }
     /// The `SearchItem` children.
     pub fn search_items(&self) -> AstChildren<SearchItem> {
         support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
     }
 }
 
@@ -2903,7 +2908,7 @@ impl Number {
     }
 }
 
-/// `SearchWord = 'search_word' | 'call_word' | 'field_word'`
+/// `SearchWord = ('search_word' | 'call_word' | 'field_word' | 'ident' | 'number' | 'string' | 'glob' | '(' | ')')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SearchWord {
     syntax: SyntaxNode,
@@ -2939,6 +2944,12 @@ impl SearchWord {
             self.field_word_token(),
             &[T![field_word] as u16],
         );
+        probe.token("ident_token", self.ident_token(), &[T![ident] as u16]);
+        probe.token("number_token", self.number_token(), &[T![number] as u16]);
+        probe.token("string_token", self.string_token(), &[T![string] as u16]);
+        probe.token("glob_token", self.glob_token(), &[T![glob] as u16]);
+        probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
+        probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
     }
     /// The token child.
     pub fn search_word_token(&self) -> Option<SyntaxToken> {
@@ -2951,6 +2962,30 @@ impl SearchWord {
     /// The token child.
     pub fn field_word_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![field_word])
+    }
+    /// The token child.
+    pub fn ident_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![ident])
+    }
+    /// The token child.
+    pub fn number_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![number])
+    }
+    /// The token child.
+    pub fn string_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![string])
+    }
+    /// The token child.
+    pub fn glob_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![glob])
+    }
+    /// The token child.
+    pub fn l_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T!['('])
+    }
+    /// The token child.
+    pub fn r_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![')'])
     }
 }
 
@@ -3022,6 +3057,7 @@ impl ValueList {
                 SyntaxKind::MACRO_CALL as u16,
                 SyntaxKind::TERM_CLAUSE as u16,
                 SyntaxKind::CASE_CLAUSE as u16,
+                SyntaxKind::SUBSEARCH as u16,
                 SyntaxKind::STR as u16,
                 SyntaxKind::GLOB as u16,
                 SyntaxKind::IDENTIFIER as u16,
@@ -3050,7 +3086,7 @@ impl ValueList {
     }
 }
 
-/// `Value = Str | Glob | Identifier | Number | MacroCall | SearchWord | TermClause | CaseClause`
+/// `Value = Str | Glob | Identifier | Number | MacroCall | SearchWord | TermClause | CaseClause | Subsearch`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Value {
     /// A `Str`.
@@ -3069,6 +3105,8 @@ pub enum Value {
     TermClause(TermClause),
     /// A `CaseClause`.
     CaseClause(CaseClause),
+    /// A `Subsearch`.
+    Subsearch(Subsearch),
 }
 
 impl AstNode for Value {
@@ -3082,6 +3120,7 @@ impl AstNode for Value {
             || SearchWord::can_cast(kind)
             || TermClause::can_cast(kind)
             || CaseClause::can_cast(kind)
+            || Subsearch::can_cast(kind)
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         let node = match syntax.kind() {
@@ -3093,6 +3132,7 @@ impl AstNode for Value {
             SyntaxKind::SEARCH_WORD => Self::SearchWord(SearchWord { syntax }),
             SyntaxKind::TERM_CLAUSE => Self::TermClause(TermClause { syntax }),
             SyntaxKind::CASE_CLAUSE => Self::CaseClause(CaseClause { syntax }),
+            SyntaxKind::SUBSEARCH => Self::Subsearch(Subsearch { syntax }),
             _ => return None,
         };
         Some(node)
@@ -3107,6 +3147,7 @@ impl AstNode for Value {
             Self::SearchWord(it) => it.syntax(),
             Self::TermClause(it) => it.syntax(),
             Self::CaseClause(it) => it.syntax(),
+            Self::Subsearch(it) => it.syntax(),
         }
     }
 }
@@ -3156,6 +3197,12 @@ impl From<TermClause> for Value {
 impl From<CaseClause> for Value {
     fn from(node: CaseClause) -> Self {
         Self::CaseClause(node)
+    }
+}
+
+impl From<Subsearch> for Value {
+    fn from(node: Subsearch) -> Self {
+        Self::Subsearch(node)
     }
 }
 
@@ -3291,6 +3338,7 @@ impl FieldValueRhs {
                 SyntaxKind::MACRO_CALL as u16,
                 SyntaxKind::TERM_CLAUSE as u16,
                 SyntaxKind::CASE_CLAUSE as u16,
+                SyntaxKind::SUBSEARCH as u16,
                 SyntaxKind::STR as u16,
                 SyntaxKind::GLOB as u16,
                 SyntaxKind::IDENTIFIER as u16,
@@ -6398,21 +6446,24 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::BARE_SEARCH as u16,
         name: "BareSearch",
-        text: "SearchItem*",
+        text: "(SearchItem | ',')*",
         rule: Rule::Rep(&Rule::Alt(&[
-            Rule::Kind(SyntaxKind::SEARCH_BOOLEAN as u16),
-            Rule::Kind(SyntaxKind::SEARCH_GROUP as u16),
-            Rule::Kind(SyntaxKind::IN_CLAUSE as u16),
-            Rule::Kind(SyntaxKind::TERM_CLAUSE as u16),
-            Rule::Kind(SyntaxKind::CASE_CLAUSE as u16),
-            Rule::Kind(SyntaxKind::MACRO_CALL as u16),
-            Rule::Kind(SyntaxKind::SUBSEARCH as u16),
-            Rule::Kind(SyntaxKind::FIELD_VALUE as u16),
-            Rule::Kind(SyntaxKind::STR as u16),
-            Rule::Kind(SyntaxKind::GLOB as u16),
-            Rule::Kind(SyntaxKind::IDENTIFIER as u16),
-            Rule::Kind(SyntaxKind::NUMBER as u16),
-            Rule::Kind(SyntaxKind::SEARCH_WORD as u16),
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::SEARCH_BOOLEAN as u16),
+                Rule::Kind(SyntaxKind::SEARCH_GROUP as u16),
+                Rule::Kind(SyntaxKind::IN_CLAUSE as u16),
+                Rule::Kind(SyntaxKind::TERM_CLAUSE as u16),
+                Rule::Kind(SyntaxKind::CASE_CLAUSE as u16),
+                Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+                Rule::Kind(SyntaxKind::SUBSEARCH as u16),
+                Rule::Kind(SyntaxKind::FIELD_VALUE as u16),
+                Rule::Kind(SyntaxKind::STR as u16),
+                Rule::Kind(SyntaxKind::GLOB as u16),
+                Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(SyntaxKind::NUMBER as u16),
+                Rule::Kind(SyntaxKind::SEARCH_WORD as u16),
+            ]),
+            Rule::Kind(T![,] as u16),
         ])),
     },
     NodeRule {
@@ -7035,12 +7086,18 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::SEARCH_WORD as u16,
         name: "SearchWord",
-        text: "'search_word' | 'call_word' | 'field_word'",
-        rule: Rule::Alt(&[
+        text: "('search_word' | 'call_word' | 'field_word' | 'ident' | 'number' | 'string' | 'glob' | '(' | ')')*",
+        rule: Rule::Rep(&Rule::Alt(&[
             Rule::Kind(T![search_word] as u16),
             Rule::Kind(T![call_word] as u16),
             Rule::Kind(T![field_word] as u16),
-        ]),
+            Rule::Kind(T![ident] as u16),
+            Rule::Kind(T![number] as u16),
+            Rule::Kind(T![string] as u16),
+            Rule::Kind(T![glob] as u16),
+            Rule::Kind(T!['('] as u16),
+            Rule::Kind(T![')'] as u16),
+        ])),
     },
     NodeRule {
         kind: SyntaxKind::FIELD_REF as u16,
@@ -7070,6 +7127,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::SEARCH_WORD as u16),
                     Rule::Kind(SyntaxKind::TERM_CLAUSE as u16),
                     Rule::Kind(SyntaxKind::CASE_CLAUSE as u16),
+                    Rule::Kind(SyntaxKind::SUBSEARCH as u16),
                 ]),
                 Rule::Kind(T![,] as u16),
             ])),
@@ -7114,6 +7172,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::SEARCH_WORD as u16),
                 Rule::Kind(SyntaxKind::TERM_CLAUSE as u16),
                 Rule::Kind(SyntaxKind::CASE_CLAUSE as u16),
+                Rule::Kind(SyntaxKind::SUBSEARCH as u16),
             ]),
             Rule::Kind(SyntaxKind::VALUE_LIST as u16),
         ]),

@@ -229,8 +229,8 @@ impl Lowering<'_> {
         Predicate::truth(boxed.at(span, &via))
     }
 
-    /// The text of a directive, without the quotes around it; `None` where a macro, a search or a
-    /// quoted part makes it one that is not known here.
+    /// The text of a directive, without the quotes around it; `None` where a macro, a search, a
+    /// quoted part or a backslash, which Splunk drops, makes it one that is not known here.
     fn inside(of: &Node) -> Option<String> {
         let mut parts = of.children();
         let Some(first) = parts.next() else {
@@ -245,7 +245,7 @@ impl Lowering<'_> {
             .strip_prefix('"')
             .and_then(|rest| rest.strip_suffix('"'))
             .unwrap_or(&written);
-        (!bare.contains('"')).then(|| bare.to_owned())
+        (!bare.contains(['"', '\\', '`'])).then(|| bare.to_owned())
     }
 
     /// Words of the event's text.
@@ -328,7 +328,7 @@ impl Lowering<'_> {
         }
         let inner = written.children().next();
         match inner.as_ref().map(Node::kind) {
-            Some(K::TERM_CLAUSE | K::CASE_CLAUSE) => return self.unread(of),
+            Some(K::TERM_CLAUSE | K::CASE_CLAUSE | K::SUBSEARCH) => return self.unread(of),
             Some(K::MACRO_CALL | K::VALUE_LIST) | None => return refused(self),
             _ => {}
         }
@@ -384,7 +384,7 @@ impl Lowering<'_> {
                 )));
                 continue;
             }
-            if matches!(one.kind(), K::TERM_CLAUSE | K::CASE_CLAUSE) {
+            if matches!(one.kind(), K::TERM_CLAUSE | K::CASE_CLAUSE | K::SUBSEARCH) {
                 rest.push(self.unread(&one));
                 continue;
             }

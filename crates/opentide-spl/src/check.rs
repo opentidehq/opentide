@@ -76,7 +76,7 @@ pub fn analyze(source: &str) -> AnalyzeResult {
         &lines,
         &mut diagnostics,
     );
-    rejects(&index, &lines, &mut diagnostics);
+    rejects(&index, parsed.errors.is_empty(), &lines, &mut diagnostics);
     crate::arguments::collect(&index.nodes, &broken, &lines, &mut diagnostics);
     crate::types::collect(&index.nodes, &lines, &mut diagnostics);
     crate::cim::collect(source, catalog, &lines, &mut diagnostics);
@@ -826,16 +826,77 @@ fn subsearch_without_command(
 
 // ---------------------------------------------------------------- rejects
 
+/// `a='x',b='y'`: a single quote is a character like another to Splunk's search, so that the comma is
+/// in the value, as in `a=x,b=y`.
+fn quoted_list(value: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
+    let compared = |node: &SyntaxNode| matches!(node.kind(), K::FIELD_VALUE | K::IN_CLAUSE);
+    // Read off the green tree: a cursor allocates, and most strings have double quotes.
+    let green = value.green();
+    let quote = green.children().next().and_then(NodeOrToken::into_token);
+    if !quote.is_some_and(|t| t.text().starts_with('\'')) {
+        return;
+    }
+    let Some(comparison) = value
+        .parent()
+        .filter(|rhs| rhs.kind() == K::FIELD_VALUE_RHS)
+        .and_then(|rhs| rhs.parent())
+        .filter(compared)
+    else {
+        return;
+    };
+    let grouped = comparison
+        .ancestors()
+        .nth(2)
+        .is_some_and(|n| n.kind() == K::SEARCH_GROUP);
+    let comma = comparison
+        .next_sibling_or_token()
+        .and_then(NodeOrToken::into_token)
+        .filter(|t| !grouped && t.kind() == K::COMMA);
+    if let Some(comma) = comma
+        && let Some(NodeOrToken::Node(next)) = comma.next_sibling_or_token()
+        && compared(&next)
+    {
+        out.push(Diagnostic::error(
+            codes::SPL_PARSE_ERROR,
+            "SPL syntax error: a comma makes no list (write `field IN (a, b)`), and single quotes do not end a value: expected a space",
+            lines.range(shown(comma.text_range())),
+        ));
+    }
+}
+
+/// `TERM([ search b IN (c) ])`: Splunk ends a directive at the first `)`, one of a nested search too,
+/// and what is after it is unbalanced.
+fn closed_early(directive: &SyntaxNode, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
+    let nested = directive.children().filter(|n| n.kind() == K::SUBSEARCH);
+    let closing = nested
+        .flat_map(|search| search.descendants_with_tokens())
+        .filter_map(NodeOrToken::into_token)
+        .find(|t| t.kind() == K::R_PAREN || t.kind() == K::CALL_WORD);
+    if let Some(token) = closing {
+        out.push(Diagnostic::error(
+            codes::SPL_PARSE_ERROR,
+            "SPL syntax error: unbalanced parentheses: the first `)` ends `TERM(...)` and `CASE(...)`, also inside a subsearch",
+            lines.range(shown(token.text_range())),
+        ));
+    }
+}
+
 /// Forms the grammar shares with valid ones that Splunk's parser rejects:
 /// a loose comparison in `tstats ... where`, and `geostats by` with no
 /// aggregate.
-fn rejects(index: &TreeIndex, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
+fn rejects(index: &TreeIndex, sound: bool, lines: &LineIndex<'_>, out: &mut Vec<Diagnostic>) {
     for node in &index.nodes {
         if node.kind() == K::TSTATS_COMMAND
             && let Some(clause) =
                 with_ast(node, |c: ast::TstatsCommand| c.search_expression()).flatten()
         {
             loose_operators(&clause, lines, out);
+        }
+        if sound && matches!(node.kind(), K::TERM_CLAUSE | K::CASE_CLAUSE) {
+            closed_early(node, lines, out);
+        }
+        if sound && node.kind() == K::STR {
+            quoted_list(node, lines, out);
         }
         if let Some(first) = with_ast(node, |c: ast::StatsCommand| {
             c.geostats_token().and_then(|_| c.stats_items().next())
