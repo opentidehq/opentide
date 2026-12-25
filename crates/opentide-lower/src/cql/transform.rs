@@ -49,6 +49,9 @@ impl Lowerer<'_> {
             return self.opaque(flow, at, ":=", Why::Unsupported);
         };
         let name = text::field_name(self.query, field.syntax());
+        if flow.cols.in_list(&name) {
+            return self.opaque(flow, at, ":=", Why::Unsupported);
+        }
         // A function that is a stage writes the column itself.
         if let ast::Expr::FunctionCall(call) = &expr {
             let mut call = Call::read(self.query, call);
@@ -59,6 +62,9 @@ impl Lowerer<'_> {
                 call.stray |= call
                     .function
                     .is_none_or(|f| !f.parameters.iter().any(|p| p.name == "as"));
+                // Its page assigns it to a name, and shows the result under
+                // the function's own.
+                call.stray |= call.name == "array:reduceColumn";
                 call.args.push(("as".to_owned(), to));
                 return self.run(&call, flow, at);
             }
@@ -157,7 +163,21 @@ impl Lowerer<'_> {
         self.closes(&flow.cols);
         flow.cols.open.clear();
         flow.cols.made.retain(|n| names.contains(n));
-        flow.cols.lists.retain(|n| names.contains(n));
+        // An element of an array that is one column becomes a column. The
+        // array has no field of its own name.
+        let set: Vec<(String, Term)> = names
+            .iter()
+            .filter(|n| flow.cols.in_list(n))
+            .map(|n| (n.clone(), self.read(n, &flow.cols, at).0))
+            .collect();
+        let names: Vec<String> = names
+            .into_iter()
+            .filter(|n| !flow.cols.lists.contains(n) && !flow.cols.in_list(n))
+            .collect();
+        flow.cols.lists.clear();
+        for (name, _) in &set {
+            flow.cols.set(name, false);
+        }
         flow.cols.no_time |= !names.iter().any(|n| n == TIMESTAMP);
         flow.cols.changed = true;
         let kept = (flow.cols.event == Event::Kept).then_some(KEPT);
@@ -165,7 +185,7 @@ impl Lowerer<'_> {
             .into_iter()
             .chain(EVENT.iter().copied().chain(kept).map(str::to_owned))
             .collect();
-        self.node(flow, at, |plan| plan.project(Vec::new(), keep));
+        self.node(flow, at, |plan| plan.project(set, keep));
     }
 
     pub(super) fn select(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
@@ -283,12 +303,12 @@ impl Lowerer<'_> {
     }
 
     /// The letters that a sort of texts takes for the same.
-    fn folds(&self) -> Choice<&'static str> {
+    pub(super) fn folds(&self) -> Choice<&'static str> {
         Choice::open(&self.profile.unknown("sort_case"), "simple", "ascii")
     }
 
     /// The `limit` of a function that keeps rows.
-    fn rows(&self, call: &Call) -> Option<Limit<u32>> {
+    pub(super) fn rows(&self, call: &Call) -> Option<Limit<u32>> {
         match call.get("limit") {
             None => Some(Limit::by(From::Default, ROWS)),
             Some(limit) => match limit.literal(self.query)?.as_str() {
@@ -303,9 +323,15 @@ impl Lowerer<'_> {
         let Some(rows) = self.rows(call).filter(|_| call.only(&["limit"])) else {
             return self.box_call(call, flow, at);
         };
-        let tail = call.name == "tail";
-        // With no sort before it, the order is that of `@timestamp`, while
-        // the rows are events still.
+        let order = self.ends_order(flow, at, call.name == "tail");
+        self.node(flow, at, |plan| plan.keep(rows, Keys::None, order));
+        flow.aggregated = true;
+    }
+
+    /// The order `head()` takes the first rows of, and `tail()` the last. With
+    /// no sort before it, it is that of `@timestamp`, while the rows are
+    /// events still.
+    pub(super) fn ends_order(&mut self, flow: &mut Flow, at: ByteSpan, tail: bool) -> Order {
         if flow.cols.sorted.is_empty() && !flow.cols.changed && !flow.cols.no_time {
             flow.cols.sorted = vec![SortKey {
                 column: TIMESTAMP.to_owned(),
@@ -313,9 +339,7 @@ impl Lowerer<'_> {
                 number: false,
             }];
         }
-        let order = self.order_of(flow, at, tail);
-        self.node(flow, at, |plan| plan.keep(rows, Keys::None, order));
-        flow.aggregated = true;
+        self.order_of(flow, at, tail)
     }
 
     /// The words of a parameter that takes one, or one for each field.

@@ -10,14 +10,14 @@ use opentide_mir::Kind;
 use opentide_parse::ast::AstNode;
 
 use crate::form::{
-    Agg, Aggregate, Choice, From, Json, Keys, Limit, Order, Plan, Predicate, Term, int,
-    text as text_of,
+    Agg, Aggregate, Choice, Constant, From, Json, Keys, Limit, Order, Plan, Predicate, Term, int,
 };
 use crate::words::{
     Clash, Dir, JoinKind, Method, MissingKey, OfOne, OnEmpty, Over, PastGroups, Place,
 };
 
 use super::args::{Arg, Call};
+use super::filter::parameter_default;
 use super::text;
 use super::{Columns, DEPTH, Event, Flow, Lowerer};
 
@@ -31,7 +31,7 @@ const COLLECTED: u32 = 2_000;
 const TOP: u32 = 10;
 
 /// The aggregate functions that give several rows.
-const SEVERAL: [&str; 6] = ["sort", "head", "tail", "table", "groupBy", "top"];
+pub(super) const SEVERAL: [&str; 6] = ["sort", "head", "tail", "table", "groupBy", "top"];
 
 /// The aggregates of one grouping.
 #[derive(Default)]
@@ -46,13 +46,19 @@ pub(super) struct Folds {
     /// Those every row of it has: counts.
     pub(super) always: Vec<String>,
     /// Whether anything but `min` and `max` is in it.
-    counts: bool,
+    pub(super) counts: bool,
+    /// Those of its columns that hold a list: an array.
+    pub(super) lists: Vec<String>,
     /// The spans of time a `bucket()` groups by.
     pub(super) spans: Option<super::buckets::Spans>,
     /// The stages that follow inside a `{}` that is the whole function.
     then: Vec<ast::Step>,
     /// The span of the stage the next aggregate stands for.
     stage: Option<ByteSpan>,
+    /// The keys that a parameter names, by its default.
+    named_by_default: Vec<String>,
+    /// Whether no rows still give one.
+    a_row: bool,
 }
 
 impl Folds {
@@ -64,15 +70,33 @@ impl Folds {
         self.counts = true;
     }
 
+    /// No rows still give one, as a page says.
+    pub(super) fn a_row_always(&mut self) {
+        self.a_row = true;
+    }
+
+    /// The columns, and whether each holds a number.
+    pub(super) fn named_columns(&self) -> Vec<(String, bool)> {
+        self.columns.clone()
+    }
+
     fn column(&mut self, name: &str, number: bool) {
         self.columns.push((name.to_owned(), number));
+    }
+
+    /// The column of a grouping that gives one, with no stage after it.
+    pub(super) fn one_column(&self) -> Option<&str> {
+        match self.columns.as_slice() {
+            [(name, _)] if self.then.is_empty() => Some(name),
+            _ => None,
+        }
     }
 }
 
 /// What an aggregate reads: the columns, and the rows of a `{}` it is in.
-struct Source<'a> {
-    cols: &'a Columns,
-    only: Option<&'a Predicate>,
+pub(super) struct Source<'a> {
+    pub(super) cols: &'a Columns,
+    pub(super) only: Option<&'a Predicate>,
 }
 
 impl Lowerer<'_> {
@@ -188,6 +212,7 @@ impl Lowerer<'_> {
         for name in &one.cols.made {
             flow.cols.set(name, own(&name));
         }
+        flow.cols.lists.extend(one.cols.lists);
         true
     }
 
@@ -196,6 +221,9 @@ impl Lowerer<'_> {
             && let Some(limit) = self.group_limit(call)
             && self.grouped_sequence(call, flow, at, limit)
         {
+            return;
+        }
+        if self.grouped_ends(call, flow, at) || self.grouped_beside(call, flow, at) {
             return;
         }
         let mut keys = Vec::new();
@@ -207,7 +235,7 @@ impl Lowerer<'_> {
     }
 
     /// How many groups a `groupBy()` keeps.
-    fn group_limit(&self, call: &Call) -> Option<Limit<u32>> {
+    pub(super) fn group_limit(&self, call: &Call) -> Option<Limit<u32>> {
         Some(match call.get("limit") {
             None => Limit::by(From::Default, GROUPS.0),
             Some(limit) => match limit.literal(self.query)?.as_str() {
@@ -219,7 +247,7 @@ impl Lowerer<'_> {
 
     /// The keys and aggregates of a `groupBy()`, one inside another adding its
     /// keys, and its limit.
-    fn grouping(
+    pub(super) fn grouping(
         &mut self,
         call: &Call,
         cols: &Columns,
@@ -230,7 +258,17 @@ impl Lowerer<'_> {
             return None;
         }
         for field in call.all("field") {
-            keys.push(field.literal(self.query)?);
+            let name = match &field.expr {
+                // A parameter names the field its default does, until the one
+                // who runs the search says another.
+                Some(ast::Expr::QueryParameter(of)) => {
+                    let name = parameter_default(self.query, of).filter(|n| !n.contains('*'))?;
+                    folds.named_by_default.push(name.clone());
+                    name
+                }
+                _ => field.literal(self.query)?,
+            };
+            keys.push(name);
         }
         let limit = self.group_limit(call)?;
         let from = Source { cols, only: None };
@@ -401,7 +439,7 @@ impl Lowerer<'_> {
     }
 
     /// One aggregate, at its place.
-    fn push(
+    pub(super) fn push(
         &mut self,
         folds: &mut Folds,
         aggregate: Aggregate,
@@ -432,6 +470,8 @@ impl Lowerer<'_> {
             "collect" => self.collect(call, from, folds),
             "selectLast" => self.select_last(call, from, folds),
             "selectFromMax" | "selectFromMin" => self.extreme(call, from, folds),
+            "percentage" => self.percentage(call, from, folds),
+            "array:union" => self.array_union(call, from, folds),
             _ => None,
         }
     }
@@ -496,14 +536,29 @@ impl Lowerer<'_> {
             }
             kind => {
                 let aggregate = match kind {
-                    "sum" => Aggregate::new(&name, Agg::Sum(of)).with(
-                        "empty",
-                        Choice::open(
-                            &self.profile.unknown("sum_empty"),
-                            int(0),
-                            text_of("missing"),
-                        ),
-                    ),
+                    // In an aggregation of `correlate()` a sum of nothing
+                    // is 0.
+                    "sum" if folds.a_row => {
+                        Aggregate::new(&name, Agg::Sum(of)).with("empty", int(0))
+                    }
+                    // What a sum of nothing is, is open. The `empty` of an
+                    // aggregate holds a constant only, so a term after it
+                    // says so.
+                    "sum" => {
+                        let sum = self.name("sum");
+                        let unknown = self.profile.unknown("sum_empty");
+                        let nothing = Term::open(
+                            &unknown,
+                            Term::constant(Constant::Int(0)),
+                            Term::constant(Constant::Missing),
+                        );
+                        let made = Term::field(&sum, None);
+                        let of_nothing = Term::call("coalesce", vec![made, nothing]);
+                        let of_nothing = self.at(of_nothing, call.at);
+                        folds.after.push((name.clone(), of_nothing));
+                        folds.scratch.push(sum.clone());
+                        Aggregate::new(&sum, Agg::Sum(of))
+                    }
                     "avg" => Aggregate::new(&name, Agg::Avg(of)),
                     "min" => Aggregate::new(&name, Agg::Min(of)),
                     "max" => Aggregate::new(&name, Agg::Max(of)),
@@ -699,13 +754,24 @@ impl Lowerer<'_> {
     ) {
         let pairs: Vec<(String, Term)> = keys
             .iter()
-            .map(|name| (name.clone(), self.read(name, &flow.cols, at).0))
+            .map(|name| {
+                let mut value = self.read(name, &flow.cols, at).0;
+                if folds.named_by_default.contains(name) {
+                    let other = Term::any(&self.profile.unknown("parameter_value"));
+                    let other = self.at(other, at);
+                    let unknown = self.profile.unknown("parameter_default");
+                    value = self.at(Term::open(&unknown, value, other), at);
+                }
+                (name.clone(), value)
+            })
             .collect();
         let numbers: Vec<bool> = keys
             .iter()
             .map(|name| self.read(name, &flow.cols, at).1)
             .collect();
-        let empty = if folds.counts {
+        let empty = if folds.a_row {
+            OnEmpty::Row.into()
+        } else if folds.counts {
             Choice::open(
                 &self.profile.unknown("empty_aggregate"),
                 OnEmpty::Row,
@@ -748,6 +814,7 @@ impl Lowerer<'_> {
         for (name, number) in &folds.columns {
             flow.cols.set(name, *number);
         }
+        flow.cols.lists.extend(folds.lists);
         if spans {
             // The spans come in the order of time.
             flow.cols.sorted = vec![super::transform::SortKey {
@@ -781,11 +848,13 @@ impl Lowerer<'_> {
             .get("sum")
             .map(|a| ("_sum", a))
             .or_else(|| call.get("max").map(|a| ("_max", a)));
-        let (Some(keys), Some(limit), true) = (
+        let rest = self.top_label(call, folded.is_some(), TOP);
+        let (Some(keys), Some(limit), Some(rest), true) = (
             keys.filter(|k| !k.is_empty()),
             limit,
+            rest,
             // `error` only says when a warning is given.
-            call.only(&["field", "limit", "sum", "max", "error", "as"]),
+            call.only(&["field", "limit", "sum", "max", "error", "as", "rest"]),
         ) else {
             return self.box_call(call, flow, at);
         };
@@ -832,9 +901,18 @@ impl Lowerer<'_> {
         self.node(flow, at, |plan| {
             plan.group(Keys::by(pairs, MissingKey::Drop), aggs, OnEmpty::None)
         });
-        let greatest = self.at(Term::field(&column, None), at);
-        let order = Order(vec![(greatest, Dir::Desc.into(), Place::Last.into())]);
-        self.node(flow, at, |plan| plan.keep(limit, Keys::None, order));
+        if let Some((label, most)) = &rest {
+            self.top_rest(flow, at, &keys, (&column, *most), label);
+            self.s.bound(
+                "values of top()",
+                limit,
+                "top() gives this many values, and one row for the rest of them.",
+            );
+        } else {
+            let greatest = self.at(Term::field(&column, None), at);
+            let order = Order(vec![(greatest, Dir::Desc.into(), Place::Last.into())]);
+            self.node(flow, at, |plan| plan.keep(limit, Keys::None, order));
+        }
         self.closes(&flow.cols);
         flow.cols = Columns {
             changed: true,
@@ -847,6 +925,10 @@ impl Lowerer<'_> {
             }],
             ..Columns::default()
         };
+        // No page says where the row of the rest stands.
+        if rest.is_some() {
+            flow.cols.sorted.clear();
+        }
         for name in &keys {
             flow.cols.set(name, false);
         }

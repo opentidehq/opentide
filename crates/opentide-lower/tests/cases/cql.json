@@ -11128,6 +11128,3986 @@
   ]
  },
  {
+  "name": "a saved search is its stages",
+  "query": "$failed()",
+  "with": {
+   "saved_searches": {
+    "failed": "x=abc"
+   }
+  },
+  "covers": [
+   "statement::saved_query"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-function-user.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "an argument of a saved search takes its parameter's place",
+  "query": "$\"by user\"(user=\"bob\")",
+  "with": {
+   "saved_searches": {
+    "by user": "u=?user"
+   }
+  },
+  "covers": [
+   "statement::saved_query"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-function-user.html",
+  "events": [
+   {
+    "fields": {
+     "u": "bob"
+    }
+   },
+   {
+    "fields": {
+     "u": "Bob"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "u": "admin"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "an unquoted argument keeps its backslashes and its star",
+  "query": "$p(path=C:\\Windows\\*)",
+  "with": {
+   "saved_searches": {
+    "p": "p=?path"
+   }
+  },
+  "covers": [
+   "statement::saved_query"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "p": "C:\\Windows\\a.exe"
+    }
+   },
+   {
+    "fields": {
+     "p": "C:/Windows/a.exe"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a saved search called without an argument takes its default",
+  "query": "$u()",
+  "with": {
+   "saved_searches": {
+    "u": "u=?{user=\"admin\"}"
+   }
+  },
+  "covers": [
+   "statement::saved_query"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "u": "admin"
+    }
+   },
+   {
+    "fields": {
+     "u": "bob"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "an argument is used rather than the default",
+  "query": "$u(user=bob)",
+  "with": {
+   "saved_searches": {
+    "u": "u=?{user=\"admin\"}"
+   }
+  },
+  "covers": [
+   "statement::saved_query"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "u": "admin"
+    }
+   },
+   {
+    "fields": {
+     "u": "bob"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a parameter with neither is a star",
+  "query": "$u()",
+  "with": {
+   "saved_searches": {
+    "u": "u=?user"
+   }
+  },
+  "covers": [
+   "statement::saved_query"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "u": "admin"
+    }
+   },
+   {
+    "fields": {
+     "u": ""
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "an array argument of a saved search",
+  "query": "$m(mv=[\"a\", \"c\"])",
+  "with": {
+   "saved_searches": {
+    "m": "in(u, values=?mv)"
+   }
+  },
+  "covers": [
+   "statement::saved_query"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   },
+   {
+    "fields": {
+     "u": "c"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "an argument reaches a saved search that a saved search calls",
+  "query": "$outer(who=bob)",
+  "with": {
+   "saved_searches": {
+    "outer": "$inner(name=?who)",
+    "inner": "u=?name"
+   }
+  },
+  "covers": [
+   "statement::saved_query"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-function-user.html",
+  "events": [
+   {
+    "fields": {
+     "u": "bob"
+    }
+   },
+   {
+    "fields": {
+     "u": "eve"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a stage after a saved search reads its rows",
+  "query": "$counted() | _count>1",
+  "with": {
+   "saved_searches": {
+    "counted": "groupBy(u)"
+   }
+  },
+  "covers": [
+   "statement::saved_query"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-function-user.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "free text after a saved search searches the event as it was sent",
+  "query": "$marked() | \"evil\"",
+  "with": {
+   "saved_searches": {
+    "marked": "y := \"evil\""
+   }
+  },
+  "covers": [
+   "statement::saved_query"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "evil"
+    }
+   },
+   {
+    "fields": {
+     "x": "good"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "free text in a saved search searches the event as it was sent",
+  "query": "y := \"evil\" | $marked()",
+  "with": {
+   "saved_searches": {
+    "marked": "\"evil\""
+   }
+  },
+  "covers": [
+   "statement::saved_query"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "evil"
+    }
+   },
+   {
+    "fields": {
+     "x": "good"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a saved search in the query of a join",
+  "query": "a=* | join(query={$b()}, field=k)",
+  "with": {
+   "saved_searches": {
+    "b": "b=*"
+   }
+  },
+  "covers": [
+   "statement::saved_query"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-function-user.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1",
+     "k": "x"
+    }
+   },
+   {
+    "fields": {
+     "b": "1",
+     "k": "x"
+    }
+   },
+   {
+    "fields": {
+     "a": "1",
+     "k": "y"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "1",
+    "k": "x"
+   }
+  ]
+ },
+ {
+  "name": "a saved search as a query of correlate",
+  "query": "correlate(a: {$starts()}, b: {#e=n | aid <=> a.aid}, within=1h) | _n:=a.aid | groupBy(_n)",
+  "with": {
+   "saved_searches": {
+    "starts": "#e=p"
+   }
+  },
+  "covers": [
+   "statement::saved_query",
+   "function::correlate"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-correlate.html",
+  "events": [
+   {
+    "fields": {
+     "#e": "p",
+     "aid": "1"
+    }
+   },
+   {
+    "fields": {
+     "#e": "n",
+     "aid": "1"
+    }
+   },
+   {
+    "fields": {
+     "#e": "n",
+     "aid": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_n": "1",
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "top counts the values past its limit in one more row",
+  "query": "top(u, limit=1, rest=others)",
+  "covers": [
+   "function::top"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-top.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   },
+   {
+    "fields": {
+     "u": "c"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 3
+   },
+   {
+    "u": "others",
+    "_count": 3
+   }
+  ]
+ },
+ {
+  "name": "top with no value past its limit has no row for the rest",
+  "query": "top(u, limit=5, rest=others)",
+  "covers": [
+   "function::top"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-top.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 2
+   },
+   {
+    "u": "b",
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "sankey counts each pair of a source and a target",
+  "query": "sankey(source=m, target=p)",
+  "covers": [
+   "function::sankey"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sankey.html",
+  "events": [
+   {
+    "fields": {
+     "m": "GET",
+     "p": "/a"
+    }
+   },
+   {
+    "fields": {
+     "m": "GET",
+     "p": "/a"
+    }
+   },
+   {
+    "fields": {
+     "m": "PUT",
+     "p": "/a"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "source": "GET",
+    "target": "/a",
+    "weight": 2
+   },
+   {
+    "source": "PUT",
+    "target": "/a",
+    "weight": 1
+   }
+  ]
+ },
+ {
+  "name": "sankey weighs each pair by its aggregate",
+  "query": "sankey(source=\"src\", target=\"dst\", weight=(sum(cnt)))",
+  "covers": [
+   "function::sankey"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sankey.html",
+  "events": [
+   {
+    "fields": {
+     "cnt": "12",
+     "dst": "apples",
+     "src": "john"
+    }
+   },
+   {
+    "fields": {
+     "cnt": "1",
+     "dst": "apples",
+     "src": "sarah"
+    }
+   },
+   {
+    "fields": {
+     "cnt": "2",
+     "dst": "apples",
+     "src": "sarah"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "source": "john",
+    "target": "apples",
+    "weight": 12.0
+   },
+   {
+    "source": "sarah",
+    "target": "apples",
+    "weight": 3.0
+   }
+  ]
+ },
+ {
+  "name": "shannonEntropy of the page's example",
+  "query": "e:=shannonEntropy(d) | round(e, how=floor) | n:=e | test(n==3) | select([d])",
+  "covers": [
+   "function::shannonEntropy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-shannonentropy.html",
+  "events": [
+   {
+    "fields": {
+     "d": "example.com"
+    }
+   },
+   {
+    "fields": {
+     "d": "aaaaaaaa"
+    }
+   },
+   {
+    "fields": {
+     "d": "abcdefgh"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "d": "example.com"
+   },
+   {
+    "d": "abcdefgh"
+   }
+  ]
+ },
+ {
+  "name": "shannonEntropy of two characters as often is one",
+  "query": "shannonEntropy(d) | _shannonentropy=1",
+  "covers": [
+   "function::shannonEntropy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-shannonentropy.html",
+  "events": [
+   {
+    "fields": {
+     "d": "abab"
+    }
+   },
+   {
+    "fields": {
+     "d": "aaab"
+    }
+   },
+   {
+    "fields": {
+     "d": "aa"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "parseCsv sets a column for each value",
+  "query": "parseCsv(r, columns=[count, status, task]) | select([count, status, task])",
+  "covers": [
+   "function::parseCsv"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsecsv.html",
+  "events": [
+   {
+    "fields": {
+     "r": "117,success"
+    }
+   },
+   {
+    "fields": {
+     "r": "4, a ,c"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "count": "117",
+    "status": "success"
+   },
+   {
+    "count": "4",
+    "status": " a ",
+    "task": "c"
+   }
+  ]
+ },
+ {
+  "name": "parseCsv trims and leaves out an empty value when told",
+  "query": "parseCsv(columns=[a, b], field=r, trim=true, excludeEmpty=true, delimiter=\";\") | select([a, b])",
+  "covers": [
+   "function::parseCsv"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsecsv.html",
+  "events": [
+   {
+    "fields": {
+     "r": " x ; "
+    }
+   },
+   {
+    "fields": {
+     "r": ";y",
+     "a": "old"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "x"
+   },
+   {
+    "a": "old",
+    "b": "y"
+   }
+  ]
+ },
+ {
+  "name": "parseTimestamp reads the name of a month and one or two spaces",
+  "query": "parseTimestamp(\"MMM [ ]d yyyy HH:mm:ss\", field=t, timezone=\"UTC\", as=ms) | select([ms])",
+  "covers": [
+   "function::parseTimestamp"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsetimestamp.html",
+  "events": [
+   {
+    "fields": {
+     "t": "Mar  5 2024 07:48:13"
+    }
+   },
+   {
+    "fields": {
+     "t": "Mar 15 2024 07:48:13"
+    }
+   },
+   {
+    "fields": {
+     "t": "mar 15 2024 07:48:13"
+    }
+   },
+   {
+    "fields": {
+     "t": "Mar   5 2024 07:48:13"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "ms": 1709624893000
+   },
+   {
+    "ms": 1710488893000
+   },
+   {},
+   {}
+  ]
+ },
+ {
+  "name": "groupBy with tail keeps the last events of each group",
+  "query": "groupBy(u, function=tail(limit=1)) | select([u, n])",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "b",
+    "n": "2"
+   },
+   {
+    "u": "a",
+    "n": "3"
+   }
+  ]
+ },
+ {
+  "name": "a groupBy beside an aggregate has the columns of the outer group",
+  "query": "groupBy(o, function=[count(f, distinct=true, as=files), groupBy(f, function=count(as=n))])",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "o": "x",
+     "f": "1"
+    }
+   },
+   {
+    "fields": {
+     "o": "x",
+     "f": "1"
+    }
+   },
+   {
+    "fields": {
+     "o": "x",
+     "f": "2"
+    }
+   },
+   {
+    "fields": {
+     "o": "y",
+     "f": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "o": "x",
+    "files": 2,
+    "f": "1",
+    "n": 2
+   },
+   {
+    "o": "x",
+    "files": 2,
+    "f": "2",
+    "n": 1
+   },
+   {
+    "o": "y",
+    "files": 1,
+    "f": "3",
+    "n": 1
+   }
+  ]
+ },
+ {
+  "name": "groupBy of a parameter groups by the field of its default",
+  "query": "groupBy(field=?{f=\"u\"})",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 2
+   },
+   {
+    "u": "b",
+    "_count": 1
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:parameter_default": 0
+   }
+  }
+ },
+ {
+  "name": "array:reduceAll groups the elements of every event",
+  "query": "array:reduceAll(\"a[]\", var=x, function=groupBy(x))",
+  "covers": [
+   "function::array:reduceAll"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-reduceall.html",
+  "events": [
+   {
+    "fields": {
+     "a[0]": "p",
+     "a[1]": "q"
+    }
+   },
+   {
+    "fields": {
+     "a[0]": "p"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "x": "p",
+    "_count": 2
+   },
+   {
+    "x": "q",
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "parseJson reads an element of an array by its index",
+  "query": "parseJson() | t[1].n=* | groupBy([t[1].n])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"t\":[{\"n\":\"x\"},{\"n\":\"y\"}]}"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "{\"t\":{\"1\":{\"n\":\"z\"}}}"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "{\"t\":[{\"n\":\"w\"}]}"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "{\"t\":\"v\"}"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "t[1].n": "y",
+    "_count": 1
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:json_null": 0
+   }
+  }
+ },
+ {
+  "name": "parseJson keeps the time of an event whose object has none",
+  "query": "parseJson() | table([@timestamp, a])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"a\":\"1\"}"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "@timestamp": 1767225600000,
+    "a": "1"
+   }
+  ]
+ },
+ {
+  "name": "aggregation adds to each match and counts nothing as 0",
+  "query": "correlate(L: {act=login}, C: {act=checkout | u <=> L.u}, aggregation=[v: {act=view | u <=> L.u | count()} after: \"L\" before: \"C\", all: {act=view | u <=> L.u | count()}, total: {act=view | u <=> L.u | sum(n)} after: \"L\" before: \"C\"], sequence=true) | select([L.u, v._count, all._count, total._sum])",
+  "covers": [
+   "function::correlate"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-correlate.html",
+  "events": [
+   {
+    "fields": {
+     "act": "login",
+     "u": "x"
+    }
+   },
+   {
+    "fields": {
+     "act": "view",
+     "u": "x",
+     "n": "5"
+    }
+   },
+   {
+    "fields": {
+     "act": "view",
+     "u": "y",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "act": "view",
+     "u": "x",
+     "n": "7"
+    }
+   },
+   {
+    "fields": {
+     "act": "checkout",
+     "u": "x"
+    }
+   },
+   {
+    "fields": {
+     "act": "view",
+     "u": "x",
+     "n": "100"
+    }
+   },
+   {
+    "fields": {
+     "act": "login",
+     "u": "z"
+    }
+   },
+   {
+    "fields": {
+     "act": "checkout",
+     "u": "z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "L.u": "x",
+    "v._count": 2,
+    "all._count": 3,
+    "total._sum": 12.0
+   },
+   {
+    "L.u": "z",
+    "v._count": 0,
+    "all._count": 0,
+    "total._sum": 0
+   }
+  ]
+ },
+ {
+  "name": "an end that after or before leaves open comes from within",
+  "query": "correlate(L: {act=login}, C: {act=checkout}, aggregation=[p: {act=view | count()} after: \"L\", q: {act=view | count()} before: \"C\", r: {act=view | count()}, s: {act=view | count()} after: \"L +2s\" before: \"C +2s\"], within=3s, sequence=true) | select([p._count, q._count, r._count, s._count])",
+  "covers": [
+   "function::correlate"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-correlate.html",
+  "events": [
+   {
+    "fields": {
+     "act": "login"
+    }
+   },
+   {
+    "fields": {
+     "act": "view"
+    }
+   },
+   {
+    "fields": {
+     "act": "checkout"
+    }
+   },
+   {
+    "fields": {
+     "act": "view"
+    }
+   },
+   {
+    "fields": {
+     "act": "view"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "p._count": 2,
+    "q._count": 1,
+    "r._count": 1,
+    "s._count": 2
+   }
+  ]
+ },
+ {
+  "name": "includeMatchesOnceOnly keeps the first match of the events",
+  "query": "correlate(A: {r=S}, B: {r=F | u <=> A.u} include: [n], C: {r=F | u <=> A.u} include: [n], sequence=true, maxPerRoot=10, includeMatchesOnceOnly=true) | select([B.n, C.n])",
+  "covers": [
+   "function::correlate"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-correlate.html",
+  "events": [
+   {
+    "fields": {
+     "r": "S",
+     "u": "x",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "r": "F",
+     "u": "x",
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "r": "F",
+     "u": "x",
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "r": "F",
+     "u": "x",
+     "n": "4"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "B.n": "2",
+    "C.n": "3"
+   }
+  ]
+ },
+ {
+  "name": "jitterTolerance lets an event come that much before the one it follows",
+  "query": "correlate(A: {act=a}, B: {act=b | k <=> A.k}, sequence=true, jitterTolerance=2s) | select([A.k])",
+  "covers": [
+   "function::correlate"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-correlate.html",
+  "events": [
+   {
+    "fields": {
+     "act": "b",
+     "k": "1"
+    }
+   },
+   {
+    "fields": {
+     "act": "a",
+     "k": "1"
+    }
+   },
+   {
+    "fields": {
+     "act": "b",
+     "k": "2"
+    }
+   },
+   {
+    "fields": {
+     "act": "x"
+    }
+   },
+   {
+    "fields": {
+     "act": "x"
+    }
+   },
+   {
+    "fields": {
+     "act": "a",
+     "k": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "A.k": "1"
+   }
+  ]
+ },
+ {
+  "name": "kvparse-reads-plain-and-quoted-values",
+  "query": "kvParse() | table([release_id, release.type, x])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "release_id=tagged|11 release.type=\"Auto Latest\" x=1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "release_id": "tagged|11",
+    "release.type": "Auto Latest",
+    "x": "1"
+   }
+  ]
+ },
+ {
+  "name": "kvparse-takes-the-key-as-a-whole",
+  "query": "kvParse() | table([id, name, email])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "creating new user uid=7 id=123, name='john doe' email=john@doe"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "id": "123",
+    "name": "john doe",
+    "email": "john@doe"
+   }
+  ]
+ },
+ {
+  "name": "kvparse-takes-the-last-of-a-repeated-key",
+  "query": "kvParse() | table([a])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "a=1 b=0 a=2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "2"
+   }
+  ]
+ },
+ {
+  "name": "kvparse-takes-the-first-of-a-repeated-key-when-told",
+  "query": "kvParse(onDuplicate=keepFirst) | table([a])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "a=1 b=0 a=2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "1"
+   }
+  ]
+ },
+ {
+  "name": "kvparse-keeps-a-field-the-event-has",
+  "query": "kvParse() | table([a, b])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "a=new b=2",
+     "a": "old"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "old",
+    "b": "2"
+   }
+  ]
+ },
+ {
+  "name": "kvparse-replaces-a-field-when-told",
+  "query": "kvParse(override=true) | table([a, b])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "a=new b=2",
+     "a": "old"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "new",
+    "b": "2"
+   }
+  ]
+ },
+ {
+  "name": "kvparse-leaves-out-an-empty-value-when-told",
+  "query": "kvParse(excludeEmpty=true) | table([a, b])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "a=\"\" b=2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "b": "2"
+   }
+  ]
+ },
+ {
+  "name": "kvparse-keeps-an-empty-value",
+  "query": "kvParse() | table([a, b])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "a=\"\" b=2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "",
+    "b": "2"
+   }
+  ]
+ },
+ {
+  "name": "kvparse-puts-the-prefix-before-each-name",
+  "query": "kvParse(field=line, prefix=\"kv\") | table([kv.a])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "a=0",
+     "line": "a=1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "kv.a": "1"
+   }
+  ]
+ },
+ {
+  "name": "day and month names of the sample time",
+  "query": "time:dayOfWeekName(timestamp, as=weekday, timezone=UTC) | time:monthName(timestamp, as=month, timezone=UTC) | time:millisecond(timestamp, as=ms) | time:weekOfYear(timestamp, as=week, timezone=UTC) | table([weekday, month, ms, week])",
+  "covers": [
+   "function::time:dayOfWeekName",
+   "function::time:monthName",
+   "function::time:millisecond",
+   "function::time:weekOfYear"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-time-weekofyear.html",
+  "events": [
+   {
+    "fields": {
+     "timestamp": "1756284711312"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "weekday": "Wednesday",
+    "month": "August",
+    "ms": 312,
+    "week": 35
+   },
+   {}
+  ]
+ },
+ {
+  "name": "a week belongs to the year that has its Thursday",
+  "query": "time:weekOfYear(t, as=w, timezone=UTC) | table([d, w])",
+  "covers": [
+   "function::time:weekOfYear"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-time-weekofyear.html",
+  "events": [
+   {
+    "fields": {
+     "d": "2021-01-01",
+     "t": "1609545599000"
+    }
+   },
+   {
+    "fields": {
+     "d": "2024-12-30",
+     "t": "1735603199000"
+    }
+   },
+   {
+    "fields": {
+     "d": "2020-12-31",
+     "t": "1609459199000"
+    }
+   },
+   {
+    "fields": {
+     "d": "2016-01-03",
+     "t": "1451865599000"
+    }
+   },
+   {
+    "fields": {
+     "d": "2027-01-03",
+     "t": "1799020799000"
+    }
+   },
+   {
+    "fields": {
+     "d": "2027-01-04",
+     "t": "1799107199000"
+    }
+   },
+   {
+    "fields": {
+     "d": "2023-01-01",
+     "t": "1672617599000"
+    }
+   },
+   {
+    "fields": {
+     "d": "2024-12-29",
+     "t": "1735516799000"
+    }
+   },
+   {
+    "fields": {
+     "d": "2000-12-31",
+     "t": "978307199000"
+    }
+   },
+   {
+    "fields": {
+     "d": "2001-01-01",
+     "t": "978393599000"
+    }
+   },
+   {
+    "fields": {
+     "d": "2015-12-31",
+     "t": "1451606399000"
+    }
+   },
+   {
+    "fields": {
+     "d": "2008-12-29",
+     "t": "1230595199000"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "d": "2021-01-01",
+    "w": 53
+   },
+   {
+    "d": "2024-12-30",
+    "w": 1
+   },
+   {
+    "d": "2020-12-31",
+    "w": 53
+   },
+   {
+    "d": "2016-01-03",
+    "w": 53
+   },
+   {
+    "d": "2027-01-03",
+    "w": 53
+   },
+   {
+    "d": "2027-01-04",
+    "w": 1
+   },
+   {
+    "d": "2023-01-01",
+    "w": 52
+   },
+   {
+    "d": "2024-12-29",
+    "w": 52
+   },
+   {
+    "d": "2000-12-31",
+    "w": 52
+   },
+   {
+    "d": "2001-01-01",
+    "w": 1
+   },
+   {
+    "d": "2015-12-31",
+    "w": 53
+   },
+   {
+    "d": "2008-12-29",
+    "w": 1
+   }
+  ]
+ },
+ {
+  "name": "the names of the event time",
+  "query": "d := time:dayOfWeekName(timezone=UTC) | m := time:monthName(timezone=UTC) | ms := time:millisecond() | table([d, m, ms])",
+  "covers": [
+   "function::time:dayOfWeekName",
+   "function::time:monthName",
+   "function::time:millisecond"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-time-dayofweekname.html",
+  "events": [
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "d": "Thursday",
+    "m": "January",
+    "ms": 0
+   }
+  ]
+ },
+ {
+  "name": "subnet of the sample addresses",
+  "query": "subnet(ip, bits=23, as=s) | table([ip, s])",
+  "covers": [
+   "function::subnet"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-subnet.html",
+  "events": [
+   {
+    "fields": {
+     "ip": "192.168.10.45"
+    }
+   },
+   {
+    "fields": {
+     "ip": "10.0.15.200"
+    }
+   },
+   {
+    "fields": {
+     "ip": "172.16.100.75"
+    }
+   },
+   {
+    "fields": {
+     "ip": "192.168.20.150"
+    }
+   },
+   {
+    "fields": {
+     "ip": "10.0.30.25"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "ip": "not an address"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "ip": "192.168.10.45",
+    "s": "192.168.10.0/23"
+   },
+   {
+    "ip": "10.0.15.200",
+    "s": "10.0.14.0/23"
+   },
+   {
+    "ip": "172.16.100.75",
+    "s": "172.16.100.0/23"
+   },
+   {
+    "ip": "192.168.20.150",
+    "s": "192.168.20.0/23"
+   },
+   {
+    "ip": "10.0.30.25",
+    "s": "10.0.30.0/23"
+   },
+   {},
+   {
+    "ip": "not an address",
+    "s": "?"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "subnet": {
+     "else": "?"
+    }
+   }
+  }
+ },
+ {
+  "name": "subnet at the ends of the prefix",
+  "query": "a := subnet(ip, bits=32) | b := subnet(ip, bits=0) | c := subnet(ip, bits=9) | table([a, b, c])",
+  "covers": [
+   "function::subnet"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-subnet.html",
+  "events": [
+   {
+    "fields": {
+     "ip": "255.255.255.255"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "255.255.255.255/32",
+    "b": "0.0.0.0/0",
+    "c": "255.128.0.0/9"
+   }
+  ]
+ },
+ {
+  "name": "geohash of the sample coordinates",
+  "query": "geohash(lat=a, lon=o) | table([_geohash])",
+  "covers": [
+   "function::geohash"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-geohash.html",
+  "events": [
+   {
+    "fields": {
+     "a": "51.507222",
+     "o": "-0.1275"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_geohash": "gcpvj0e5m415"
+   }
+  ]
+ },
+ {
+  "name": "geohash on the edges of cells",
+  "query": "geohash(lat=a, lon=o, precision=7, as=h) | table([n, h])",
+  "covers": [
+   "function::geohash"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-geohash.html",
+  "events": [
+   {
+    "fields": {
+     "n": "0",
+     "a": "0.0",
+     "o": "0.0"
+    }
+   },
+   {
+    "fields": {
+     "n": "1",
+     "a": "90.0",
+     "o": "180.0"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "a": "-90.0",
+     "o": "-180.0"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "a": "-1e-07",
+     "o": "1e-07"
+    }
+   },
+   {
+    "fields": {
+     "n": "4",
+     "a": "45.0",
+     "o": "-90.0"
+    }
+   },
+   {
+    "fields": {
+     "n": "5",
+     "a": "57.64911",
+     "o": "10.40744"
+    }
+   },
+   {
+    "fields": {
+     "n": "6",
+     "a": "-33.8688",
+     "o": "151.2093"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "0",
+    "h": "s000000"
+   },
+   {
+    "n": "1",
+    "h": "zzzzzzz"
+   },
+   {
+    "n": "2",
+    "h": "0000000"
+   },
+   {
+    "n": "3",
+    "h": "kpbpbpb"
+   },
+   {
+    "n": "4",
+    "h": "f000000"
+   },
+   {
+    "n": "5",
+    "h": "u4pruyd"
+   },
+   {
+    "n": "6",
+    "h": "r3gx2f7"
+   }
+  ]
+ },
+ {
+  "name": "geohash of no coordinates",
+  "query": "geohash(lat=a, lon=o) | table([n, _geohash])",
+  "covers": [
+   "function::geohash"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-geohash.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "a": "91",
+     "o": "0"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "a": "x",
+     "o": "0"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "a": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "4"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "_geohash": "?"
+   },
+   {
+    "n": "2"
+   },
+   {
+    "n": "3"
+   },
+   {
+    "n": "4"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "geohash": {
+     "else": "?"
+    }
+   }
+  }
+ },
+ {
+  "name": "the set flags of a number as text",
+  "query": "bitfield:extractFlagsAsString(field=f, flagNames=[[12,FREE_MEMORY], [11,KNOWN_FUNCTION], [10,PRIVATE_MEMORY], [9,PRIMARY_MODULE], [8,JIT_FLASH], [7,REFLECIVE_PE], [6,MAPPED], [5,MODULE], [4,CODE], [3,MZ], [2,JIT_DOTNET], [1,CURRENT_STACK], [0,INVALID_ADDRESS]]) | table([f, _flags])",
+  "covers": [
+   "function::bitfield:extractFlagsAsString"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-bitfield-extractflagsasstring.html",
+  "events": [
+   {
+    "fields": {
+     "f": "1234"
+    }
+   },
+   {
+    "fields": {
+     "f": "0"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "f": "abc"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "f": "1234",
+    "_flags": "CURRENT_STACK CODE MAPPED REFLECIVE_PE PRIVATE_MEMORY"
+   },
+   {
+    "f": "0",
+    "_flags": ""
+   },
+   {},
+   {
+    "f": "abc",
+    "_flags": "?"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "bitfield:extractFlagsAsString": {
+     "else": "?"
+    }
+   }
+  }
+ },
+ {
+  "name": "the highest bit and a number past 64 bits",
+  "query": "bitfield:extractFlagsAsString(field=f, flagNames=[[63,top],[0,low]], separator=\",\", as=s) | table([f, s])",
+  "covers": [
+   "function::bitfield:extractFlagsAsString"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-bitfield-extractflagsasstring.html",
+  "events": [
+   {
+    "fields": {
+     "f": "-1"
+    }
+   },
+   {
+    "fields": {
+     "f": "9223372036854775807"
+    }
+   },
+   {
+    "fields": {
+     "f": "-9223372036854775808"
+    }
+   },
+   {
+    "fields": {
+     "f": "18446744073709551615"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "f": "-1",
+    "s": "low,top"
+   },
+   {
+    "f": "9223372036854775807",
+    "s": "low"
+   },
+   {
+    "f": "-9223372036854775808",
+    "s": "top"
+   },
+   {
+    "f": "18446744073709551615",
+    "s": "?"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "bitfield:extractFlagsAsString": {
+     "else": "?"
+    }
+   }
+  }
+ },
+ {
+  "name": "lowercase writes the values in place",
+  "query": "lowercase([Bar, b]) | table([n, Bar, b])",
+  "covers": [
+   "function::lowercase"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-lowercase.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "Bar": "CONTENTS",
+     "b": "MiXed"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "b": "x"
+    }
+   },
+   {
+    "fields": {
+     "n": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "Bar": "contents",
+    "b": "mixed"
+   },
+   {
+    "n": "2",
+    "b": "x"
+   },
+   {
+    "n": "3"
+   }
+  ]
+ },
+ {
+  "name": "fixed width columns of the sample",
+  "query": "parseFixedWidth(result, columns=[count, status, completion, precision, sourcetask], widths=[3,9,4,10,10]) | table([n, count, status, completion, precision, sourcetask])",
+  "covers": [
+   "function::parseFixedWidth"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsefixedwidth.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "result": "117success  27% 3.14"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "result": "117success  27% 3.14",
+     "sourcetask": "old"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "status": "kept"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "count": "117",
+    "status": "success",
+    "completion": "27%",
+    "precision": "3.14"
+   },
+   {
+    "n": "2",
+    "count": "117",
+    "status": "success",
+    "completion": "27%",
+    "precision": "3.14",
+    "sourcetask": "old"
+   },
+   {
+    "n": "3",
+    "status": "kept"
+   }
+  ]
+ },
+ {
+  "name": "fixed width columns untrimmed",
+  "query": "parseFixedWidth(columns=[a, b], widths=[2,3], trim=false) | table([a, b])",
+  "covers": [
+   "function::parseFixedWidth"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsefixedwidth.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": " x y "
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "ab"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": " x",
+    "b": " y "
+   },
+   {
+    "a": "ab"
+   }
+  ]
+ },
+ {
+  "name": "the flags of the sample",
+  "query": "bitfield:extractFlags(field=flags, output=[[1, ErrorFlag],[2, WarningFlag]]) | table([n, ErrorFlag, WarningFlag])",
+  "covers": [
+   "function::bitfield:extractFlags"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-bitfield-extractflags.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "flags": "4"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "ErrorFlag": "kept"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "flags": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "ErrorFlag": "false",
+    "WarningFlag": "true"
+   },
+   {
+    "n": "2",
+    "ErrorFlag": "kept"
+   },
+   {
+    "n": "3",
+    "ErrorFlag": "?",
+    "WarningFlag": "?"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "bitfield:extractFlags": {
+     "else": {
+      "ErrorFlag": "?",
+      "WarningFlag": "?"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "only the set flags",
+  "query": "bitfield:extractFlags(field=f, onlyTrue=true, output=[[0,INVALID_ADDRESS],[1,CURRENT_STACK],[4,CODE]]) | CURRENT_STACK=true | table([f, INVALID_ADDRESS, CURRENT_STACK, CODE])",
+  "covers": [
+   "function::bitfield:extractFlags"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-bitfield-extractflags.html",
+  "events": [
+   {
+    "fields": {
+     "f": "1234"
+    }
+   },
+   {
+    "fields": {
+     "f": "0"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "f": "1234",
+    "CURRENT_STACK": "true",
+    "CODE": "true"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "bitfield:extractFlags": {
+     "else": {}
+    }
+   }
+  }
+ },
+ {
+  "name": "the set flags of a number as an array",
+  "query": "bitfield:extractFlagsAsArray(field=f, flagNames=[[0,INVALID_ADDRESS], [1,CURRENT_STACK], [2,JIT_DOTNET], [3,MZ], [4,CODE], [5,MODULE], [6,MAPPED], [7,REFLECIVE_PE], [8,JIT_FLASH], [9,PRIMARY_MODULE], [10,PRIVATE_MEMORY], [11,KNOWN_FUNCTION], [12,FREE_MEMORY]], asArray=\"flagsArray[]\") | a := concatArray(\"flagsArray\", separator=\",\") | n := array:length(\"flagsArray[]\") | table([f, a, n])",
+  "covers": [
+   "function::bitfield:extractFlagsAsArray"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-bitfield-extractflagsasarray.html",
+  "events": [
+   {
+    "fields": {
+     "f": "1234"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "f": "1234",
+    "a": "CURRENT_STACK,CODE,MAPPED,REFLECIVE_PE,PRIVATE_MEMORY",
+    "n": 5
+   },
+   {
+    "n": 0
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "bitfield:extractFlagsAsArray": {
+     "else": []
+    }
+   }
+  }
+ },
+ {
+  "name": "a parameter as a field",
+  "query": "beta:param(parameter=p, as=x) | table([x])",
+  "covers": [
+   "function::beta:param"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-beta-param.html",
+  "events": [
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "x": "v"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:parameter_value": {
+     "value": "v"
+    }
+   }
+  }
+ },
+ {
+  "name": "a repeating query changes no event",
+  "query": "beta:repeating(5m) | count()",
+  "covers": [
+   "function::beta:repeating"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-beta-repeating.html",
+  "events": [
+   {
+    "fields": {}
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "percentage of the sample",
+  "query": "percentage({status=2*})",
+  "covers": [
+   "function::percentage"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-percentage.html",
+  "events": [
+   {
+    "fields": {
+     "status": "200"
+    }
+   },
+   {
+    "fields": {
+     "status": "201"
+    }
+   },
+   {
+    "fields": {
+     "status": "400"
+    }
+   },
+   {
+    "fields": {
+     "status": "500"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_percentage": 50.0
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:percentage_of_none": {
+     "value": "none"
+    }
+   }
+  }
+ },
+ {
+  "name": "two percentages at once",
+  "query": "[percentage({status=4*}, as=c), percentage({status=5*}, as=s)]",
+  "covers": [
+   "function::percentage"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-percentage.html",
+  "events": [
+   {
+    "fields": {
+     "status": "200"
+    }
+   },
+   {
+    "fields": {
+     "status": "201"
+    }
+   },
+   {
+    "fields": {
+     "status": "200"
+    }
+   },
+   {
+    "fields": {
+     "status": "301"
+    }
+   },
+   {
+    "fields": {
+     "status": "400"
+    }
+   },
+   {
+    "fields": {
+     "status": "500"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "c": 16.666666666666664,
+    "s": 16.666666666666664
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:percentage_of_none": {
+     "value": "none"
+    }
+   }
+  }
+ },
+ {
+  "name": "percentage in each group, and of no event",
+  "query": "groupBy(u, function={ a=1 | percentage({r=x}, as=p) })",
+  "covers": [
+   "function::percentage"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-percentage.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "a": "1",
+     "r": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "a": "1",
+     "r": "y"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "a": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "a": "1",
+     "r": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "a": "2",
+     "r": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "p": 50.0
+   },
+   {
+    "u": "b",
+    "p": "none"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:percentage_of_none": {
+     "value": "none"
+    }
+   }
+  }
+ },
+ {
+  "name": "the union of arrays",
+  "query": "array:union(\"v[]\", as=all) | array:contains(array=\"all[]\", value=\"a\") | array:contains(array=\"all[]\", value=\"b\") | array:contains(array=\"all[]\", value=\"B\") | n := array:length(\"all[]\") | table([n])",
+  "covers": [
+   "function::array:union"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-union.html",
+  "events": [
+   {
+    "fields": {
+     "v[0]": "b",
+     "v[1]": "a"
+    }
+   },
+   {
+    "fields": {
+     "v[0]": "a",
+     "v[1]": "B",
+     "v[3]": "z"
+    }
+   },
+   {
+    "fields": {
+     "other": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": 3
+   }
+  ]
+ },
+ {
+  "name": "the union in each group",
+  "query": "groupBy(u, function=array:union(v)) | n := array:length(\"_union[]\") | table([u, n])",
+  "covers": [
+   "function::array:union"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-union.html",
+  "events": [
+   {
+    "fields": {
+     "u": "1",
+     "v[0]": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "1",
+     "v[0]": "x",
+     "v[1]": "y"
+    }
+   },
+   {
+    "fields": {
+     "u": "2",
+     "v[0]": "q"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "1",
+    "n": 2
+   },
+   {
+    "u": "2",
+    "n": 1
+   }
+  ]
+ },
+ {
+  "name": "the intersection of one array",
+  "query": "array:intersection(\"mailto[]\", as=u) | array:contains(array=\"u[]\", value=\"foo@example.com\") | array:contains(array=\"u[]\", value=\"bar@example.com\") | n := array:length(\"u[]\") | table([n])",
+  "covers": [
+   "function::array:intersection"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-intersection.html",
+  "events": [
+   {
+    "fields": {
+     "mailto[0]": "foo@example.com",
+     "mailto[1]": "bar@example.com",
+     "mailto[2]": "bar@example.com"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": 2
+   }
+  ]
+ },
+ {
+  "name": "the intersection is exact and counts a row once",
+  "query": "array:intersection(\"v[]\") | array:contains(array=\"_intersection[]\", value=\"a\") | array:contains(array=\"_intersection[]\", value=\"b\") | n := array:length(\"_intersection[]\") | table([n])",
+  "covers": [
+   "function::array:intersection"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-intersection.html",
+  "events": [
+   {
+    "fields": {
+     "v[0]": "a",
+     "v[1]": "b",
+     "v[2]": "C"
+    }
+   },
+   {
+    "fields": {
+     "v[0]": "c",
+     "v[1]": "b",
+     "v[2]": "a",
+     "v[3]": "a"
+    }
+   },
+   {
+    "fields": {
+     "v[0]": "b",
+     "v[1]": "a"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": 2
+   }
+  ]
+ },
+ {
+  "name": "a total after the rows",
+  "query": "head() | appendAggregation({ sum(value, as=\"value\") | key:=\"total\" }) | table([key, value])",
+  "covers": [
+   "function::appendAggregation"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-appendaggregation.html",
+  "events": [
+   {
+    "fields": {
+     "key": "a",
+     "value": "2"
+    }
+   },
+   {
+    "fields": {
+     "key": "b",
+     "value": "3"
+    }
+   },
+   {
+    "fields": {
+     "key": "c",
+     "value": "7"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "key": "a",
+    "value": "2"
+   },
+   {
+    "key": "b",
+    "value": "3"
+   },
+   {
+    "key": "c",
+    "value": "7"
+   },
+   {
+    "key": "total",
+    "value": 12.0
+   }
+  ]
+ },
+ {
+  "name": "a total after a grouping",
+  "query": "r=\"f\" | groupBy(u, function=count(as=n)) | appendAggregation({ sum(n, as=n) | u:=\"All\" })",
+  "covers": [
+   "function::appendAggregation"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-appendaggregation.html",
+  "events": [
+   {
+    "fields": {
+     "r": "f",
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "r": "f",
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "r": "f",
+     "u": "b"
+    }
+   },
+   {
+    "fields": {
+     "r": "s",
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "n": 2
+   },
+   {
+    "u": "b",
+    "n": 1
+   },
+   {
+    "u": "All",
+    "n": 3
+   }
+  ]
+ },
+ {
+  "name": "array:eval squares each element",
+  "query": "array:eval(\"values[]\", asArray=\"squared[]\", var=\"x\", function={squared := x*x}) | a := concatArray(\"squared\", separator=\",\") | table([n, a])",
+  "covers": [
+   "function::array:eval"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html",
+  "events": [
+   {
+    "fields": {
+     "values[0]": "2",
+     "values[1]": "3",
+     "values[2]": "4",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "values[0]": "2",
+     "values[1]": "q",
+     "values[2]": "3",
+     "n": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "a": "4,9,16"
+   },
+   {
+    "n": "2"
+   },
+   {
+    "n": "3",
+    "a": "4,9"
+   }
+  ]
+ },
+ {
+  "name": "array:eval in capitals beside the input",
+  "query": "array:eval(\"devices[]\",  asArray=\"upperDevices[]\", var=d, function={upperDevices :=upper(\"d\")}) | u := concatArray(\"upperDevices\", separator=\",\") | o := concatArray(\"devices\", separator=\",\") | table([u, o])",
+  "covers": [
+   "function::array:eval"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html",
+  "events": [
+   {
+    "fields": {
+     "devices[0]": "Thermostat",
+     "devices[1]": "Smart Plug"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "THERMOSTAT,SMART PLUG",
+    "o": "Thermostat,Smart Plug"
+   }
+  ]
+ },
+ {
+  "name": "array:eval that filters",
+  "query": "array:eval(\"f[]\", var=e, asArray=\"fa[]\", function={ e != \"2\" | fa := e }) | a := concatArray(\"fa\", separator=\",\") | n := array:length(\"fa[]\") | table([a, n])",
+  "covers": [
+   "function::array:eval"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html",
+  "events": [
+   {
+    "fields": {
+     "f[0]": "1",
+     "f[1]": "2",
+     "f[2]": "3",
+     "f[3]": "4"
+    }
+   },
+   {
+    "fields": {
+     "f[0]": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "1,3,4",
+    "n": 3
+   },
+   {
+    "n": 0
+   }
+  ]
+ },
+ {
+  "name": "array:eval in place keeps what it cannot compute",
+  "query": "array:eval(\"a[]\", function={a := a*2}) | s := concatArray(\"a\", separator=\",\") | table([s])",
+  "covers": [
+   "function::array:eval"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html",
+  "events": [
+   {
+    "fields": {
+     "a[0]": "1",
+     "a[1]": "q"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "s": "2,q"
+   }
+  ]
+ },
+ {
+  "name": "array:sort of texts",
+  "query": "array:sort(\"array[]\") | s := concatArray(\"array\", separator=\",\") | table([s])",
+  "covers": [
+   "function::array:sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-sort.html",
+  "events": [
+   {
+    "fields": {
+     "array[0]": "date",
+     "array[1]": "apple",
+     "array[2]": "Coconut",
+     "array[3]": "Cherry",
+     "array[4]": "banana"
+    }
+   },
+   {
+    "fields": {
+     "array[0]": "5",
+     "array[1]": "2",
+     "array[2]": "11",
+     "array[3]": "2",
+     "array[4]": "10",
+     "array[5]": "41"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "s": "apple,banana,Cherry,Coconut,date"
+   },
+   {
+    "s": "10,11,2,2,41,5"
+   }
+  ]
+ },
+ {
+  "name": "array:sort of numbers",
+  "query": "array:sort(\"v[]\", type=number) | s := concatArray(\"v\", separator=\",\") | table([s])",
+  "covers": [
+   "function::array:sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-sort.html",
+  "events": [
+   {
+    "fields": {
+     "v[0]": "5",
+     "v[1]": "2",
+     "v[2]": "11",
+     "v[3]": "2",
+     "v[4]": "10",
+     "v[5]": "41"
+    }
+   },
+   {
+    "fields": {
+     "v[0]": "b",
+     "v[1]": "3",
+     "v[2]": "A",
+     "v[3]": "1"
+    }
+   },
+   {
+    "fields": {
+     "w": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "s": "2,2,5,10,11,41"
+   },
+   {
+    "s": "1,3,A,b"
+   },
+   {}
+  ]
+ },
+ {
+  "name": "array:sort down, what is no number last",
+  "query": "array:sort(\"v[]\", type=number, order=desc) | s := concatArray(\"v\", separator=\",\") | table([s])",
+  "covers": [
+   "function::array:sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-sort.html",
+  "events": [
+   {
+    "fields": {
+     "v[0]": "a",
+     "v[1]": "3",
+     "v[2]": "banana",
+     "v[3]": "11",
+     "v[4]": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "s": "11,3,1,banana,a"
+   }
+  ]
+ },
+ {
+  "name": "array:sort into an array that has more",
+  "query": "array:sort(\"a[]\", asArray=\"b[]\") | x := concatArray(\"a\", separator=\",\") | y := concatArray(\"b\", separator=\",\") | table([x, y])",
+  "covers": [
+   "function::array:sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-sort.html",
+  "events": [
+   {
+    "fields": {
+     "a[0]": "3",
+     "a[1]": "1",
+     "a[2]": "2",
+     "b[0]": "5",
+     "b[1]": "5",
+     "b[2]": "5",
+     "b[3]": "5"
+    }
+   },
+   {
+    "fields": {
+     "a[0]": "2",
+     "a[1]": "1"
+    }
+   },
+   {
+    "fields": {
+     "b[0]": "7"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "3,1,2",
+    "y": "1,2,3,5"
+   },
+   {
+    "x": "2,1",
+    "y": "1,2"
+   },
+   {
+    "y": "7"
+   }
+  ]
+ },
+ {
+  "name": "the greatest at each place",
+  "query": "array:reduceColumn(times, var=x, function={time := max(x)}) | m := concatArray(\"_reduceColumn\", separator=\",\") | table([m])",
+  "covers": [
+   "function::array:reduceColumn"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-reducecolumn.html",
+  "events": [
+   {
+    "fields": {
+     "times[0]": "1",
+     "times[1]": "2",
+     "times[2]": "3"
+    }
+   },
+   {
+    "fields": {
+     "times[0]": "5",
+     "times[1]": "1",
+     "times[2]": "0"
+    }
+   },
+   {
+    "fields": {
+     "w": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "m": "5,2,3"
+   }
+  ]
+ },
+ {
+  "name": "a count at each place of arrays of other lengths",
+  "query": "array:reduceColumn(\"a[]\", var=x, function=count(x), as=c) | m := concatArray(\"c\", separator=\",\") | table([m])",
+  "covers": [
+   "function::array:reduceColumn"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-reducecolumn.html",
+  "events": [
+   {
+    "fields": {
+     "a[0]": "1"
+    }
+   },
+   {
+    "fields": {
+     "a[0]": "2",
+     "a[1]": "7",
+     "a[2]": "9"
+    }
+   },
+   {
+    "fields": {
+     "a[0]": "2",
+     "a[1]": "7"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "m": "3,2,1"
+   }
+  ]
+ },
+ {
+  "name": "the columns end before one without a value",
+  "query": "array:reduceColumn(a, var=x, function=max(x)) | m := concatArray(\"_reduceColumn\", separator=\",\") | n := array:length(\"_reduceColumn[]\") | table([m, n])",
+  "covers": [
+   "function::array:reduceColumn"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-reducecolumn.html",
+  "events": [
+   {
+    "fields": {
+     "a[0]": "1",
+     "a[1]": "q",
+     "a[2]": "3"
+    }
+   },
+   {
+    "fields": {
+     "a[0]": "2",
+     "a[1]": "r",
+     "a[2]": "4"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "m": "2",
+    "n": 1
+   }
+  ]
+ },
+ {
+  "name": "matchAsArray puts the rows found in the event",
+  "query": "matchAsArray(\"hosts.csv\", field=[\"hostname\",\"os\"], column=[\"hostname\",\"os_type\"], include=department, nrows=2, asArray=\"h[]\") | table([n, \"h[0].department\", \"h[1].department\"])",
+  "covers": [
+   "function::matchAsArray"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-matchasarray.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "hostname": "WKST-001",
+     "os": "Windows"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "hostname": "SRV-DB01",
+     "os": "Linux"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "hostname": "srv-db01",
+     "os": "Linux"
+    }
+   },
+   {
+    "fields": {
+     "n": "4"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "h[0].department": "Finance",
+    "h[1].department": "Finance"
+   },
+   {
+    "n": "2",
+    "h[0].department": "IT"
+   }
+  ],
+  "environment": {
+   "references": {
+    "hosts.csv": [
+     {
+      "hostname": "WKST-001",
+      "os_type": "Windows",
+      "department": "Finance"
+     },
+     {
+      "hostname": "WKST-001",
+      "os_type": "Windows",
+      "department": "Finance"
+     },
+     {
+      "hostname": "SRV-DB01",
+      "os_type": "Linux",
+      "department": "IT"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "matchAsArray that lets every event through",
+  "query": "matchAsArray(\"hosts.csv\", field=hostname, include=department, nrows=1, asArray=\"h[]\", strict=false, ignoreCase=true) | table([n, \"h[0].department\"])",
+  "covers": [
+   "function::matchAsArray"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-matchasarray.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "hostname": "srv-db01"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "hostname": "other"
+    }
+   },
+   {
+    "fields": {
+     "n": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "h[0].department": "IT"
+   },
+   {
+    "n": "2"
+   },
+   {
+    "n": "3"
+   }
+  ],
+  "environment": {
+   "references": {
+    "hosts.csv": [
+     {
+      "hostname": "WKST-001",
+      "os_type": "Windows",
+      "department": "Finance"
+     },
+     {
+      "hostname": "WKST-001",
+      "os_type": "Windows",
+      "department": "Finance"
+     },
+     {
+      "hostname": "SRV-DB01",
+      "os_type": "Linux",
+      "department": "IT"
+     }
+    ]
+   },
+   "open": {
+    "cql:ignore_case": 0
+   }
+  }
+ },
+ {
+  "name": "a negated matchAsArray keeps the events without a row",
+  "query": "!matchAsArray(\"hosts.csv\", field=hostname, nrows=1) | table([n])",
+  "covers": [
+   "function::matchAsArray"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-matchasarray.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "hostname": "SRV-DB01"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "hostname": "other"
+    }
+   },
+   {
+    "fields": {
+     "n": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "2"
+   },
+   {
+    "n": "3"
+   }
+  ],
+  "environment": {
+   "references": {
+    "hosts.csv": [
+     {
+      "hostname": "WKST-001",
+      "os_type": "Windows",
+      "department": "Finance"
+     },
+     {
+      "hostname": "WKST-001",
+      "os_type": "Windows",
+      "department": "Finance"
+     },
+     {
+      "hostname": "SRV-DB01",
+      "os_type": "Linux",
+      "department": "IT"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "the distance of a quarter of the equator and of no way",
+  "query": "geography:distance(lat1=a, lon1=b, lat2=c, lon2=d) | round(_distance) | table([n, _distance])",
+  "covers": [
+   "function::geography:distance"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-geography-distance.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "a": "0",
+     "b": "0",
+     "c": "0",
+     "d": "90"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "a": "51.5",
+     "b": "-0.1",
+     "c": "51.5",
+     "d": "-0.1"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "a": "0",
+     "b": "0",
+     "c": "0"
+    }
+   },
+   {
+    "fields": {
+     "n": "4",
+     "a": "91",
+     "b": "0",
+     "c": "0",
+     "d": "0"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "_distance": 10007558
+   },
+   {
+    "n": "2",
+    "_distance": 0
+   },
+   {
+    "n": "3"
+   },
+   {
+    "n": "4",
+    "_distance": -1
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "geography:distance": {
+     "else": "-1"
+    }
+   }
+  }
+ },
+ {
+  "name": "array:eval with two filters",
+  "query": "array:eval(\"f[]\", var=e, asArray=\"fa[]\", function={ e != \"2\" | e != \"3\" | fa := e }) | a := concatArray(\"fa\", separator=\",\") | table([a])",
+  "covers": [
+   "function::array:eval"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html",
+  "events": [
+   {
+    "fields": {
+     "f[0]": "1",
+     "f[1]": "2",
+     "f[2]": "3",
+     "f[3]": "4"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "1,4"
+   }
+  ]
+ },
+ {
+  "name": "a text that is no time makes no field",
+  "query": "x := parseTimestamp(field=t) | select([n, x])",
+  "covers": [
+   "function::parseTimestamp"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsetimestamp.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "t": "2024-01-01T00:00:00Z"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "t": "soon"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "x": 1704067200000
+   },
+   {
+    "n": "2"
+   }
+  ]
+ },
+ {
+  "name": "kvParse(as=) puts the prefix and a dot before each name",
+  "query": "kvParse(as=\"user\") | table([user.id, user.name, user.email])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "creating new user id=123, name='john doe' email=john@doe",
+     "n": "0"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "user.id": "123",
+    "user.name": "john doe",
+    "user.email": "john@doe"
+   }
+  ]
+ },
+ {
+  "name": "an equals sign in a value of kvParse and one with spaces around it",
+  "query": "kvParse() | table([n, a, b])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "a=b=c",
+     "n": "0"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "a = b=c",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "a = 1 b=2",
+     "n": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "0",
+    "a": "b=c"
+   },
+   {
+    "n": "1",
+    "a": "b=c"
+   },
+   {
+    "n": "2",
+    "a": "1",
+    "b": "2"
+   }
+  ]
+ },
+ {
+  "name": "kvParse without padding reads a key before a space as empty",
+  "query": "kvParse(separatorPadding=\"no\") | table([n, a, b])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "a = b = c",
+     "n": "0"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "a = b=c",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "a=b=c",
+     "n": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "0",
+    "a": "",
+    "b": ""
+   },
+   {
+    "n": "1",
+    "a": "",
+    "b": "c"
+   },
+   {
+    "n": "2",
+    "a": "b=c"
+   }
+  ]
+ },
+ {
+  "name": "kvParse is open where a mark ends a value",
+  "query": "kvParse() | table([n, a])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "a=1.",
+     "n": "0"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "a=1; b=2",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "a=1",
+     "n": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "0",
+    "a": "open"
+   },
+   {
+    "n": "1",
+    "a": "open"
+   },
+   {
+    "n": "2",
+    "a": "1"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:kv_form": {
+     "value": "open"
+    }
+   }
+  }
+ },
+ {
+  "name": "parseCsv with trim keeps the spaces and the delimiter in quotes",
+  "query": "parseCsv(columns=[s, h, r], trim=true) | contains := if(regex(\"crowdstrike.com, humio.com \", field=h), then=\"yes\", else=\"no\") | table([s, contains, r])",
+  "covers": [
+   "function::parseCsv"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsecsv.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "117 , \" crowdstrike.com, humio.com \" , 3.14",
+     "n": "0"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "s": "117",
+    "contains": "yes",
+    "r": "3.14"
+   }
+  ]
+ },
+ {
+  "name": "parseCsv without trim takes a quote after a space as written, and drops a fourth value",
+  "query": "parseCsv(columns=[s, h, r]) | table([s, h, r])",
+  "covers": [
+   "function::parseCsv"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsecsv.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "117 , \" crowdstrike.com, humio.com \" , 3.14",
+     "n": "0"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "s": "117 ",
+    "h": " \" crowdstrike.com",
+    "r": " humio.com \" "
+   }
+  ]
+ },
+ {
+  "name": "a number as an argument of a saved search is a string",
+  "query": "$s(n=5)",
+  "with": {
+   "saved_searches": {
+    "s": "test(x == ?n)"
+   }
+  },
+  "covers": [
+   "statement::saved_query"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "x": "5"
+    }
+   },
+   {
+    "fields": {
+     "x": "5.0"
+    }
+   },
+   {
+    "fields": {
+     "x": "6"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a default without quotes is a string and not a field",
+  "query": "$s() | table([y])",
+  "with": {
+   "saved_searches": {
+    "s": "y := ?{p=abc}"
+   }
+  },
+  "covers": [
+   "statement::saved_query"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "abc": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "y": "abc"
+   }
+  ]
+ },
+ {
+  "name": "table and select take an element of an array made before",
+  "query": "array:eval(\"q[]\", asArray=\"b[]\", var=v, function={b := upper(v)}) | table([b[0]]) | c := lower(\"b[0]\") | select([b[0], c])",
+  "covers": [
+   "function::table",
+   "function::select"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-table.html",
+  "events": [
+   {
+    "fields": {
+     "q[0]": "x",
+     "q[1]": "y",
+     "b[0]": "old"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "b[0]": "X",
+    "c": "x"
+   }
+  ]
+ },
+ {
+  "name": "elements past those array:eval writes stay",
+  "query": "array:eval(\"q[]\", asArray=\"b[]\", var=v, function={b := upper(v)}) | table([b[0], b[1]])",
+  "covers": [
+   "function::array:eval"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html",
+  "events": [
+   {
+    "fields": {
+     "q[0]": "x",
+     "b[0]": "was",
+     "b[1]": "old"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "b[0]": "X",
+    "b[1]": "old"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:eval_target": 0
+   }
+  }
+ },
+ {
+  "name": "elements past those array:eval writes are gone",
+  "query": "array:eval(\"q[]\", asArray=\"b[]\", var=v, function={b := upper(v)}) | table([b[0], b[1]])",
+  "covers": [
+   "function::array:eval"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-eval.html",
+  "events": [
+   {
+    "fields": {
+     "q[0]": "x",
+     "b[0]": "was",
+     "b[1]": "old"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "b[0]": "X"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:eval_target": 1
+   }
+  }
+ },
+ {
+  "name": "the intersection with a row that has no array",
+  "query": "array:intersection(\"v[]\") | n := array:length(\"_intersection[]\") | table([n])",
+  "covers": [
+   "function::array:intersection"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-intersection.html",
+  "events": [
+   {
+    "fields": {
+     "v[0]": "a"
+    }
+   },
+   {
+    "fields": {
+     "w": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": 1
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:intersection_missing": 0,
+    "cql:empty_aggregate": 0
+   }
+  }
+ },
+ {
+  "name": "the distance from London to Tokyo",
+  "query": "d := geography:distance(lat1=a, lon1=b, lat2=c, lon2=d2) | d := d * 1000 | round(d) | table([d])",
+  "covers": [
+   "function::geography:distance"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-geography-distance.html",
+  "events": [
+   {
+    "fields": {
+     "a": "51.507222",
+     "b": "-0.1275",
+     "c": "35.689722",
+     "d2": "139.692222"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "d": 9558729515
+   }
+  ]
+ },
+ {
+  "name": "includeMatchesOnceOnly where maxPerRoot counts every match",
+  "query": "correlate(A: {r=S}, B: {r=F | u <=> A.u} include: [n], sequence=true, includeMatchesOnceOnly=true) | select([B.n])",
+  "covers": [
+   "function::correlate"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-correlate.html",
+  "events": [
+   {
+    "fields": {
+     "r": "S",
+     "u": "x",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "r": "S",
+     "u": "x",
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "r": "F",
+     "u": "x",
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "r": "F",
+     "u": "x",
+     "n": "4"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "B.n": "3"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:once_root": 0
+   }
+  }
+ },
+ {
+  "name": "includeMatchesOnceOnly where maxPerRoot counts the matches it keeps",
+  "query": "correlate(A: {r=S}, B: {r=F | u <=> A.u} include: [n], sequence=true, includeMatchesOnceOnly=true) | select([B.n])",
+  "covers": [
+   "function::correlate"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-correlate.html",
+  "events": [
+   {
+    "fields": {
+     "r": "S",
+     "u": "x",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "r": "S",
+     "u": "x",
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "r": "F",
+     "u": "x",
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "r": "F",
+     "u": "x",
+     "n": "4"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "B.n": "3"
+   },
+   {
+    "B.n": "4"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:once_root": 1
+   }
+  }
+ },
+ {
+  "name": "the sum of nothing is 0 by the answer chosen",
+  "query": "groupBy(u, function=sum(n))",
+  "covers": [
+   "function::sum"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sum.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_sum": 5.0
+   },
+   {
+    "u": "b",
+    "_sum": 0
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:sum_empty": 0
+   }
+  }
+ },
+ {
+  "name": "the sum of nothing is missing by the answer chosen",
+  "query": "groupBy(u, function=sum(n))",
+  "covers": [
+   "function::sum"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sum.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_sum": 5.0
+   },
+   {
+    "u": "b"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:sum_empty": 1
+   }
+  }
+ },
+ {
   "name": "a number is read as its text: prefix",
   "query": "x=45*",
   "covers": [],
@@ -11397,6 +15377,49 @@
   "ids": [
    "a",
    "b"
+  ]
+ },
+ {
+  "name": "a number is read as its text: the flags of a number",
+  "query": "bitfield:extractFlags(field=f, output=[[0, A],[1, B]]) | table([A, B])",
+  "covers": [
+   "function::bitfield:extractFlags"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-bitfield-extractflags.html",
+  "events": [
+   {
+    "fields": {
+     "f": 2
+    }
+   }
+  ],
+  "rows": [
+   {
+    "A": "false",
+    "B": "true"
+   }
+  ]
+ },
+ {
+  "name": "a number is read as its text: entropy",
+  "query": "shannonEntropy(f) | table([_shannonentropy])",
+  "covers": [
+   "function::shannonEntropy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-shannonentropy.html",
+  "events": [
+   {
+    "fields": {
+     "f": 1234
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_shannonentropy": 2.0
+   }
   ]
  }
 ]

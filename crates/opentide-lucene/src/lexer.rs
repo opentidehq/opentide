@@ -10,6 +10,7 @@
 //! number of times. The loop is `opentide_parse::lex_tokens`, proved: the
 //! lexemes tile the source. The lexer is its token stream.
 
+use crate::carbon_black;
 use crate::scan::{boost_end, phrase_end, range_end, regexp_end, sp_end, term_end, ws_end};
 use crate::syntax::SyntaxKind;
 use SyntaxKind as K;
@@ -19,7 +20,7 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 /// Lucene's whitespace: NBSP is a term character, U+3000 is whitespace.
-fn is_ws(c: char) -> bool {
+pub(crate) fn is_ws(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\r' | '\n' | '\u{3000}')
 }
 
@@ -35,8 +36,22 @@ enum Mode {
     Upper,
 }
 
+/// Where the lexer is in a clause whose value may be a network
+/// ([`carbon_black::network_end`]): each part right after the one before it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Network {
+    No,
+    /// After the name of a field that holds IPv4 addresses.
+    Field,
+    /// After that field's `:`.
+    Value,
+}
+
 struct Lexer<'s> {
     source: &'s str,
+    /// Whether an IPv4 network is one term ([`Dialect::bare_networks`](crate::Dialect)).
+    networks: bool,
+    network: Network,
     pos: usize,
     /// The token the last step made: its kind and where it ends.
     pending: Option<(K, usize)>,
@@ -64,6 +79,14 @@ impl<'s> Lexer<'s> {
     }
 
     fn push(&mut self, kind: K, end: usize) {
+        if self.networks {
+            let text = || crate::cut(self.source, self.pos, end);
+            self.network = match (self.network, kind) {
+                (Network::No, K::Term) if carbon_black::holds_ipv4(text()) => Network::Field,
+                (Network::Field, K::Colon) => Network::Value,
+                _ => Network::No,
+            };
+        }
         self.pending = Some((kind, end));
         self.pos = end;
     }
@@ -98,6 +121,12 @@ impl<'s> Lexer<'s> {
             "||" => K::PipePipe,
             _ => K::Term,
         };
+        if kind == K::Term
+            && self.network == Network::Value
+            && let Some(end) = carbon_black::network_end(self.source, self.pos, end)
+        {
+            return self.push(kind, end);
+        }
         self.push(kind, end);
     }
 
@@ -243,9 +272,11 @@ impl<'s> Lexer<'s> {
         opentide_parse::stream_text(r) == source.spec_bytes(),
         opentide_parse::stream_at(r) == 0,
 )]
-fn lexer(source: &str) -> Lexer<'_> {
+fn lexer(source: &str, networks: bool) -> Lexer<'_> {
     Lexer {
         source,
+        networks,
+        network: Network::No,
         pos: 0,
         pending: None,
         mode: Mode::Normal,
@@ -258,10 +289,10 @@ fn lexer(source: &str) -> Lexer<'_> {
 
 /// Lexes `source`; the lexemes tile it (`tiled`, #2944): the loop is
 /// `opentide_parse::lex_tokens`, proved (#2711), with this lexer as its token
-/// stream.
+/// stream. With `networks`, Carbon Black's IPv4 network is one term.
 #[verus_spec(r => ensures opentide_parse::tiled(r@, source.spec_bytes()))]
-pub(crate) fn lex(source: &str) -> Vec<Lexeme> {
-    let mut lexer = lexer(source);
+pub(crate) fn lex(source: &str, networks: bool) -> Vec<Lexeme> {
+    let mut lexer = lexer(source, networks);
     opentide_parse::lex_tokens(source, &mut lexer)
 }
 
@@ -298,6 +329,7 @@ impl opentide_parse::TokenStream for Lexer<'_> {
     fn resume(&mut self, at: usize) {
         self.pos = at;
         self.mode = Mode::Normal;
+        self.network = Network::No;
     }
 
     #[verus_verify(external_body)]
@@ -328,6 +360,10 @@ mod as_before;
 mod tests {
     use super::as_before::lex_as_before;
     use super::*;
+
+    fn lex(source: &str) -> Vec<Lexeme> {
+        super::lex(source, false)
+    }
 
     fn kinds(source: &str) -> Vec<(SyntaxKind, &str)> {
         lex(source)
@@ -487,7 +523,7 @@ mod tests {
     /// The phrase and regular expression scans' reads over a lex of `source`.
     fn scan_reads(source: &str) -> (usize, usize) {
         // Through the trusted constructor `lex` calls, so its start values are the ones counted.
-        let mut stream = lexer(source);
+        let mut stream = lexer(source, false);
         opentide_parse::lex_tokens(source, &mut stream);
         (stream.phrase_reads, stream.regexp_reads)
     }
@@ -552,6 +588,8 @@ mod tests {
     fn resuming_after_an_error_starts_a_normal_token_at_the_given_byte() {
         let mut lexer = Lexer {
             source: "[a é",
+            networks: false,
+            network: Network::No,
             pos: 0,
             pending: None,
             mode: Mode::Upper,
