@@ -303,6 +303,9 @@ pub(crate) ghost struct Sent {
 pub ghost struct Reply {
     pub status: u16,
     pub body: Seq<u8>,
+    /// An earlier copy of the call may have been taken
+    /// ([`Answer::earlier_copy_may_have_run`]).
+    pub resent: bool,
 }
 
 /// A call and what came of it, no reply when the send failed; and the times of
@@ -347,7 +350,7 @@ impl View for Answer {
     type V = Reply;
 
     open spec fn view(&self) -> Reply {
-        Reply { status: self.status, body: self.body@ }
+        Reply { status: self.status, body: self.body@, resent: self.earlier_copy_may_have_run }
     }
 }
 

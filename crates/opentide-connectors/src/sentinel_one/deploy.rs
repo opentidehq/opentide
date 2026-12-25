@@ -404,7 +404,7 @@ pub(super) async fn deploy(
             step.sound(*rule.ask),
             step is End || none_by(wire.log(), Verb::Post),
             step matches Step::End(end) ==> (*end matches Ok(done) ==> reported(*rule.ask, at@, done)),
-            step matches Step::LookUp(looking) ==> follows_gone(*rule.ask, at@, looking.stale(), wire.log()),
+            step matches Step::LookUp(looking) ==> follows_gone(*rule.ask, at@, looking.stale(), looking.said(), wire.log()),
             step matches Step::Send(_, sending) ==> grounds_hold(*rule.ask, at@, sending.grounds(), seen, wire.log()),
         decreases step.left(),
     ))]
@@ -430,6 +430,19 @@ pub(super) async fn deploy(
                     }
                     None => Err(unmarked(&rule)),
                 };
+                proof! {
+                    if let Ok(Listing::Complete(listed)) = &found {
+                        lemma_found(
+                            *rule.ask,
+                            uuid_of(*rule.ask),
+                            at@,
+                            looking.stale(),
+                            listed@,
+                            seen,
+                            answered_gone(at@, rule.ask.rule_id@, wire.log()),
+                        );
+                    }
+                }
                 looking.found(found)
             }
             Step::Send(target, sending) => {
@@ -1103,14 +1116,21 @@ pub(super) open(super) spec fn marked_as(ask: Ask<'_>, change: Change) -> bool {
 
 /// `stale` is the recorded id of a rule not found, or there is none and the
 /// request adopts.
-spec fn follows_gone(ask: Ask<'_>, at: At, stale: Option<Seq<char>>, log: Seq<Exchange>) -> bool {
+spec fn follows_gone(
+    ask: Ask<'_>,
+    at: At,
+    stale: Option<Seq<char>>,
+    said: Option<DeployOutcome>,
+    log: Seq<Exchange>,
+) -> bool {
     match stale {
         Some(id) => !ask.adopt && id == ask.rule_id@ && (ask.operation is Update ==> answered_gone(
             at,
             id,
             log,
-        )) && (ask.operation is Delete ==> gone_in(at, id, log)),
-        None => ask.adopt,
+        )) && (ask.operation is Delete ==> gone_in(at, id, log) && (said matches Some(done)
+            && reported(ask, at, done))),
+        None => ask.adopt && said is None,
     }
 }
 
@@ -1133,12 +1153,19 @@ pub(super) open(super) spec fn written(by: Exchange, at: At, body: Seq<u8>, id: 
 /// else: the console took the compiled body, under the id it gives.
 pub(super) open(super) spec fn reported(ask: Ask<'_>, at: At, done: DeployOutcome) -> bool {
     if ask.operation is Delete {
-        left(done) || exists|by: Exchange, id: Seq<char>| #[trigger]
+        ||| left(done) && withheld::<Place>(ask, uuid_of(ask), at)
+        ||| forgets(done) && exists|by: Exchange, id: Seq<char>| #[trigger]
             shows_gone(at, by, id) && theirs::<Place>(ask, uuid_of(ask), at, id)
     } else {
-        id_of(done) matches Some(id) && exists|by: Exchange| #[trigger]
+        &&& !done.released
+        &&& id_of(done) matches Some(id) && exists|by: Exchange| #[trigger]
             written(by, at, ask.body@, id)
     }
+}
+
+/// `done` says that the rule is gone, and deployment state forgets its id.
+pub(super) open(super) spec fn forgets(done: DeployOutcome) -> bool {
+    done.id_change == Some(IdChange::Forget) && done.remote_id is None && !done.released
 }
 
 /// What the grounds of a step rest on here.

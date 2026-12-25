@@ -32,6 +32,8 @@ use super::adopt::{
 };
 #[cfg(verus_keep_ghost)]
 use super::adopt::{candidate, id_of, left, listed_as};
+#[cfg(verus_keep_ghost)]
+use super::outcome::IdChange;
 use crate::connector::{DeployError, DeployOutcome, DeployRequest, Operation};
 
 /// What a request says that its deploy is decided on: the fields of a
@@ -177,6 +179,7 @@ pub(super) fn address(
         r.remote_id == done.remote_id,
         r.id_change == done.id_change,
         r.operation == done.operation,
+        r.released == done.released,
 )]
 fn joined(gone: Option<DeployOutcome>, done: DeployOutcome) -> DeployOutcome {
     match gone {
@@ -197,8 +200,11 @@ impl<'r> Rule<'r> {
     #[verus_spec(r =>
         ensures
             r.sound(*self.ask),
-            r matches Step::End(end) ==> self.ask.operation is Delete && (*end matches Ok(done)
-                ==> left(done)),
+            r matches Step::End(end) ==> self.ask.operation is Delete && !may_delete(
+                self.ask.clearance,
+                self.ask.rule_id@,
+                Identity::Recorded,
+            ) && !self.ask.adopt && (*end matches Ok(done) ==> left(done)),
             r matches Step::LookUp(looking) ==> looking.stale() is None && self.ask.adopt,
             r matches Step::Send(_, sending) ==> sending.grounds() is Asked || sending.grounds()
                 is Recorded,
@@ -272,8 +278,15 @@ impl<'r> Looking<'r> {
             // or one answered gone that the whole listing lacks.
             r matches Step::End(end) ==> (*end matches Ok(done) ==> {
                 &&& self.ask().operation is Delete
-                &&& found matches Ok(Listing::Complete(_))
-                &&& left(done) || self.stale() is Some
+                &&& found matches Ok(Listing::Complete(listed)) && {
+                    ||| left(done) && exists|id: Seq<char>| #[trigger]
+                        only_ours(self.ask(), self.stale(), listed@, id) && !may_delete(
+                            self.ask().clearance,
+                            id,
+                            Identity::Proven,
+                        )
+                    ||| self.said() == Some(done)
+                }
             }),
     )]
     #[expect(clippy::manual_map, reason = "Verus reasons about the `match`")]
@@ -312,7 +325,10 @@ impl<'r> Looking<'r> {
                         };
                         Step::Send(target, sending)
                     }
-                    Err(why) => Step::End(Box::new(self.rule.kept(id.as_str(), why))),
+                    Err(why) => {
+                        proof! { assert(only_ours(*ask, before, ids, id@)); }
+                        Step::End(Box::new(self.rule.kept(id.as_str(), why)))
+                    }
                 }
             }
             // A deletion whose rule is gone and found nowhere else is done:
@@ -339,11 +355,15 @@ impl<'r> Sending<'r> {
             r.left() < self.left(),
             // Another step only once the recorded rule was answered gone.
             !(r is End) ==> self.grounds() is Recorded && answer matches Ok(Sent::Gone(_)),
-            r matches Step::LookUp(looking) ==> looking.stale() == Some(self.ask().rule_id@),
+            r matches Step::LookUp(looking) ==> (looking.stale() == Some(self.ask().rule_id@)
+                && (answer matches Ok(Sent::Gone(gone)) && looking.said() == Some(gone))),
             r matches Step::Send(_, sending) ==> sending.grounds() is Unmarked,
+            // What was taken is never told as a failure.
+            answer matches Ok(Sent::Done(_)) ==> (r matches Step::End(end) && *end is Ok),
             r matches Step::End(end) ==> (*end matches Ok(done) ==> match answer {
                 Ok(Sent::Done(sent)) => names(self.grounds(), sent, done),
-                Ok(Sent::Gone(_)) => self.grounds() is Recorded && self.ask().operation is Delete,
+                Ok(Sent::Gone(gone)) => self.grounds() is Recorded && self.ask().operation is Delete
+                    && done == gone,
                 Err(_) => false,
             }),
     )]
@@ -480,16 +500,36 @@ pub(crate) open(crate) spec fn addresses(
     }
 }
 
-/// `done` gives the rule the id that the answer `sent` gave it, or the one it
-/// was found under.
+/// `done` says of the rule what the answer `sent` does. One that was found, and
+/// that `sent` neither gives another id nor deletes, is recorded under the id
+/// it was found under; a create of it was an update.
 pub(crate) open(crate) spec fn names(
     grounds: Grounds,
     sent: DeployOutcome,
     done: DeployOutcome,
 ) -> bool {
-    id_of(done) == id_of(sent) || (grounds matches Grounds::Looked { ours: Some(id), .. } && id_of(
-        done,
-    ) == Some(id))
+    &&& done.released == sent.released
+    &&& match grounds {
+        Grounds::Looked { ours: Some(id), .. } => {
+            &&& if sent.operation is Delete || sent.id_change is Some && !(
+            sent.id_change->Some_0 is Keep) {
+                done.id_change == sent.id_change && done.remote_id == sent.remote_id
+            } else {
+                &&& id_of(done) == Some(id)
+                &&& done.id_change matches Some(IdChange::Record(recorded)) && recorded@ == id
+            }
+            &&& done.operation == if sent.operation is Create {
+                Operation::Update
+            } else {
+                sent.operation
+            }
+        },
+        _ => {
+            &&& done.id_change == sent.id_change
+            &&& done.remote_id == sent.remote_id
+            &&& done.operation == sent.operation
+        },
+    }
 }
 
 /// `target` is right for `ask`, on `grounds`.
@@ -560,6 +600,14 @@ impl<'r> Looking<'r> {
             None => None,
         }
     }
+
+    /// The answer that it is gone.
+    pub(crate) closed spec fn said(&self) -> Option<DeployOutcome> {
+        match self.gone {
+            Some((_, gone)) => Some(gone),
+            None => None,
+        }
+    }
 }
 
 #[cfg_attr(not(verus_keep_ghost), expect(clippy::elidable_lifetime_names, reason = "the contracts name it"))]
@@ -577,6 +625,7 @@ impl<'r> Sending<'r> {
     /// Only the recorded id has a step after it.
     pub(crate) closed spec fn sound(&self) -> bool {
         &&& self.what is Recorded <==> self.grounds@ is Recorded
+        &&& self.what is Create ==> !(self.grounds@ matches Grounds::Looked { ours: Some(_), .. })
         &&& self.what matches What::Adopted(id) ==> self.grounds@ matches Grounds::Looked {
             ours: Some(ours),
             ..
