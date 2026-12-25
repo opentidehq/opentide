@@ -55,7 +55,13 @@ def sandbox(tmp_path: Path) -> dict[str, Path]:
         ),
         encoding="utf-8",
     )
-    (plan / "mutants.diff").write_text("", encoding="utf-8")
+    # Of the file `prove_one_function` writes: a shard asks for the proofs of the night's files.
+    (plan / "mutants.diff").write_text(
+        "diff --git a/crates/opentide-core/src/lib.rs b/crates/opentide-core/src/lib.rs\n"
+        "--- a/crates/opentide-core/src/lib.rs\n+++ b/crates/opentide-core/src/lib.rs\n"
+        "@@ -1 +1 @@\n-pub fn one() -> u8 { 0 }\n+pub fn one() -> u8 { 1 }\n",
+        encoding="utf-8",
+    )
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     cargo = bin_dir / "cargo"
@@ -283,9 +289,11 @@ def test_the_proved_functions_are_excluded_from_what_cargo_mutants_runs(
         "pub fn plain() -> u8 { 2 }\n",
         encoding="utf-8",
     )
+    (source / "elsewhere.rs").write_text("#[verus_verify]\nfn two() {}\n", encoding="utf-8")
     done, files = run_shard(sandbox, 0)
     assert done.returncode == 0, done.stdout + done.stderr
     seen = files["seen"].read_text(encoding="utf-8")
+    assert "elsewhere" not in seen  # not in the night's diff (#5448)
     assert "--exclude-re" in seen and "src/lib\\.rs:" in seen
     assert "one" in seen.split("--exclude-re", 1)[1]
     assert "plain" not in seen
