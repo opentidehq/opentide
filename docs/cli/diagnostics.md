@@ -126,7 +126,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_duration`](#datadog_duration) | A duration is not one of the values its key accepts. |
 | [`datadog_duration_in_rule`](#datadog_duration_in_rule) | A detection rule's comparison carries a duration unit (`@duration:>1s`): a rule never matches it; write the number in the attribute's own unit. |
 | [`datadog_full_text_in_rule`](#datadog_full_text_in_rule) | A detection rule's query searches every attribute with `*:term`, which Datadog refuses in a detection rule (`The syntax *: is not supported here`). |
-| [`datadog_lowercase_operator`](#datadog_lowercase_operator) | A lower-case `and`, `or` or `not` stands between field clauses or in a value group, where Datadog reads it as a search term, not an operator. |
+| [`datadog_lowercase_operator`](#datadog_lowercase_operator) | A lower-case `and`, `or` or `not` stands between field clauses or in a value group, or a `not` before the first of them, where Datadog reads it as a search term, not an operator. |
 | [`datadog_measure`](#datadog_measure) | A query sets more than one measure, or a measure does not match the method. |
 | [`datadog_message_template`](#datadog_message_template) | A Datadog signal `message` holds a tag that is a conditional or a helper by its form, which Datadog's notification pages do not list. |
 | [`datadog_method_unsupported`](#datadog_method_unsupported) | `detection.method` is not a detection method of `platform::datadog::1.0`. |
@@ -3024,11 +3024,11 @@ Name the attribute the term is in: `@process.command_line:*mimikatz*`.
 
 ## datadog_lowercase_operator
 
-A lower-case `and`, `or` or `not` stands between field clauses or in a value group, where Datadog reads it as a search term, not an operator.
+A lower-case `and`, `or` or `not` stands between field clauses or in a value group, or a `not` before the first of them, where Datadog reads it as a search term, not an operator.
 
 Severity: warning. Reported by the analysis engine on a Datadog log search: in an editor on a `.datadog` file (`opentide lsp start`, profile `search`), and, once the `datadog` platform lands, on a detection rule's queries (profile `rule`).
 
-Operators are upper case only. A lower-case `or` between two field clauses is a free-text term joined to both by AND; in a value group it is a value. Between free-text words it is just a word, and is not reported (`not enough attributes`).
+Operators are upper case only. A lower-case `or` between two field clauses is a free-text term joined to both by AND; in a value group it is a value. A `not` that starts the query is a word too: `not status:error` looks for errors that contain "not". Between free-text words it is just a word, and is not reported (`not enough attributes`).
 
 ### Example
 

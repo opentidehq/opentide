@@ -1069,6 +1069,7 @@ fn call_has_parameter(call: &ast::FunctionCall, parameter: &str, source: &str) -
 /// the left-nested binary tree that tree-sitter built (`((a or b) or c) or d`,
 /// each node visited before its left side): the last operand first, down to the
 /// third, then the first and the second.
+// unproved(pending #5283)
 fn regex_group_under_or(node: &ast::OrFilter, source: &str, out: &mut Vec<Diagnostic>) {
     let operands: Vec<ast::Filter> = node.filters().collect();
     let order = operands.iter().skip(2).rev().chain(operands.iter().take(2));
@@ -1080,7 +1081,7 @@ fn regex_group_under_or(node: &ast::OrFilter, source: &str, out: &mut Vec<Diagno
             continue;
         };
         let pattern = regex.pattern().map_or("", |p| text(p.syntax(), source));
-        if pattern.contains("(?<") || pattern.contains("(?P<") {
+        if has_named_group(pattern) {
             out.push(Diagnostic::warning(
                 codes::CQL_REGEX_GROUP_UNDER_OR,
                 "a regex under `or` extracts no fields: its named groups are ignored; run it as its own step",
@@ -1088,6 +1089,29 @@ fn regex_group_under_or(node: &ast::OrFilter, source: &str, out: &mut Vec<Diagno
             ));
         }
     }
+}
+
+/// Whether `pattern` opens a named group, `(?<name>` or `(?P<name>`: a
+/// look-behind (`(?<=`, `(?<!`) names nothing, and an escaped `\(` opens nothing.
+// unproved(pending #5283)
+fn has_named_group(pattern: &str) -> bool {
+    let mut rest = pattern;
+    while let Some(at) = rest.find(['\\', '(']) {
+        let from = rest.get(at..).unwrap_or_default();
+        let name = from
+            .strip_prefix("(?<")
+            .or_else(|| from.strip_prefix("(?P<"));
+        if name.is_some_and(|name| !name.starts_with(['=', '!'])) {
+            return true;
+        }
+        // A backslash takes the character after it with it.
+        let mut read = from.chars();
+        if read.next() == Some('\\') {
+            read.next();
+        }
+        rest = read.as_str();
+    }
+    false
 }
 
 /// `a <=> B.b` links two correlate() queries; anywhere else it is an error.

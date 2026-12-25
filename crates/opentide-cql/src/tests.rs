@@ -508,6 +508,33 @@ fn release_note_and_reference_rules() {
     assert_eq!(warnings[0].code, codes::CQL_REGEX_GROUP_UNDER_OR);
 }
 
+/// #5399: a look-behind has no name, and an escaped parenthesis opens no group.
+#[test]
+fn only_a_named_group_is_ignored_under_or() {
+    for pattern in [
+        "(?<!foo)bar",
+        "(?<=foo)bar",
+        r"\(?<foo>",
+        "(?:foo)",
+        "(?i)foo",
+        "foo(bar)",
+    ] {
+        clean(&format!("type=FOO or /{pattern}/"));
+    }
+    for pattern in [
+        "(?<x>foo)",
+        "(?P<x>foo)",
+        "(?<!a)(?<x>foo)",
+        r"\\(?<x>foo)",
+        "((?<x>foo))",
+    ] {
+        only(
+            &format!("type=FOO or /{pattern}/"),
+            codes::CQL_REGEX_GROUP_UNDER_OR,
+        );
+    }
+}
+
 #[test]
 fn values_are_exact() {
     only(
