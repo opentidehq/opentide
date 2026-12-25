@@ -1148,6 +1148,8 @@ pub fn re2_refusal(pattern: &str) -> Option<String> {
         .build()
         .parse(&re2::negations_flipped(&rewritten))
     {
+        // Only a pattern with a `\p` or `\P` can name a property: the others are not copied.
+        Ok(_) if !pattern.contains(r"\p") && !pattern.contains(r"\P") => None,
         Ok(_) => {
             // `regex-syntax` takes `\p{Letter}`, `\p{Alphabetic}`, `\p{sc=Greek}` and
             // `\p{greek}`; RE2 has none of them.

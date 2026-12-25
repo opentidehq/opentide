@@ -147,6 +147,9 @@ exclude_globs = [
 #   starts where a rule does.
 # - `analyze` (opentide-kuery, check.rs): the place is a backslash inside a quoted string, which is
 #   one token, and the parser reports its errors at tokens.
+#
+# The guard of `re2_refusal` (opentide-exabeam, check.rs) set to `false` gives the same answer: it only
+# saves the copy of a pattern that names no property, which the throughput budgets count.
 exclude_re = [
     "replace prefix_of -> ",
     "in prefix_of$",
@@ -164,5 +167,6 @@ exclude_re = [
     "opentide-kql/src/check\\.rs:(366|370):\\d+: replace < with <= in pipelines$",
     "opentide-yara/src/assist\\.rs:1108:\\d+: replace < with <= in rule_items$",
     "opentide-kuery/src/check\\.rs:147:\\d+: replace < with <= in analyze$",
+    "opentide-exabeam/src/check\\.rs:\\d+:\\d+: replace match guard .* with false in re2_refusal$",
     "opentide-connectors/src/tls\\.rs:277:\\d+: replace \\| with \\^ in der_element$",
 ]
