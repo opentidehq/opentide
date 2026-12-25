@@ -28,6 +28,10 @@ mod catalog_model;
 mod check;
 mod condition;
 mod errors;
+mod expression;
+#[cfg(verus_keep_ghost)]
+#[doc(hidden)]
+pub mod grammar;
 mod highlight;
 mod lexer;
 mod logsource;

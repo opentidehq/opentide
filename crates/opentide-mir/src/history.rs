@@ -15,7 +15,6 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 
-use crate::alike::known_by;
 #[cfg(verus_keep_ghost)]
 use crate::alike::lacks_here;
 use crate::cap::Capped;
@@ -33,12 +32,13 @@ use crate::guard::{broken, guarded};
 #[cfg(verus_keep_ghost)]
 use crate::hours::_VERUS_VERIFIED_is_active;
 use crate::hours::is_active;
-use crate::module::{Alert, Module};
-use crate::past::{Found, Past, Raised};
+use crate::keyed::all_again;
+use crate::module::{Alert, Dedup, Module};
+use crate::past::{Found, Known, Opened, Past, Raised};
 #[cfg(verus_keep_ghost)]
 use crate::past::{
-    all_below, all_opened, all_rows_in, are_known, chosen_of, counts_of, is_known, is_now, past_is,
-    raised_are, raised_is, rows_in,
+    all_below, all_known_are, all_opened, all_rows_in, are_known, chosen_of, counts_of, is_known,
+    is_now, known_is, opened_of, past_is, raised_are, raised_is, rows_in,
 };
 #[cfg(verus_keep_ghost)]
 use crate::plans::tables_of;
@@ -100,27 +100,26 @@ proof fn lemma_at_start(w: Here, f: World, rows: Table, more: bool)
 #[verus_spec(r =>
     requires
         at_start(*w),
-        forall|f: World| #[trigger] suits(*w, f) ==> is_known(found, f, alert_of(*rule)),
     ensures
         match r {
             Ok(r) => forall|f: World| #[trigger] suits(*w, f) ==> raised_is(
-                r, raising_now(f, rows_in(found), more), f, alert_of(*rule)),
+                r, raising_now(f, lines_of(rows@), more), f, alert_of(*rule)),
             Err(why) => lacks_here(*w, why),
         },
 )]
-fn raise(w: &Here<'_>, rule: &Alert, found: Found, more: bool) -> Result<Raised, Ended> {
+fn raise(w: &Here<'_>, rule: &Alert, rows: Vec<Line>, more: bool) -> Result<Raised, Ended> {
     proof_with! { Ghost(alert_of(*rule)) }
-    let shown = payload(w, &rule.payload, &found.rows);
+    let shown = payload(w, &rule.payload, &rows);
     let shown = shown?;
     proof! {
         assert forall|f: World| #[trigger] suits(*w, f) implies found_in(
-            f, raising_now(f, rows_in(found), more)) == f by {
-            lemma_at_start(*w, f, rows_in(found), more);
+            f, raising_now(f, lines_of(rows@), more)) == f by {
+            lemma_at_start(*w, f, lines_of(rows@), more);
         }
     }
     Ok(Raised {
         at: w.times.now,
-        found,
+        rows,
         more,
         payload: shown,
     })
@@ -193,7 +192,6 @@ proof fn lemma_raised_with(
 #[verus_spec(r =>
     requires
         at_start(*w),
-        are_known(*w, all@, alert_of(*rule)),
         capped_below(*out, all@.len() as int),
     ensures
         match r {
@@ -225,7 +223,6 @@ fn with_raised(
         invariant
             at_start(*w),
             formal_rule == alert_of(*rule),
-            are_known(*w, all@, formal_rule),
             all_below(out.kept@, all@.len() as int),
             tables == all_rows_in(all@),
             now == capped_of(tables, *out).0,
@@ -236,7 +233,7 @@ fn with_raised(
     ))]
     while i < out.kept.len() {
         let one = &all[out.kept[i]];
-        let one = raise(w, rule, found_again(one), false)?;
+        let one = raise(w, rule, lines_again(&one.rows), false)?;
         proof! {
             assert(now[i as int] == (tables[out.kept@[i as int] as int], false));
             assert(now.take(i + 1) =~= now.take(i as int).push(now[i as int]));
@@ -258,8 +255,7 @@ fn with_raised(
     }
     if let Some(of) = &out.more {
         let rows = flat(all, of);
-        let (keys, _) = known_by(w, rule, &rows)?;
-        let one = raise(w, rule, Found { rows, keys }, true)?;
+        let one = raise(w, rule, rows, true)?;
         proof_decl! { let ghost held = raised@; }
         raised.push(one);
         proof! {
@@ -277,6 +273,208 @@ fn with_raised(
     }
     proof! { assert(now.take(i as int) =~= now); }
     Ok(raised)
+}
+
+verus! {
+
+/// Alerts of a run as later ones know them.
+pub open(crate) spec fn known_now(f: World, of: Seq<Table>) -> Seq<formal::Raised> {
+    of.map_values(|rows: Table| raising_now(f, rows, false))
+}
+
+/// Whether some earlier alerts are those of before and these.
+spec fn known_with(
+    w: Here,
+    known: Seq<Known>,
+    before: Seq<Known>,
+    rule: means::Alert,
+    more: Seq<Table>,
+) -> bool {
+    &&& known.len() == before.len() + more.len()
+    &&& known.take(before.len() as int) == before
+    &&& forall|f: World, k: int| #[trigger]
+        suits(w, f) && 0 <= k < more.len() ==> known_is(
+            #[trigger] known[before.len() + k],
+            raising_now(f, more[k], false),
+            f,
+            rule,
+        )
+}
+
+/// Then they are those the definition has.
+proof fn lemma_known_with(
+    w: Here,
+    known: Seq<Known>,
+    before: Seq<Known>,
+    rule: means::Alert,
+    more: Seq<Table>,
+    f: World,
+    h: Seq<formal::Raised>,
+)
+    requires
+        known_with(w, known, before, rule, more),
+        suits(w, f),
+        all_known_are(before, h, f, rule),
+    ensures
+        all_known_are(known, h + known_now(f, more), f, rule),
+{
+    let all = h + known_now(f, more);
+    assert forall|i: int| 0 <= i < known.len() implies known_is(
+        #[trigger] known[i],
+        all[i],
+        f,
+        rule,
+    ) by {
+        if i < before.len() {
+            assert(known.take(before.len() as int)[i] == before[i]);
+        } else {
+            let k = i - before.len();
+            assert(known[before.len() + k] == known[i]);
+            assert(all[i] == raising_now(f, more[k], false));
+        }
+    }
+}
+
+} // verus!
+
+/// What counts as an earlier alert after a run: that of before, and each alert
+/// it raised.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    with
+        Ghost(rule): Ghost<means::Alert>,
+    requires
+        at_start(*w),
+        are_known(*w, all@, rule),
+        all_below(of@, all@.len() as int),
+    ensures
+        known_with(*w, r@, before@, rule, chosen_of(all_rows_in(all@), of@)),
+)]
+fn with_known(w: &Here<'_>, all: &Vec<Found>, of: &Vec<usize>, before: Vec<Known>) -> Vec<Known> {
+    let mut known = before;
+    let mut i: usize = 0;
+    proof_decl! {
+        let ghost now = chosen_of(all_rows_in(all@), of@);
+        let ghost was = before@;
+    }
+    proof! {
+        assert(known@.take(was.len() as int) =~= was);
+        assert(now.take(0) =~= Seq::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at_start(*w),
+            are_known(*w, all@, rule),
+            all_below(of@, all@.len() as int),
+            now == chosen_of(all_rows_in(all@), of@),
+            now.len() == of@.len(),
+            i <= of@.len(),
+            known_with(*w, known@, was, rule, now.take(i as int)),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        proof_decl! { let ghost held = known@; }
+        known.push(Known {
+            at: w.times.now,
+            found: found_again(&all[of[i]]),
+        });
+        proof! {
+            assert(known@.take(was.len() as int) =~= held.take(was.len() as int));
+            assert forall|f: World, k: int| #[trigger] suits(*w, f) && 0 <= k < i + 1 implies known_is(
+                #[trigger] known@[was.len() + k], raising_now(f, now.take(i + 1)[k], false), f, rule) by {
+                if k < i {
+                    assert(known@[was.len() + k] == held[was.len() + k]);
+                    assert(now.take(i as int)[k] == now[k]);
+                } else {
+                    assert(is_known(all@[of@[i as int] as int], f, rule));
+                    assert(now[k] == rows_in(all@[of@[i as int] as int]));
+                    lemma_at_start(*w, f, now[k], false);
+                }
+            }
+        }
+        i += 1;
+    }
+    proof! { assert(now.take(i as int) =~= now); }
+    known
+}
+
+/// The alerts that are open once a run has raised some.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    requires
+        are_known(*w, all@, alert_of(*rule)),
+        all_below(of@, all@.len() as int),
+    ensures
+        match r {
+            Ok(r) => forall|f: World| #[trigger] suits(*w, f) ==> all_opened(r@) == formal::opened_by(
+                f, alert_of(*rule), all_opened(open@), chosen_of(all_rows_in(all@), of@)),
+            Err(why) => lacks_here(*w, why),
+        },
+)]
+fn with_opened(
+    w: &Here<'_>,
+    rule: &Alert,
+    all: &Vec<Found>,
+    of: &Vec<usize>,
+    open: Vec<Opened>,
+) -> Result<Vec<Opened>, Ended> {
+    let Some(Dedup::Joins(..)) = &rule.dedup else {
+        return Ok(open);
+    };
+    let mut out = open;
+    let mut i: usize = 0;
+    proof_decl! {
+        let ghost formal_rule = alert_of(*rule);
+        let ghost now = chosen_of(all_rows_in(all@), of@);
+        let ghost was = all_opened(open@);
+    }
+    proof! {
+        assert forall|f: World| #[trigger] suits(*w, f) implies all_opened(out@) == formal::opened_by(
+            f, formal_rule, was, now.take(0)) by {
+            assert(formal::opened_by(f, formal_rule, was, now.take(0)) =~= was);
+        }
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            formal_rule == alert_of(*rule),
+            formal_rule.dedup matches Some(d) && d is Joins,
+            are_known(*w, all@, formal_rule),
+            all_below(of@, all@.len() as int),
+            now == chosen_of(all_rows_in(all@), of@),
+            now.len() == of@.len(),
+            i <= of@.len(),
+            forall|f: World| #[trigger] suits(*w, f) ==> all_opened(out@) == formal::opened_by(
+                f, formal_rule, was, now.take(i as int)),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        let one = &all[of[i]];
+        let Some(key) = &one.keys.dedup else {
+            // Each alert has its key, so this never happens.
+            return Err(Ended::Lacks(crate::given::Lacks::Module));
+        };
+        proof_decl! { let ghost held = all_opened(out@); }
+        let new = Opened {
+            key: all_again(key),
+            since: w.times.now,
+            last: w.times.now,
+        };
+        out.push(new);
+        proof! {
+            assert(all_opened(out@) =~= held.push(opened_of(new)));
+            assert forall|f: World| #[trigger] suits(*w, f) implies all_opened(out@) == formal::opened_by(
+                f, formal_rule, was, now.take(i + 1)) by {
+                assert(is_known(all@[of@[i as int] as int], f, formal_rule));
+                assert(now[i as int] == rows_in(*one));
+                assert(now.take(i + 1) =~= now.take(i as int).push(now[i as int]));
+                assert(formal::opened_by(f, formal_rule, was, now.take(i + 1)) =~= formal::opened_by(
+                    f, formal_rule, was, now.take(i as int)).push(opened_of(new)));
+            }
+        }
+        i += 1;
+    }
+    proof! { assert(now.take(i as int) =~= now); }
+    Ok(out)
 }
 
 /// The rows of some alerts, one after another.
@@ -354,11 +552,12 @@ verus! {
 pub open(crate) spec fn with_alerts(
     f: World,
     h: History,
-    out: (Seq<(Table, bool)>, Seq<Table>),
+    out: (Seq<(Table, bool)>, Seq<Table>, Seq<Table>),
     open: Seq<formal::Opened>,
 ) -> History {
     History {
         raised: h.raised + raised_now(f, out.0),
+        known: h.known + known_now(f, out.2),
         waiting: out.1.map_values(|rows: Table| raising_now(f, rows, false)),
         open,
         ..h
@@ -370,18 +569,19 @@ proof fn lemma_left(
     f: World,
     rule: means::Alert,
     h: History,
-    out: (Seq<(Table, bool)>, Seq<Table>),
+    out: (Seq<(Table, bool)>, Seq<Table>, Seq<Table>),
     open: Seq<formal::Opened>,
 )
     ensures
         formal::left_after(f, rule, h, out, open) == formal::idle(
             f,
             rule,
-            with_alerts(f, h, out, open),
+            with_alerts(f, h, out, formal::opened_by(f, rule, open, out.2)),
         ),
 {
     let raised = |rows: Table, more: bool| formal::Raised { run: f.run, at: f.run.now, rows, more };
     assert(out.0.map_values(|o: (Table, bool)| raised(o.0, o.1)) =~= raised_now(f, out.0));
+    assert(out.2.map_values(|rows: Table| raised(rows, false)) =~= known_now(f, out.2));
     assert(out.1.map_values(|rows: Table| raised(rows, false)) =~= out.1.map_values(
         |rows: Table| raising_now(f, rows, false),
     ));
@@ -402,10 +602,15 @@ proof fn lemma_left(
             Ok(r) => counts_fit(r, *rule) && r.off == past.off && forall|f: World, h: History|
                 #[trigger] is_now(*w, past, f, h, alert_of(*rule)) ==> past_is(
                     r,
-                    with_alerts(f, h, capped_of(all_rows_in(sorted.all@), sorted.out), match sorted.open {
-                        Some(open) => all_opened(open@),
-                        None => h.open,
-                    }),
+                    with_alerts(f, h, capped_of(all_rows_in(sorted.all@), sorted.out), formal::opened_by(
+                        f,
+                        alert_of(*rule),
+                        match sorted.open {
+                            Some(open) => all_opened(open@),
+                            None => h.open,
+                        },
+                        capped_of(all_rows_in(sorted.all@), sorted.out).2,
+                    )),
                     f,
                     alert_of(*rule),
                 ),
@@ -415,6 +620,7 @@ proof fn lemma_left(
 fn remember(w: &Here<'_>, rule: &Alert, past: Past, sorted: Sorted) -> Result<Past, Ended> {
     let Past {
         raised: before,
+        known: were,
         waiting: _,
         open: was_open,
         counts,
@@ -426,8 +632,13 @@ fn remember(w: &Here<'_>, rule: &Alert, past: Past, sorted: Sorted) -> Result<Pa
         Some(open) => open,
         None => was_open,
     };
+    proof_decl! { let ghost still = all_opened(open@); }
+    let open = with_opened(w, rule, &sorted.all, &sorted.out.known, open)?;
+    proof_with! { Ghost(alert_of(*rule)) }
+    let known = with_known(w, &sorted.all, &sorted.out.known, were);
     let r = Past {
         raised,
+        known,
         waiting: waits,
         open,
         counts,
@@ -438,7 +649,9 @@ fn remember(w: &Here<'_>, rule: &Alert, past: Past, sorted: Sorted) -> Result<Pa
         let out = capped_of(all_rows_in(sorted.all@), sorted.out);
         assert forall|f: World, h: History| #[trigger] is_now(*w, past, f, h, formal_rule) implies past_is(
             r, with_alerts(f, h, out, all_opened(open@)), f, formal_rule) by {
+            assert(all_opened(open@) == formal::opened_by(f, formal_rule, still, out.2));
             lemma_raised_with(*w, raised@, past.raised@, formal_rule, out.0, f, h.raised);
+            lemma_known_with(*w, known@, past.known@, formal_rule, out.2, f, h.known);
             assert(waiting(with_alerts(f, h, out, all_opened(open@))) =~= out.1);
         }
     }
@@ -597,7 +810,13 @@ verus! {
 proof fn lemma_raising(f: World, rule: means::Alert, h: History, now: Seq<Table>)
     ensures
         formal::raising(f, rule, h, now) == match sorted_out(f, rule, h, now) {
-            Ok((out, open)) => Ok(formal::idle(f, rule, with_alerts(f, h, out, open))),
+            Ok((out, open)) => Ok(
+                formal::idle(
+                    f,
+                    rule,
+                    with_alerts(f, h, out, formal::opened_by(f, rule, open, out.2)),
+                ),
+            ),
             Err(stop) => Err(stop),
         },
 {
@@ -613,13 +832,25 @@ proof fn lemma_raising_all()
     ensures
         forall|f: World, rule: means::Alert, h: History, now: Seq<Table>| #[trigger]
             formal::raising(f, rule, h, now) == match sorted_out(f, rule, h, now) {
-                Ok((out, open)) => Ok(formal::idle(f, rule, with_alerts(f, h, out, open))),
+                Ok((out, open)) => Ok(
+                    formal::idle(
+                        f,
+                        rule,
+                        with_alerts(f, h, out, formal::opened_by(f, rule, open, out.2)),
+                    ),
+                ),
                 Err(stop) => Err(stop),
             },
 {
     assert forall|f: World, rule: means::Alert, h: History, now: Seq<Table>| #[trigger]
         formal::raising(f, rule, h, now) == match sorted_out(f, rule, h, now) {
-            Ok((out, open)) => Ok(formal::idle(f, rule, with_alerts(f, h, out, open))),
+            Ok((out, open)) => Ok(
+                formal::idle(
+                    f,
+                    rule,
+                    with_alerts(f, h, out, formal::opened_by(f, rule, open, out.2)),
+                ),
+            ),
             Err(stop) => Err(stop),
         } by {
         lemma_raising(f, rule, h, now);
@@ -642,6 +873,14 @@ proof fn lemma_past_anywhere(past: Past, h: History, f: World, g: World, rule: m
         rule,
     ) by {
         assert(found_in(g, h.raised[i]) == found_in(f, h.raised[i]));
+    }
+    assert forall|i: int| 0 <= i < past.known@.len() implies known_is(
+        #[trigger] past.known@[i],
+        h.known[i],
+        g,
+        rule,
+    ) by {
+        assert(found_in(g, h.known[i]) == found_in(f, h.known[i]));
     }
 }
 
@@ -691,7 +930,7 @@ fn ran(
         assert forall|f: World, h: History| #[trigger] starts(*w, by, f) && #[trigger] past_is(
             past, h, f, formal_rule) implies leaves(
             *w, r, formal::ran(f, formal_rule, h), h, f, formal_rule) by {
-            let g = formal::unconsumed(f, formal_rule, h.raised);
+            let g = formal::unconsumed(f, formal_rule, h.known);
             assert(starts(left, by, g));
             lemma_past_anywhere(past, h, f, g, formal_rule);
             let next = next_after(formal::ran_on(g, formal_rule, h), h);
@@ -734,6 +973,7 @@ pub(crate) fn history(
 ) -> Result<Past, Ended> {
     let mut past = Past {
         raised: Vec::new(),
+        known: Vec::new(),
         waiting: Vec::new(),
         open: Vec::new(),
         counts: Vec::new(),

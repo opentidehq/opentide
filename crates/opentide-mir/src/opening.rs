@@ -4,7 +4,9 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::alert::{self as formal, History, Opened as Means, alert_key, takes};
+use opentide_semantics::alert::{
+    self as formal, History, Opened as Means, alert_key, takes, waiting,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Table, taken, taken_if};
 #[cfg(verus_keep_ghost)]
@@ -19,21 +21,27 @@ use opentide_semantics::value::Key;
 #[cfg(verus_keep_ghost)]
 use crate::alike::key_if;
 #[cfg(verus_keep_ghost)]
-use crate::fresh::span_as;
+use crate::fresh::{_VERUS_VERIFIED_one_of, span_as};
+use crate::fresh::{first_numbers, one_of};
 use crate::given::{Ended, Lacks};
 use crate::keyed::{all_again, same_keys};
+use crate::module::Dedup;
 use crate::past::{Found, Opened, Past};
 #[cfg(verus_keep_ghost)]
 use crate::past::{
     all_below, all_opened, all_rows_in, are_known, chosen_of, is_known, is_now, lemma_one_chosen,
     opened_of, rows_in,
 };
+#[cfg(verus_keep_ghost)]
+use crate::plans::tables_of;
 use crate::scope::Here;
 #[cfg(verus_keep_ghost)]
 use crate::scope::suits;
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::values_of;
+#[cfg(verus_keep_ghost)]
+use crate::view::dedup_of;
 
 verus! {
 
@@ -113,7 +121,8 @@ fn still_open(of: &Opened) -> Opened {
     }
 }
 
-/// The open alerts after one match, and whether it joined one.
+/// The open alerts that still take matches after one match, and whether it
+/// joined one.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     with
@@ -197,18 +206,6 @@ fn joined(
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }
-    if !joins {
-        proof_decl! { let ghost was = all_opened(out@); }
-        let new = Opened {
-            key: all_again(key),
-            since: now,
-            last: now,
-        };
-        out.push(new);
-        proof! {
-            assert(all_opened(out@) =~= was.push(Means { key: own, since: now as int, last: now as int }));
-        }
-    }
     proof! {
         assert forall|e: Env| #[trigger] joins_for(e, d, open_for, at_most) implies formal::joined_to(
             e, d, all, own, now as int) == (all_opened(out@), joins) by {
@@ -225,8 +222,8 @@ fn joined(
     (out, joins)
 }
 
-/// The matches that join no open alert, by their numbers, and what is open
-/// then. The first `waited` of all are the alerts that waited.
+/// The matches that join no open alert and are beside no other, by their
+/// numbers, and what is open still. The first `waited` of all are the alerts that waited.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     with
@@ -234,16 +231,18 @@ fn joined(
         Ghost(rule): Ghost<means::Alert>,
     requires
         rule.dedup == Some(d),
+        d == dedup_of(*dedup),
         d is Joins,
         are_known(*w, all@, rule),
         waited <= all@.len(),
+        all_rows_in(all@).take(waited as int) == tables_of(past.waiting@),
         forall|f: World| #[trigger] suits(*w, f) ==> joins_for(f.env, d, open_for, at_most),
     ensures
         match r {
             Ok((open, kept)) => {
                 &&& all_below(kept@, all@.len() as int)
                 &&& forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) ==> formal::opening(
-                    f, d, h.open, all_rows_in(all@).skip(waited as int)) == Ok::<_, opentide_semantics::env::Stop>(
+                    f, d, h.open, waiting(h), all_rows_in(all@).skip(waited as int)) == Ok::<_, opentide_semantics::env::Stop>(
                     (all_opened(open@), chosen_of(all_rows_in(all@), kept@)))
             },
             Err(why) => why == Ended::Lacks(Lacks::Module),
@@ -251,6 +250,7 @@ fn joined(
 )]
 pub(crate) fn opening(
     w: &Here<'_>,
+    dedup: &Dedup,
     past: &Past,
     all: &Vec<Found>,
     waited: usize,
@@ -270,6 +270,7 @@ pub(crate) fn opening(
         open.push(still_open(&past.open[k]));
         k += 1;
     }
+    let waiters = first_numbers(waited);
     let mut kept: Vec<usize> = Vec::new();
     let mut i: usize = waited;
     proof_decl! {
@@ -279,12 +280,16 @@ pub(crate) fn opening(
     proof! {
         assert(all_opened(open@) =~= all_opened(past.open@));
         assert(chosen_of(tables, kept@) =~= now.take(0));
+        assert(chosen_of(tables, waiters@) =~= tables.take(waited as int));
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             waited <= i <= all@.len(),
             rule.dedup == Some(d),
+            d == dedup_of(*dedup),
             d is Joins,
+            all_below(waiters@, all@.len() as int),
+            chosen_of(tables, waiters@) == tables_of(past.waiting@),
             are_known(*w, all@, rule),
             tables == all_rows_in(all@),
             tables.len() == all@.len(),
@@ -292,7 +297,7 @@ pub(crate) fn opening(
             forall|f: World| #[trigger] suits(*w, f) ==> joins_for(f.env, d, open_for, at_most),
             all_below(kept@, all@.len() as int),
             forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) ==> formal::opening(
-                f, d, h.open, now.take(i - waited)) == Ok::<_, opentide_semantics::env::Stop>(
+                f, d, h.open, waiting(h), now.take(i - waited)) == Ok::<_, opentide_semantics::env::Stop>(
                 (all_opened(open@), chosen_of(tables, kept@))),
         decreases all@.len() - i,
     ))]
@@ -303,6 +308,11 @@ pub(crate) fn opening(
         proof_decl! { let ghost (before, some) = (all_opened(open@), chosen_of(tables, kept@)); }
         proof_with! { Ghost(d) }
         let (next, joins) = joined(&open, key, w.times.now, open_for, at_most);
+        proof_with! { Ghost(*w), Ghost(rule) }
+        let earlier = one_of(dedup, all, &kept, i);
+        proof_with! { Ghost(*w), Ghost(rule) }
+        let waits = one_of(dedup, all, &waiters, i);
+        let again = joins || earlier || waits;
         proof! {
             let own = rows_in(all@[i as int]);
             let more = now.take(i + 1 - waited);
@@ -310,8 +320,8 @@ pub(crate) fn opening(
             assert(more.last() == own);
             lemma_one_chosen(tables, kept@, i);
             assert forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) implies
-                formal::opening(f, d, h.open, more) == Ok::<_, opentide_semantics::env::Stop>(
-                    (all_opened(next@), if joins { some } else { some.push(own) })) by {
+                formal::opening(f, d, h.open, waiting(h), more) == Ok::<_, opentide_semantics::env::Stop>(
+                    (all_opened(next@), if again { some } else { some.push(own) })) by {
                 assert(suits(*w, f));
                 assert(is_known(all@[i as int], f, rule));
                 assert(joins_for(f.env, d, open_for, at_most));
@@ -319,10 +329,12 @@ pub(crate) fn opening(
                 assert(alert_key(f, of, own) == Ok::<_, opentide_semantics::env::Stop>(as_keys(values_of(*key))));
                 assert(formal::joined_to(f.env, d, before, as_keys(values_of(*key)), f.run.now)
                     == (all_opened(next@), joins));
+                assert(waiting(h) == chosen_of(tables, waiters@));
+                assert(formal::beside(f, d, waiting(h), some, own) == (earlier || waits));
             }
         }
         open = next;
-        if !joins {
+        if !again {
             kept.push(i);
         }
         i += 1;

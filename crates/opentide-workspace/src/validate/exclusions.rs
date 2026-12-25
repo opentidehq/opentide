@@ -47,6 +47,8 @@ pub struct Context {
     pub tenants: BTreeMap<String, Vec<String>>,
     /// `exclusions.toml`, with its `[settings]`.
     pub file: Arc<WorkspaceExclusions>,
+    /// The event source of each rule in the Sysdig tenants' snapshots.
+    pub sysdig_rule_sources: Arc<opentide_core::sysdig::RuleSources>,
 }
 
 impl Default for Context {
@@ -57,6 +59,7 @@ impl Default for Context {
             reference: today,
             tenants: BTreeMap::new(),
             file: Arc::default(),
+            sysdig_rule_sources: Arc::default(),
         }
     }
 }
@@ -352,6 +355,8 @@ pub(super) struct Unsent {
     /// compile on the block as sent.
     pub code: &'static str,
     pub message: String,
+    /// The tenants it is refused for, with this message.
+    pub tenants: Vec<String>,
 }
 
 /// The entries the `platform` block takes as written, and no more once a
@@ -373,23 +378,30 @@ pub(super) fn modified_adds_alerts(
         return Vec::new();
     }
     let rule = label(root, uuid);
-    let before = compiler::Target::of(id, Some(&written), rule.clone());
-    let after = compiler::Target::of(id, Some(&sent), rule);
-    let reaches = |entry: &Exclusion| {
-        tenants
-            .iter()
-            .any(|tenant| compiler::applies(entry, tenant, context.today))
+    let target = |block: &Json| {
+        compiler::Target::of(id, Some(block), rule.clone())
+            .with_rule_sources(&context.sysdig_rule_sources)
     };
-    let judge = |target: &compiler::Target, entry: &Exclusion, file: bool| {
+    let (before, after) = (target(&written), target(&sent));
+    let judge = |target: &compiler::Target, entry: &Exclusion, file: bool, tenant: &str| {
         target
             .adds_alerts(entry, file)
             .map(|message| (codes::EXCLUSION_ADDS_ALERTS, message))
-            .or_else(|| target.cannot_compile(entry))
+            .or_else(|| target.cannot_compile(entry, tenant))
     };
+    // A Sysdig tenant's snapshot can refuse what another's takes: each reason
+    // is one finding, with its tenants.
     let judged = |entry: &Exclusion, file: bool| {
-        (reaches(entry) && judge(&before, entry, file).is_none())
-            .then(|| judge(&after, entry, file))
-            .flatten()
+        let mut refused: IndexMap<(&'static str, String), Vec<String>> = IndexMap::new();
+        for tenant in tenants {
+            if compiler::applies(entry, tenant, context.today)
+                && judge(&before, entry, file, tenant).is_none()
+                && let Some(why) = judge(&after, entry, file, tenant)
+            {
+                refused.entry(why).or_default().push((*tenant).to_owned());
+            }
+        }
+        refused
     };
     let mut found = Vec::new();
     // A faulty list or file has its own findings.
@@ -397,7 +409,7 @@ pub(super) fn modified_adds_alerts(
         .get("exclusions")
         .filter(|written| !written.is_null());
     for (index, entry) in compiler::read(own, id).iter().flatten().enumerate() {
-        if let Some((code, message)) = judged(entry, false) {
+        for ((code, message), tenants) in judged(entry, false) {
             let key = if entry.raw.is_some() { "raw" } else { "match" };
             let path = ["exclusions".to_owned(), index.to_string(), key.to_owned()];
             found.push(Unsent {
@@ -405,14 +417,12 @@ pub(super) fn modified_adds_alerts(
                 path: path.to_vec(),
                 code,
                 message,
+                tenants,
             });
         }
     }
     let shared = compiler::targeting(&context.file, uuid, Some(&sent), platform);
     for entry in shared.iter().flatten() {
-        let Some((code, message)) = judged(&entry.exclusion, true) else {
-            continue;
-        };
         // On the entry of its file, as `file_issues` places one: the block
         // may hold no `exclusions` key at all.
         let name = &entry.exclusion.name;
@@ -421,12 +431,15 @@ pub(super) fn modified_adds_alerts(
             continue;
         };
         let path = ["exclusions", &index.to_string(), "match", platform];
-        found.push(Unsent {
-            file: context.file.files.get(layer).map(|path| shown_file(path)),
-            path: path.map(str::to_owned).to_vec(),
-            code,
-            message,
-        });
+        for ((code, message), tenants) in judged(&entry.exclusion, true) {
+            found.push(Unsent {
+                file: context.file.files.get(layer).map(|path| shown_file(path)),
+                path: path.map(str::to_owned).to_vec(),
+                code,
+                message,
+                tenants,
+            });
+        }
     }
     found
 }
@@ -802,7 +815,8 @@ pub fn compiled_block(
         },
         |tenant| vec![tenant.to_owned()],
     );
-    let target = compiler::Target::of(platform, Some(&block), label(root, uuid));
+    let target = compiler::Target::of(platform, Some(&block), label(root, uuid))
+        .with_rule_sources(&context.sysdig_rule_sources);
     let query_path = query_path(&block, platform);
     let variants = bases
         .iter()

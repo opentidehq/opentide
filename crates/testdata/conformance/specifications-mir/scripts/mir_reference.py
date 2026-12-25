@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import binascii
 import calendar
+import copy
 import decimal
 import functools
 import hashlib
@@ -574,6 +575,10 @@ class Run:
             arrived = instant(event["arrived"]) if "arrived" in event else at
             if arrived <= self.now:
                 self.events.append({**row, "$time": at, "$arrived": arrived, "$id": event["id"], "$source": event["source"]})
+
+    def reads(self, event: Row) -> bool:
+        """Whether a source of the module names an event's."""
+        return named(event["$source"], sources(self.module))
 
     # Environments
 
@@ -1842,67 +1847,171 @@ def word(text: str, value: str, words: str, part: str) -> bool:
     return False
 
 
-# --- One run ------------------------------------------------------------------------------------
+# --- The alert level ----------------------------------------------------------------------------
 
 
-def alerts(module: dict, run: Run, rows: list[Tuple]) -> list[Tuple]:
-    """The alerts one run raises, before what depends on earlier runs: unit, trigger, dedup within the run, cap."""
+class Known:
+    """An alert as later runs know it: its rows, the one row its terms read, and what they gave in the run that found it."""
+
+    def __init__(self, run: Run, table: list[Tuple], first: Row) -> None:
+        self.table = table
+        self.events = frozenset().union(*(p for _, p in table))
+        # A table has no order: the engine picks the row, once for all of the alert's terms.
+        self.scope = Scope(run.choose([row for row, _ in table]) if table else first)
+
+    def read(self, run: Run, alert: dict) -> None:
+        """Its keys. One that fails fails the run, before any part acts."""
+        dedup, held, consumes = alert.get("dedup"), alert.get("suppression"), alert.get("consumes")
+        values = lambda terms: tuple(key(run.term(t, self.scope)) for t in terms)  # noqa: E731
+        self.dedup = None if dedup is None else self.events if dedup.get("by") == "events" else values(dedup.get("by", []))
+        self.consumes = None if consumes is None else values(consumes["per"])
+        self.held = None  # the keys a suppression knows it by; no key at all when it drops a missing one
+        if held and held["what"] == "alert":
+            keys = run.key_values(held, held["by"], self.scope)
+            self.held = {None if k is None else tuple(map(key, k)) for k in keys}
+
+
+class History:
+    """What the runs of a rule leave for the next."""
+
+    def __init__(self) -> None:
+        self.raised: list[tuple[int, Known]] = []  # each alert raised, on its own or in one more past the cap
+        self.volume: list[tuple[int, bool]] = []  # each alert a consumer gets, and whether it is that one more
+        self.waiting: list[Known] = []
+        self.open: dict[tuple, list[int]] = {}  # since when, and when a match last joined it
+        self.rows: list[tuple[int, dict[int, int]]] = []  # how many rows each guardrail's plan gave
+        self.off = False
+
+
+def left(run: Run, alert: dict, history: History) -> None:
+    """Leaves out the events that an earlier alert consumed: those of its key, up to its last event."""
+    if "consumes" not in alert or not history.raised:
+        return
+    keys = {e["$id"]: tuple(key(run.term(t, Scope(e))) for t in alert["consumes"]["per"]) for e in run.events if run.reads(e)}
+    until: dict[tuple, int] = {}
+    for _, known in history.raised:
+        for last in (e["$time"] for e in run.events if e["$id"] in known.events and run.reads(e)):
+            until[known.consumes] = max(last, until.get(known.consumes, last))
+    run.events = [e for e in run.events if e["$id"] not in keys or e["$time"] > until.get(keys[e["$id"]], e["$time"] - 1)]
+
+
+def alerts(module: dict, run: Run, rows: list[Tuple], history: History) -> list[Tuple]:
+    """The alerts one run raises, and what it leaves for the next in *history*."""
     alert = module["alert"]
-    if alert is None:
-        return []
-    behind = lambda table: frozenset().union(*(p for _, p in table))  # noqa: E731
-    if alert["unit"] == "event":
-        units = [([(row, events)], {}) for row, events in rows]
+    if alert["unit"] == "row":
+        units = [([r], {}) for r in rows]
+    elif alert["unit"] == "event":  # the rows that the same events stand behind are one alert
+        behind: dict[frozenset, list[Tuple]] = {}
+        for row in rows:
+            behind.setdefault(frozenset(row[1]), []).append(row)
+        units = [(table, {}) for table in behind.values()]
     elif alert["unit"] == "group":
         groups, _ = run.keyed({}, rows, alert["group_by"], None)
-        units = [(table, table[0][0]) for _, table in groups.values()]
+        units = [(table, {}) for _, table in groups.values()]
     else:
-        units = [(rows, rows[0][0] if rows else {})]
+        units = [(rows, {})]
     trigger = alert.get("trigger", {"op": "gt", "count": 0})
     most = run.limit(trigger["count"])
     compare = {"gt": int.__gt__, "ge": int.__ge__, "lt": int.__lt__, "le": int.__le__, "eq": int.__eq__, "ne": int.__ne__}[trigger["op"]]
-    raised = [(table, first) for table, first in units if compare(len(table), most)] if alert["unit"] != "row" else (
-        [([r], r[0]) for r in rows] if compare(len(rows), most) else []
-    )
-    dedup, seen, kept = alert.get("dedup", {}), set(), []
-    held = alert.get("suppression", {})
-    for table, first in raised:  # a key that fails fails the run, before any part acts
-        for t in (*(held["by"] if held.get("what") == "alert" else ()), *alert.get("consumes", {}).get("per", ())):
-            run.term(t, Scope(table[0][0] if table else first))
-    if dedup or held.get("what") == "alert":
-        raised = run.in_turn(raised)
-    by = dedup.get("by", [] if "open_for" in dedup else None)
-    for table, first in raised:
-        scope = Scope(table[0][0] if table else first)
-        who = None if by is None else behind(table) if by == "events" else tuple(key(run.term(t, scope)) for t in by)
-        if who is None or who not in seen:
-            kept.append((table, first))
-        seen.add(who)
-    raised, cap = kept, alert.get("cap")
-    if cap and len(raised) > run.limit(cap["n"]):
-        most, past = run.limit(cap["n"]), run.option(cap["past"])
-        if "order" in cap:
-            order = run.ordered([(t[0][0], i) for i, (t, _) in enumerate(raised)], cap["order"], None)  # type: ignore[misc]
-            raised = [raised[i] for _, (_, i) in order]
-        more = {"rest": raised[most:], "all": raised}.get(past)  # past the cap, "fold" waits for a later run
-        raised = raised[:most] + ([([r for t, _ in more for r in t], {})] if more else [])
-    out = []
-    for table, first in raised:
-        scope = Scope(table[0][0] if table else first)
-        out.append(({name: run.carried(t, table, scope) for name, t in alert.get("payload", [])}, behind(table)))
+    found = [Known(run, table, first) for table, first in units if compare(len(table if alert["unit"] == "group" else rows), most)]
+    dedup, held, cap = alert.get("dedup"), alert.get("suppression"), alert.get("cap")
+    for one in history.waiting + found:
+        one.read(run, alert)
+    if dedup or (held and held["what"] == "alert"):
+        found = run.in_turn(found)
+    now = history.waiting + fresh(run, dedup, history, found) if dedup else history.waiting + found
+    if held and held["what"] == "alert":
+        now = unheld(run, held, history, now)
+    kept, more, history.waiting = capped(run, cap, history, now) if cap else (now, None, [])
+    # An alert is raised here, and only here: what is dropped above opens nothing and holds nothing back.
+    for one in kept + (more or []):
+        if not any(one is known for _, known in history.raised):
+            history.raised = [*history.raised, (run.now, one)]
+            if dedup and "open_for" in dedup:
+                history.open[one.dedup] = [run.now, run.now]
+    history.volume = history.volume + [(run.now, False)] * len(kept) + [(run.now, True)] * bool(more)
+    out = [(one.table, one.scope) for one in kept] + ([([r for one in more for r in one.table], Scope({}))] if more else [])
+    return [({name: run.carried(t, table, scope) for name, t in alert.get("payload", [])}, frozenset().union(*(p for _, p in table))) for table, scope in out]
+
+
+def fresh(run: Run, dedup: dict, history: History, found: list[Known]) -> list[Known]:
+    """The alerts of a run that repeat none: of an earlier run, of those that wait, or of this run."""
+    joins = "open_for" in dedup
+    last = None if joins else run.limit(dedup["for"])
+    out: list[Known] = []
+    for one in found:
+        again = any(one.dedup == other.dedup for other in history.waiting + out)
+        if joins:
+            opened = history.open.get(one.dedup)
+            longest = run.limit(dedup.get("at_most"))
+            if opened and run.now <= opened[1] + run.limit(dedup["open_for"]) and (longest is None or run.now <= opened[0] + longest):
+                opened[1], again = run.now, True
+        else:
+            again = again or any(one.dedup == known.dedup and (last is None or run.now < at + last) for at, known in history.raised)
+        if not again:
+            out.append(one)
     return out
 
 
+def unheld(run: Run, held: dict, history: History, now: list[Known]) -> list[Known]:
+    """The alerts that a suppression lets through. With no terms it is the whole rule's, and decided for a run."""
+    shared = lambda a, b: any(k is not None and k in b.held for k in a.held)  # noqa: E731
+    length, out = run.limit(held["for"]), []
+    for one in now:
+        before = [known for at, known in history.raised if run.now < at + length] + (out if held["by"] else [])
+        if one.held and not any(shared(one, other) for other in before):
+            out.append(one)
+    return out
+
+
+def capped(run: Run, cap: dict, history: History, now: list[Known]) -> tuple[list[Known], list[Known] | None, list[Known]]:
+    """The alerts raised on their own, those raised as one more, and those that wait."""
+    most, per = run.limit(cap["n"]), run.limit(cap.get("per"))
+    if per:
+        most = max(0, most - sum(at // per == run.now // per and not more for at, more in history.volume))
+    if len(now) <= most:
+        return now, None, []
+    past = run.option(cap["past"])
+    order = run.ordered([(one.scope.row, i) for i, one in enumerate(now)], cap.get("order", []), None)  # type: ignore[misc]
+    now = [now[i] for _, (_, i) in order]
+    return now[:most], {"rest": now[most:], "all": now}.get(past), now[most:] if past == "fold" else []
+
+
+def guarded(module: dict, run: Run, history: History) -> None:
+    """Turns the rule off when a guardrail is crossed."""
+    guardrails = module["alert"].get("guardrails", [])
+
+    def count(plan: str) -> int:
+        try:
+            return len(run.plan(module["plans"][plan]))
+        except (RunFails, RuleOff):
+            return 0
+
+    history.rows = [*history.rows, (run.now, {i: count(g["of"]) for i, g in enumerate(guardrails) if "of" in g})]
+    for i, g in enumerate(guardrails):
+        since = run.now - run.limit(g["per"])
+        many = sum(rows[i] for at, rows in history.rows if at > since) if "of" in g else sum(at > since for at, _ in history.volume)
+        history.off = history.off or many > run.limit(g["n"])
+
+
 def runs(module: dict, trace: dict):
-    """What each run sees: one run, or one per event that a streaming rule's sources read, with the event that starts it."""
-    if not module["alert"] or "stream" not in module["alert"]["schedule"]:
-        yield trace, None
-        return
-    read = [listed(n["name"]) if n["node"] == "source" else [f"alerts:{n['rule']}"] for n in nodes(module["plans"]) if n.get("node") in ("source", "alerts")]
+    """What each run sees: a run at each time of the trace, or one per event that a streaming rule's sources read, with the event that starts it."""
     arrival = lambda e: instant(e.get("arrived", e["time"]))  # noqa: E731
+    if not module["alert"] or "stream" not in module["alert"]["schedule"]:
+        for now in trace.get("runs", [trace["now"]]) if module["alert"] else [trace["now"]]:
+            if instant(now) <= instant(trace["now"]):
+                yield {"now": now, "events": trace["events"]}, None
+        return
+    names = sources(module)
     for event in sorted(trace["events"], key=arrival):
-        if arrival(event) <= instant(trace["now"]) and any(named(event["source"], names) for names in read):
+        if arrival(event) <= instant(trace["now"]) and named(event["source"], names):
             yield {"now": event.get("arrived", event["time"]), "events": [e for e in trace["events"] if arrival(e) <= arrival(event)]}, event["id"]
+
+
+def sources(module: dict) -> list[str]:
+    """The names of the sources that a module reads."""
+    read = [listed(n["name"]) if n["node"] == "source" else [f"alerts:{n['rule']}"] for n in nodes(module["plans"]) if n.get("node") in ("source", "alerts")]
+    return [name for names in read for name in names]
 
 
 def is_active(alert: dict | None, now: Time) -> bool:
@@ -1926,18 +2035,32 @@ def is_active(alert: dict | None, now: Time) -> bool:
 def evaluate(module: dict, trace: dict, environment: dict | None = None) -> dict:
     """The rows and alerts of the runs of a trace. The module's own columns are not part of a result."""
     table: list[Tuple] = []
-    raised: list[Tuple] = []
+    raised: list[Tuple[Time, Tuple]] = []
+    history, alert = History(), module["alert"]
     estimated, stopped = False, None
     for part, event in runs(module, trace):
+        if history.off:
+            break
         run = Run(module, part, environment)
+        before = copy.copy(history)
+        before.open = {k: list(v) for k, v in history.open.items()}
         try:
+            if alert:
+                left(run, alert, history)
             rows = [(r, p) for r, p in run.plan(module["plans"]["main"]) if event is None or event in p]
-            table, raised = table + rows, raised + (alerts(module, run, rows) if is_active(module["alert"], run.now) else [])
+            if alert:
+                if is_active(alert, run.now):
+                    raised += [(run.now, one) for one in alerts(module, run, rows, history)]
+                guarded(module, run, history)
+            table += rows
         except (RunFails, RuleOff) as stop:
+            history = before  # a run that fails leaves nothing
+            history.off = isinstance(stop, RuleOff)
             stopped = f"{type(stop).__name__}: {stop}"
         estimated = estimated or run.estimated
     order = lambda x: json.dumps(x, sort_keys=True)  # noqa: E731
-    out: dict[str, Any] = {name: sorted(({"events": sorted(p), "columns": visible(r)} for r, p in rows), key=order) for name, rows in (("rows", table), ("alerts", raised))}
+    out: dict[str, Any] = {name: sorted(({"events": sorted(p), "columns": visible(r)} for r, p in rows), key=order) for name, rows in (("rows", table), ("alerts", [one for _, one in raised]))}
+    out["alerts"] = sorted(({"at": shown(at), "events": sorted(p), "columns": visible(r)} for at, (r, p) in raised), key=order)
     return out | ({"estimated": True} if estimated else {}) | ({"stopped": stopped} if stopped else {})
 
 

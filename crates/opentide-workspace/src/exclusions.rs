@@ -170,10 +170,42 @@ impl Target {
         }
     }
 
+    /// The same, with the event source a tuning's rule has on each Sysdig
+    /// tenant, as the tenants' snapshots give it (`sources`).
+    #[must_use]
+    pub fn with_rule_sources(mut self, sources: &opentide_core::sysdig::RuleSources) -> Self {
+        self.falco.learn(sources);
+        self
+    }
+
+    /// The event source a Sysdig block's entries compile by on `tenant`;
+    /// `None` where it is not known, and for the other platforms.
+    #[must_use]
+    pub fn rule_source(&self, tenant: &str) -> Option<&str> {
+        self.falco.source_on(tenant)
+    }
+
+    /// What `tenant` takes the entries in: the target, with the source the
+    /// tenant's snapshot gives the rule a Sysdig block tunes.
+    fn on(&self, tenant: &str) -> std::borrow::Cow<'_, Self> {
+        match self.falco.on(tenant) {
+            Some(falco) => std::borrow::Cow::Owned(Self {
+                falco,
+                ..self.clone()
+            }),
+            None => std::borrow::Cow::Borrowed(self),
+        }
+    }
+
     /// The code and the message of what the platform cannot compile of
-    /// `entry` on this block; `None` when it compiles.
-    pub(crate) fn cannot_compile(&self, entry: &Exclusion) -> Option<(&'static str, String)> {
-        let (_, refused) = Language::of(self)?.term(entry).err()?;
+    /// `entry` on this block for `tenant`; `None` when it compiles.
+    pub(crate) fn cannot_compile(
+        &self,
+        entry: &Exclusion,
+        tenant: &str,
+    ) -> Option<(&'static str, String)> {
+        let target = self.on(tenant);
+        let (_, refused) = Language::of(&target)?.term(entry).err()?;
         Some((refused.code, refused.message(self.platform, entry)))
     }
 
@@ -519,6 +551,7 @@ fn assembled(
             faults: Vec::new(),
         };
     }
+    let target = &*target.on(tenant);
     let platform = target.platform;
     let Some(language) = Language::of(target) else {
         return uncompiled(target);
@@ -1042,9 +1075,13 @@ pub struct Variant {
     pub faults: Vec<Fault>,
 }
 
+/// What the tenants of one variant share: the rule's entries by index, the
+/// file's by name, and the source of the rule a Sysdig block tunes.
+type Shared<'s> = (Vec<usize>, Vec<String>, Option<&'s str>);
+
 /// The queries of a block for `tenants`, one for each distinct set of entries
 /// that apply on `date` (exclusions 1.0, "The language server"): tenants with
-/// one set share one compile. With no tenant, the query of the entries that
+/// one set, and one source of the rule a Sysdig block tunes, share one compile. With no tenant, the query of the entries that
 /// name none.
 pub fn variants(
     base: &str,
@@ -1060,12 +1097,13 @@ pub fn variants(
     } else {
         tenants
     };
-    let mut sets: IndexMap<(Vec<usize>, Vec<String>), Vec<&String>> = IndexMap::new();
+    let mut sets: IndexMap<Shared<'_>, Vec<&String>> = IndexMap::new();
     for tenant in tenants {
         let (own, file) = applicable(exclusions, shared, tenant, date);
         let key = (
             own.iter().map(|(index, _)| *index).collect(),
             file.iter().map(|entry| entry.name.clone()).collect(),
+            target.falco.source_on(tenant),
         );
         sets.entry(key).or_default().push(tenant);
     }

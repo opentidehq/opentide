@@ -153,6 +153,10 @@ pub struct Resolved {
     /// is not in the tree. A fault in it never stops resolution; `validate`
     /// and the compile report it.
     pub exclusions: std::sync::Arc<exclusions::WorkspaceExclusions>,
+    /// The event source of each rule in the Sysdig tenants' snapshots, which
+    /// says what the exclusions of a tuning can compile to. Resolution reads
+    /// no snapshot: the workspace that has the files sets it.
+    pub sysdig_rule_sources: std::sync::Arc<opentide_core::sysdig::RuleSources>,
 }
 
 impl Resolved {
@@ -410,6 +414,7 @@ pub fn resolve(instance: &Instance<'_>) -> Result<Resolved, ResolveError> {
         tree: unified,
         parsed,
         exclusions: std::sync::Arc::new(exclusions),
+        sysdig_rule_sources: std::sync::Arc::default(),
     })
 }
 

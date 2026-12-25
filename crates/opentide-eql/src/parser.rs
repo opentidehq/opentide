@@ -282,6 +282,7 @@ fn source_file(input: &Input<'_>) -> Parse {
         invariant
             ready(p),
             p@.follows(begun),
+            p@.level(begun),
             begun.toks == tokens_of(*input),
             begun.errors.len() == 0,
             lexed(begun.toks),
@@ -650,6 +651,7 @@ fn terms(p: &mut Parser<'_>, kind: K) -> bool {
             t == begun.toks,
             sequence == (kind is SEQUENCE_TERM),
             p@.follows(begun),
+            p@.level(begun),
             p@.cut() || if p@.errors == begun.errors {
                 &&& begun.pos < p@.pos
                 &&& g::terms(t, begun.pos, sequence) == if g::opens(t, p@.pos) {
@@ -796,6 +798,7 @@ fn list(p: &mut Parser<'_>) {
     ensures
         ready(*final(p)),
         final(p)@.follows(old(p)@),
+        final(p)@.level(old(p)@),
         final(p)@.left() < old(p)@.left(),
         final(p)@.cut() || if final(p)@.errors == old(p)@.errors {
             g::pipes(old(p)@.toks, old(p)@.pos) == g::pipes(old(p)@.toks, final(p)@.pos)
@@ -923,6 +926,7 @@ fn expr_bp(p: &mut Parser<'_>, min: u8) {
             OR <= min <= UNARY,
             ceiling <= MULTIPLICATIVE,
             p@.follows(begun),
+            p@.level(begun),
             whole == g::expr(t, begun.pos, min as int),
             p@.cut() || if p@.errors == begun.errors {
                 begun.pos < p@.pos && whole == g::rest(t, p@.pos, min as int, ceiling as int)
@@ -981,6 +985,7 @@ fn expr_bp(p: &mut Parser<'_>, min: u8) {
                     before.toks == t,
                     before.left() <= begun.left(),
                     p@.follows(before),
+                    p@.level(before),
                     p@.cut() || if p@.errors == before.errors {
                         g::run(t, before.pos, level as int) == g::run(t, p@.pos, level as int)
                     } else {
@@ -1464,6 +1469,7 @@ fn field(p: &mut Parser<'_>) -> CompletedMarker {
             ready(*p),
             begun == old(p)@,
             p@.follows(begun),
+            p@.level(begun),
             p@.cut() || if p@.errors == begun.errors {
                 &&& begun.pos < p@.pos
                 &&& g::field(begun.toks, begun.pos) == g::path(begun.toks, p@.pos)
@@ -1558,6 +1564,7 @@ spec fn eats(new: Cursor, old: Cursor, end: Option<int>) -> bool {
 /// After an expression of the list that `begun` starts, whose end is `whole`.
 spec fn listed(new: Cursor, begun: Cursor, whole: Option<int>) -> bool {
     &&& new.follows(begun)
+    &&& new.level(begun)
     &&& new.cut() || if new.errors == begun.errors {
         &&& begun.pos < new.pos
         &&& whole == if g::on(begun.toks, new.pos, K::COMMA) {
@@ -1573,6 +1580,7 @@ spec fn listed(new: Cursor, begun: Cursor, whole: Option<int>) -> bool {
 /// [`listed`], for a list of constants.
 spec fn constants_so_far(new: Cursor, begun: Cursor, whole: Option<int>) -> bool {
     &&& new.follows(begun)
+    &&& new.level(begun)
     &&& new.cut() || if new.errors == begun.errors {
         &&& begun.pos < new.pos
         &&& whole == if g::on(begun.toks, new.pos, K::COMMA) {

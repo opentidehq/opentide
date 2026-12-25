@@ -2,7 +2,8 @@
 //! deploy"): a run that deploys the rules its change touched also selects each
 //! rule whose applicable entries of the file, on a tenant, differ between the
 //! two ends of the change, on those tenants. Without it an edit of the file
-//! reaches no tenant.
+//! reaches no tenant. A change of a Sysdig tenant's snapshot selects, the same
+//! way, each tuning whose applicable entries compile by another source there.
 //!
 //! Verus: out of scope (rule 4): git and configuration reads, and the narrowing of the run's maps
 
@@ -10,9 +11,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
+use opentide_core::sysdig::RuleSources;
 use opentide_schema::configuration::exclusions::{self, FILE, WorkspaceExclusions};
-use opentide_schema::platforms::PlatformKey;
-use opentide_workspace::Workspace;
+use opentide_schema::platforms::{PlatformId, PlatformKey};
+use opentide_workspace::catalogs::sysdig;
+use opentide_workspace::{MemoryFs, Workspace};
 
 use crate::git::{self, GitError};
 use crate::plan::{self, Scope};
@@ -133,8 +136,49 @@ fn base_file(
     )))
 }
 
-/// The rules the run's change of `exclusions.toml` selects: none when the
-/// change leaves the file alone, or has no base (every file is then in it).
+/// Whether an entry of `rule`'s block or of the file applies on `tenant` and
+/// compiles by another source than it did with `base`, the Sysdig snapshots'
+/// sources at the change's base.
+fn resourced(base: &RuleSources, owned: &Owned, rule: &Rule, tenant: &str) -> bool {
+    let id = PlatformId::Sysdig;
+    let platform = id.as_str();
+    let target = super::target(rule, id);
+    let then = target.clone().with_rule_sources(base);
+    let now = target.with_rule_sources(&owned.config.sysdig_rule_sources);
+    then.rule_source(tenant) != now.rule_source(tenant)
+        && (!applicable(&owned.config.exclusions, owned, rule, platform, tenant).is_empty()
+            || super::read(super::block_written(rule, id), id)
+                .unwrap_or_default()
+                .iter()
+                .any(|entry| super::applies(entry, tenant, owned.today)))
+}
+
+/// The sources of the Sysdig snapshots at the change's base; `None` when it
+/// has none.
+fn base_sources(
+    workspace: &Workspace,
+    cwd: &Path,
+    env: git::Env<'_>,
+) -> Result<Option<RuleSources>, GitError> {
+    let source = git::diff_source(env);
+    let files = git::base_files(workspace.root(), cwd, env, source, &snapshots())?;
+    Ok(files.map(|files| {
+        let held = MemoryFs::new();
+        for (path, bytes) in files {
+            held.write(workspace.root().join(path), bytes);
+        }
+        sysdig::rule_sources(&held, workspace.root())
+    }))
+}
+
+/// The folder of the Sysdig snapshots, from the workspace.
+fn snapshots() -> String {
+    format!(".opentide/{}", sysdig::FOLDER)
+}
+
+/// The rules the run's change of `exclusions.toml` or of a Sysdig snapshot
+/// selects: none when the change leaves both alone, or has no base (every file
+/// is then in it).
 /// A faulty file at the head selects every rule on every tenant, so that the
 /// run fails rather than deploy nothing without a word.
 ///
@@ -152,16 +196,26 @@ pub fn reselected(
     let source = git::diff_source(env);
     let nested = format!("/{own}");
     let is_file = |path: &str| path == own || path.ends_with(&nested);
+    let folder = format!("{}/", snapshots());
+    let within = format!("/{folder}");
+    let is_snapshot = |path: &str| path.starts_with(&folder) || path.contains(&within);
+    let changed = |keep: &dyn Fn(&str) -> bool| {
+        git::changed_rules(workspace.root(), cwd, env, source, keep).map(|it| !it.0.is_empty())
+    };
     // Deleting the file lifts every entry it held, so a deleted file counts.
-    let changed = !git::changed_rules(workspace.root(), cwd, env, source, &is_file)?
-        .0
-        .is_empty();
-    if !changed {
+    let base = if changed(&is_file)? {
+        base_file(workspace, cwd, env)?
+    } else {
+        None
+    };
+    let sources = if changed(&is_snapshot)? {
+        base_sources(workspace, cwd, env)?
+    } else {
+        None
+    };
+    if base.is_none() && sources.is_none() {
         return Ok(found);
     }
-    let Some(base) = base_file(workspace, cwd, env)? else {
-        return Ok(found);
-    };
     let head = &owned.config.exclusions;
     let faulty = !head.issues.is_empty();
     for object in workspace.index().rules() {
@@ -177,10 +231,15 @@ pub fn reselected(
         for platform in platforms {
             for tenant in plan::tenants(&owned.config, &PlatformKey::new(&platform)) {
                 let name = &tenant.name;
-                if faulty
-                    || applicable(&base, owned, &rule, &platform, name)
-                        != applicable(head, owned, &rule, &platform, name)
-                {
+                let edited = base.as_ref().is_some_and(|base| {
+                    faulty
+                        || applicable(base, owned, &rule, &platform, name)
+                            != applicable(head, owned, &rule, &platform, name)
+                });
+                let resourced = platform == PlatformId::Sysdig.as_str()
+                    && (sources.as_ref())
+                        .is_some_and(|sources| resourced(sources, owned, &rule, name));
+                if edited || resourced {
                     targets.insert((platform.clone(), name.clone()));
                 }
             }

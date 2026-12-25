@@ -281,6 +281,11 @@ pub type Tenants = std::collections::BTreeMap<String, std::sync::Arc<TenantNames
 /// policy id to its type, by tenant name.
 pub type PolicyTypes = std::collections::BTreeMap<String, std::collections::BTreeMap<i64, String>>;
 
+/// The event source of each rule in every snapshotted tenant (`opentide sync
+/// sysdig`): each rule's name to its source, by tenant name.
+pub type RuleSources =
+    std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>;
+
 /// Whether a tenant policy of type `held` is one a rule of `source` joins
 /// (sysdig-1.1, Policy resolution): `held` is the policy type of the
 /// source (`syscall` joins `falco`, any other source its own name). A source

@@ -742,6 +742,125 @@ cases:
     - field: container.name
       is: build-01
   refused: exclusion_operator_unsupported
+- name: tuning-snapshot-syscall-is
+  part: tuning
+  snapshot: syscall
+  exclusions:
+  - name: x
+    match:
+    - field: container.name
+      is: build-01
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_x
+    fields:
+    - container.name
+    comps:
+    - glob
+    values:
+    - - '[bB][uU][iI][lL][dD]-01'
+- name: tuning-snapshot-syscall-contains
+  part: tuning
+  snapshot: syscall
+  exclusions:
+  - name: x
+    match:
+    - field: proc.cmdline
+      contains: nc
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_x
+    fields:
+    - proc.cmdline
+    comps:
+    - glob
+    values:
+    - - '*[nN][cC]*'
+- name: tuning-snapshot-cloud
+  part: tuning
+  snapshot: awscloudtrail
+  exclusions:
+  - name: x
+    match:
+    - field: ct.user
+      ends_with: -ci
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_x
+    fields:
+    - ct.user
+    comps:
+    - glob
+    values:
+    - - '*-[cC][iI]'
+- name: tuning-snapshot-windows-is
+  part: tuning
+  snapshot: windows
+  exclusions:
+  - name: x
+    match:
+    - field: proc.cmdline
+      is: cmd.exe
+  refused: exclusion_operator_unsupported
+- name: tuning-snapshot-windows-contains
+  part: tuning
+  snapshot: windows
+  exclusions:
+  - name: x
+    match:
+    - field: proc.cmdline
+      contains: cmd.exe
+  compiled:
+  - name: known_shells
+    fields:
+    - proc.pname
+    comps:
+    - '='
+    values:
+    - - cron
+  - name: opentide_x
+    fields:
+    - proc.cmdline
+    comps:
+    - icontains
+    values:
+    - - '"CMD.EXE"'
+- name: tuning-snapshot-source-without-fields
+  part: tuning
+  snapshot: observation
+  exclusions:
+  - name: x
+    match:
+    - field: container.name
+      is: build-01
+  refused: exclusion_operator_unsupported
+- name: tuning-snapshot-source-not-listed
+  part: tuning
+  snapshot: new_source
+  exclusions:
+  - name: x
+    match:
+    - field: container.name
+      is: build-01
+  refused: exclusion_operator_unsupported
 - name: cloud-source
   part: awscloudtrail
   exclusions:

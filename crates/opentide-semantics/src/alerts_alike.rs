@@ -597,6 +597,9 @@ pub open spec fn histories_near(
             g.raised[i].run,
             most,
         )
+    &&& raised_near(h.known, g.known, columns)
+    &&& forall|i: int|
+        0 <= i < h.known.len() ==> runs_alike(m, (#[trigger] h.known[i]).run, g.known[i].run, most)
     &&& raised_near(h.waiting, g.waiting, columns)
     &&& h.open == g.open
     &&& h.counts == g.counts
@@ -748,8 +751,8 @@ proof fn after_near(
     rule: Rule,
     h: History,
     g: History,
-    x: (Seq<(Table, bool)>, Seq<Table>),
-    y: (Seq<(Table, bool)>, Seq<Table>),
+    x: (Seq<(Table, bool)>, Seq<Table>, Seq<Table>),
+    y: (Seq<(Table, bool)>, Seq<Table>, Seq<Table>),
     open: Seq<Opened>,
     columns: Columns,
     most: Asks,
@@ -760,6 +763,7 @@ proof fn after_near(
         w.env == v.env,
         guarded(w, rule) == guarded(v, rule),
         capped_near(Ok(x), Ok(y), columns),
+        opened_by(w, rule, open, x.2) == opened_by(v, rule, open, y.2),
     ensures
         histories_near(
             m,
@@ -773,7 +777,22 @@ proof fn after_near(
     hide(events_alike);
     hide(broken);
     hide(guarded);
+    hide(opened_by);
     let (a, b) = (left_after(w, rule, h, x, open), left_after(v, rule, g, y, open));
+    assert forall|i: int| 0 <= i < a.known.len() implies (#[trigger] a.known[i]).at == b.known[i].at
+        && a.known[i].more == b.known[i].more && tables_near(
+        a.known[i].rows,
+        b.known[i].rows,
+        columns,
+    ) && runs_alike(m, a.known[i].run, b.known[i].run, most) by {
+        let n = h.known.len() as int;
+        if i < n {
+            assert(h.known[i].at == g.known[i].at);
+            assert(a.known[i] == h.known[i] && b.known[i] == g.known[i]);
+        } else {
+            assert(tables_near(x.2[i - n], y.2[i - n], columns));
+        }
+    }
     assert forall|i: int| 0 <= i < a.raised.len() implies (#[trigger] a.raised[i]).at
         == b.raised[i].at && a.raised[i].more == b.raised[i].more && tables_near(
         a.raised[i].rows,
@@ -861,24 +880,24 @@ proof fn keys_were(
         rule.dedup matches Some(dedup) ==> then_settled(
             w,
             v,
-            h.raised,
-            g.raised,
+            h.known,
+            g.known,
             dedup_terms(dedup),
             of_main(m, shown, paid),
         ),
         rule.suppression matches Some((_, by, _)) ==> then_settled(
             w,
             v,
-            h.raised,
-            g.raised,
+            h.known,
+            g.known,
             some_terms(by.terms),
             of_main(m, shown, paid),
         ),
         rule.consumes matches Some(per) ==> then_settled(
             w,
             v,
-            h.raised,
-            g.raised,
+            h.known,
+            g.known,
             some_terms(per),
             of_main(m, shown, paid),
         ),
@@ -889,13 +908,13 @@ proof fn keys_were(
     hide(of_main);
     hide(raised_near);
     let columns = of_main(m, shown, paid);
-    assert forall|i: int| 0 <= i < h.raised.len() implies all_settled(
-        found_in(w, #[trigger] h.raised[i]),
-        found_in(v, g.raised[i]),
+    assert forall|i: int| 0 <= i < h.known.len() implies all_settled(
+        found_in(w, #[trigger] h.known[i]),
+        found_in(v, g.known[i]),
         rule,
         columns,
     ) by {
-        decided(m, found_in(w, h.raised[i]), found_in(v, g.raised[i]), rule, shown, paid);
+        decided(m, found_in(w, h.known[i]), found_in(v, g.known[i]), rule, shown, paid);
     }
 }
 
@@ -960,6 +979,7 @@ proof fn raising_near(
         capped_are_near(w, v, rule, h, g, x, y, columns);
         guarded_near(m, w, v, rule, shown, paid);
         if let (Ok(x), Ok(y)) = (capped(w, rule, h, x), capped(v, rule, g, y)) {
+            opened_near(w, v, rule, open, x.2, y.2, columns);
             after_near(m, w, v, rule, h, g, x, y, open, columns, most);
         }
     }
@@ -1028,15 +1048,16 @@ proof fn ran_near(
     hide(found);
     hide(raising);
     hide(in_turn);
+    hide(led);
     hide(idle);
     let (most, columns) = (module_asks(m, shown, paid), of_main(m, shown, paid));
     keys_were(m, w, v, rule, h, g, shown, paid);
     if let Some(per) = rule.consumes {
         consumes_settled(m, w, v, per, shown, paid);
     }
-    event_keys_near(m, w, v, rule, h.raised, g.raised, most);
-    unconsumed_alike(m, w, v, rule, h.raised, g.raised, columns, most);
-    let (w, v) = (unconsumed(w, rule, h.raised), unconsumed(v, rule, g.raised));
+    event_keys_near(m, w, v, rule, h.known, g.known, most);
+    unconsumed_alike(m, w, v, rule, h.known, g.known, columns, most);
+    let (w, v) = (unconsumed(w, rule, h.known), unconsumed(v, rule, g.known));
     decided(m, w, v, rule, shown, paid);
     plans_agree(m, w, v, shown, paid);
     rows_near(m, entry(), w.env, w.run, v.run, columns);
@@ -1044,6 +1065,8 @@ proof fn ran_near(
         if is_active(rule, w.run.now) {
             found_near(w, v, rule, a, b, columns);
             if let (Ok(a), Ok(b)) = (found(w, rule, a), found(v, rule, b)) {
+                led_near(w, v, rule, a, b, columns);
+                let (a, b) = (led(w, rule, a), led(v, rule, b));
                 in_turn_near(w, v, rule, a, b, columns);
                 raising_near(
                     m,
